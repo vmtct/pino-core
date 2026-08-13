@@ -19,6 +19,12 @@
       "migrations_dir": "migrations"
     }
   ],
+  "r2_buckets": [
+    {
+      "binding": "MEDIA",
+      "bucket_name": "pino-media"
+    }
+  ],
   "env": {
     "staging": {
       "name": "pino-core-staging",

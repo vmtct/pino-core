@@ -15,3 +15,5 @@ Rules:
 `0003_open_studio_delivery_foundation.sql` adds Running Classes, Sessions, explicit Capacity Holds, canonical Attendance, command receipts, and the Public Registration delivery lifecycle. It also replaces the identity-promotion admission trigger so promotion is accepted only from confirmed delivery attendance orchestration. Blank and `0001+0002` upgrade paths must both pass before development deployment.
 
 `0004_membership_enrollment_access_booking.sql` adds Path Programs, Membership, Enrollment, Session access offers, canonical Booking, immutable access decisions, weekly Explore claims, and upgrade intents. It rebuilds Sessions, Capacity Holds, and Attendance without rewriting `0001`–`0003`, preserving Phase 2 rows. Validate a blank history and a populated `0001`–`0003` upgrade, followed by `PRAGMA foreign_key_check`, before remote development migration.
+
+`0005_media_foundation.sql` adds provider-neutral media metadata only. Object bytes remain in R2 and public URLs are derived from the configured delivery origin. The `(bucket, object_key)` pair is unique.

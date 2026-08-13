@@ -22,3 +22,7 @@ The Delivery module owns Running Classes, explicit Sessions, Capacity Holds, Pub
 ## Phase 3 membership and Booking
 
 `membership` owns Path-specific Subscriptions, Founder-approved pause intervals, and optional Running Class Enrollments. `access-policy` centrally evaluates Trial Premium, Premium Home, Premium Explore, and Free Explore at Session start. `booking` owns canonical Student occurrence reservations, immutable access snapshots, and lifecycle orchestration. Sessions declare access offers; Free and Premium Explore share one PINO-calendar weekly claim. The generalized capacity primitive admits both Public Registrations and Bookings without weakening final-seat enforcement.
+
+## Media foundation
+
+Media metadata is canonical D1 state while bytes remain in object storage. The application-facing `MediaStorage` port is provider-neutral; only the R2 infrastructure adapter depends on Cloudflare types. No public media-write API exists.
