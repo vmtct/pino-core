@@ -28,7 +28,7 @@ export class AuditRepository {
 
   prepareAppendWhenRecordExists(
     event: AuditEvent,
-    table: "parent_auth_sessions" | "student_trials" | "guardian_relationships" | "identity_promotions",
+    table: "parent_auth_sessions" | "student_trials" | "guardian_relationships" | "identity_promotions" | "upgrade_intents" | "subscriptions" | "subscription_pauses" | "enrollments" | "bookings",
     id: string,
   ): D1PreparedStatement {
     return this.executor.prepare(`

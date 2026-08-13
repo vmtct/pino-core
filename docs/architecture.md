@@ -18,3 +18,7 @@ The only Phase 1 public proof surface is `/v1/parent-auth/session`. Other comman
 ## Phase 2 Open Studio delivery
 
 The Delivery module owns Running Classes, explicit Sessions, Capacity Holds, Public Registration lifecycle, and canonical Attendance. Capacity admission is enforced by D1 triggers within atomic batches. The public surface exposes bounded Session projections and idempotent registration submission; lifecycle and attendance commands remain internal. Attendance orchestration supplies the trusted evidence for identity promotion and Trial activation without introducing a Booking domain.
+
+## Phase 3 membership and Booking
+
+`membership` owns Path-specific Subscriptions, Founder-approved pause intervals, and optional Running Class Enrollments. `access-policy` centrally evaluates Trial Premium, Premium Home, Premium Explore, and Free Explore at Session start. `booking` owns canonical Student occurrence reservations, immutable access snapshots, and lifecycle orchestration. Sessions declare access offers; Free and Premium Explore share one PINO-calendar weekly claim. The generalized capacity primitive admits both Public Registrations and Bookings without weakening final-seat enforcement.

@@ -13,6 +13,13 @@ export const ErrorCode = {
   SessionNotOpen: "SESSION_NOT_OPEN",
   InvalidLifecycleTransition: "OPEN_STUDIO_INVALID_LIFECYCLE_TRANSITION",
   IdempotencyConflict: "IDEMPOTENCY_CONFLICT",
+  WeeklyExploreLimit: "BOOKING_WEEKLY_EXPLORE_LIMIT",
+  SubscriptionRequired: "BOOKING_SUBSCRIPTION_REQUIRED",
+  TrialExpired: "BOOKING_TRIAL_EXPIRED",
+  ContentNotAvailable: "BOOKING_CONTENT_NOT_AVAILABLE",
+  DuplicateBooking: "BOOKING_DUPLICATE",
+  InvalidBookingTransition: "BOOKING_INVALID_LIFECYCLE_TRANSITION",
+  SubscriptionOverlap: "MEMBERSHIP_SUBSCRIPTION_PATH_OVERLAP",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

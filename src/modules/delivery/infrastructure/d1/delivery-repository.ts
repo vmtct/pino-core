@@ -12,7 +12,7 @@ export class DeliveryRepository {
     const result = await this.executor.prepare(`SELECT s.id,s.starts_at,s.ends_at,s.booking_closes_at,s.capacity,
       COALESCE(SUM(CASE WHEN h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch(?)) THEN h.quantity ELSE 0 END),0) allocated
       FROM sessions s LEFT JOIN capacity_holds h ON h.session_id=s.id
-      WHERE s.status='open' AND s.session_type='open_studio' AND unixepoch(?) BETWEEN unixepoch(s.booking_opens_at) AND unixepoch(s.booking_closes_at)
+      WHERE s.status='open' AND EXISTS(SELECT 1 FROM session_access_offers o WHERE o.session_id=s.id AND o.offer_type='explore') AND unixepoch(?) BETWEEN unixepoch(s.booking_opens_at) AND unixepoch(s.booking_closes_at)
         AND unixepoch(s.starts_at)<=unixepoch(?) GROUP BY s.id ORDER BY s.starts_at`).bind(now,now,until).all<SessionRow>();
     return result.results.map(mapSession);
   }
@@ -20,7 +20,7 @@ export class DeliveryRepository {
   async getPublic(id: string, now: string): Promise<OpenStudioSession | null> {
     const row = await this.executor.prepare(`SELECT s.id,s.starts_at,s.ends_at,s.booking_closes_at,s.capacity,
       COALESCE(SUM(CASE WHEN h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch(?)) THEN h.quantity ELSE 0 END),0) allocated
-      FROM sessions s LEFT JOIN capacity_holds h ON h.session_id=s.id WHERE s.id=? AND s.status='open' AND s.session_type='open_studio'
+      FROM sessions s LEFT JOIN capacity_holds h ON h.session_id=s.id WHERE s.id=? AND s.status='open' AND EXISTS(SELECT 1 FROM session_access_offers o WHERE o.session_id=s.id AND o.offer_type='explore')
       AND unixepoch(?) BETWEEN unixepoch(s.booking_opens_at) AND unixepoch(s.booking_closes_at) GROUP BY s.id`).bind(now,id,now).first<SessionRow>();
     return row === null ? null : mapSession(row);
   }
