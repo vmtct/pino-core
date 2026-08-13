@@ -11,6 +11,7 @@ export default tseslint.config(
       "coverage/**",
       "worker-configuration.d.ts",
       "eslint.config.js",
+      "scripts/**",
     ],
   },
   {

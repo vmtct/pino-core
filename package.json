@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "types": "wrangler types",
     "migrate:local": "wrangler d1 migrations apply pino-core-dev --local",
-    "verify": "npm run lint && npm run typecheck && npm test"
+    "verify:migrations:portable": "node scripts/verify-migration-portability.mjs",
+    "verify": "npm run lint && npm run typecheck && npm run verify:migrations:portable && npm test"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",

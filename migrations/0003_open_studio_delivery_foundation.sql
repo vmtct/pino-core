@@ -72,29 +72,30 @@ CREATE TABLE capacity_holds (
 CREATE INDEX idx_capacity_holds_effective ON capacity_holds(session_id,status,expires_at);
 
 CREATE TRIGGER capacity_hold_validate_insert BEFORE INSERT ON capacity_holds BEGIN
-  SELECT CASE WHEN NOT EXISTS (SELECT 1 FROM sessions s JOIN lead_public_registrations r ON r.session_id=s.id
+  SELECT RAISE(ABORT,'SESSION_NOT_OPEN') WHERE NOT EXISTS (
+    SELECT 1 FROM sessions s JOIN lead_public_registrations r ON r.session_id=s.id
     WHERE s.id=NEW.session_id AND r.id=NEW.source_id AND s.status='open'
       AND unixepoch(NEW.created_at) BETWEEN unixepoch(s.booking_opens_at) AND unixepoch(s.booking_closes_at)
-      AND unixepoch(NEW.expires_at) <= unixepoch(s.booking_closes_at))
-    THEN RAISE(ABORT,'SESSION_NOT_OPEN') END;
-  SELECT CASE WHEN NEW.quantity + COALESCE((SELECT SUM(quantity) FROM capacity_holds h WHERE h.session_id=NEW.session_id
-    AND (h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch(NEW.created_at)))),0)
-    > (SELECT capacity FROM sessions WHERE id=NEW.session_id) THEN RAISE(ABORT,'SESSION_FULL') END;
+      AND unixepoch(NEW.expires_at) <= unixepoch(s.booking_closes_at)
+  );
+  SELECT RAISE(ABORT,'SESSION_FULL') WHERE NEW.quantity + COALESCE((
+    SELECT SUM(quantity) FROM capacity_holds h WHERE h.session_id=NEW.session_id
+      AND (h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch(NEW.created_at)))
+    ),0) > (SELECT capacity FROM sessions WHERE id=NEW.session_id);
 END;
 
 CREATE TRIGGER capacity_hold_reacquire BEFORE UPDATE OF status ON capacity_holds
 WHEN NEW.status='confirmed' AND OLD.status='active' AND unixepoch(OLD.expires_at)<=unixepoch(NEW.confirmed_at)
 BEGIN
-  SELECT CASE WHEN 1 + COALESCE((SELECT SUM(quantity) FROM capacity_holds h WHERE h.session_id=NEW.session_id AND h.id<>NEW.id
+  SELECT RAISE(ABORT,'SESSION_FULL') WHERE 1 + COALESCE((SELECT SUM(quantity) FROM capacity_holds h WHERE h.session_id=NEW.session_id AND h.id<>NEW.id
     AND (h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch(NEW.confirmed_at)))),0)
-    > (SELECT capacity FROM sessions WHERE id=NEW.session_id) THEN RAISE(ABORT,'SESSION_FULL') END;
+    > (SELECT capacity FROM sessions WHERE id=NEW.session_id);
 END;
 
 CREATE TRIGGER session_capacity_floor BEFORE UPDATE OF capacity ON sessions
 WHEN NEW.capacity < OLD.capacity BEGIN
-  SELECT CASE WHEN NEW.capacity < COALESCE((SELECT SUM(quantity) FROM capacity_holds h WHERE h.session_id=OLD.id
-    AND (h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch('now')))),0)
-    THEN RAISE(ABORT,'CAPACITY_BELOW_ALLOCATIONS') END;
+  SELECT RAISE(ABORT,'CAPACITY_BELOW_ALLOCATIONS') WHERE NEW.capacity < COALESCE((SELECT SUM(quantity) FROM capacity_holds h WHERE h.session_id=OLD.id
+    AND (h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch('now')))),0);
 END;
 
 CREATE TABLE attendance_records (
@@ -137,8 +138,11 @@ CREATE TABLE command_receipts (
 CREATE UNIQUE INDEX idx_command_receipts_one_subject_command ON command_receipts(command_scope,subject_id);
 CREATE TRIGGER command_receipt_registration_state BEFORE INSERT ON command_receipts
 WHEN NEW.command_scope LIKE 'registration.%' AND NOT EXISTS (
-  SELECT 1 FROM lead_public_registrations r WHERE r.id=NEW.subject_id AND
-    r.registration_status=CASE NEW.command_scope WHEN 'registration.confirm' THEN 'confirmed' WHEN 'registration.reject' THEN 'rejected' WHEN 'registration.cancel' THEN 'cancelled' END
+  SELECT 1 FROM lead_public_registrations r WHERE r.id=NEW.subject_id AND (
+    (NEW.command_scope='registration.confirm' AND r.registration_status='confirmed') OR
+    (NEW.command_scope='registration.reject' AND r.registration_status='rejected') OR
+    (NEW.command_scope='registration.cancel' AND r.registration_status='cancelled')
+  )
 ) BEGIN SELECT RAISE(ABORT,'INVALID_REGISTRATION_TRANSITION'); END;
 
 DROP TRIGGER identity_promotions_require_claim;
