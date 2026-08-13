@@ -10,6 +10,9 @@ describe("founder transport boundary", () => {
   });
 
   it("keeps the public Open Studio endpoint available", async () => {
-    expect((await SELF.fetch("https://core.test/v1/open-studio/sessions")).status).toBe(200);
+    const response=await SELF.fetch("https://core.test/v1/open-studio/sessions");
+    expect(response.status).toBe(200);
+    const payload=await response.json<{sessions:Array<Record<string,unknown>>}>();
+    for(const session of payload.sessions)expect(Object.keys(session).sort()).toEqual(["access","availability","bookingClosesAt","endsAt","id","path","startsAt","syllabus","timezone"]);
   });
 });
