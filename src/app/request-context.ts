@@ -5,11 +5,22 @@ import type { AppEnvironment } from "../platform/audit/audit-event";
 export interface RequestContext {
   requestId: CanonicalId<"request">;
   environment: AppEnvironment;
+  actor?: FounderActorContext;
+}
+
+export interface FounderActorContext {
+  actorType: "founder";
+  subject: string;
+  email?: string;
 }
 
 export function createRequestContext(environment: string): RequestContext {
   if (!isEnvironment(environment)) throw new Error(`Unsupported APP_ENV: ${environment}`);
   return { requestId: createCanonicalId<"request">(), environment };
+}
+
+export function createFounderRequestContext(environment: string, actor: FounderActorContext): RequestContext {
+  return { ...createRequestContext(environment), actor };
 }
 
 function isEnvironment(value: string): value is AppEnvironment {

@@ -73,6 +73,7 @@ describe("media foundation", () => {
         return Promise.resolve(this.object);
       }
       head(): Promise<StoredMediaObject | null> { return Promise.resolve(this.object); }
+      delete(): Promise<void> { this.object = null; return Promise.resolve(); }
       getPublicUrl(objectKey: string): string { return `https://media.invalid/${objectKey}`; }
     }
     const storage: MediaStorage = new MemoryStorage();

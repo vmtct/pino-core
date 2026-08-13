@@ -5,6 +5,7 @@ export interface PutMediaObject {
   body: MediaBody;
   mimeType: string;
   customMetadata?: Readonly<Record<string, string>>;
+  cacheControl?: string;
 }
 
 export interface StoredMediaObject {
@@ -19,6 +20,7 @@ export interface StoredMediaObject {
 export interface MediaStorage {
   put(input: PutMediaObject): Promise<StoredMediaObject>;
   head(objectKey: string): Promise<StoredMediaObject | null>;
+  delete(objectKey: string): Promise<void>;
   getPublicUrl(objectKey: string): string;
 }
 

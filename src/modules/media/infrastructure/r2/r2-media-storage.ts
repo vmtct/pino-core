@@ -11,7 +11,7 @@ export class R2MediaStorage implements MediaStorage {
   async put(input: PutMediaObject): Promise<StoredMediaObject> {
     assertObjectKey(input.objectKey);
     const stored = await this.bucket.put(input.objectKey, input.body, {
-      httpMetadata: { contentType: input.mimeType },
+      httpMetadata: { contentType: input.mimeType, ...(input.cacheControl ? { cacheControl: input.cacheControl } : {}) },
       ...(input.customMetadata ? { customMetadata: { ...input.customMetadata } } : {}),
     });
     return toStoredMediaObject(stored);
@@ -21,6 +21,11 @@ export class R2MediaStorage implements MediaStorage {
     assertObjectKey(objectKey);
     const stored = await this.bucket.head(objectKey);
     return stored ? toStoredMediaObject(stored) : null;
+  }
+
+  async delete(objectKey: string): Promise<void> {
+    assertObjectKey(objectKey);
+    await this.bucket.delete(objectKey);
   }
 
   getPublicUrl(objectKey: string): string {
