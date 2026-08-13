@@ -1,21 +1,14 @@
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { live, ready } from "./routes/health";
+import type { RequestContext } from "../../app/request-context";
+import { parentAuth } from "./routes/parent-auth";
 
-export async function route(request: Request, env: Env): Promise<Response> {
+export async function route(request: Request, env: Env, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
-
-  if (request.method !== "GET") {
-    throw new DomainError({
-      code: ErrorCode.MethodNotAllowed,
-      message: "Method not allowed",
-      category: "validation",
-      httpStatus: 405,
-    });
-  }
-
-  if (url.pathname === "/health/live") return live();
-  if (url.pathname === "/health/ready") return ready(env.DB);
+  if (url.pathname === "/health/live" && request.method === "GET") return live();
+  if (url.pathname === "/health/ready" && request.method === "GET") return ready(env.DB);
+  if (url.pathname === "/v1/parent-auth/session") return parentAuth(request, env, context);
 
   throw new DomainError({
     code: ErrorCode.NotFound,
@@ -24,4 +17,3 @@ export async function route(request: Request, env: Env): Promise<Response> {
     httpStatus: 404,
   });
 }
-

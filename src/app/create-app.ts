@@ -7,7 +7,7 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
   const context = createRequestContext(env.APP_ENV);
 
   try {
-    const response = await route(request, env);
+    const response = await route(request, env, context);
     response.headers.set("x-request-id", context.requestId);
     return response;
   } catch (error) {
@@ -15,4 +15,3 @@ export async function handleRequest(request: Request, env: Env): Promise<Respons
     return toErrorResponse(error, context.requestId);
   }
 }
-

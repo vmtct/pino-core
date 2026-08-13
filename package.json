@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "dependencies": {
+    "libphonenumber-js": "1.12.35"
+  },
   "scripts": {
     "dev": "wrangler dev --local",
     "lint": "eslint .",

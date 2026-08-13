@@ -5,7 +5,10 @@ export const ErrorCode = {
   Conflict: "PLATFORM_CONFLICT",
   DatabaseUnavailable: "PLATFORM_DATABASE_UNAVAILABLE",
   Internal: "PLATFORM_INTERNAL_ERROR",
+  AuthenticationFailed: "IDENTITY_AUTHENTICATION_FAILED",
+  Unauthorized: "IDENTITY_UNAUTHORIZED",
+  AttendanceNotEligible: "IDENTITY_ATTENDANCE_NOT_ELIGIBLE",
+  RegistrationNotPromotable: "IDENTITY_REGISTRATION_NOT_PROMOTABLE",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
-
