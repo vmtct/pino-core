@@ -2,12 +2,23 @@ import type { CanonicalId } from "../../../platform/ids/canonical-id";
 
 export interface OpenStudioSession {
   id: CanonicalId<"session">;
+  path: {
+    id: CanonicalId<"path_program">;
+    code: string;
+    displayName: string;
+  };
   startsAt: string;
   endsAt: string;
   bookingClosesAt: string;
-  capacity: number;
-  availableSeats: number;
-  isFull: boolean;
+  timezone: "Asia/Ho_Chi_Minh";
+  availability: {
+    remainingSeats: number;
+    isFull: boolean;
+  };
+  access: {
+    kind: "explore";
+    trialPremium: boolean;
+  };
 }
 
 export type RegistrationLifecycle = "holding" | "confirmed" | "attended" | "expired" | "rejected" | "cancelled" | "no_show";

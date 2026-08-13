@@ -2,26 +2,28 @@ import { parseCanonicalId, type CanonicalId } from "../../../../platform/ids/can
 import type { SqlExecutor } from "../../../../platform/persistence/sql-executor";
 import type { OpenStudioSession, RegistrationResult } from "../../domain/models";
 
-interface SessionRow { id:string; starts_at:string; ends_at:string; booking_closes_at:string; capacity:number; allocated:number }
+interface SessionRow { id:string; path_id:string; path_code:string; path_display_name:string; starts_at:string; ends_at:string; booking_closes_at:string; capacity:number; allocated:number; trial_premium:number }
 interface RegistrationRow { id:string; session_id:string; registration_status:RegistrationResult["status"]; expires_at:string }
 
 export class DeliveryRepository {
   constructor(readonly executor: SqlExecutor) {}
 
   async listPublic(now: string, until: string): Promise<OpenStudioSession[]> {
-    const result = await this.executor.prepare(`SELECT s.id,s.starts_at,s.ends_at,s.booking_closes_at,s.capacity,
-      COALESCE(SUM(CASE WHEN h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch(?)) THEN h.quantity ELSE 0 END),0) allocated
-      FROM sessions s LEFT JOIN capacity_holds h ON h.session_id=s.id
+    const result = await this.executor.prepare(`SELECT s.id,p.id path_id,p.code path_code,p.display_name path_display_name,s.starts_at,s.ends_at,s.booking_closes_at,s.capacity,
+      COALESCE(SUM(CASE WHEN h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch(?)) THEN h.quantity ELSE 0 END),0) allocated,
+      EXISTS(SELECT 1 FROM session_access_offers trial WHERE trial.session_id=s.id AND trial.offer_type='trial_premium') trial_premium
+      FROM sessions s JOIN path_programs p ON p.id=s.path_program_id AND p.status='active' LEFT JOIN capacity_holds h ON h.session_id=s.id
       WHERE s.status='open' AND EXISTS(SELECT 1 FROM session_access_offers o WHERE o.session_id=s.id AND o.offer_type='explore') AND unixepoch(?) BETWEEN unixepoch(s.booking_opens_at) AND unixepoch(s.booking_closes_at)
-        AND unixepoch(s.starts_at)<=unixepoch(?) GROUP BY s.id ORDER BY s.starts_at`).bind(now,now,until).all<SessionRow>();
+        AND unixepoch(s.starts_at)<=unixepoch(?) GROUP BY s.id,p.id ORDER BY s.starts_at,s.id`).bind(now,now,until).all<SessionRow>();
     return result.results.map(mapSession);
   }
 
   async getPublic(id: string, now: string): Promise<OpenStudioSession | null> {
-    const row = await this.executor.prepare(`SELECT s.id,s.starts_at,s.ends_at,s.booking_closes_at,s.capacity,
-      COALESCE(SUM(CASE WHEN h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch(?)) THEN h.quantity ELSE 0 END),0) allocated
-      FROM sessions s LEFT JOIN capacity_holds h ON h.session_id=s.id WHERE s.id=? AND s.status='open' AND EXISTS(SELECT 1 FROM session_access_offers o WHERE o.session_id=s.id AND o.offer_type='explore')
-      AND unixepoch(?) BETWEEN unixepoch(s.booking_opens_at) AND unixepoch(s.booking_closes_at) GROUP BY s.id`).bind(now,id,now).first<SessionRow>();
+    const row = await this.executor.prepare(`SELECT s.id,p.id path_id,p.code path_code,p.display_name path_display_name,s.starts_at,s.ends_at,s.booking_closes_at,s.capacity,
+      COALESCE(SUM(CASE WHEN h.status='confirmed' OR (h.status='active' AND unixepoch(h.expires_at)>unixepoch(?)) THEN h.quantity ELSE 0 END),0) allocated,
+      EXISTS(SELECT 1 FROM session_access_offers trial WHERE trial.session_id=s.id AND trial.offer_type='trial_premium') trial_premium
+      FROM sessions s JOIN path_programs p ON p.id=s.path_program_id AND p.status='active' LEFT JOIN capacity_holds h ON h.session_id=s.id WHERE s.id=? AND s.status='open' AND EXISTS(SELECT 1 FROM session_access_offers o WHERE o.session_id=s.id AND o.offer_type='explore')
+      AND unixepoch(?) BETWEEN unixepoch(s.booking_opens_at) AND unixepoch(s.booking_closes_at) GROUP BY s.id,p.id`).bind(now,id,now).first<SessionRow>();
     return row === null ? null : mapSession(row);
   }
 
@@ -37,5 +39,5 @@ export class DeliveryRepository {
   }
 }
 
-function mapSession(row:SessionRow):OpenStudioSession { const available=Math.max(0,row.capacity-row.allocated); return { id:parseCanonicalId<"session">(row.id),startsAt:row.starts_at,endsAt:row.ends_at,bookingClosesAt:row.booking_closes_at,capacity:row.capacity,availableSeats:available,isFull:available===0 }; }
+function mapSession(row:SessionRow):OpenStudioSession { const remainingSeats=Math.max(0,row.capacity-row.allocated); return { id:parseCanonicalId<"session">(row.id),path:{id:parseCanonicalId<"path_program">(row.path_id),code:row.path_code,displayName:row.path_display_name},startsAt:row.starts_at,endsAt:row.ends_at,bookingClosesAt:row.booking_closes_at,timezone:"Asia/Ho_Chi_Minh",availability:{remainingSeats,isFull:remainingSeats===0},access:{kind:"explore",trialPremium:row.trial_premium===1} }; }
 function mapRegistration(row:RegistrationRow):RegistrationResult { return { id:parseCanonicalId<"public_registration">(row.id),sessionId:parseCanonicalId<"session">(row.session_id),status:row.registration_status,holdExpiresAt:row.expires_at }; }
