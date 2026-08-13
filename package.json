@@ -1,0 +1,29 @@
+{
+  "name": "pino-core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev --local",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit && wrangler types --check",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "types": "wrangler types",
+    "migrate:local": "wrangler d1 migrations apply pino-core-dev --local",
+    "verify": "npm run lint && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "0.21.2",
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.2.0",
+    "eslint": "10.8.1",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.67.0",
+    "vitest": "4.1.10",
+    "wrangler": "4.122.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
