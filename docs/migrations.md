@@ -17,3 +17,5 @@ Rules:
 `0004_membership_enrollment_access_booking.sql` adds Path Programs, Membership, Enrollment, Session access offers, canonical Booking, immutable access decisions, weekly Explore claims, and upgrade intents. It rebuilds Sessions, Capacity Holds, and Attendance without rewriting `0001`–`0003`, preserving Phase 2 rows. Validate a blank history and a populated `0001`–`0003` upgrade, followed by `PRAGMA foreign_key_check`, before remote development migration.
 
 `0005_media_foundation.sql` adds provider-neutral media metadata only. Object bytes remain in R2 and public URLs are derived from the configured delivery origin. The `(bucket, object_key)` pair is unique.
+
+`0006_running_class_syllabus_session_resolution.sql` evolves Running Classes into explicit weekly schedule masters, adds canonical Syllabi, and links Sessions to a local date and Syllabus while retaining resolved timestamps as historical snapshots. Capacity triggers use inherited Running Class capacity with an optional Session override and a legacy fallback during migration.

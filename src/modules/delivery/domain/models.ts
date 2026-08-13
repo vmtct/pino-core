@@ -19,6 +19,17 @@ export interface OpenStudioSession {
     kind: "explore";
     trialPremium: boolean;
   };
+  syllabus: {
+    id: CanonicalId<"syllabus">;
+    title: string;
+    shortDescription: string | null;
+    publicDescription: string | null;
+    skillSummary: string | null;
+    ageMin: number | null;
+    ageMax: number | null;
+    thumbnailUrl: string | null;
+    coverUrl: string | null;
+  };
 }
 
 export type RegistrationLifecycle = "holding" | "confirmed" | "attended" | "expired" | "rejected" | "cancelled" | "no_show";

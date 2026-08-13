@@ -21,3 +21,8 @@ export interface MediaStorage {
   head(objectKey: string): Promise<StoredMediaObject | null>;
   getPublicUrl(objectKey: string): string;
 }
+
+export function resolvePublicMediaUrl(objectKey: string, publicOrigin = "https://assets.pinohouse.art"): string {
+  const encodedKey = objectKey.split("/").map(encodeURIComponent).join("/");
+  return `${publicOrigin.replace(/\/$/, "")}/${encodedKey}`;
+}

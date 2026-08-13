@@ -20,6 +20,11 @@ export const ErrorCode = {
   DuplicateBooking: "BOOKING_DUPLICATE",
   InvalidBookingTransition: "BOOKING_INVALID_LIFECYCLE_TRANSITION",
   SubscriptionOverlap: "MEMBERSHIP_SUBSCRIPTION_PATH_OVERLAP",
+  RunningClassInvalidSchedule: "RUNNING_CLASS_INVALID_SCHEDULE",
+  SessionPathMismatch: "SESSION_PATH_MISMATCH",
+  SessionWeekdayMismatch: "SESSION_WEEKDAY_MISMATCH",
+  SessionSourceUnavailable: "SESSION_SOURCE_UNAVAILABLE",
+  SyllabusInvalidLifecycle: "SYLLABUS_INVALID_LIFECYCLE",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

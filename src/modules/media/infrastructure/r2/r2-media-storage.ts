@@ -1,4 +1,4 @@
-import type { MediaStorage, PutMediaObject, StoredMediaObject } from "../../application/media-storage";
+import { resolvePublicMediaUrl, type MediaStorage, type PutMediaObject, type StoredMediaObject } from "../../application/media-storage";
 
 const DEFAULT_PUBLIC_ORIGIN = "https://assets.pinohouse.art";
 
@@ -25,8 +25,7 @@ export class R2MediaStorage implements MediaStorage {
 
   getPublicUrl(objectKey: string): string {
     assertObjectKey(objectKey);
-    const encodedKey = objectKey.split("/").map(encodeURIComponent).join("/");
-    return `${this.publicOrigin.replace(/\/$/, "")}/${encodedKey}`;
+    return resolvePublicMediaUrl(objectKey,this.publicOrigin);
   }
 }
 

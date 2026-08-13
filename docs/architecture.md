@@ -26,3 +26,7 @@ The Delivery module owns Running Classes, explicit Sessions, Capacity Holds, Pub
 ## Media foundation
 
 Media metadata is canonical D1 state while bytes remain in object storage. The application-facing `MediaStorage` port is provider-neutral; only the R2 infrastructure adapter depends on Cloudflare types. No public media-write API exists.
+
+## Running Class, Syllabus, and Session resolution
+
+Running Class owns weekly operational schedule and default capacity. Syllabus owns Path lesson identity, public content, and canonical media references. Session owns the local occurrence date plus resolved immutable timestamps, booking window, access offers, and an optional capacity override. Open Studio is a Session access mode, never a curriculum entity. Availability continues to derive from all effective seat allocations, including unexpired public-registration holds.
