@@ -3,12 +3,14 @@ import { ErrorCode } from "../../platform/errors/error-codes";
 import { live, ready } from "./routes/health";
 import type { RequestContext } from "../../app/request-context";
 import { parentAuth } from "./routes/parent-auth";
+import { openStudio } from "./routes/open-studio";
 
 export async function route(request: Request, env: Env, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/health/live" && request.method === "GET") return live();
   if (url.pathname === "/health/ready" && request.method === "GET") return ready(env.DB);
   if (url.pathname === "/v1/parent-auth/session") return parentAuth(request, env, context);
+  if (url.pathname.startsWith("/v1/open-studio/")) return openStudio(request, env, context);
 
   throw new DomainError({
     code: ErrorCode.NotFound,

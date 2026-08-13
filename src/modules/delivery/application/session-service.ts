@@ -1,0 +1,12 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
+import { createCanonicalId,type CanonicalId } from "../../../platform/ids/canonical-id";
+import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+
+export class SessionService {
+  constructor(private readonly db:D1Database){}
+  async createRunningClass(context:RequestContext,input:{name:string;recurrenceRule:string;durationMinutes:number},now=new Date()):Promise<CanonicalId<"running_class">>{const id=createCanonicalId<"running_class">();const at=now.toISOString();await new D1AtomicWriter(this.db).commit([this.db.prepare(`INSERT INTO running_classes(id,operational_name,recurrence_rule,timezone,default_duration_minutes,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh',?,?,?)`).bind(id,input.name,input.recurrenceRule,input.durationMinutes,at,at),new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"delivery.running_class_created","running_class",id,{},undefined,at))]);return id;}
+  async createSession(context:RequestContext,input:{runningClassId?:CanonicalId<"running_class">;startsAt:string;endsAt:string;bookingOpensAt:string;bookingClosesAt:string;capacity:number;status?:"draft"|"open"},now=new Date()):Promise<CanonicalId<"session">>{const id=createCanonicalId<"session">();const at=now.toISOString();await new D1AtomicWriter(this.db).commit([this.db.prepare(`INSERT INTO sessions(id,running_class_id,starts_at,ends_at,booking_opens_at,booking_closes_at,capacity,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(id,input.runningClassId??null,input.startsAt,input.endsAt,input.bookingOpensAt,input.bookingClosesAt,input.capacity,input.status??'draft',at,at),new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"delivery.session_created","session",id,{capacity:input.capacity},undefined,at))]);return id;}
+  async updateCapacity(context:RequestContext,id:CanonicalId<"session">,capacity:number,now=new Date()):Promise<void>{const at=now.toISOString();await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE sessions SET capacity=?,version=version+1,updated_at=? WHERE id=?`).bind(capacity,at,id),new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"delivery.session_capacity_updated","session",id,{capacity},undefined,at))]);}
+}

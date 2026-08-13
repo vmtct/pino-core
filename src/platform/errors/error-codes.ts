@@ -9,6 +9,10 @@ export const ErrorCode = {
   Unauthorized: "IDENTITY_UNAUTHORIZED",
   AttendanceNotEligible: "IDENTITY_ATTENDANCE_NOT_ELIGIBLE",
   RegistrationNotPromotable: "IDENTITY_REGISTRATION_NOT_PROMOTABLE",
+  SessionFull: "SESSION_FULL",
+  SessionNotOpen: "SESSION_NOT_OPEN",
+  InvalidLifecycleTransition: "OPEN_STUDIO_INVALID_LIFECYCLE_TRANSITION",
+  IdempotencyConflict: "IDEMPOTENCY_CONFLICT",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

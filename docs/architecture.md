@@ -14,3 +14,7 @@ No business entities or business rules are implemented here. The Founder-approve
 Identity, Intake, and Trial code lives under `src/modules`. Domain and application code are separated from D1 repositories and HTTP adapters. A public registration is intake data, not a Parent, Student, Booking, or attendance record. Canonical identity promotion and automatic trial activation require an `AttendanceEvidencePort` supplied by a future attendance-owning module.
 
 The only Phase 1 public proof surface is `/v1/parent-auth/session`. Other commands are internal application services. D1 `batch()` is the transaction boundary for state and audit writes.
+
+## Phase 2 Open Studio delivery
+
+The Delivery module owns Running Classes, explicit Sessions, Capacity Holds, Public Registration lifecycle, and canonical Attendance. Capacity admission is enforced by D1 triggers within atomic batches. The public surface exposes bounded Session projections and idempotent registration submission; lifecycle and attendance commands remain internal. Attendance orchestration supplies the trusted evidence for identity promotion and Trial activation without introducing a Booking domain.

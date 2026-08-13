@@ -9,8 +9,12 @@ import type { AttendanceEvidencePort } from "../src/modules/identity/application
 import { SubmitPublicRegistration } from "../src/modules/intake/application/submit-public-registration";
 import { PublicRegistrationRepository } from "../src/modules/intake/infrastructure/d1/public-registration-repository";
 import { AuditRepository } from "../src/platform/audit/audit-repository";
-import { createCanonicalId, isCanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, isCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
 import { D1AtomicWriter } from "../src/platform/persistence/atomic-writer";
+import { SessionService } from "../src/modules/delivery/application/session-service";
+import { RegistrationService } from "../src/modules/delivery/application/registration-service";
+import { RegistrationLifecycleService } from "../src/modules/delivery/application/lifecycle-service";
+import { AttendanceService } from "../src/modules/delivery/application/attendance-service";
 
 const db = env.DB;
 const context = () => createRequestContext("development");
@@ -26,8 +30,12 @@ async function registration(phone = "0912345678") {
 }
 
 async function promoted(phone = "0912345678") {
-  const lead = await registration(phone);
-  return new PromotionService(db, evidencePort).promote(context(), { registrationId: lead.id, parent: { kind: "create" }, student: { kind: "create" }, relationshipKind: "mother", attendanceEvidenceReference: `attended-${lead.id}` });
+  const now = new Date("2031-01-01T00:00:00.000Z");
+  const sessionId = await new SessionService(db).createSession(context(), { startsAt: "2031-01-03T00:00:00.000Z", endsAt: "2031-01-03T01:00:00.000Z", bookingOpensAt: "2030-12-31T00:00:00.000Z", bookingClosesAt: "2031-01-02T23:00:00.000Z", capacity: 1, status: "open" }, now);
+  const lead = await new RegistrationService(db).submit(context(), { sessionId, contactName: "Synthetic Guardian", phone, childName: "Synthetic Child", childDateOfBirth: "2018-04-05" }, `identity-${phone}-${sessionId}`, now);
+  await new RegistrationLifecycleService(db).execute(context(), lead.id, "confirm", `confirm-${lead.id}`, new Date("2031-01-01T01:00:00.000Z"));
+  const result = await new AttendanceService(db).record(context(), { registrationId: lead.id, status: "attended", occurredAt: "2031-01-03T00:00:00.000Z", onPremise: true, provenanceType: "test-fixture", provenanceReference: `attended-${lead.id}`, parent: { kind: "create" }, student: { kind: "create" }, guardian: { kind: "create", relationshipKind: "mother" } }, `attendance-${lead.id}`, new Date("2031-01-03T00:00:00.000Z"));
+  return { parentId: parseCanonicalId<"parent">((await db.prepare(`SELECT parent_id FROM identity_promotions WHERE id=?`).bind(result.promotionId).first<{parent_id:string}>())!.parent_id), studentId: result.studentId!, relationshipId: parseCanonicalId<"guardian_relationship">((await db.prepare(`SELECT guardian_relationship_id FROM identity_promotions WHERE id=?`).bind(result.promotionId).first<{guardian_relationship_id:string}>())!.guardian_relationship_id), promotionId: result.promotionId! };
 }
 
 describe("identity foundation", () => {
@@ -74,11 +82,13 @@ describe("identity foundation", () => {
   });
 
   it("activates one 14-calendar-day trial only from eligible attendance", async () => {
-    const identity = await promoted("0967890123");
+    const studentId = createCanonicalId<"student">();
+    const now = new Date().toISOString();
+    await db.prepare(`INSERT INTO students(id,display_name,date_of_birth,created_at,updated_at) VALUES(?,?,?,?,?)`).bind(studentId,"Trial Student","2018-04-05",now,now).run();
     const service = new TrialService(db, evidencePort);
-    await expect(service.activate(context(), identity.studentId, "pre-booking")).rejects.toMatchObject({ code: "IDENTITY_ATTENDANCE_NOT_ELIGIBLE" });
-    const first = await service.activate(context(), identity.studentId, "attended-first");
-    const duplicate = await service.activate(context(), identity.studentId, "attended-second");
+    await expect(service.activate(context(), studentId, "pre-booking")).rejects.toMatchObject({ code: "IDENTITY_ATTENDANCE_NOT_ELIGIBLE" });
+    const first = await service.activate(context(), studentId, "attended-first");
+    const duplicate = await service.activate(context(), studentId, "attended-second");
     expect(first.startsOn).toBe("2026-08-14");
     expect(first.endsOnExclusive).toBe("2026-08-28");
     expect(duplicate.id).toBe(first.id);
