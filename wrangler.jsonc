@@ -15,7 +15,7 @@
     {
       "binding": "DB",
       "database_name": "pino-core-dev",
-      "database_id": "00000000-0000-0000-0000-000000000001",
+      "database_id": "cc5a7721-f035-40eb-835c-163409f11490",
       "migrations_dir": "migrations"
     }
   ],
@@ -58,4 +58,3 @@
     }
   }
 }
-
