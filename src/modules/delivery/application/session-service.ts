@@ -8,7 +8,7 @@ import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { resolvePinoOccurrence } from "../domain/schedule";
 
 type Offer = "explore" | "trial_premium" | "premium_home";
-interface RunningClassSource {path_program_id:string;recurrence_weekday:number|null;start_local_time:string|null;end_local_time:string|null;default_capacity:number|null;status:string}
+interface RunningClassSource {path_program_id:string;recurrence_weekdays_json:string;start_local_time:string|null;end_local_time:string|null;default_capacity:number|null;status:string}
 interface SyllabusSource {path_program_id:string;publication_status:string}
 
 export interface MaterializeSessionInput {
@@ -28,12 +28,13 @@ export class SessionService {
   constructor(private readonly db:D1Database){}
 
   async materializeOccurrence(context:RequestContext,input:MaterializeSessionInput,now=new Date()):Promise<CanonicalId<"session">>{
-    const running=await this.db.prepare(`SELECT path_program_id,recurrence_weekday,start_local_time,end_local_time,default_capacity,status FROM running_classes WHERE id=?`).bind(input.runningClassId).first<RunningClassSource>();
+    const running=await this.db.prepare(`SELECT rc.path_program_id,rc.start_local_time,rc.end_local_time,rc.default_capacity,rc.status,COALESCE((SELECT json_group_array(weekday) FROM (SELECT weekday FROM running_class_weekdays WHERE running_class_id=rc.id ORDER BY weekday)),'[]') recurrence_weekdays_json FROM running_classes rc WHERE rc.id=?`).bind(input.runningClassId).first<RunningClassSource>();
     const syllabus=await this.db.prepare(`SELECT path_program_id,publication_status FROM syllabi WHERE id=?`).bind(input.syllabusId).first<SyllabusSource>();
-    if(!running||running.status!=="active"||running.path_program_id===null||running.recurrence_weekday===null||running.start_local_time===null||running.end_local_time===null||running.default_capacity===null||!syllabus)throw sourceUnavailable();
+    const recurrenceWeekdays=running?JSON.parse(running.recurrence_weekdays_json) as number[]:[];
+    if(!running||running.status!=="active"||running.path_program_id===null||recurrenceWeekdays.length===0||running.start_local_time===null||running.end_local_time===null||running.default_capacity===null||!syllabus)throw sourceUnavailable();
     if(running.path_program_id!==syllabus.path_program_id)throw pathMismatch();
     const resolved=resolvePinoOccurrence(input.localDate,running.start_local_time,running.end_local_time);
-    if(resolved.weekday!==running.recurrence_weekday)throw weekdayMismatch();
+    if(!recurrenceWeekdays.includes(resolved.weekday))throw weekdayMismatch();
     if(input.capacityOverride!==undefined&&input.capacityOverride!==null&&(!Number.isInteger(input.capacityOverride)||input.capacityOverride<=0))throw invalid();
     return this.insertSession(context,{runningClassId:input.runningClassId,pathProgramId:running.path_program_id as CanonicalId<"path_program">,syllabusId:input.syllabusId,localDate:input.localDate,deliveryKind:input.deliveryKind??"open_studio",flexibleHome:input.flexibleHome??false,offers:input.offers??["explore"],startsAt:resolved.startsAt,endsAt:resolved.endsAt,bookingOpensAt:input.bookingOpensAt,bookingClosesAt:input.bookingClosesAt,capacity:running.default_capacity,capacityOverride:input.capacityOverride??null,status:input.status??"draft"},now);
   }

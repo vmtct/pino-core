@@ -13,6 +13,7 @@ async function fixture(){
   await db.batch([
     db.prepare(`INSERT INTO path_programs(id,code,display_name,created_at,updated_at) VALUES(?,?,?,?,?)`).bind(pathId,`founder-read-${sequence++}`,"Founder Read Path",at,at),
     db.prepare(`INSERT INTO running_classes(id,operational_name,recurrence_rule,timezone,default_duration_minutes,status,created_at,updated_at,path_program_id,recurrence_weekday,start_local_time,end_local_time,default_capacity) VALUES(?,?,'FREQ=WEEKLY','Asia/Ho_Chi_Minh',60,'active',?,?,?,6,'09:00','10:00',4)`).bind(runningId,"Founder Read Class",at,at,pathId),
+    db.prepare(`INSERT INTO running_class_weekdays(running_class_id,weekday) VALUES(?,6)`).bind(runningId),
     db.prepare(`INSERT INTO syllabi(id,path_program_id,curriculum_week,title,publication_status,created_at,updated_at) VALUES(?,?,?,'Founder Read Syllabus','published',?,?)`).bind(syllabusId,pathId,100+sequence,at,at),
     db.prepare(`INSERT INTO sessions(id,running_class_id,path_program_id,delivery_kind,flexible_home,starts_at,ends_at,booking_opens_at,booking_closes_at,capacity,status,created_at,updated_at,syllabus_id,local_date) VALUES(?,?,?,'open_studio',0,?,?,?,?,4,'open',?,?,?,?)`).bind(sessionId,runningId,pathId,start,end,new Date(now.valueOf()-3600000).toISOString(),close,at,at,syllabusId,start.slice(0,10)),
     db.prepare(`INSERT INTO session_access_offers(session_id,offer_type,created_at) VALUES(?,'explore',?)`).bind(sessionId,at),
