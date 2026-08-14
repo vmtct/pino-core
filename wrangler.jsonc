@@ -56,9 +56,15 @@
       "d1_databases": [
         {
           "binding": "DB",
-          "database_name": "pino-core-production",
-          "database_id": "00000000-0000-0000-0000-000000000003",
+          "database_name": "pino-core-prod",
+          "database_id": "2f26900d-ffa0-40aa-9d4e-01b72eb4bd71",
           "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "MEDIA",
+          "bucket_name": "pino-media"
         }
       ]
     }
