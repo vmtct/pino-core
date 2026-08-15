@@ -28,3 +28,6 @@ Before implementing business behavior, read the relevant feature spec and refere
 ## Proposals
 
 - `proposals/d1-observation.md`
+- `proposals/te-pa-operating-model.md`
+- `proposals/workforce-scheduling.md`
+- `proposals/staffing-demand-resolution.md`
