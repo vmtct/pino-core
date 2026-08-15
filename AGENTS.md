@@ -9,8 +9,20 @@ Before changing architecture or business behavior, read:
 1. `docs/system-context.md`
 2. `docs/principles.md`
 3. `docs/architecture.md`
-4. relevant accepted ADRs in `docs/adr/`
-5. relevant module source, migrations, and tests
+4. the relevant feature spec in `docs/features/`, when one exists
+5. relevant accepted ADRs in `docs/adr/`
+6. relevant module source, migrations, and tests
+
+## Feature-spec authority
+
+Feature specs separate product intent from implementation state.
+
+- `APPROVED` — founder-approved behavior and direct implementation authority unless superseded.
+- `RECONSTRUCTED` — current-state documentation derived from code/ADRs; useful for understanding reality, but not automatic authority for future changes.
+- `PROPOSED` — future proposal only; do not implement it merely because it exists in Git.
+- `SUPERSEDED` — historical only.
+
+Implementation state (`IMPLEMENTED`, `PARTIAL`, `NOT_STARTED`) is separate from spec authority. Never interpret `IMPLEMENTED` as proof that every reconstructed behavior has founder approval for future evolution.
 
 ## Non-negotiable invariants
 
@@ -27,13 +39,14 @@ Before changing architecture or business behavior, read:
 
 ## Change discipline
 
-For architecture-affecting work:
+For architecture-affecting or business-behavior work:
 
 1. identify the owning module/domain;
-2. identify the current ADR/invariant;
-3. implement the smallest coherent change;
-4. update tests and migrations as required;
-5. update architecture docs in the same change when the system model changes;
-6. record a new ADR when decision rationale changes.
+2. identify the relevant feature spec and its authority status;
+3. identify the current ADR/invariant;
+4. implement only approved behavior (or explicit current founder instruction);
+5. update tests and migrations as required;
+6. update feature/architecture docs in the same change when system behavior changes;
+7. record a new ADR when decision rationale changes.
 
 If documentation and executable behavior disagree materially, report the drift and investigate before broad refactoring.
