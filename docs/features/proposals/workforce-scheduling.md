@@ -13,72 +13,149 @@ code_modules:
 
 ## Intent
 
-Provide a canonical weekly scheduling model that derives staffing needs from PINO's actual learning timetable while keeping Founder policy, Manager scheduling, and Staff requests as separate responsibilities.
+Provide a canonical workforce scheduling model that derives staffing needs from PINO's actual learning timetable while keeping Founder policy, Manager scheduling, and Staff planning inputs as separate responsibilities.
 
-The goal is to let the Manager schedule real people without requiring them to remember Path-specific staffing rules each week.
+The model intentionally uses different planning cadences for Teachers and Assistants:
+
+- TE follows the class and is planned as a recurring monthly commitment.
+- TA follows the house and is planned as weekly operating capacity.
+
+The Manager remains the final scheduling authority. System-generated alignment and staffing recommendations should guide the Manager without silently becoming hard constraints unless an approved policy explicitly requires one.
 
 ## Current Business Baseline
 
-PINO currently plans two Pino Assistants (PA) as the daily operating baseline:
+PINO currently plans two Pino Assistant (PA) responsibilities as the daily operating baseline:
 
-- `PA-ACA`: shift-bound classroom/operations capacity.
+- `PA-ACA`: shift-bound classroom/operations capacity. In staff-facing UX this function may be called `TA`.
 - `PA-Reception`: shift-bound reception capacity, including arrival/parent handling and ArtChitect photo support; it may temporarily float into classroom support when reception load allows.
 
-`PA-Reception` is not guaranteed classroom headcount and must not be counted as a second committed classroom PA.
+`TA` is not a separate canonical Staff role from PA. It is the user-facing operating name for the `PA-ACA` function.
 
-Teachers (TE) are class-bound expertise capacity. They may be scheduled tightly to actual class windows rather than full operating shifts.
+`PA-Reception` is not guaranteed classroom headcount and must not be counted as a second committed classroom TA.
 
-## Proposed Behavior
+Teachers (TE) are class-bound expertise and relationship capacity. TE planning is monthly and should normally align closely to the actual class timetable, but this alignment is a recommendation rather than a universal hard scheduling constraint.
+
+### Current evening PA shift policy
+
+As of the current operating model, evening PA coverage uses one continuous shift:
+
+`17:30-21:00`
+
+The current evening policy does not open split or broken shifts. This should be represented as an active Shift Template / Founder policy rather than a permanent domain invariant so future operating windows can evolve without redesigning Workforce.
+
+## Proposed Responsibility Model
 
 ### Founder
 
-Founder configures staffing policy, not individual weekly assignments. Examples include:
+Founder configures staffing policy, not individual weekly/monthly assignments. Examples include:
 
 - center baseline PA demand;
+- active Shift Templates and whether split shifts are allowed;
 - Path-specific TE archetype and coverage expectations;
 - capacity thresholds;
-- whether simultaneous demand can share one TE;
+- whether simultaneous learning demand can share one TE;
 - fallback/degraded-service rules;
-- conditional PA support rules.
+- conditional PA support rules;
+- effective dates and policy versions.
 
 ### Manager
 
-Manager operates a weekly scheduling cycle:
+Manager finalizes real people against staffing demand.
 
-1. prepare the week;
-2. publish available Shift Offerings;
-3. collect Staff Shift Requests;
-4. lock requests at cutoff;
-5. review generated staffing demand against availability;
-6. create Final Shift Assignments and Coverage Assignments;
-7. publish the final schedule;
-8. manage explicit exceptions during the active week.
+Manager responsibilities include:
 
-### Staff
+- finalizing monthly TE coverage commitments;
+- finalizing weekly PA/TA assignments;
+- reviewing system suggestions and warnings;
+- resolving leave/absence-driven coverage gaps;
+- resolving TE requests for TA support;
+- publishing operating schedules;
+- recording explicit overrides when actual operations intentionally diverge from Founder policy.
 
-Staff registers requested availability/shifts before cutoff. The original request remains historically visible even when the Manager finalizes a different assignment.
+System recommendations must not silently redefine Manager authority. For example, a class scheduled `18:00-19:30` may produce a suggested TE coverage window of `18:00-19:30`, but a Manager-finalized `17:45-19:45` assignment should be allowed unless another approved rule forbids it. The system may warn or score the difference rather than reject it.
 
-## Proposed Domain Model
+### Teacher (TE)
 
-### Weekly Schedule Cycle
+TE does not use the same weekly shift-registration flow as TA.
 
-A per-week workforce lifecycle with proposed states:
+Before a month is finalized, TE may provide:
+
+- monthly recurring availability;
+- preferred classes/cohorts;
+- preferred time windows;
+- constraints or conflicts relevant to the upcoming month.
+
+These inputs help the system and Manager propose recurring class coverage. They do not give TE unilateral ownership of a class. Manager finalization remains authoritative.
+
+A finalized TE commitment should remain linked to the relevant recurring class/coverage source rather than becoming only a raw weekday/time record.
+
+### Assistant / TA
+
+TA uses weekly shift planning because TA represents shared house operating capacity rather than cohort relationship continuity.
+
+TA flow is:
+
+1. relevant weekly Shift Offerings are opened;
+2. TA registers requested available days/shifts;
+3. requests lock at cutoff;
+4. Manager finalizes assignments;
+5. the published week remains historically distinguishable from the original request.
+
+The current evening Shift Offering should use the full `17:30-21:00` window and should not be split into T1/T2 or other broken evening shifts while the current policy remains active.
+
+## Proposed Planning Lifecycles
+
+### Teacher Monthly Cycle
+
+A recurring monthly planning lifecycle, conceptually:
+
+`PREPARING -> COLLECTING_INPUT -> MANAGER_REVIEW -> PUBLISHED -> ACTIVE -> CLOSED`
+
+The monthly plan should primarily express recurring Teacher-to-class coverage commitments for the effective month.
+
+### PA Weekly Cycle
+
+A weekly operating-capacity lifecycle, conceptually:
 
 `PREPARING -> OPEN_FOR_REQUESTS -> REGISTRATION_LOCKED -> MANAGER_REVIEW -> PUBLISHED -> ACTIVE -> CLOSED`
 
+The weekly plan should primarily express full Shift Template assignments such as the current evening `17:30-21:00` shift.
+
+Both planning horizons should converge into one Daily Coverage view during operation.
+
+## Proposed Domain Model
+
+### Teacher Monthly Cycle
+
+The month-level planning lifecycle for recurring TE coverage.
+
+### Teacher Availability / Preference
+
+Teacher-provided planning input such as recurring availability or preferred class windows. This is not the final assignment.
+
+### Teacher Coverage Assignment
+
+The Manager-finalized recurring commitment of a qualified TE to a class/coverage source for an effective month. It may store a coverage interval that differs from the exact class interval when the Manager intentionally chooses a wider or different window.
+
+### Shift Template
+
+A Founder-controlled operating-time definition. The current evening template is `17:30-21:00` with split shifts disabled.
+
+### PA Weekly Cycle
+
+The week-level lifecycle for PA operating assignments.
+
 ### Shift Offering
 
-A concrete weekly/day instance of a Shift Master such as `S1`, `S2`, `C1`, `C2`, `T1`, or `T2`.
+A concrete weekly/day instance of an active Shift Template.
 
-Shift Master remains the static time dictionary; Shift Offering represents what is actually open in a given week.
+### PA Shift Request
 
-### Staff Shift Request
+What a PA/TA requests or declares as available for a weekly Shift Offering. It is editable until cutoff and retained after finalization.
 
-What a Staff member requests or declares as available. It is editable until cutoff and retained after finalization.
+### Final PA Shift Assignment
 
-### Final Shift Assignment
-
-What PINO actually assigns after Manager review. It is distinct from the Staff Shift Request.
+What PINO actually assigns after Manager review. It is distinct from the PA Shift Request.
 
 ### Coverage Demand
 
@@ -91,37 +168,68 @@ A system-generated statement that a time interval requires a capability or opera
 
 ### Coverage Assignment
 
-The concrete Staff member who satisfies a Coverage Demand for the relevant interval.
+A concrete Staff member satisfying Coverage Demand for the relevant interval. TE recurring monthly commitments and PA weekly shifts may both contribute to the Daily Coverage view, but their planning semantics remain distinct.
+
+### Staff Absence
+
+An operational record that a Staff member cannot cover one or more planned assignments/occurrences.
+
+Workforce does not currently model leave entitlement, paid/unpaid leave, medical proof, annual balances, or a Sick Leave policy. Optional reason values such as Personal, Sick, Emergency, or Other are metadata only.
+
+The original assignment must remain in history. Absence records why reality diverged from plan; coverage resolution records how PINO responded.
+
+### Staff Support Request
+
+A request for additional operating support while the requesting TE remains present. A TE may request TA support for a specific Session/date, for example due to learner load, D1/new learners, special activities, recording/evidence needs, or other operating reasons.
+
+A support request is not an absence and does not let the TE directly assign another Staff member. Manager resolves the request.
 
 ## Proposed Domain Rules
 
-- `Staff Shift Request != Final Shift Assignment`.
+- `Teacher planning != PA weekly shift planning`.
+- `Teacher Availability/Preference != Teacher Coverage Assignment`.
+- `PA Shift Request != Final PA Shift Assignment`.
 - `Staff Shift != Student Session`.
-- `Final Shift Assignment != Class Coverage Assignment`.
+- `Final PA Shift Assignment != Class Coverage Assignment`.
+- `TA` is the staff-facing name for the `PA-ACA` function, not a separate canonical Staff role.
 - PA is normally shift-bound shared operating capacity.
-- TE is normally class-bound expertise capacity.
+- TE is normally class-bound expertise and relationship capacity.
+- TE planning is monthly; PA/TA planning is weekly.
+- TE-to-class time alignment should be recommended and surfaced, not universally hard-enforced.
 - Multiple simultaneous classes do not automatically imply one PA per class.
 - `PA-Reception` is reception-primary and only conditionally borrowable as float capacity.
+- The current evening PA shift is `17:30-21:00` with no broken evening shift, but this belongs to effective Founder policy rather than permanent domain structure.
 - Manager assigns people; Manager does not silently redefine Founder staffing policy.
 - If Manager overrides a staffing gap or policy expectation, the override should be explicit and auditable.
+- A Staff Absence must not erase or rewrite the original planned assignment.
+- A TE Support Request means the TE remains scheduled/present and requests additional TA capacity; it must not be treated as leave.
 - Published schedules are historical snapshots. Later policy changes apply to future unpublished scheduling cycles, not retroactively.
 
 ## Staffing Policy Versioning
 
-Founder-defined staffing policies should be versioned and effective-dated. A generated Coverage Demand should retain the policy version that produced it so historical schedules remain explainable after policy changes.
+Founder-defined staffing policies and Shift Templates should be versioned/effective-dated where later changes would otherwise make historical schedules ambiguous.
+
+A generated Coverage Demand should retain the policy version that produced it so historical schedules remain explainable after policy changes.
 
 ## UX Implications
 
-The Manager planner should be demand-aware rather than a generic HR calendar. It should place learning timetable demand and human coverage on the same weekly timeline.
+The Manager planner should be demand-aware rather than a generic HR calendar.
 
-The Manager should be able to see:
+It should expose three complementary planning/operating surfaces:
 
-- class/room demand;
+1. **Monthly Teachers** — recurring class-oriented TE commitments, availability/preferences, alignment suggestions, and Manager finalization.
+2. **Weekly Assistants** — full PA/TA Shift Offerings, requests, and final assignments.
+3. **Daily Coverage** — the merged operational truth showing classes, TE coverage, PA baseline coverage, absences, support requests, uncovered demand, and explicit overrides.
+
+The Manager should be able to distinguish:
+
+- requested inputs versus finalized assignments;
+- class demand versus center operating demand;
 - two daily PA baseline responsibilities;
 - TE coverage windows;
 - uncovered demand;
 - conditional fallback/degraded coverage;
-- Staff requested shifts versus final assignments.
+- Staff Absence versus Staff Support Request.
 
 The UI should bring staffing obligations to the timetable rather than require the Manager to infer them from separate task lists.
 
@@ -131,9 +239,11 @@ Not defined until Founder approval. This proposal must not be used as implementa
 
 ## Non-goals
 
-- This proposal does not implement payroll or compensation.
+- This proposal does not implement payroll, leave entitlement, or compensation policy.
 - It does not make every class require a dedicated PA.
-- It does not put weekly Staff identity directly onto Running Class as canonical schedule truth.
+- It does not make `TA` a third canonical Staff role beside PA and TE.
+- It does not put permanent weekly Staff identity directly onto Running Class as canonical schedule truth.
+- It does not require TE coverage windows to exactly equal class start/end times.
 - It does not replace the existing Delivery model for Running Class and Session.
 
 ## Related
