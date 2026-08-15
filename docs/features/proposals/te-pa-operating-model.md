@@ -13,7 +13,7 @@ code_modules:
 
 ## Intent
 
-Define the human operating model that sits on top of PINO's curriculum and delivery architecture so staffing, recruitment, fallback, scheduling, and future policy automation use the same language.
+Define the human operating model that sits on top of PINO's curriculum and delivery architecture so staffing, recruitment, fallback, scheduling, absence handling, and future policy automation use the same language.
 
 ## Core Roles
 
@@ -21,25 +21,125 @@ Define the human operating model that sits on top of PINO's curriculum and deliv
 
 PA is the shift-bound operational backbone of PINO. The current daily baseline is two PA responsibilities:
 
-- `PA-ACA`: classroom/operations support across the active learning environment.
+- `PA-ACA`: classroom/operations support across the active learning environment. In staff-facing UX this function may be called `TA`.
 - `PA-Reception`: reception-primary support for arrivals, parents, visitors, and ArtChitect photo coverage; may temporarily float to classroom support when reception demand allows.
 
+`TA` is not a separate canonical Staff role. It is the operating/user-facing name for the `PA-ACA` function.
+
 PA staffing is center-level shared operating capacity rather than one PA per class.
+
+The current evening operating policy uses one continuous PA shift from `17:30-21:00` and does not open split/broken evening shifts. This should remain an effective Shift Template/policy rather than a permanent domain invariant.
 
 ### Teacher (TE)
 
 TE is the class-bound expertise and relationship layer. Long-run Premium delivery expects TE presence, but short TE absences should not automatically halt operation when standardized curriculum and qualified PA fallback can preserve continuity.
 
-TE may be scheduled tightly to class windows instead of full operating shifts.
+TE planning is monthly and should be anchored to recurring class commitments rather than weekly generic shifts. TE coverage should normally be scheduled close to actual class demand, but the system should recommend this alignment rather than universally hard-enforce exact start/end matching. Manager remains the final scheduling authority.
 
 ## Staffing Doctrine
 
-- PA is shift-bound.
-- TE is class-bound.
+- TE follows the class; TA follows the house.
+- PA is shift-bound shared operating capacity.
+- TE is class-bound expertise and relationship capacity.
+- TE planning is monthly because class continuity and recurring relationships matter.
+- TA/PA planning is weekly because it represents shared house operating capacity.
+- TE-to-class time alignment is a recommendation unless an approved policy explicitly makes a constraint hard.
 - TE is expected for the intended Premium experience, but not necessarily a hard blocker for one or two isolated absences.
 - A short fallback period is degraded-but-valid service, not the desired steady state.
 - Persistent TE absence is a Manager staffing/service-quality problem and should surface as an exception.
 - Additional PA presence improves experience, individual attention, evidence quality, transitions, and resilience; it does not automatically define minimum instructional viability.
+- `PA-Reception` is reception-primary and conditional float; it must not be treated as guaranteed classroom TA capacity.
+
+## Teacher Monthly Planning
+
+TE should not use the same weekly shift-registration flow as TA.
+
+Before a month is finalized, TE may provide:
+
+- recurring availability;
+- preferred classes/cohorts;
+- preferred time windows;
+- known conflicts or constraints.
+
+These are planning inputs, not self-assignment authority.
+
+The system may propose class-aligned recurring assignments by matching current timetable demand, TE capability, continuity, and availability/preferences. Manager reviews and finalizes the month.
+
+A finalized Teacher Coverage Assignment should remain linked to the relevant recurring class/coverage source and effective month. It may carry a Manager-selected coverage interval that is slightly wider or otherwise different from the exact class window.
+
+Example:
+
+```text
+Piano cohort A: 18:00-19:30
+System suggestion: TE Bao 18:00-19:30
+Manager finalizes: TE Bao 17:45-19:45
+```
+
+The latter may produce an informational warning or alignment score, but should not be rejected solely because it is not an exact match.
+
+## PA / TA Weekly Planning
+
+TA uses weekly operating planning.
+
+Current evening policy:
+
+```text
+EVENING PA SHIFT
+17:30-21:00
+splitAllowed = false
+```
+
+TA should request or register availability against the full active Shift Offering rather than opening broken sub-shifts such as T1/T2 under the current policy.
+
+Manager then finalizes the actual PA assignments for the week. The Staff request and final assignment remain distinct historical facts.
+
+## Leave / Absence
+
+PINO's current PTE operating model should not introduce a Sick Leave or leave-entitlement domain merely to support scheduling.
+
+The Workforce concept is `Staff Absence`: the Staff member reports that they cannot cover one or more planned assignment occurrences.
+
+Optional reason metadata may include values such as:
+
+- Personal;
+- Sick;
+- Emergency;
+- Other.
+
+These are descriptive reasons only. Workforce does not currently own annual leave balance, paid/unpaid status, medical proof, entitlement, or HR leave policy.
+
+A Staff Absence must not erase the original schedule. The original assignment records what was planned; Absence records why reality diverged; the subsequent coverage resolution records how PINO responded.
+
+This shared absence concept applies to both TE and PA, even though the affected coverage semantics differ.
+
+### TE absence
+
+A reported TE absence may create a class-specific coverage gap. Manager may resolve it using:
+
+- a qualified replacement TE;
+- an approved qualified TA/PA continuity fallback;
+- an explicit degraded-service override where policy permits.
+
+### PA / TA absence
+
+A reported `PA-ACA` absence creates a gap in the center's committed classroom/operations baseline. `PA-Reception` must not be silently converted into full ACA coverage. Any temporary reallocation or degraded operating state should be explicit.
+
+## TE Request for TA Support
+
+A TE may request additional TA support for a specific Session/date while still remaining present and responsible for the class.
+
+This is a separate operational flow from Leave / Absence.
+
+Possible reasons include:
+
+- higher learner load;
+- D1/new learners;
+- behavioral/regulation support;
+- special activity;
+- recording/evidence needs;
+- other operating complexity.
+
+A TE Support Request should create visible support demand for Manager review. The TE does not directly assign a TA, and the request must not automatically borrow `PA-Reception` away from reception-primary duties.
 
 ## Teacher Archetypes
 
@@ -155,9 +255,10 @@ A scheduling resolver should match Coverage Demand to Staff capability rather th
 
 Team OS should present role-specific work rather than a generic task manager:
 
-- PA: current shift, active rooms/classes, evidence, alerts, checkout obligations.
-- TE: assigned classes, students, curriculum focus, expert observations, and performance/creative depth.
-- Manager: staffing gaps, coverage, TE continuity, PA allocation, and overrides.
+- TA / `PA-ACA`: weekly shift requests, current full operating shift, active rooms/classes, evidence, alerts, and checkout obligations.
+- `PA-Reception`: weekly shift requests, reception-primary duties, arrivals/parents, AC photo support, and conditional float status.
+- TE: monthly class commitments, assigned Sessions/students, curriculum focus, expert observations, Report Leave, and Request TA Support.
+- Manager: monthly TE planning, weekly PA planning, staffing gaps, support requests, absences, continuity, and overrides.
 
 ## Acceptance Criteria
 
@@ -166,7 +267,10 @@ Not defined until Founder approval. This proposal must not be used as implementa
 ## Non-goals
 
 - This proposal does not define payroll rates as canonical domain rules.
+- It does not define leave entitlement or a Sick Leave policy.
+- It does not make `TA` a separate canonical role from PA.
 - It does not make TE optional as the intended long-run Premium staffing model.
+- It does not require TE start/end times to exactly equal class start/end times.
 - It does not create a separate staff hierarchy level for every capability.
 
 ## Related
