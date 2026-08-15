@@ -13,9 +13,11 @@ code_modules:
 
 ## Intent
 
-Translate the current learning timetable into explicit staffing demand without hard-coding one staff member per class or forcing Managers to infer headcount manually.
+Translate the current learning timetable into explicit staffing demand without hard-coding one Staff member per class or forcing Managers to infer headcount manually.
 
 This proposal is the bridge between Delivery (`RunningClass` / `Session`) and future Workforce scheduling.
+
+Coverage Demand is intentionally separate from planning cadence. TE demand may be resolved through monthly recurring class commitments while PA/TA demand may be resolved through weekly Shift Assignments. Both ultimately contribute to one Daily Coverage view.
 
 ## Proposed Flow
 
@@ -29,13 +31,23 @@ Founder Staffing Policy
 Coverage Demand Compiler
         |
         v
-Weekly Coverage Demand
+Weekly / Dated Coverage Demand
         |
-        v
-Manager Coverage Assignment
+        +-------------------------+
+        |                         |
+        v                         v
+TE monthly planning          PA weekly planning
+        |                         |
+        +------------+------------+
+                     |
+                     v
+            Manager finalization
+                     |
+                     v
+               Daily Coverage
 ```
 
-Delivery states what PINO is running. Founder policy states what human capability that delivery requires. The Manager selects which real Staff member satisfies the demand.
+Delivery states what PINO is running. Founder policy states what human capability that delivery requires. The Manager selects which real Staff member satisfies the demand and may finalize a coverage interval that differs from the system's preferred alignment when operationally appropriate.
 
 ## Coverage Demand
 
@@ -50,6 +62,8 @@ A Coverage Demand is a time-bounded requirement for a capability or operating re
 - staffing policy version;
 - whether demand is minimum, expected Premium, preferred support, or conditional float.
 
+Coverage Demand describes what human capability the operation needs. It does not dictate whether that need is staffed through a monthly recurring TE commitment, a weekly PA shift, a short-term replacement, or an explicit Manager override.
+
 ## Demand Classes
 
 ### Center Baseline Demand
@@ -59,13 +73,21 @@ Each operating day currently produces two PA responsibilities independent of cla
 - one `PA-ACA` operating responsibility;
 - one `PA-Reception` operating responsibility.
 
+In staff-facing UX, the `PA-ACA` function may be called `TA`. `TA` is not a separate canonical role.
+
 These are center-level shared capacities and must not be multiplied automatically by simultaneous classes.
 
 `PA-Reception` remains reception-primary. Conditional float availability is not equivalent to guaranteed classroom coverage.
 
+Under the current evening operating policy, these responsibilities are normally resolved through one continuous `17:30-21:00` PA Shift Template with split/broken evening shifts disabled. This is effective Founder policy, not a permanent domain invariant.
+
 ### Teacher Demand
 
 TE demand is normally generated from the active learning topology and Founder staffing policy rather than from a generic rule such as `one RunningClass = one TE`.
+
+TE demand should normally produce system recommendations aligned closely to the actual class interval. Exact class-time alignment is not universally a hard constraint: Manager may intentionally finalize a wider or differently bounded TE coverage interval unless another approved policy forbids it.
+
+TE demand is generally resolved into monthly recurring class commitments because Teacher continuity and class relationship matter more than generic weekly labor availability.
 
 ## Path-specific Resolution
 
@@ -90,7 +112,7 @@ Resolved demand:
 EARLY_YEARS_TE 18:00-20:30 x1
 ```
 
-The overlap itself must not automatically generate an additional PA demand.
+The overlap itself must not automatically generate an additional PA/TA demand.
 
 ### PianoHouse
 
@@ -103,13 +125,15 @@ PI cohort A 18:00-19:30 -> PIANO_TE x1
 PI cohort B 19:30-21:00 -> PIANO_TE x1
 ```
 
+The Manager may finalize one qualified TE against both consecutive obligations while preserving the fact that there are two class-derived demands.
+
 The later cohort should remain available for older secondary, high-school, and adult learners rather than being treated as a scheduling defect solely because it is less suitable for younger children.
 
 ### ArtChitect
 
 ArtChitect demand should reflect active studio/room coverage rather than assuming synchronized whole-class instruction. When multiple AC learners or timetable entries effectively form one continuous room operating window under one mentor capacity, policy may resolve them into one `AC_CREATIVE_MENTOR` coverage interval.
 
-Routine AC arrival/photo support does not create a dedicated classroom PA requirement because `PA-Reception` can provide that support while remaining reception-primary, subject to real reception load.
+Routine AC arrival/photo support does not create a dedicated classroom TA requirement because `PA-Reception` can provide that support while remaining reception-primary, subject to real reception load.
 
 ## Capacity Semantics
 
@@ -117,9 +141,63 @@ The demand compiler should distinguish at least conceptually:
 
 - instructional capacity: learner load one TE can manage at acceptable baseline quality;
 - room/physical capacity;
-- experience support: additional PA attention that improves service but is not necessarily minimum viable instructional capacity.
+- experience support: additional TA/PA attention that improves service but is not necessarily minimum viable instructional capacity.
 
 Concurrency alone is not sufficient evidence that more Staff are required.
+
+## Planning Cadence Semantics
+
+Coverage Demand and Staff planning cadence are different concepts.
+
+### TE
+
+- class-oriented;
+- recurring monthly commitment;
+- system may use TE availability/preferences and continuity to recommend assignments;
+- Manager finalizes actual recurring coverage;
+- recommended TE timing should normally align closely to class demand but may be overridden.
+
+### PA / TA
+
+- house-oriented;
+- weekly shift planning;
+- Staff requests available Shift Offerings;
+- Manager finalizes actual weekly assignments;
+- current evening Shift Offering is one continuous `17:30-21:00` block with no split shift while current policy remains active.
+
+Both are rendered together in the Daily Coverage view.
+
+## Staff Absence and Reality Divergence
+
+A planned assignment and an actual absence must remain separate historical facts.
+
+When a TE or PA reports Leave / Absence:
+
+- the original assignment remains recorded;
+- the affected occurrence is marked unavailable/absent;
+- relevant Coverage Demand becomes unresolved until explicitly resolved;
+- Manager may assign a replacement, use an approved fallback, or record an explicit degraded-service/operating override.
+
+Workforce does not currently need a Sick Leave policy, annual leave balance, paid/unpaid status, medical evidence, or entitlement model. Optional reason metadata such as Personal, Sick, Emergency, or Other is descriptive only.
+
+`PA-Reception` must not automatically satisfy an absent `PA-ACA` / TA baseline. Any temporary reallocation is a Manager decision and should remain explainable.
+
+## TE Request for TA Support
+
+A TE may remain present yet request additional TA support for a specific Session/date.
+
+This should create support demand that is conceptually different from absence-driven replacement demand.
+
+Examples of support reasons include:
+
+- high learner load;
+- D1/new learners;
+- behavioral/regulation support;
+- special activity;
+- recording/evidence needs;
+- other operating complexity.
+
+The TE requests support; Manager decides whether and how to assign available TA capacity. `PA-Reception` must not be silently borrowed as guaranteed TA coverage.
 
 ## Fallback and Service State
 
@@ -130,7 +208,9 @@ Founder policy may distinguish:
 - tolerated short fallback window;
 - persistent staffing gap requiring Manager escalation.
 
-For example, a TE absence for one or two isolated sessions may permit a qualified PA/curriculum fallback and produce a degraded-but-valid service state. Persistent TE absence should remain an unresolved staffing/service-quality exception rather than silently becoming the normal model.
+For example, a TE absence for one or two isolated Sessions may permit a qualified PA/TA plus standardized-curriculum fallback and produce a degraded-but-valid service state. Persistent TE absence should remain an unresolved staffing/service-quality exception rather than silently becoming the normal model.
+
+Fallback policy may vary by Path and capability. A standardized Little Piner Session and an advanced Piano Session need not have the same continuity floor.
 
 ## Room Dependency
 
@@ -141,11 +221,18 @@ Until that exists, room-based merge rules remain proposal-level business logic a
 ## Proposed Domain Rules
 
 - Do not infer staffing quantity from class count alone.
+- Coverage Demand does not determine Staff planning cadence by itself.
+- TE demand is generally resolved through monthly class-oriented commitments; PA/TA demand is generally resolved through weekly house-oriented shifts.
+- Do not treat `TA` as a separate canonical role from PA; it is the staff-facing name for the `PA-ACA` function.
 - Do not treat `PA-Reception` as guaranteed classroom headcount.
 - Do not assign a specific person inside Founder staffing policy.
 - Do not attach permanent weekly Staff identity directly to `RunningClass` as schedule truth.
 - Preserve demand provenance so a Manager can understand which timetable facts and policy version created each requirement.
-- Published week demand/coverage should remain historically explainable after later policy changes.
+- TE-to-class time alignment should be recommended/surfaced, not universally hard-enforced.
+- A Staff Absence must not erase the original planned assignment.
+- A TE Support Request must not be interpreted as TE absence.
+- The current `17:30-21:00` no-split PA evening shift is an effective policy/template, not a timeless domain invariant.
+- Published demand/coverage should remain historically explainable after later policy changes.
 
 ## UX Implications
 
@@ -155,10 +242,15 @@ A useful visual distinction is:
 
 - class/room demand;
 - center PA baseline;
-- TE coverage;
+- monthly TE recurring coverage;
+- weekly PA/TA shift coverage;
 - preferred support;
 - conditional float;
+- reported absence;
+- support request;
 - uncovered or degraded coverage.
+
+The planning UI should separate Monthly Teachers and Weekly Assistants, while the operational Daily Coverage view should merge both into one timeline so Manager can act on real coverage rather than on the planning mechanism that produced it.
 
 ## Acceptance Criteria
 
@@ -167,8 +259,11 @@ Not defined until Founder approval. This proposal must not be used as implementa
 ## Non-goals
 
 - This proposal does not implement an optimization algorithm that automatically chooses Staff.
+- It does not implement payroll or leave-entitlement policy.
+- It does not require exact class-time alignment for every TE assignment.
 - It does not require rolling delivery for PianoHouse.
 - It does not create extra PA demand merely because Little Piner cohorts overlap.
+- It does not make `TA` a separate canonical role from PA.
 
 ## Related
 
