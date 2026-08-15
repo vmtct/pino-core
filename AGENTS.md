@@ -13,6 +13,8 @@ Before changing architecture or business behavior, read:
 5. relevant accepted ADRs in `docs/adr/`
 6. relevant module source, migrations, and tests
 
+Before changing local development tooling, application launch behavior, ports, worktree conventions, or cross-repository local setup, also read `docs/local-development.md`.
+
 ## Feature-spec authority
 
 Feature specs separate product intent from implementation state.
@@ -36,6 +38,7 @@ Implementation state (`IMPLEMENTED`, `PARTIAL`, `NOT_STARTED`) is separate from 
 - `pino-web` and `pino-team-os` are application surfaces, not alternate owners of Core domain rules.
 - Notion remains valid only for explicitly unmigrated operational/CMS domains. Never assume that “Notion” or “D1” is globally authoritative without checking domain ownership.
 - A material architecture change requires documentation. If it changes an accepted decision, add a new ADR that supersedes the prior record rather than editing history silently.
+- Local development tooling must not silently reset, stash, force-checkout, merge, delete repositories, or deploy production state.
 
 ## Change discipline
 
