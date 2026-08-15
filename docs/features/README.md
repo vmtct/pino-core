@@ -29,10 +29,10 @@ Before implementing business behavior, read the relevant feature spec and refere
 
 - `approved/piner-member-space.md`
 - `approved/piner-authentication.md`
+- `approved/piner-home-state-engine.md`
 
 ## Proposals
 
-- `proposals/piner-home-state-engine.md`
 - `proposals/d1-observation.md`
 - `proposals/te-pa-operating-model.md`
 - `proposals/workforce-scheduling.md`
