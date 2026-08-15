@@ -66,6 +66,25 @@ function Stop-All {
   Write-Host "Stopped PINO Local processes started by this launcher." -ForegroundColor Green
 }
 
+function Wait-ForPort([int]$Port,$Process,[int]$TimeoutSeconds = 30) {
+  $deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+  while ((Get-Date) -lt $deadline) {
+    if (Port-InUse $Port) { return $true }
+    try {
+      if ($Process.HasExited) { return $false }
+    } catch {}
+    Start-Sleep -Seconds 1
+  }
+  return (Port-InUse $Port)
+}
+
+function Show-LogTail([string]$Log,[int]$Lines = 12) {
+  if (!(Test-Path $Log)) { return }
+  Write-Host ""
+  Write-Host "Last log lines:" -ForegroundColor DarkGray
+  Get-Content $Log -Tail $Lines -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
+}
+
 function Start-NodeApp([string]$Key,[string]$Path,[int]$Port,[string]$Command,[string]$Url) {
   if (!(Test-Path $Path)) { throw "Local app not found: $Path" }
   $git = Git-Info $Path
@@ -99,12 +118,18 @@ function Start-NodeApp([string]$Key,[string]$Path,[int]$Port,[string]$Command,[s
   $process = Start-Process -FilePath $runner -PassThru -WindowStyle Minimized
   Set-Content (Join-Path $stateDir "$Key.pid") $process.Id -Encoding ASCII
 
-  Start-Sleep -Seconds 3
-  if (Port-InUse $Port) {
+  Write-Host "Starting... waiting for port $Port (up to 30 seconds)" -ForegroundColor DarkGray
+  if (Wait-ForPort $Port $process 30) {
     Write-Host "Running on port $Port" -ForegroundColor Green
     if ($Url) { Start-Process $Url }
   } else {
-    Write-Host "Process started but port $Port is not listening yet. Check: $log" -ForegroundColor Yellow
+    if ($process.HasExited) {
+      Write-Host "Startup failed: local process exited before port $Port became ready." -ForegroundColor Red
+    } else {
+      Write-Host "Startup timed out: port $Port did not become ready within 30 seconds." -ForegroundColor Yellow
+    }
+    Write-Host "Log: $log" -ForegroundColor Yellow
+    Show-LogTail $log
   }
 }
 
