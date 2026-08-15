@@ -1,0 +1,244 @@
+param(
+  [ValidateSet('menu','status','stop','start-web','start-team','start-core','draft-founder-docs','draft-workforce','full')]
+  [string]$Action = 'menu',
+  [string]$Root = 'C:\PINO'
+)
+
+$ErrorActionPreference = 'Stop'
+$configPath = Join-Path $PSScriptRoot 'pino-local.config.json'
+if (!(Test-Path $configPath)) { throw "Missing config: $configPath" }
+$config = Get-Content $configPath -Raw | ConvertFrom-Json
+$stateDir = Join-Path $Root '.local\state'
+$logDir = Join-Path $Root '.local\logs'
+$workspaceDir = Join-Path $Root '.local\workspaces'
+New-Item -ItemType Directory -Force -Path $stateDir,$logDir,$workspaceDir | Out-Null
+
+function Repo-Path([string]$Name) {
+  $repo = $config.repos.$Name
+  if (!$repo) { return $null }
+  return Join-Path $Root $repo.target
+}
+
+function Git-Info([string]$Path) {
+  if (!(Test-Path $Path)) { return @{exists=$false} }
+  try {
+    $inside = (& git -C $Path rev-parse --is-inside-work-tree 2>$null).Trim()
+    if ($inside -ne 'true') { return @{exists=$true; git=$false} }
+    $branch = (& git -C $Path branch --show-current 2>$null).Trim()
+    $dirtyLines = @(& git -C $Path status --porcelain 2>$null)
+    $origin = (& git -C $Path remote get-url origin 2>$null).Trim()
+    return @{exists=$true;git=$true;branch=$branch;dirty=($dirtyLines.Count -gt 0);origin=$origin}
+  } catch {
+    return @{exists=$true;git=$false}
+  }
+}
+
+function Port-InUse([int]$Port) {
+  return [bool](Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction SilentlyContinue)
+}
+
+function Ensure-Dependencies([string]$Path) {
+  if (Test-Path (Join-Path $Path 'node_modules')) { return }
+  Write-Host "Installing dependencies once for this local workspace..." -ForegroundColor Yellow
+  if (Test-Path (Join-Path $Path 'package-lock.json')) {
+    & npm --prefix $Path ci
+  } else {
+    & npm --prefix $Path install
+  }
+  if ($LASTEXITCODE -ne 0) { throw "Dependency install failed for $Path" }
+}
+
+function Stop-Key([string]$Key) {
+  $pidFile = Join-Path $stateDir "$Key.pid"
+  if (!(Test-Path $pidFile)) { return }
+  $pidValue = (Get-Content $pidFile -Raw).Trim()
+  if ($pidValue -match '^\d+$') {
+    & taskkill /PID $pidValue /T /F 2>$null | Out-Null
+  }
+  Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+}
+
+function Stop-All {
+  Get-ChildItem $stateDir -Filter '*.pid' -ErrorAction SilentlyContinue | ForEach-Object {
+    $key = $_.BaseName
+    Stop-Key $key
+  }
+  Write-Host "Stopped PINO Local processes started by this launcher." -ForegroundColor Green
+}
+
+function Start-NodeApp([string]$Key,[string]$Path,[int]$Port,[string]$Command,[string]$Url) {
+  if (!(Test-Path $Path)) { throw "Local app not found: $Path" }
+  $git = Git-Info $Path
+  if (!$git.git) { throw "Not a Git working copy: $Path" }
+
+  Write-Host ""
+  Write-Host "$Key" -ForegroundColor Cyan
+  Write-Host "Path:   $Path"
+  Write-Host "Branch: $($git.branch)"
+  if ($git.dirty) {
+    Write-Host "State:  LOCAL CHANGES PRESENT (preserved; launcher will not stash/reset)" -ForegroundColor Yellow
+  } else {
+    Write-Host "State:  clean" -ForegroundColor Green
+  }
+
+  if (Port-InUse $Port) {
+    Write-Host "Port $Port is already in use. Opening the requested URL without changing processes." -ForegroundColor Yellow
+    if ($Url) { Start-Process $Url }
+    return
+  }
+
+  Ensure-Dependencies $Path
+  $log = Join-Path $logDir "$Key.log"
+  $runner = Join-Path $stateDir "$Key-run.cmd"
+  @(
+    '@echo off',
+    "cd /d `"$Path`"",
+    "$Command >> `"$log`" 2>&1"
+  ) | Set-Content $runner -Encoding ASCII
+
+  $process = Start-Process -FilePath $runner -PassThru -WindowStyle Minimized
+  Set-Content (Join-Path $stateDir "$Key.pid") $process.Id -Encoding ASCII
+
+  Start-Sleep -Seconds 3
+  if (Port-InUse $Port) {
+    Write-Host "Running on port $Port" -ForegroundColor Green
+    if ($Url) { Start-Process $Url }
+  } else {
+    Write-Host "Process started but port $Port is not listening yet. Check: $log" -ForegroundColor Yellow
+  }
+}
+
+function Find-ExistingWorktree([string]$Repo,[string]$Branch) {
+  $lines = @(& git -C $Repo worktree list --porcelain 2>$null)
+  $currentPath = $null
+  foreach ($line in $lines) {
+    if ($line -like 'worktree *') { $currentPath = $line.Substring(9) }
+    if ($line -eq "branch refs/heads/$Branch" -and $currentPath) { return $currentPath }
+  }
+  return $null
+}
+
+function Ensure-DraftWorkspace($Draft) {
+  $repo = Repo-Path $Draft.repo
+  if (!(Test-Path $repo)) { throw "Repository not installed: $($Draft.repo)" }
+
+  $existing = Find-ExistingWorktree $repo $Draft.branch
+  if ($existing) { return $existing }
+
+  $target = Join-Path $workspaceDir "$($Draft.repo)-$($Draft.key)"
+  if (Test-Path $target) { return $target }
+
+  Write-Host "Preparing isolated local draft: $($Draft.label)" -ForegroundColor Cyan
+  & git -C $repo fetch origin $Draft.branch
+  if ($LASTEXITCODE -ne 0) { throw "Cannot fetch origin/$($Draft.branch)" }
+
+  & git -C $repo show-ref --verify --quiet "refs/heads/$($Draft.branch)"
+  if ($LASTEXITCODE -eq 0) {
+    & git -C $repo worktree add $target $Draft.branch
+  } else {
+    & git -C $repo worktree add -b $Draft.branch $target "origin/$($Draft.branch)"
+  }
+  if ($LASTEXITCODE -ne 0) { throw "Could not create worktree for $($Draft.branch)" }
+  return $target
+}
+
+function Start-Draft([string]$Key) {
+  $draft = $config.drafts | Where-Object { $_.key -eq $Key } | Select-Object -First 1
+  if (!$draft) { throw "Unknown draft: $Key" }
+  $path = Ensure-DraftWorkspace $draft
+  Write-Host "Mode:   $($draft.badge)" -ForegroundColor Magenta
+  Start-NodeApp "draft-$Key" $path ([int]$draft.port) "npm run dev -- -p $($draft.port)" "http://localhost:$($draft.port)$($draft.route)"
+}
+
+function Show-Status {
+  Write-Host ""
+  Write-Host "PINO LOCAL STATUS" -ForegroundColor Cyan
+  Write-Host "Root: $Root" -ForegroundColor DarkGray
+  Write-Host ""
+  $rows = @(
+    @{label='PINO Core';repo='pino-core';port=8787},
+    @{label='PINO Web';repo='pino-web';port=3000},
+    @{label='Team OS';repo='pino-team-os';port=3001}
+  )
+  foreach ($row in $rows) {
+    $path = Repo-Path $row.repo
+    $git = Git-Info $path
+    if (!$git.exists) {
+      Write-Host ("{0,-12} NOT INSTALLED" -f $row.label) -ForegroundColor Yellow
+      continue
+    }
+    $state = if ($git.dirty) {'local changes'} else {'clean'}
+    $running = if (Port-InUse $row.port) {"running :$($row.port)"} else {'stopped'}
+    Write-Host ("{0,-12} {1,-34} {2,-14} {3}" -f $row.label,$git.branch,$state,$running)
+  }
+  Write-Host ""
+  foreach ($app in $config.reservedApps) {
+    Write-Host ("{0,-12} {1} (reserved port {2})" -f $app.name,$app.status,$app.port) -ForegroundColor DarkGray
+  }
+  Write-Host ""
+  Write-Host "Drafts available:" -ForegroundColor DarkGray
+  foreach ($draft in $config.drafts) {
+    Write-Host "- $($draft.label): $($draft.badge)"
+  }
+}
+
+function Show-Menu {
+  while ($true) {
+    Clear-Host
+    Write-Host "====================================" -ForegroundColor DarkGray
+    Write-Host "             PINO LOCAL             " -ForegroundColor Cyan
+    Write-Host "====================================" -ForegroundColor DarkGray
+    Write-Host ""
+    Write-Host "APPLICATIONS"
+    Write-Host " 1  PINO Web        current local state   :3000"
+    Write-Host " 2  Team OS         current local state   :3001"
+    Write-Host " 3  PINO Core       local platform        :8787"
+    Write-Host ""
+    Write-Host "FOUNDER REVIEW"
+    Write-Host " 4  Founder Docs    LOCAL PREVIEW"
+    Write-Host " 5  Workforce       PROTOTYPE / MOCK DATA"
+    Write-Host ""
+    Write-Host "RESERVED"
+    Write-Host "    Piner :3002 | Afterwork :3003 | Pinoria :3004"
+    Write-Host ""
+    Write-Host "SYSTEM"
+    Write-Host " 6  Full current stack"
+    Write-Host " 7  Status"
+    Write-Host " 8  Stop PINO Local"
+    Write-Host " 0  Exit"
+    Write-Host ""
+    $choice = Read-Host 'Choose'
+    switch ($choice) {
+      '1' { Start-NodeApp 'web' (Repo-Path 'pino-web') 3000 'npm run dev -- -p 3000' 'http://localhost:3000'; Read-Host 'Press Enter' }
+      '2' { Start-NodeApp 'team-os' (Repo-Path 'pino-team-os') 3001 'npm run dev -- -p 3001' 'http://localhost:3001'; Read-Host 'Press Enter' }
+      '3' { Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787'; Read-Host 'Press Enter' }
+      '4' { Start-Draft 'founder-docs'; Read-Host 'Press Enter' }
+      '5' { Start-Draft 'workforce'; Read-Host 'Press Enter' }
+      '6' {
+        Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787'
+        Start-NodeApp 'web' (Repo-Path 'pino-web') 3000 'npm run dev -- -p 3000' 'http://localhost:3000'
+        Start-NodeApp 'team-os' (Repo-Path 'pino-team-os') 3001 'npm run dev -- -p 3001' 'http://localhost:3001'
+        Read-Host 'Press Enter'
+      }
+      '7' { Show-Status; Read-Host 'Press Enter' }
+      '8' { Stop-All; Read-Host 'Press Enter' }
+      '0' { return }
+    }
+  }
+}
+
+switch ($Action) {
+  'menu' { Show-Menu }
+  'status' { Show-Status }
+  'stop' { Stop-All }
+  'start-web' { Start-NodeApp 'web' (Repo-Path 'pino-web') 3000 'npm run dev -- -p 3000' 'http://localhost:3000' }
+  'start-team' { Start-NodeApp 'team-os' (Repo-Path 'pino-team-os') 3001 'npm run dev -- -p 3001' 'http://localhost:3001' }
+  'start-core' { Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787' }
+  'draft-founder-docs' { Start-Draft 'founder-docs' }
+  'draft-workforce' { Start-Draft 'workforce' }
+  'full' {
+    Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787'
+    Start-NodeApp 'web' (Repo-Path 'pino-web') 3000 'npm run dev -- -p 3000' 'http://localhost:3000'
+    Start-NodeApp 'team-os' (Repo-Path 'pino-team-os') 3001 'npm run dev -- -p 3001' 'http://localhost:3001'
+  }
+}
