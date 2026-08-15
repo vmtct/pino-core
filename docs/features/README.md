@@ -28,6 +28,7 @@ Before implementing business behavior, read the relevant feature spec and refere
 ## Approved
 
 - `approved/piner-member-space.md`
+- `approved/piner-authentication.md`
 
 ## Proposals
 
