@@ -25,6 +25,10 @@ Before implementing business behavior, read the relevant feature spec and refere
 - `current/identity-trial.md`
 - `current/membership-access-booking.md`
 
+## Approved
+
+- `approved/piner-member-space.md`
+
 ## Proposals
 
 - `proposals/d1-observation.md`
