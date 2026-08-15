@@ -33,6 +33,7 @@ Before implementing business behavior, read the relevant feature spec and refere
 
 ## Proposals
 
+- `proposals/piner-journey-architecture.md`
 - `proposals/d1-observation.md`
 - `proposals/te-pa-operating-model.md`
 - `proposals/workforce-scheduling.md`
