@@ -1,0 +1,59 @@
+{
+  "root": "C:\\PINO",
+  "ports": {
+    "core": 8787,
+    "web": 3000,
+    "teamOs": 3001,
+    "piner": 3002,
+    "afterwork": 3003,
+    "pinoria": 3004
+  },
+  "repos": {
+    "pino-core": {
+      "kind": "platform",
+      "target": "platform\\pino-core",
+      "candidates": [
+        "${USERPROFILE}\\Documents\\pino-core"
+      ]
+    },
+    "pino-web": {
+      "kind": "app",
+      "target": "apps\\pino-web",
+      "candidates": [
+        "${USERPROFILE}\\Documents\\pino-web"
+      ]
+    },
+    "pino-team-os": {
+      "kind": "app",
+      "target": "apps\\pino-team-os",
+      "candidates": [
+        "${USERPROFILE}\\Documents\\pino-team-os"
+      ]
+    }
+  },
+  "reservedApps": [
+    {"name":"Piner","target":"apps\\piner","port":3002,"status":"NOT_STARTED"},
+    {"name":"Afterwork","target":"apps\\afterwork","port":3003,"status":"NOT_STARTED"},
+    {"name":"Pinoria","target":"apps\\pinoria","port":3004,"status":"NOT_STARTED"}
+  ],
+  "drafts": [
+    {
+      "key": "founder-docs",
+      "label": "Founder Docs",
+      "repo": "pino-team-os",
+      "branch": "feat/founder-docs-local-preview",
+      "route": "/founder/docs",
+      "port": 3001,
+      "badge": "LOCAL PREVIEW"
+    },
+    {
+      "key": "workforce",
+      "label": "Workforce Draft",
+      "repo": "pino-team-os",
+      "branch": "feat/workforce-scheduling-prototype",
+      "route": "/founder/workforce",
+      "port": 3001,
+      "badge": "PROTOTYPE / MOCK DATA"
+    }
+  ]
+}
