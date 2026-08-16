@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('menu','status','stop','start-web','start-team','start-core','draft-founder-docs','draft-workforce','full')]
+  [ValidateSet('menu','status','stop','start-web','start-team','start-core','draft-founder-docs','draft-workforce','draft-piner','full')]
   [string]$Action = 'menu',
   [string]$Root = 'C:\PINO'
 )
@@ -278,14 +278,15 @@ function Show-Menu {
     Write-Host "FOUNDER REVIEW"
     Write-Host " 4  Founder Docs    LOCAL PREVIEW"
     Write-Host " 5  Workforce       PROTOTYPE / MOCK DATA"
+    Write-Host " 6  Piner Space     PROTOTYPE / MOCK DATA  :3002"
     Write-Host ""
     Write-Host "RESERVED"
-    Write-Host "    Piner :3002 | Afterwork :3003 | Pinoria :3004"
+    Write-Host "    Piner app :3002 | Afterwork :3003 | Pinoria :3004"
     Write-Host ""
     Write-Host "SYSTEM"
-    Write-Host " 6  Full current stack"
-    Write-Host " 7  Status"
-    Write-Host " 8  Stop PINO Local"
+    Write-Host " 7  Full current stack"
+    Write-Host " 8  Status"
+    Write-Host " 9  Stop PINO Local"
     Write-Host " 0  Exit"
     Write-Host ""
     $choice = Read-Host 'Choose'
@@ -295,14 +296,15 @@ function Show-Menu {
       '3' { Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787'; Read-Host 'Press Enter' }
       '4' { Start-Draft 'founder-docs'; Read-Host 'Press Enter' }
       '5' { Start-Draft 'workforce'; Read-Host 'Press Enter' }
-      '6' {
+      '6' { Start-Draft 'piner-member-space'; Read-Host 'Press Enter' }
+      '7' {
         Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787'
         Start-NodeApp 'web' (Repo-Path 'pino-web') 3000 'npm run dev -- -p 3000' 'http://localhost:3000'
         Start-NodeApp 'team-os' (Repo-Path 'pino-team-os') 3001 'npm run dev -- -p 3001' 'http://localhost:3001'
         Read-Host 'Press Enter'
       }
-      '7' { Show-Status; Read-Host 'Press Enter' }
-      '8' { Stop-All; Read-Host 'Press Enter' }
+      '8' { Show-Status; Read-Host 'Press Enter' }
+      '9' { Stop-All; Read-Host 'Press Enter' }
       '0' { return }
     }
   }
@@ -317,6 +319,7 @@ switch ($Action) {
   'start-core' { Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787' }
   'draft-founder-docs' { Start-Draft 'founder-docs' }
   'draft-workforce' { Start-Draft 'workforce' }
+  'draft-piner' { Start-Draft 'piner-member-space' }
   'full' {
     Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787'
     Start-NodeApp 'web' (Repo-Path 'pino-web') 3000 'npm run dev -- -p 3000' 'http://localhost:3000'
