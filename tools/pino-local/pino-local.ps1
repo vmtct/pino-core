@@ -85,7 +85,7 @@ function Show-LogTail([string]$Log,[int]$Lines = 12) {
   Get-Content $Log -Tail $Lines -ErrorAction SilentlyContinue | ForEach-Object { Write-Host "  $_" -ForegroundColor DarkGray }
 }
 
-function Start-NodeApp([string]$Key,[string]$Path,[int]$Port,[string]$Command,[string]$Url) {
+function Start-NodeApp([string]$Key,[string]$Path,[int]$Port,[string]$Command,[string]$Url,$Environment = $null) {
   if (!(Test-Path $Path)) { throw "Local app not found: $Path" }
   $git = Git-Info $Path
   if (!$git.git) { throw "Not a Git working copy: $Path" }
@@ -109,11 +109,17 @@ function Start-NodeApp([string]$Key,[string]$Path,[int]$Port,[string]$Command,[s
   Ensure-Dependencies $Path
   $log = Join-Path $logDir "$Key.log"
   $runner = Join-Path $stateDir "$Key-run.cmd"
-  @(
+  $runnerLines = @(
     '@echo off',
-    "cd /d `"$Path`"",
-    "$Command >> `"$log`" 2>&1"
-  ) | Set-Content $runner -Encoding ASCII
+    "cd /d `"$Path`""
+  )
+  if ($Environment) {
+    foreach ($entry in $Environment.GetEnumerator()) {
+      $runnerLines += "set `"$($entry.Key)=$($entry.Value)`""
+    }
+  }
+  $runnerLines += "$Command >> `"$log`" 2>&1"
+  $runnerLines | Set-Content $runner -Encoding ASCII
 
   $process = Start-Process -FilePath $runner -PassThru -WindowStyle Minimized
   Set-Content (Join-Path $stateDir "$Key.pid") $process.Id -Encoding ASCII
@@ -143,15 +149,42 @@ function Find-ExistingWorktree([string]$Repo,[string]$Branch) {
   return $null
 }
 
+function Refresh-DraftWorkspace([string]$Repo,[string]$Path,[string]$Branch) {
+  Write-Host "Refreshing draft branch: $Branch" -ForegroundColor DarkGray
+  & git -C $Repo fetch origin $Branch
+  if ($LASTEXITCODE -ne 0) { throw "Cannot fetch origin/$Branch" }
+
+  $git = Git-Info $Path
+  if (!$git.git) { throw "Draft workspace is not a Git working copy: $Path" }
+  if ($git.branch -ne $Branch) { throw "Draft workspace branch mismatch at $Path. Expected $Branch, found $($git.branch)." }
+
+  if ($git.dirty) {
+    Write-Host "Draft workspace has local changes; preserving them and skipping auto-update: $Path" -ForegroundColor Yellow
+    return
+  }
+
+  & git -C $Path merge --ff-only "origin/$Branch"
+  if ($LASTEXITCODE -ne 0) { throw "Could not fast-forward $Branch in $Path" }
+}
+
 function Ensure-DraftWorkspace($Draft) {
   $repo = Repo-Path $Draft.repo
   if (!(Test-Path $repo)) { throw "Repository not installed: $($Draft.repo)" }
 
   $existing = Find-ExistingWorktree $repo $Draft.branch
-  if ($existing) { return $existing }
+  if ($existing) {
+    Refresh-DraftWorkspace $repo $existing $Draft.branch
+    return $existing
+  }
 
   $target = Join-Path $workspaceDir "$($Draft.repo)-$($Draft.key)"
-  if (Test-Path $target) { return $target }
+  if (Test-Path $target) {
+    $git = Git-Info $target
+    if (!$git.git) { throw "Workspace path already exists but is not a Git worktree: $target" }
+    if ($git.branch -ne $Draft.branch) { throw "Workspace path already exists on branch $($git.branch), expected $($Draft.branch): $target" }
+    Refresh-DraftWorkspace $repo $target $Draft.branch
+    return $target
+  }
 
   Write-Host "Preparing isolated local draft: $($Draft.label)" -ForegroundColor Cyan
   & git -C $repo fetch origin $Draft.branch
@@ -164,15 +197,38 @@ function Ensure-DraftWorkspace($Draft) {
     & git -C $repo worktree add -b $Draft.branch $target "origin/$($Draft.branch)"
   }
   if ($LASTEXITCODE -ne 0) { throw "Could not create worktree for $($Draft.branch)" }
+
+  Refresh-DraftWorkspace $repo $target $Draft.branch
   return $target
+}
+
+function Ensure-DraftCompanions($Draft) {
+  $environment = @{}
+  if (!$Draft.companions) { return $environment }
+
+  foreach ($companion in @($Draft.companions)) {
+    $companionDraft = [pscustomobject]@{
+      key = $Draft.key
+      label = "$($Draft.label) companion"
+      repo = $companion.repo
+      branch = $companion.branch
+    }
+    $companionPath = Ensure-DraftWorkspace $companionDraft
+    if ($companion.env) {
+      $environment[$companion.env] = $companionPath
+      Write-Host "$($companion.env): $companionPath" -ForegroundColor DarkGray
+    }
+  }
+  return $environment
 }
 
 function Start-Draft([string]$Key) {
   $draft = $config.drafts | Where-Object { $_.key -eq $Key } | Select-Object -First 1
   if (!$draft) { throw "Unknown draft: $Key" }
   $path = Ensure-DraftWorkspace $draft
+  $environment = Ensure-DraftCompanions $draft
   Write-Host "Mode:   $($draft.badge)" -ForegroundColor Magenta
-  Start-NodeApp "draft-$Key" $path ([int]$draft.port) "npm run dev -- -p $($draft.port)" "http://localhost:$($draft.port)$($draft.route)"
+  Start-NodeApp "draft-$Key" $path ([int]$draft.port) "npm run dev -- -p $($draft.port)" "http://localhost:$($draft.port)$($draft.route)" $environment
 }
 
 function Show-Status {
