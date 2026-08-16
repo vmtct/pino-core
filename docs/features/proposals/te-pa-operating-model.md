@@ -208,6 +208,24 @@ Priority characteristics:
 
 A technically strong artist who is passive, closed, or purely corrective may be a weaker fit than a moderately stronger communicator with good aesthetic judgment and creative curiosity.
 
+## Enrollment versus schedule semantics
+
+`Rolling enrollment` and `schedule flexibility` are separate concepts and must not be represented by one overloaded `rolling` flag.
+
+### Enrollment mode
+
+Current Premium model uses rolling entry: a Student may begin/upgrade Premium at any valid time rather than waiting for a course intake boundary, Term boundary, or the start of a repertoire block.
+
+### Attendance / schedule mode
+
+After enrollment, the Path determines how the Student participates in time:
+
+- PianoHouse: rolling-entry + fixed recurring time slot/cohort.
+- ArtChitect: rolling-entry + flexible studio-window attendance.
+- Little Piner: rolling-entry while operating through its configured cohort/session topology.
+
+Staffing and coverage must derive from the actual schedule/attendance mode rather than assuming rolling enrollment means free arrival at any time.
+
 ## Path Delivery Topology
 
 ### Little Piner
@@ -223,11 +241,23 @@ The two cohorts may share one Early Years TE across the overlap. The overlap its
 
 ### PianoHouse
 
-PianoHouse currently uses clear fixed cohorts rather than rolling entry.
+PianoHouse uses rolling enrollment into clear fixed recurring cohorts/time slots.
+
+A Student may upgrade or begin Premium without waiting for the beginning of a formal course/repertoire cycle, but then chooses/holds a configured recurring slot such as `18:00-19:30` or `19:30-21:00` according to the active delivery policy.
+
+Therefore:
+
+- rolling enrollment does not mean flexible arrival time;
+- the cohort/time window remains operationally explicit;
+- learners within the same cohort may still be at different learner-relative Journey states because they can enter at different points in the repertoire rotation.
 
 The later `19:30-21:00` cohort is not inherently a weak product slot; it is poorly fitted for younger children but appropriate for older secondary students, high-school students, and adults. The cohort model should remain clear to support expansion into those groups.
 
 ### ArtChitect
+
+ArtChitect uses rolling enrollment with a more flexible studio-window attendance model.
+
+Within an active studio operating window, different Students may arrive at different valid times (for example around `18:00`, `19:00`, or `19:30`) while the room remains open and capacity/policy permits. Exact allowed arrival windows, duration, capacity, and checkout semantics should remain explicit policy rather than being inferred from the word `rolling`.
 
 ArtChitect behaves more like a studio/room-demand model than a synchronized cohort. Learners may be at different curriculum states while one Creative Mentor TE manages the room and rotates attention.
 
@@ -260,6 +290,8 @@ Team OS should present role-specific work rather than a generic task manager:
 - TE: monthly class commitments, assigned Sessions/students, curriculum focus, expert observations, Report Leave, and Request TA Support.
 - Manager: monthly TE planning, weekly PA planning, staffing gaps, support requests, absences, continuity, and overrides.
 
+Scheduling UI must distinguish fixed-slot cohort coverage from flexible studio-window coverage; neither should be inferred from enrollment timing.
+
 ## Acceptance Criteria
 
 Not defined until Founder approval. This proposal must not be used as implementation authority.
@@ -272,8 +304,10 @@ Not defined until Founder approval. This proposal must not be used as implementa
 - It does not make TE optional as the intended long-run Premium staffing model.
 - It does not require TE start/end times to exactly equal class start/end times.
 - It does not create a separate staff hierarchy level for every capability.
+- It does not equate rolling enrollment with flexible arrival/attendance scheduling.
 
 ## Related
 
 - `workforce-scheduling.md`
 - `staffing-demand-resolution.md`
+- `../approved/piner-journey-architecture.md`
