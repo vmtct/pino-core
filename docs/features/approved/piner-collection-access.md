@@ -13,92 +13,151 @@ code_modules:
 
 ## Intent
 
-Make Free versus Premium Collection value legible without violating the durable-ownership doctrine for items a learner has already earned or created.
+Make Free versus Premium Collection value legible without fragmenting one learner outcome into separate Free/Premium sections and without violating durable ownership for content the learner has already earned or created.
 
 Collection is not a raw Evidence feed. It is the learner-facing record of intentionally surfaced creations, recordings, milestones, moments, and durable Artifacts.
 
-## Two visible lanes
+## Group by learner item / outcome
 
-Piner Collection should distinguish at least conceptually between:
+The primary Collection grouping is the learner-facing item/outcome, not the access tier.
 
-- Free Collection; and
-- Premium Collection.
+Examples:
 
-This is a product/access distinction, not a requirement for two separate storage systems.
+- one artwork;
+- one Open Studio creation;
+- one project;
+- one performance/recording milestone;
+- one meaningful Little Piner moment.
 
-Core may store one canonical item/ownership model with entitlement/provenance metadata while Piner renders the appropriate lanes.
+A single Collection item may contain multiple learner-facing representations/media.
+
+Example:
+
+`Chú cá màu cam`
+
+may contain:
+
+- artwork photo — Free;
+- learner-with-artwork photo — Free;
+- curated portfolio photo / richer representation — Premium.
+
+Piner should show these as one Collection item. Access gating is applied inside the item at representation/media level.
+
+This explicitly supersedes the prior UI direction of rendering separate `Free Collection` and `Premium Collection` lanes as the primary grouping.
+
+Free/Premium remains valid entitlement/provenance metadata; it is not the information architecture of the Collection screen.
+
+## Item and representation semantics
+
+Conceptually separate:
+
+### Collection Item
+
+The durable learner-facing outcome/context.
+
+It may retain semantics such as:
+
+- learner owner;
+- title/type;
+- source Path/Session/Journey context;
+- date/time;
+- relationship to Artifact/Achievement where applicable;
+- durable ownership/history state.
+
+### Collection Representation / Media
+
+A renderable child belonging to that item, for example:
+
+- image;
+- curated image;
+- recording;
+- video;
+- detail photo;
+- portfolio treatment;
+- future physical/digital representation.
+
+Each child representation may carry access/provenance semantics equivalent to:
+
+- Free-access;
+- Premium-access;
+- created/unlocked during Trial;
+- durable/retained after access expiry where ownership has already vested;
+- preview/locked when not currently entitled.
+
+Exact schema names remain implementation work.
 
 ## Free learner
 
-A learner who has only Free/Open Studio access can open owned Free Collection items normally.
+A Free learner can open Free-access representations inside an item normally.
 
-Premium Collection may be previewed as an aspirational lane, but unowned Premium content must appear locked and must not be represented as if the learner already owns it.
+Premium representations inside the same item may remain visible as locked previews when that creates useful aspiration.
 
-A locked Premium preview may route to a moderate Premium-discovery CTA.
+The entire item must not be hidden or duplicated merely because one child representation is Premium.
 
-Free Collection must remain useful on its own rather than being visually dominated by locks.
+A locked Premium child may route to a moderate Premium-discovery CTA.
+
+Free Collection must remain useful and understandable without being visually dominated by locks.
 
 ## Active Trial Premium
 
 Trial uses real Premium product behavior rather than a demo shell.
 
-Premium Collection items legitimately created/earned during Trial are accessible and should carry a light Trial indicator where useful for parent comprehension.
+Premium representations legitimately available during Trial are accessible and may carry a light `Trial` indicator where useful for Parent comprehension.
 
-The Trial screen may include a moderate Premium continuation CTA, but the CTA must not falsely imply that already earned durable achievement will be deleted if the family does not convert.
+The Trial screen may include a moderate Premium continuation CTA, but it must not imply that already earned durable outcomes will be deleted if the family does not convert.
 
 ## Active Premium
 
-Active Premium can access owned Free and Premium Collection items according to normal visibility/privacy policy.
+Active Premium can access Free and Premium representations according to canonical entitlement, ownership, visibility, and privacy policy.
+
+Access tier does not require duplicating the parent Collection item.
 
 ## Expired Trial / expired Premium
 
-Expiry blocks new Premium progression and future entitlement-gated unlocks, but it does not revoke durable ownership of previously earned/created Collection items.
+Expiry blocks new Premium progression and future entitlement-gated content, but it does not revoke durable ownership of previously earned/created Collection content.
 
 Therefore:
 
-- owned prior Premium/Trial items remain viewable;
-- future/unowned Premium previews remain locked;
-- the screen should explicitly communicate that progression/access has ended;
+- owned historical item context remains visible;
+- previously vested Premium representations remain viewable;
+- future/unowned Premium representations remain locked;
+- the screen explicitly communicates that new progression/access has ended;
 - a clear Premium continuation CTA may be shown.
 
 Doctrine remains:
 
 > Access expires. Achievement does not.
 
-`locked future Premium content` and `owned historical Premium item` are different states and must not be conflated.
+`locked future Premium representation` and `owned historical Premium representation` are different states and must not be conflated.
 
-## Item provenance
+## Relationship to Evidence
 
-A learner-facing Collection item should be able to retain semantics equivalent to:
+Evidence remains operational/canonical proof of what occurred.
 
-- learner owner;
-- Free or Premium provenance/access lane;
-- source Path/Session/Journey context when relevant;
-- whether the item was created during Trial when useful for UX/audit interpretation;
-- durable ownership status;
-- relation to Evidence/Achievement/Artifact where applicable.
+Collection consumes intentionally learner-facing outcomes and media; it does not expose raw Staff evidence queues, approval notes, audit logs, or every uploaded file automatically.
 
-Exact schema names remain implementation work.
+One Collection item may be composed from one or more approved source Evidence records without making those Evidence records the user-facing information architecture.
 
 ## CTA behavior
 
 Premium CTAs should remain proportional to context:
 
-- Free: explicit but non-hostile discovery CTA;
+- Free: explicit but non-hostile discovery CTA when a Premium child is locked;
 - Trial: light continuation CTA;
-- Expired: clearer resume/continue CTA because progression is visibly locked;
+- Expired: clearer resume/continue CTA because new access is visibly locked;
 - Active Premium: no unnecessary upsell inside normal Collection use.
 
 Future plan/pricing comparison may follow a SaaS-style comparison and in-place upgrade pattern when pricing/payment policy is approved.
 
 ## Acceptance Criteria
 
-- Free owned items remain fully usable without Premium.
-- Unowned Premium preview content appears locked for Free learners.
-- Trial-created Premium items are accessible during Trial and may carry a light Trial badge.
-- Expired Trial/Premium still exposes owned historical Premium items while new/future Premium progression remains locked.
+- Collection is grouped by learner item/outcome rather than separate Free/Premium lanes.
+- One item can contain both Free and Premium representations.
+- A Free learner can open Free representations while Premium representations inside the same item remain locked.
+- Trial can open Premium representations with a light Trial indicator where useful.
+- Expired Trial/Premium still exposes previously vested historical Premium representations while new/future Premium content remains locked.
 - Premium locking never hides a learner-owned historical Achievement merely because current access expired.
-- Collection does not expose raw internal staff Evidence/audit workflow as learner content.
+- Collection does not expose raw internal Staff Evidence/audit workflow as learner content.
 
 ## Related
 
