@@ -42,14 +42,19 @@ Neither application surface may redefine a Core-owned canonical domain rule mere
 
 ## Documentation authority
 
-For architectural intent, use this precedence:
+Different documents own different kinds of authority:
 
-1. Founder-approved constraints captured in the repository
-2. accepted ADRs, unless superseded
-3. current architecture and principle documents
-4. executable source and tests
-5. repo-local operational notes and historical documentation
+- Founder-approved Feature Specs define approved product/business behavior.
+- Accepted ADRs define accepted architecture decisions and their rationale/history.
+- Architecture and Principle documents define cross-cutting system invariants and working rules.
+- Reconstructed Feature Specs, executable source, migrations, and tests describe current implementation reality.
 
-When an accepted ADR and current implementation materially disagree, treat it as architecture drift to investigate rather than silently choosing one side.
+There is no safe rule that one document type silently wins every cross-type disagreement.
 
-See `system-context.md`, `principles.md`, and `adr/` for the cross-repository authority model and decision history.
+Before implementation, agents must read the minimum relevant authority set and perform an explicit conflict check. If two authoritative sources materially disagree, implementation stops until the conflict is reconciled through a Founder decision, an updated approved spec, a superseding ADR, or another explicit authority change.
+
+Recency, file location, implementation convenience, or document type alone must not be used to infer a winner.
+
+When current implementation disagrees with an approved Feature Spec or accepted architecture decision, treat that as drift to investigate rather than silently choosing the code. When an older ADR records a decision that has been intentionally changed, preserve the old ADR and add an explicit superseding ADR for the changed boundary.
+
+See `system-context.md`, `principles.md`, `features/README.md`, and `adr/` for the cross-repository authority model and decision history.
