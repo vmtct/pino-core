@@ -138,6 +138,36 @@ Collection consumes intentionally learner-facing outcomes and media; it does not
 
 One Collection item may be composed from one or more approved source Evidence records without making those Evidence records the user-facing information architecture.
 
+## Practice submission promotion boundary
+
+A home-practice recording submitted from a Practice Resource is not automatically a Collection item or Collection representation.
+
+Initial semantics remain:
+
+`Practice submission -> Evidence candidate`.
+
+The recording may stay internal/operational indefinitely and never appear in Collection.
+
+If PINO intentionally chooses that recording as a learner-facing outcome, a separate curation/publish decision promotes or references it into Collection semantics.
+
+Conceptual flow:
+
+`Practice submission -> Evidence candidate -> optional Staff/system curation decision -> learner-facing Collection item/representation`.
+
+The curation step must preserve the distinction between:
+
+- the raw learner submission/evidence record;
+- staff review/assessment/audit state; and
+- the learner-facing Collection projection.
+
+Collection must not surface internal review notes, rejection reasons, evidence queues, or audit history merely because the underlying media came from a practice submission.
+
+A decision to keep a submission as `Evidence only` is a valid terminal product outcome for Collection purposes: the recording remains useful operationally, while the learner's Collection does not change.
+
+If a practice recording is curated into Collection, the learner-facing item should retain meaningful context such as song/resource, practice page/section, date, and relevant Journey context where useful, without implying automatic curriculum progression.
+
+Curation into Collection does not itself increase a Journey level or create an Achievement unless those separate canonical rules also occur.
+
 ## CTA behavior
 
 Premium CTAs should remain proportional to context:
@@ -149,6 +179,15 @@ Premium CTAs should remain proportional to context:
 
 Future plan/pricing comparison may follow a SaaS-style comparison and in-place upgrade pattern when pricing/payment policy is approved.
 
+## Prototype direction
+
+V11 of the local Piner prototype validates two concerns together:
+
+1. richer item-detail rendering for mixed Free/Premium, Trial, active Premium, and retained expired history; and
+2. the Practice Submission -> Evidence Candidate -> optional Collection curation boundary.
+
+The prototype includes a Staff-boundary control only for product review. That control is not intended as the final Team OS UI.
+
 ## Acceptance Criteria
 
 - Collection is grouped by learner item/outcome rather than separate Free/Premium lanes.
@@ -158,6 +197,10 @@ Future plan/pricing comparison may follow a SaaS-style comparison and in-place u
 - Expired Trial/Premium still exposes previously vested historical Premium representations while new/future Premium content remains locked.
 - Premium locking never hides a learner-owned historical Achievement merely because current access expired.
 - Collection does not expose raw internal Staff Evidence/audit workflow as learner content.
+- A Practice submission begins as an Evidence candidate and does not automatically appear in Collection.
+- Keeping a Practice submission as Evidence-only leaves Collection unchanged.
+- An explicit curation/publish decision may surface a Practice recording as learner-facing Collection media/item.
+- Curating a recording into Collection does not automatically level up Journey or award an Achievement.
 
 ## Related
 
@@ -165,3 +208,4 @@ Future plan/pricing comparison may follow a SaaS-style comparison and in-place u
 - `piner-journey-architecture.md`
 - `piner-journey-surface-semantics.md`
 - `piner-home-state-engine.md`
+- `piner-practice-resources.md`
