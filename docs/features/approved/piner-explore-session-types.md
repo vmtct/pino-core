@@ -20,7 +20,7 @@ Make the Explore surface show two distinct kinds of bookable physical experience
 
 Both may appear together in Piner Explore. They must be visually distinguishable because they express different access propositions even when both ultimately create canonical Bookings.
 
-This spec extends the approved Piner Explore direction. It does not change the existing Free Open Studio Booking lifecycle in `piner-open-studio-request-flow.md`.
+This spec extends the approved Piner Explore direction. It does not change the existing Free Open Studio Booking lifecycle in `piner-open-studio-request-flow.md` except where this document explicitly defines Trial/Premium booking policy.
 
 ## Product doctrine
 
@@ -51,7 +51,7 @@ For Free learners, the approved rules remain in force:
 - Parent/Staff cancellation without deleting history;
 - confirmed weekly claim behavior as defined by the approved Booking flow.
 
-For Trial/Premium learners, Piner must still ask Core for the applicable Explore entitlement/eligibility instead of inventing local pass quantities.
+For Trial/Premium learners, Open Studio participates in the Trial/Premium booking policy defined below rather than inheriting the Free rule automatically.
 
 ## PREMIUM_SESSION
 
@@ -74,13 +74,39 @@ If the Student does not currently have Premium access:
 
 The blocked interaction should feel like an entitlement boundary, not an error state.
 
-## Trial behavior
-
-PINO's current approved doctrine treats `TRIAL_PREMIUM` as real Premium product access rather than a demo shell.
-
-Therefore, unless a later approved benefit policy explicitly excludes Trial from a specific Premium Session, Piner may treat active Trial Premium as valid Premium access for this session family.
-
 Expired Trial/Premium is not active Premium access.
+
+## Trial booking policy
+
+Active Trial Premium is intentionally more permissive for Explore participation.
+
+During an active Trial weekly window:
+
+- the Student may register multiple Bookings;
+- both `OPEN_STUDIO` and `PREMIUM_SESSION` may be booked when otherwise eligible;
+- there is no one-booking shared quota for Trial;
+- each registration still creates its own canonical Booking and still requires normal confirmation/capacity handling;
+- cancellation/rejection preserves Booking history.
+
+This policy does not imply unlimited capacity, permission to violate schedule-conflict rules, or automatic confirmation. Those remain separate canonical constraints where applicable.
+
+Trial remains real Premium product access rather than a demo shell.
+
+## Active Premium booking policy
+
+For active paid Premium, including a learner who re-enrolls after Trial, Explore uses one shared Booking quota per weekly window.
+
+Approved baseline:
+
+- maximum one active Explore Booking in the weekly window;
+- `OPEN_STUDIO` and `PREMIUM_SESSION` use the same quota;
+- a Booking occupies that quota from `PENDING` through `CONFIRMED`;
+- attempting to register another session while one Booking is active is blocked regardless of session type;
+- `CANCELLED` or `REJECTED` Bookings remain in history but no longer occupy the active quota slot.
+
+This prevents a learner from holding one Open Studio Booking plus one Premium Session Booking simultaneously and treating them as separate allowances.
+
+The exact future relationship between attendance/no-show and any consumed-week semantics may be refined separately. The current product invariant is the shared one-active-Booking weekly quota.
 
 ## Visual distinction
 
@@ -114,49 +140,50 @@ Use:
 
 This does not collapse Booking(PENDING) into confirmation. After registration, the UI must still show that the Booking is waiting for PINO confirmation until Staff confirms it.
 
-## Premium quantities and concurrency
+## Expired access CTA
 
-This spec does **not** define:
+When an expired Trial/Premium learner taps `Đăng ký` on a Premium Session:
 
-- an unlimited Premium Session entitlement;
-- a fixed number of Premium Sessions per week/month;
-- a Premium pass ledger;
-- a one-active-Premium-Booking rule;
-- pricing or payment behavior.
+- no Booking is created;
+- Piner shows the Premium-required state;
+- the continuation CTA must open the Premium continuation/re-enrollment flow rather than silently failing or routing to an inert control.
 
-Those remain Core entitlement-policy decisions and must not be inferred from the UI.
-
-The existing `one active Booking at a time` rule approved for Free applies to Free Open Studio semantics only unless later authority explicitly extends it.
+The learner may still use eligible Free Open Studio under the approved Free policy while Premium learning access remains expired.
 
 ## Canonical implementation gate
 
-Current Core reconstructed access-offer storage predates this explicit learner-facing `PREMIUM_SESSION` family.
+Current Core reconstructed access-offer storage predates this explicit learner-facing `PREMIUM_SESSION` family and the Trial/Premium shared quota policy.
 
-Production implementation must give this access class a canonical Core representation rather than storing it only as a Piner/TOS label.
+Production implementation must give these access classes and quota decisions a canonical Core representation rather than storing them only as Piner/TOS labels.
 
 Before runtime implementation, reconcile the final Core representation with:
 
 - Session / access-offer modeling;
-- Premium entitlement evaluation;
+- Trial versus active paid Premium entitlement evaluation;
 - Booking access-decision evidence;
+- weekly quota evaluation;
 - capacity allocation;
-- any future Premium quantity/concurrency policy.
+- cancellation/rejection release behavior.
 
-The visual prototype may proceed before that schema decision, but frontend labels must not become the source of truth.
+The visual prototype may proceed before that schema decision, but frontend labels and counters must not become the source of truth.
 
 ## Acceptance Criteria
 
 - Explore shows both Open Studio and Premium Session cards in one upcoming-session surface.
 - The two session families are visually distinguishable.
-- Every session card uses `Đăng ký` as the primary registration CTA.
+- Every session card visibly renders `Đăng ký` as the primary registration CTA.
 - Eligible Open Studio registration continues to use canonical Booking lifecycle semantics.
 - A Student with valid Premium access can begin registration for a Premium Session.
-- A Student without Premium access who taps `Đăng ký` on a Premium Session sees a Premium-required message and upgrade/discovery CTA; no Booking is created.
+- A Student without Premium access who taps `Đăng ký` on a Premium Session sees a Premium-required message and upgrade/continuation CTA; no Booking is created.
+- Expired Premium continuation CTA opens a real continuation/re-enrollment interaction rather than doing nothing.
 - Non-Premium learners can still see and use eligible Open Studio options.
+- Trial Premium can create multiple Bookings in the same weekly window across Open Studio and Premium Session.
+- Active paid Premium, including re-enrolled learners, can hold at most one active Booking in the weekly window across both session types.
+- A second paid-Premium registration attempt is blocked whether the existing active Booking is Open Studio or Premium Session.
+- Cancelled/rejected Booking history remains retained while no longer occupying the active paid-Premium quota slot.
 - `PENDING` remains distinct from `CONFIRMED` after registration.
 - Cancellation/rejection retain Booking history and actor provenance.
-- Piner does not invent Premium Session quota, concurrency, pricing, or payment rules.
-- Production implementation does not encode Premium Session eligibility purely in frontend presentation metadata.
+- Production implementation does not encode Premium Session eligibility or booking quota purely in frontend presentation metadata.
 
 ## Prototype
 
@@ -164,9 +191,11 @@ V13 of the local Piner prototype validates:
 
 - mixed Open Studio + Premium Session listing;
 - distinct visual treatment;
-- `Đăng ký` CTA for both;
-- Premium access gate with upgrade CTA;
+- visible `Đăng ký` CTA for both;
+- Premium access gate with working expired continuation CTA;
 - Booking(PENDING) flow for eligible registration;
+- multiple concurrent Trial bookings in one week;
+- one shared active Booking quota for active paid Premium across Open Studio + Premium Session;
 - existing Free active-booking/weekly blocker semantics for Open Studio;
 - cancellation/rejection history semantics.
 
