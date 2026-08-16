@@ -15,7 +15,7 @@ code_modules:
 
 Define one shared Practice Resource model for Piano learning surfaces so Little Piner Piano Starter resources, PianoHouse Journey resources, and PianoHouse Specialty resources do not become separate content systems.
 
-The learner should experience one consistent practice player while resource family, curriculum context, unlock rules, and presentation metadata distinguish Starter, Journey, and Specialty content.
+The learner should experience one consistent practice player while resource family, curriculum context, page access, unlock rules, and presentation metadata distinguish Starter, Journey, and Specialty content.
 
 The practice player is primarily a convenient at-home continuation of the physical learning system already used at PINO. It is not intended to become a general-purpose notation editor or a separate digital curriculum format.
 
@@ -43,29 +43,37 @@ A Practice Resource should support semantics equivalent to:
 - Path / track / piece / song context where relevant;
 - resource family: `STARTER`, `JOURNEY`, or `SPECIALTY`;
 - learner-facing title and progress/context label;
-- notation / score sheet image asset;
-- paired keyboard / hand-position worksheet image asset;
-- optional reference audio;
-- unlock/access policy reference;
+- one or more ordered practice pages;
+- unlock/access policy reference at resource/page level where needed;
 - publish state and presentation metadata;
 - whether practice recording submission is supported.
 
 Exact schema and API names remain implementation work.
 
-## Standard paired-image grammar
+## Practice pages
 
-For the approved Piano practice format, the primary authoring contract is a pair of images:
+A Practice Resource may contain multiple ordered pages belonging to the same song/piece.
 
-1. `sheetImage` — the complete notation sheet;
-2. `worksheetImage` — the complete keyboard / fingering mapping sheet.
+Each page supports:
 
-Current production grammar is fixed as follows:
+- required notation / score sheet image;
+- optional paired keyboard / hand-position worksheet image;
+- optional reference audio;
+- page order/index;
+- page-level access/unlock state where required.
 
-- both images use the same `176:250` aspect ratio;
-- both images contain the same number of vertically aligned learning rows;
-- the current standard contains 8 equal rows;
-- each notation row maps directly to the corresponding worksheet row;
-- the worksheet uses a common layout grammar across this resource family.
+A page may intentionally have no worksheet. Piner must render that page as sheet-only rather than inventing a blank worksheet or forcing Founder to upload a placeholder.
+
+The current product example uses four pages in one song, with page 4 demonstrating a sheet-only page.
+
+## Standard image grammar
+
+For the approved Piano practice format, each uploaded sheet or worksheet image uses the current standardized physical-sheet grammar:
+
+- aspect ratio `176:250`;
+- 8 equal horizontal learning rows;
+- when a worksheet exists for a page, its row 1..8 maps directly to sheet row 1..8;
+- the worksheet uses the same common layout grammar across this resource family.
 
 Founder/TOS should not require manual row-coordinate mapping for this standard format. Matching is structural because the authoring templates already guarantee row alignment.
 
@@ -118,28 +126,48 @@ If the device is portrait, Piner should prompt the user to rotate the phone befo
 
 Exact browser/orientation-lock implementation remains technical work; the product behavior is that the main score workspace is landscape-oriented.
 
-### Paired viewport
+### Page navigation
 
-When the worksheet is visible, the landscape workspace is divided into two horizontal halves:
+The player exposes the ordered pages belonging to the Practice Resource, for example `Trang 1`, `Trang 2`, `Trang 3`, `Trang 4`.
 
-- one half renders the notation sheet;
-- one half renders the keyboard / fingering worksheet.
+Page navigation should communicate whether a page is:
 
-The two assets must share one vertical scroll viewport so the matching rows remain synchronized automatically while the learner scrolls.
+- accessible;
+- locked by current access state; or
+- sheet-only because no worksheet is authored for that page.
 
-The approved standard does not require two independent scroll states or JS row-matching logic. The paired assets are authored to the same dimensions and row grammar, so one shared scroll surface is the preferred implementation.
+Changing page does not create a different Practice Resource or merge progress between unrelated resources.
+
+### Phrase-first vertical viewer
+
+The approved learner-facing layout prioritizes notation readability over showing two full pages side by side.
+
+For the current 8-row image grammar, the viewer derives eight phrase rows from the complete source images without requiring Founder to upload eight separate crops.
+
+For each row:
+
+1. the notation row is shown full available width;
+2. when the page has a worksheet and worksheet visibility is enabled, the matching worksheet row appears directly underneath;
+3. the next notation row follows below.
+
+The page uses one vertical scroll surface.
+
+This keeps the score large and readable while preserving immediate row-to-row correspondence with the physical keyboard worksheet.
+
+The crop/viewport behavior is presentation logic over complete page assets; the source of truth remains the full Founder-managed images.
 
 ### Worksheet visibility
 
-The learner may hide or show the worksheet.
+The learner may hide or show the worksheet when one exists for the active page.
 
 When hidden:
 
-- the notation sheet expands to use the practice viewport;
+- only notation rows remain;
+- notation keeps the full practice width;
 - audio and recording tools remain available;
 - hiding the worksheet does not change progress or access state.
 
-This supports both guided learning and a lower-support practice mode without creating separate resource objects.
+If the active page has no worksheet, the UI should communicate `sheet only` and should not present a misleading worksheet toggle as if content were missing.
 
 ## Left-hand Premium gating
 
@@ -149,10 +177,10 @@ This geometry is Founder-approved as a fixed convention for this resource family
 
 When left-hand guidance is not included in the learner's current entitlement:
 
-- the worksheet remains visible;
-- the left 50% of the worksheet is hard-blurred / masked;
+- the worksheet row remains visible;
+- the left 50% is hard-blurred/masked strongly enough that fingering, keys, labels, or other instructional detail behind the mask cannot be meaningfully read;
 - the right-hand portion remains readable;
-- a moderate contextual CTA may explain that full two-hand guidance is available with Premium.
+- a clearly visible contextual CTA explains that full two-hand guidance is available with Premium.
 
 The approved initial implementation should use the fixed `left 50%` rule rather than adding per-resource crop/region configuration.
 
@@ -160,15 +188,33 @@ Because the worksheet authoring grammar is standardized, Founder should not be a
 
 If a future worksheet family breaks this common grammar, that requires a separate configuration decision rather than silently weakening this invariant.
 
+## Expired Trial page retention
+
+For an expired Trial learner who has already practiced a song/resource:
+
+- `Trang 1` remains viewable as retained practice history;
+- pages from `Trang 2` onward are access-gated until Premium is resumed;
+- locked pages should remain visible in page navigation so the continuation path is understandable;
+- selecting a locked page shows an explicit access-ended state and a proportionate Premium continuation CTA rather than silently failing;
+- resuming Premium restores normal page access according to canonical unlock/progress rules.
+
+This retained first page is a practice-history/access rule, not a claim that the learner has earned later progress or curriculum completion.
+
+This rule applies specifically to expired Trial behavior described here; it must not be generalized to every future subscription/access product without an explicit policy decision.
+
+Doctrine remains compatible with:
+
+> Access expires. Achievement does not.
+
 ## Practice tools
 
 The common player should provide at least these learner tools when the corresponding asset/function is available:
 
-1. **Hiện / ẩn worksheet** — switch between paired guided view and notation-only view.
+1. **Hiện / ẩn worksheet** — switch between guided worksheet support and notation-only view.
 2. **Nghe đoạn nhạc** — play reference audio for the relevant practice material.
 3. **Ghi âm luyện tập** — record the learner's practice and allow explicit submission.
 
-The keyboard worksheet itself carries the fingering / hand-position visual. A separate digital fingering renderer is not required for the approved standard paired-image format.
+The keyboard worksheet itself carries the fingering / hand-position visual. A separate digital fingering renderer is not required for the approved standard image format.
 
 Exact waveform, audio segmentation UI, microphone UX, zoom behavior, and offline behavior remain presentation/implementation decisions.
 
@@ -184,14 +230,15 @@ Exact canonical entity names and staff-review workflow are deferred until the co
 
 ## Founder content management
 
-Sheet image, worksheet image, and reference audio are managed through the Founder surface in `pino-team-os`.
+Sheet image, optional worksheet image, and reference audio are managed through the Founder surface in `pino-team-os`.
 
-For the current standardized paired-image format, the minimum Founder authoring flow should be equivalent to:
+For the current standardized format, the Founder authoring flow should be equivalent to:
 
 - select/create the Practice Resource;
-- upload the complete sheet PNG;
-- upload the complete worksheet PNG;
-- attach reference audio when available;
+- add/reorder pages;
+- upload one complete sheet PNG for each page;
+- optionally upload one complete worksheet PNG for that page;
+- optionally attach reference audio;
 - choose Starter / Journey / Specialty family;
 - configure curriculum/progress mapping and access/unlock metadata;
 - publish.
@@ -201,13 +248,13 @@ Founder should not have to crop eight rows, map row coordinates, or upload right
 The intended ownership boundary is:
 
 - **Founder / TOS** = authoring and content-management surface;
-- **Core** = canonical resource identity, version, relationship metadata, access/unlock truth, and audit semantics;
+- **Core** = canonical resource identity, version, page ordering/relationships, access/unlock truth, and audit semantics;
 - **R2 or canonical media storage** = underlying sheet/worksheet/audio files where applicable;
 - **Piner** = learner-facing projection and practice interaction.
 
 Piner must not become a second content-management source of truth.
 
-Founder management should eventually support at least draft/published state, asset replacement/versioning, curriculum/resource mapping, and visibility/unlock metadata. Exact Founder UI is not fixed by this spec.
+Founder management should eventually support at least draft/published state, asset replacement/versioning, page reorder, curriculum/resource mapping, and visibility/unlock metadata. Exact Founder UI is not fixed by this spec.
 
 ## PianoHouse behavior
 
@@ -221,38 +268,44 @@ This does not merge Journey and Specialty progress. It only gives them a common 
 
 ## Little Piner Piano behavior
 
-Little Piner Piano should use the same Practice Support and paired-image practice-player contract.
+Little Piner Piano should use the same Practice Support and practice-player contract.
 
-A familiar song such as `ABC Song` can expose:
+A familiar song such as `ABC Song` can expose one or more pages with:
 
 - Starter Sheet image;
-- paired keyboard / fingering worksheet image;
-- reference audio;
+- optional paired keyboard / fingering worksheet image;
+- optional reference audio;
 - record-and-submit practice.
 
 The resource remains LPP-native and self-paced even though the UI/player is shared with PianoHouse.
 
 ## Current prototype assets
 
-The V5 local prototype uses the current standardized draft pair directly from PINO media storage:
+The local prototype uses the current standardized draft pair directly from PINO media storage:
 
 - Sheet: `Piano Sheet - 176.250 (1).png`
 - Worksheet: `Piano Sheet - 176.250.png`
 
-These prototype assets validate the paired 176:250 / 8-row grammar and fixed left-half Premium lock behavior. Their draft filenames are not canonical resource IDs.
+V7 uses the supplied sample images to validate the multipage phrase-first interaction. Pages 2-4 currently reuse the sample Sheet for prototype purposes, while Page 4 intentionally omits the worksheet to validate a sheet-only page. These draft filenames and repeated prototype assets are not canonical resource IDs/content.
 
 ## Acceptance Criteria
 
 - Starter, Journey, and Specialty sheets render through one shared Practice Support component/contract.
 - Resource family is visible in the UI without creating separate resource systems.
-- Founder can create the standard Piano resource from one complete sheet image plus one complete worksheet image, with audio optional.
-- The standard image pair uses the shared 176:250 grammar and row-aligned layout.
+- A Practice Resource may contain multiple ordered pages.
+- Each page requires a sheet image and may optionally include a worksheet and audio.
+- Founder can add/reorder pages without manually cropping the standard eight rows.
+- The standard image format uses the shared 176:250 / 8-row grammar.
 - Opening an available resource leads to one common practice player.
 - Portrait phone state prompts the learner to rotate to landscape for the practice workspace.
-- Landscape paired mode places sheet and worksheet side by side in one synchronized vertical scroll viewport.
-- The learner can hide/show the worksheet, with the sheet expanding when the worksheet is hidden.
-- For entitlement states without left-hand guidance, the left 50% of the worksheet is blurred/masked while the right-hand portion remains visible.
+- The practice viewer renders notation full width per row, with the matching worksheet row directly underneath when available/enabled.
+- The page scrolls vertically through the phrase pairs without requiring separate sheet/worksheet scroll states.
+- A page with no worksheet renders cleanly as sheet-only.
+- The learner can hide/show the worksheet when one exists.
+- For entitlement states without left-hand guidance, the left 50% of each worksheet row is masked strongly enough to prevent meaningful reading while the right-hand portion remains visible.
 - The left-hand Premium mask uses the fixed 50% rule and does not require Founder-defined per-resource crop regions.
+- The Premium CTA on the left-hand mask is legible and materially discoverable without dominating the score.
+- For expired Trial on a previously practiced resource, Page 1 remains viewable while Page 2+ is explicitly locked until Premium resumes.
 - The player can expose reference audio and record/submit practice.
 - Practice submission does not automatically level up the learner.
 - LPP uses the same player without inheriting PianoHouse level semantics.
