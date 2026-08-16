@@ -1,21 +1,37 @@
 # PINO Feature Specifications
 
-This directory is the product-behavior layer between founder intent and implementation.
+This directory is the product-behavior layer between Founder intent and implementation.
+
+## Type versus lifecycle
+
+Everything under `docs/features/` is a **Feature Spec**. `approved/`, `proposals/`, and `current/` are lifecycle/current-state storage buckets; they are not separate document types.
+
+Mental model:
+
+`Feature Spec` × `Spec lifecycle status` × `Implementation status`
+
+For example:
+
+- `Piner Journey Architecture` = Feature Spec × `APPROVED` × `NOT_STARTED`.
+- `Open Studio` current reconstruction = Feature Spec × `RECONSTRUCTED` × `IMPLEMENTED`.
+- `Workforce Scheduling` = Feature Spec × `PROPOSED` × `NOT_STARTED`.
+
+Founder Docs may therefore present Proposed items as a lifecycle filter/Founder Review queue rather than as a separate peer document type.
 
 ## Status model
 
-- `RECONSTRUCTED` — derived from current code, tests, migrations, and accepted ADRs. Useful as current-state documentation, but not yet founder-approved as future implementation authority.
+- `RECONSTRUCTED` — derived from current code, tests, migrations, and accepted ADRs. Useful as current-state documentation, but not yet Founder-approved as future implementation authority.
 - `PROPOSED` — a future behavior proposal. It must not be implemented merely because it exists here.
-- `APPROVED` — founder-approved behavior and implementation authority unless superseded by a newer approved spec or explicitly reconciled architecture decision.
+- `APPROVED` — Founder-approved behavior and implementation authority unless explicitly superseded or reconciled by a later authority decision.
 - `SUPERSEDED` — historical only.
 
-Implementation state is tracked separately (`IMPLEMENTED`, `PARTIAL`, `NOT_STARTED`) so a document can describe current code without implying founder approval of every reconstructed detail.
+Implementation state is tracked separately (`IMPLEMENTED`, `PARTIAL`, `NOT_STARTED`) so a document can describe current code without implying Founder approval of every reconstructed detail.
 
 ## Rule for AI contributors
 
-Before implementing business behavior, read the minimum relevant authority set: the applicable approved feature specs, referenced/related ADRs, and current reconstructed behavior where implementation already exists.
+Before implementing business behavior, read the minimum relevant authority set: the applicable approved Feature Specs, referenced/related ADRs, and current reconstructed behavior where implementation already exists.
 
-Only `APPROVED` feature specs are direct product-behavior implementation authority.
+Only `APPROVED` Feature Specs are direct product-behavior implementation authority.
 
 If two authoritative sources materially disagree, do not infer a winner from document type, file location, recency guess, or implementation convenience. Stop before implementation, identify the conflicting statements, surface the smallest Founder/architecture decision required, reconcile or supersede the documentation explicitly, and only then continue.
 
@@ -41,7 +57,7 @@ The purpose of this gate is to detect semantic/authority conflicts before implem
 - `approved/piner-journey-architecture.md`
 - `approved/open-studio-guest-eligibility.md`
 
-## Proposals
+## Proposed / Founder Review
 
 - `proposals/d1-observation.md`
 - `proposals/te-pa-operating-model.md`
