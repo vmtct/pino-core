@@ -22,6 +22,13 @@ Both may appear together in Piner Explore. They must be visually distinguishable
 
 This spec extends the approved Piner Explore direction. It does not change the existing Free Open Studio Booking lifecycle in `piner-open-studio-request-flow.md` except where this document explicitly defines Trial/Premium booking policy.
 
+Canonical session-type names remain internal. Learner-facing compact access-type tags are governed by `piner-ui-language-and-journey-context.md`:
+
+- `OPEN_STUDIO` -> `Khám Phá`
+- `PREMIUM_SESSION` -> `Premium`
+
+`Open Studio` remains an intentional activity/product name and may still appear in the session title or explanatory copy.
+
 ## Product doctrine
 
 `Session type != Booking lifecycle`.
@@ -36,7 +43,7 @@ Cancellation retains the Booking and actor provenance according to ADR 0015.
 
 Open Studio is the broad exploration product.
 
-Piner should show Open Studio sessions as the accessible/exploratory family with a lighter visual treatment and an explicit `OPEN STUDIO` label.
+Piner should show Open Studio sessions as the accessible/exploratory family with a lighter visual treatment. The compact learner-facing access badge is `KHÁM PHÁ`, while `Open Studio` may remain in the activity name or description where it identifies the product format.
 
 The learner-facing primary CTA is:
 
@@ -44,12 +51,14 @@ The learner-facing primary CTA is:
 
 Admission remains canonical Core policy, not a frontend assumption.
 
-For Free learners, the approved rules remain in force:
+For Free learners, the approved rules remain in force internally:
 
 - one active Free Booking at a time;
 - weekly Explore eligibility/claim semantics;
 - Parent/Staff cancellation without deleting history;
 - confirmed weekly claim behavior as defined by the approved Booking flow.
+
+Learner-facing UI presents this access tier as `Khám Phá`, not `Free` or `Miễn phí`.
 
 For Trial/Premium learners, Open Studio participates in the Trial/Premium booking policy defined below rather than inheriting the Free rule automatically.
 
@@ -57,7 +66,11 @@ For Trial/Premium learners, Open Studio participates in the Trial/Premium bookin
 
 Premium Session is a member-oriented physical experience shown alongside Open Studio but visually distinct.
 
-It should communicate that the experience is part of the Premium layer rather than general Free/Open Studio exploration.
+It should communicate that the experience is part of the Premium layer rather than general Explore/Open Studio access.
+
+The compact learner-facing access badge is:
+
+`PREMIUM`
 
 The learner-facing primary CTA remains:
 
@@ -114,17 +127,18 @@ Both session kinds should remain inside one Explore information architecture whi
 
 Recommended presentation semantics:
 
-### Open Studio
+### Open Studio / Khám Phá
 
 - light / exploratory visual family;
-- `OPEN STUDIO` badge;
+- compact access badge `KHÁM PHÁ`;
+- `Open Studio` may remain in the activity title or descriptive context;
 - copy oriented around trying, exploring, and returning to PINO;
 - eligibility governed by the current Explore policy.
 
-### Premium Session
+### Premium Session / Premium
 
 - stronger member/Premium visual family;
-- `PREMIUM SESSION` badge;
+- compact access badge `PREMIUM`;
 - copy oriented around deeper or member-specific experiences;
 - Premium entitlement required before Booking creation.
 
@@ -148,7 +162,7 @@ When an expired Trial/Premium learner taps `Đăng ký` on a Premium Session:
 - Piner shows the Premium-required state;
 - the continuation CTA must open the Premium continuation/re-enrollment flow rather than silently failing or routing to an inert control.
 
-The learner may still use eligible Free Open Studio under the approved Free policy while Premium learning access remains expired.
+The learner may still use eligible Open Studio under the approved Free policy while Premium learning access remains expired. Learner-facing copy labels that non-Premium access as `Khám Phá`.
 
 ## Canonical implementation gate
 
@@ -171,6 +185,8 @@ The visual prototype may proceed before that schema decision, but frontend label
 
 - Explore shows both Open Studio and Premium Session cards in one upcoming-session surface.
 - The two session families are visually distinguishable.
+- Learner-facing access badges use `KHÁM PHÁ` and `PREMIUM`; do not expose `OPEN STUDIO`, `PREMIUM SESSION`, `Free`, or `Miễn phí` as compact access-type tags.
+- `Open Studio` may remain in activity names or explanatory copy where it identifies the actual product format.
 - Every session card visibly renders `Đăng ký` as the primary registration CTA.
 - Eligible Open Studio registration continues to use canonical Booking lifecycle semantics.
 - A Student with valid Premium access can begin registration for a Premium Session.
@@ -198,6 +214,8 @@ V13 of the local Piner prototype validates:
 - one shared active Booking quota for active paid Premium across Open Studio + Premium Session;
 - existing Free active-booking/weekly blocker semantics for Open Studio;
 - cancellation/rejection history semantics.
+
+V21 supersedes only the compact learner-facing type-label presentation from V13: the cards now present the two access families as `KHÁM PHÁ` and `PREMIUM` while retaining canonical `OPEN_STUDIO` / `PREMIUM_SESSION` semantics underneath.
 
 The prototype remains mock state only and performs no Core/TOS writes.
 
