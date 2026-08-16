@@ -13,211 +13,207 @@ code_modules:
 
 ## Intent
 
-Make the Explore surface show two distinct kinds of bookable physical experiences while preserving one canonical Booking lifecycle:
+Define the two physical-experience families shown together in Piner Explore while keeping access policy, age fit, Booking, guest/sibling Registration, confirmation, and attendance distinct.
+
+Canonical session types remain:
 
 1. `OPEN_STUDIO`
 2. `PREMIUM_SESSION`
 
-Both may appear together in Piner Explore. They must be visually distinguishable because they express different access propositions even when both ultimately create canonical Bookings.
-
-This spec extends the approved Piner Explore direction. It does not change the existing Free Open Studio Booking lifecycle in `piner-open-studio-request-flow.md` except where this document explicitly defines Trial/Premium booking policy.
-
-Canonical session-type names remain internal. Learner-facing compact access-type tags are governed by `piner-ui-language-and-journey-context.md`:
+Learner-facing compact labels are:
 
 - `OPEN_STUDIO` -> `Khám Phá`
 - `PREMIUM_SESSION` -> `Premium`
 
-`Open Studio` remains an intentional activity/product name and may still appear in the session title or explanatory copy.
+`Open Studio` remains an intentional product/activity name and may still appear in titles or explanatory copy.
 
 ## Product doctrine
 
-`Session type != Booking lifecycle`.
+`Session type != access decision != age-fit decision != Booking != Registration != Attendance`.
 
-The learner-facing session type explains who the experience is for. Booking still uses the same durable lifecycle:
+For the authenticated current Student, an accepted session registration continues into canonical Booking lifecycle semantics:
 
 `REGISTER -> Booking(PENDING) -> CONFIRMED | REJECTED | CANCELLED -> attendance later`.
 
-Cancellation retains the Booking and actor provenance according to ADR 0015.
+A guest/sibling Registration is a distinct path used only when the Parent explicitly registers a different child rather than the currently authorized Student. It must not silently create a Booking for the current Student.
 
-## OPEN_STUDIO
+## Explore presentation
 
-Open Studio is the broad exploration product.
+Explore shows upcoming `Khám Phá` and `Premium` sessions together.
 
-Piner should show Open Studio sessions as the accessible/exploratory family with a lighter visual treatment. The compact learner-facing access badge is `KHÁM PHÁ`, while `Open Studio` may remain in the activity name or description where it identifies the product format.
+The listing should support:
 
-The learner-facing primary CTA is:
+- filtering by `Khám Phá` / `Premium`;
+- sorting by session day/time;
+- visible Path and target-age context;
+- strong date/time hierarchy;
+- a primary `Đăng ký` action where the current access state allows interaction.
 
-`Đăng ký`
+The two families remain visually distinguishable without relying only on color.
 
-Admission remains canonical Core policy, not a frontend assumption.
+## OPEN_STUDIO / Khám Phá
 
-For Free learners, the approved rules remain in force internally:
+Open Studio is the broad exploration family.
 
-- one active Free Booking at a time;
-- weekly Explore eligibility/claim semantics;
-- Parent/Staff cancellation without deleting history;
-- confirmed weekly claim behavior as defined by the approved Booking flow.
+Learner-facing compact badge:
 
-Learner-facing UI presents this access tier as `Khám Phá`, not `Free` or `Miễn phí`.
+`KHÁM PHÁ`
 
-For Trial/Premium learners, Open Studio participates in the Trial/Premium booking policy defined below rather than inheriting the Free rule automatically.
+The current Student may proceed only when canonical Core eligibility allows it.
 
-## PREMIUM_SESSION
+Existing Free/Explore rules remain internally canonical where applicable, including active-booking and weekly-claim semantics. Learner-facing UI uses `Khám Phá`, not `Free` or `Miễn phí`.
 
-Premium Session is a member-oriented physical experience shown alongside Open Studio but visually distinct.
+## PREMIUM_SESSION / Premium
 
-It should communicate that the experience is part of the Premium layer rather than general Explore/Open Studio access.
+Premium Session is a deeper member-oriented physical experience.
 
-The compact learner-facing access badge is:
+Learner-facing compact badge:
 
 `PREMIUM`
 
-The learner-facing primary CTA remains:
+Current approved access projection:
 
-`Đăng ký`
+- active Trial Premium -> Premium Session may be registered;
+- active paid Premium -> Premium Session is visible but locked;
+- expired Trial/Premium -> visible but locked;
+- Attrition -> visible but locked;
+- non-Premium Explore state -> visible but locked.
 
-If the current Student has valid Premium access, registration may proceed into the canonical Booking lifecycle.
+The locked state is an entitlement boundary, not an error and not a hidden card.
 
-If the Student does not currently have Premium access:
+## Trial policy
 
-- do not create a Booking;
-- show a clear access message explaining that the session is for Premium;
-- provide a proportionate Premium upgrade/discovery CTA;
-- keep ordinary Open Studio options visible and usable where the Student remains eligible.
+Active Trial Premium intentionally exposes the fullest Explore experience.
 
-The blocked interaction should feel like an entitlement boundary, not an error state.
+During Trial:
 
-Expired Trial/Premium is not active Premium access.
+- both `OPEN_STUDIO` and `PREMIUM_SESSION` may be registered when otherwise eligible;
+- multiple Bookings may be created in the same weekly window;
+- normal capacity, schedule-conflict, confirmation, cancellation, and attendance rules still apply;
+- age-fit checks still run for `OPEN_STUDIO`.
 
-## Trial booking policy
+If the current Student's stored age is outside the target age range of an Open Studio session:
 
-Active Trial Premium is intentionally more permissive for Explore participation.
+- show a clear warning before proceeding;
+- allow the Parent to acknowledge and continue for the current Student during Trial;
+- preserve evidence that the age-mismatch warning was shown and acknowledged so PINO can audit the exception later.
 
-During an active Trial weekly window:
+The acknowledgment does not change the Student's stored age and does not imply the session is pedagogically ideal.
 
-- the Student may register multiple Bookings;
-- both `OPEN_STUDIO` and `PREMIUM_SESSION` may be booked when otherwise eligible;
-- there is no one-booking shared quota for Trial;
-- each registration still creates its own canonical Booking and still requires normal confirmation/capacity handling;
-- cancellation/rejection preserves Booking history.
+## Active paid Premium policy
 
-This policy does not imply unlimited capacity, permission to violate schedule-conflict rules, or automatic confirmation. Those remain separate canonical constraints where applicable.
-
-Trial remains real Premium product access rather than a demo shell.
-
-## Active Premium booking policy
-
-For active paid Premium, including a learner who re-enrolls after Trial, Explore uses one shared Booking quota per weekly window.
+Active paid Premium, including re-enrolled Premium, currently receives Explore access but not Premium Session booking access.
 
 Approved baseline:
 
-- maximum one active Explore Booking in the weekly window;
-- `OPEN_STUDIO` and `PREMIUM_SESSION` use the same quota;
-- a Booking occupies that quota from `PENDING` through `CONFIRMED`;
-- attempting to register another session while one Booking is active is blocked regardless of session type;
-- `CANCELLED` or `REJECTED` Bookings remain in history but no longer occupy the active quota slot.
+- `OPEN_STUDIO` / `Khám Phá` remains registerable according to the applicable Explore eligibility and active-booking rules;
+- `PREMIUM_SESSION` remains visible but locked;
+- the existing paid-Premium one-active-Explore-Booking weekly constraint remains applicable to current-Student Explore Bookings unless separately superseded;
+- terminal Booking states release the active Booking slot according to existing policy.
 
-This prevents a learner from holding one Open Studio Booking plus one Premium Session Booking simultaneously and treating them as separate allowances.
+This supersedes the earlier rule that active paid Premium could register both Open Studio and Premium Session under one shared quota.
 
-The exact future relationship between attendance/no-show and any consumed-week semantics may be refined separately. The current product invariant is the shared one-active-Booking weekly quota.
+## Expired Trial/Premium and Attrition
 
-## Visual distinction
+Expired Trial/Premium and Attrition share the same current Explore access projection while preserving different lifecycle provenance elsewhere:
 
-Both session kinds should remain inside one Explore information architecture while being immediately differentiable.
+- `OPEN_STUDIO` / `Khám Phá` may remain usable when Core eligibility permits;
+- `PREMIUM_SESSION` is visible but locked;
+- no new Premium learning progression is opened merely by Explore access.
 
-Recommended presentation semantics:
+## Age-fit policy
 
-### Open Studio / Khám Phá
+Every physical session may expose a target age range as canonical session metadata.
 
-- light / exploratory visual family;
-- compact access badge `KHÁM PHÁ`;
-- `Open Studio` may remain in the activity title or descriptive context;
-- copy oriented around trying, exploring, and returning to PINO;
-- eligibility governed by the current Explore policy.
+Piner compares the current Student's stored age with the session's target age before final registration.
 
-### Premium Session / Premium
+Age fit is advisory product safety/context, not a substitute for canonical eligibility or capacity.
 
-- stronger member/Premium visual family;
-- compact access badge `PREMIUM`;
-- copy oriented around deeper or member-specific experiences;
-- Premium entitlement required before Booking creation.
+### Trial current-Student mismatch
 
-Do not hide Premium Sessions from non-Premium learners by default. Showing them can create truthful aspiration as long as clicking `Đăng ký` produces an explicit Premium-required message rather than a fake booking attempt.
+For Trial, an Open Studio age mismatch produces a warning and explicit acknowledgment, then may continue as the current Student's Booking flow.
+
+### Paid Premium / Expired / Attrition mismatch
+
+For active paid Premium, expired access, or Attrition, if an Open Studio session does not match the current Student's stored age, the Parent may intentionally register a different child such as a sibling.
+
+That branch must:
+
+1. state that the current Student does not fit the target age;
+2. require explicit acknowledgment that another child will attend;
+3. collect at minimum participant name and age;
+4. create a durable `Registration` for that other participant;
+5. not create or mutate a Booking for the currently authorized Student.
+
+The Parent-facing action remains understandable as registration for another child; internal systems may retain a Registration ID/audit record.
+
+This guest/sibling Registration is not the previously rejected Open Studio `Request` entity. Current-Student registration still creates Booking(PENDING) directly after eligibility. Registration exists only because the participant is not the authorized Student bound to the current Piner context.
+
+The final canonical Core schema and lifecycle for guest/sibling Registration must be resolved before production implementation. The prototype may validate the interaction without becoming source of truth.
 
 ## Registration CTA language
 
-The previous learner-facing `Yêu cầu` wording is superseded for these Explore session cards.
-
-Use:
+Use learner-facing CTA:
 
 `Đăng ký`
 
-This does not collapse Booking(PENDING) into confirmation. After registration, the UI must still show that the Booking is waiting for PINO confirmation until Staff confirms it.
+For a current Student Booking, `Đăng ký` does not mean confirmed. Piner must still distinguish `PENDING` from `CONFIRMED`.
 
-## Expired access CTA
-
-When an expired Trial/Premium learner taps `Đăng ký` on a Premium Session:
-
-- no Booking is created;
-- Piner shows the Premium-required state;
-- the continuation CTA must open the Premium continuation/re-enrollment flow rather than silently failing or routing to an inert control.
-
-The learner may still use eligible Open Studio under the approved Free policy while Premium learning access remains expired. Learner-facing copy labels that non-Premium access as `Khám Phá`.
+For a guest/sibling age-mismatch branch, the final action creates Registration rather than Booking and must make that distinction explicit in the confirmation state.
 
 ## Canonical implementation gate
 
-Current Core reconstructed access-offer storage predates this explicit learner-facing `PREMIUM_SESSION` family and the Trial/Premium shared quota policy.
+Production implementation must represent access and participant identity canonically in Core rather than infer them from frontend labels.
 
-Production implementation must give these access classes and quota decisions a canonical Core representation rather than storing them only as Piner/TOS labels.
-
-Before runtime implementation, reconcile the final Core representation with:
+Before runtime implementation, reconcile:
 
 - Session / access-offer modeling;
-- Trial versus active paid Premium entitlement evaluation;
+- session target-age metadata;
+- Trial versus active paid Premium versus expired/Attrition access decisions;
 - Booking access-decision evidence;
-- weekly quota evaluation;
-- capacity allocation;
+- age-warning acknowledgment evidence;
+- guest/sibling Registration identity and lifecycle;
+- weekly Booking quota evaluation;
+- capacity allocation for Booking versus Registration;
 - cancellation/rejection release behavior.
 
-The visual prototype may proceed before that schema decision, but frontend labels and counters must not become the source of truth.
+Frontend labels, filters, and prototype counters are not canonical truth.
 
 ## Acceptance Criteria
 
-- Explore shows both Open Studio and Premium Session cards in one upcoming-session surface.
-- The two session families are visually distinguishable.
-- Learner-facing access badges use `KHÁM PHÁ` and `PREMIUM`; do not expose `OPEN STUDIO`, `PREMIUM SESSION`, `Free`, or `Miễn phí` as compact access-type tags.
-- `Open Studio` may remain in activity names or explanatory copy where it identifies the actual product format.
-- Every session card visibly renders `Đăng ký` as the primary registration CTA.
-- Eligible Open Studio registration continues to use canonical Booking lifecycle semantics.
-- A Student with valid Premium access can begin registration for a Premium Session.
-- A Student without Premium access who taps `Đăng ký` on a Premium Session sees a Premium-required message and upgrade/continuation CTA; no Booking is created.
-- Expired Premium continuation CTA opens a real continuation/re-enrollment interaction rather than doing nothing.
-- Non-Premium learners can still see and use eligible Open Studio options.
-- Trial Premium can create multiple Bookings in the same weekly window across Open Studio and Premium Session.
-- Active paid Premium, including re-enrolled learners, can hold at most one active Booking in the weekly window across both session types.
-- A second paid-Premium registration attempt is blocked whether the existing active Booking is Open Studio or Premium Session.
-- Cancelled/rejected Booking history remains retained while no longer occupying the active paid-Premium quota slot.
-- `PENDING` remains distinct from `CONFIRMED` after registration.
-- Cancellation/rejection retain Booking history and actor provenance.
-- Production implementation does not encode Premium Session eligibility or booking quota purely in frontend presentation metadata.
+- Explore shows both `Khám Phá` and `Premium` session families in one upcoming-session surface.
+- Cards can be filtered by family and sorted by day/time.
+- Session cards show Path and target-age context and a clear date/time hierarchy.
+- Learner-facing compact access badges use `KHÁM PHÁ` and `PREMIUM`; do not use `Free` or `Miễn phí`.
+- Eligible current-Student Open Studio registration continues to use canonical Booking lifecycle semantics.
+- Trial can register both Open Studio and Premium Session and may create multiple Bookings in the weekly window subject to other constraints.
+- Trial Open Studio age mismatch requires warning + acknowledgment, and acknowledgment is auditable.
+- Active paid Premium, re-enrolled Premium, expired access, Attrition, and non-Premium states cannot create a Premium Session Booking under the current policy.
+- Premium Sessions remain visible when locked.
+- Active paid Premium may still register eligible Open Studio while respecting its applicable active-Booking weekly rule.
+- Expired/Attrition may still use eligible Open Studio according to Explore policy.
+- For active paid Premium / expired / Attrition, an Open Studio age mismatch may branch into explicit registration for another child.
+- Guest/sibling registration collects name and age, records acknowledgment, creates Registration, and does not create a Booking for the current Student.
+- `PENDING` remains distinct from `CONFIRMED` for current-Student Bookings.
+- Production does not encode access, age-fit, Booking quota, or Registration identity purely in Piner presentation state.
 
 ## Prototype
 
-V13 of the local Piner prototype validates:
+V13 originally validated mixed Open Studio + Premium Session Booking behavior and the canonical Booking(PENDING) lifecycle.
 
-- mixed Open Studio + Premium Session listing;
-- distinct visual treatment;
-- visible `Đăng ký` CTA for both;
-- Premium access gate with working expired continuation CTA;
-- Booking(PENDING) flow for eligible registration;
-- multiple concurrent Trial bookings in one week;
-- one shared active Booking quota for active paid Premium across Open Studio + Premium Session;
-- existing Free active-booking/weekly blocker semantics for Open Studio;
-- cancellation/rejection history semantics.
+V21 changed compact learner-facing access labels to `KHÁM PHÁ` and `PREMIUM`.
 
-V21 supersedes only the compact learner-facing type-label presentation from V13: the cards now present the two access families as `KHÁM PHÁ` and `PREMIUM` while retaining canonical `OPEN_STUDIO` / `PREMIUM_SESSION` semantics underneath.
+V23 supersedes the earlier prototype access projection for Explore review:
 
-The prototype remains mock state only and performs no Core/TOS writes.
+- filter by Khám Phá / Premium;
+- sort by day/time;
+- Trial exposes both families;
+- paid Premium / expired / Attrition keep Premium sessions visible but locked;
+- age mismatch is checked against stored Student age;
+- Trial can acknowledge an age mismatch and continue current-Student Booking flow;
+- paid Premium / expired / Attrition can use an explicit sibling/other-child Registration branch that collects name and age and does not create a current-Student Booking.
+
+The prototype remains mock/presentation state and performs no Core/TOS writes.
 
 ## Related
 
@@ -225,6 +221,8 @@ The prototype remains mock state only and performs no Core/TOS writes.
 - `piner-home-state-engine.md`
 - `piner-open-studio-request-flow.md`
 - `piner-membership-lifecycle.md`
+- `piner-membership-lifecycle-provenance.md`
+- `piner-ui-language-and-journey-context.md`
 - `../current/membership-access-booking.md`
 - ADR 0007 — Membership, access policy, and canonical Booking.
 - ADR 0015 — Open Studio Booking lifecycle, Free active-booking guard, and cancellation provenance.
