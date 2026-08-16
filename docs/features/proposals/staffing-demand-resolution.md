@@ -64,6 +64,22 @@ A Coverage Demand is a time-bounded requirement for a capability or operating re
 
 Coverage Demand describes what human capability the operation needs. It does not dictate whether that need is staffed through a monthly recurring TE commitment, a weekly PA shift, a short-term replacement, or an explicit Manager override.
 
+## Enrollment timing versus schedule mode
+
+Workforce must not overload the word `rolling`.
+
+Current Premium delivery uses rolling enrollment: a Student may begin/upgrade Premium without waiting for a course-intake, Term, or repertoire-block boundary.
+
+That does not determine how the Student attends after enrollment.
+
+Relevant schedule modes include:
+
+- **PianoHouse:** rolling-entry + fixed recurring time slot/cohort.
+- **ArtChitect:** rolling-entry + flexible attendance inside a configured studio operating window.
+- **Little Piner:** rolling-entry with configured cohort/session topology.
+
+Coverage Demand is derived from actual operating windows and participation topology, not from enrollment timing alone.
+
 ## Demand Classes
 
 ### Center Baseline Demand
@@ -85,9 +101,9 @@ Under the current evening operating policy, these responsibilities are normally 
 
 TE demand is normally generated from the active learning topology and Founder staffing policy rather than from a generic rule such as `one RunningClass = one TE`.
 
-TE demand should normally produce system recommendations aligned closely to the actual class interval. Exact class-time alignment is not universally a hard constraint: Manager may intentionally finalize a wider or differently bounded TE coverage interval unless another approved policy forbids it.
+TE demand should normally produce system recommendations aligned closely to the actual class/studio coverage interval. Exact class-time alignment is not universally a hard constraint: Manager may intentionally finalize a wider or differently bounded TE coverage interval unless another approved policy forbids it.
 
-TE demand is generally resolved into monthly recurring class commitments because Teacher continuity and class relationship matter more than generic weekly labor availability.
+TE demand is generally resolved into monthly recurring class/studio commitments because Teacher continuity and learner relationship matter more than generic weekly labor availability.
 
 ## Path-specific Resolution
 
@@ -116,7 +132,9 @@ The overlap itself must not automatically generate an additional PA/TA demand.
 
 ### PianoHouse
 
-PianoHouse remains a fixed-cohort model. Distinct cohorts generate distinct coverage obligations even when the same qualified TE can be assigned to consecutive cohorts.
+PianoHouse is a rolling-entry, fixed-slot cohort model.
+
+A Student may start Premium at any valid point in the repertoire calendar, but then participates through a configured recurring cohort/time slot. Distinct cohort windows therefore generate distinct coverage obligations even when Students inside a cohort are at different learner-relative Journey states.
 
 Example:
 
@@ -129,9 +147,17 @@ The Manager may finalize one qualified TE against both consecutive obligations w
 
 The later cohort should remain available for older secondary, high-school, and adult learners rather than being treated as a scheduling defect solely because it is less suitable for younger children.
 
+Rolling enrollment must not be interpreted as permission for arbitrary arrival times inside the PianoHouse cohort.
+
 ### ArtChitect
 
-ArtChitect demand should reflect active studio/room coverage rather than assuming synchronized whole-class instruction. When multiple AC learners or timetable entries effectively form one continuous room operating window under one mentor capacity, policy may resolve them into one `AC_CREATIVE_MENTOR` coverage interval.
+ArtChitect is a rolling-entry, flexible studio-window model.
+
+Students may arrive at different valid times inside an active studio operating window (for example around `18:00`, `19:00`, or `19:30`) while capacity and policy permit. Exact arrival windows, learner duration, and checkout semantics should be explicit configurable policy.
+
+Staffing demand should therefore reflect the effective room/studio coverage interval and expected concurrency rather than assuming synchronized whole-class instruction or one TE obligation per Student arrival.
+
+When multiple AC learners/timetable entries form one continuous studio operating window under one mentor capacity, policy may resolve them into one `AC_CREATIVE_MENTOR` coverage interval.
 
 Routine AC arrival/photo support does not create a dedicated classroom TA requirement because `PA-Reception` can provide that support while remaining reception-primary, subject to real reception load.
 
@@ -141,9 +167,10 @@ The demand compiler should distinguish at least conceptually:
 
 - instructional capacity: learner load one TE can manage at acceptable baseline quality;
 - room/physical capacity;
-- experience support: additional TA/PA attention that improves service but is not necessarily minimum viable instructional capacity.
+- experience support: additional TA/PA attention that improves service but is not necessarily minimum viable instructional capacity;
+- expected concurrency inside a flexible studio window where arrivals are not synchronized.
 
-Concurrency alone is not sufficient evidence that more Staff are required.
+Concurrency alone is not sufficient evidence that more Staff are required, but flexible attendance windows must not be modeled as zero-demand gaps merely because no single cohort start timestamp represents the room.
 
 ## Planning Cadence Semantics
 
@@ -151,11 +178,11 @@ Coverage Demand and Staff planning cadence are different concepts.
 
 ### TE
 
-- class-oriented;
+- class/studio-oriented;
 - recurring monthly commitment;
 - system may use TE availability/preferences and continuity to recommend assignments;
 - Manager finalizes actual recurring coverage;
-- recommended TE timing should normally align closely to class demand but may be overridden.
+- recommended timing should normally align closely to demand but may be overridden.
 
 ### PA / TA
 
@@ -221,14 +248,15 @@ Until that exists, room-based merge rules remain proposal-level business logic a
 ## Proposed Domain Rules
 
 - Do not infer staffing quantity from class count alone.
+- Rolling enrollment and schedule/arrival flexibility are separate concepts.
 - Coverage Demand does not determine Staff planning cadence by itself.
-- TE demand is generally resolved through monthly class-oriented commitments; PA/TA demand is generally resolved through weekly house-oriented shifts.
+- TE demand is generally resolved through monthly class/studio-oriented commitments; PA/TA demand is generally resolved through weekly house-oriented shifts.
 - Do not treat `TA` as a separate canonical role from PA; it is the staff-facing name for the `PA-ACA` function.
 - Do not treat `PA-Reception` as guaranteed classroom headcount.
 - Do not assign a specific person inside Founder staffing policy.
 - Do not attach permanent weekly Staff identity directly to `RunningClass` as schedule truth.
 - Preserve demand provenance so a Manager can understand which timetable facts and policy version created each requirement.
-- TE-to-class time alignment should be recommended/surfaced, not universally hard-enforced.
+- TE-to-demand time alignment should be recommended/surfaced, not universally hard-enforced.
 - A Staff Absence must not erase the original planned assignment.
 - A TE Support Request must not be interpreted as TE absence.
 - The current `17:30-21:00` no-split PA evening shift is an effective policy/template, not a timeless domain invariant.
@@ -236,11 +264,12 @@ Until that exists, room-based merge rules remain proposal-level business logic a
 
 ## UX Implications
 
-The Manager planner should render Coverage Demand over the existing class timetable and make unresolved demand obvious.
+The Manager planner should render Coverage Demand over the existing class/studio timetable and make unresolved demand obvious.
 
 A useful visual distinction is:
 
-- class/room demand;
+- fixed-slot class/cohort demand;
+- flexible studio-window demand;
 - center PA baseline;
 - monthly TE recurring coverage;
 - weekly PA/TA shift coverage;
@@ -261,7 +290,7 @@ Not defined until Founder approval. This proposal must not be used as implementa
 - This proposal does not implement an optimization algorithm that automatically chooses Staff.
 - It does not implement payroll or leave-entitlement policy.
 - It does not require exact class-time alignment for every TE assignment.
-- It does not require rolling delivery for PianoHouse.
+- It does not turn PianoHouse rolling enrollment into flexible arrival scheduling.
 - It does not create extra PA demand merely because Little Piner cohorts overlap.
 - It does not make `TA` a separate canonical role from PA.
 
@@ -269,5 +298,6 @@ Not defined until Founder approval. This proposal must not be used as implementa
 
 - `workforce-scheduling.md`
 - `te-pa-operating-model.md`
+- `../approved/piner-journey-architecture.md`
 - `../current/running-classes.md`
 - `../current/session-management.md`
