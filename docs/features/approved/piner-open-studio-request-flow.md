@@ -239,16 +239,17 @@ The current persistence schema already contains `holding` as a predecessor stora
 
 ## Prototype
 
-V9 validated the initial happy path `eligible -> requested -> Staff-confirmed -> Home continuity -> weekly block`.
+V10 of the local Piner prototype now validates the resolved lifecycle with mock state:
 
-The next prototype iteration should replace the mock Request object with explicit Booking lifecycle semantics and add:
+- eligible -> create canonical-style `Booking(PENDING)`;
+- pending Booking blocks a second Free Booking and points the Parent toward managing/cancelling the existing Booking rather than upselling immediately;
+- Parent can cancel pending or confirmed Booking;
+- Staff can confirm, reject, or cancel in prototype controls;
+- cancelled state records whether Parent or Staff cancelled and keeps a durable Booking ID/history state;
+- confirmed state acquires the simulated weekly claim;
+- after cancellation/rejection, the active-booking blocker is released so another request can be attempted if other eligibility rules allow it.
 
-- one-active-Free-Booking blocker;
-- Parent cancellation;
-- Staff rejection/cancellation simulation;
-- durable cancelled/rejected history/provenance copy.
-
-The prototype remains mock state only and performs no Core/TOS writes.
+V10 remains a local product prototype only and performs no Core/TOS writes. Runtime Core still has the implementation drift documented in `current/membership-access-booking.md` and must be migrated under ADR 0015 before production use.
 
 ## Related
 
