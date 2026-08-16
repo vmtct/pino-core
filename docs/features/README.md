@@ -63,6 +63,7 @@ The purpose of this gate is to detect semantic/authority conflicts before implem
 - `approved/piner-explore-campaigns.md`
 - `approved/piner-explore-session-types.md`
 - `approved/piner-practice-resources.md`
+- `approved/piner-practice-family-access.md`
 - `approved/piner-open-studio-request-flow.md`
 - `approved/piner-membership-lifecycle.md`
 - `approved/piner-membership-lifecycle-provenance.md`
