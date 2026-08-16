@@ -61,6 +61,15 @@
       "route": "/founder/workforce",
       "port": 3001,
       "badge": "PROTOTYPE / MOCK DATA"
+    },
+    {
+      "key": "piner-member-space",
+      "label": "Piner Member Space",
+      "repo": "pino-team-os",
+      "branch": "feat/piner-member-space-prototype",
+      "route": "/piner-prototype",
+      "port": 3002,
+      "badge": "PROTOTYPE / MOCK DATA"
     }
   ]
 }
