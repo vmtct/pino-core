@@ -60,6 +60,7 @@ The purpose of this gate is to detect semantic/authority conflicts before implem
 - `approved/piner-journey-surface-semantics.md`
 - `approved/piner-collection-access.md`
 - `approved/piner-explore-campaigns.md`
+- `approved/piner-practice-resources.md`
 - `approved/open-studio-guest-eligibility.md`
 
 ## Proposed / Founder Review
