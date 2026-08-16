@@ -44,7 +44,14 @@
       "branch": "feat/founder-docs-local-preview",
       "route": "/founder/docs",
       "port": 3001,
-      "badge": "LOCAL PREVIEW"
+      "badge": "LOCAL PREVIEW",
+      "companions": [
+        {
+          "repo": "pino-core",
+          "branch": "feat/founder-docs-local-preview",
+          "env": "PINO_CORE_REPO_PATH"
+        }
+      ]
     },
     {
       "key": "workforce",
