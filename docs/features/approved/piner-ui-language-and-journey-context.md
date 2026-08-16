@@ -120,6 +120,21 @@ Acceptance includes visual testing of representative characters such as:
 
 Typography correctness is a functional requirement for Vietnamese Piner UI, not decorative polish.
 
+## Typography readability floor
+
+Learner/Parent-facing Piner text must not render below `10px` at the intended baseline viewport.
+
+`10px` is a readability floor, not a universal target size. The visual hierarchy must remain intact:
+
+- tertiary metadata may sit at or near the floor;
+- secondary descriptions and labels remain visibly larger than the smallest metadata where hierarchy requires it;
+- primary body text, controls, values, titles, and display headings retain progressively larger sizes;
+- raising the floor must not flatten all small text into one undifferentiated size.
+
+When an older/prototype component uses several sub-10px tiers, the implementation should scale those tiers upward proportionally or by a comparable stepped hierarchy rather than simply changing every small label to exactly `10px`.
+
+This rule applies to learner/Parent-facing textual UI, including Home, Journey, Thành quả, Khám phá, Practice, Booking/lifecycle states, bottom navigation, and Household/Parent shell. Internal Founder/audit controls are not product typography authority.
+
 ## Current package accordion
 
 The Journey `Gói hiện tại` section is contextual information, not the primary learner-progress content.
@@ -162,6 +177,8 @@ This behavior does not change the canonical package/subscription state and does 
 - Parent-facing surfaces do not unnecessarily expose raw English state-machine terminology.
 - `Collection` is presented to families as `Thành quả` while the canonical domain concept may remain Collection internally.
 - Vietnamese headings and body copy render complete diacritics without missing/split glyphs.
+- Learner/Parent-facing textual UI does not render below the approved `10px` floor at the baseline viewport.
+- Small-type hierarchy remains visibly differentiated rather than flattening every small label to the same size.
 - Journey current-package context is collapsible.
 - Trial and Expired default the package section open.
 - Active Premium and resumed Premium default the package section closed.
@@ -178,6 +195,8 @@ V16 of the local Piner prototype validates:
 - broad Parent-facing terminology localization;
 - `Thành quả` as the learner-facing Collection label;
 - collapsible package context with Trial/Expired expanded and Active Premium/resumed Premium collapsed by default.
+
+V20 extends the presentation audit with a Piner-wide learner-facing typography floor. Prototype text below the final small-text hierarchy is scaled upward so the smallest learner/Parent text is at least `10px` while relative tiers remain differentiated.
 
 The prototype remains mock/presentation state and performs no Core writes.
 
