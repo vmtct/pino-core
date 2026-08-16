@@ -35,6 +35,8 @@ Only `APPROVED` Feature Specs are direct product-behavior implementation authori
 
 If two authoritative sources materially disagree, do not infer a winner from document type, file location, recency guess, or implementation convenience. Stop before implementation, identify the conflicting statements, surface the smallest Founder/architecture decision required, reconcile or supersede the documentation explicitly, and only then continue.
 
+A later Approved Feature Spec may supersede a narrowly identified behavior inside an older Approved Feature Spec only when the newer document says so explicitly. Read both, preserve the older history, and apply the scoped reconciliation rather than assuming that newer file date alone wins.
+
 If current code conflicts with an approved spec, surface the drift rather than silently choosing one side.
 
 The purpose of this gate is to detect semantic/authority conflicts before implementation effort is spent.
@@ -55,6 +57,8 @@ The purpose of this gate is to detect semantic/authority conflicts before implem
 - `approved/piner-authentication.md`
 - `approved/piner-home-state-engine.md`
 - `approved/piner-journey-architecture.md`
+- `approved/piner-journey-surface-semantics.md`
+- `approved/piner-collection-access.md`
 - `approved/open-studio-guest-eligibility.md`
 
 ## Proposed / Founder Review
