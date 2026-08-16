@@ -65,6 +65,7 @@ The purpose of this gate is to detect semantic/authority conflicts before implem
 - `approved/piner-practice-resources.md`
 - `approved/piner-open-studio-request-flow.md`
 - `approved/piner-membership-lifecycle.md`
+- `approved/piner-membership-lifecycle-provenance.md`
 - `approved/open-studio-guest-eligibility.md`
 
 ## Proposed / Founder Review
