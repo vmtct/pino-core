@@ -178,7 +178,9 @@ This geometry is Founder-approved as a fixed convention for this resource family
 When left-hand guidance is not included in the learner's current entitlement:
 
 - the worksheet row remains visible;
-- the left 50% is hard-blurred/masked strongly enough that fingering, keys, labels, or other instructional detail behind the mask cannot be meaningfully read;
+- the left-hand section remains visually connected to the worksheet rather than disappearing entirely;
+- a Premium discovery modal sits over most of the left-hand section and uses a translucent backdrop blur so the gated material remains contextual but not directly usable;
+- the current presentation baseline is approximately `90%` width and `80%` height of the left-hand half with a `6px` backdrop blur;
 - the right-hand portion remains readable;
 - a clearly visible contextual CTA explains that full two-hand guidance is available with Premium.
 
@@ -222,7 +224,26 @@ Exact waveform, audio segmentation UI, microphone UX, zoom behavior, and offline
 
 Submitting a home-practice recording must not automatically advance Journey progress or award an Achievement.
 
-A submitted recording is a learner-generated practice submission / Evidence candidate linked to the Student and the Practice Resource context.
+A submitted recording is a learner-generated practice submission / Evidence candidate linked to the Student, Practice Resource, and page/context used for the practice attempt.
+
+### Learner continuity after submit
+
+The act of submission should not disappear once the practice viewer closes.
+
+Piner may surface a lightweight continuity state on Home and Journey showing that the learner recently practiced a specific resource/page.
+
+The learner-facing lifecycle may distinguish at least:
+
+- **Submitted** — the practice has been sent and is waiting for PINO/staff handling;
+- **Acknowledged** — PINO has received/recognized the submission operationally.
+
+These labels are learner-facing projection semantics, not final canonical entity/status names.
+
+Acknowledgement is not Assessment, Achievement, curriculum completion, or level-up. It must not mutate canonical Journey progress merely because someone has received or seen the practice submission.
+
+The continuity surface should preserve enough context to show the resource, page, and current Journey context without turning Home into an activity feed.
+
+A practice submission must not automatically become a Collection item. If a recording later becomes curated evidence, an Artifact, an Achievement-linked recording, or another durable Collection outcome, that requires the separate approval/curation semantics of those domains.
 
 It may later be surfaced to staff workflows in Team OS, but review/assessment/approval rules must remain separate from the act of submission.
 
@@ -286,7 +307,7 @@ The local prototype uses the current standardized draft pair directly from PINO 
 - Sheet: `Piano Sheet - 176.250 (1).png`
 - Worksheet: `Piano Sheet - 176.250.png`
 
-V7 uses the supplied sample images to validate the multipage phrase-first interaction. Pages 2-4 currently reuse the sample Sheet for prototype purposes, while Page 4 intentionally omits the worksheet to validate a sheet-only page. These draft filenames and repeated prototype assets are not canonical resource IDs/content.
+V8 uses the supplied sample images to validate multipage phrase-first practice plus the post-submit continuity loop. Pages 2-4 currently reuse the sample Sheet for prototype purposes, while Page 4 intentionally omits the worksheet to validate a sheet-only page. These draft filenames and repeated prototype assets are not canonical resource IDs/content.
 
 ## Acceptance Criteria
 
@@ -302,12 +323,14 @@ V7 uses the supplied sample images to validate the multipage phrase-first intera
 - The page scrolls vertically through the phrase pairs without requiring separate sheet/worksheet scroll states.
 - A page with no worksheet renders cleanly as sheet-only.
 - The learner can hide/show the worksheet when one exists.
-- For entitlement states without left-hand guidance, the left 50% of each worksheet row is masked strongly enough to prevent meaningful reading while the right-hand portion remains visible.
+- For entitlement states without left-hand guidance, the left-hand section remains contextual but is gated by the approved Premium discovery overlay while the right-hand portion remains readable.
 - The left-hand Premium mask uses the fixed 50% rule and does not require Founder-defined per-resource crop regions.
 - The Premium CTA on the left-hand mask is legible and materially discoverable without dominating the score.
 - For expired Trial on a previously practiced resource, Page 1 remains viewable while Page 2+ is explicitly locked until Premium resumes.
 - The player can expose reference audio and record/submit practice.
-- Practice submission does not automatically level up the learner.
+- A successful submission can surface a lightweight recent-practice continuity state on Home/Journey after the viewer closes.
+- Submitted and acknowledged learner states do not automatically level up Journey or award Achievement.
+- Practice submission does not automatically become a Collection item.
 - LPP uses the same player without inheriting PianoHouse level semantics.
 - PianoHouse can show Journey and Specialty resources together while preserving separate progression contexts.
 - Sheet, worksheet, and audio assets are Founder-managed in TOS rather than authored in Piner.
@@ -319,7 +342,9 @@ V7 uses the supplied sample images to validate the multipage phrase-first intera
 - exact zoom / pinch / pan behavior;
 - exact audio segment editor/player;
 - microphone codec/storage pipeline;
-- exact practice-submission review workflow;
+- exact canonical practice-submission entity/status names;
+- exact Team OS practice-submission review workflow;
+- rules for promoting a submitted recording into curated Evidence/Collection content;
 - offline practice support;
 - Founder resource-management visual design;
 - alternate worksheet grammars that do not follow the fixed left-50% convention;
