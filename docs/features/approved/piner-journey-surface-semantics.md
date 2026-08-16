@@ -15,30 +15,60 @@ code_modules:
 
 Clarify how Piner renders a learner's package-relative Journey when curriculum content follows PINO's shared Syllabus calendar and learners may enroll at any point in that calendar.
 
-This document explicitly reconciles two previously overloaded ideas:
+The surface must keep three ideas separate:
 
-- learner/package progression; and
+- learner/package position;
+- the canonical scheduled Syllabus occurrence;
 - attendance-based milestones.
 
-They are related but are not the same clock.
+They are related but they are not the same clock.
 
 ## Package-relative Journey window
 
 For Paths that use a 12-session package Journey surface, Piner numbers the visible Journey relative to the learner's package start.
 
-`Surface slot 1` means the learner's first scheduled session in the active package.
+`Buổi 1` means the learner's first scheduled session in the active package.
 
-The content shown inside that slot must retain the canonical Syllabus identity/topic for the actual PINO curriculum week that the session belongs to.
+The content inside that slot must retain the canonical Syllabus identity/topic for the actual PINO curriculum occurrence that the session belongs to.
 
-Example:
+Example: a learner enrolls during a later point in the shared Syllabus calendar.
 
-A learner upgrades/enrolls during PINO Syllabus week 8.
+- Piner shows the learner's first scheduled occurrence as `Buổi 1`.
+- The topic/title comes from the actual canonical Syllabus occurrence at that time.
+- The next scheduled occurrence becomes `Buổi 2`, and so on.
 
-- Piner shows that first scheduled occurrence as `Buổi 1` for the learner's package.
-- The topic/title still comes from canonical Syllabus week 8.
-- The next package slot is `Buổi 2`, mapped to the next applicable Syllabus occurrence.
+Piner must not pretend that the learner joined at global curriculum week 1.
 
-The UI must not pretend that the learner joined PINO at global curriculum week 1.
+## Occurrence reference code
+
+The parent-facing Journey should not expose raw labels such as `W8`, because they create unnecessary confusion between learner-relative package position and the shared PINO Syllabus calendar.
+
+A scheduled topic may instead carry a small opaque occurrence/reference code supplied by the canonical schedule/Syllabus read model, for example:
+
+`26B08`
+
+The purpose of this code is operational traceability for PINO Team while remaining unobtrusive to parents. Parents do not need to decode it.
+
+Piner must not independently derive business meaning from the code. The code is a display/reference identifier, not the learner's Journey position and not a replacement for canonical IDs.
+
+## Current package context
+
+Every active Path Journey must expose a compact `Current package` section with parent-readable schedule context:
+
+- package/trial start date;
+- package/trial end date;
+- current access state such as Active, Trial, or Expired;
+- recurring day(s) of week currently attached to the learner/package schedule;
+- learner's selected class time / attendance window;
+- schedule mode where useful, such as `Fixed slot` or `Flexible studio window`.
+
+This information is contextual, not a learner-progress metric.
+
+For PianoHouse, rolling enrollment can coexist with a fixed selected slot.
+
+For ArtChitect, rolling enrollment can coexist with a flexible studio window.
+
+Do not use the word `rolling` alone to imply schedule flexibility.
 
 ## Scheduled slot versus attendance
 
@@ -48,29 +78,40 @@ Therefore:
 
 - attended;
 - absent with permission;
-- absent without permission; and
+- absent without permission;
+- current; and
 - upcoming
 
-are attendance/runtime states attached to a scheduled Journey slot, not reasons to remove or renumber that slot.
+are runtime states attached to a scheduled Journey slot. They are not reasons to remove or renumber the slot.
 
 A missed session remains visible so the family can understand which Syllabus topic occurred during the learner's package.
 
-This does not mean that missed attendance grants skill exposure, mastery, evidence, or achievement.
+This does not mean missed attendance grants skill exposure, mastery, Evidence, Assessment, or Achievement.
+
+## Timeline interaction
+
+For schedule-based Journey rails:
+
+- the current scheduled slot should be centered/focused when the Journey opens;
+- the family may scroll left to past slots and right to upcoming slots;
+- horizontal scrolling must be contained to the rail itself and must not widen or horizontally scroll the rest of the Journey screen;
+- future slots remain visible enough for orientation without implying that gated learning resources are already unlocked.
+
+The rail is a presentation projection over canonical scheduled occurrences, not a new source of scheduling truth.
 
 ## Little Piner Art
 
 ### Primary Journey projection
 
-The primary Little Piner Art Journey is now Syllabus/package-aligned rather than a pure personal attended-session sequence.
+The primary Little Piner Art Journey is Syllabus/package-aligned rather than a pure personal attended-session sequence.
 
-Piner should show the 12 scheduled Syllabus topics belonging to the learner's active package window, with learner-relative slot numbering and canonical Syllabus titles.
+Piner shows the 12 scheduled Syllabus topics belonging to the learner's active package window, with learner-relative `Buổi 1..12` numbering and canonical topic titles.
 
-This explicitly supersedes the prior interpretation that `6 / 12` on the primary Journey surface means six qualifying attended sessions.
+The surface may summarize separately:
 
-A better interpretation is equivalent to:
-
-- `6 / 12 scheduled topics have occurred`;
-- alongside the separate attendance summary, for example `5 attended · 1 absent with permission`.
+- how many scheduled topics have elapsed;
+- how many sessions the learner actually attended;
+- how many were missed or missed with permission.
 
 ### Little Checkpoints remain attendance-based
 
@@ -84,34 +125,34 @@ Current approved baseline remains:
 
 A missed Syllabus slot remains visible in the Journey but does not increment this attended-session counter.
 
-This revision changes the primary Journey projection, not the existing distinction between attendance-based checkpoint policy and curriculum/Syllabus schedule.
+This revision changes the primary Journey projection, not the attendance-based checkpoint policy.
 
 ### Future-topic visibility
 
-Piner should allow the family to look ahead beyond the current/elapsed topic, including future topics in the active package and a bounded sneak peek of future Syllabus themes where available.
+Piner should allow the family to look ahead beyond the current topic, including:
 
-The purpose is orientation and re-enrollment motivation, not to grant access to future Premium curriculum resources prematurely.
+- future topics in the active package; and
+- a bounded sneak peek of later Syllabus themes where available.
 
-Future-topic titles/presentation are read models. Eligibility, actual package continuation, and content unlock remain canonical policy decisions.
+The purpose is orientation and re-enrollment motivation, not early access to Premium curriculum resources.
 
 ## ArtChitect Foundation
 
-ArtChitect Foundation should use the same package-relative scheduling principle.
+ArtChitect Foundation uses the same package-relative scheduling principle.
 
 The visible 12-session Foundation rail is a learner package window over canonical Syllabus occurrences.
 
-- Surface `Buổi 1` = first scheduled ArtChitect occurrence in the learner's package.
-- Topic/title = canonical Syllabus topic for the real PINO curriculum week.
+- `Buổi 1` = first scheduled ArtChitect occurrence in the learner's package.
+- Topic/title = canonical topic for the actual shared Syllabus occurrence.
+- A small occurrence code may be rendered for Team traceability instead of a parent-facing `W#` label.
 - Missed sessions remain visible and retain their topic.
-- A scheduled slot having occurred does not automatically mean the learner gained the mapped skill exposure or completed the corresponding worksheet/skill requirement.
+- A scheduled slot having occurred does not automatically mean the learner gained mapped skill exposure or completed the corresponding worksheet/skill requirement.
 
 Worksheet exposure, skill coverage, Evidence, Assessment, and Achievement remain distinct from the schedule rail.
 
-This explicitly clarifies that `12 sessions on the Journey surface` means scheduled package occurrences, not twelve independently created per-Student content objects.
-
 ## ArtChitect Specialization cluster hierarchy
 
-A roadmap level/branch may be a cluster that contains multiple child specializations rather than one flat node.
+A roadmap level/branch may be a cluster containing multiple child specializations rather than one flat node.
 
 For example, the Character L1 cluster may contain child specializations such as:
 
@@ -125,44 +166,40 @@ The exact taxonomy remains Founder-configurable/versioned unless separately appr
 
 Piner should make completed and active children visibly illuminated while future/locked children remain distinguishable.
 
-If the high-level roadmap cannot legibly render all children, tapping/clicking the cluster should open a deeper view showing child-level states.
+If the high-level roadmap cannot legibly render all children, tapping/clicking the cluster opens a deeper child-level view.
 
 The cluster is presentation/topology over canonical child progress; it must not collapse multiple child achievements into one fake global ArtChitect level.
 
-## Package period visibility
+## Package period visibility and renewal direction
 
-Every active Path Journey should make the learner's current access/package period visible to the Parent in human-readable form, including:
+Every Path Journey surfaces the current package/trial period and schedule context so the Parent can understand when access started, when it ends, and when the learner normally attends.
 
-- package/trial start date;
-- package/trial end date;
-- current state such as active, Trial, or expired.
-
-This is informational parent-facing context, not the primary child-facing hero.
-
-The package period may later support renewal reminders and promotional renewal policy.
+This may later support renewal reminders and promotional renewal policy.
 
 Current future direction includes a possible reminder before expiry and a 5% next-package renewal incentive when renewed before a Founder-configured cutoff. The exact cutoff day, eligibility, stacking, pricing, and billing behavior are not approved by this document and must not be hard-coded yet.
 
-## Trial/expired Journey state
+## Trial / expired Journey state
 
 When Trial or Premium access expires:
 
 - prior achieved Journey history remains visible;
-- owned Artifacts/Collection items remain governed by durable ownership policy;
-- new progression and future unlocks must show an explicit locked/access-ended state;
-- Piner should provide a clear but non-hostile Premium continuation CTA.
+- owned Collection/Artifact history remains governed by durable ownership policy;
+- new progression and future unlocks show an explicit locked/access-ended state;
+- Piner provides a clear but non-hostile Premium continuation CTA.
 
-The screen should not rely only on subtle header text to communicate expiry.
+The screen must not rely only on subtle header text to communicate expiry.
 
 ## Acceptance Criteria
 
-- A learner joining during Syllabus week 8 can see their first package occurrence as `Buổi 1` while the topic remains the week-8 Syllabus topic.
-- A missed occurrence remains on the package Journey with its original topic and an attendance state.
+- A learner joining later in the shared Syllabus calendar can see their first package occurrence as `Buổi 1` while retaining the actual canonical topic.
+- Parent-facing Journey does not need to display confusing raw `W#` labels; a small opaque occurrence code such as `26B08` may be rendered for Team traceability.
+- Current package shows start date, end date, recurring DOW, class time/window, and schedule mode where relevant.
+- The current slot is centered when a schedule rail opens and the rail scrolls locally without breaking the rest of the screen layout.
+- A missed occurrence remains on the package Journey with its original topic and attendance state.
 - Little Piner primary 12-slot Journey reflects scheduled Syllabus topics, while Little Checkpoints still count qualifying attended sessions at 4/8/12.
 - ArtChitect Foundation uses scheduled package slots without falsely granting skill exposure for missed sessions.
 - ArtChitect roadmap can represent an L1 cluster with child specializations and child-level active/completed/locked states.
 - Future Syllabus topics may be previewed without granting unearned curriculum access.
-- Every Path Journey surfaces package/trial start and end dates.
 - Expired Trial/Premium makes progression lock explicit while retaining achieved history.
 
 ## Related
