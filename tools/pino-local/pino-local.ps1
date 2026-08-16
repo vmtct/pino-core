@@ -151,7 +151,7 @@ function Find-ExistingWorktree([string]$Repo,[string]$Branch) {
 
 function Refresh-DraftWorkspace([string]$Repo,[string]$Path,[string]$Branch) {
   Write-Host "Refreshing draft branch: $Branch" -ForegroundColor DarkGray
-  & git -C $Repo fetch origin $Branch
+  & git -C $Repo fetch origin $Branch | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "Cannot fetch origin/$Branch" }
 
   $git = Git-Info $Path
@@ -163,7 +163,7 @@ function Refresh-DraftWorkspace([string]$Repo,[string]$Path,[string]$Branch) {
     return
   }
 
-  & git -C $Path merge --ff-only "origin/$Branch"
+  & git -C $Path merge --ff-only "origin/$Branch" | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "Could not fast-forward $Branch in $Path" }
 }
 
@@ -187,14 +187,14 @@ function Ensure-DraftWorkspace($Draft) {
   }
 
   Write-Host "Preparing isolated local draft: $($Draft.label)" -ForegroundColor Cyan
-  & git -C $repo fetch origin $Draft.branch
+  & git -C $repo fetch origin $Draft.branch | Out-Host
   if ($LASTEXITCODE -ne 0) { throw "Cannot fetch origin/$($Draft.branch)" }
 
   & git -C $repo show-ref --verify --quiet "refs/heads/$($Draft.branch)"
   if ($LASTEXITCODE -eq 0) {
-    & git -C $repo worktree add $target $Draft.branch
+    & git -C $repo worktree add $target $Draft.branch | Out-Host
   } else {
-    & git -C $repo worktree add -b $Draft.branch $target "origin/$($Draft.branch)"
+    & git -C $repo worktree add -b $Draft.branch $target "origin/$($Draft.branch)" | Out-Host
   }
   if ($LASTEXITCODE -ne 0) { throw "Could not create worktree for $($Draft.branch)" }
 
