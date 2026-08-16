@@ -58,6 +58,7 @@ The purpose of this gate is to detect semantic/authority conflicts before implem
 - `approved/piner-home-state-engine.md`
 - `approved/piner-journey-architecture.md`
 - `approved/piner-journey-surface-semantics.md`
+- `approved/piner-ui-language-and-journey-context.md`
 - `approved/piner-collection-access.md`
 - `approved/piner-explore-campaigns.md`
 - `approved/piner-explore-session-types.md`
