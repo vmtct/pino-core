@@ -12,23 +12,17 @@
     "pino-core": {
       "kind": "platform",
       "target": "repos\\pino-core",
-      "candidates": [
-        "${USERPROFILE}\\Documents\\pino-core"
-      ]
+      "candidates": ["${USERPROFILE}\\Documents\\pino-core"]
     },
     "pino-web": {
       "kind": "app",
       "target": "repos\\pino-web",
-      "candidates": [
-        "${USERPROFILE}\\Documents\\pino-web"
-      ]
+      "candidates": ["${USERPROFILE}\\Documents\\pino-web"]
     },
     "pino-team-os": {
       "kind": "app",
       "target": "repos\\pino-team-os",
-      "candidates": [
-        "${USERPROFILE}\\Documents\\pino-team-os"
-      ]
+      "candidates": ["${USERPROFILE}\\Documents\\pino-team-os"]
     }
   },
   "reservedApps": [
@@ -44,8 +38,9 @@
       "branch": "feat/founder-docs-local-preview",
       "route": "/founder/docs",
       "port": 3001,
-      "badge": "LOCAL PREVIEW",
+      "badge": "LOCAL PREVIEW / GOVERNANCE EXEMPT",
       "featureId": null,
+      "governanceReadiness": null,
       "governanceExemptReason": "documentation review surface; no business runtime implementation authority",
       "companions": [
         {
@@ -62,8 +57,9 @@
       "branch": "feat/workforce-scheduling-prototype",
       "route": "/founder/workforce",
       "port": 3001,
-      "badge": "PROTOTYPE / MOCK DATA",
-      "featureId": "workforce-scheduling"
+      "badge": "PROTOTYPE / PROPOSAL_ONLY",
+      "featureId": "workforce-scheduling",
+      "governanceReadiness": "PROPOSAL_ONLY"
     },
     {
       "key": "policy-center",
@@ -72,8 +68,9 @@
       "branch": "feat/policy-center-prototype-v1",
       "route": "/founder/policies",
       "port": 3001,
-      "badge": "PROTOTYPE / MOCK DATA",
-      "featureId": "policy-center"
+      "badge": "PROTOTYPE / READY_WITH_PREREQUISITES",
+      "featureId": "policy-center",
+      "governanceReadiness": "READY_WITH_PREREQUISITES"
     },
     {
       "key": "piner-member-space",
@@ -82,8 +79,9 @@
       "branch": "feat/piner-member-space-prototype",
       "route": "/piner-prototype",
       "port": 3002,
-      "badge": "PROTOTYPE / MOCK DATA",
+      "badge": "PROTOTYPE / GOVERNANCE UNREGISTERED",
       "featureId": null,
+      "governanceReadiness": null,
       "governanceExemptReason": "legacy prototype predating governance v1; must register a Core feature before canonical implementation"
     }
   ]
