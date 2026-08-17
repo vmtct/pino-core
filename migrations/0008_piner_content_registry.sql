@@ -2,6 +2,14 @@
 -- Fallback inventory is seeded idempotently by the Content module so code remains
 -- the degraded-mode fallback while D1 becomes canonical once the module is used.
 
+CREATE TABLE piner_content_registry_state (
+  product TEXT NOT NULL,
+  locale TEXT NOT NULL,
+  source_hash TEXT NOT NULL,
+  synced_at TEXT NOT NULL,
+  PRIMARY KEY(product, locale)
+);
+
 CREATE TABLE piner_content_entries (
   id TEXT PRIMARY KEY,
   content_key TEXT NOT NULL,
