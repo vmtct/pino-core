@@ -1,30 +1,41 @@
 # PINO Local Platform v1
 
-This folder provides founder-friendly local development tooling for PINO.
+This folder provides Founder-friendly local development tooling for PINO.
 
 ## Product mental model
 
-The launcher hides Git branch/worktree mechanics. Founder-facing states are:
+The launcher hides normal Git branch/worktree mechanics. A branch is a code draft, not an environment and not implementation authority.
+
+Founder-facing environment/review states include:
 
 - `LOCAL PREVIEW` — local review surface, not production.
-- `PROTOTYPE / MOCK DATA` — interaction prototype with no canonical backend writes.
-- `LOCAL INTEGRATED` — future state where an application is connected to local Core/D1.
-- `STAGING` — production-like non-production environment.
+- `PROTOTYPE` — interaction/product prototype; may use mock data.
+- `LOCAL INTEGRATED` — application connected to local canonical Core/data infrastructure.
+- `STAGING` — production-like non-production validation.
 - `LIVE` — production.
 
-A Git branch is only a code draft. It is not an environment.
+Feature governance is separate and comes from `pino-core/docs/features/feature-registry.json`:
+
+- `PROPOSAL_ONLY` — prototype/review only; no canonical runtime implementation.
+- `READY_WITH_PREREQUISITES` — design is technically sound but named runtime prerequisites must land first.
+- `READY_FOR_CODEX` — canonical runtime implementation may begin against the registered handoff.
+- `RECONSTRUCTED_ONLY` — current-state evidence, not future implementation authority.
+
+For governed Founder-review drafts, the menu badge includes the registered readiness state. `npm run verify:feature-contracts` fails if a governed draft's displayed readiness drifts from the Core registry.
 
 ## Platform layout
 
-The installer creates a stable facade:
+Current stable facade:
 
 ```text
 C:\PINO\
-├── apps\
+├── repos\
+│   ├── pino-core\
 │   ├── pino-web\
-│   └── pino-team-os\
-├── platform\
-│   └── pino-core\
+│   ├── pino-team-os\
+│   ├── piner\          future
+│   ├── afterwork\      future
+│   └── pinoria\        future
 ├── tools\
 │   ├── PINO Local.bat
 │   ├── PINO Status.bat
@@ -35,13 +46,7 @@ C:\PINO\
     └── workspaces\
 ```
 
-The initial installer uses Windows directory junctions. Existing repositories are **not moved or deleted**. Their Git history, current branch, local changes, and `.env.local` files remain in the original folders.
-
-Future applications are reserved but are not fake-created as repositories:
-
-- Piner — learner application, port `3002`.
-- Afterwork — adult creative wellbeing application, port `3003`.
-- Pinoria — PINO world/IP application, port `3004`.
+The tooling must preserve existing repositories, Git history, local changes, and environment files. It never resets, stashes, force-checkouts, merges, deletes repositories, or deploys production.
 
 ## Current ports
 
@@ -52,50 +57,64 @@ Future applications are reserved but are not fake-created as repositories:
 - `3003` — Afterwork, reserved
 - `3004` — Pinoria, reserved
 
-## Install
+## Governed drafts
 
-Checkout this branch in `pino-core`, then double-click:
+`pino-local.config.json` may associate a draft with a canonical `featureId`.
 
-```text
-tools\pino-local\Install PINO Local.bat
-```
-
-The installer auto-detects the common current repository locations under the Windows Documents folder. If it cannot find a repo, it asks for the folder. It never resets, stashes, merges, deletes, or deploys code.
-
-After installation use:
+Examples in governance v1:
 
 ```text
-C:\PINO\tools\PINO Local.bat
+Workforce Draft
+featureId             workforce-scheduling
+governanceReadiness   PROPOSAL_ONLY
+menu badge             PROTOTYPE / PROPOSAL_ONLY
+
+Policy Center
+featureId             policy-center
+governanceReadiness   READY_WITH_PREREQUISITES
+menu badge             PROTOTYPE / READY_WITH_PREREQUISITES
 ```
+
+Founder Docs is a tooling/documentation review surface and therefore explicitly governance-exempt. Piner Member Space is a legacy prototype explicitly marked governance-unregistered; it must receive a Core feature spec/registry entry before canonical implementation authority can exist.
+
+The launcher does not infer or approve readiness. CI verifies that the displayed governed readiness matches the Core registry.
 
 ## Draft isolation
 
-Founder Docs and Workforce are registered as separate local drafts. When a draft branch is not already checked out, the launcher creates a Git worktree under:
+Registered drafts are opened through isolated Git worktrees under:
 
 ```text
 C:\PINO\.local\workspaces\
 ```
 
-This allows draft code to coexist without forcing the user to switch the main working folder between branches.
+This allows multiple review drafts to coexist without forcing the Founder to switch the primary repository checkout.
 
-The launcher never automatically resets or stashes local changes. Existing draft worktrees are reused.
+Existing clean worktrees may be fast-forwarded to their registered remote branch. Dirty worktrees are preserved and not auto-updated.
 
 ## Process ownership
 
-The launcher writes PID and log state beneath `.local`. `PINO Stop.bat` stops only processes previously started by this launcher using their process tree. It does not kill every Node process on the machine.
+The launcher writes PID/log state beneath `.local`. `PINO Stop.bat` stops only process trees previously started by this launcher. It does not kill unrelated Node processes.
 
 ## Production boundary
 
-This tooling does not deploy or merge. Promotion remains:
+PINO Local does not merge, approve, or deploy.
+
+Canonical promotion is:
 
 ```text
 Founder intent
-→ PROPOSED spec
-→ local prototype
+→ PROPOSED spec + feature registry
+→ F1–F7 review
+→ local prototype when useful
+→ Founder review
 → APPROVED spec
+→ technical readiness
+→ READY_FOR_CODEX handoff
 → implementation
 → local integrated verification
-→ independent review
+→ independent spec/code/test audit
 → staging where needed
-→ production
+→ PROD READY
+→ explicit production deployment
+→ production verification
 ```
