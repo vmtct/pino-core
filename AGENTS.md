@@ -10,15 +10,31 @@ Before changing architecture or business behavior, read:
 2. `docs/principles.md`
 3. `docs/architecture.md`
 4. `docs/platform-foundations.md`
-5. the relevant feature spec in `docs/features/`, when one exists
-6. relevant accepted ADRs in `docs/adr/`
-7. relevant module source, migrations, and tests
+5. `docs/feature-governance.md`
+6. `docs/features/feature-registry.json` and `docs/features/INDEX.md`
+7. the relevant feature spec in `docs/features/`
+8. relevant accepted ADRs in `docs/adr/`
+9. the referenced Codex handoff when the registry says `READY_FOR_CODEX`
+10. relevant module source, migrations, and tests
 
 Before changing local development tooling, application launch behavior, ports, worktree conventions, or cross-repository local setup, also read `docs/local-development.md`.
 
 Before changing TOS authorization, authentication-to-user access, roles, permissions, scopes, protected internal actions, or legacy staff-auth migration, also read `docs/access-control-doctrine.md` and `docs/features/approved/tos-access-control.md`.
 
 Before introducing or changing Founder-configurable business policy, policy effective dates/versioning, policy resolution/composition, policy-management UI, or configuration that might be mistaken for policy, also read `docs/features/approved/policy-center.md` and ADR 0016.
+
+## Feature governance gate
+
+For any material business-behavior implementation, resolve a canonical `featureId` in `docs/features/feature-registry.json` before editing runtime code.
+
+- `READY_FOR_CODEX` — implementation may begin against the registered approved spec + handoff.
+- `READY_WITH_PREREQUISITES` — do not start the blocked runtime slice until named prerequisites reach the required state.
+- `PROPOSAL_ONLY` — proposal/prototype work only; do not create canonical runtime behavior.
+- `RECONSTRUCTED_ONLY` — current-state evidence only; not future implementation authority.
+
+If a material requested feature is missing from the registry, stop at proposal/spec/prototype work and register it before implementation.
+
+Run `npm run verify:feature-contracts` before handing implementation back for review. Do not weaken the verifier merely to make a feature PR green; reconcile missing governance evidence instead.
 
 ## Feature-spec authority
 
@@ -110,14 +126,18 @@ When work touches a protected TOS capability, read `docs/access-control-doctrine
 
 For architecture-affecting or business-behavior work:
 
-1. identify the owning module/domain;
-2. identify the relevant feature spec and its authority status;
-3. complete or verify the Platform Foundations Review;
-4. classify F6 decisions and read Policy Center authority when business policy is involved;
-5. identify the current ADR/invariant;
-6. implement only approved behavior (or explicit current founder instruction);
-7. update tests and migrations as required;
-8. update feature/architecture docs in the same change when system behavior changes;
-9. record a new ADR when decision rationale changes.
+1. resolve the canonical `featureId` and registry readiness state;
+2. identify the owning module/domain;
+3. identify the relevant feature spec and its authority status;
+4. complete or verify the Platform Foundations Review;
+5. classify F6 decisions and read Policy Center authority when business policy is involved;
+6. identify the current ADR/invariant;
+7. when runtime implementation is requested, require a registered `READY_FOR_CODEX` handoff;
+8. implement only approved behavior (or explicit current founder instruction that is reconciled into the spec before canonical implementation);
+9. update tests and migrations as required;
+10. update feature/architecture docs and registry state in the same change when system behavior/readiness changes;
+11. record a new ADR when decision rationale changes;
+12. run `npm run verify` including the feature-contract gate;
+13. require independent spec ↔ code/migrations ↔ tests review before staging/production readiness.
 
 If documentation and executable behavior disagree materially, report the drift and investigate before broad refactoring.
