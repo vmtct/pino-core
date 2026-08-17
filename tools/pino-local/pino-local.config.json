@@ -11,30 +11,30 @@
   "repos": {
     "pino-core": {
       "kind": "platform",
-      "target": "platform\\pino-core",
+      "target": "repos\\pino-core",
       "candidates": [
         "${USERPROFILE}\\Documents\\pino-core"
       ]
     },
     "pino-web": {
       "kind": "app",
-      "target": "apps\\pino-web",
+      "target": "repos\\pino-web",
       "candidates": [
         "${USERPROFILE}\\Documents\\pino-web"
       ]
     },
     "pino-team-os": {
       "kind": "app",
-      "target": "apps\\pino-team-os",
+      "target": "repos\\pino-team-os",
       "candidates": [
         "${USERPROFILE}\\Documents\\pino-team-os"
       ]
     }
   },
   "reservedApps": [
-    {"name":"Piner","target":"apps\\piner","port":3002,"status":"NOT_STARTED"},
-    {"name":"Afterwork","target":"apps\\afterwork","port":3003,"status":"NOT_STARTED"},
-    {"name":"Pinoria","target":"apps\\pinoria","port":3004,"status":"NOT_STARTED"}
+    {"name":"Piner","target":"repos\\piner","port":3002,"status":"NOT_STARTED"},
+    {"name":"Afterwork","target":"repos\\afterwork","port":3003,"status":"NOT_STARTED"},
+    {"name":"Pinoria","target":"repos\\pinoria","port":3004,"status":"NOT_STARTED"}
   ],
   "drafts": [
     {
@@ -45,6 +45,8 @@
       "route": "/founder/docs",
       "port": 3001,
       "badge": "LOCAL PREVIEW",
+      "featureId": null,
+      "governanceExemptReason": "documentation review surface; no business runtime implementation authority",
       "companions": [
         {
           "repo": "pino-core",
@@ -60,7 +62,18 @@
       "branch": "feat/workforce-scheduling-prototype",
       "route": "/founder/workforce",
       "port": 3001,
-      "badge": "PROTOTYPE / MOCK DATA"
+      "badge": "PROTOTYPE / MOCK DATA",
+      "featureId": "workforce-scheduling"
+    },
+    {
+      "key": "policy-center",
+      "label": "Policy Center",
+      "repo": "pino-team-os",
+      "branch": "feat/policy-center-prototype-v1",
+      "route": "/founder/policies",
+      "port": 3001,
+      "badge": "PROTOTYPE / MOCK DATA",
+      "featureId": "policy-center"
     },
     {
       "key": "piner-member-space",
@@ -69,7 +82,9 @@
       "branch": "feat/piner-member-space-prototype",
       "route": "/piner-prototype",
       "port": 3002,
-      "badge": "PROTOTYPE / MOCK DATA"
+      "badge": "PROTOTYPE / MOCK DATA",
+      "featureId": null,
+      "governanceExemptReason": "legacy prototype predating governance v1; must register a Core feature before canonical implementation"
     }
   ]
 }
