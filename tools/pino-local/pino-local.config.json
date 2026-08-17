@@ -63,6 +63,22 @@
       "badge": "PROTOTYPE / MOCK DATA"
     },
     {
+      "key": "access-control",
+      "label": "Access Control",
+      "repo": "pino-team-os",
+      "branch": "feat/access-control-prototype-v2",
+      "route": "/founder/access",
+      "port": 3001,
+      "badge": "PROTOTYPE / MOCK DATA",
+      "companions": [
+        {
+          "repo": "pino-core",
+          "branch": "feat/tos-access-control-foundation-v2",
+          "env": "PINO_CORE_REPO_PATH"
+        }
+      ]
+    },
+    {
       "key": "piner-member-space",
       "label": "Piner Member Space",
       "repo": "pino-team-os",
