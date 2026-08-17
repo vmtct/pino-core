@@ -31,3 +31,4 @@ Before implementing business behavior, read the relevant feature spec and refere
 - `proposals/te-pa-operating-model.md`
 - `proposals/workforce-scheduling.md`
 - `proposals/staffing-demand-resolution.md`
+- `proposals/tos-access-control.md`
