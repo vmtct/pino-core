@@ -41,7 +41,7 @@ export class ContentRepository {
         id, content_key, product, locale, surface, section, value_type,
         fallback_value, created_at, updated_at
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-      ON CONFLICT(content_key) DO UPDATE SET
+      ON CONFLICT(product, locale, content_key) DO UPDATE SET
         surface=excluded.surface,
         section=excluded.section,
         value_type=excluded.value_type,
