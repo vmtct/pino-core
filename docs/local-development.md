@@ -76,14 +76,13 @@ Canonical local facade:
 
 ```text
 C:\PINO\
-├── apps\
+├── repos\
+│   ├── pino-core\
 │   ├── pino-web\
 │   ├── pino-team-os\
 │   ├── piner\          future
 │   ├── afterwork\      future
 │   └── pinoria\        future
-├── platform\
-│   └── pino-core\
 ├── tools\
 └── .local\
     ├── logs\
@@ -91,7 +90,11 @@ C:\PINO\
     └── workspaces\
 ```
 
-PINO Local Platform v1 may implement the app/platform paths as Windows directory junctions to existing repository folders. This creates a stable developer path without forcing immediate repository moves.
+The filesystem facade deliberately does **not** encode the architectural distinction between platform and application. Product/domain ownership remains defined by Core documentation and repository working contracts. Keeping all repositories beneath `C:\PINO\repos` gives humans and coding agents one predictable place to inspect PINO code without weakening architectural boundaries.
+
+PINO Local Platform v1 may implement these paths as Windows directory junctions to existing physical repository folders. This creates stable developer paths without forcing repository moves.
+
+Migration from the earlier `C:\PINO\apps` + `C:\PINO\platform` facade is alias-only: create `C:\PINO\repos\...` first, preserve all physical repositories, then remove only legacy junctions that resolve to the same verified source. Real folders and unexpected links must never be deleted automatically.
 
 ## Fixed local port contract
 
@@ -127,7 +130,8 @@ It must not automatically:
 - force checkout;
 - force-push;
 - merge;
-- delete repositories;
+- move physical repositories;
+- delete real repository folders;
 - deploy production.
 
 If local code is dirty, the launcher preserves it and surfaces that fact.
@@ -148,6 +152,14 @@ If local code is dirty, the launcher preserves it and surfaces that fact.
 - route: `/founder/workforce`
 - founder state: `PROTOTYPE / MOCK DATA`
 
+### Access Control
+
+- surface: `pino-team-os`
+- branch: `feat/access-control-prototype-v2`
+- route: `/founder/access`
+- founder state: `PROTOTYPE / MOCK DATA`
+- companion Core proposal: `feat/tos-access-control-foundation-v2`
+
 These are local drafts, not production behavior.
 
 ## Worktree concept
@@ -159,6 +171,7 @@ Founder mental model:
 ```text
 Team OS Stable
 Team OS — Workforce Draft
+Team OS — Access Control Draft
 Team OS — D1 Draft
 ```
 
