@@ -36,22 +36,38 @@ export class ContentRepository {
     if ((existing?.count ?? 0) >= defaults.length) return;
 
     const at = new Date().toISOString();
-    const statements = defaults.map((entry) => this.db.prepare(`
+    const payload = JSON.stringify(defaults.map((entry) => ({
+      id: createCanonicalId<"content_entry">(),
+      key: entry.key,
+      surface: entry.surface,
+      section: entry.section,
+      type: entry.type,
+      value: entry.value,
+    })));
+
+    await this.db.prepare(`
       INSERT INTO piner_content_entries (
         id, content_key, product, locale, surface, section, value_type,
         fallback_value, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      )
+      SELECT
+        json_extract(item.value, '$.id'),
+        json_extract(item.value, '$.key'),
+        ?, ?,
+        json_extract(item.value, '$.surface'),
+        json_extract(item.value, '$.section'),
+        json_extract(item.value, '$.type'),
+        json_extract(item.value, '$.value'),
+        ?, ?
+      FROM json_each(?) AS item
+      WHERE 1
       ON CONFLICT(product, locale, content_key) DO UPDATE SET
         surface=excluded.surface,
         section=excluded.section,
         value_type=excluded.value_type,
         fallback_value=excluded.fallback_value,
         updated_at=excluded.updated_at
-    `).bind(
-      createCanonicalId<"content_entry">(), entry.key, product, locale,
-      entry.surface, entry.section, entry.type, entry.value, at, at,
-    ));
-    if (statements.length) await this.db.batch(statements);
+    `).bind(product, locale, at, at, payload).run();
   }
 
   async findEntryByKey(key: string, product: string, locale: string): Promise<EntryRow | null> {
@@ -111,11 +127,7 @@ export class ContentRepository {
       FROM piner_content_entries e
       WHERE e.product=? AND e.locale=?
       ORDER BY e.surface, e.section, e.content_key
-    `).bind(
-      release?.id ?? null,
-      product,
-      locale,
-    ).all<FounderEntryRow>();
+    `).bind(release?.id ?? null, product, locale).all<FounderEntryRow>();
 
     return rows.results.map((row) => {
       const publishedValue = row.published_value ?? row.fallback_value;
@@ -172,17 +184,22 @@ export class ContentRepository {
     `).bind(id, product, locale, releaseKey, at, actor, at, product, locale);
   }
 
-  prepareSnapshot(
-    entryId: string,
-    versionId: string,
+  prepareSnapshotAll(
+    entries: readonly Pick<FounderContentEntry, "id">[],
     releaseId: string,
     priorRelease: ContentRelease | null,
     actor: string,
     at: string,
   ): D1PreparedStatement {
+    const payload = JSON.stringify(entries.map((entry) => ({
+      entryId: entry.id,
+      versionId: createCanonicalId<"content_version">(),
+    })));
     return this.db.prepare(`
       INSERT INTO piner_content_versions (id, entry_id, value, release_id, state, created_at, created_by)
-      SELECT ?, e.id,
+      SELECT
+        json_extract(item.value, '$.versionId'),
+        e.id,
         COALESCE(
           (SELECT dv.value FROM piner_content_versions dv
            WHERE dv.entry_id=e.id AND dv.state='draft'
@@ -192,38 +209,36 @@ export class ContentRepository {
           e.fallback_value
         ),
         ?, 'published', ?, ?
-      FROM piner_content_entries e
-      WHERE e.id=?
-    `).bind(
-      versionId,
-      priorRelease?.id ?? null,
-      releaseId,
-      at,
-      actor,
-      entryId,
-    );
+      FROM json_each(?) AS item
+      JOIN piner_content_entries e ON e.id=json_extract(item.value, '$.entryId')
+    `).bind(priorRelease?.id ?? null, releaseId, at, actor, payload);
   }
 
-  prepareRollbackSnapshot(
-    entryId: string,
-    versionId: string,
+  prepareRollbackSnapshotAll(
+    entries: readonly Pick<FounderContentEntry, "id">[],
     newReleaseId: string,
     sourceReleaseId: string,
     actor: string,
     at: string,
   ): D1PreparedStatement {
+    const payload = JSON.stringify(entries.map((entry) => ({
+      entryId: entry.id,
+      versionId: createCanonicalId<"content_version">(),
+    })));
     return this.db.prepare(`
       INSERT INTO piner_content_versions (id, entry_id, value, release_id, state, created_at, created_by)
-      SELECT ?, e.id,
+      SELECT
+        json_extract(item.value, '$.versionId'),
+        e.id,
         COALESCE(
           (SELECT sv.value FROM piner_content_versions sv
            WHERE sv.entry_id=e.id AND sv.state='published' AND sv.release_id=? LIMIT 1),
           e.fallback_value
         ),
         ?, 'published', ?, ?
-      FROM piner_content_entries e
-      WHERE e.id=?
-    `).bind(versionId, sourceReleaseId, newReleaseId, at, actor, entryId);
+      FROM json_each(?) AS item
+      JOIN piner_content_entries e ON e.id=json_extract(item.value, '$.entryId')
+    `).bind(sourceReleaseId, newReleaseId, at, actor, payload);
   }
 
   prepareClearDrafts(product: string, locale: string): D1PreparedStatement {
