@@ -4,7 +4,7 @@
 
 CREATE TABLE piner_content_entries (
   id TEXT PRIMARY KEY,
-  content_key TEXT NOT NULL UNIQUE,
+  content_key TEXT NOT NULL,
   product TEXT NOT NULL,
   locale TEXT NOT NULL,
   surface TEXT NOT NULL,
@@ -12,7 +12,8 @@ CREATE TABLE piner_content_entries (
   value_type TEXT NOT NULL CHECK (value_type IN ('label','text','cta','rich_text')),
   fallback_value TEXT NOT NULL,
   created_at TEXT NOT NULL,
-  updated_at TEXT NOT NULL
+  updated_at TEXT NOT NULL,
+  UNIQUE(product, locale, content_key)
 );
 
 CREATE INDEX idx_piner_content_entries_scope
