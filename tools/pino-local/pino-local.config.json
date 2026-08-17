@@ -63,6 +63,15 @@
       "badge": "PROTOTYPE / MOCK DATA"
     },
     {
+      "key": "policy-center",
+      "label": "Policy Center",
+      "repo": "pino-team-os",
+      "branch": "feat/policy-center-prototype-v1",
+      "route": "/founder/policies",
+      "port": 3001,
+      "badge": "PROTOTYPE / MOCK DATA"
+    },
+    {
       "key": "piner-member-space",
       "label": "Piner Member Space",
       "repo": "pino-team-os",
