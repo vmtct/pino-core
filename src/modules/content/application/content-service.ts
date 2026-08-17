@@ -3,7 +3,7 @@ import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
-import { createCanonicalId, parseCanonicalId } from "../../../platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import {
   PINER_CONTENT_PRODUCT,
@@ -119,7 +119,7 @@ export class ContentService {
     const locale = safeLocale(input.locale);
     await this.repository.ensureDefaults(PINER_CONTENT_DEFAULTS, PINER_CONTENT_PRODUCT, locale);
     if (typeof input.releaseId !== "string") invalid("releaseId is required");
-    let sourceReleaseId: ReturnType<typeof parseCanonicalId<"content_release">>;
+    let sourceReleaseId: CanonicalId<"content_release">;
     try {
       sourceReleaseId = parseCanonicalId<"content_release">(input.releaseId);
     } catch {
