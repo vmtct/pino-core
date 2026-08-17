@@ -8,7 +8,7 @@ export async function pinerContent(request: Request, env: Env): Promise<Response
     throw new DomainError({
       code: ErrorCode.MethodNotAllowed,
       message: "Method not allowed",
-      category: "method_not_allowed",
+      category: "validation",
       httpStatus: 405,
     });
   }
