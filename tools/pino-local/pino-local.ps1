@@ -51,10 +51,34 @@ function Ensure-Dependencies([string]$Path) {
 function Stop-Key([string]$Key) {
   $pidFile = Join-Path $stateDir "$Key.pid"
   if (!(Test-Path $pidFile)) { return }
+
   $pidValue = (Get-Content $pidFile -Raw).Trim()
   if ($pidValue -match '^\d+$') {
-    & taskkill /PID $pidValue /T /F 2>$null | Out-Null
+    $process = Get-Process -Id ([int]$pidValue) -ErrorAction SilentlyContinue
+    if (!$process) {
+      Write-Host "OK   $Key already stopped; cleaning stale PID $pidValue" -ForegroundColor DarkGray
+    } else {
+      $pidRecordedAt = (Get-Item $pidFile -Force).LastWriteTime
+      $looksReused = $false
+      try {
+        $looksReused = ($process.StartTime -lt $pidRecordedAt.AddSeconds(-10))
+      } catch {}
+
+      if ($looksReused) {
+        Write-Host "SKIP $Key PID $pidValue appears reused by another process; removing stale launcher state only." -ForegroundColor Yellow
+      } else {
+        try {
+          & taskkill.exe /PID $pidValue /T /F 2>$null | Out-Null
+          Write-Host "STOP $Key" -ForegroundColor DarkGray
+        } catch {
+          Write-Host "WARN $Key process could not be stopped cleanly; launcher state will still be cleaned." -ForegroundColor Yellow
+        }
+      }
+    }
+  } else {
+    Write-Host "WARN $Key has an invalid PID record; cleaning launcher state." -ForegroundColor Yellow
   }
+
   Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
 }
 
