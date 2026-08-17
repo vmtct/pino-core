@@ -40,6 +40,19 @@ Implementation state (`IMPLEMENTED`, `PARTIAL`, `NOT_STARTED`) is separate from 
 - A material architecture change requires documentation. If it changes an accepted decision, add a new ADR that supersedes the prior record rather than editing history silently.
 - Local development tooling must not silently reset, stash, force-checkout, merge, delete repositories, or deploy production state.
 
+## Access-control discipline
+
+When work touches a protected TOS capability, read `docs/features/proposals/tos-access-control.md` or its approved/superseding successor before implementation.
+
+- Deny by default when no explicit permission grants access.
+- Authorize by stable permission contract, scope, and contextual policy; never by job title, UI route, client-side state, or hard-coded role name.
+- Treat roles as configurable permission bundles rather than application behavior switches.
+- Client-side visibility is not authorization. Every privileged server action requires server-side authorization.
+- Authentication only resolves the Principal/User. Do not treat long-lived client/session permission claims as canonical effective access.
+- User and StaffMember are distinct concepts even when linked.
+- Access-management mutations and privileged domain mutations must emit the required audit events.
+- Do not introduce ad-hoc permission strings in route code; register permissions through the canonical permission contract/spec.
+
 ## Change discipline
 
 For architecture-affecting or business-behavior work:
