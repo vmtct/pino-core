@@ -11,30 +11,39 @@
   "repos": {
     "pino-core": {
       "kind": "platform",
-      "target": "platform\\pino-core",
+      "target": "repos\\pino-core",
+      "legacyTargets": [
+        "platform\\pino-core"
+      ],
       "candidates": [
         "${USERPROFILE}\\Documents\\pino-core"
       ]
     },
     "pino-web": {
       "kind": "app",
-      "target": "apps\\pino-web",
+      "target": "repos\\pino-web",
+      "legacyTargets": [
+        "apps\\pino-web"
+      ],
       "candidates": [
         "${USERPROFILE}\\Documents\\pino-web"
       ]
     },
     "pino-team-os": {
       "kind": "app",
-      "target": "apps\\pino-team-os",
+      "target": "repos\\pino-team-os",
+      "legacyTargets": [
+        "apps\\pino-team-os"
+      ],
       "candidates": [
         "${USERPROFILE}\\Documents\\pino-team-os"
       ]
     }
   },
   "reservedApps": [
-    {"name":"Piner","target":"apps\\piner","port":3002,"status":"NOT_STARTED"},
-    {"name":"Afterwork","target":"apps\\afterwork","port":3003,"status":"NOT_STARTED"},
-    {"name":"Pinoria","target":"apps\\pinoria","port":3004,"status":"NOT_STARTED"}
+    {"name":"Piner","target":"repos\\piner","port":3002,"status":"NOT_STARTED"},
+    {"name":"Afterwork","target":"repos\\afterwork","port":3003,"status":"NOT_STARTED"},
+    {"name":"Pinoria","target":"repos\\pinoria","port":3004,"status":"NOT_STARTED"}
   ],
   "drafts": [
     {
