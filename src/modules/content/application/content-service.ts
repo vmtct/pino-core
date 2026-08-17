@@ -163,8 +163,14 @@ export class ContentService {
 }
 
 function safeLocale(value: unknown): string {
-  try { return assertContentLocale(value); }
-  catch (error) { return invalid(error instanceof Error ? error.message : "Invalid locale"); }
+  try {
+    const locale = assertContentLocale(value);
+    if (locale !== PINER_DEFAULT_LOCALE) return invalid(`Unsupported Piner content locale: ${locale}`);
+    return locale;
+  } catch (error) {
+    if (error instanceof DomainError) throw error;
+    return invalid(error instanceof Error ? error.message : "Invalid locale");
+  }
 }
 
 function safeKey(value: unknown): string {
