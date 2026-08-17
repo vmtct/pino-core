@@ -9,9 +9,10 @@ Before changing architecture or business behavior, read:
 1. `docs/system-context.md`
 2. `docs/principles.md`
 3. `docs/architecture.md`
-4. the relevant feature spec in `docs/features/`, when one exists
-5. relevant accepted ADRs in `docs/adr/`
-6. relevant module source, migrations, and tests
+4. `docs/platform-foundations.md`
+5. the relevant feature spec in `docs/features/`, when one exists
+6. relevant accepted ADRs in `docs/adr/`
+7. relevant module source, migrations, and tests
 
 Before changing local development tooling, application launch behavior, ports, worktree conventions, or cross-repository local setup, also read `docs/local-development.md`.
 
@@ -36,11 +37,29 @@ Implementation state (`IMPLEMENTED`, `PARTIAL`, `NOT_STARTED`) is separate from 
 - Do not couple domain/application code directly to vendor APIs or Cloudflare-specific adapters.
 - Do not bypass module boundaries by importing another module's persistence adapter or querying its tables for convenience.
 - Use the established transactional model for state + audit correctness; do not replace protected D1 invariants with read/check/write logic in JavaScript.
-- Public, founder, and internal contracts are separate security boundaries. Do not expose private Founder control-plane capabilities through the public fetch surface.
+- Public, founder, member, and internal contracts are separate security/trust boundaries. Do not expose private Founder control-plane capabilities through the public fetch surface.
 - `pino-web` and `pino-team-os` are application surfaces, not alternate owners of Core domain rules.
 - Notion remains valid only for explicitly unmigrated operational/CMS domains. Never assume that “Notion” or “D1” is globally authoritative without checking domain ownership.
 - A material architecture change requires documentation. If it changes an accepted decision, add a new ADR that supersedes the prior record rather than editing history silently.
 - Local development tooling must not silently reset, stash, force-checkout, merge, delete repositories, or deploy production state.
+
+## Platform-foundation discipline
+
+Every new or materially changed feature must complete the `Platform Foundations Review` in `docs/features/TEMPLATE.md` before implementation authority is granted.
+
+Read `docs/platform-foundations.md` and explicitly address:
+
+1. Domain Authority and Canonical Identity
+2. Access Control, Actor Context, and Trust Zone
+3. Lifecycle and Time
+4. Mutation Safety, Idempotency, and Concurrency
+5. Audit and Change Provenance
+6. Policy, Configuration, and Decision Ownership
+7. Errors, Observability, and Operational Failure
+
+A foundation may be `NOT_APPLICABLE`, but the feature spec must explain why. Do not silently skip a foundation because the happy-path UX does not expose it.
+
+Do not create a generic platform service merely because a foundation question exists. Reuse existing platform support where present and introduce shared runtime only when concrete cross-domain need justifies it.
 
 ## Access-control discipline
 
@@ -60,7 +79,7 @@ When work touches a protected TOS capability, read `docs/access-control-doctrine
 - Access-management mutations and privileged domain mutations must emit the required audit events.
 - Do not introduce ad-hoc permission strings in route code; register permissions through the canonical permission contract/spec.
 - Legacy username bearer links are not an approved privileged TOS auth path and must be removed after the replacement Access + canonical User path is verified. Do not preserve a hidden bypass.
-- Any new TOS feature that reads non-public data or performs privileged actions must complete the `Access Control` section in the canonical feature spec before implementation authority is granted.
+- Any new TOS feature that reads non-public data or performs privileged actions must complete the access/trust portion of the canonical foundation review before implementation authority is granted.
 
 ## Change discipline
 
@@ -68,10 +87,11 @@ For architecture-affecting or business-behavior work:
 
 1. identify the owning module/domain;
 2. identify the relevant feature spec and its authority status;
-3. identify the current ADR/invariant;
-4. implement only approved behavior (or explicit current founder instruction);
-5. update tests and migrations as required;
-6. update feature/architecture docs in the same change when system behavior changes;
-7. record a new ADR when decision rationale changes.
+3. complete or verify the Platform Foundations Review;
+4. identify the current ADR/invariant;
+5. implement only approved behavior (or explicit current founder instruction);
+6. update tests and migrations as required;
+7. update feature/architecture docs in the same change when system behavior changes;
+8. record a new ADR when decision rationale changes.
 
 If documentation and executable behavior disagree materially, report the drift and investigate before broad refactoring.
