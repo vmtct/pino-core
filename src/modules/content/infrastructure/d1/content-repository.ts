@@ -29,11 +29,19 @@ export class ContentRepository {
   constructor(private readonly db: D1Database) {}
 
   async ensureDefaults(defaults: readonly PinerContentDefault[], product: string, locale: string): Promise<void> {
-    const existing = await this.db
-      .prepare("SELECT COUNT(*) count FROM piner_content_entries WHERE product=? AND locale=?")
+    const source = JSON.stringify(defaults.map((entry) => ({
+      key: entry.key,
+      surface: entry.surface,
+      section: entry.section,
+      type: entry.type,
+      value: entry.value,
+    })));
+    const sourceHash = await sha256(source);
+    const registry = await this.db
+      .prepare("SELECT source_hash sourceHash FROM piner_content_registry_state WHERE product=? AND locale=?")
       .bind(product, locale)
-      .first<{ count: number }>();
-    if ((existing?.count ?? 0) >= defaults.length) return;
+      .first<{ sourceHash: string }>();
+    if (registry?.sourceHash === sourceHash) return;
 
     const at = new Date().toISOString();
     const payload = JSON.stringify(defaults.map((entry) => ({
@@ -45,7 +53,7 @@ export class ContentRepository {
       value: entry.value,
     })));
 
-    await this.db.prepare(`
+    const syncEntries = this.db.prepare(`
       INSERT INTO piner_content_entries (
         id, content_key, product, locale, surface, section, value_type,
         fallback_value, created_at, updated_at
@@ -67,7 +75,17 @@ export class ContentRepository {
         value_type=excluded.value_type,
         fallback_value=excluded.fallback_value,
         updated_at=excluded.updated_at
-    `).bind(product, locale, at, at, payload).run();
+    `).bind(product, locale, at, at, payload);
+
+    const syncState = this.db.prepare(`
+      INSERT INTO piner_content_registry_state(product, locale, source_hash, synced_at)
+      VALUES (?, ?, ?, ?)
+      ON CONFLICT(product, locale) DO UPDATE SET
+        source_hash=excluded.source_hash,
+        synced_at=excluded.synced_at
+    `).bind(product, locale, sourceHash, at);
+
+    await this.db.batch([syncEntries, syncState]);
   }
 
   async findEntryByKey(key: string, product: string, locale: string): Promise<EntryRow | null> {
@@ -262,4 +280,9 @@ function mapRelease(row: ReleaseRow): ContentRelease {
     publishedAt: row.published_at,
     publishedBy: row.published_by,
   };
+}
+
+async function sha256(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
