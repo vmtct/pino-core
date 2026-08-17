@@ -1,7 +1,11 @@
 ---
 title: Feature name
+document_type: FEATURE_SPEC
+feature_id: replace-me
 spec_status: PROPOSED
 implementation_status: NOT_STARTED
+foundation_review_status: NOT_STARTED
+readiness_status: PROPOSAL_ONLY
 canonical_repo: pino-core
 authority: Proposal; not implementation authority
 surfaces: pino-web, pino-team-os
@@ -29,7 +33,7 @@ What application surfaces need to communicate or enforce.
 
 ## Platform Foundations Review
 
-Required for every new or materially changed capability. Follow `docs/platform-foundations.md`. A foundation may be `NOT_APPLICABLE`, but explain why.
+Required for every new or materially changed capability. Follow `docs/platform-foundations.md` and `docs/feature-governance.md`. A foundation may be `NOT_APPLICABLE`, but explain why.
 
 ### F1. Domain Authority and Canonical Identity
 
@@ -150,6 +154,14 @@ Technical environment/deployment values that are not business policy:
 
 What this feature explicitly does not own.
 
+## Technical Readiness
+
+Before `READY_FOR_CODEX`, identify runtime dependencies, unresolved blockers, required ADR changes, and whether a separate handoff is needed. If technical review reveals a new Founder/business decision, return to Founder review rather than letting the implementation agent decide.
+
 ## Related
 
-Links to relevant feature specs, `docs/platform-foundations.md`, `docs/features/approved/policy-center.md` when applicable, and ADRs.
+Links to relevant feature specs, `docs/platform-foundations.md`, `docs/feature-governance.md`, `docs/features/approved/policy-center.md` when applicable, and ADRs.
+
+## Registry update requirement
+
+Register the feature in `docs/features/feature-registry.json`. Do not hand-edit `docs/features/INDEX.md`; run `npm run features:index` after registry changes.
