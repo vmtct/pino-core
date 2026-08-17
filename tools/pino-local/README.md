@@ -70,11 +70,13 @@ C:\PINO\tools\PINO Local.bat
 
 ## Draft isolation
 
-Founder Docs and Workforce are registered as separate local drafts. When a draft branch is not already checked out, the launcher creates a Git worktree under:
+Founder Docs, Workforce, Policy Center, and Piner Member Space are registered as separate local drafts. When a draft branch is not already checked out, the launcher creates a Git worktree under:
 
 ```text
 C:\PINO\.local\workspaces\
 ```
+
+Policy Center opens the TOS mock prototype branch `feat/policy-center-prototype-v1` at `/founder/policies` and is labeled `PROTOTYPE / MOCK DATA`. It does not imply a Core policy runtime, D1 writes, or production behavior.
 
 This allows draft code to coexist without forcing the user to switch the main working folder between branches.
 
