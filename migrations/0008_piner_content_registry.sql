@@ -19,13 +19,14 @@ CREATE TABLE piner_content_entries (
   section TEXT NOT NULL,
   value_type TEXT NOT NULL CHECK (value_type IN ('label','text','cta','rich_text')),
   fallback_value TEXT NOT NULL,
+  is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   UNIQUE(product, locale, content_key)
 );
 
 CREATE INDEX idx_piner_content_entries_scope
-  ON piner_content_entries(product, locale, surface, section, content_key);
+  ON piner_content_entries(product, locale, is_active, surface, section, content_key);
 
 CREATE TABLE piner_content_releases (
   id TEXT PRIMARY KEY,
