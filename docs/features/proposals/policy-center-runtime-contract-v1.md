@@ -3,6 +3,7 @@ title: Policy Center Runtime Contract v1
 spec_status: PROPOSED
 implementation_status: NOT_STARTED
 ux_review_status: FOUNDER_ACCEPTED
+technical_review_status: READY_WITH_PREREQUISITES
 canonical_repo: pino-core
 authority: Technical realization proposal under the approved Founder Policy Center contract
 surfaces:
@@ -10,8 +11,11 @@ surfaces:
 related_features:
   - docs/features/approved/policy-center.md
   - docs/features/approved/tos-access-control.md
+  - docs/features/proposals/policy-center-runtime-technical-readiness.md
+  - docs/features/proposals/center-identity-foundation.md
 related_adrs:
   - docs/adr/0016-policy-center-domain-owned-policy-governance.md
+  - docs/adr/0017-policy-center-effective-time-and-d1-write-boundary.md
 ---
 
 # Policy Center Runtime Contract v1
@@ -36,6 +40,8 @@ Policy Catalog
 ```
 
 The canonical runtime must support that flow while preserving domain ownership, effective-time history, Access Control, audit, idempotency, and concurrency safety.
+
+Technical-readiness refinements are normative where this document previously left an implementation ambiguity. In particular, ADR 0017 governs stored publication state, effective-state derivation, and D1 write-boundary semantics.
 
 ## 1. Runtime ownership
 
@@ -79,6 +85,7 @@ PolicyStream
 - policyKey: PolicyKey
 - targetType: PolicyTargetType
 - targetId: CanonicalId | null
+- targetIdentityKey: string
 - revision: integer
 - createdAt
 - createdByUserId
@@ -87,8 +94,10 @@ PolicyStream
 Logical uniqueness:
 
 ```text
-(domain, policyKey, targetType, targetId)
+(domain, policyKey, targetType, targetIdentityKey)
 ```
+
+`targetIdentityKey` is a persistence/indexing normalization so GLOBAL/null targets cannot create duplicate streams under SQLite null-uniqueness semantics. It is not a second domain identity. For a concrete target it corresponds to the canonical target ID; for an approved null target such as GLOBAL it uses a stable normalized sentinel.
 
 `targetId = null` is valid only for target types explicitly defined by the owning domain, e.g. `GLOBAL`.
 
@@ -104,7 +113,7 @@ PolicyVersion
 - policyId: PolicyId
 - versionNumber: integer
 - basedOnVersionId: PolicyVersionId | null
-- lifecycleStatus: DRAFT | SCHEDULED | ACTIVE | SUPERSEDED
+- publicationState: DRAFT | PUBLISHED
 - payloadJson: string
 - payloadContractVersion: integer
 - effectiveFrom: instant | null
@@ -118,17 +127,27 @@ PolicyVersion
 - publishedByUserId: UserId | null
 ```
 
+Founder-facing effective state is derived at a supplied time:
+
+```text
+DRAFT       = publicationState DRAFT
+SCHEDULED   = PUBLISHED and effectiveFrom > effectiveAt
+ACTIVE      = PUBLISHED and effectiveFrom <= effectiveAt < effectiveUntil (or no end)
+SUPERSEDED  = PUBLISHED and effectiveUntil <= effectiveAt
+```
+
 Notes:
 
 - `payloadJson` is storage, not interpretation. The owning domain adapter must decode and validate it.
 - `payloadContractVersion` allows a domain policy payload contract to evolve without silently reinterpreting historical payloads.
 - `basedOnVersionId` records the version cloned/reviewed when the draft was created. It is not a generic inheritance relationship.
 - `effectiveFrom/effectiveUntil` describe business-effective time, not row creation time.
-- once a version is published, its payload/change reason/effective start are immutable except for system-owned lifecycle metadata required to close the prior effective interval.
+- once a version is published, its payload/change reason/effective start are immutable; only system-owned interval metadata on the prior latest published version may be closed when a later version is published.
+- runtime resolution never depends on a cron job mutating SCHEDULED -> ACTIVE -> SUPERSEDED status flags.
 
 ## 3. Version stream semantics
 
-The accepted UX requires a stream such as:
+The accepted UX may display a stream such as:
 
 ```text
 v2 SUPERSEDED
@@ -140,13 +159,15 @@ v2 SUPERSEDED
 v1 rules:
 
 1. Version numbers are monotonic within a Policy Stream.
-2. One stream may have one Active version, zero or more future Scheduled versions, and at most one mutable Draft at a time.
-3. A new Draft is based on the latest logical version, which may be Active or Scheduled.
+2. One stream may have zero or more published versions and at most one mutable Draft at a time.
+3. A new Draft is based on the latest logical version, which may currently display as Active or Scheduled.
 4. Publishing a Draft never mutates payloads of older versions.
-5. Scheduled effective times must form a non-contradictory chronological sequence.
-6. Two published versions of the same stream must not govern the same effective instant.
-7. Historical versions that were ever effective are never hard-deleted.
-8. v1 does not require a generic cancellation workflow. Draft abandonment/cancellation semantics remain out of scope until separately approved.
+5. Published effective times form one non-overlapping chronological sequence.
+6. V1 publication appends the effective timeline: the new `effectiveFrom` must be strictly later than the latest already-published version's `effectiveFrom`.
+7. Publishing a new version atomically sets the prior latest published version's `effectiveUntil` to the new `effectiveFrom`.
+8. Two published versions of the same stream must not govern the same effective instant.
+9. Historical versions that were ever effective are never hard-deleted.
+10. V1 does not implement generic cancellation, rollback, or middle-of-timeline insertion. Those semantics require a later explicit contract.
 
 ## 4. Effective-time resolution
 
@@ -170,9 +191,7 @@ Resolution must:
 3. decode the payload through the domain adapter using `payloadContractVersion`;
 4. return canonical provenance including `policyId` and `policyVersionId`.
 
-Lifecycle labels may be reconciled asynchronously or lazily for presentation, but runtime resolution uses effective timestamps as canonical truth.
-
-This prevents a delayed scheduler from making PINO operate under the wrong policy.
+Current / Upcoming / History presentation is derived from effective intervals relative to the presentation time. A delayed scheduler or missing housekeeping process must not change the resolver result.
 
 ## 5. Domain policy registry contract
 
@@ -186,8 +205,8 @@ PolicyDefinition<TPayload, TPreview> {
   policyKey
   payloadContractVersion
   supportedTargetTypes
-  viewPermission
   managePermission
+  viewPermission?
 
   validateTarget(target, context)
   decodeAndValidatePayload(rawPayload, contractVersion)
@@ -198,6 +217,8 @@ PolicyDefinition<TPayload, TPreview> {
 }
 ```
 
+If no separately approved `viewPermission` exists, Policy Center reads default to `managePermission`; implementation must not invent a new permission key from an example in a non-registry document.
+
 The exact TypeScript API may vary, but these responsibilities must remain domain-owned.
 
 Policy Center may list registry metadata for discovery, but it must not derive domain semantics from arbitrary database rows.
@@ -206,7 +227,7 @@ Policy Center may list registry metadata for discovery, but it must not derive d
 
 Runtime v1 should integrate only the Workforce policy keys that are separately approved by Workforce architecture.
 
-The first implementation candidate is:
+The first implementation candidate remains:
 
 ```text
 domain: WORKFORCE
@@ -218,7 +239,16 @@ payload:
   splitAllowed
 ```
 
-The currently discussed `17:30-21:00 / splitAllowed=false` is a policy value, not an invariant.
+The Founder-confirmed current value is:
+
+```text
+17:30-21:00
+splitAllowed = false
+```
+
+This is a policy value, not an invariant.
+
+The adapter is blocked until a canonical Center identity/timezone source exists. It must not use the label `Cần Thơ` or another display string as target identity. The companion `Canonical Center Identity Foundation` proposal defines the minimum prerequisite.
 
 Other Workforce candidates remain gated by their own exact payload/resolution approval:
 
@@ -278,126 +308,133 @@ publishPolicyVersion({
 })
 ```
 
-`publishPolicyVersion` is the canonical backend command. UX may label it `Schedule version` when `effectiveFrom` is in the future.
+`publishPolicyVersion` is the canonical backend command. UX may label it `Schedule version` when the derived effective state is future/Scheduled.
 
-A human-facing `activate now` endpoint is not required in v1; immediate effectiveness can be represented by publishing for the current effective time if the domain permits it.
+A human-facing `activate now` endpoint is not required in v1; immediate publication is permitted only if it still satisfies the chronological append rule for the stream.
 
 ## 8. Access Control
 
 Every policy operation derives actor identity from the canonical authenticated User context; callers never supply an authoritative `actorUserId`.
 
-The domain Policy Definition declares its view/manage permission keys.
+The domain Policy Definition declares its approved permission key(s).
 
-For Workforce v1:
+For Workforce integrated v1, the approved Access registry currently contains:
 
 ```text
-workforce.policy.view
 workforce.policy.manage
 ```
 
-Current approved constraint remains:
+with the approved constraint:
 
 ```text
 workforce.policy.manage @ GLOBAL
 ```
 
-Server-side authorization occurs before privileged read/write execution and again within the protected application/service boundary where necessary to prevent bypass.
+Therefore Policy Center v1 uses that permission for both protected Workforce policy reads and mutations. `workforce.policy.view` may be introduced later only through an explicit Access Control contract change; it is not silently added by Policy Center implementation.
+
+Server-side authorization occurs immediately before protected read/write execution at the canonical application/service boundary. Access Control runtime is a prerequisite; Policy Center must not invent temporary username/bearer/admin bypasses.
 
 Explicit deny cases include:
 
 - unauthenticated actor;
 - unknown/unprovisioned User;
 - suspended User;
-- missing domain policy permission;
+- missing approved domain policy permission;
 - invalid permission scope;
 - invalid target relationship;
 - direct payload that fails domain validation;
 - stale revision;
-- contradictory effective schedule.
+- contradictory publication chronology/effective schedule.
 
-## 9. Mutation safety and concurrency
+## 9. Mutation safety and D1 concurrency
+
+ADR 0003 defines D1 `batch()` as the atomic write boundary. Policy commands must prepare a finite statement set and commit it once.
+
+Application/domain code may perform immediately-before-write pure/read-oriented checks such as authorization, definition lookup, payload decoding/validation, preliminary target validation, and request fingerprinting. These checks are not the final concurrency guard.
+
+Any fact that can become false under concurrent writes must be asserted again by conditional SQL, constraints, revision predicates, or equivalent database guards inside the single atomic batch.
 
 ### Draft creation
 
-Within one transaction:
+Atomic batch must enforce/commit:
 
-- authorize;
-- resolve/validate Policy Definition;
-- validate target;
-- validate base version belongs to the stream;
-- validate payload;
-- verify expected stream revision when supplied;
-- ensure no conflicting mutable Draft exists;
-- allocate the next version number;
-- insert Policy Stream when this is the first version;
-- insert Draft version;
-- increment stream revision;
-- append privileged audit event;
-- persist command receipt/idempotency result.
+- command idempotency reservation/guard;
+- expected stream revision when supplied;
+- logical stream uniqueness;
+- base version belongs to stream when supplied;
+- at most one mutable Draft per stream;
+- next version number uniqueness;
+- Policy Stream insert when this is the first version, if needed;
+- Draft version insert;
+- stream revision increment;
+- privileged audit event;
+- completed command result reference.
 
 ### Draft update
 
-Within one transaction:
+Atomic batch must enforce/commit:
 
-- authorize;
-- require lifecycle `DRAFT`;
-- compare `expectedVersionRevision`;
-- validate payload through domain;
+- command idempotency reservation/guard;
+- target version is still `DRAFT`;
+- `expectedVersionRevision` matches;
 - update Draft payload/reason + revision;
 - audit;
-- persist command receipt.
+- completed command result reference.
+
+Payload validation occurs in the domain adapter immediately before the batch; the SQL mutation predicate must still prevent stale/non-Draft writes.
 
 Published versions are immutable through this command.
 
 ### Publish
 
-Within one transaction:
+Atomic batch must enforce/commit:
 
-- authorize;
-- require lifecycle `DRAFT`;
-- compare expected stream/version revisions;
-- re-run payload + target validation inside the transaction boundary;
-- validate effective-time ordering against all published versions of the stream;
-- set `effectiveFrom`;
-- transition to `SCHEDULED` or `ACTIVE` as appropriate for record presentation;
+- command idempotency reservation/guard;
+- target version is still `DRAFT`;
+- expected stream/version revisions match;
+- publication `effectiveFrom` is strictly later than the latest published `effectiveFrom`;
+- set Draft to `PUBLISHED` with immutable effective start/publisher metadata;
+- close the prior latest published version's `effectiveUntil` to the new effective start where applicable;
 - update stream revision;
-- audit the publication;
-- persist command receipt.
+- audit `POLICY_VERSION_PUBLISHED`;
+- complete command result reference.
 
-If publication becomes effective immediately, closing the previous Active interval and related audit provenance must be atomic with publication.
+If a required guard cannot be represented safely in the finite D1 statement set, implementation stops for architecture review rather than using an unsafe JavaScript read/check/write race.
 
 ## 10. Idempotency
 
 Privileged create/update/publish commands are retry-prone across browser/TOS/Core boundaries.
 
-v1 therefore requires a command-level idempotency key (`commandId`) for policy mutations.
+v1 requires a command-level idempotency key (`commandId`) for policy mutations.
 
 Semantics:
 
-- same actor + command type + `commandId` + equivalent request returns the original successful result;
-- same key reused with materially different request returns a stable idempotency conflict;
+- command identity uniqueness is `(actorUserId, commandType, commandId)`;
+- same completed command identity + equivalent request fingerprint returns the original successful result;
+- same command identity reused with materially different request returns `POLICY_IDEMPOTENCY_CONFLICT`;
+- a first execution reserves command identity inside the same atomic batch as mutation/audit/result completion;
+- if concurrent identical first attempts race, database uniqueness selects one winner; the loser re-reads the completed receipt and returns it only if the fingerprint matches;
+- failed correctness guards abort the entire batch, so no success receipt or audit survives without canonical mutation;
 - receipts must not contain secrets/raw sensitive payloads unnecessarily;
 - receipt retention may be bounded by implementation policy, but long enough to cover normal retry windows.
 
-Implementation may use existing/shared persistence infrastructure where available rather than creating a universal idempotency platform for unrelated domains.
+Implementation may use shared persistence primitives where justified rather than creating a universal workflow/idempotency platform for unrelated domains.
 
 ## 11. Audit events
 
-Minimum stable event concepts:
+Minimum correctness audit concepts for v1 mutations:
 
 ```text
 POLICY_VERSION_DRAFT_CREATED
 POLICY_VERSION_DRAFT_UPDATED
 POLICY_VERSION_PUBLISHED
-POLICY_VERSION_BECAME_ACTIVE
-POLICY_VERSION_SUPERSEDED
 ```
 
-For a future-effective publication, `POLICY_VERSION_PUBLISHED` records the Founder decision. When effective time arrives, `POLICY_VERSION_BECAME_ACTIVE` may use an explicit system actor. The replaced version receives `POLICY_VERSION_SUPERSEDED` when its effective interval closes.
+Because effective state is derived, `POLICY_VERSION_BECAME_ACTIVE` and `POLICY_VERSION_SUPERSEDED` are not required source-of-truth mutation events. A later housekeeping/notification process may emit derived lifecycle observation events, but runtime correctness must not depend on them.
 
 Audit metadata should include:
 
-- actor/system actor;
+- actor/system actor where relevant;
 - policyId;
 - policyVersionId;
 - domain + policyKey;
@@ -437,16 +474,16 @@ previewPolicyDraft({
 Rules:
 
 - preview only a valid Draft;
-- authorize policy view/manage as defined by the domain;
+- authorize using the domain's approved read permission (for Workforce v1, `workforce.policy.manage @ GLOBAL`);
 - invoke the owning domain adapter;
 - clearly mark result as advisory/non-committing;
 - never mutate canonical operational records;
 - include the Draft revision used for the preview so TOS can identify stale preview output;
-- if the domain has no meaningful preview implementation, return an explicit `PREVIEW_NOT_AVAILABLE`, not an empty-impact claim.
+- if the domain has no meaningful preview implementation, return an explicit `POLICY_PREVIEW_NOT_AVAILABLE`, not an empty-impact claim.
 
 ## 14. D1 persistence proposal
 
-Table names are implementation-level and may be adjusted to repository conventions, but the minimum relational model is:
+Table names may follow repository conventions, but the minimum relational model is:
 
 ```text
 policy_streams
@@ -455,6 +492,7 @@ policy_streams
 - policy_key
 - target_type
 - target_id nullable
+- target_identity_key NOT NULL
 - revision
 - created_at
 - created_by_user_id
@@ -464,7 +502,7 @@ policy_versions
 - policy_id FK
 - version_number
 - based_on_version_id nullable
-- lifecycle_status
+- publication_state  -- DRAFT | PUBLISHED
 - payload_json
 - payload_contract_version
 - effective_from nullable
@@ -483,20 +521,23 @@ policy_command_receipts
 - command_type
 - command_id
 - request_fingerprint
-- result_reference
+- result_reference nullable
 - created_at
+- completed_at nullable
 ```
 
-Required database constraints/indexes should enforce as much as SQLite/D1 safely supports:
+Required constraints/indexes should enforce as much as SQLite/D1 safely supports:
 
-- unique logical Policy Stream identity;
+- unique `(domain, policy_key, target_type, target_identity_key)`;
 - unique `(policy_id, version_number)`;
-- command idempotency uniqueness by actor/command/key;
+- unique partial index allowing at most one `DRAFT` per `policy_id`;
+- unique `(actor_user_id, command_type, command_id)`;
+- CHECK constraints for publication state and other bounded storage values;
 - indexed lookup by domain/policy key/target;
-- indexed effective-time/version history lookup;
+- indexed published effective-time/version history lookup;
 - foreign-key integrity where repository conventions support it.
 
-Cross-row effective interval conflicts still require transaction-level domain checks; do not assume a simple unique index can enforce temporal correctness.
+Cross-row chronological publication guards still require conditional SQL/constraint strategy in the atomic write boundary; a simple unique index alone does not express all temporal correctness.
 
 ## 15. Stable errors
 
@@ -517,7 +558,7 @@ POLICY_PREVIEW_NOT_AVAILABLE
 POLICY_FORBIDDEN
 ```
 
-Public/TOS responses must not leak raw D1/domain exceptions.
+These extend the existing centralized pino-core error registry/DomainError pattern. Public/TOS responses must not leak raw D1/domain exceptions.
 
 ## 16. Observability
 
@@ -533,68 +574,81 @@ Each privileged command should carry a correlation ID and structured internal lo
 
 Preview failures should be distinguishable from mutation failures.
 
-## 17. Implementation slices
+## 17. Implementation prerequisites and slices
 
-Implementation should be incremental:
+Two prerequisites are explicit:
+
+```text
+Prerequisite A  Access Control runtime foundation
+Prerequisite B  Canonical Center identity foundation
+```
+
+Then Policy Center implementation should be incremental:
 
 ```text
 Slice 1  Policy registry + typed domain definition contract
 Slice 2  Policy Stream/Version persistence + migration
 Slice 3  Query/history/effective resolver
 Slice 4  Draft create/update + idempotency/concurrency/audit
-Slice 5  Publish/effective-time transitions
-Slice 6  Workforce PA_EVENING_SHIFT adapter
+Slice 5  Publish/effective interval logic
+Slice 6  Workforce PA_EVENING_SHIFT @ CENTER adapter
 Slice 7  Impact Preview for PA_EVENING_SHIFT
-Slice 8  TOS prototype -> real Core queries/mutations
+Slice 8  TOS accepted prototype -> real Core queries/mutations
 Slice 9  independent spec/code/test audit
-Slice 10 staging/local-integrated verification before production
+Slice 10 local integrated verification -> staging where needed -> production
 ```
 
 Do not implement all candidate Workforce policies in Slice 6.
+
+Generic internal Policy kernel work must not expose an interim unauthenticated Founder API while Access Control is absent.
 
 ## 18. Test contract
 
 Minimum automated coverage:
 
 - one stream receives monotonic versions;
-- duplicate logical stream is rejected/reused deterministically;
-- Active version cannot be edited in place;
+- duplicate logical stream is rejected/reused deterministically, including GLOBAL/null target normalization;
+- published payload cannot be edited in place;
 - one Draft mutable at a time;
-- Draft can be based on a Scheduled version;
-- scheduled versions resolve by effective time correctly;
-- delayed activation housekeeping does not change effective resolution result;
-- contradictory effective intervals are rejected;
+- Draft can be based on a future/Scheduled published version;
+- Current/Upcoming/History derive correctly by effective time;
+- delayed/missing activation housekeeping does not change effective resolution result;
+- new publication must append after latest published effective start;
+- publishing closes the prior latest interval atomically;
+- contradictory/stale publication is rejected;
 - stale stream/version revision is rejected;
 - repeated identical commandId returns original result;
 - commandId reused for different request is rejected;
-- unknown/suspended/out-of-scope User denied;
-- Workforce policy manage requires approved scope;
+- concurrent identical first attempts create one canonical mutation/audit result;
+- unknown/suspended/out-of-scope User denied after Access runtime exists;
+- Workforce policy access requires approved `workforce.policy.manage @ GLOBAL` in v1;
 - domain payload validator is always invoked server-side;
+- invalid/noncanonical Center target is rejected after Center identity exists;
 - preview never mutates operational state;
-- audit + mutation remain atomic where required;
+- audit + mutation + command receipt remain atomic where required;
 - historical policyVersionId remains resolvable after supersession.
 
 ## 19. Platform Foundations review
 
 ### F1 Authority & Identity
 
-Policy Center owns Policy Stream/Version governance identity. Domains own policy semantics. UUIDv7/opaque Core IDs remain canonical.
+Policy Center owns Policy Stream/Version governance identity. Domains own policy semantics. UUIDv7/opaque Core IDs remain canonical. Concrete target IDs must resolve through canonical target owners; Center-targeted Workforce policy is blocked until canonical Center identity exists.
 
 ### F2 Access & Trust
 
-Canonical User context only. Domain permission/scope contracts. Default deny. No client-supplied actor authority.
+Canonical User context only. Approved domain permission/scope contracts. Default deny. No client-supplied actor authority and no interim Policy Center auth bypass.
 
 ### F3 Lifecycle & Time
 
-Record time and effective time are separate. Resolver uses effective time as canonical truth. Lifecycle labels support governance/presentation.
+Record time and effective time are separate. Persist `DRAFT | PUBLISHED`; derive Scheduled/Active/Superseded from effective intervals. Resolver uses effective time as canonical truth.
 
 ### F4 Mutation Safety
 
-Optimistic revisions + transaction checks + command idempotency. No read/check/write race outside the protected transaction boundary.
+Optimistic revisions + SQL/constraint guards inside one D1 atomic batch + command idempotency. No JavaScript read/check/write race as final concurrency guard.
 
 ### F5 Audit
 
-Every privileged policy mutation is audited. State + required audit are atomic.
+Every privileged policy mutation is audited. State + required audit + command result receipt are atomic.
 
 ### F6 Policy Ownership
 
@@ -606,28 +660,38 @@ Stable policy errors, structured internal observability, redacted public failure
 
 ## 20. Decisions intentionally deferred
 
-The runtime contract does not yet approve:
+The runtime contract does not approve:
 
 - generic policy cancellation/rollback workflow;
+- middle-of-timeline insertion/rescheduling semantics;
 - generic approval workflow;
 - generic rule expression language;
 - universal target precedence/inheritance;
 - arbitrary JSON form generation;
 - multi-center policy inheritance;
 - bulk policy editing;
-- production activation scheduler mechanism;
-- Membership/Open Studio/Piner policy schemas.
+- production activation scheduler as a correctness dependency;
+- Membership/Open Studio/Piner policy schemas;
+- a separate `workforce.policy.view` permission without an Access Control contract change.
 
 Those should be added only when a concrete domain need appears.
 
 ## Readiness gate before Codex runtime implementation
 
-This proposal may become implementation authority only after technical review confirms:
+Technical review status is `READY_WITH_PREREQUISITES`.
 
-1. it does not contradict the approved Policy Center/Access contracts;
-2. Workforce `PA_EVENING_SHIFT` is a safe first concrete policy key;
-3. D1 transaction/concurrency mechanics are feasible within current persistence architecture;
+Confirmed ready:
+
+1. the contract does not contradict approved Policy Center governance after ADR 0017 refinement;
+2. `PA_EVENING_SHIFT` is a safe first narrow Workforce policy after Center identity and Access prerequisites;
+3. D1 finite-batch transaction/concurrency mechanics fit existing persistence architecture;
 4. effective-time resolver semantics are testable without exact scheduler timing;
-5. command idempotency can be introduced without prematurely creating a global workflow framework.
+5. command idempotency can be introduced as a scoped mutation primitive rather than a generic workflow framework.
 
-Until that gate is closed, runtime implementation remains `NOT_STARTED`.
+Explicit prerequisites:
+
+- Access Control runtime must be implemented before protected Policy Center TOS endpoints;
+- canonical Center identity must be implemented before the Workforce CENTER-target adapter;
+- Workforce v1 reads/writes use the approved `workforce.policy.manage @ GLOBAL` permission unless Access Control is separately extended.
+
+Runtime implementation remains `NOT_STARTED` until implementation work is explicitly launched. Production remains unchanged.
