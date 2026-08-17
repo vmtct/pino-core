@@ -28,7 +28,7 @@ Capacity, lifecycle transitions, identity promotion, Trial activation, audit wri
 
 ## 7. Public and private transports are different trust zones
 
-Public web contracts, authenticated parent contracts, internal application services, and Founder control-plane contracts must remain intentionally separated.
+Public web contracts, authenticated parent/member contracts, internal application services, and Founder control-plane contracts must remain intentionally separated.
 
 ## 8. Integrations are replaceable edges
 
@@ -41,3 +41,7 @@ Accepted ADRs are historical records. When a decision changes, add a superseding
 ## 10. Documentation ships with architecture
 
 A change that alters domain ownership, canonical authority, trust boundaries, transaction boundaries, or cross-repository contracts is incomplete until the relevant architecture docs and ADRs are updated.
+
+## 11. Every capability declares its platform-foundation impact
+
+Before a new or materially changed feature becomes implementation-ready, its canonical feature spec must explicitly address the seven concerns in `docs/platform-foundations.md`: authority/identity, access/trust, lifecycle/time, mutation safety, audit/provenance, policy/configuration, and errors/observability. A concern may be not applicable, but it must never be skipped implicitly.
