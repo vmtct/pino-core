@@ -36,6 +36,9 @@ describe("Piner content CMS", () => {
     }, actor);
     expect(draft.status).toBe(200);
 
+    const founderDraft = (await executeFounderRequest(env, { method: "GET", path: "/content/piner" }, actor)).body as FounderRegistry;
+    expect(founderDraft.entries.find((entry) => entry.key === "piner.nav.home")).toMatchObject({ draftValue: "Bắt đầu", hasDraft: true });
+
     const stillPublished = await (await SELF.fetch("https://core.test/v1/piner/content")).json<PublicBundle>();
     expect(stillPublished.copy["piner.nav.home"]).toBe("Trang chủ");
 
@@ -52,6 +55,8 @@ describe("Piner content CMS", () => {
     expect(published.release?.id).toBe(firstRelease.id);
     expect(published.copy["piner.nav.home"]).toBe("Bắt đầu");
     expect(published.copy["piner.practice.experience_ended"]).toBe("TRẢI NGHIỆM ĐÃ KẾT THÚC");
+    const afterPublish = (await executeFounderRequest(env, { method: "GET", path: "/content/piner" }, actor)).body as FounderRegistry;
+    expect(afterPublish.entries.find((entry) => entry.key === "piner.nav.home")).toMatchObject({ draftValue: null, hasDraft: false, publishedValue: "Bắt đầu" });
 
     await executeFounderRequest(env, {
       method: "PUT",
@@ -76,5 +81,10 @@ describe("Piner content CMS", () => {
     const rollbackRelease = (rollback.body as { release: { releaseNumber: number } }).release;
     expect(rollbackRelease.releaseNumber).toBe(3);
     expect((await (await SELF.fetch("https://core.test/v1/piner/content")).json<PublicBundle>()).copy["piner.nav.home"]).toBe("Bắt đầu");
+  });
+
+  it("does not label Vietnamese fallbacks as an unsupported locale", async () => {
+    const response = await SELF.fetch("https://core.test/v1/piner/content?locale=en-US");
+    expect(response.status).toBe(400);
   });
 });
