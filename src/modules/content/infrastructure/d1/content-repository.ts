@@ -56,7 +56,7 @@ export class ContentRepository {
     const syncEntries = this.db.prepare(`
       INSERT INTO piner_content_entries (
         id, content_key, product, locale, surface, section, value_type,
-        fallback_value, created_at, updated_at
+        fallback_value, is_active, created_at, updated_at
       )
       SELECT
         json_extract(item.value, '$.id'),
@@ -66,7 +66,7 @@ export class ContentRepository {
         json_extract(item.value, '$.section'),
         json_extract(item.value, '$.type'),
         json_extract(item.value, '$.value'),
-        ?, ?
+        1, ?, ?
       FROM json_each(?) AS item
       WHERE 1
       ON CONFLICT(product, locale, content_key) DO UPDATE SET
@@ -74,8 +74,18 @@ export class ContentRepository {
         section=excluded.section,
         value_type=excluded.value_type,
         fallback_value=excluded.fallback_value,
+        is_active=1,
         updated_at=excluded.updated_at
     `).bind(product, locale, at, at, payload);
+
+    const retireMissing = this.db.prepare(`
+      UPDATE piner_content_entries
+      SET is_active=0, updated_at=?
+      WHERE product=? AND locale=?
+        AND content_key NOT IN (
+          SELECT json_extract(item.value, '$.key') FROM json_each(?) AS item
+        )
+    `).bind(at, product, locale, payload);
 
     const syncState = this.db.prepare(`
       INSERT INTO piner_content_registry_state(product, locale, source_hash, synced_at)
@@ -85,14 +95,14 @@ export class ContentRepository {
         synced_at=excluded.synced_at
     `).bind(product, locale, sourceHash, at);
 
-    await this.db.batch([syncEntries, syncState]);
+    await this.db.batch([syncEntries, retireMissing, syncState]);
   }
 
   async findEntryByKey(key: string, product: string, locale: string): Promise<EntryRow | null> {
     return this.db.prepare(`
       SELECT id, content_key, surface, section, value_type, fallback_value
       FROM piner_content_entries
-      WHERE content_key=? AND product=? AND locale=?
+      WHERE content_key=? AND product=? AND locale=? AND is_active=1
     `).bind(key, product, locale).first<EntryRow>();
   }
 
@@ -143,7 +153,7 @@ export class ContentRepository {
           LIMIT 1
         ) draft_value
       FROM piner_content_entries e
-      WHERE e.product=? AND e.locale=?
+      WHERE e.product=? AND e.locale=? AND e.is_active=1
       ORDER BY e.surface, e.section, e.content_key
     `).bind(release?.id ?? null, product, locale).all<FounderEntryRow>();
 
@@ -174,7 +184,7 @@ export class ContentRepository {
           e.fallback_value
         ) value
       FROM piner_content_entries e
-      WHERE e.product=? AND e.locale=?
+      WHERE e.product=? AND e.locale=? AND e.is_active=1
       ORDER BY e.content_key
     `).bind(release?.id ?? null, product, locale).all<{ content_key: string; value: string }>();
     return Object.fromEntries(rows.results.map((row) => [row.content_key, row.value]));
