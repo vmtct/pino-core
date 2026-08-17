@@ -1,9 +1,9 @@
 ---
 title: TOS Access Control Doctrine
-spec_status: PROPOSED
+spec_status: APPROVED
 implementation_status: NOT_STARTED
 canonical_repo: pino-core
-authority: Founder-directed architecture proposal for TOS authorization
+authority: Founder-approved TOS authorization doctrine
 surfaces: pino-team-os
 related_adrs:
 code_modules:
@@ -17,42 +17,39 @@ TOS is the internal operating surface where PINO staff perform privileged work. 
 
 Every future TOS capability that reads or mutates non-public operational data must declare and enforce an explicit access-control contract.
 
+The canonical implementation authority is `docs/features/approved/tos-access-control.md`.
+
 ## Core invariants
 
 1. **Deny by default.** No explicit permission means no access.
 2. **Permissions authorize actions; role names do not.** Application code must not authorize by job title, department, route name, client-side state, or hard-coded role-name checks.
 3. **Roles are configurable permission bundles.** A role exists to group permissions for assignment and administration; it is not itself the authorization primitive.
-4. **Role assignments may be scoped.** A user may hold the same or different roles at different scopes.
-5. **Contextual policy may further constrain access.** A permission grant can still be denied when the target resource is outside the actor's allowed context, such as an unassigned Session.
+4. **Role assignments are scoped.** A user may hold the same or different roles at `GLOBAL`, `CENTER`, `PATH`, or `RUNNING_CLASS`.
+5. **Contextual policy may further constrain access.** A permission grant can still be denied when the target resource is outside the actor's allowed context.
 6. **UI visibility is not authorization.** Hiding or disabling controls improves UX only; every privileged server action must authorize again on the server.
-7. **Every privileged mutation is auditable.** Access-control changes and protected business mutations must emit append-only audit events with actor, target, action, request context, and outcome-relevant state.
+7. **Every privileged mutation is auditable.** Access-control changes and protected business mutations must emit the required append-only audit events.
 8. **User is separate from StaffMember.** Employment identity and system-access identity are related but distinct concepts.
-9. **Authentication is pluggable; authorization is canonical.** Login technology may change without changing role, permission, scope, or policy semantics.
-10. **Privilege changes take effect promptly.** Long-lived authentication state must not freeze stale authorization decisions. Revocation, suspension, or role removal must invalidate effective access without waiting for a long token lifetime.
+9. **Authentication and authorization are separate.** Cloudflare Access authenticates the external identity for TOS v1; pino-core remains the canonical authorization authority.
+10. **Privilege changes take effect promptly.** Long-lived authentication state must not freeze stale authorization decisions.
+11. **Founder recovery is protected.** Normal mutations cannot remove, suspend, archive, rename, duplicate, or otherwise eliminate the last active protected Founder path.
+12. **Legacy username bearer links are not an approved TOS authentication path.** They must be removed after the replacement Cloudflare Access + canonical User path is verified.
 
 ## Authorization mental model
 
 Authorization answers four questions in order:
 
-1. **Who is acting?** Resolve the authenticated request to a canonical `User` / principal.
+1. **Who is acting?** Verify Cloudflare Access identity and resolve it to a canonical `User` / principal.
 2. **What action is requested?** Resolve to one canonical permission key.
-3. **Where does the grant apply?** Evaluate role assignments and scope.
-4. **Is this resource allowed in context?** Apply contextual policy against the target resource and current system state.
+3. **Where does the grant apply?** Evaluate RoleAssignments against canonical resource scope context.
+4. **Is this resource allowed in context?** Apply owning-domain contextual policy.
 
-The resulting decision is `ALLOW` or `DENY`; absence, ambiguity, unsupported scope, suspended user state, or policy-evaluation failure must resolve to `DENY`.
+The result is `ALLOW` or `DENY`. Absence, ambiguity, unsupported scope, suspended User state, unverified identity, missing User mapping, or failed contextual policy resolves to `DENY`.
 
 ## Roles versus employment concepts
 
 `StaffMember` records employment/operational identity. `User` records access identity. Job titles, departments, TE/PA functions, and capability labels may inform administrative role assignment, but they are not authorization rules by themselves.
 
-Example:
-
-- StaffMember: Hằng
-- Job/operating function: Manager
-- User roles: Workforce Manager, Student Operations
-- Effective permission: derived from assigned roles + scope + context policy
-
-This prevents organizational changes from requiring authorization code changes.
+Role names must never be checked directly in protected server code.
 
 ## Permission naming
 
@@ -63,6 +60,7 @@ Canonical permission keys use:
 Examples:
 
 - `access.user.view`
+- `access.user.manage`
 - `access.role.create`
 - `access.role.edit`
 - `access.role.assign`
@@ -72,54 +70,99 @@ Examples:
 - `workforce.plan.publish`
 - `workforce.assignment.assign`
 - `workforce.policy.manage`
+- `workforce.availability.submit`
+- `workforce.preference.submit`
+- `workforce.absence.report`
+- `workforce.support.request`
 - `session.attendance.submit`
 - `session.evidence.submit`
 
 Permission keys are stable contract identifiers. Human labels may change without changing the key.
 
-## Reserved scope model
+## Scope model
 
-The first canonical scope types are reserved as:
+Integrated v1 ships:
 
 - `GLOBAL`
 - `CENTER`
 - `PATH`
 - `RUNNING_CLASS`
 
-Not every scope type must be implemented in the first release. The model should support them without forcing TOS features to invent incompatible scope semantics later.
+Each RoleAssignment carries exactly one scope. V1 has no role/scope inheritance tree and no compound scope expressions.
 
-A scoped grant never bypasses a narrower contextual policy. For example, a Teacher role at `CENTER` scope may still be constrained to Sessions actually assigned to that actor for `session.attendance.submit`.
+Scope matching uses canonical target-resource context such as `centerId`, `pathId`, and `runningClassId`; it must not infer relationships from display strings.
 
 ## Contextual policy
 
 Contextual policy prevents role explosion.
 
-Do not create roles such as `Teacher Class A`, `Teacher Class B`, or `LP Tuesday Teacher` merely to express which records an actor may operate on.
+A role grants the capability type; scope constrains the organizational/resource boundary; contextual policy checks the concrete target and current domain state.
 
-Instead:
+For Workforce self-service, the default contextual rule is that the Principal's linked `staffMemberId` must equal the target StaffMember ID.
 
-- role grants the type of capability;
-- scope limits the organizational boundary;
-- context policy checks the target resource.
-
-Example:
-
-`Teacher` + `session.attendance.submit` + actor is assigned to target Session = `ALLOW`.
-
-`Teacher` + `session.attendance.submit` + actor is not assigned to target Session = `DENY`.
+For Session actions, a permission may still require an assignment/coverage relationship to the target Session under the owning domain's approved policy.
 
 ## System Founder / break-glass protection
 
-The access-control system must include a protected system-level Founder capability so PINO cannot accidentally lock itself out.
+Founder is a protected built-in SYSTEM role.
 
-The implementation must prevent at minimum:
+The implementation must prevent through normal mutation:
 
-- deleting or archiving the protected system Founder role;
-- removing the last active Founder-level assignment;
-- suspending the last active Founder user through an ordinary role-management flow;
-- editing the protected role into a state that no longer has access-control administration capability.
+- rename;
+- archive/delete;
+- duplication;
+- removal of the last active Founder assignment;
+- suspension/disablement of the last active Founder User;
+- reduction of Founder into a state that loses recovery/access-management authority.
 
-Exact bootstrap mechanics remain implementation detail, but the last-Founder invariant is mandatory.
+Every high-privilege mutation is audited.
+
+## Custom role doctrine
+
+Custom roles may be created blank or duplicated from eligible non-Founder roles.
+
+Duplication is a one-time permission copy, not inheritance. Custom roles are independently editable and archivable. V1 has no role hierarchy/inheritance.
+
+## User status doctrine
+
+`access.user.manage` is a `GLOBAL`-only permission.
+
+It may be delegated to an appropriate custom access-admin role, but Manager/job-title semantics grant nothing automatically.
+
+Self-suspension is denied. Suspend requires a reason. The last active Founder cannot be suspended.
+
+## Workforce first integration slice
+
+Workforce is the first real domain that must exercise the authorization kernel end-to-end.
+
+Planning/admin capabilities are separate:
+
+- `workforce.plan.view`
+- `workforce.plan.edit`
+- `workforce.plan.publish`
+- `workforce.assignment.assign`
+- `workforce.policy.manage`
+
+Staff self-service capabilities are separate:
+
+- `workforce.availability.submit`
+- `workforce.preference.submit`
+- `workforce.absence.report`
+- `workforce.support.request`
+
+`workforce.plan.edit` does not imply publish. `workforce.policy.manage` is `GLOBAL`-only. Self-service defaults to target-self contextual enforcement.
+
+## Authentication doctrine
+
+Cloudflare Access is the approved TOS authentication boundary for integrated v1. Initial staff login uses approved-email OTP.
+
+TOS/server code must verify the Access identity assertion at the trusted server boundary and resolve the external identity to a canonical User. Core then evaluates current User status, RoleAssignments, permissions, scope, and context.
+
+Cloudflare Access groups/policies/email allowlists do not become PINO authorization roles.
+
+Long-lived effective permissions must not be treated as signed authentication-token truth.
+
+Legacy username bearer links must be removed only after the replacement path has been verified for Founder recovery and required staff flows. After cutover, the old bearer URL must fail to authenticate protected TOS access; no hidden privileged fallback remains.
 
 ## Server enforcement contract
 
@@ -132,16 +175,17 @@ authorize({
   principal,
   permission: "workforce.plan.publish",
   resource,
+  context,
 });
 ```
 
-No feature may rely on a client check such as:
+No protected feature may rely on checks such as:
 
 ```ts
 if (role === "Manager") { ... }
 ```
 
-The authorization service owns permission, scope, user-state, and contextual policy evaluation. Domain modules remain responsible for their own business invariants after authorization succeeds.
+The authorization service owns User-state, permission, scope, and contextual-policy evaluation. Domain modules remain responsible for their own business invariants after authorization succeeds.
 
 ## Audit contract
 
@@ -150,13 +194,14 @@ Access-control administration must emit append-only events for at least:
 - `ACCESS_ROLE_CREATED`
 - `ACCESS_ROLE_UPDATED`
 - `ACCESS_ROLE_ARCHIVED`
-- `ACCESS_ROLE_PERMISSION_CHANGED`
 - `ACCESS_ROLE_ASSIGNED`
 - `ACCESS_ROLE_REMOVED`
+- `ACCESS_USER_ACTIVATED`
 - `ACCESS_USER_SUSPENDED`
-- `ACCESS_USER_REACTIVATED`
 
-Audit events must capture canonical IDs and enough before/after context to explain the change without storing secrets.
+Required privileged Workforce mutations include at least plan publish, assignment change, and staffing-policy change audit events.
+
+Audit captures canonical actor/target IDs and enough before/after context to explain the change without storing secrets or authentication tokens.
 
 ## Feature-spec requirement
 
@@ -175,6 +220,11 @@ A feature is not implementation-ready when this section is unresolved.
 
 ## Non-goals
 
-This doctrine does not choose the final authentication provider, passwordless mechanism, SSO vendor, or session technology. Those systems must resolve to a canonical principal and must not redefine authorization semantics.
-
-This doctrine also does not require every reserved scope or contextual policy to ship in the first implementation slice.
+- general-purpose policy DSL;
+- explicit deny grants;
+- role inheritance;
+- compound scopes;
+- organization job titles as authorization primitives;
+- Cloudflare Access policy/group membership as business authorization;
+- SCIM/full enterprise IAM provisioning;
+- keeping legacy username bearer links as a privileged TOS fallback.
