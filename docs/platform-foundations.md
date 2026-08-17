@@ -12,7 +12,7 @@ This document defines the cross-cutting questions every new PINO capability must
 
 The goal is not to create a framework or service for every concern. The goal is to prevent each feature from inventing its own identity, authorization, lifecycle, write-safety, audit, configuration, or failure semantics.
 
-`pino-core` already contains platform support for IDs, persistence, audit, errors, and time. Access Control has an approved contract but is not yet implemented end to end. Other concerns below may remain doctrine until a feature actually needs dedicated runtime support.
+`pino-core` already contains platform support for IDs, persistence, audit, errors, and time. Access Control and Policy Center have approved contracts but are not yet implemented end to end. Other concerns below may remain doctrine until a feature actually needs dedicated runtime support.
 
 ## Foundation rule
 
@@ -126,22 +126,37 @@ Runtime status: existing foundation in `src/platform/audit`; feature specs own t
 
 ## F6. Policy, Configuration, and Decision Ownership
 
+Every feature must classify relevant behavior/decisions into these conceptual categories:
+
+- `INVARIANT` — stable domain/architecture rule; changing it is not ordinary business configuration;
+- `POLICY` — intentional business-operating choice that authorized Founder-level actors may change over time and that may need effective-dated/versioned history;
+- `OPERATIONAL_DECISION` — dated/situational domain action taken while operating inside policy;
+- `DEPLOYMENT_CONFIG` — technical environment/deployment state such as bindings, secrets, endpoints, or environment identifiers.
+
 Every feature must state:
 
-- which behavior is a stable domain invariant versus Founder-configurable policy;
-- which configuration is operational and may be changed by a Manager or other authorized actor;
-- defaults, validation, effective dates, and fallback behavior;
+- which behavior is `INVARIANT`;
+- which behavior is Founder-configurable `POLICY` and therefore a candidate for Policy Center;
+- which configuration/choice is an `OPERATIONAL_DECISION` owned by Manager or another authorized domain actor;
+- which values are `DEPLOYMENT_CONFIG` and must remain outside business policy;
+- defaults, validation, effective dates, and fallback behavior for policies;
 - whether policy changes require versioning or historical reconstruction;
-- what happens to already-created records when a policy changes.
+- what happens to already-created/published records when a policy changes;
+- which domain owns policy payload validation, resolution, composition, and runtime semantics.
 
 Rules:
 
 - Do not hide business policy in UI constants, route code, environment variables, or duplicated application configuration when it must be managed as canonical business state.
+- Only `POLICY` is a candidate for the Founder Policy Center. Invariants, operational decisions, and deployment configuration remain in their proper domain/architecture/operations layers.
 - Founder policy defines rules; operational assignments select people/resources within those rules unless the feature explicitly says otherwise.
 - Configuration that affects historical decisions should be versioned or snapshotted sufficiently to explain past outcomes.
-- Environment variables are deployment configuration, not a general business-policy database.
+- Environment variables are `DEPLOYMENT_CONFIG`, not a general business-policy database.
+- Policy Center is a unified governance/control-plane surface, not a generic rules interpreter. Owning domains define policy meaning, validation, resolution, and composition.
+- Policy target metadata does not imply a universal GLOBAL/CENTER/PATH/RUNNING_CLASS inheritance or override hierarchy.
 
-Runtime status: cross-cutting doctrine. Dedicated policy/config modules should only be introduced where the business domain needs them.
+For shared policy governance, `docs/features/approved/policy-center.md` and ADR 0016 are the detailed authority.
+
+Runtime status: approved Policy Center contract; runtime implementation remains domain-by-domain and is not yet started.
 
 ## F7. Errors, Observability, and Operational Failure
 
@@ -176,6 +191,8 @@ The following may become shared platform capabilities later but must not be gene
 - global search;
 - analytics warehouse.
 
+Policy Center does not remove the `generic rules engine` restriction: it governs versioned business policy while domain modules retain policy semantics.
+
 When a concrete feature creates repeated cross-domain need, propose the smallest shared contract and record an ADR if it changes architecture.
 
 ## Feature approval gate
@@ -189,7 +206,7 @@ Before status becomes `APPROVED`, the spec must answer:
 3. Lifecycle & Time — what states exist and when do changes take effect?
 4. Mutation Safety — what can race, retry, duplicate, or conflict?
 5. Audit — what material changes must be explainable later?
-6. Policy & Configuration — what is invariant versus configurable, and by whom?
+6. Policy & Configuration — classify relevant decisions as Invariant / Policy / Operational Decision / Deployment Config; for Policy, who owns semantics and how is history resolved?
 7. Errors & Operations — how does the capability fail safely and become diagnosable?
 
 The feature template and AI working contract enforce this review discipline.
