@@ -18,6 +18,8 @@ Before changing local development tooling, application launch behavior, ports, w
 
 Before changing TOS authorization, authentication-to-user access, roles, permissions, scopes, protected internal actions, or legacy staff-auth migration, also read `docs/access-control-doctrine.md` and `docs/features/approved/tos-access-control.md`.
 
+Before introducing or changing Founder-configurable business policy, policy effective dates/versioning, policy resolution/composition, policy-management UI, or configuration that might be mistaken for policy, also read `docs/features/approved/policy-center.md` and ADR 0016.
+
 ## Feature-spec authority
 
 Feature specs separate product intent from implementation state.
@@ -61,6 +63,29 @@ A foundation may be `NOT_APPLICABLE`, but the feature spec must explain why. Do 
 
 Do not create a generic platform service merely because a foundation question exists. Reuse existing platform support where present and introduce shared runtime only when concrete cross-domain need justifies it.
 
+## Policy-center discipline
+
+For F6, classify materially relevant choices as:
+
+- `INVARIANT`
+- `POLICY`
+- `OPERATIONAL_DECISION`
+- `DEPLOYMENT_CONFIG`
+
+Only `POLICY` is a candidate for the Founder Policy Center.
+
+- Do not convert a domain invariant into editable policy merely to make the system flexible.
+- Do not store changing business policy in route constants, UI constants, environment variables, or application-local settings when canonical historical policy is required.
+- Do not move Manager assignments, publishes, exception resolution, or other dated operational decisions into Policy Center.
+- Do not move D1 bindings, secrets, service endpoints, environment names, or other deployment configuration into Policy Center.
+- Policy Center is a unified Founder governance surface, not a generic rules engine.
+- Domain modules own policy payload meaning, validation, resolution, composition, and runtime effects.
+- Do not invent a universal GLOBAL/CENTER/PATH/RUNNING_CLASS override hierarchy for policy targets.
+- Active/effective historical policy must not be rewritten in place when versioned history is required; create a new version with effective-time semantics.
+- Protected policy operations must use canonical Access Control and required audit events.
+- Impact Preview, if implemented, must be supplied by the owning domain and clearly remain advisory until activation/commit.
+- Workforce is the first intended Policy Center integration, but do not require unrelated domains to adopt policy runtime merely to implement Workforce.
+
 ## Access-control discipline
 
 When work touches a protected TOS capability, read `docs/access-control-doctrine.md` and `docs/features/approved/tos-access-control.md` before implementation.
@@ -88,10 +113,11 @@ For architecture-affecting or business-behavior work:
 1. identify the owning module/domain;
 2. identify the relevant feature spec and its authority status;
 3. complete or verify the Platform Foundations Review;
-4. identify the current ADR/invariant;
-5. implement only approved behavior (or explicit current founder instruction);
-6. update tests and migrations as required;
-7. update feature/architecture docs in the same change when system behavior changes;
-8. record a new ADR when decision rationale changes.
+4. classify F6 decisions and read Policy Center authority when business policy is involved;
+5. identify the current ADR/invariant;
+6. implement only approved behavior (or explicit current founder instruction);
+7. update tests and migrations as required;
+8. update feature/architecture docs in the same change when system behavior changes;
+9. record a new ADR when decision rationale changes.
 
 If documentation and executable behavior disagree materially, report the drift and investigate before broad refactoring.
