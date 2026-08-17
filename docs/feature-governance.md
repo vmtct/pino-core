@@ -182,7 +182,8 @@ The verifier checks at least:
 - dependency feature IDs resolve;
 - no unregistered material feature Markdown appears under approved/current/proposals;
 - generated `docs/features/INDEX.md` is current;
-- PINO Local governed drafts reference known feature IDs.
+- PINO Local governed drafts reference known feature IDs;
+- PINO Local governed readiness/menu badges match the canonical registry readiness.
 
 The verifier does not judge whether a business decision is wise. It verifies that the decision/evidence chain exists and is internally consistent.
 
@@ -190,15 +191,19 @@ The verifier does not judge whether a business decision is wise. It verifies tha
 
 Founder-review drafts may declare a `featureId` in `tools/pino-local/pino-local.config.json`.
 
-PINO Local resolves that feature live from the local Core registry and displays governance state before opening the draft. This makes local prototype work aware of whether it is a proposal, approved feature, or implementation-ready handoff.
+Governance v1 keeps the launcher simple: the config carries a visible `governanceReadiness`/badge mirror for each governed draft, while CI verifies that mirror against the canonical Core registry. The dynamic launcher reads the config and therefore surfaces the CI-locked readiness in the Founder Review menu. The registry remains the source of truth; the launcher badge is only a validated projection.
+
+This means a registry readiness change cannot be merged while PINO Local still advertises an old governed status: `npm run verify:feature-contracts` fails until the projection is reconciled.
 
 Important boundaries:
 
 - PINO Local does not auto-approve a spec;
 - PINO Local does not turn prototype code into canonical architecture;
 - PINO Local does not generate business decisions;
-- a legacy prototype without a registered feature may still open for review, but it must show that it is governance-unregistered and cannot become implementation authority until registered;
+- a legacy prototype without a registered feature may still open for review only with an explicit governance exemption explaining that it cannot become implementation authority until registered;
 - local launcher behavior never merges or deploys.
+
+A later launcher may resolve the registry directly at runtime, but governance v1 does not require that extra coupling because CI already locks the displayed projection to the canonical registry.
 
 ## Cross-repository contract
 
