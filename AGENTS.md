@@ -15,6 +15,8 @@ Before changing architecture or business behavior, read:
 
 Before changing local development tooling, application launch behavior, ports, worktree conventions, or cross-repository local setup, also read `docs/local-development.md`.
 
+Before changing TOS authorization, identity-to-user access, roles, permissions, scopes, or protected internal actions, also read `docs/access-control-doctrine.md` and `docs/features/proposals/tos-access-control.md` or their approved/superseding successors.
+
 ## Feature-spec authority
 
 Feature specs separate product intent from implementation state.
@@ -42,7 +44,7 @@ Implementation state (`IMPLEMENTED`, `PARTIAL`, `NOT_STARTED`) is separate from 
 
 ## Access-control discipline
 
-When work touches a protected TOS capability, read `docs/features/proposals/tos-access-control.md` or its approved/superseding successor before implementation.
+When work touches a protected TOS capability, read `docs/access-control-doctrine.md` and `docs/features/proposals/tos-access-control.md` or their approved/superseding successors before implementation.
 
 - Deny by default when no explicit permission grants access.
 - Authorize by stable permission contract, scope, and contextual policy; never by job title, UI route, client-side state, or hard-coded role name.
@@ -52,6 +54,7 @@ When work touches a protected TOS capability, read `docs/features/proposals/tos-
 - User and StaffMember are distinct concepts even when linked.
 - Access-management mutations and privileged domain mutations must emit the required audit events.
 - Do not introduce ad-hoc permission strings in route code; register permissions through the canonical permission contract/spec.
+- Any new TOS feature that reads non-public data or performs privileged actions must complete the `Access Control` section in the canonical feature spec before implementation authority is granted.
 
 ## Change discipline
 
