@@ -89,16 +89,9 @@ export class ContentService {
     const actor = context.actor?.subject ?? "founder";
     const releaseId = createCanonicalId<"content_release">();
     const releaseKey = `piner-copy-${at.replace(/[-:.TZ]/g, "").slice(0, 14)}-${releaseId.slice(0, 8)}`;
-    const statements: D1PreparedStatement[] = [
+    await this.writer.commit([
       this.repository.prepareRelease(releaseId, PINER_CONTENT_PRODUCT, locale, releaseKey, actor, at),
-      ...entries.map((entry) => this.repository.prepareSnapshot(
-        entry.id,
-        createCanonicalId<"content_version">(),
-        releaseId,
-        priorRelease,
-        actor,
-        at,
-      )),
+      this.repository.prepareSnapshotAll(entries, releaseId, priorRelease, actor, at),
       this.repository.prepareClearDrafts(PINER_CONTENT_PRODUCT, locale),
       this.audit.prepareAppend(createAuditEvent(
         context,
@@ -109,8 +102,7 @@ export class ContentService {
         undefined,
         at,
       )),
-    ];
-    await this.writer.commit(statements);
+    ]);
     const release = await this.repository.getRelease(releaseId, PINER_CONTENT_PRODUCT, locale);
     if (!release) throw new Error("Published content release could not be reloaded");
     return { release };
@@ -137,14 +129,7 @@ export class ContentService {
     const releaseKey = `piner-copy-rollback-${source.releaseNumber}-${at.replace(/[-:.TZ]/g, "").slice(0, 14)}-${releaseId.slice(0, 8)}`;
     await this.writer.commit([
       this.repository.prepareRelease(releaseId, PINER_CONTENT_PRODUCT, locale, releaseKey, actor, at),
-      ...entries.map((entry) => this.repository.prepareRollbackSnapshot(
-        entry.id,
-        createCanonicalId<"content_version">(),
-        releaseId,
-        sourceReleaseId,
-        actor,
-        at,
-      )),
+      this.repository.prepareRollbackSnapshotAll(entries, releaseId, sourceReleaseId, actor, at),
       this.repository.prepareClearDrafts(PINER_CONTENT_PRODUCT, locale),
       this.audit.prepareAppend(createAuditEvent(
         context,
