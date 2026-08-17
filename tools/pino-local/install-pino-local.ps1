@@ -38,7 +38,7 @@ function Same-Path([string]$A, [string]$B) {
 function Resolve-RepoSource([string]$Name, $RepoConfig) {
   if ($Name -eq 'pino-core') {
     $repoRoot = Resolve-Path (Join-Path $PSScriptRoot '..\..')
-    if (Assert-GitRepo $repoRoot.Path) { return $repoRoot.Path }
+    if (Assert-GitRepo $repoRoot.Path) { return (Resolve-PhysicalPath $repoRoot.Path) }
   }
 
   $canonical = Join-Path $Root $RepoConfig.target
@@ -81,7 +81,7 @@ function Ensure-Junction([string]$Name, [string]$Target, [string]$Source) {
     if (Assert-GitRepo $Target) {
       $existingSource = Resolve-PhysicalPath $Target
       if (Same-Path $existingSource $Source) {
-        Write-Host "OK   $name already exists as the canonical Git repository." -ForegroundColor Green
+        Write-Host "OK   $Name already exists as the canonical Git repository." -ForegroundColor Green
         return $true
       }
     }
