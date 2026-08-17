@@ -2,7 +2,7 @@
 
 ## Intent
 
-Provide one stable local development system for the PINO platform while keeping product surfaces, business authority, environments, and code drafts conceptually separate.
+Provide one stable local development system for the PINO platform while keeping product surfaces, business authority, environments, code drafts, and implementation readiness conceptually separate.
 
 This architecture is designed for a Founder/Product Manager workflow where business behavior is discussed and reviewed before implementation is promoted toward production.
 
@@ -10,7 +10,7 @@ This architecture is designed for a Founder/Product Manager workflow where busin
 
 ### Platform
 
-`pino-core` owns canonical domain identity, business rules, state, contracts, architecture documentation, and accepted ADRs for capabilities migrated into Core.
+`pino-core` owns canonical domain identity, business rules, state, contracts, architecture documentation, feature governance, and accepted ADRs for capabilities migrated into Core.
 
 ### Application surfaces
 
@@ -22,30 +22,13 @@ This architecture is designed for a Founder/Product Manager workflow where busin
 
 The future applications are architectural reservations only until their repositories are intentionally created.
 
-## Product questions by surface
-
-- PINO Web: How does a family discover and enter PINO?
-- Team OS: How does PINO operate today?
-- Piner: Where is the learner in their journey, and what can they practice or collect next?
-- Afterwork: How does an adult use creative time for restoration and personal experience?
-- Pinoria: What is the PINO world, and how are its IP, guardians, artifacts, themes, and stories experienced?
-
 ## Business authority
 
 Application surfaces do not become separate owners of shared business truth simply because they present it.
 
 When one behavior matters across surfaces, define its canonical rule/spec in Core before duplicating logic in applications.
 
-Example:
-
-```text
-Student Progress
-        ↓
-pino-core canonical behavior
-   /        |        \
-Team OS    Piner    Pinoria
-operate    display   world projection
-```
+For material features, `docs/features/feature-registry.json` is the machine-readable delivery index and the referenced Markdown spec remains semantic authority.
 
 ## Code draft versus environment
 
@@ -55,10 +38,16 @@ Founder-facing lifecycle:
 
 ```text
 IDEA
-→ DRAFT / LOCAL PREVIEW
-→ APPROVED
+→ PROPOSED SPEC
+→ LOCAL PREVIEW / PROTOTYPE when useful
+→ FOUNDER REVIEW
+→ APPROVED SPEC
+→ READY_FOR_CODEX HANDOFF
+→ LOCAL IMPLEMENTATION
 → LOCAL INTEGRATED
+→ INDEPENDENT SPEC/CODE/TEST AUDIT
 → STAGING when useful
+→ PROD READY
 → LIVE
 ```
 
@@ -70,20 +59,21 @@ Environment meanings:
 - `STAGING` — production-like non-production validation environment.
 - `LIVE` — production.
 
-## Local filesystem facade
+A readiness state is not an environment. For example, `READY_FOR_CODEX` means implementation authority exists; it does not mean the feature is already locally integrated or safe for production.
 
-Canonical local facade:
+## Canonical local filesystem facade
+
+Current PINO Local facade:
 
 ```text
 C:\PINO\
-├── apps\
+├── repos\
+│   ├── pino-core\
 │   ├── pino-web\
 │   ├── pino-team-os\
 │   ├── piner\          future
 │   ├── afterwork\      future
 │   └── pinoria\        future
-├── platform\
-│   └── pino-core\
 ├── tools\
 └── .local\
     ├── logs\
@@ -91,7 +81,7 @@ C:\PINO\
     └── workspaces\
 ```
 
-PINO Local Platform v1 may implement the app/platform paths as Windows directory junctions to existing repository folders. This creates a stable developer path without forcing immediate repository moves.
+The launcher may use isolated Git worktrees under `.local\workspaces`. The Founder should not need to switch the primary repository checkout merely to review another draft.
 
 ## Fixed local port contract
 
@@ -114,14 +104,19 @@ The Founder should not need to manage normal branch/worktree mechanics manually.
 
 - show application/draft choices in product language;
 - inspect repository state;
-- create an isolated worktree for a known draft;
+- create/reuse an isolated worktree for a known draft;
 - install dependencies when an isolated workspace has none;
 - start local processes on assigned ports;
 - open the relevant local URL;
-- record launcher-owned process IDs and logs.
+- record launcher-owned process IDs and logs;
+- associate a founder-review draft with a canonical Core `featureId` through config;
+- resolve/display governance state from the local Core feature registry.
 
 It must not automatically:
 
+- approve a feature spec;
+- turn prototype code into canonical architecture;
+- invent business decisions;
 - reset local changes;
 - stash local changes;
 - force checkout;
@@ -132,23 +127,29 @@ It must not automatically:
 
 If local code is dirty, the launcher preserves it and surfaces that fact.
 
-## Current registered founder drafts
+## Feature-aware local drafts
 
-### Founder Docs
+A material founder-review draft should declare `featureId` in `tools/pino-local/pino-local.config.json`.
 
-- surface: `pino-team-os`
-- branch: `feat/founder-docs-local-preview`
-- route: `/founder/docs`
-- founder state: `LOCAL PREVIEW`
+PINO Local/CI resolve that ID against `docs/features/feature-registry.json` so a local prototype can carry product-governance context without becoming authority itself.
 
-### Workforce
+Examples:
 
-- surface: `pino-team-os`
-- branch: `feat/workforce-scheduling-prototype`
-- route: `/founder/workforce`
-- founder state: `PROTOTYPE / MOCK DATA`
+```text
+Workforce Draft
+featureId = workforce-scheduling
+registry = PROPOSAL_ONLY
+meaning  = prototype/review only
 
-These are local drafts, not production behavior.
+Policy Center
+featureId = policy-center
+registry = READY_WITH_PREREQUISITES
+meaning  = Founder UX may be reviewed; protected runtime remains blocked by named prerequisites
+```
+
+A non-feature tooling preview may use `governanceExemptReason`. A legacy product prototype may remain temporarily unregistered only with an explicit exemption explaining that it cannot become canonical implementation authority until a Core feature is registered.
+
+CI verifies known `featureId` references and rejects governed drafts pointing at unknown features.
 
 ## Worktree concept
 
@@ -159,7 +160,7 @@ Founder mental model:
 ```text
 Team OS Stable
 Team OS — Workforce Draft
-Team OS — D1 Draft
+Team OS — Policy Center Draft
 ```
 
 Implementation detail:
@@ -178,7 +179,9 @@ For material business features:
 ```text
 Founder + GPT discussion
         ↓
-PROPOSED Core feature spec
+PROPOSED Core feature spec + registry entry
+        ↓
+F1-F7 Platform Foundations review
         ↓
 local UI prototype when useful
         ↓
@@ -186,20 +189,26 @@ Founder review
         ↓
 APPROVED Core feature spec
         ↓
+technical readiness
+        ↓
+READY_FOR_CODEX handoff
+        ↓
 implementation in owning repo(s)
         ↓
 local integrated tests/build
         ↓
-independent review against approved spec
+independent spec ↔ code/migrations ↔ tests review
         ↓
 staging when risk/integration warrants it
         ↓
-merge and production deployment
+PROD READY
+        ↓
+explicit production deployment
         ↓
 production verification
 ```
 
-Prototype UI must not become implementation authority by accident. Product decisions discovered through a prototype must be reflected back into the approved specification before canonical backend implementation.
+Prototype UI must not become implementation authority by accident. Product decisions discovered through a prototype must be reflected back into the approved specification before canonical runtime implementation.
 
 ## Future application creation
 
