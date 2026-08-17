@@ -105,7 +105,6 @@ export class ContentRepository {
         (
           SELECT dv.value FROM piner_content_versions dv
           WHERE dv.entry_id=e.id AND dv.state='draft'
-            AND (? IS NULL OR dv.created_at > ?)
           ORDER BY dv.created_at DESC, dv.id DESC
           LIMIT 1
         ) draft_value
@@ -114,8 +113,6 @@ export class ContentRepository {
       ORDER BY e.surface, e.section, e.content_key
     `).bind(
       release?.id ?? null,
-      release?.publishedAt ?? null,
-      release?.publishedAt ?? null,
       product,
       locale,
     ).all<FounderEntryRow>();
@@ -189,7 +186,6 @@ export class ContentRepository {
         COALESCE(
           (SELECT dv.value FROM piner_content_versions dv
            WHERE dv.entry_id=e.id AND dv.state='draft'
-             AND (? IS NULL OR dv.created_at > ?)
            ORDER BY dv.created_at DESC, dv.id DESC LIMIT 1),
           (SELECT pv.value FROM piner_content_versions pv
            WHERE pv.entry_id=e.id AND pv.state='published' AND pv.release_id=? LIMIT 1),
@@ -200,8 +196,6 @@ export class ContentRepository {
       WHERE e.id=?
     `).bind(
       versionId,
-      priorRelease?.publishedAt ?? null,
-      priorRelease?.publishedAt ?? null,
       priorRelease?.id ?? null,
       releaseId,
       at,
@@ -230,6 +224,16 @@ export class ContentRepository {
       FROM piner_content_entries e
       WHERE e.id=?
     `).bind(versionId, sourceReleaseId, newReleaseId, at, actor, entryId);
+  }
+
+  prepareClearDrafts(product: string, locale: string): D1PreparedStatement {
+    return this.db.prepare(`
+      DELETE FROM piner_content_versions
+      WHERE state='draft'
+        AND entry_id IN (
+          SELECT id FROM piner_content_entries WHERE product=? AND locale=?
+        )
+    `).bind(product, locale);
   }
 }
 
