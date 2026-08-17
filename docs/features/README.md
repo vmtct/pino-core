@@ -32,3 +32,4 @@ Before implementing business behavior, read the relevant feature spec and refere
 - `proposals/workforce-scheduling.md`
 - `proposals/staffing-demand-resolution.md`
 - `proposals/tos-access-control.md`
+- `proposals/tos-access-control-implementation-contract.md`
