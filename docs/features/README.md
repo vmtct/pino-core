@@ -15,6 +15,10 @@ Implementation state is tracked separately (`IMPLEMENTED`, `PARTIAL`, `NOT_START
 
 Before implementing business behavior, read the relevant feature spec and referenced ADRs. Only `APPROVED` feature specs are direct implementation authority. If code conflicts with an approved spec, surface the drift rather than silently choosing one side.
 
+## Approved features
+
+- `approved/tos-access-control.md`
+
 ## Current reconstructed features
 
 - `current/open-studio.md`
@@ -31,4 +35,3 @@ Before implementing business behavior, read the relevant feature spec and refere
 - `proposals/te-pa-operating-model.md`
 - `proposals/workforce-scheduling.md`
 - `proposals/staffing-demand-resolution.md`
-- `proposals/tos-access-control.md`
