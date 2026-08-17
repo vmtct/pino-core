@@ -18,6 +18,7 @@ Before implementing business behavior, read the relevant feature spec and refere
 ## Approved features
 
 - `approved/tos-access-control.md`
+- `approved/tos-access-control-greenfield-bootstrap.md` — Founder-approved greenfield bootstrap clarification; overrides only staff-migration/dual-auth assumptions in the base Access Control spec.
 
 ## Current reconstructed features
 
