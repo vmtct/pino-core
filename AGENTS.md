@@ -38,7 +38,8 @@ Implementation state (`IMPLEMENTED`, `PARTIAL`, `NOT_STARTED`) is separate from 
 - `pino-web` and `pino-team-os` are application surfaces, not alternate owners of Core domain rules.
 - Notion remains valid only for explicitly unmigrated operational/CMS domains. Never assume that “Notion” or “D1” is globally authoritative without checking domain ownership.
 - A material architecture change requires documentation. If it changes an accepted decision, add a new ADR that supersedes the prior record rather than editing history silently.
-- Local development tooling must not silently reset, stash, force-checkout, merge, delete repositories, or deploy production state.
+- Local development tooling must not silently reset, stash, force-checkout, merge, delete repositories, move physical repository contents, or deploy production state.
+- The canonical local repository facade is `C:\PINO\repos\<repo>`. Filesystem grouping is a convenience only; it does not change domain/application ownership.
 
 ## Change discipline
 
