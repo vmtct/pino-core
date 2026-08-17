@@ -99,11 +99,37 @@ Expected forbidden scenarios, including direct server/API calls that bypass the 
 
 ### F6. Policy, Configuration, and Decision Ownership
 
-- Stable invariants:
-- Founder-configurable policy:
-- Manager/operational configuration:
-- Defaults/validation/effective dates:
-- Versioning or historical reconstruction requirements:
+Classify relevant decisions explicitly. Follow `docs/features/approved/policy-center.md` when any item is `POLICY`.
+
+#### `INVARIANT`
+
+Stable domain/architecture rules that are not ordinary business configuration:
+
+- 
+
+#### `POLICY`
+
+Founder-configurable business-operating choices that may require version/effective-date history and may surface in Policy Center:
+
+- Policy key/concept:
+- Owning domain:
+- Target(s):
+- Payload/validation owner:
+- Resolution/composition semantics:
+- Effective-date/version/history behavior:
+- Impact on already-created/published records:
+
+#### `OPERATIONAL_DECISION`
+
+Dated/situational decisions made by authorized domain actors inside policy:
+
+- 
+
+#### `DEPLOYMENT_CONFIG`
+
+Technical environment/deployment values that are not business policy:
+
+- 
 
 ### F7. Errors, Observability, and Operational Failure
 
@@ -126,4 +152,4 @@ What this feature explicitly does not own.
 
 ## Related
 
-Links to relevant feature specs, `docs/platform-foundations.md`, and ADRs.
+Links to relevant feature specs, `docs/platform-foundations.md`, `docs/features/approved/policy-center.md` when applicable, and ADRs.
