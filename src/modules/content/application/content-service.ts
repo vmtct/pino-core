@@ -99,6 +99,7 @@ export class ContentService {
         actor,
         at,
       )),
+      this.repository.prepareClearDrafts(PINER_CONTENT_PRODUCT, locale),
       this.audit.prepareAppend(createAuditEvent(
         context,
         "content.piner_release_published",
@@ -144,6 +145,7 @@ export class ContentService {
         actor,
         at,
       )),
+      this.repository.prepareClearDrafts(PINER_CONTENT_PRODUCT, locale),
       this.audit.prepareAppend(createAuditEvent(
         context,
         "content.piner_release_rolled_back",
