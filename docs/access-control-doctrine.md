@@ -17,7 +17,12 @@ TOS is the internal operating surface where PINO staff perform privileged work. 
 
 Every future TOS capability that reads or mutates non-public operational data must declare and enforce an explicit access-control contract.
 
-The canonical implementation authority is `docs/features/approved/tos-access-control.md`.
+Canonical integrated-v1 implementation authority is:
+
+- `docs/features/approved/tos-access-control.md`
+- `docs/features/approved/tos-access-control-greenfield-bootstrap.md`
+
+The greenfield bootstrap clarification overrides only staff-migration, dual-auth, compatibility-window, and pre-existing staff-mapping assumptions in the base spec.
 
 ## Core invariants
 
@@ -32,7 +37,7 @@ The canonical implementation authority is `docs/features/approved/tos-access-con
 9. **Authentication and authorization are separate.** Cloudflare Access authenticates the external identity for TOS v1; pino-core remains the canonical authorization authority.
 10. **Privilege changes take effect promptly.** Long-lived authentication state must not freeze stale authorization decisions.
 11. **Founder recovery is protected.** Normal mutations cannot remove, suspend, archive, rename, duplicate, or otherwise eliminate the last active protected Founder path.
-12. **Legacy username bearer links are not an approved TOS authentication path.** They must be removed after the replacement Cloudflare Access + canonical User path is verified.
+12. **Legacy username bearer links are not an approved TOS authentication path.** In the greenfield v1 they are removed without a staff compatibility/dual-auth window after the canonical Founder path is verified and any separate non-TOS dependency has been inspected.
 
 ## Authorization mental model
 
@@ -50,6 +55,8 @@ The result is `ALLOW` or `DENY`. Absence, ambiguity, unsupported scope, suspende
 `StaffMember` records employment/operational identity. `User` records access identity. Job titles, departments, TE/PA functions, and capability labels may inform administrative role assignment, but they are not authorization rules by themselves.
 
 Role names must never be checked directly in protected server code.
+
+The first greenfield Founder User may have no StaffMember link. Access Control bootstrap must not create a fake StaffMember merely to satisfy authentication.
 
 ## Permission naming
 
@@ -117,6 +124,8 @@ The implementation must prevent through normal mutation:
 
 Every high-privilege mutation is audited.
 
+The first-Founder bootstrap must be transactional, idempotent, fail closed on an empty installation without a valid trusted Founder identity, and must not make bootstrap configuration the permanent runtime authorization authority.
+
 ## Custom role doctrine
 
 Custom roles may be created blank or duplicated from eligible non-Founder roles.
@@ -152,17 +161,21 @@ Staff self-service capabilities are separate:
 
 `workforce.plan.edit` does not imply publish. `workforce.policy.manage` is `GLOBAL`-only. Self-service defaults to target-self contextual enforcement.
 
+Because the initial production state has no StaffMembers, StaffMember-linked Workforce self-service may be proven with deterministic test fixtures. No fake production StaffMember seed is required or allowed merely for Access Control completion.
+
 ## Authentication doctrine
 
-Cloudflare Access is the approved TOS authentication boundary for integrated v1. Initial staff login uses approved-email OTP.
+Cloudflare Access is the approved TOS authentication boundary for integrated v1. Initial login uses approved-email OTP.
 
 TOS/server code must verify the Access identity assertion at the trusted server boundary and resolve the external identity to a canonical User. Core then evaluates current User status, RoleAssignments, permissions, scope, and context.
 
 Cloudflare Access groups/policies/email allowlists do not become PINO authorization roles.
 
+A successful Cloudflare Access login with no canonical User mapping is denied and must not auto-provision access.
+
 Long-lived effective permissions must not be treated as signed authentication-token truth.
 
-Legacy username bearer links must be removed only after the replacement path has been verified for Founder recovery and required staff flows. After cutover, the old bearer URL must fail to authenticate protected TOS access; no hidden privileged fallback remains.
+For the greenfield initial state, legacy username bearer links do not require staff migration or dual-auth compatibility. After the canonical Founder path works and code inspection confirms no separately approved non-TOS dependency, the legacy protected-TOS bearer path is removed directly in the implementation branch. The old bearer URL must then fail to authenticate protected TOS access; no hidden privileged fallback remains.
 
 ## Server enforcement contract
 
@@ -227,4 +240,6 @@ A feature is not implementation-ready when this section is unresolved.
 - organization job titles as authorization primitives;
 - Cloudflare Access policy/group membership as business authorization;
 - SCIM/full enterprise IAM provisioning;
+- automatic User provisioning from any successful Cloudflare login;
+- fake StaffMember seeding for bootstrap;
 - keeping legacy username bearer links as a privileged TOS fallback.
