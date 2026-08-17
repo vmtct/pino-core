@@ -6,7 +6,7 @@ This document defines the current cross-repository architecture and source-of-tr
 
 ### `pino-core`
 
-Canonical domain/runtime layer for capabilities migrated into Core. It owns canonical IDs, domain invariants, transactional state, audit events, and stable application contracts. It runs as a Cloudflare Worker with D1 per environment.
+Canonical domain/runtime layer for capabilities migrated into Core. It owns canonical IDs, domain invariants, transactional state, audit events, stable application contracts, and the Piner learner/parent product-copy registry. It runs as a Cloudflare Worker with D1 per environment.
 
 ### `pino-web`
 
@@ -14,7 +14,7 @@ Public customer-facing application surface. It owns presentation, public funnel 
 
 ### `pino-team-os`
 
-Internal staff/founder application surface. It owns internal UX, authentication/session composition, and application-specific orchestration. Founder operations for Core-owned domains call the private Core service contract. Staff/HR/schedule domains that are still implemented against Notion remain Notion-backed until intentionally migrated.
+Internal staff/founder application surface. It owns internal UX, authentication/session composition, and application-specific orchestration. Founder operations for Core-owned domains call the private Core service contract. This includes editing and publishing Piner product copy. Staff/HR/schedule domains that are still implemented against Notion remain Notion-backed until intentionally migrated.
 
 ## Authority is per domain
 
@@ -23,8 +23,9 @@ Do not use a single global statement such as “Notion is the source of truth”
 Use this rule instead:
 
 - If a capability has a canonical model and state in `pino-core`, Core/D1 is authoritative for that capability.
+- Piner learner/parent product copy is now intentionally migrated to Core/D1 under ADR 0016.
 - If a capability is explicitly not yet migrated and the application still operates against Notion, Notion remains authoritative for that domain during the transition.
-- CMS copy/images/configuration may remain Notion-backed independently of operational domain migration.
+- Other CMS copy/images/configuration may remain Notion-backed independently until intentionally migrated.
 - Application caches, projections, UI state, and external IDs are never canonical merely because a surface depends on them.
 
 ## Current integration picture
@@ -35,19 +36,20 @@ Use this rule instead:
                          pino-team-os
                          /            \
           private Core service        Notion
-          Core-owned domains      unmigrated staff/ops
+   Core domains + Piner content   unmigrated staff/ops
                     |
                 pino-core
              canonical D1 state
-                    |
-          public Core contracts
-                    |
-                pino-web
-              /          \
-       public PINO UX     Notion CMS/config
+              /             \
+      Piner copy read      public domain contracts
+            |                      |
+          Piner                 pino-web
+                                   \
+                                Notion CMS/config
+                              (unmigrated domains)
 ```
 
-`pino-web` currently contains a Core public adapter for Open Studio Session reads and registration submission. `pino-team-os` currently contains a typed private Core binding for Founder operations. These integrations are application adapters; canonical business rules remain in Core when Core owns the domain.
+`pino-web` currently contains a Core public adapter for Open Studio Session reads and registration submission. `pino-team-os` currently contains a typed private Core binding for Founder operations. Piner product copy is edited through that private control plane and exposed through a separate read-only Core contract. These integrations are application adapters; canonical business rules remain in Core when Core owns the domain.
 
 ## Migration principle
 
