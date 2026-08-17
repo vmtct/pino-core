@@ -14,8 +14,10 @@
     "test:watch": "vitest",
     "types": "wrangler types",
     "migrate:local": "wrangler d1 migrations apply pino-core-dev --local",
+    "features:index": "node scripts/verify-feature-contracts.mjs --write-index",
+    "verify:feature-contracts": "node scripts/verify-feature-contracts.mjs && node scripts/verify-foundation-reviews.mjs && node scripts/verify-pino-local-governance.mjs",
     "verify:migrations:portable": "node scripts/verify-migration-portability.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run verify:migrations:portable && npm test"
+    "verify": "npm run lint && npm run typecheck && npm run verify:feature-contracts && npm run verify:migrations:portable && npm test"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",

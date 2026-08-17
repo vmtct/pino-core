@@ -1,0 +1,88 @@
+{
+  "root": "C:\\PINO",
+  "ports": {
+    "core": 8787,
+    "web": 3000,
+    "teamOs": 3001,
+    "piner": 3002,
+    "afterwork": 3003,
+    "pinoria": 3004
+  },
+  "repos": {
+    "pino-core": {
+      "kind": "platform",
+      "target": "repos\\pino-core",
+      "candidates": ["${USERPROFILE}\\Documents\\pino-core"]
+    },
+    "pino-web": {
+      "kind": "app",
+      "target": "repos\\pino-web",
+      "candidates": ["${USERPROFILE}\\Documents\\pino-web"]
+    },
+    "pino-team-os": {
+      "kind": "app",
+      "target": "repos\\pino-team-os",
+      "candidates": ["${USERPROFILE}\\Documents\\pino-team-os"]
+    }
+  },
+  "reservedApps": [
+    {"name":"Piner","target":"repos\\piner","port":3002,"status":"NOT_STARTED"},
+    {"name":"Afterwork","target":"repos\\afterwork","port":3003,"status":"NOT_STARTED"},
+    {"name":"Pinoria","target":"repos\\pinoria","port":3004,"status":"NOT_STARTED"}
+  ],
+  "drafts": [
+    {
+      "key": "founder-docs",
+      "label": "Founder Docs",
+      "repo": "pino-team-os",
+      "branch": "feat/founder-docs-local-preview",
+      "route": "/founder/docs",
+      "port": 3001,
+      "badge": "LOCAL PREVIEW / GOVERNANCE EXEMPT",
+      "featureId": null,
+      "governanceReadiness": null,
+      "governanceExemptReason": "documentation review surface; no business runtime implementation authority",
+      "companions": [
+        {
+          "repo": "pino-core",
+          "branch": "feat/founder-docs-local-preview",
+          "env": "PINO_CORE_REPO_PATH"
+        }
+      ]
+    },
+    {
+      "key": "workforce",
+      "label": "Workforce Draft",
+      "repo": "pino-team-os",
+      "branch": "feat/workforce-scheduling-prototype",
+      "route": "/founder/workforce",
+      "port": 3001,
+      "badge": "PROTOTYPE / PROPOSAL_ONLY",
+      "featureId": "workforce-scheduling",
+      "governanceReadiness": "PROPOSAL_ONLY"
+    },
+    {
+      "key": "policy-center",
+      "label": "Policy Center",
+      "repo": "pino-team-os",
+      "branch": "feat/policy-center-prototype-v1",
+      "route": "/founder/policies",
+      "port": 3001,
+      "badge": "PROTOTYPE / READY_WITH_PREREQUISITES",
+      "featureId": "policy-center",
+      "governanceReadiness": "READY_WITH_PREREQUISITES"
+    },
+    {
+      "key": "piner-member-space",
+      "label": "Piner Member Space",
+      "repo": "pino-team-os",
+      "branch": "feat/piner-member-space-prototype",
+      "route": "/piner-prototype",
+      "port": 3002,
+      "badge": "PROTOTYPE / GOVERNANCE UNREGISTERED",
+      "featureId": null,
+      "governanceReadiness": null,
+      "governanceExemptReason": "legacy prototype predating governance v1; must register a Core feature before canonical implementation"
+    }
+  ]
+}
