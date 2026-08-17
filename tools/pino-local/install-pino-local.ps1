@@ -91,7 +91,7 @@ function Ensure-Junction([string]$Name, [string]$Target, [string]$Source) {
   }
 
   New-Item -ItemType Junction -Path $Target -Target $Source | Out-Null
-  Write-Host "LINK $Name -> $Source" -ForegroundColor Green
+  Write-Host "LINK $name -> $source" -ForegroundColor Green
   return $true
 }
 
@@ -109,7 +109,12 @@ function Remove-LegacyAlias([string]$LegacyPath, [string]$ExpectedSource) {
     return
   }
 
-  Remove-Item $LegacyPath -Force
+  # PowerShell Remove-Item may prompt as though it will recurse into a junction.
+  # Windows cmd rmdir removes only the junction entry and never traverses its target.
+  & cmd.exe /d /c rmdir "`"$LegacyPath`"" 2>$null
+  if ($LASTEXITCODE -ne 0 -or (Test-Path $LegacyPath)) {
+    throw "Could not remove verified legacy junction: $LegacyPath"
+  }
   Write-Host "CLEAN legacy alias $LegacyPath" -ForegroundColor DarkGray
 }
 
