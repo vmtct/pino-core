@@ -45,8 +45,7 @@ Write-Host ""
 
 $folders = @(
   $Root,
-  (Join-Path $Root 'apps'),
-  (Join-Path $Root 'platform'),
+  (Join-Path $Root 'repos'),
   (Join-Path $Root 'tools'),
   (Join-Path $Root '.local'),
   (Join-Path $Root '.local\logs'),
@@ -71,6 +70,9 @@ foreach ($property in $config.repos.PSObject.Properties) {
   }
 
   $target = Join-Path $Root $repoConfig.target
+  $targetParent = Split-Path $target -Parent
+  New-Item -ItemType Directory -Force -Path $targetParent | Out-Null
+
   if (Test-Path $target) {
     $item = Get-Item $target -Force
     if ($item.LinkType -eq 'Junction') {
