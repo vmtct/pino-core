@@ -5,6 +5,7 @@ import { SyllabusService } from "../../modules/catalog/application/syllabus-serv
 import { SessionService } from "../../modules/delivery/application/session-service";
 import { RegistrationLifecycleService } from "../../modules/delivery/application/lifecycle-service";
 import { AttendanceService } from "../../modules/delivery/application/attendance-service";
+import { ContentService } from "../../modules/content/application/content-service";
 import { createAuditEvent } from "../../platform/audit/audit-factory";
 import { AuditRepository } from "../../platform/audit/audit-repository";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -67,6 +68,13 @@ async function dispatch(env: Env, context: ReturnType<typeof createFounderReques
       await new RegistrationLifecycleService(env.DB).execute(context, parseCanonicalId<"public_registration">(id), action, requiredKey(request.idempotencyKey)); return { id, status: action === "confirm" ? "confirmed" : "cancelled" };
     }
     if (method === "POST" && action === "attendance") return new AttendanceService(env.DB).record(context, input as never, requiredKey(request.idempotencyKey));
+  }
+  if (resource === "content" && id === "piner") {
+    const service = new ContentService(env.DB);
+    if (method === "GET" && !action) return service.getFounderRegistry(input.locale);
+    if (method === "PUT" && !action) return service.saveDraft(context, input);
+    if (method === "POST" && action === "publish") return service.publish(context, input.locale);
+    if (method === "POST" && action === "rollback") return service.rollback(context, input);
   }
   if (resource === "media" && method === "POST" && !id) return uploadMedia(env, context, input);
   throw new DomainError({ code: ErrorCode.NotFound, message: "Founder operation not found", category: "not_found", httpStatus: 404 });
