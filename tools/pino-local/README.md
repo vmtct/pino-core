@@ -75,7 +75,9 @@ governanceReadiness   READY_WITH_PREREQUISITES
 menu badge             PROTOTYPE / READY_WITH_PREREQUISITES
 ```
 
-Founder Docs is a tooling/documentation review surface and therefore explicitly governance-exempt. Piner Member Space is a legacy prototype explicitly marked governance-unregistered; it must receive a Core feature spec/registry entry before canonical implementation authority can exist.
+Founder Docs is a tooling/documentation review surface and therefore explicitly governance-exempt. Its TOS preview UI remains on the dedicated preview branch, but `PINO_CORE_REPO_PATH` resolves the Core companion from canonical `pino-core/main` so Founder Docs reads the current governance/spec authority rather than a stale docs branch.
+
+Piner Member Space is a legacy prototype explicitly marked governance-unregistered; it must receive a Core feature spec/registry entry before canonical implementation authority can exist.
 
 The launcher does not infer or approve readiness. CI verifies that the displayed governed readiness matches the Core registry.
 
@@ -89,7 +91,7 @@ C:\PINO\.local\workspaces\
 
 This allows multiple review drafts to coexist without forcing the Founder to switch the primary repository checkout.
 
-Existing clean worktrees may be fast-forwarded to their registered remote branch. Dirty worktrees are preserved and not auto-updated.
+Existing clean worktrees may be fast-forwarded to their registered remote branch. Dirty worktrees are preserved and not auto-updated. When a companion branch is already checked out in an existing worktree (for example canonical Core `main`), the launcher reuses that working copy rather than creating a duplicate branch checkout.
 
 ## Process ownership
 
