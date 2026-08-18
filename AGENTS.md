@@ -11,17 +11,20 @@ Before changing architecture or business behavior, read:
 3. `docs/architecture.md`
 4. `docs/platform-foundations.md`
 5. `docs/feature-governance.md`
-6. `docs/features/feature-registry.json` and `docs/features/INDEX.md`
-7. the relevant feature spec in `docs/features/`
-8. relevant accepted ADRs in `docs/adr/`
-9. the referenced Codex handoff when the registry says `READY_FOR_CODEX`
-10. relevant module source, migrations, and tests
+6. `docs/founder-delivery-entry-contract.md`
+7. `docs/features/feature-registry.json` and `docs/features/INDEX.md`
+8. the relevant feature spec in `docs/features/`
+9. relevant accepted ADRs in `docs/adr/`
+10. the referenced Codex handoff when the registry says `READY_FOR_CODEX`
+11. relevant module source, migrations, and tests
 
 Before changing local development tooling, application launch behavior, ports, worktree conventions, or cross-repository local setup, also read `docs/local-development.md`.
 
 Before changing TOS authorization, authentication-to-user access, roles, permissions, scopes, protected internal actions, or legacy staff-auth migration, also read `docs/access-control-doctrine.md` and `docs/features/approved/tos-access-control.md`.
 
 Before introducing or changing Founder-configurable business policy, policy effective dates/versioning, policy resolution/composition, policy-management UI, or configuration that might be mistaken for policy, also read `docs/features/approved/policy-center.md` and ADR 0016.
+
+When the Founder/ChatGPT instruction says to build locally, continue/reuse an existing branch, take a prototype forward, prepare work for main/production, or fix a bug that may change material semantics, apply `docs/founder-delivery-entry-contract.md` before material runtime edits. A pre-governance branch is evidence, not authority, and requires Legacy Branch Intake before material reuse.
 
 ## Feature governance gate
 
@@ -33,6 +36,8 @@ For any material business-behavior implementation, resolve a canonical `featureI
 - `RECONSTRUCTED_ONLY` — current-state evidence only; not future implementation authority.
 
 If a material requested feature is missing from the registry, stop at proposal/spec/prototype work and register it before implementation.
+
+Persistent new material prototypes should normally receive a Core `featureId` and `PROPOSAL_ONLY` registration before or alongside PINO Local registration. Governance exemptions are for legacy/pre-governance prototypes or genuinely non-material tooling, not the default path for new feature work.
 
 Run `npm run verify:feature-contracts` before handing implementation back for review. Do not weaken the verifier merely to make a feature PR green; reconcile missing governance evidence instead.
 
@@ -46,6 +51,8 @@ Feature specs separate product intent from implementation state.
 - `SUPERSEDED` — historical only.
 
 Implementation state (`IMPLEMENTED`, `PARTIAL`, `NOT_STARTED`) is separate from spec authority. Never interpret `IMPLEMENTED` as proof that every reconstructed behavior has founder approval for future evolution.
+
+Branch-local labels do not override canonical authority. An old branch containing text marked `APPROVED` must be reconciled into the current Core governance chain before it can govern new implementation.
 
 ## Non-negotiable invariants
 
@@ -122,22 +129,40 @@ When work touches a protected TOS capability, read `docs/access-control-doctrine
 - Legacy username bearer links are not an approved privileged TOS auth path and must be removed after the replacement Access + canonical User path is verified. Do not preserve a hidden bypass.
 - Any new TOS feature that reads non-public data or performs privileged actions must complete the access/trust portion of the canonical foundation review before implementation authority is granted.
 
+## Pre-governance branch discipline
+
+When requested work starts from a branch created before Governance v1 or from a branch whose authority is ambiguous:
+
+- classify it as `PRE_GOVERNANCE_BRANCH`;
+- use `docs/features/LEGACY_INTAKE_TEMPLATE.md` before material code reuse;
+- compare it to current `main` rather than assuming the branch is newer/better;
+- preserve reusable product/UX findings separately from code reuse decisions;
+- do not merge, rebase, or cherry-pick material runtime merely to save historical work;
+- do not run branch-only migrations against shared/staging/production data;
+- use a fresh current-main implementation branch once current spec/handoff authority is ready.
+
+See `docs/pre-governance-branch-inventory-2026-08-18.md` for the one-time inventory created when Governance v1 was introduced. That inventory is historical evidence, not a live branch database.
+
 ## Change discipline
 
 For architecture-affecting or business-behavior work:
 
-1. resolve the canonical `featureId` and registry readiness state;
-2. identify the owning module/domain;
-3. identify the relevant feature spec and its authority status;
-4. complete or verify the Platform Foundations Review;
-5. classify F6 decisions and read Policy Center authority when business policy is involved;
-6. identify the current ADR/invariant;
-7. when runtime implementation is requested, require a registered `READY_FOR_CODEX` handoff;
-8. implement only approved behavior (or explicit current founder instruction that is reconciled into the spec before canonical implementation);
-9. update tests and migrations as required;
-10. update feature/architecture docs and registry state in the same change when system behavior/readiness changes;
-11. record a new ADR when decision rationale changes;
-12. run `npm run verify` including the feature-contract gate;
-13. require independent spec ↔ code/migrations ↔ tests review before staging/production readiness.
+1. classify the Founder/ChatGPT request through the Delivery Entry Contract (`NEW_MATERIAL_FEATURE`, `EXISTING_GOVERNED_FEATURE`, `PRE_GOVERNANCE_BRANCH`, etc.);
+2. resolve the canonical `featureId` and registry readiness state, or route new material work to proposal creation;
+3. identify the owning module/domain;
+4. identify the relevant feature spec and its authority status;
+5. complete or verify the Platform Foundations Review;
+6. classify F6 decisions and read Policy Center authority when business policy is involved;
+7. identify the current ADR/invariant;
+8. when runtime implementation is requested, require a registered `READY_FOR_CODEX` handoff;
+9. implement only approved behavior (or explicit current Founder instruction that is reconciled into the spec before canonical implementation);
+10. update tests and migrations as required;
+11. update feature/architecture docs and registry state in the same change when system behavior/readiness changes;
+12. record a new ADR when decision rationale changes;
+13. run `npm run verify` including the feature-contract gate;
+14. require an independent spec ↔ code/migrations ↔ tests audit before a material implementation PR merges to canonical `main`;
+15. perform a separate pre-production release audit against the exact release candidate before production promotion.
+
+Green CI is necessary validation evidence but does not replace the independent pre-main audit. Merge to `main` does not imply `PROD_READY`.
 
 If documentation and executable behavior disagree materially, report the drift and investigate before broad refactoring.
