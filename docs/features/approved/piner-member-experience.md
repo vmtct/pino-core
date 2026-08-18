@@ -218,13 +218,33 @@ A bounded noncritical module may degrade when its dependency is unavailable, but
 
 ## Platform Foundations Review
 
-- **F1 Domain Authority and Canonical Identity — COMPLETE.** Piner introduces no competing canonical learner/business identity; owning Core feature contracts are explicit.
-- **F2 Access Control, Actor Context, Trust Zone — COMPLETE.** Parent/member relationship authorization is distinct from TOS RBAC and server-enforced by owning domains.
-- **F3 Lifecycle and Time — COMPLETE.** Shell has no independent lifecycle; current/historical state and time semantics are consumed from governed owners.
-- **F4 Mutation Safety, Idempotency, Concurrency — COMPLETE / delegated.** Shell owns no correctness-sensitive business write.
-- **F5 Audit and Change Provenance — COMPLETE / delegated.** Navigation/presentation is not privileged business audit; owning mutations remain auditable.
-- **F6 Policy, Configuration, Decision Ownership — COMPLETE.** Shell invariants, copy/configuration and business policy ownership are separated.
-- **F7 Errors, Observability, Operational Failure — COMPLETE in product contract.** Stable categories and fail-closed behavior are defined; exact transport codes belong to technical readiness.
+### F1. Domain Authority and Canonical Identity
+
+COMPLETE. Piner introduces no competing canonical learner/business identity; owning Core feature contracts are explicit.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+COMPLETE. Parent/member relationship authorization is distinct from TOS RBAC and server-enforced by owning domains.
+
+### F3. Lifecycle and Time
+
+COMPLETE. The shell has no independent lifecycle; current/historical state and time semantics are consumed from governed owners.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+COMPLETE / delegated. The shell owns no correctness-sensitive business write.
+
+### F5. Audit and Change Provenance
+
+COMPLETE / delegated. Navigation/presentation is not privileged business audit; owning mutations remain auditable.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+COMPLETE. Shell invariants, copy/configuration and business policy ownership are separated.
+
+### F7. Errors, Observability, and Operational Failure
+
+COMPLETE in product contract. Stable categories and fail-closed behavior are defined; exact transport codes belong to technical readiness.
 
 ## Acceptance Criteria
 
