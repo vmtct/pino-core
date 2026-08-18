@@ -234,13 +234,33 @@ Public/member read projections must never leak privileged audit/internal editing
 
 ## Platform Foundations Review
 
-- **F1 Domain Authority and Canonical Identity — COMPLETE.** Core owns canonical Campaign/placement/publication identity; Media and external URLs remain references.
-- **F2 Access Control, Actor Context, Trust Zone — COMPLETE.** Four GLOBAL-only Founder permissions govern writes; consumer projections are read-only.
-- **F3 Lifecycle and Time — COMPLETE.** Draft/publication/display-window/history concepts are distinct; exact storage representation belongs to technical readiness.
-- **F4 Mutation Safety, Idempotency, Concurrency — COMPLETE in product contract.** Required stale-edit, idempotency, ordering and transaction protections are explicit.
-- **F5 Audit and Change Provenance — COMPLETE.** Material editorial/publication changes are auditable.
-- **F6 Policy, Configuration, Decision Ownership — COMPLETE.** Campaign editorial state is separated from business policy and owning-domain authorization.
-- **F7 Errors, Observability, Operational Failure — COMPLETE in product contract.** Stable categories and safe consumer degradation are defined.
+### F1. Domain Authority and Canonical Identity
+
+COMPLETE. Core owns canonical Campaign/placement/publication identity; Media and external URLs remain references.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+COMPLETE. Four GLOBAL-only Founder permissions govern writes; consumer projections are read-only.
+
+### F3. Lifecycle and Time
+
+COMPLETE. Draft/publication/display-window/history concepts are distinct; exact storage representation belongs to technical readiness.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+COMPLETE in product contract. Required stale-edit, idempotency, ordering and transaction protections are explicit.
+
+### F5. Audit and Change Provenance
+
+COMPLETE. Material editorial/publication changes are auditable.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+COMPLETE. Campaign editorial state is separated from business policy and owning-domain authorization.
+
+### F7. Errors, Observability, and Operational Failure
+
+COMPLETE in product contract. Stable categories and safe consumer degradation are defined.
 
 ## Acceptance Criteria
 
