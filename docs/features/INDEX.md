@@ -23,6 +23,7 @@ Governance version: **2026-08-17**
 | `piner-home-scene` — Piner Home Scene | [APPROVED](./approved/piner-home-scene.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `piner-member-experience` — Piner Member Experience | [APPROVED](./approved/piner-member-experience.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `policy-center` — Founder Policy Center | [APPROVED](./approved/policy-center.md) | NOT_STARTED | COMPLETE | **READY_WITH_PREREQUISITES** | [BLOCKED_BY_PREREQUISITES](./approved/policy-center-runtime-handoff-v1.md) |
+| `public-open-studio-acquisition` — Public Open Studio Acquisition | [APPROVED](./approved/public-open-studio-acquisition.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `registration-attendance-current` — Registration Attendance Current State | [RECONSTRUCTED](./current/registration-attendance.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `running-classes-current` — Running Classes Current State | [RECONSTRUCTED](./current/running-classes.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `session-management-current` — Session Management Current State | [RECONSTRUCTED](./current/session-management.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
