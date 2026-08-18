@@ -18,6 +18,21 @@ Close the canonical storage and management design for low-friction commercial Op
 
 This document is not implementation authorization. The parent feature remains `APPROVED_NOT_HANDOFF_READY` until a final runtime handoff is promoted after prerequisite review.
 
+## Greenfield authority
+
+Founder has confirmed this feature is greenfield. There is no production legacy Registration/Lead dataset that must be preserved or migrated into the future canonical model.
+
+Existing reconstructed tables and services such as `lead_public_registrations` are implementation evidence/scaffolding only. They are not migration authority and do not create a compatibility requirement.
+
+Therefore:
+
+- do not design a data-migration project for historical public Registration/Lead rows;
+- do not preserve legacy field requirements merely because reconstructed schema exists;
+- create the canonical acquisition model cleanly;
+- switch future writes/read projections to the canonical model;
+- retire/remove obsolete reconstructed tables and services through normal cleanup once the new runtime is integrated and verified;
+- do not fabricate legacy rows, mappings, placeholders, or compatibility adapters.
+
 ## Closed architecture decisions
 
 ### 1. Two trust lanes
@@ -61,7 +76,7 @@ Rules:
 
 ### 3. Canonical Public Registration storage
 
-Do not make legacy `lead_public_registrations` the future canonical model. Introduce a clean `public_registrations` model.
+Do not make reconstructed `lead_public_registrations` the future canonical model. Introduce a clean `public_registrations` model.
 
 Conceptual fields:
 
@@ -340,18 +355,19 @@ Authorized quick actions:
 
 TOS renders Core state and invokes Core commands. It never computes quota, capacity, identity resolution or lifecycle transitions locally.
 
-### 15. Legacy migration
+### 15. Greenfield bootstrap and cleanup
 
-Preferred greenfield migration:
+There is no production legacy Registration/Lead dataset to migrate.
 
-1. create canonical acquisition tables;
-2. keep legacy `lead_public_registrations` evidence read-only during migration validation;
-3. migrate only rows representable without semantic invention;
-4. preserve IDs where safe or explicit legacy mapping otherwise;
-5. switch all new writes/projections to canonical tables;
-6. retain legacy evidence until a later archival migration.
+Implementation should:
 
-If production legacy rows cannot be migrated faithfully without placeholders or guessed identity, stop and report.
+1. create the canonical acquisition tables cleanly;
+2. start canonical writes only in the new model;
+3. wire Core public/private projections to the new model;
+4. treat reconstructed `lead_public_registrations` and related legacy-only runtime as superseded scaffolding;
+5. remove or archive obsolete scaffolding once the canonical implementation is verified and no active code path depends on it.
+
+No migration mapping, historical row preservation, placeholder population, or backwards-compatibility behavior is required for Registration/Lead data.
 
 ### 16. pino-web cutover
 
@@ -410,7 +426,9 @@ Staff-authenticated events preserve canonical User actor, target, reason/source 
 
 ## Remaining prerequisites before READY_FOR_CODEX handoff
 
-The storage, lifecycle, API and TOS management design above is closed. The feature remains `NOT_READY` only because the following integration prerequisites must be reconciled into the final handoff:
+The storage, lifecycle, API, TOS management and greenfield bootstrap design above is closed. There is no migration-evidence prerequisite.
+
+The feature remains `NOT_READY` only because of these integration prerequisites:
 
 1. **TOS Access Control runtime**
    - `tos-access-control` must reach `LOCAL_INTEGRATED` before non-Founder staff management commands are wired;
@@ -418,13 +436,9 @@ The storage, lifecycle, API and TOS management design above is closed. The featu
 
 2. **Member Authentication production route**
    - `member-authentication` must provide a usable PINO Space OTP entry before production enables `PINER_AUTH` redirect behavior;
-   - route classification may be implemented/tested before that, but production must not intentionally dead-end returning families.
+   - route classification and the `PUBLIC_LEAD` Core runtime may be implemented/tested before that, but production must not intentionally dead-end returning families.
 
-3. **Migration evidence check**
-   - inspect real production legacy Registration rows before selecting the exact migration mechanics;
-   - if rows cannot be faithfully migrated, preserve them as legacy evidence rather than fabricate values.
-
-4. **Final Codex handoff**
+3. **Final Codex handoff**
    - convert this closed readiness plan into a repository-standard `CODEX_HANDOFF` after the prerequisite states above are satisfied or explicitly sliced with safe dependency boundaries.
 
 No further Founder/product decision is currently required. Return to Founder only if implementation would need to change the approved one-per-week public quota, verification-vs-confirmation separation, quota release/consume behavior, first-Attendance identity doctrine, or pre-auth privacy boundary.
