@@ -55,21 +55,24 @@ Technical readiness must preserve these boundaries:
 
 #### A1. `member-authentication`
 
+**Current readiness: `READY_FOR_CODEX`** via `docs/features/approved/member-authentication-runtime-handoff-v1.md` once this reconciliation package is merged to canonical `main`.
+
 Target first because it has no Piner-cluster runtime prerequisite.
 
-Technical handoff must reconcile current phone+DOB/30-day runtime with approved OTP/90-day target, including:
+The ready handoff reconciles current phone+DOB/30-day runtime with approved OTP/90-day target, including:
 
-- OTP provider abstraction and secret/config boundary;
-- challenge lifecycle and abuse/rate protection;
+- provider-neutral OTP abstraction;
+- local/test-only deterministic provider adapter;
+- challenge lifecycle, rate/attempt protections and privacy-safe errors;
 - PINO-owned member session;
 - shared-phone fail-closed Parent resolution;
 - Parent→Student authorization contract;
-- active Student preference;
-- birth month/year precision/provenance migration;
-- cutover/compatibility from current auth route;
-- tests for privacy, session revocation, ambiguity and stale guardianship.
+- authenticated birth month/year confirmation provenance without DOB-as-auth;
+- compatibility with existing legacy session rows/current route during local integration;
+- additive migration strategy from current main;
+- concurrency/idempotency/security tests.
 
-Do not remove current auth behavior until replacement cutover is proven.
+A production OTP provider remains a **release prerequisite**, not a blocker to local canonical implementation. Do not remove current phone+DOB behavior until replacement cutover is proven and separately release-audited.
 
 ### Phase B — access and physical return
 
@@ -187,7 +190,7 @@ Technical readiness documents may be produced in parallel, but implementation de
 
 Safe parallel design lanes:
 
-- Member Auth handoff can proceed immediately.
+- Member Auth is now handoff-ready for a current-main-derived local implementation branch after reconciliation merges.
 - Journey/Collection schema design can proceed while TOS Access Control runtime is being built, but privileged mutation handoff cannot claim executable readiness without its authorization dependency.
 - Piner Content/Campaign persistence/read-contract design can proceed in parallel, while Founder mutation implementation waits for Access Control as required.
 - Piner visual reconstruction should wait until major typed read contracts are stable to avoid recreating prototype coupling.
@@ -204,13 +207,13 @@ Do not mark a feature `IMPLEMENTED` merely because a legacy branch contains simi
 
 ## First handoff target
 
-The first Piner-cluster handoff should be:
+The first Piner-cluster handoff is now:
 
 `member-authentication-runtime-handoff-v1`
 
-because it is foundational, has no Piner-cluster runtime dependency, and resolves an explicit current-main mismatch (phone+DOB + 30-day session versus OTP + 90-day PINO session).
+It is foundational, has no Piner-cluster runtime dependency, and resolves an explicit current-main mismatch (phone+DOB + 30-day session versus OTP + 90-day PINO session).
 
-The handoff must preserve current production/current-main compatibility until tested cutover and must not deploy automatically.
+The handoff preserves current compatibility until tested cutover, keeps the OTP vendor replaceable, and does not authorize production deployment.
 
 ## Verification gate before any Piner runtime merge
 
