@@ -45,7 +45,7 @@
       "companions": [
         {
           "repo": "pino-core",
-          "branch": "feat/founder-docs-local-preview",
+          "branch": "main",
           "env": "PINO_CORE_REPO_PATH"
         }
       ]
