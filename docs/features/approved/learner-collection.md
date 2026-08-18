@@ -271,6 +271,36 @@ Technical readiness must define stable outcomes for:
 
 Piner should preserve safe item context when a representation is unavailable, without fabricating media or leaking staff diagnostics.
 
+## Platform Foundations Review
+
+### F1. Domain Authority and Canonical Identity
+
+COMPLETE. Core owns canonical Collection Item/Representation identity for one canonical Student; Evidence, Journey/Artifact and Media remain referenced owning-domain facts rather than competing Collection identity.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+COMPLETE. Parent/member reads require current Parent→Student/resource authorization; staff curation/publication/correction uses canonical TOS permissions, approved scopes and server-side context checks. Raw Evidence/audit remains outside the member trust zone.
+
+### F3. Lifecycle and Time
+
+COMPLETE. Source occurrence, curated draft, learner publication/vesting, exceptional withdrawal and correction/replacement lineage remain distinct, and Membership Pause/end does not erase vested history.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+COMPLETE in product contract. Duplicate curation/publish, concurrent publication/replacement, cross-Student attachment and partial media/audit divergence require database-authoritative idempotency/revision/transaction protections in technical readiness.
+
+### F5. Audit and Change Provenance
+
+COMPLETE. Curation, representation attachment/replacement, learner publication, exceptional withdrawal and material correction retain actor/source/Student/item/reason/time provenance.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+COMPLETE. Collection invariants, representation-access/retention policy, privacy/consent policy dependency and staff operational decisions are explicitly separated.
+
+### F7. Errors, Observability, and Operational Failure
+
+COMPLETE in product contract. Stable authorization, entitlement, media/source, duplicate/stale, privacy, transition and dependency failures are required while Piner preserves safe item context without leaking internal diagnostics.
+
 ## Acceptance Criteria
 
 - Collection is grouped by learner Item, not access tier;
