@@ -7,7 +7,7 @@ implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
 readiness_status: APPROVED_NOT_HANDOFF_READY
 canonical_repo: pino-core
-authority: Founder-approved authenticated member Session access, Booking, Registration, and age-fit contract
+authority: Founder-approved authenticated member Session access, Booking, Registration, age-fit, and TOS Booking Management contract
 surfaces: piner, pino-core, pino-team-os, pino-web
 related_adrs: docs/adr/0006-open-studio-delivery.md, docs/adr/0007-membership-access-booking.md, docs/adr/0022-member-session-pending-booking-and-participant-registration.md
 code_modules:
@@ -35,7 +35,8 @@ Member Session Access owns:
 - active-Booking/weekly-claim access constraints where applicable;
 - age-fit warning/acknowledgement evidence;
 - branch to canonical pre-canonical Registration when another child/participant is intentionally registered;
-- member and staff authorization boundaries for these actions.
+- member and staff authorization boundaries for these actions;
+- the canonical operational contract consumed by TOS Booking Management.
 
 It does **not** own:
 
@@ -244,6 +245,164 @@ Rules:
 - direct API invocation without required authorization is denied;
 - staff cancellation/rejection/confirmation actor provenance is audited.
 
+## TOS Booking Management v1
+
+TOS provides the operational workspace for staff to process the canonical Booking and Registration lifecycles owned by this feature.
+
+Doctrine:
+
+> TOS manages canonical Booking/Registration through Core commands; it never becomes a second Booking database or a source of eligibility/capacity truth.
+
+### Workspace boundary
+
+The v1 workspace has two explicitly separate operational queues:
+
+1. **Bookings** — canonical Bookings for already-canonical Students, including Piner-created `PENDING` requests.
+2. **Registrations** — pre-canonical participant Registrations, including authenticated-member other-child/sibling flows.
+
+The two queues may live in one TOS workspace, but they must not be merged into one entity/state machine or silently converted into each other.
+
+TOS may show derived counts/badges such as pending items. Such counts are projections of canonical Core state, not a local pass/request ledger.
+
+### Booking queue read model
+
+A Booking row/detail projection should provide enough operational context to make a safe decision without exposing unrelated learner/private state.
+
+Minimum v1 fields:
+
+- Booking identity;
+- Booking status: `PENDING | CONFIRMED | REJECTED | CANCELLED`;
+- Student display identity;
+- Parent/member display identity when relevant to the request;
+- Session identity/title and Session family;
+- Session start date/time using canonical PINO-local projection;
+- Center;
+- Path and RunningClass when applicable;
+- request-created time;
+- current capacity/hold decision summary from Core;
+- current access-decision summary from Core;
+- age-fit warning/acknowledgement indicator when applicable;
+- request source/provenance, including Piner when applicable;
+- most recent lifecycle transition actor/time/reason where applicable.
+
+Contact data is operationally useful but privacy-sensitive. List views should minimize/mask phone data by default; detailed contact projection is shown only where current access/privacy rules permit it.
+
+### Default operational ordering and filters
+
+The default Booking queue is action-oriented:
+
+- actionable `PENDING` items are prioritized;
+- among pending items, earlier Session start comes first;
+- within the same Session start, older requests come first.
+
+V1 filters should support:
+
+- Booking status;
+- Session date/date range;
+- Session family;
+- Center;
+- Path;
+- RunningClass where applicable;
+- request source/provenance.
+
+Search may resolve Student/Parent identity and operational contact lookup through canonical backend search. Search input must not cause TOS to expose another learner/Parent outside the staff actor's authorized scope.
+
+### Booking detail
+
+Booking detail should provide an operationally useful timeline rather than a raw database/audit dump.
+
+It may include:
+
+- original member request context;
+- Session/capacity projection;
+- access decision and lock/conflict explanation;
+- age-fit acknowledgement evidence where relevant;
+- lifecycle events such as created, confirmed, rejected, cancelled;
+- actor/time/reason for material staff transitions.
+
+It must not expose OTP/session secrets, unrelated sibling state, unrestricted internal audit payloads, or staff-only data from other domains without separate authorization.
+
+### Staff actions
+
+V1 Booking actions are:
+
+- **View**;
+- **Confirm** a `PENDING` Booking;
+- **Reject** a `PENDING` Booking;
+- **Cancel** a cancellable Booking.
+
+Every action calls the owning Core command and re-authorizes/re-validates at command time.
+
+#### Confirm
+
+Confirm must re-evaluate canonical transition preconditions, including the relevant capacity/hold, active-Booking guard, weekly claim, Session bookability, and current member/resource context.
+
+A green/available row in TOS is not authority to confirm if canonical state changed since the list was loaded.
+
+If confirmation fails because capacity/access/claim/state changed, TOS shows the stable Core failure and refreshes the affected item; it does not force a local override.
+
+#### Reject
+
+Staff rejection requires a reason suitable for operational support/audit and preserves the Booking as durable `REJECTED` history.
+
+Reject does not delete the Booking and does not create Attendance.
+
+#### Cancel
+
+Staff cancellation requires a reason and preserves actor/time/provenance. Parent-origin cancellation remains distinguishable from Staff-origin cancellation.
+
+Cancellation effects on capacity/claim/guard are decided by Core policy and must not be manually reconstructed in the UI.
+
+### No bulk mutation in v1
+
+Bulk confirm/reject/cancel is intentionally excluded from v1.
+
+Each material lifecycle command may involve different capacity, weekly-claim, access, Session, and concurrency conditions. TOS may support efficient queue navigation, but each mutation is independently authorized and committed by Core.
+
+A future bulk workflow requires a separately governed atomic/partial-failure contract rather than looping client-side mutations and pretending they are one operation.
+
+### No silent reassignment/editing
+
+Booking Management v1 does not edit a Booking into a different Student or Session and does not rewrite the participant identity.
+
+If the booked participant/session is wrong, the normal v1 operational correction is to cancel/reject with provenance and use the correct owning flow. A future privileged correction feature may define safer reassignment semantics if needed.
+
+### Registration queue
+
+The Registration queue remains visibly different from Booking because the participant is pre-canonical.
+
+Minimum v1 operational context includes:
+
+- Registration identity/status;
+- participant name and age/birth information available to the Registration contract;
+- originating Parent/member context when the Registration came from an authenticated other-child flow;
+- target Session;
+- request-created time;
+- source/provenance;
+- confirmation/cancellation actor/time where applicable.
+
+Staff actions remain the separately authorized Registration actions already defined by this feature. Confirming a Registration does not make the participant a canonical Student; normal Attendance/identity-promotion rules remain authoritative.
+
+### Attendance handoff
+
+Booking Management may link/navigate to the owning Attendance workflow after a Session reaches the relevant operational state, but it does not provide a shortcut that equates Booking confirmation with Attendance.
+
+`session.attendance.submit` remains separately authorized and canonical Attendance remains owned outside the Booking Management UI.
+
+### TOS presentation versus business policy
+
+Queue tabs, column order, compact labels, visual urgency, pagination, and responsive layout are TOS presentation concerns.
+
+The following are **not** presentation concerns and must come from Core:
+
+- Booking lifecycle state;
+- eligibility/access decision;
+- capacity/hold state;
+- weekly claim state;
+- active-Booking conflict;
+- permitted lifecycle transition;
+- final command result.
+
 ## Lifecycle and time
 
 The feature preserves distinct times for:
@@ -272,6 +431,8 @@ Implementation must guarantee:
 - cancellation/rejection releases the correct capacity/guard/claim state without partial success;
 - final-seat races remain database-authoritative.
 
+TOS list/detail state may become stale between read and action; command-time Core validation is authoritative and UI refresh after a material transition/conflict is required.
+
 ## Audit and provenance
 
 Material events include:
@@ -285,6 +446,8 @@ Material events include:
 - Staff Registration confirm/cancel;
 - policy-relevant access decision snapshot where required for support/audit.
 
+TOS Booking Management consumes a safe operational timeline/projection of this provenance; it does not replace canonical audit storage with frontend history.
+
 Audit must not store OTP/session secrets or unnecessary child personal data.
 
 ## Policy/configuration classification
@@ -295,7 +458,8 @@ Audit must not store OTP/session secrets or unnecessary child personal data.
 - current-Student request creates Booking directly in `PENDING`;
 - different-child branch creates Registration, never current-Student Booking;
 - member authorization never comes from caller-supplied IDs;
-- cancellation/rejection preserve durable history.
+- cancellation/rejection preserve durable history;
+- TOS Booking Management is an operational projection/control surface over canonical Core state, not a competing state store.
 
 ### Member Session Access policy
 
@@ -315,7 +479,7 @@ Pending capacity-hold expiry may be operationally configurable but is not learne
 
 ### Presentation
 
-`Khám Phá`, `Premium`, warning/CTA wording and card treatment remain Piner/content presentation.
+`Khám Phá`, `Premium`, warning/CTA wording, Piner card treatment, and TOS queue/column visual treatment remain presentation concerns.
 
 ## Errors and observability
 
@@ -332,13 +496,15 @@ Stable failure concepts must cover:
 - Session no longer bookable;
 - dependency unavailable.
 
-Errors must remain machine-stable while learner/Parent copy can be localized/configured separately.
+TOS must map command conflicts/denials to actionable staff messages without hiding the stable Core error identity or fabricating a successful local transition.
+
+Errors must remain machine-stable while learner/Parent and staff-facing copy can be localized/configured separately.
 
 ## Platform Foundations Review
 
 ### F1. Domain Authority and Canonical Identity
 
-COMPLETE. Core owns authenticated member Session-access decisions and preserves canonical Session, Booking, Registration and participant identities as distinct concepts; Piner only consumes projections/actions.
+COMPLETE. Core owns authenticated member Session-access decisions and preserves canonical Session, Booking, Registration and participant identities as distinct concepts; Piner and TOS only consume governed projections/actions.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
@@ -346,23 +512,23 @@ COMPLETE. Current-Student member actions require member session + Parent→Stude
 
 ### F3. Lifecycle and Time
 
-COMPLETE. Booking `PENDING`/confirmation/rejection/cancellation, Session time, capacity-hold expiry, Explore-week boundaries, age acknowledgement and Attendance occurrence/record time remain separate.
+COMPLETE. Booking `PENDING`/confirmation/rejection/cancellation, Session time, capacity-hold expiry, Explore-week boundaries, age acknowledgement and Attendance occurrence/record time remain separate; TOS queue timing is projection only.
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
-COMPLETE in product contract. Booking commands, active-Booking guard, confirmation+capacity+weekly-claim atomicity, duplicate claims, cross-Student/participant safety and final-seat races require database-authoritative enforcement in technical readiness.
+COMPLETE in product contract. Booking commands, active-Booking guard, confirmation+capacity+weekly-claim atomicity, duplicate claims, cross-Student/participant safety and final-seat races require database-authoritative enforcement; TOS never trusts stale list state as mutation authority.
 
 ### F5. Audit and Change Provenance
 
-COMPLETE. Pending creation, confirmation/rejection/cancellation, age acknowledgement, authenticated-origin other-child Registration and staff Registration transitions retain actor/source/time/reason provenance without storing auth secrets or unnecessary child data.
+COMPLETE. Pending creation, confirmation/rejection/cancellation, age acknowledgement, authenticated-origin other-child Registration and staff Registration transitions retain actor/source/time/reason provenance; TOS consumes a safe timeline rather than replacing canonical audit.
 
 ### F6. Policy, Configuration, and Decision Ownership
 
-COMPLETE. Cross-concept invariants, Member Session Access policy, Session/capacity policy, pending-hold operational configuration and presentation content are explicitly separated.
+COMPLETE. Cross-concept invariants, Member Session Access policy, Session/capacity policy, pending-hold operational configuration, Piner presentation, and TOS operational presentation are explicitly separated.
 
 ### F7. Errors, Observability, and Operational Failure
 
-COMPLETE in product contract. Stable authorization, eligibility, acknowledgement, active-Booking/weekly-claim, capacity, transition, participant-validation, bookability and dependency failure classes are required independently from configurable learner copy.
+COMPLETE in product contract. Stable authorization, eligibility, acknowledgement, active-Booking/weekly-claim, capacity, transition, participant-validation, bookability and dependency failure classes are required independently from configurable learner/staff copy; TOS command conflicts must surface rather than be locally overridden.
 
 ## Acceptance Criteria
 
@@ -380,22 +546,31 @@ COMPLETE in product contract. Stable authorization, eligibility, acknowledgement
 - Parent and Staff cancellation/rejection preserve durable provenance.
 - Booking confirmation remains distinct from Attendance.
 - Staff operations use the approved permission keys/scopes.
-- Piner presentation never becomes the access/capacity source of truth.
+- TOS has a canonical Booking queue for Student Bookings and a separate Registration queue for pre-canonical participants.
+- TOS pending queue prioritizes actionable requests by Session urgency while preserving deterministic ordering.
+- TOS Confirm/Reject/Cancel always execute owning Core commands and revalidate server-side at command time.
+- TOS does not offer bulk lifecycle mutation in v1.
+- TOS does not silently reassign a Booking to another Student/Session.
+- TOS Booking Management never equates Booking confirmation with Attendance.
+- Piner/TOS presentation never becomes the access/capacity source of truth.
 
 ## Non-goals
 
 - final Piner Explore card/filter UI;
+- final pixel-level TOS Booking Management design;
 - public acquisition/landing-page Registration UX;
 - pricing/payment;
 - Session scheduling authoring;
 - Attendance implementation redesign;
+- bulk Booking lifecycle mutation;
+- arbitrary Booking reassignment between Student/Session;
 - automatically linking a sibling Registration to a canonical Student before normal trusted identity resolution.
 
 ## Technical Readiness
 
 Approved but not handoff-ready.
 
-A future technical handoff must map the approved contract onto current-main Session/access-offer/Booking/Registration/capacity persistence, define Booking state migration, active-Booking uniqueness/guard, confirmation transaction, weekly-claim transition, authenticated-member Registration provenance, age metadata/evidence, member/TOS APIs, command idempotency, audit events, stable errors, and regression tests.
+A future technical handoff must map the approved contract onto current-main Session/access-offer/Booking/Registration/capacity persistence, define Booking state migration, active-Booking uniqueness/guard, confirmation transaction, weekly-claim transition, authenticated-member Registration provenance, age metadata/evidence, member/TOS APIs, command idempotency, audit events, stable errors, TOS queue/detail read models, query/filter/search contracts, and regression tests.
 
 Do not cherry-pick legacy ADR 0015 or branch persistence wholesale.
 
