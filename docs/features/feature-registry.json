@@ -294,6 +294,25 @@
       "surfaces": ["piner", "pino-core", "pino-team-os", "pino-web"]
     },
     {
+      "featureId": "public-open-studio-acquisition",
+      "title": "Public Open Studio Acquisition",
+      "specPath": "docs/features/approved/public-open-studio-acquisition.md",
+      "supplementalPaths": ["docs/features/approved/public-open-studio-acquisition-runtime-readiness.md"],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": ["docs/features/approved/public-open-studio-acquisition.md", "docs/adr/0006-open-studio-delivery.md", "docs/adr/0019-pino-member-authentication-boundary.md", "docs/adr/0022-member-session-pending-booking-and-participant-registration.md"],
+      "readinessStatus": "APPROVED_NOT_HANDOFF_READY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {"featureId": "member-authentication", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "tos-access-control", "requiredRuntimeState": "LOCAL_INTEGRATED"}
+      ],
+      "surfaces": ["pino-core", "pino-web", "pino-team-os", "piner"]
+    },
+    {
       "featureId": "open-studio-current",
       "title": "Open Studio Current State",
       "specPath": "docs/features/current/open-studio.md",
