@@ -135,7 +135,29 @@
     {
       "featureId": "member-authentication",
       "title": "Member Authentication and Student Context",
-      "specPath": "docs/features/proposals/member-authentication.md",
+      "specPath": "docs/features/approved/member-authentication.md",
+      "supplementalPaths": [
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/member-authentication.md",
+        "docs/adr/0019-pino-member-authentication-boundary.md",
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "readinessStatus": "APPROVED_NOT_HANDOFF_READY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [],
+      "surfaces": ["piner", "pino-core", "pino-web"]
+    },
+    {
+      "featureId": "membership-continuity",
+      "title": "Membership Continuity",
+      "specPath": "docs/features/proposals/membership-continuity.md",
       "supplementalPaths": [
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
@@ -144,14 +166,39 @@
       "governanceMode": "STANDARD_V1_IN_PROGRESS",
       "foundationReviewStatus": "IN_PROGRESS",
       "foundationReviewEvidence": [
-        "docs/features/proposals/member-authentication.md",
+        "docs/features/proposals/membership-continuity.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
       "readinessStatus": "PROPOSAL_ONLY",
       "handoffPath": null,
       "handoffStatus": "NOT_READY",
       "dependencies": [],
-      "surfaces": ["piner", "pino-core", "pino-web"]
+      "surfaces": ["piner", "pino-core", "pino-team-os", "pino-web"]
+    },
+    {
+      "featureId": "piner-home-scene",
+      "title": "Piner Home Scene",
+      "specPath": "docs/features/proposals/piner-home-scene.md",
+      "supplementalPaths": [
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "specStatus": "PROPOSED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1_IN_PROGRESS",
+      "foundationReviewStatus": "IN_PROGRESS",
+      "foundationReviewEvidence": [
+        "docs/features/proposals/piner-home-scene.md",
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "readinessStatus": "PROPOSAL_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {"featureId": "member-authentication", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "membership-continuity", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "piner-member-experience", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+      ],
+      "surfaces": ["piner", "pino-core", "pino-team-os"]
     },
     {
       "featureId": "open-studio-current",
