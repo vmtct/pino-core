@@ -36,7 +36,7 @@ Rules:
 - asking birth month/year before OTP is a product-sequencing choice, not authentication;
 - staged profile input is private temporary state only;
 - no canonical Student profile write occurs before successful OTP verification, canonical Parent resolution, and authorization of the target Student;
-- the pre-auth flow must not disclose whether PINO already has matching private Student/profile data.
+- the pre-auth flow must not disclose whether PINO already has matching private Student/profile data, except for the separately approved coarse Public Open Studio routing decision described below.
 
 ### Returning trusted device
 
@@ -56,7 +56,7 @@ Birth information is not a recurring login factor.
 
 - A normalized phone number may locate candidate Parent contexts.
 - Knowing the phone number alone never authenticates a Parent and never authorizes private member state.
-- Phone must not expose Student names, Journey, Thành quả, membership/payment history, booking details, or other private account information before authentication, except for a separately governed intentionally coarse public exception.
+- Phone must not expose Student names, Journey, Thành quả, membership/payment history, booking details, or other private account information before authentication, except for the separately governed intentionally coarse Public Open Studio routing exception.
 
 ### OTP is the approved authentication factor
 
@@ -136,14 +136,20 @@ The relationship between existing full-DOB persistence and the approved month/ye
 
 ## Public Open Studio boundary
 
-A separately governed anonymous Open Studio flow may expose only a coarse eligibility result without OTP when explicitly approved for that trust zone.
+Public Open Studio is a separately governed acquisition trust zone under `public-open-studio-acquisition`.
 
-That exception:
+Approved exception:
 
-- does not issue a member session;
-- does not authenticate a Parent;
-- does not expose Student identity or general member state;
-- must never be generalized into other Piner/member flows.
+- a new lead may submit an eligible commercial-site Open Studio registration using phone only;
+- that phone-only submission is acquisition/contact intake, not Member Authentication;
+- the public routing boundary may return only a coarse next action such as `PUBLIC_LEAD` or `PINER_AUTH`;
+- `PINER_AUTH` may tell the family that PINO Space authentication is required, but it must not expose Parent/Student identity, count, Membership state, Booking history, entitlement details, or other private member data;
+- the coarse routing decision does not issue a member session and does not authorize a Student/resource;
+- an existing PINO Space/member context must complete OTP -> PINO member session -> current Parent→Student authorization before member Booking/private reads;
+- public lead quota may use phone-level acquisition history, but authenticated member entitlement remains canonical Student-based Core policy;
+- manual Zalo/contact verification belongs to the public lead workflow and never substitutes for a PINO member session.
+
+This exception is intentionally narrow and must never be generalized into other Piner/member flows.
 
 ## Domain Rules
 
@@ -159,6 +165,7 @@ That exception:
 10. Birth profile data is not an authentication secret.
 11. Pre-auth profile input cannot mutate canonical Student state.
 12. Provider integration remains replaceable and must not leak vendor semantics into canonical Parent identity.
+13. Public phone-only Open Studio acquisition may route or create a pre-canonical Registration only under `public-open-studio-acquisition`; it never authorizes private member state.
 
 ## UX Implications
 
@@ -169,6 +176,7 @@ That exception:
 - The active Student is always visually clear.
 - Ambiguous/unknown verified-phone states use calm recovery/onboarding language without leaking whether other family accounts exist.
 - Error copy may distinguish delivery/rate-limit/invalid challenge/session expiry after the server maps them to privacy-safe outcomes.
+- Commercial Open Studio may redirect an existing PINO Space context into OTP authentication using only the approved coarse route decision.
 
 ## Platform Foundations Review
 
@@ -180,22 +188,22 @@ That exception:
 - External references: normalized phone, OTP-provider challenge/subject, device/browser hints, active-Student preference.
 - Cross-module consumers such as Membership, Booking, Journey, Collection, Practice, and Explore receive authenticated Parent + authorized Student context through explicit contracts; they do not query Identity persistence directly.
 - Current phone+DOB auth remains implementation evidence until cutover; ADR 0019 governs the future target.
+- Public Open Studio acquisition remains a separate pre-auth trust zone and does not weaken canonical member identity.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
 #### Actors
 
-- unauthenticated Parent before OTP/member-session establishment;
+- unauthenticated Parent/lead before OTP/member-session establishment;
 - authenticated Parent/member principal;
 - learner using the selected Student context under the Parent session;
 - OTP provider/system integration.
 
 #### Trust zones
 
-- public/pre-auth: minimal challenge/profile-staging data only;
+- public/pre-auth: minimal challenge/profile-staging data plus the explicitly approved Public Open Studio coarse routing/acquisition lane;
 - authenticated member: only authorized Parent/Student state;
-- private integration: provider credentials/challenge diagnostics;
-- separately governed Open Studio public exception remains a distinct trust boundary.
+- private integration: provider credentials/challenge diagnostics.
 
 #### Authorization model
 
@@ -206,13 +214,14 @@ Every protected member read/write performs server-side session validation and St
 Explicit deny cases include:
 
 - missing, invalid, revoked, or expired member session;
-- phone supplied but OTP not verified;
+- phone supplied but OTP not verified for a protected member operation;
 - verified phone with zero approved Parent resolution;
 - verified phone with ambiguous Parent resolution;
 - requested Student not currently related to authenticated Parent;
 - stale relationship removed after session creation;
 - pre-auth profile write attempt;
-- raw provider token used directly as member-resource authorization.
+- raw provider token used directly as member-resource authorization;
+- public `PUBLIC_LEAD | PINER_AUTH` routing result used as authorization for private data/action.
 
 ### F3. Lifecycle and Time
 
@@ -227,6 +236,8 @@ Approved member-session TTL is 90 absolute days.
 
 OTP challenge TTL, resend cooldown, attempt window, abuse thresholds, token rotation, and profile-conflict resolution timing are technical/security readiness details. They may be stricter than the product target but must not silently convert birth data back into an authenticator or introduce a conflicting member lifecycle.
 
+Public acquisition quota/week/seat-hold timing remains owned by `public-open-studio-acquisition` and the Registration/Session capabilities rather than Member Authentication.
+
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
 Required invariants:
@@ -236,7 +247,8 @@ Required invariants:
 - shared-phone resolution never uses first-match/race behavior;
 - profile confirmation/update detects stale/conflicting canonical data rather than silently overwriting it;
 - relationship authorization is revalidated for protected operations;
-- identity auto-create/merge is not an error-recovery shortcut.
+- identity auto-create/merge is not an error-recovery shortcut;
+- public coarse routing never mutates member identity/session state merely to classify the next action.
 
 Technical readiness must define D1/write boundaries, challenge/session command idempotency, profile conflict strategy, provider retry semantics, and abuse protections before `READY_FOR_CODEX`.
 
@@ -249,7 +261,7 @@ Material provenance must cover at least:
 - Student Birth Profile confirmation/change with authenticated actor and prior/new precision/value context as appropriate;
 - security-abuse/rate-limit events where operationally useful.
 
-Routine successful login may use privacy-safe security telemetry instead of creating a business audit event for every sign-in.
+Routine successful login or public coarse route lookup may use privacy-safe security telemetry instead of creating a business audit event for every request.
 
 Audit/logging must never store raw OTP codes, provider bearer tokens, member-session secrets, or unnecessary full phone/child data.
 
@@ -258,117 +270,88 @@ Audit/logging must never store raw OTP codes, provider bearer tokens, member-ses
 #### `INVARIANT`
 
 - OTP is the approved member authentication factor;
-- phone/provider IDs are not canonical Parent identity;
-- authentication is not Student/resource authorization;
-- birth data is profile data, not an authentication secret;
-- shared-phone ambiguity fails closed;
-- unknown verified identities do not auto-create/merge;
-- caller-supplied Student IDs do not prove ownership;
-- session secrets are not persisted in plaintext;
-- pre-auth profile input cannot canonically overwrite Student data;
-- downstream member authorization derives from current canonical relationships.
+- phone is not a member credential;
+- member session is PINO-owned and revocable;
+- protected member reads/writes derive Parent/Student authorization server-side;
+- public Open Studio phone-only acquisition is a separately governed pre-auth exception and exposes only coarse routing/public intake state.
 
-#### `POLICY`
+#### POLICY
 
-- current approved member-session TTL: **90 absolute days**;
-- OTP resend/attempt/rate thresholds and any risk-based trusted-session controls may be Identity/Auth policy when historical/business governance is useful, but they are not automatically generic Policy Center fields;
-- supported phone geography/normalization may become domain policy if PINO intentionally expands beyond the current market.
+- member-session product target = 90 absolute days;
+- public acquisition quota is not owned here.
 
-Owning domain: Identity/Auth. Policy history/versioning should be introduced only where changing values need historical explainability; do not create a generic auth rules engine.
+#### OPERATIONAL_DECISION
 
-#### `OPERATIONAL_DECISION`
+- ambiguous/unknown identity recovery requires an explicit trusted workflow; do not guess or auto-link.
 
-- support/recovery resolution of an ambiguous authenticated Parent identity under a future approved workflow;
-- Parent confirmation of a conflicting Student Birth Profile after authentication.
+#### DEPLOYMENT_CONFIG
 
-#### `DEPLOYMENT_CONFIG`
-
-- OTP/SMS provider credentials;
-- provider project/tenant IDs;
-- secrets/keys;
-- provider/service endpoints;
-- environment bindings.
+- OTP provider selection, credentials, delivery configuration and service bindings are deployment/integration configuration, not canonical Parent identity.
 
 ### F7. Errors, Observability, and Operational Failure
 
-Stable caller-facing concepts must include privacy-safe forms of:
+Stable failure concepts must distinguish at least:
 
 - authentication required;
-- challenge delivery unavailable;
-- challenge rate limited;
-- invalid/expired/exhausted challenge;
-- Parent resolution ambiguous;
-- no approved Parent/onboarding result;
-- no authorized Student relationship;
+- invalid/expired/exhausted OTP challenge;
+- ambiguous Parent resolution;
+- unknown verified phone / onboarding required;
 - member session expired/revoked;
-- profile conflict requiring authenticated resolution;
-- provider/dependency unavailable.
+- unauthorized Student/resource;
+- stale relationship;
+- profile conflict;
+- dependency/provider unavailable;
+- rate/abuse limit.
 
-Requirements:
-
-- request/correlation IDs across Piner -> Core -> provider where safe;
-- provider diagnostics private and secret-redacted;
-- no raw OTP/session secrets in logs;
-- minimize full phone numbers and child data in diagnostics;
-- provider timeout/failure can never create a verified member session;
-- if OTP is mandatory for member login, provider health/unavailability must be operationally diagnosable.
+Public Open Studio routing errors remain privacy-safe and must not reveal why a phone mapped to an internal member context.
 
 ## Acceptance Criteria
 
-- Future member authentication uses OTP rather than phone + Student DOB as the credential pair.
-- Phone alone cannot authenticate or authorize member state.
-- Birth month/year is profile data and is never used as a password/security question.
-- First activation may stage birth month/year before OTP, but canonical profile mutation occurs only after Parent authentication and Student authorization.
-- A verified phone resolves exactly one canonical Parent before private member state or a member session is issued.
-- Shared-phone ambiguity stops in explicit recovery; no heuristic Parent selection occurs.
-- Unknown verified phones do not auto-create/merge/link canonical Parent/Student identity.
-- PINO owns the member session; approved trusted-session target is 90 absolute days with revocation.
-- Member-session secrets are not persisted in plaintext.
-- Authenticated Parent accesses only currently related Students; client-supplied Student IDs are validated server-side.
-- Returning valid sessions restore the last still-authorized Student without routine OTP/birth prompts.
-- Existing canonical birth data is never silently overwritten from pre-auth input.
-- OTP provider can be replaced without changing canonical Parent/Student/member-session semantics.
-- The anonymous Open Studio coarse-eligibility exception, if present, remains isolated and cannot authorize general member access.
+- Phone alone never exposes private member/Student state.
+- OTP verifies phone possession and successful login issues a PINO-owned member session only after safe Parent resolution.
+- Shared-phone ambiguity fails closed without heuristic Student/Parent disclosure.
+- Unknown verified phones do not auto-create canonical identity.
+- Returning trusted sessions can restore the last still-authorized Student.
+- Every learner-specific protected action revalidates current Parent→Student/resource authorization server-side.
+- Member session product target is 90 absolute days and revocable.
+- Birth month/year is profile data, not a recurring login factor.
+- Pre-auth birth input cannot write canonical profile state.
+- Public Open Studio may use phone-only acquisition and coarse `PUBLIC_LEAD | PINER_AUTH` routing without treating phone as member authentication.
+- Existing PINO Space contexts still require OTP/member-session authorization before member Booking/private reads.
 
 ## Non-goals
 
-- Social login.
-- Password-based Parent accounts.
-- Birth information as fallback authentication/security question.
-- Automatic Parent/Student creation or merging from verified phone data.
-- Defining the full support/onboarding UX for unknown or ambiguous identities.
-- Defining membership Trial duration, Premium lifecycle, Booking eligibility, Journey, Collection, or Practice access behavior.
-- Generalizing public Open Studio privacy exceptions to member surfaces.
-- Selecting a permanent OTP vendor in product semantics.
+- Pricing, checkout, invoice, payment, refund, or billing architecture.
+- Membership lifecycle provenance.
+- Physical Session access/Booking rules.
+- public Open Studio acquisition quota/capacity implementation details beyond the authentication boundary;
+- Journey progression or Assessment semantics.
+- Collection curation/representation gating.
+- UI copy/CMS storage.
 
 ## Technical Readiness
 
-Product/security behavior and F1-F7 are approved, but this feature is **`APPROVED_NOT_HANDOFF_READY`**.
+Approved behavior is implemented only through the subordinate runtime handoff when its governance readiness is consistent with this parent spec.
 
-Before a `READY_FOR_CODEX` handoff, technical review must resolve:
+Technical readiness must map this contract onto current Core Parent/Student/guardian/session persistence and define:
 
-- exact Identity/Auth module integration with current Parent/Student/guardianship schema;
-- OTP provider port/adapter and challenge persistence contract;
-- session token issuance/storage/rotation/revocation contract compatible with 90-day product semantics;
-- D1 migration and compatibility/cutover from current phone+DOB 30-day auth;
-- Birth Profile month/year/full-date precision and provenance model;
-- rate limiting, retry/idempotency, concurrency, and stale-profile conflict behavior;
-- stable error codes and privacy-safe telemetry;
-- test matrix for shared phone, unknown/ambiguous identity, session revocation, stale relationships, provider failures, replay/retry, and pre-auth disclosure;
-- rollout/no-hidden-fallback plan proving phone+DOB is not retained as an unintended alternate member-auth path after cutover.
+- OTP provider-neutral challenge/session persistence;
+- safe Parent resolution and ambiguity handling;
+- PINO member-session issuance/revocation/expiry;
+- Parent→Student authorization read contract;
+- Birth Profile precision/provenance handling;
+- D1 uniqueness/idempotency/concurrency rules;
+- audit/security telemetry;
+- production provider/release prerequisites;
+- pino-web/Piner cutover sequencing;
+- compatibility and retirement of current phone+DOB/member routes;
+- integration boundary with `public-open-studio-acquisition` coarse routing without leaking private state.
 
-If technical review discovers a new product/security choice rather than an implementation detail, return to Founder review instead of letting Codex infer it.
-
-No runtime implementation, migration execution, or deployment is authorized by this approval alone.
+Do not reuse legacy Piner/member phone-only runtime or Notion authorization shortcuts as canonical auth.
 
 ## Related
 
+- `public-open-studio-acquisition.md`
+- `membership-continuity.md`
+- `member-session-access.md`
 - `../../adr/0019-pino-member-authentication-boundary.md`
-- `../current/identity-trial.md`
-- `piner-member-experience` proposal during issue #12 reconciliation
-- `../../platform-foundations.md`
-- `../../feature-governance.md`
-
-## Registry update requirement
-
-Register this feature as `APPROVED / COMPLETE / APPROVED_NOT_HANDOFF_READY`. A separate technical handoff is required before canonical runtime implementation.
