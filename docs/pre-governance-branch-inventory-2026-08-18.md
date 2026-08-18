@@ -66,7 +66,7 @@ Access Control v2, Policy Center, and Workforce local branches are useful Founde
 | `chore/pino-local-policy-center-draft` | SUPERSEDE | Policy Center PINO Local registration was consolidated into main; old stacked PR closed. |
 | `docs/architecture-reconciliation-2026-08-15` | SUPERSEDE | Architecture/AI contract was consolidated into governance main. |
 | `feat/center-identity-foundation-v1` | SUPERSEDE | Approved Center spec + handoff are canonical on main. |
-| `feat/founder-docs-local-preview` | TOOLING_ONLY | Retain only because PINO Local Founder Docs may use it as a companion preview branch. It is not feature authority. |
+| `feat/founder-docs-local-preview` | SUPERSEDE | Founder Docs now reads canonical Core `main`; this old Core docs companion branch is historical only. The TOS Founder Docs UI branch remains tooling-only. |
 | `feat/piner-content-cms` | **RECONCILE** | High-priority Piner intake. Do not merge migration/runtime/specs wholesale. Split into governed Piner featureIds first. |
 | `feat/platform-foundations-contract-v1` | SUPERSEDE | Platform Foundations contract is canonical on main. |
 | `feat/policy-center-foundation-v1` | SUPERSEDE | Policy Center architecture is canonical on main. |
