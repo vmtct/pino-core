@@ -248,6 +248,36 @@ Technical readiness must provide stable outcomes for:
 
 Operational diagnostics remain private and must not leak staff-only Evidence/assessment notes into Piner.
 
+## Platform Foundations Review
+
+### F1. Domain Authority and Canonical Identity
+
+COMPLETE. Core owns canonical Journey definitions and learner Journey/progress state for the canonical Student; Piner, TOS, physical boards and future world projections consume shared facts rather than parallel stores.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+COMPLETE. Parent/member reads require current Parent→Student authorization; staff mutations use canonical TOS Permission + Scope + Context with the approved learning permission set and scope constraints.
+
+### F3. Lifecycle and Time
+
+COMPLETE. The four clocks, definition/version effective time, occurrence versus record time, EVI snapshot time and explicit definition-version migration provenance remain distinct.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+COMPLETE in product contract. Duplicate source delivery, retries, concurrent awards, corrections, definition publication and cross-Student/cross-Path attachment require database-authoritative idempotency/concurrency protections in technical readiness.
+
+### F5. Audit and Change Provenance
+
+COMPLETE. Definition publication, progress recording/correction, Achievement awards, EVI closure and definition-version migration retain material actor/source/version/time/reason provenance.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+COMPLETE. Invariants, versioned curriculum definitions, deliberate business Policy and staff operational decisions are separated; curriculum does not become Policy Center merely because Founder can edit it.
+
+### F7. Errors, Observability, and Operational Failure
+
+COMPLETE in product contract. Stable authorization, transition, duplicate/stale, version, assessment, dependency and cross-context failures are required while operational diagnostics remain private.
+
 ## Acceptance Criteria
 
 - one canonical Journey feeds TOS/Piner/physical projections;
