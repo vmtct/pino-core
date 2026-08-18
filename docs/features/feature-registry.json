@@ -110,6 +110,50 @@
       "surfaces": ["pino-core", "pino-team-os"]
     },
     {
+      "featureId": "piner-member-experience",
+      "title": "Piner Member Experience",
+      "specPath": "docs/features/proposals/piner-member-experience.md",
+      "supplementalPaths": [
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "specStatus": "PROPOSED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1_IN_PROGRESS",
+      "foundationReviewStatus": "IN_PROGRESS",
+      "foundationReviewEvidence": [
+        "docs/features/proposals/piner-member-experience.md",
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "readinessStatus": "PROPOSAL_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {"featureId": "member-authentication", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+      ],
+      "surfaces": ["piner", "pino-core", "pino-team-os", "pino-web"]
+    },
+    {
+      "featureId": "member-authentication",
+      "title": "Member Authentication and Student Context",
+      "specPath": "docs/features/proposals/member-authentication.md",
+      "supplementalPaths": [
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "specStatus": "PROPOSED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1_IN_PROGRESS",
+      "foundationReviewStatus": "IN_PROGRESS",
+      "foundationReviewEvidence": [
+        "docs/features/proposals/member-authentication.md",
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "readinessStatus": "PROPOSAL_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [],
+      "surfaces": ["piner", "pino-core", "pino-web"]
+    },
+    {
       "featureId": "open-studio-current",
       "title": "Open Studio Current State",
       "specPath": "docs/features/current/open-studio.md",
