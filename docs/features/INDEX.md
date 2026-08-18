@@ -6,11 +6,22 @@ Governance version: **2026-08-17**
 
 | Feature | Spec | Implementation | Foundations | Readiness | Handoff |
 |---|---|---|---|---|---|
+| `campaign-content` — Campaign Content | [APPROVED](./approved/campaign-content.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `center-identity` — Canonical Center Identity | [APPROVED](./approved/center-identity.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/center-identity-runtime-handoff-v1.md) |
 | `d1-first-observation` — D1 First Observation | [PROPOSED](./proposals/d1-observation.md) | NOT_STARTED | NOT_STARTED | **PROPOSAL_ONLY** | NOT_READY |
 | `identity-trial-current` — Parent Student Identity and Trial Current State | [RECONSTRUCTED](./current/identity-trial.md) | PARTIAL | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
+| `learner-collection` — Learner Collection | [APPROVED](./approved/learner-collection.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `learner-journey` — Learner Journey | [APPROVED](./approved/learner-journey.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `member-authentication` — Member Authentication and Student Context | [APPROVED](./approved/member-authentication.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/member-authentication-runtime-handoff-v1.md) |
+| `member-session-access` — Member Session Access | [APPROVED](./approved/member-session-access.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `membership-access-booking-current` — Membership Access Booking Current State | [RECONSTRUCTED](./current/membership-access-booking.md) | PARTIAL | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
+| `membership-continuity` — Membership Continuity | [APPROVED](./approved/membership-continuity.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `open-studio-current` — Open Studio Current State | [RECONSTRUCTED](./current/open-studio.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
+| `piano-practice` — Piano Practice | [APPROVED](./approved/piano-practice.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `piner-content-cms` — Piner Content CMS | [APPROVED](./approved/piner-content-cms.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `piner-explore` — Piner Explore | [APPROVED](./approved/piner-explore.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `piner-home-scene` — Piner Home Scene | [APPROVED](./approved/piner-home-scene.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `piner-member-experience` — Piner Member Experience | [APPROVED](./approved/piner-member-experience.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `policy-center` — Founder Policy Center | [APPROVED](./approved/policy-center.md) | NOT_STARTED | COMPLETE | **READY_WITH_PREREQUISITES** | [BLOCKED_BY_PREREQUISITES](./approved/policy-center-runtime-handoff-v1.md) |
 | `registration-attendance-current` — Registration Attendance Current State | [RECONSTRUCTED](./current/registration-attendance.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `running-classes-current` — Running Classes Current State | [RECONSTRUCTED](./current/running-classes.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
