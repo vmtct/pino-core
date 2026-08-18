@@ -334,6 +334,36 @@ Stable failure concepts must cover:
 
 Errors must remain machine-stable while learner/Parent copy can be localized/configured separately.
 
+## Platform Foundations Review
+
+### F1. Domain Authority and Canonical Identity
+
+COMPLETE. Core owns authenticated member Session-access decisions and preserves canonical Session, Booking, Registration and participant identities as distinct concepts; Piner only consumes projections/actions.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+COMPLETE. Current-Student member actions require member session + Parent→Student/resource authorization; staff Booking/Registration mutations use the approved canonical TOS permissions/scopes/context, and the other-child Registration remains pre-canonical.
+
+### F3. Lifecycle and Time
+
+COMPLETE. Booking `PENDING`/confirmation/rejection/cancellation, Session time, capacity-hold expiry, Explore-week boundaries, age acknowledgement and Attendance occurrence/record time remain separate.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+COMPLETE in product contract. Booking commands, active-Booking guard, confirmation+capacity+weekly-claim atomicity, duplicate claims, cross-Student/participant safety and final-seat races require database-authoritative enforcement in technical readiness.
+
+### F5. Audit and Change Provenance
+
+COMPLETE. Pending creation, confirmation/rejection/cancellation, age acknowledgement, authenticated-origin other-child Registration and staff Registration transitions retain actor/source/time/reason provenance without storing auth secrets or unnecessary child data.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+COMPLETE. Cross-concept invariants, Member Session Access policy, Session/capacity policy, pending-hold operational configuration and presentation content are explicitly separated.
+
+### F7. Errors, Observability, and Operational Failure
+
+COMPLETE in product contract. Stable authorization, eligibility, acknowledgement, active-Booking/weekly-claim, capacity, transition, participant-validation, bookability and dependency failure classes are required independently from configurable learner copy.
+
 ## Acceptance Criteria
 
 - Authenticated current-Student requests create `Booking(PENDING)`, not immediate confirmation.
