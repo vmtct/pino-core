@@ -6,7 +6,7 @@ Governance version: **2026-08-17**
 
 | Feature | Spec | Implementation | Foundations | Readiness | Handoff |
 |---|---|---|---|---|---|
-| `afterwork-experience` — PINO Afterwork Experience | [PROPOSED](./proposals/afterwork-experience.md) | NOT_STARTED | IN_PROGRESS | **PROPOSAL_ONLY** | NOT_READY |
+| `afterwork-experience` — PINO Afterwork Experience | [APPROVED](./proposals/afterwork-experience.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `campaign-content` — Campaign Content | [APPROVED](./approved/campaign-content.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `center-identity` — Canonical Center Identity | [APPROVED](./approved/center-identity.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/center-identity-runtime-handoff-v1.md) |
 | `d1-first-observation` — D1 First Observation | [PROPOSED](./proposals/d1-observation.md) | NOT_STARTED | NOT_STARTED | **PROPOSAL_ONLY** | NOT_READY |
@@ -34,4 +34,4 @@ Governance version: **2026-08-17**
 
 ## Delivery rule
 
-Only `READY_FOR_CODEX` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY` and `PROPOSAL_ONLY` are not future implementation authority.
+Only `READY_FOR_CODEX` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY`, `PROPOSAL_ONLY`, and `APPROVED_NOT_HANDOFF_READY` are not implementation authority.
