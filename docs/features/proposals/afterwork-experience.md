@@ -1,6 +1,6 @@
 ---
 title: PINO Afterwork Experience
- document_type: FEATURE_SPEC
+document_type: FEATURE_SPEC
 feature_id: afterwork-experience
 spec_status: PROPOSED
 implementation_status: NOT_STARTED
