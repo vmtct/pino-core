@@ -7,19 +7,19 @@
       "title": "PINO Afterwork Experience",
       "specPath": "docs/features/proposals/afterwork-experience.md",
       "supplementalPaths": [],
-      "specStatus": "PROPOSED",
+      "specStatus": "APPROVED",
       "implementationStatus": "NOT_STARTED",
-      "governanceMode": "STANDARD_V1_IN_PROGRESS",
-      "foundationReviewStatus": "IN_PROGRESS",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": ["docs/features/proposals/afterwork-experience.md"],
-      "readinessStatus": "PROPOSAL_ONLY",
+      "readinessStatus": "APPROVED_NOT_HANDOFF_READY",
       "handoffPath": null,
       "handoffStatus": "NOT_READY",
       "dependencies": [
         {"featureId": "tos-access-control", "requiredRuntimeState": "LOCAL_INTEGRATED"},
         {"featureId": "center-identity", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
       ],
-      "surfaces": ["pino-core", "pino-team-os", "pino-web"]
+      "surfaces": ["pino-core", "pino-team-os", "pino-afterwork"]
     },
     {
       "featureId": "tos-access-control",
