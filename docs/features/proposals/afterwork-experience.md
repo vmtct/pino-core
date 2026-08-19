@@ -17,153 +17,176 @@ code_modules:
 
 ## Intent
 
-PINO Afterwork is a weekend creative-leisure product for adults. It is not positioned as an adult art school or an adult piano course. The shared promise is a low-pressure, restorative creative pause that still produces a meaningful real-world outcome.
+PINO Afterwork is a weekend creative-leisure product for adults. It is not positioned as an adult art school or adult piano course. The shared promise is a low-pressure restorative creative pause that still produces a meaningful real-world outcome.
 
 The product has two branches:
 
-1. **Acrylic Afternoon** — weekend afternoon, guided acrylic painting from a curated sample/theme. One session should normally end with one finished canvas that the participant takes home.
-2. **Piano Spa** — weekend evening, adult-first piano experience organized around songs the participant already loves. The learning design is reverse-engineered from the selected song so a beginner can create a recognizable musical outcome in the first session. A full song journey can progress toward a recorded performance and collectible vinyl/NFC artifact.
+1. **Acrylic Afternoon** — guided acrylic painting from a curated sample/theme. One session normally ends with one finished canvas taken home.
+2. **Piano Spa** — song-first restorative piano for adults. A participant can book a single experience or continue a Song Journey toward a recorded performance and collectible vinyl/NFC artifact.
 
-The primary UX and commercial audience is adults/parents. Family participation may be supported by selected sessions, but the adult remains a participant rather than merely the accompanying parent.
+Adults/parents are the primary UX and commercial audience. Selected sessions may support family participation without recentering the experience on children.
 
-## Founder-approved public surface decision
+## Founder-approved decisions
 
-The production public experience is a dedicated application surface:
+### Public surface
 
-- application/repository: **`pino-afterwork`**;
+- dedicated application/repository: **`pino-afterwork`**;
 - production hostname: **`afterwork.pinohouse.art`**;
-- root experience is served at `/` on that hostname, not as `pinohouse.art/afterwork`;
-- `pino-web/app/afterwork-prototype` is temporary prototype evidence only and is not the production delivery architecture;
-- `pino-team-os` remains the internal operational surface for staff;
-- both public and internal surfaces eventually consume canonical Afterwork contracts from `pino-core`.
+- root experience is served at `/` on that hostname, not at `pinohouse.art/afterwork`;
+- `pino-web/app/afterwork-prototype` is temporary product evidence only;
+- `pino-team-os` is the internal operational surface;
+- both surfaces eventually consume canonical Afterwork contracts from `pino-core`.
 
-This decision is approved at product/architecture level but does not authorize deployment, DNS changes, runtime API integration, or canonical persistence while readiness remains `PROPOSAL_ONLY`.
+### Booking commercial model
+
+Afterwork v1 uses a **light-deposit reservation model** rather than immediate confirmed booking with payment at PINO.
+
+Canonical product lifecycle intent:
+
+```text
+select published session
+        ↓
+create temporary seat hold
+        ↓
+HOLDING
+        ↓ deposit confirmed
+CONFIRMED
+   ├──→ CANCELLED
+   ├──→ ATTENDED
+   └──→ NO_SHOW
+
+HOLDING ── hold expires / payment not completed ──→ EXPIRED
+```
+
+Rules approved at product level:
+
+- a seat is only fully confirmed after the required deposit is confirmed;
+- a temporary `HOLDING` booking consumes/reserves capacity for a bounded hold window so another concurrent booking cannot take the same seat;
+- an unpaid hold automatically becomes `EXPIRED` when its hold window ends and its reserved capacity is released;
+- deposit amount is not a global Afterwork constant. It is resolved from the commercial configuration of the specific session/offering at booking time and snapshotted onto the booking/payment obligation;
+- the remaining balance, if any, may be collected later according to session commercial terms;
+- exact hold duration, deposit calculation defaults, refund/cancellation policy, and payment provider are not yet approved and MUST NOT be invented by implementation;
+- this approval defines domain lifecycle semantics only. It does not authorize payment-provider integration while readiness is `PROPOSAL_ONLY`.
 
 ## Behavior
 
 ### Public discovery
 
-- The public Afterwork surface highlights sessions available for the coming weekend near the top of the experience.
-- Visitors can browse by experience branch and themed collection.
-- A collection is a discovery/curation layer, not a curriculum level.
-- Acrylic offerings are individual paintings/themes.
-- Piano offerings are individual songs.
-- Public session cards communicate at minimum: offering, date/time, experience branch, duration, current availability state, and price presentation when applicable.
+- Surface sessions available for the coming weekend near the top of the page.
+- Visitors browse by experience branch, collection, and offering.
+- Collection is curation/discovery, never a curriculum level.
+- Acrylic offerings are paintings/themes; Piano offerings are songs.
+- A session is a dated operational instance of an offering.
 
 ### Public booking
 
-- A visitor can select a published Afterwork session and make a booking without creating a PINO child/student account.
-- Initial party modes include one adult, multiple adults, and family where the session is family-friendly.
-- A family booking remains adult-centric. Children in the party are participants/guests for this experience and are not automatically promoted into canonical PINO Student identity.
-- The public flow collects only the contact and party information intentionally required to operate the booking.
-- Booking does not require membership or an educational enrollment.
+- A visitor can book without creating a child/student account or membership.
+- Initial party modes: one adult, multiple adults, and family when the session is family-friendly.
+- Contact + party details are collected before creating a hold.
+- The booking UX communicates clearly that the seat is **held, not confirmed**, until deposit completion.
+- Successful deposit confirmation changes the booking to `CONFIRMED` and shows a durable booking reference.
+- Failed/abandoned payment must never be presented as confirmed.
+- Expired holds must not remain counted in available-capacity projections.
 
 ### Acrylic experience
 
-- Acrylic is an immediate-completion experience: `pick -> paint -> finish -> take home`.
-- It does not require a level/progression model for normal participation.
-- Retention may come from returning to other paintings or collections; collection completion gamification is not part of v1.
-- Launch catalog prototype contains four discovery collections with four paintings each: **Slow Living**, **Botanical Escape**, **Postcards**, and **After Rain**.
-- Catalog membership does not imply that every offering is scheduled every weekend. Staff curate a smaller dated session set from the catalog.
+- Acrylic is `pick -> paint -> finish -> take home`.
+- No level/journey is required.
+- Launch catalog prototype: four collections × four paintings: **Slow Living**, **Botanical Escape**, **Postcards**, **After Rain**.
+- Catalog membership does not mean an offering is scheduled every weekend; staff curate a smaller active session set.
 
 ### Piano Spa experience
 
-- A single Piano Spa session can be booked as an experience.
-- A participant may start or continue a **Song Journey** for a selected song.
-- Canonical journey progress is semantic rather than merely `session N of M`. Proposed milestone vocabulary for product review: `melody -> two_hands -> dynamics -> expression -> performance`.
-- Estimated session count may be shown for reassurance but is not a universal fixed-length course.
-- Completing the defined journey may trigger fulfillment of a physical/digital artifact flow such as sleeve, obi, vinyl, final performance recording, and NFC release. Exact reward lifecycle remains a separate readiness decision within this feature or a child feature.
+- A single Piano Spa session is bookable as an experience.
+- A participant may start/continue a **Song Journey**.
+- Journey progress is semantic, proposed vocabulary: `melody -> two_hands -> dynamics -> expression -> performance`.
+- Estimated session count may be shown but is not a universal fixed-length course.
+- Completion may trigger sleeve, obi, vinyl, recording, and NFC fulfillment; exact reward lifecycle remains unresolved.
 
 ### Staff operations
 
-TOS should provide a lightweight Afterwork operational module rather than exposing raw database tables.
+TOS should expose an operational module rather than raw tables:
 
-Proposed staff views:
+- **This Weekend** — sessions, live capacity, holds/confirmed bookings, attention items.
+- **Sessions** — create/edit/publish/cancel sessions from curated offerings.
+- **Bookings** — public + manual bookings in one lifecycle view, including `HOLDING`, `CONFIRMED`, `EXPIRED`, `CANCELLED`, `ATTENDED`, `NO_SHOW`.
+- **Check-in** — fast mobile-first attendance for confirmed participants.
+- **Piano Journeys** — journey progress and fulfillment state.
+- **Catalog** — collections/offerings according to eventual permissions.
 
-- This Weekend — sessions, occupancy, and items needing attention.
-- Sessions — create/edit/publish/cancel operational sessions from curated offerings.
-- Bookings — view public and manual bookings in one operational list; create manual bookings for phone/Zalo/in-person leads.
-- Check-in — fast mobile-first attendance/check-in by session.
-- Piano Journeys — view and update participant journey stage and reward fulfillment state.
-- Catalog — manage or review collections and offerings according to eventual permission/publish rules.
-
-The public surface and TOS MUST consume the same canonical Afterwork state; neither application surface may maintain a competing booking/session truth.
+A manual staff booking that requires deposit follows the same canonical lifecycle as a public booking unless an explicitly authorized staff override is designed later. Public and staff surfaces MUST share one canonical state.
 
 ## Domain Rules
 
-1. PINO Core is the intended canonical owner for durable Afterwork operational state once the feature is approved and implemented. Prototype UI state is explicitly non-canonical.
-2. A collection is curation/discovery metadata; it does not imply progression or access entitlement.
-3. An Acrylic offering does not require a Journey merely because Piano does.
-4. A Piano Song Journey is specific to a participant/customer context and a piano song offering.
-5. A public Afterwork customer/participant MUST NOT be represented as a `Student` merely to reuse existing child/member booking tables.
-6. Family participation MUST NOT implicitly create a PINO Parent/Student relationship. Deliberate identity linking may be added later through an explicit identity contract.
-7. Session capacity must be enforced by canonical server-side state, not by client-visible counts.
-8. Public and staff/manual bookings must converge on one canonical booking lifecycle.
-9. Published sessions may be exposed publicly; draft/internal session fields remain non-public.
-10. Public booking identifiers, phone numbers, slugs, URLs, and emails are not authorization or canonical identity credentials.
-11. Afterwork is weekend-centric in product presentation, but the domain model must not hard-code Saturday/Sunday as an invariant unless Founder later chooses that policy.
-12. `afterwork.pinohouse.art` is the production public host. A route under `pinohouse.art` is not the canonical production surface.
+1. Core is the intended canonical owner for durable Afterwork operational state once approved and implemented.
+2. Collection is curation metadata, not progression or entitlement.
+3. Acrylic does not require Journey progression.
+4. A Piano Song Journey belongs to a participant/customer context + song offering.
+5. An Afterwork adult MUST NOT be represented as a `Student` merely to reuse child/member booking tables.
+6. Family participation MUST NOT implicitly create Parent/Student identity.
+7. Capacity is canonical server-side state.
+8. Public and staff/manual bookings converge on one lifecycle.
+9. `HOLDING` consumes capacity only until its canonical expiry instant; `EXPIRED` releases it.
+10. `CONFIRMED` requires successful satisfaction of the required deposit obligation unless a future authorized override contract explicitly says otherwise.
+11. Deposit amount and applicable commercial terms are snapshotted for the booking; later pricing changes do not rewrite historical booking obligations.
+12. Published sessions may be public; draft/internal fields remain private.
+13. Phone, email, slugs, URLs, and booking references are not authorization credentials or canonical identity.
+14. Weekend-centric presentation is not a hard-coded Saturday/Sunday domain invariant.
+15. Production public host is `afterwork.pinohouse.art`.
 
 ## UX Implications
 
 ### Public
 
-- Adult editorial/tactile aesthetic; avoid child-centric PINO gamification language or visuals.
-- Acrylic should visually feel daylight/warm/tactile; Piano Spa may feel dusk/night/cinematic while remaining one brand.
-- Availability appears early; visitors should not read a long program explanation before seeing bookable sessions.
-- Booking should feel like reserving an experience, not enrolling at an education center.
-- Recommended initial booking interaction is a drawer/modal with short party + contact capture.
-- Family-friendly is an attribute of selected sessions, not a separate family product branch.
-- Acrylic discovery should expose curated collection worlds and individual offering detail; the dated weekend schedule is a smaller active subset of the catalog.
+- Adult editorial/tactile visual language; no child-centric gamification.
+- Acrylic = daylight/warm/tactile; Piano Spa = dusk/night/cinematic within one brand.
+- Availability appears early.
+- Booking feels like reserving an experience, not educational enrollment.
+- Recommended flow: session -> party/contact -> temporary hold -> deposit -> confirmation.
+- The UI must visibly distinguish **Seat held** from **Booking confirmed**.
+- Family-friendly is an attribute, not a family product branch.
 
 ### TOS
 
-- Operational clarity over dashboard density.
-- Staff should understand what is running, occupancy, and required action within seconds.
-- Check-in is mobile-first and one-tap where authorization permits.
-- Catalog and Session are distinct concepts: Catalog answers what PINO can offer; Session answers what is actually running at a date/time.
-- The app may hide or disable actions based on effective permission, but UI visibility is never the authorization boundary.
+- Staff should understand what runs, occupancy, active holds, confirmed seats, and needed actions within seconds.
+- Catalog and Session are distinct concepts.
+- Check-in only operates on eligible booking states.
+- UI visibility is never the authorization boundary.
 
 ### Prototype evidence
 
-Current mock prototypes intentionally use local arrays/client state only:
+Current mock evidence:
 
 - temporary public prototype: `pino-web` branch `prototype/afterwork-v0` at `/afterwork-prototype`;
 - staff prototype: `pino-team-os` branch `prototype/afterwork-ops-v0` at `/afterwork-prototype`.
 
-The public prototype is to be migrated to `pino-afterwork` once the dedicated repository exists. These prototypes are product evidence only and MUST NOT be treated as canonical schemas, permission models, API contracts, or production implementations.
+The public prototype is being migrated to the dedicated `pino-afterwork` repository. Prototype state is non-canonical and introduces no runtime payment behavior.
 
 ## Platform Foundations Review
 
 ### F1. Domain Authority and Canonical Identity
 
-- **Canonical owner/module:** proposed new `afterwork` module in `pino-core`.
-- **Proposed canonical concepts:** Collection, Offering, Session, Booking, Customer/Participant context, optional Piano Song Journey, Journey Progress, Reward/Fulfillment state.
-- **Canonical IDs:** opaque UUIDv7 if/when implemented in Core.
-- **External/presentation identifiers:** slugs, phone, email, public booking reference, media URLs, social campaign parameters.
-- **Cross-module dependencies:** Core Media for curated imagery is a candidate reuse; canonical User/Person/party identity needs technical review before deciding whether Afterwork owns a customer profile or references an existing person identity.
-- **Explicit unresolved decision:** do not create a duplicate adult-person identity if Core already has or is about to have a suitable canonical Person concept. Equally, do not force Afterwork adults into Student/Parent entities.
-- **Session reuse decision:** existing learning/Open Studio `sessions` semantics may not fit Afterwork. Technical readiness must decide whether to extend a generic scheduling/session kernel or keep an Afterwork-owned session entity behind a common application contract. Do not extend `delivery_kind` ad hoc from an app surface.
-- **Surface ownership:** `pino-afterwork` owns public presentation/delivery only; it does not own durable Afterwork truth.
+- proposed Core module: `afterwork`;
+- proposed concepts: Collection, Offering, Session, Booking, Participant/Customer context, Deposit Obligation/Payment Reference, optional Piano Journey, Journey Progress, Reward/Fulfillment;
+- IDs: opaque UUIDv7 when implemented;
+- slugs, phone, email, payment-provider IDs, public booking refs and media URLs are external/presentation identifiers;
+- adult Person/Customer identity reuse vs bounded Afterwork participant profile remains unresolved;
+- existing learning/Open Studio Session/Booking semantics must not be extended ad hoc; reuse vs bounded model is a technical-readiness decision;
+- `pino-afterwork` owns presentation only, not durable truth.
 
 Status: **IN_PROGRESS**.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-#### Actors
+Actors:
 
-- anonymous/public visitor: browse published sessions and submit a public booking request;
-- Afterwork customer: represented by contact/booking context in v1; authenticated self-service is not required for MVP;
-- authorized staff/operator: view operational sessions/bookings, create manual booking, check in attendees, update allowed journey progress;
-- authorized manager/founder: create/publish/cancel sessions and manage catalog according to eventual permission design.
+- anonymous visitor: browse published content and initiate booking/hold;
+- Afterwork customer: contact/booking context in v1; authenticated self-service is not required;
+- authorized operator: operational reads, manual bookings, check-in, allowed journey updates;
+- manager/founder: session/catalog management according to future permission registration;
+- payment callback/system actor: may confirm deposit only through a validated trusted integration contract.
 
-#### Trust Zone and Data Exposure
-
-Public fields should be intentionally bounded to published collection/offering/session presentation, availability, and booking confirmation data. Staff-only fields may include participant contact details, internal notes, facilitator assignments, operational counts, and journey/reward state.
-
-#### Permissions
-
-Candidate permission concepts, to be reconciled into the canonical Access Control permission registry before runtime implementation:
+Candidate permission vocabulary remains proposal-only:
 
 - `afterwork.read`
 - `afterwork.booking.operate`
@@ -171,77 +194,57 @@ Candidate permission concepts, to be reconciled into the canonical Access Contro
 - `afterwork.catalog.manage`
 - `afterwork.journey.operate`
 
-These strings are proposal vocabulary only until registered by the approved Access Control contract.
+Protected TOS mutations require canonical server authorization. Payment confirmation MUST NOT trust client-declared success.
 
-#### Scope
-
-Initial proposal: CENTER scope for ordinary operations, with Founder/global administration only where genuinely required. Technical review must confirm scope mapping and whether any action needs GLOBAL scope.
-
-#### Context / Ownership Rules
-
-- public booking mutation may target only a currently published/bookable session;
-- staff mutation requires effective canonical authorization and target-center scope;
-- direct server calls must not bypass publish state, lifecycle, capacity, or permission checks.
-
-#### UI Visibility
-
-TOS may hide/disable operations based on effective access. Public UX exposes only public actions.
-
-#### Server Enforcement
-
-All durable session/catalog/booking/journey mutations must enforce the canonical Core boundary. Client state must never be accepted as permission or capacity truth.
-
-#### Explicit Deny Cases
-
-- staff without explicit permission calls a protected mutation;
-- public caller attempts draft-session read or staff-only field access;
-- booking targets cancelled/closed/unpublished session;
-- public caller supplies internal actor/relationship IDs as authority;
-- direct API call attempts to exceed capacity.
-
-Status: **IN_PROGRESS**, dependency on `tos-access-control` runtime integration.
+Status: **IN_PROGRESS**, dependent on TOS Access Control runtime integration.
 
 ### F3. Lifecycle and Time
 
-Proposed lifecycle vocabulary for review:
-
 - Collection/Offering: `draft | published | archived`.
 - Session: `draft | published/open | closed | cancelled | completed`.
-- Booking: `holding? | confirmed | cancelled | attended | no_show`; whether a temporary holding state is needed depends on payment/reservation design.
+- Booking: `holding | confirmed | expired | cancelled | attended | no_show`.
 - Piano Journey: `active | paused | completed | cancelled`.
-- Reward/Fulfillment: exact lifecycle TBD.
+- Reward/Fulfillment: TBD.
 
-Transitions must be explicit. Historical bookings, attendance, completed journeys, and fulfillment records are not hard-deleted for UI convenience.
+Approved booking transitions:
 
-Business time is center-local (`Asia/Ho_Chi_Minh` for Cần Thơ under current center context) while canonical timestamps remain unambiguous. Center identity/local-time contract should be reused rather than hard-coding timezone in feature code.
+- create hold -> `holding`;
+- valid deposit confirmation while hold is eligible -> `confirmed`;
+- hold timeout -> `expired`;
+- confirmed cancellation -> `cancelled`;
+- confirmed attendance -> `attended`;
+- eligible completed-session absence -> `no_show`.
 
-Status: **IN_PROGRESS**. Holding/payment and reward lifecycle remain unresolved.
+`holding_expires_at` must be explicit canonical time, not inferred from UI timers. Historical bookings are not hard-deleted. Center-local display time uses the canonical center time contract; timestamps remain unambiguous.
+
+Status: **IN_PROGRESS**. Exact hold-duration/refund policies remain unresolved, but the booking-state model is Founder-approved.
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
-- booking seat consumption must not exceed session capacity under concurrent public/manual requests;
-- the same retried booking command must not create duplicate bookings/seat consumption;
-- publish/cancel/check-in/journey mutations should use command/request IDs where retry can duplicate business effects;
-- stale operational edits require version/conflict behavior rather than silent overwrite;
-- booking state + capacity effect + material audit must commit within the protected transactional boundary where correctness requires atomicity;
-- phone number deduplication is not sufficient as customer identity or booking idempotency.
+- creating a hold and reserving seats must be atomic with capacity validation;
+- total live seat consumption from eligible `holding` + `confirmed` states must never exceed session capacity;
+- expiry releases capacity deterministically and safely under concurrent booking attempts;
+- retried hold/payment-confirmation commands must be idempotent;
+- a payment confirmation after an invalid/expired hold requires explicit conflict/reconciliation behavior and must not silently overbook;
+- provider callbacks must be deduplicated by stable provider event/payment identity;
+- pricing/deposit obligation must be snapshotted before external payment begins;
+- state + materially required audit must share a protected transaction boundary where divergence would make the operation unexplainable.
 
-Status: **IN_PROGRESS** pending canonical persistence model.
+Status: **IN_PROGRESS** pending persistence/payment adapter design.
 
 ### F5. Audit and Change Provenance
 
-Proposed auditable mutations:
+Material audit candidates:
 
-- session publish/cancel/material capacity change;
-- staff-created manual booking and staff cancellation;
+- session publish/cancel/capacity changes;
+- staff manual booking/cancellation/authorized override if one is later approved;
+- deposit confirmation/reconciliation initiated by trusted system or staff correction;
 - attendance/no-show correction;
-- material Piano Journey stage correction after initial record;
-- reward/vinyl/NFC fulfillment state changes;
-- catalog publish/archive if catalog becomes Core-owned public content.
+- material Piano Journey correction;
+- reward/vinyl/NFC fulfillment changes;
+- catalog publish/archive if Core-owned.
 
-Candidate audit taxonomy remains to be finalized during technical readiness. State + required audit must be atomic where divergence would make operations unexplainable.
-
-Public booking creation is domain history and may not require privileged audit beyond canonical booking provenance; do not duplicate every business row into the audit log without reason.
+Normal public hold creation/expiry is canonical domain history and does not need duplicated privileged audit merely for volume. Payment-provider event provenance must remain traceable without leaking secrets.
 
 Status: **IN_PROGRESS**.
 
@@ -249,86 +252,97 @@ Status: **IN_PROGRESS**.
 
 #### `INVARIANT`
 
-- public Afterwork adults are not coerced into Student identity;
-- Acrylic does not require Journey progression;
-- capacity is enforced canonically;
-- public and manual bookings converge on one canonical lifecycle;
-- protected TOS mutations require server-side authorization.
+- adults are not coerced into Student identity;
+- Acrylic has no required Journey;
+- capacity is canonical;
+- public/manual bookings share lifecycle;
+- `HOLDING` is not `CONFIRMED`;
+- deposit success is required for normal confirmation;
+- historical commercial obligation is snapshotted;
+- protected TOS actions require server authorization.
 
-#### `POLICY`
+#### `POLICY` candidates not yet approved
 
-Potential policy candidates are deliberately not finalized in this proposal. Examples that may become Founder policy only if historical/effective-date behavior is required: default cancellation window, default booking-open/close rules, or default family-age constraints. Do not place them in Policy Center until the product decision and history semantics are explicit.
+- default hold duration;
+- cancellation/refund window;
+- default deposit rule by product/collection.
+
+These become Policy Center concerns only if historical/effective-dated governance is needed.
 
 #### `OPERATIONAL_DECISION`
 
-- which offerings are active this weekend;
-- specific session date/time/capacity/facilitator;
-- session price/presentation for MVP unless later promoted to historical commercial policy;
-- family-friendly flag per offering/session;
-- session publish/cancel decision;
-- manual booking and operational notes.
+- active weekend offerings;
+- session date/time/capacity/facilitator;
+- specific price/deposit terms within allowed policy;
+- family-friendly flag;
+- publish/cancel;
+- manual booking and notes.
 
 #### `DEPLOYMENT_CONFIG`
 
-- public hostname **`afterwork.pinohouse.art`**;
-- dedicated public application/repository **`pino-afterwork`**;
-- Core service binding/base URL;
-- environment names, D1 bindings, secrets, analytics keys.
+- `afterwork.pinohouse.art`;
+- `pino-afterwork` deployment;
+- Core binding/base URL;
+- payment provider endpoint/secrets;
+- environment/D1/analytics configuration.
 
-Status: **IN_PROGRESS**. Public surface/hostname choice is Founder-approved; no new Policy Center payload is approved by this proposal.
+Status: **IN_PROGRESS**.
 
 ### F7. Errors, Observability, and Operational Failure
 
-Candidate stable public outcomes:
+Stable public outcomes should include:
 
 - session unavailable/closed;
 - session full;
-- invalid party/contact details;
-- duplicate/replayed request handled idempotently;
+- hold created;
+- hold expired;
+- invalid party/contact;
+- payment pending/failed/not verified;
 - booking conflict/retry;
-- service temporarily unavailable.
+- duplicate/replayed request handled idempotently;
+- service/payment dependency unavailable.
 
-Public callers receive bounded errors without raw D1/vendor details or unnecessary participant/contact data. Private logs use request/correlation IDs and redact phone/email where full values are unnecessary. TOS should surface operational failures clearly without presenting a successful publish/check-in/booking when Core did not commit it.
+Public responses expose bounded information only. TOS must never show confirmed success when Core/payment verification did not commit it. Logs redact unnecessary contact/payment data and use correlation IDs for booking/payment investigation.
 
 Status: **IN_PROGRESS**.
 
 ## Acceptance Criteria
 
-For Founder/product approval of the proposal:
+For Founder/product approval:
 
-- Public prototype clearly presents Afterwork as an adult-first restorative weekend product with Acrylic Afternoon and Piano Spa.
-- Bookable weekend sessions appear near the top of the public experience.
-- Acrylic supports one-session completion without a level/journey requirement.
-- Acrylic prototype supports 4 collections × 4 paintings and distinguishes catalog offerings from active weekend sessions.
-- Piano supports themed song discovery and an optional multi-session Song Journey.
-- Family-friendly participation does not recenter the UX on children or auto-create Student identity.
-- TOS prototype demonstrates This Weekend, Sessions, Bookings, Check-in, Piano Journeys, and Catalog as an operational module.
-- Production public delivery architecture is `pino-afterwork` at `afterwork.pinohouse.art`, not a route under `pinohouse.art`.
-- Public and internal designs assume one future canonical Core state rather than separate databases.
-- Prototype code performs no canonical runtime writes while readiness remains `PROPOSAL_ONLY`.
+- adult-first Acrylic Afternoon + Piano Spa positioning is clear;
+- weekend availability appears near the top;
+- Acrylic has four collections × four paintings and no required progression;
+- Piano supports song discovery + optional Journey;
+- family-friendly behavior stays adult-centric;
+- TOS prototype covers This Weekend, Sessions, Bookings, Check-in, Piano Journeys, Catalog;
+- production surface is `pino-afterwork` at `afterwork.pinohouse.art`;
+- prototype booking visibly demonstrates `HOLDING -> deposit -> CONFIRMED` rather than instant confirmation;
+- public/TOS prototypes assume one future Core state.
 
 Before runtime implementation approval:
 
-- adult/customer identity reuse vs new canonical entity is resolved;
-- Afterwork session ownership/reuse decision is resolved;
-- booking lifecycle including any payment/hold semantics is resolved;
-- canonical permissions/scopes are registered through Access Control;
-- capacity/idempotency/concurrency invariants are specified and testable;
-- audit event taxonomy is specified;
-- public/private API field exposure is specified;
-- Media contract for offering artwork/performance assets is confirmed;
-- feature registry/index remain valid and a technical handoff exists before `READY_FOR_CODEX`.
+- adult/customer identity boundary is resolved;
+- Afterwork Session/Booking reuse vs bounded ownership is resolved;
+- hold-duration semantics and late-payment conflict behavior are specified;
+- deposit commercial configuration ownership is specified;
+- payment provider/adapter contract is specified or explicitly deferred behind a provider-neutral interface;
+- canonical permissions/scopes are registered;
+- concurrency/idempotency invariants are testable;
+- audit taxonomy is finalized;
+- public/private API exposure is specified;
+- Media contract is confirmed;
+- technical handoff exists before `READY_FOR_CODEX`.
 
 ## Non-goals
 
-- Child membership, Open Studio passes, Premium subscription access, or trial entitlements.
-- Turning family guests into PINO Students automatically.
-- A generic event/workflow engine.
-- A generic commerce/payment platform in v1.
+- Child membership/Open Studio/Premium/trial entitlements.
+- Automatically turning family guests into Students.
+- Generic workflow/commerce/payment platform.
 - Full CRM/marketing automation.
-- Forcing Acrylic into the Piano Journey/reward model.
-- Production deployment from a prototype branch.
-- Serving the production Afterwork experience under `pinohouse.art/afterwork`.
+- Forcing Acrylic into Piano progression.
+- Production deployment from prototype work.
+- Serving production Afterwork under `pinohouse.art/afterwork`.
 
 ## Technical Readiness
 
@@ -337,12 +351,13 @@ Current state: **PROPOSAL_ONLY**.
 Known blockers/prerequisites:
 
 1. Resolve adult/person/customer canonical identity boundary.
-2. Resolve whether Afterwork Session/Booking should reuse platform primitives, extend existing learning-delivery entities, or own a bounded model with shared infrastructure.
-3. Complete Access Control permission/scope integration for protected TOS operations.
-4. Decide whether v1 booking reserves without payment; payment/holding semantics must not be guessed by implementation.
-5. Confirm Media reuse for collection/offering artwork and future performance/NFC assets.
-6. Create/scaffold the approved `pino-afterwork` repository and migrate the public prototype there; repository creation is delivery setup, not a new product decision.
-7. Produce runtime handoff only after Founder approval and F1–F7 completion.
+2. Resolve bounded vs shared Session/Booking ownership.
+3. Complete Access Control permission/scope integration.
+4. Resolve exact hold-duration, cancellation/refund, and late-payment semantics; the light-deposit lifecycle itself is already Founder-approved.
+5. Choose or abstract the payment-provider integration without allowing client-declared payment success.
+6. Confirm Media reuse for offering artwork and performance/NFC assets.
+7. Scaffold `pino-afterwork` and migrate the public prototype there.
+8. Produce runtime handoff only after Founder approval and completed F1-F7 review.
 
 ## Related
 
@@ -355,4 +370,4 @@ Known blockers/prerequisites:
 
 ## Registry note
 
-`feature_id: afterwork-experience` is registered as `PROPOSAL_ONLY`. Prototype branches remain evidence only until the feature reaches Founder approval, completed technical readiness, and a registered implementation handoff.
+`afterwork-experience` remains registered as `PROPOSAL_ONLY`. Prototype work is evidence only until Founder approval, technical readiness, and registered implementation handoff.
