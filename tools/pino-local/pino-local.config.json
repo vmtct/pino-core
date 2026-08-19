@@ -95,6 +95,15 @@
       "route": "/piner-prototype",
       "port": 3002,
       "badge": "PROTOTYPE / MOCK DATA"
+    },
+    {
+      "key": "pinoria-prototype",
+      "label": "Team OS — Pinoria Prototype",
+      "repo": "pino-team-os",
+      "branch": "prototype/pinoria-full-ui-v1",
+      "route": "/founder/pinoria",
+      "port": 3001,
+      "badge": "LOCAL PREVIEW / MOCK DATA"
     }
   ]
 }
