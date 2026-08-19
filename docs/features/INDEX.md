@@ -34,4 +34,4 @@ Governance version: **2026-08-17**
 
 ## Delivery rule
 
-Only `READY_FOR_CODEX` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY`, `PROPOSAL_ONLY`, and `APPROVED_NOT_HANDOFF_READY` are not implementation authority.
+Only `READY_FOR_CODEX` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY` and `PROPOSAL_ONLY` are not future implementation authority.
