@@ -2,12 +2,12 @@
 title: PINO Afterwork Experience
 document_type: FEATURE_SPEC
 feature_id: afterwork-experience
-spec_status: PROPOSED
+spec_status: APPROVED
 implementation_status: NOT_STARTED
-foundation_review_status: IN_PROGRESS
-readiness_status: PROPOSAL_ONLY
+foundation_review_status: COMPLETE
+readiness_status: APPROVED_NOT_HANDOFF_READY
 canonical_repo: pino-core
-authority: Founder-approved product decisions plus technical proposal; not runtime implementation authority
+authority: Founder-approved v1 product and architecture authority; implementation remains blocked until deployed prototype review and registered handoff
 surfaces: pino-core, pino-team-os, pino-afterwork
 related_adrs:
 code_modules:
@@ -174,7 +174,7 @@ Manual bookings use the same booking service and commercial lifecycle unless a f
 21. Weekend presentation is not a Saturday/Sunday domain invariant.
 22. Production public host is `afterwork.pinohouse.art`.
 
-## Proposed v1 persistence shape — proposal evidence only
+## Approved v1 persistence contract — implementation subject to handoff
 
 ### Shared `sessions`
 
@@ -184,17 +184,17 @@ Do not add offering/customer/price/deposit/Journey fields to generic `sessions`.
 
 ### `afterwork_collections`
 
-Candidate fields: id, experience kind, name, slug, description, mood, public cover media ref, status `draft|published|archived`, sort order, timestamps/version.
+Fields conceptually include id, experience kind, name, slug, description, mood, public cover media ref, status `draft|published|archived`, sort order, timestamps/version.
 
 ### `afterwork_offerings`
 
-Candidate fields: id, collection id, experience kind, title, slug, description, mood, optional difficulty/default duration, family-friendly default, public cover media ref, status, timestamps/version.
+Fields conceptually include id, collection id, experience kind, title, slug, description, mood, optional difficulty/default duration, family-friendly default, public cover media ref, status, timestamps/version.
 
 ### `afterwork_session_details`
 
 One-to-one with shared session.
 
-Candidate fields:
+Required semantics include:
 
 - `session_id` PK/FK;
 - `center_id` FK to canonical Center;
@@ -219,7 +219,7 @@ Contacts support bounded lookup only. They do not authenticate or merge cross-do
 
 ### `afterwork_bookings`
 
-Candidate fields:
+Required semantics include:
 
 - id, session id, customer id;
 - adult/child/seat counts;
@@ -240,11 +240,11 @@ Hold expiry = creation + 15m under current launch policy. Expired/cancelled rows
 
 Provider-neutral records preserve booking obligation, amount/currency, provider reference, dedupe/event identity, verification state, refund/reconciliation state and provenance timestamps.
 
-Suggested provider-neutral states may include `pending`, `verified`, `refund_required`, `refund_pending`, `refunded`, `failed`; exact persistence names are handoff details.
+Provider-neutral states may include `pending`, `verified`, `refund_required`, `refund_pending`, `refunded`, `failed`; exact storage naming is a technical handoff detail.
 
 Manual staff payment verification is **not enabled implicitly**. If later required, it needs an explicit permission + evidence/reason contract rather than pretending to be a provider callback.
 
-## Core API/service contract — proposal evidence only
+## Core API/service contract — implementation subject to handoff
 
 ### Public reads
 
@@ -370,7 +370,7 @@ Dependency: `tos-access-control` must reach the runtime state required by the fe
 
 Every privileged mutation must be authorized and explainable. Normal domain history may satisfy audit where it records actor/request/provenance; corrections/high-risk actions require explicit privileged audit events.
 
-Stable event taxonomy proposed for handoff:
+Stable event taxonomy for v1:
 
 - `AFTERWORK_SESSION_CREATED`
 - `AFTERWORK_SESSION_UPDATED`
@@ -394,7 +394,7 @@ Audit stores actor/system provenance, target, relevant before/after, reason wher
 
 ## Stable errors + observability
 
-Candidate stable domain error codes:
+Stable v1 domain error concepts:
 
 - `AFTERWORK_SESSION_NOT_FOUND`
 - `AFTERWORK_SESSION_NOT_BOOKABLE`
@@ -430,31 +430,31 @@ Media prerequisite status: public catalog artwork reuse is **CONFIRMED**; custom
 
 ### F1 — Domain authority + identity
 
-**RESOLVED for v1 architecture.** Bounded customer, shared sessions, bounded booking/payment/Journey, thin app surfaces.
+**COMPLETE for v1.** Bounded customer, shared sessions, bounded booking/payment/Journey, thin app surfaces.
 
 ### F2 — Access / actor / trust
 
-Exact permission vocabulary/scope/deny cases are now defined above. Runtime dependency on Access Control remains.
+Permission vocabulary, scope, trust boundary and deny cases are defined. Runtime integration remains dependency-gated.
 
-Status: **CONTRACT_DEFINED; RUNTIME_DEPENDENCY_PENDING**.
+**COMPLETE at contract level; runtime dependency pending.**
 
 ### F3 — lifecycle + time
 
 Hold TTL 15m, refund threshold 24h and late-payment behavior are Founder-approved. Center timezone comes from canonical Center context.
 
-**RESOLVED for v1 product policy.**
+**COMPLETE for v1.**
 
 ### F4 — mutation safety
 
-Required: atomic multi-seat allocation, idempotent holds/provider events, atomic late-payment reacquisition, no overbooking, immutable commercial snapshots, protected transaction boundaries.
+Atomic multi-seat allocation, idempotent holds/provider events, atomic late-payment reacquisition, no overbooking, immutable commercial snapshots and protected transaction boundaries are required.
 
-Status: **CONTRACT_DEFINED; IMPLEMENTATION HANDOFF PENDING**.
+**COMPLETE at contract level; implementation evidence pending.**
 
 ### F5 — audit
 
 Event taxonomy and normal-domain-history boundary are defined above.
 
-Status: **CONTRACT_DEFINED**.
+**COMPLETE at contract level.**
 
 ### F6 — policy/config ownership
 
@@ -494,21 +494,27 @@ Status: **CONTRACT_DEFINED**.
 - payment adapter endpoint/secrets;
 - environment/D1/analytics.
 
-**RESOLVED for current launch policy.**
+**COMPLETE for current launch policy.**
 
 ### F7 — errors/operations
 
 Stable errors and observability boundary are defined above.
 
-Status: **CONTRACT_DEFINED**.
+**COMPLETE at contract level.**
 
-## Prototype evidence
+## Prototype evidence and mandatory Founder review gate
 
-- `vmtct/pino-afterwork` draft PR #1 — dedicated public root `/` prototype.
-- `vmtct/pino-team-os` draft PR #31 — staff operational prototype.
+Current prototype evidence:
+
+- `vmtct/pino-afterwork` draft PR #1 — dedicated public root `/` prototype;
+- `vmtct/pino-team-os` draft PR #31 — staff operational prototype;
 - `pino-web` PR #18 — closed unmerged superseded evidence.
 
 Prototype code remains mock-only: no Core/payment persistence or production deployment.
+
+**Mandatory pre-Codex gate:** before any Afterwork implementation handoff may be marked `READY_FOR_CODEX`, the Founder must be given browser-accessible review deployments for both the public `pino-afterwork` prototype and the TOS Afterwork prototype, review both surfaces, and explicitly approve the prototype experience. CI success, screenshots, PR diffs, or spec approval alone do not satisfy this gate.
+
+A Founder request to revise either prototype keeps readiness at `APPROVED_NOT_HANDOFF_READY` until the revised browser prototype is reviewed and approved.
 
 ## Acceptance criteria
 
@@ -528,6 +534,7 @@ Founder/product evidence should demonstrate:
 
 Before runtime implementation:
 
+- both browser-accessible prototypes are reviewed and explicitly approved by Founder;
 - Access Control dependency reaches required runtime state and permissions are registered;
 - provider-neutral payment adapter contract is materialized in handoff/code interface without choosing vendor semantics in domain;
 - public catalog Media prefix receives reviewed Media/ADR extension;
@@ -547,29 +554,18 @@ Before runtime implementation:
 
 ## Technical readiness
 
-Current state: **PROPOSAL_ONLY**.
+Current state: **APPROVED_NOT_HANDOFF_READY**.
 
-Product/architecture decisions are now materially resolved:
+The v1 product and architecture contract is Founder-approved. F1-F7 are complete at the specification/contract level. This does **not** authorize Codex implementation yet.
 
-1. public surface;
-2. bounded customer identity;
-3. shared Session + bounded detail;
-4. bounded multi-seat booking/payment/Journey;
-5. light-deposit lifecycle;
-6. 15m hold;
-7. configurable deposit + 100k/seat launch prefill;
-8. 24h refund threshold;
-9. late-payment reconciliation;
-10. Access Control permission/scope contract;
-11. audit/error/provider-neutral payment boundary;
-12. public catalog Media reuse.
+Remaining gates are execution/readiness prerequisites rather than unresolved product semantics:
 
-Remaining blockers are governance/runtime prerequisites rather than unresolved core product semantics:
-
-1. `tos-access-control` runtime integration;
-2. canonical Center runtime integration required for CENTER context;
-3. registered implementation handoff;
-4. explicit final Founder approval to promote this feature beyond `PROPOSAL_ONLY`.
+1. deploy browser-accessible review prototypes for public Afterwork and TOS;
+2. Founder reviews both and explicitly approves prototype UX;
+3. `tos-access-control` reaches `LOCAL_INTEGRATED` and Afterwork permissions are registered;
+4. canonical Center contract/runtime reaches the registry-required state;
+5. create and register the implementation handoff only after prototype approval;
+6. handoff must remain `NOT_READY` until all above gates are satisfied.
 
 ## Related
 
@@ -582,4 +578,4 @@ Remaining blockers are governance/runtime prerequisites rather than unresolved c
 
 ## Registry note
 
-`afterwork-experience` remains registered as `PROPOSAL_ONLY`. No migration/runtime implementation is authorized until governance readiness and handoff are complete.
+`afterwork-experience` is Founder-approved but intentionally remains `APPROVED_NOT_HANDOFF_READY`. No migration/runtime implementation is authorized until browser prototype review, runtime prerequisites and registered handoff are complete.
