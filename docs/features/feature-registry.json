@@ -3,6 +3,25 @@
   "governanceVersion": "2026-08-17",
   "features": [
     {
+      "featureId": "afterwork-experience",
+      "title": "PINO Afterwork Experience",
+      "specPath": "docs/features/proposals/afterwork-experience.md",
+      "supplementalPaths": [],
+      "specStatus": "PROPOSED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1_IN_PROGRESS",
+      "foundationReviewStatus": "IN_PROGRESS",
+      "foundationReviewEvidence": ["docs/features/proposals/afterwork-experience.md"],
+      "readinessStatus": "PROPOSAL_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {"featureId": "tos-access-control", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "center-identity", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+      ],
+      "surfaces": ["pino-core", "pino-team-os", "pino-web"]
+    },
+    {
       "featureId": "tos-access-control",
       "title": "TOS Access Control",
       "specPath": "docs/features/approved/tos-access-control.md",
