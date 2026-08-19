@@ -89,6 +89,18 @@
       "governanceExemptReason": "legacy prototype predating governance v1; must register a Core feature before canonical implementation"
     },
     {
+      "key": "pinoria-prototype",
+      "label": "Pinoria",
+      "repo": "pino-team-os",
+      "branch": "prototype/pinoria-full-ui-v1",
+      "route": "/founder/pinoria",
+      "port": 3001,
+      "badge": "LOCAL PREVIEW / GOVERNANCE UNREGISTERED",
+      "featureId": null,
+      "governanceReadiness": null,
+      "governanceExemptReason": "Founder product prototype for UI and interaction review only; no canonical backend writes or implementation authority until the Pinoria Core feature is registered and approved"
+    },
+    {
       "key": "afterwork-public",
       "label": "Afterwork Public",
       "repo": "pino-afterwork",
