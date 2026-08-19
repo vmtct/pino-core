@@ -8,7 +8,7 @@ foundation_review_status: IN_PROGRESS
 readiness_status: PROPOSAL_ONLY
 canonical_repo: pino-core
 authority: Founder product proposal; prototype and review only, not runtime implementation authority
-surfaces: pino-core, pino-team-os, pino-web, future pino-afterwork
+surfaces: pino-core, pino-team-os, pino-afterwork
 related_adrs:
 code_modules:
 ---
@@ -26,11 +26,24 @@ The product has two branches:
 
 The primary UX and commercial audience is adults/parents. Family participation may be supported by selected sessions, but the adult remains a participant rather than merely the accompanying parent.
 
+## Founder-approved public surface decision
+
+The production public experience is a dedicated application surface:
+
+- application/repository: **`pino-afterwork`**;
+- production hostname: **`afterwork.pinohouse.art`**;
+- root experience is served at `/` on that hostname, not as `pinohouse.art/afterwork`;
+- `pino-web/app/afterwork-prototype` is temporary prototype evidence only and is not the production delivery architecture;
+- `pino-team-os` remains the internal operational surface for staff;
+- both public and internal surfaces eventually consume canonical Afterwork contracts from `pino-core`.
+
+This decision is approved at product/architecture level but does not authorize deployment, DNS changes, runtime API integration, or canonical persistence while readiness remains `PROPOSAL_ONLY`.
+
 ## Behavior
 
 ### Public discovery
 
-- A public Afterwork surface highlights the sessions available for the coming weekend near the top of the experience.
+- The public Afterwork surface highlights sessions available for the coming weekend near the top of the experience.
 - Visitors can browse by experience branch and themed collection.
 - A collection is a discovery/curation layer, not a curriculum level.
 - Acrylic offerings are individual paintings/themes.
@@ -50,6 +63,8 @@ The primary UX and commercial audience is adults/parents. Family participation m
 - Acrylic is an immediate-completion experience: `pick -> paint -> finish -> take home`.
 - It does not require a level/progression model for normal participation.
 - Retention may come from returning to other paintings or collections; collection completion gamification is not part of v1.
+- Launch catalog prototype contains four discovery collections with four paintings each: **Slow Living**, **Botanical Escape**, **Postcards**, and **After Rain**.
+- Catalog membership does not imply that every offering is scheduled every weekend. Staff curate a smaller dated session set from the catalog.
 
 ### Piano Spa experience
 
@@ -87,6 +102,7 @@ The public surface and TOS MUST consume the same canonical Afterwork state; neit
 9. Published sessions may be exposed publicly; draft/internal session fields remain non-public.
 10. Public booking identifiers, phone numbers, slugs, URLs, and emails are not authorization or canonical identity credentials.
 11. Afterwork is weekend-centric in product presentation, but the domain model must not hard-code Saturday/Sunday as an invariant unless Founder later chooses that policy.
+12. `afterwork.pinohouse.art` is the production public host. A route under `pinohouse.art` is not the canonical production surface.
 
 ## UX Implications
 
@@ -98,22 +114,24 @@ The public surface and TOS MUST consume the same canonical Afterwork state; neit
 - Booking should feel like reserving an experience, not enrolling at an education center.
 - Recommended initial booking interaction is a drawer/modal with short party + contact capture.
 - Family-friendly is an attribute of selected sessions, not a separate family product branch.
+- Acrylic discovery should expose curated collection worlds and individual offering detail; the dated weekend schedule is a smaller active subset of the catalog.
 
 ### TOS
 
 - Operational clarity over dashboard density.
 - Staff should understand what is running, occupancy, and required action within seconds.
 - Check-in is mobile-first and one-tap where authorization permits.
+- Catalog and Session are distinct concepts: Catalog answers what PINO can offer; Session answers what is actually running at a date/time.
 - The app may hide or disable actions based on effective permission, but UI visibility is never the authorization boundary.
 
 ### Prototype evidence
 
 Current mock prototypes intentionally use local arrays/client state only:
 
-- `pino-web` branch `prototype/afterwork-v0` at `/afterwork-prototype`.
-- `pino-team-os` branch `prototype/afterwork-ops-v0` at `/afterwork-prototype`.
+- temporary public prototype: `pino-web` branch `prototype/afterwork-v0` at `/afterwork-prototype`;
+- staff prototype: `pino-team-os` branch `prototype/afterwork-ops-v0` at `/afterwork-prototype`.
 
-They are product evidence only and MUST NOT be treated as canonical schemas, permission models, API contracts, or production implementations.
+The public prototype is to be migrated to `pino-afterwork` once the dedicated repository exists. These prototypes are product evidence only and MUST NOT be treated as canonical schemas, permission models, API contracts, or production implementations.
 
 ## Platform Foundations Review
 
@@ -126,6 +144,7 @@ They are product evidence only and MUST NOT be treated as canonical schemas, per
 - **Cross-module dependencies:** Core Media for curated imagery is a candidate reuse; canonical User/Person/party identity needs technical review before deciding whether Afterwork owns a customer profile or references an existing person identity.
 - **Explicit unresolved decision:** do not create a duplicate adult-person identity if Core already has or is about to have a suitable canonical Person concept. Equally, do not force Afterwork adults into Student/Parent entities.
 - **Session reuse decision:** existing learning/Open Studio `sessions` semantics may not fit Afterwork. Technical readiness must decide whether to extend a generic scheduling/session kernel or keep an Afterwork-owned session entity behind a common application contract. Do not extend `delivery_kind` ad hoc from an app surface.
+- **Surface ownership:** `pino-afterwork` owns public presentation/delivery only; it does not own durable Afterwork truth.
 
 Status: **IN_PROGRESS**.
 
@@ -251,11 +270,12 @@ Potential policy candidates are deliberately not finalized in this proposal. Exa
 
 #### `DEPLOYMENT_CONFIG`
 
-- public hostname such as `afterwork.pinohouse.art`;
+- public hostname **`afterwork.pinohouse.art`**;
+- dedicated public application/repository **`pino-afterwork`**;
 - Core service binding/base URL;
 - environment names, D1 bindings, secrets, analytics keys.
 
-Status: **IN_PROGRESS**. No new Policy Center payload is approved by this proposal.
+Status: **IN_PROGRESS**. Public surface/hostname choice is Founder-approved; no new Policy Center payload is approved by this proposal.
 
 ### F7. Errors, Observability, and Operational Failure
 
@@ -279,9 +299,11 @@ For Founder/product approval of the proposal:
 - Public prototype clearly presents Afterwork as an adult-first restorative weekend product with Acrylic Afternoon and Piano Spa.
 - Bookable weekend sessions appear near the top of the public experience.
 - Acrylic supports one-session completion without a level/journey requirement.
+- Acrylic prototype supports 4 collections × 4 paintings and distinguishes catalog offerings from active weekend sessions.
 - Piano supports themed song discovery and an optional multi-session Song Journey.
 - Family-friendly participation does not recenter the UX on children or auto-create Student identity.
 - TOS prototype demonstrates This Weekend, Sessions, Bookings, Check-in, Piano Journeys, and Catalog as an operational module.
+- Production public delivery architecture is `pino-afterwork` at `afterwork.pinohouse.art`, not a route under `pinohouse.art`.
 - Public and internal designs assume one future canonical Core state rather than separate databases.
 - Prototype code performs no canonical runtime writes while readiness remains `PROPOSAL_ONLY`.
 
@@ -294,8 +316,8 @@ Before runtime implementation approval:
 - capacity/idempotency/concurrency invariants are specified and testable;
 - audit event taxonomy is specified;
 - public/private API field exposure is specified;
-- deployment surface/repository decision is recorded;
-- feature is registered in `feature-registry.json`, generated index is refreshed, and a technical handoff exists before `READY_FOR_CODEX`.
+- Media contract for offering artwork/performance assets is confirmed;
+- feature registry/index remain valid and a technical handoff exists before `READY_FOR_CODEX`.
 
 ## Non-goals
 
@@ -306,6 +328,7 @@ Before runtime implementation approval:
 - Full CRM/marketing automation.
 - Forcing Acrylic into the Piano Journey/reward model.
 - Production deployment from a prototype branch.
+- Serving the production Afterwork experience under `pinohouse.art/afterwork`.
 
 ## Technical Readiness
 
@@ -318,7 +341,7 @@ Known blockers/prerequisites:
 3. Complete Access Control permission/scope integration for protected TOS operations.
 4. Decide whether v1 booking reserves without payment; payment/holding semantics must not be guessed by implementation.
 5. Confirm Media reuse for collection/offering artwork and future performance/NFC assets.
-6. Decide public deployment surface: dedicated `pino-afterwork` application at `afterwork.pinohouse.art` is the current architecture preference; current prototype lives in `pino-web` only as temporary product evidence.
+6. Create/scaffold the approved `pino-afterwork` repository and migrate the public prototype there; repository creation is delivery setup, not a new product decision.
 7. Produce runtime handoff only after Founder approval and F1–F7 completion.
 
 ## Related
@@ -330,6 +353,6 @@ Known blockers/prerequisites:
 - `docs/features/approved/center-identity.md`
 - `docs/adr/0008-r2-media-foundation.md`
 
-## Registry update requirement
+## Registry note
 
-`feature_id: afterwork-experience` must be registered as `PROPOSAL_ONLY` in `docs/features/feature-registry.json` before canonical runtime implementation. Prototype branches remain evidence only until that registry chain is complete.
+`feature_id: afterwork-experience` is registered as `PROPOSAL_ONLY`. Prototype branches remain evidence only until the feature reaches Founder approval, completed technical readiness, and a registered implementation handoff.
