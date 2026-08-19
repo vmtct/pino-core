@@ -23,11 +23,15 @@
       "kind": "app",
       "target": "repos\\pino-team-os",
       "candidates": ["${USERPROFILE}\\Documents\\pino-team-os"]
+    },
+    "pino-afterwork": {
+      "kind": "app",
+      "target": "repos\\pino-afterwork",
+      "candidates": ["${USERPROFILE}\\Documents\\pino-afterwork"]
     }
   },
   "reservedApps": [
     {"name":"Piner","target":"repos\\piner","port":3002,"status":"NOT_STARTED"},
-    {"name":"Afterwork","target":"repos\\afterwork","port":3003,"status":"NOT_STARTED"},
     {"name":"Pinoria","target":"repos\\pinoria","port":3004,"status":"NOT_STARTED"}
   ],
   "drafts": [
@@ -95,6 +99,28 @@
       "featureId": null,
       "governanceReadiness": null,
       "governanceExemptReason": "Founder product prototype for UI and interaction review only; no canonical backend writes or implementation authority until the Pinoria Core feature is registered and approved"
+    },
+    {
+      "key": "afterwork-public",
+      "label": "Afterwork Public",
+      "repo": "pino-afterwork",
+      "branch": "prototype/afterwork-v0",
+      "route": "/",
+      "port": 3003,
+      "badge": "PROTOTYPE / APPROVED_NOT_HANDOFF_READY",
+      "featureId": "afterwork-experience",
+      "governanceReadiness": "APPROVED_NOT_HANDOFF_READY"
+    },
+    {
+      "key": "afterwork-ops",
+      "label": "Afterwork TOS",
+      "repo": "pino-team-os",
+      "branch": "prototype/afterwork-ops-v0",
+      "route": "/afterwork-prototype",
+      "port": 3001,
+      "badge": "PROTOTYPE / APPROVED_NOT_HANDOFF_READY",
+      "featureId": "afterwork-experience",
+      "governanceReadiness": "APPROVED_NOT_HANDOFF_READY"
     }
   ]
 }
