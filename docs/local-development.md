@@ -160,6 +160,15 @@ If local code is dirty, the launcher preserves it and surfaces that fact.
 - founder state: `PROTOTYPE / MOCK DATA`
 - companion Core proposal: `feat/tos-access-control-foundation-v2`
 
+### Pinoria Prototype
+
+- surface: `pino-team-os`
+- branch: `prototype/pinoria-full-ui-v1`
+- route: `/founder/pinoria`
+- port: `3001`
+- founder state: `LOCAL PREVIEW / MOCK DATA`
+- purpose: review the full Pinoria TOS/TV product surface before canonical technical handoff and runtime integration.
+
 These are local drafts, not production behavior.
 
 ## Worktree concept
@@ -172,6 +181,7 @@ Founder mental model:
 Team OS Stable
 Team OS — Workforce Draft
 Team OS — Access Control Draft
+Team OS — Pinoria Prototype
 Team OS — D1 Draft
 ```
 
