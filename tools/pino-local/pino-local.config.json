@@ -6,7 +6,8 @@
     "teamOs": 3001,
     "piner": 3002,
     "afterwork": 3003,
-    "pinoria": 3004
+    "pinoria": 3004,
+    "afterworkTosReview": 3005
   },
   "repos": {
     "pino-core": {
@@ -117,7 +118,7 @@
       "repo": "pino-team-os",
       "branch": "prototype/afterwork-ops-v0",
       "route": "/afterwork-prototype",
-      "port": 3001,
+      "port": 3005,
       "badge": "PROTOTYPE / APPROVED_NOT_HANDOFF_READY",
       "featureId": "afterwork-experience",
       "governanceReadiness": "APPROVED_NOT_HANDOFF_READY"
