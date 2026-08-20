@@ -349,6 +349,28 @@ export class AccessService {
     }
   }
 
+  async linkVerifiedStaffMember(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    userId: CanonicalId<"access_user">,
+    proof: StaffMemberAccessProof,
+  ): Promise<void> {
+    await this.authorize(principal, "access.user.manage", {});
+    const at = new Date().toISOString();
+    const event = createAuditEvent(context, "ACCESS_USER_STAFF_MEMBER_LINKED", "access_user", userId, { staffMemberId: proof.staffMemberId, staffMemberActive: proof.active }, { type: "user", id: principal.userId }, at);
+    const statements = [
+      this.db.prepare(`UPDATE access_users SET staff_member_id=?, updated_at=? WHERE id=? AND staff_member_id IS NULL`).bind(proof.staffMemberId, at, userId),
+      prepareConditionalAudit(this.db, event, "EXISTS (SELECT 1 FROM access_users WHERE id=? AND updated_at=? AND staff_member_id=?)", [userId, at, proof.staffMemberId]),
+    ];
+    try {
+      const results = await new D1AtomicWriter(this.db).commit(statements);
+      if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("User is missing or already linked");
+    } catch (cause) {
+      if (cause instanceof DomainError) throw cause;
+      conflict("StaffMember link conflicts with canonical state");
+    }
+  }
+
   private async isFounder(principal: AccessPrincipal): Promise<boolean> {
     const grants = await this.repository.listEffectiveGrants(principal.userId, new Date().toISOString());
     return grants.some((grant) => grant.roleKey === "founder" && grant.roleType === "system" && grant.scopeType === "GLOBAL" && grant.scopeId === null);

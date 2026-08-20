@@ -36,6 +36,8 @@ export const ErrorCode = {
   CenterInactive: "CENTER_INACTIVE",
   CenterTimeZoneInvalid: "CENTER_TIME_ZONE_INVALID",
   CenterBootstrapConflict: "CENTER_BOOTSTRAP_CONFLICT",
+  WorkforceStaffMemberNotFound: "WORKFORCE_STAFF_MEMBER_NOT_FOUND",
+  WorkforceStaffMemberInactive: "WORKFORCE_STAFF_MEMBER_INACTIVE",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
