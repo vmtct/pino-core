@@ -9,7 +9,7 @@ const db = env.DB;
 const context = () => createRequestContext("development");
 
 describe("Founder access bootstrap", () => {
-  it("fails closed on a clean database when founder email is missing or invalid", async () => {
+  it("fails closed, bootstraps once, binds the verified subject once, and keeps provenance idempotent", async () => {
     await expect(ensureFounderBootstrap(db, context(), undefined)).rejects.toMatchObject({
       code: "PLATFORM_INVALID_INPUT",
       httpStatus: 500,
@@ -19,18 +19,17 @@ describe("Founder access bootstrap", () => {
       httpStatus: 500,
     });
 
-    const counts = await db.prepare(`
+    const empty = await db.prepare(`
       SELECT
         (SELECT count(*) FROM access_users) users,
         (SELECT count(*) FROM access_roles) roles,
         (SELECT count(*) FROM access_bootstrap_state) bootstrapRows
     `).first<{ users: number; roles: number; bootstrapRows: number }>();
-    expect(counts).toEqual({ users: 0, roles: 0, bootstrapRows: 0 });
-  });
+    expect(empty).toEqual({ users: 0, roles: 0, bootstrapRows: 0 });
 
-  it("pre-provisions one Founder identity and binds the first verified subject exactly once", async () => {
     const email = "first-founder@pino.invalid";
     const bootstrap = await ensureFounderBootstrap(db, context(), email);
+    expect(bootstrap.created).toBe(true);
     const before = await db.prepare(`
       SELECT provider_subject subject FROM access_user_external_identities WHERE user_id=?
     `).bind(bootstrap.founderUserId).first<{ subject: string | null }>();
@@ -46,15 +45,11 @@ describe("Founder access bootstrap", () => {
       SELECT provider_subject subject FROM access_user_external_identities WHERE user_id=?
     `).bind(bootstrap.founderUserId).first<{ subject: string | null }>();
     expect(after?.subject).toBe("verified-subject-1");
-  });
 
-  it("records bootstrap provenance without duplicating it on retry", async () => {
-    const email = "audit-founder@pino.invalid";
-    const first = await ensureFounderBootstrap(db, context(), email);
-    const second = await ensureFounderBootstrap(db, context(), "changed-after-bootstrap@pino.invalid");
-    expect(second.created).toBe(false);
-    expect(second.founderUserId).toBe(first.founderUserId);
-    expect(second.normalizedEmail).toBe(email);
+    const retry = await ensureFounderBootstrap(db, context(), "changed-after-bootstrap@pino.invalid");
+    expect(retry.created).toBe(false);
+    expect(retry.founderUserId).toBe(bootstrap.founderUserId);
+    expect(retry.normalizedEmail).toBe(email);
 
     const events = await db.prepare(`
       SELECT action, count(*) count FROM audit_events WHERE action LIKE 'ACCESS_%' GROUP BY action ORDER BY action
