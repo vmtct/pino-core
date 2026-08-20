@@ -349,6 +349,20 @@ export class AccessService {
     }
   }
 
+  async createUser(context: RequestContext, principal: AccessPrincipal, input: { email: string }): Promise<CanonicalId<"access_user">> {
+    await this.authorize(principal, "access.user.manage", {});
+    const normalizedEmail = input.email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 320) invalid("A valid email is required");
+    const userId = createCanonicalId<"access_user">(); const identityId = createCanonicalId<"access_external_identity">(); const at = new Date().toISOString();
+    const statements = [
+      this.db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, at, at),
+      this.db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',NULL,?,?,NULL)`).bind(identityId, userId, normalizedEmail, at),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "ACCESS_USER_CREATED", "access_user", userId, {}, { type: "user", id: principal.userId }, at)),
+    ];
+    await commitConflictSafe(this.db, statements, "User email already exists");
+    return userId;
+  }
+
   async linkVerifiedStaffMember(
     context: RequestContext,
     principal: AccessPrincipal,
