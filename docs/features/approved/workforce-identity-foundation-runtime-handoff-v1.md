@@ -62,27 +62,7 @@ Identity rules are invariants; selected reviewed import rows and link provisioni
 
 ## Team Surface Decision
 
-```yaml
-surface: DUAL
-primary_device: MOBILE
-tos:
-  app_family: NONE
-  entry_context: existing derived TOS entry only
-  footer_items: []
-  theme:
-  primary_action:
-  capture_requirements:
-bo:
-  sidebar_group:
-  subnavigation:
-  primary_layout: NONE
-shared:
-  permission_context: ACTIVE StaffMember proof composes with existing Access grants
-  cross_domain_links: explicit User.staffMemberId only
-founder_layout_review: APPROVED
-```
-
-No navigation or UI is created.
+`NOT_APPLICABLE` for presentation/navigation. This bounded slice is registered on `pino-core` only and creates no TOS or BO UI, route tree, app family, footer, sidebar, or device-specific composition. It affects the existing TOS authorization boundary only by supplying authoritative `StaffMemberAccessProof`; that does not make the capability a DUAL Team surface. Existing Access Control surface semantics remain authoritative: derived TOS entry and explicit `team.bo.access` for BO.
 
 ## Errors and observability
 
