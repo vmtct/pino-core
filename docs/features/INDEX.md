@@ -8,7 +8,7 @@ Governance version: **2026-08-17**
 |---|---|---|---|---|---|
 | `afterwork-experience` — PINO Afterwork Experience | [APPROVED](./proposals/afterwork-experience.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `campaign-content` — Campaign Content | [APPROVED](./approved/campaign-content.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
-| `center-identity` — Canonical Center Identity | [APPROVED](./approved/center-identity.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/center-identity-runtime-handoff-v1.md) |
+| `center-identity` — Canonical Center Identity | [APPROVED](./approved/center-identity.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/center-identity-runtime-handoff-v1.md) |
 | `d1-first-observation` — D1 First Observation | [PROPOSED](./proposals/d1-observation.md) | NOT_STARTED | NOT_STARTED | **PROPOSAL_ONLY** | NOT_READY |
 | `identity-trial-current` — Parent Student Identity and Trial Current State | [RECONSTRUCTED](./current/identity-trial.md) | PARTIAL | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `learner-collection` — Learner Collection | [APPROVED](./approved/learner-collection.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |

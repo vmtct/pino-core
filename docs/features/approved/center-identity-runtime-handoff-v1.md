@@ -1,7 +1,7 @@
 ---
 title: Center Identity Runtime Handoff v1
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to approved Center Identity Foundation
@@ -14,6 +14,22 @@ related_adrs:
 ---
 
 # Center Identity Runtime Handoff v1
+
+## Implementation checkpoint — 2026-08-20
+
+The narrow Center Identity v1 slice is `IMPLEMENTED` and `LOCAL_INTEGRATED`.
+
+Evidence:
+
+- migration `0008_center_identity.sql` adds exactly one canonical `centers` table;
+- Cần Thơ bootstrap is UUIDv7-based, idempotent, concurrency-tested, and fails closed on conflicting canonical meaning;
+- IANA timezone validation and stable Center errors are implemented;
+- `getCenter`, `requireActiveCenter`, and `listActiveCenters` are implemented and tested for ACTIVE, INACTIVE, and missing state;
+- the complete migration chain applies on a fresh isolated local D1 state;
+- repository validation and CI pass;
+- independent PRE-MAIN audit found no unresolved runtime P0/P1 drift.
+
+This classification applies only to the Center reference runtime. It does not claim downstream Access Control, Workforce, or Policy Center integration, staging/production readiness, or any production data mutation.
 
 ## Goal
 
