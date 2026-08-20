@@ -122,12 +122,30 @@ BEGIN
   SELECT RAISE(ABORT, 'founder role is protected');
 END;
 
+CREATE TRIGGER access_founder_assignment_contract_insert
+BEFORE INSERT ON access_role_assignments
+WHEN EXISTS (SELECT 1 FROM access_roles r WHERE r.id = NEW.role_id AND r.role_key = 'founder')
+  AND (NEW.scope_type <> 'GLOBAL' OR NEW.scope_id IS NOT NULL OR NEW.effective_until IS NOT NULL)
+BEGIN
+  SELECT RAISE(ABORT, 'founder assignments must be permanent GLOBAL assignments');
+END;
+
+CREATE TRIGGER access_founder_assignment_contract_update
+BEFORE UPDATE OF user_id, role_id, scope_type, scope_id, effective_from, effective_until ON access_role_assignments
+WHEN EXISTS (SELECT 1 FROM access_roles r WHERE r.id = OLD.role_id AND r.role_key = 'founder')
+  OR EXISTS (SELECT 1 FROM access_roles r WHERE r.id = NEW.role_id AND r.role_key = 'founder')
+BEGIN
+  SELECT RAISE(ABORT, 'founder assignment contract is protected');
+END;
+
 CREATE TRIGGER access_last_founder_assignment_remove_guard
 BEFORE UPDATE OF status ON access_role_assignments
 WHEN OLD.status = 'active'
   AND NEW.status <> 'active'
+  AND OLD.scope_type = 'GLOBAL'
+  AND OLD.scope_id IS NULL
   AND unixepoch(OLD.effective_from) <= unixepoch('now')
-  AND (OLD.effective_until IS NULL OR unixepoch(OLD.effective_until) > unixepoch('now'))
+  AND OLD.effective_until IS NULL
   AND EXISTS (
     SELECT 1
     FROM access_roles r
@@ -141,9 +159,11 @@ WHEN OLD.status = 'active'
     JOIN access_users u ON u.id = a.user_id
     WHERE r.role_key = 'founder'
       AND a.status = 'active'
+      AND a.scope_type = 'GLOBAL'
+      AND a.scope_id IS NULL
+      AND a.effective_until IS NULL
       AND u.status = 'active'
       AND unixepoch(a.effective_from) <= unixepoch('now')
-      AND (a.effective_until IS NULL OR unixepoch(a.effective_until) > unixepoch('now'))
   ) <= 1
 BEGIN
   SELECT RAISE(ABORT, 'last active founder assignment is protected');
@@ -158,9 +178,11 @@ WHEN OLD.status = 'active'
     JOIN access_roles r ON r.id = a.role_id
     WHERE a.user_id = OLD.id
       AND a.status = 'active'
+      AND a.scope_type = 'GLOBAL'
+      AND a.scope_id IS NULL
+      AND a.effective_until IS NULL
       AND r.role_key = 'founder'
       AND unixepoch(a.effective_from) <= unixepoch('now')
-      AND (a.effective_until IS NULL OR unixepoch(a.effective_until) > unixepoch('now'))
   )
   AND (
     SELECT COUNT(DISTINCT a.user_id)
@@ -169,9 +191,11 @@ WHEN OLD.status = 'active'
     JOIN access_users u ON u.id = a.user_id
     WHERE r.role_key = 'founder'
       AND a.status = 'active'
+      AND a.scope_type = 'GLOBAL'
+      AND a.scope_id IS NULL
+      AND a.effective_until IS NULL
       AND u.status = 'active'
       AND unixepoch(a.effective_from) <= unixepoch('now')
-      AND (a.effective_until IS NULL OR unixepoch(a.effective_until) > unixepoch('now'))
   ) <= 1
 BEGIN
   SELECT RAISE(ABORT, 'last active founder user is protected');
