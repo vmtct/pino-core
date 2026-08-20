@@ -44,7 +44,8 @@ export async function verifyCloudflareAccessJwt(
   if (!payload.sub || !payload.email) authenticationFailed();
 
   const nowSeconds = Math.floor(nowMs / 1000);
-  if (!Number.isFinite(payload.exp) || (payload.exp as number) <= nowSeconds) authenticationFailed();
+  const expiresAt = payload.exp;
+  if (typeof expiresAt !== "number" || !Number.isFinite(expiresAt) || expiresAt <= nowSeconds) authenticationFailed();
   if (payload.nbf !== undefined && (!Number.isFinite(payload.nbf) || payload.nbf > nowSeconds)) authenticationFailed();
 
   const keys = await getJwks(issuer, nowMs);
@@ -70,8 +71,8 @@ export async function verifyCloudflareAccessJwt(
     subject: payload.sub,
     email: normalizeEmail(payload.email),
     issuer,
-    audience: Array.isArray(payload.aud) ? payload.aud : [payload.aud as string],
-    expiresAt: payload.exp as number,
+    audience: Array.isArray(payload.aud) ? payload.aud : [payload.aud],
+    expiresAt,
   };
 }
 
@@ -85,7 +86,7 @@ async function getJwks(issuer: string, nowMs: number): Promise<JsonWebKey[]> {
     throw new DomainError({
       code: ErrorCode.AuthenticationFailed,
       message: "Protected identity verification is unavailable",
-      category: "authentication",
+      category: "infrastructure",
       httpStatus: 503,
       cause,
     });
@@ -134,7 +135,7 @@ function authenticationFailed(): never {
   throw new DomainError({
     code: ErrorCode.AuthenticationFailed,
     message: "Protected identity could not be verified",
-    category: "authentication",
+    category: "unauthorized",
     httpStatus: 401,
   });
 }
