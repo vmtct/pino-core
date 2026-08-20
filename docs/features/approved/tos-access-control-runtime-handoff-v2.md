@@ -6,7 +6,7 @@ spec_status: APPROVED
 implementation_status: NOT_STARTED
 handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
-authority: Technical implementation handoff subordinate to Founder-approved Access Control and Greenfield Bootstrap contracts; introduces no new product semantics
+authority: Technical implementation handoff subordinate to Founder-approved Access Control, Team Surface Entitlements, and Greenfield Bootstrap contracts; introduces no new product semantics
 parent_spec: docs/features/approved/tos-access-control.md
 ---
 
@@ -14,13 +14,13 @@ parent_spec: docs/features/approved/tos-access-control.md
 
 ## Purpose
 
-Give a fresh Codex implementation agent one executable greenfield sequence for approved Access Control v1 without importing obsolete staff-migration or dual-auth assumptions.
+Give a fresh Codex implementation agent one executable greenfield sequence for approved Access Control v1 without importing obsolete staff-migration, dual-auth, or single-surface TOS assumptions.
 
-The approved parent specs are authoritative. If this handoff conflicts with them, stop and follow the approved parent contract.
+The approved parent specs are authoritative. If this handoff conflicts with them, stop and follow the newest Founder-approved parent/supplement contract.
 
 ## Scope
 
-Implement the canonical Access Control runtime needed for protected TOS: User/external identity, Role/Permission/RoleAssignment, Founder bootstrap, Cloudflare Access verification, authorization kernel, access-management use cases, audit, and the first Workforce authorization proof.
+Implement the canonical Access Control runtime needed for the PINO Team protected surfaces: User/external identity, Role/Permission/RoleAssignment, Founder bootstrap, Cloudflare Access verification, authorization kernel, TOS/BO surface entitlement, access-management use cases, audit, and the first Workforce authorization proof.
 
 ## Non-goals
 
@@ -29,6 +29,7 @@ Implement the canonical Access Control runtime needed for protected TOS: User/ex
 - no generic IAM/SCIM;
 - no role hierarchy or compound scopes;
 - no Policy Center runtime in this branch;
+- no production DNS/custom-domain routing for `tos.pinohouse.art` or `bo.pinohouse.art`;
 - no production deployment authorization.
 
 ## Dependencies and prerequisites
@@ -36,15 +37,18 @@ Implement the canonical Access Control runtime needed for protected TOS: User/ex
 Product/security contracts are already approved:
 
 - `docs/features/approved/tos-access-control.md`;
+- `docs/features/approved/tos-access-control-team-surfaces-v1.md`;
 - `docs/features/approved/tos-access-control-greenfield-bootstrap.md`.
+
+The Team Surface Entitlements supplement is a newer Founder-approved amendment and supersedes conflicting assumptions that TOS is one undifferentiated staff surface.
 
 Canonical Center identity is a separate runtime prerequisite for real `CENTER` scope relationships, but Access schema/kernel work may begin before Center runtime lands. Unsupported broader scope relationships must deny rather than guess.
 
 ## Module and ownership boundary
 
-Implement one Access Control module inside the existing pino-core modular monolith. It owns canonical access Users, external identity mappings, Roles, Permission registry, RoleAssignments, authorization evaluation, protected Founder invariants, access-management use cases, and access-related privileged audit events.
+Implement one Access Control module inside the existing pino-core modular monolith. It owns canonical access Users, external identity mappings, Roles, Permission registry including `surfaceApplicability`, RoleAssignments, TOS/BO surface entitlement evaluation, authorization evaluation, protected Founder invariants, access-management use cases, and access-related privileged audit events.
 
-It must not own StaffMember semantics or domain-specific contextual rules. TOS consumes private Core contracts and must not query D1 directly.
+It must not own StaffMember semantics or domain-specific contextual rules. The PINO Team app consumes private Core contracts and must not query D1 directly.
 
 ## Canonical model and contracts
 
@@ -54,14 +58,63 @@ Initial canonical state after successful bootstrap:
 User: Founder [ACTIVE, staffMemberId = null]
 External Identity: Cloudflare Access -> Founder
 Role: Founder [SYSTEM, PROTECTED]
-Permission registry: approved integrated-v1 keys
+Permission registry: approved integrated-v1 keys + team.bo.access + surfaceApplicability
 RoleAssignment: Founder -> Founder @ GLOBAL
 StaffMember: empty
 ```
 
 RoleAssignment uses exactly one approved scope: `GLOBAL`, `CENTER`, `PATH`, or `RUNNING_CLASS`. `GLOBAL` has no scope ID; non-GLOBAL uses canonical IDs only.
 
-Permission registry includes approved Access and Workforce keys from the parent spec. `access.user.manage` and `workforce.policy.manage` are GLOBAL-only. Workforce self-service requires `principal.staffMemberId == targetStaffMemberId`.
+Each staff permission definition includes canonical `surfaceApplicability: TOS | BO | BOTH` in addition to the existing stable permission metadata.
+
+Permission registry includes approved Access and Workforce keys from the parent spec plus `team.bo.access` from the Team Surface Entitlements supplement. `access.user.manage` and `workforce.policy.manage` are GLOBAL-only. Workforce self-service requires `principal.staffMemberId == targetStaffMemberId`.
+
+Integrated-v1 applicability:
+
+```text
+team.bo.access                  BO
+access.*                        BO
+workforce.plan.*                BO
+workforce.assignment.assign     BO
+workforce.policy.manage         BO
+workforce.availability.submit   TOS
+workforce.preference.submit     TOS
+workforce.absence.report        TOS
+workforce.support.request       TOS
+```
+
+Owning feature contracts must explicitly classify later staff permissions before runtime wiring.
+
+## Surface entitlement contract
+
+Surface entry is a distinct authorization step after authentication and before feature authorization.
+
+### TOS — Team Ops
+
+Target host: `tos.pinohouse.art`.
+
+Do not create `team.tos.access`.
+
+TOS entry requires all of:
+
+1. verified external identity -> canonical `ACTIVE` User;
+2. User linked to an `ACTIVE` StaffMember;
+3. at least one effective permission grant with `surfaceApplicability = TOS | BOTH`;
+4. usable scope/context for at least one actionable TOS context.
+
+No proof means DENY.
+
+### BO — Back Office
+
+Target host: `bo.pinohouse.art`.
+
+BO entry requires an effective `team.bo.access` grant. This opens the BO surface only. Every BO feature still requires its own permission + scope + context.
+
+A BO-only User is valid and does not need a StaffMember link. Revoking/expiring `team.bo.access` must deny BO even when other BO feature grants remain.
+
+Founder receives `team.bo.access` through the protected full-access semantic, but a Founder with `staffMemberId = null` does not automatically gain TOS entry.
+
+The client app/surface switcher is visibility/navigation only and cannot authorize either surface.
 
 ## Persistence and migration
 
@@ -76,9 +129,11 @@ role_permissions
 role_assignments
 ```
 
-Use canonical opaque IDs and repository conventions. Enforce unique provider subject when bound, valid scope/scope-ID semantics, referential integrity, duplicate active assignment prevention, and indexes required by authorization resolution.
+Use canonical opaque IDs and repository conventions. Permission persistence/seed must include one valid surface applicability for every staff permission. Register `team.bo.access` idempotently.
 
-Do not replace database-protected invariants with JavaScript read/check/write races.
+Enforce unique provider subject when bound, valid scope/scope-ID semantics, referential integrity, duplicate active assignment prevention, and indexes required by authorization/surface-entitlement resolution.
+
+Do not replace database-protected invariants with JavaScript read/check/write races. Do not create a second UI-owned TOS/BO entitlement table.
 
 ## Founder bootstrap
 
@@ -96,7 +151,9 @@ The pre-provisioned Founder external identity may initially have no provider sub
 
 Cloudflare Access is authentication; pino-core is authorization.
 
-At the protected TOS boundary verify `Cf-Access-Jwt-Assertion` server-side for signature, configured issuer/team domain, configured application audience, and temporal validity before reading the external principal. Do not trust raw email headers, client state, route visibility, Access group names, or an unverified JWT payload.
+At each protected PINO Team boundary verify `Cf-Access-Jwt-Assertion` server-side for signature, configured issuer/team domain, the correct application audience for that surface, and temporal validity before reading the external principal. TOS and BO may use distinct Access application audiences because they are distinct target hosts.
+
+Do not trust raw email headers, client state, route visibility, surface-switcher state, Access group names, or an unverified JWT payload.
 
 Authenticated identities without a canonical User mapping are denied and are not auto-provisioned.
 
@@ -106,23 +163,33 @@ Authorization order is conceptually:
 2. require User ACTIVE;
 3. resolve effective RoleAssignments;
 4. resolve Role -> Permission grants;
-5. match canonical scope/resource context;
-6. invoke owning-domain contextual policy when required;
-7. allow only when all required conditions prove access.
+5. evaluate requested TOS or BO surface entitlement;
+6. for feature actions, match canonical scope/resource context;
+7. invoke owning-domain contextual policy when required;
+8. allow only when all required conditions prove access.
 
-No proof means DENY.
+Surface entry never substitutes for steps 6-8. No proof means DENY.
 
 ## Lifecycle and time
 
 User lifecycle includes ACTIVE/SUSPENDED/DISABLED according to the parent contract. Custom Role lifecycle includes ACTIVE/ARCHIVED. Founder is a protected SYSTEM role.
 
-RoleAssignment effective-time semantics follow the approved access spec. Do not cache long-lived effective permissions in client/session tokens as canonical authority.
+RoleAssignment effective-time semantics follow the approved access spec. Do not cache long-lived effective permissions or surface entitlements in client/session tokens as canonical authority.
+
+Surface lifecycle effects:
+
+- User suspended/disabled -> TOS and BO deny;
+- StaffMember inactive/unlinked -> TOS deny; BO may remain if User + `team.bo.access` remain effective;
+- last TOS-applicable effective grant removed -> TOS deny;
+- `team.bo.access` removed/expired/out of scope -> BO deny;
+- feature permission removed while surface entry remains -> surface may open, feature action denies.
 
 ## Mutation safety, idempotency, and concurrency
 
 Use existing D1 atomic batch + constraints/conditional SQL for correctness-sensitive writes. Protect:
 
 - bootstrap idempotency;
+- permission-registry surface applicability and `team.bo.access` seed idempotency;
 - duplicate effective RoleAssignments;
 - stale privileged edits where relevant;
 - state + audit atomicity;
@@ -146,15 +213,51 @@ ACCESS_USER_SUSPENDED
 ACCESS_PERMISSION_REGISTRY_CHANGED when applicable
 ```
 
+Changes to permission surface applicability and registration of `team.bo.access` are permission-registry changes and must follow the existing audit/provenance contract when applicable.
+
 Suspend reason is required. Audit must not store JWTs, OTPs, secrets, or bearer credentials.
 
 ## Policy and configuration implications
 
-Access permission/scope semantics are `INVARIANT` contracts. Cloudflare team domain/AUD and bootstrap email are deployment/bootstrap configuration, not Founder business policy. Workforce `workforce.policy.manage` protects Policy Center decisions but Access Control does not own policy payload semantics.
+Access permission/scope semantics, TOS-derived surface entry, BO explicit `team.bo.access`, and permission `surfaceApplicability` are `INVARIANT` contracts.
+
+Cloudflare team domain/AUD, bootstrap email, and target host routing are deployment/bootstrap configuration, not Founder business policy. `tos.pinohouse.art` and `bo.pinohouse.art` are approved target hostnames but production DNS/routing is not authorized by this handoff.
+
+Workforce `workforce.policy.manage` protects Policy Center decisions but Access Control does not own policy payload semantics.
+
+## Team Surface Decision
+
+```yaml
+surface: DUAL
+primary_device: MOBILE # TOS; BO remains desktop-first
+
+tos:
+  app_family: NONE
+  entry_context: surface gate only; no Access Control administration UI
+  footer_items: []
+  theme: NONE
+  primary_action: NONE
+  capture_requirements: NONE
+
+bo:
+  sidebar_group: System
+  subnavigation: Users | Roles | Audit
+  primary_layout: TABLE
+
+shared:
+  permission_context: TOS derived from effective TOS/BOTH grant + ACTIVE StaffMember; BO requires team.bo.access, then feature permission/scope/context
+  cross_domain_links: account/app switcher may link surfaces only when entitlement projection allows; switcher is not authorization
+
+founder_layout_review: APPROVED
+```
+
+TOS target host is `tos.pinohouse.art`. BO target host is `bo.pinohouse.art`. These are logical application-surface boundaries; no production route/DNS change is part of this implementation handoff.
 
 ## Errors and observability
 
-Authentication failure, unknown canonical User, inactive User, missing permission, scope mismatch, contextual deny, protected-Founder violation, stale conflict, and bootstrap conflict must map to stable non-secret outcomes. Preserve request/correlation context privately without leaking Access tokens or raw D1 errors.
+Authentication failure, unknown canonical User, inactive User, inactive/missing StaffMember for TOS, no TOS-applicable grant, missing/ineffective `team.bo.access`, feature permission missing, scope mismatch, contextual deny, protected-Founder violation, stale conflict, and bootstrap conflict must map to stable non-secret outcomes.
+
+Preserve request/correlation context privately without leaking Access tokens or raw D1 errors. Internal diagnostics should distinguish surface-entry denial from feature-level authorization denial.
 
 ## Required tests
 
@@ -177,7 +280,18 @@ Automated tests must cover at least:
 - duplicate active RoleAssignment cannot be created;
 - privileged state mutation + audit are atomic;
 - legacy protected bearer URL cannot authenticate after approved cutover/removal;
-- no production StaffMember fixture is created by bootstrap.
+- no production StaffMember fixture is created by bootstrap;
+- ACTIVE User + ACTIVE StaffMember + effective TOS-applicable grant -> TOS entry ALLOW;
+- TOS grant without ACTIVE StaffMember -> TOS entry DENY;
+- removal of last TOS-applicable grant -> TOS entry DENY;
+- effective `team.bo.access` -> BO entry ALLOW;
+- BO feature grant without `team.bo.access` -> BO entry DENY;
+- `team.bo.access` alone -> BO opens but unrelated feature actions DENY;
+- scoped BO entry cannot widen feature scope;
+- revoked/expired `team.bo.access` takes effect promptly;
+- Founder full-access semantic includes BO entry;
+- Founder with `staffMemberId = null` does not automatically receive TOS entry;
+- client-forged surface/switcher state cannot bypass either surface gate.
 
 ## Validation commands
 
@@ -187,14 +301,16 @@ Run repository-standard local checks including:
 npm run verify
 local D1 migration apply on isolated/local database
 Access module unit/integration tests
-TOS protected endpoint/E2E tests
+TOS and BO protected endpoint/E2E tests
 ```
 
-No production migration or deployment is authorized by this handoff.
+No production migration, custom-domain routing, or deployment is authorized by this handoff.
 
 ## Rollout and rollback safety
 
-Implement and validate locally first. Verify the new Founder path in appropriate non-production Access configuration before removing the legacy protected bearer path. Inventory any separate non-TOS dependency before deletion. Do not retain a hidden privileged fallback.
+Implement and validate locally first. Verify the new Founder BO path and staff TOS path in appropriate non-production Access configuration before removing the legacy protected bearer path. Inventory any separate non-TOS dependency before deletion. Do not retain a hidden privileged fallback.
+
+Custom-domain/DNS activation for `tos.pinohouse.art` and `bo.pinohouse.art` is a separate explicit release/configuration action.
 
 ## Codex stop conditions
 
@@ -204,14 +320,20 @@ Stop and report rather than invent behavior if:
 - a legacy bearer path serves a real separately approved non-TOS dependency;
 - canonical scope ownership needed by a requested slice cannot be resolved;
 - D1 atomicity cannot protect a last-Founder or state+audit invariant;
-- Cloudflare issuer/AUD configuration cannot be resolved for the target environment;
+- Cloudflare issuer/AUD configuration cannot be resolved for a target surface/environment;
 - implementation would require arbitrary identity auto-provisioning;
-- implementation would require fake production StaffMembers.
+- implementation would require fake production StaffMembers;
+- a staff permission needed by implementation lacks canonical `TOS | BO | BOTH` applicability;
+- app code attempts to define or infer permission truth from BO/TOS UI placement.
 
 ## Definition of Done
 
-Access runtime is locally integrated only when canonical persistence, Founder bootstrap, verified external identity resolution, authorization kernel, all approved scopes/contracts, protected access-management use cases, required audit, Workforce authorization proof, legacy-bearer regression behavior, and required automated tests pass without unresolved P0/P1 spec/security drift.
+Access runtime is locally integrated only when canonical persistence, Founder bootstrap, verified external identity resolution, authorization kernel, permission surface applicability, TOS derived entry, BO `team.bo.access` entry, all approved scopes/contracts, protected access-management use cases, required audit, Workforce authorization proof, legacy-bearer regression behavior, and required automated tests pass without unresolved P0/P1 spec/security drift.
+
+BO Access administration must compose the approved BO/System shell placement; TOS must contain no Access Control administration surface.
 
 ## Independent audit
 
-Before staging/production readiness, use a fresh reviewer/agent to compare approved Access specs against code/migrations/tests and report unresolved P0/P1 drift. This handoff does not authorize production promotion.
+Before staging/production readiness, use a fresh reviewer/agent to compare approved Access specs against code/migrations/tests and report unresolved P0/P1 drift. The audit must explicitly verify TOS/BO surface gates, permission applicability, `team.bo.access` non-escalation, Team Surface placement, and the distinction between UI visibility and server authority.
+
+This handoff does not authorize production promotion.
