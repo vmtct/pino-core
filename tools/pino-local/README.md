@@ -52,10 +52,14 @@ The tooling must preserve existing repositories, Git history, local changes, and
 
 - `8787` — pino-core
 - `3000` — pino-web
-- `3001` — pino-team-os
+- `3001` — regular pino-team-os
 - `3002` — Piner, reserved
-- `3003` — Afterwork, reserved
+- `3003` — Afterwork Public
 - `3004` — Pinoria, reserved
+- `3005` — Afterwork TOS review
+- `3006` — TOS Adaptive Workspace review
+
+Dedicated review ports are used when a TOS prototype should be runnable alongside the regular Team OS without opening the wrong process.
 
 ## Governed drafts
 
@@ -76,6 +80,8 @@ menu badge             PROTOTYPE / READY_WITH_PREREQUISITES
 ```
 
 Founder Docs is a tooling/documentation review surface and therefore explicitly governance-exempt. Its TOS preview UI remains on the dedicated preview branch, but `PINO_CORE_REPO_PATH` resolves the Core companion from canonical `pino-core/main` so Founder Docs reads the current governance/spec authority rather than a stale docs branch.
+
+TOS Adaptive Workspace is also governance-exempt as an app-local presentation-shell prototype. Its Founder-approved layout doctrine may guide UI composition, but the prototype contains no canonical business behavior or runtime implementation authority.
 
 Piner Member Space is a legacy prototype explicitly marked governance-unregistered; it must receive a Core feature spec/registry entry before canonical implementation authority can exist.
 
