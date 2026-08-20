@@ -16,6 +16,11 @@ export interface AccessPrincipal {
   email: string;
 }
 
+export interface StaffMemberAccessProof {
+  staffMemberId: CanonicalId<"staff_member">;
+  active: boolean;
+}
+
 export interface AccessResourceContext {
   centerId?: CanonicalId<"center">;
   pathId?: CanonicalId<"path_program">;
@@ -54,6 +59,7 @@ export type AuthorizationDenyReason =
   | "SCOPE_MISMATCH"
   | "CONTEXTUAL_POLICY_DENIED"
   | "TOS_STAFF_REQUIRED"
+  | "TOS_STAFF_INACTIVE"
   | "TOS_PERMISSION_REQUIRED"
   | "BO_ENTITLEMENT_REQUIRED";
 
