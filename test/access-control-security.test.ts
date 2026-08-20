@@ -5,7 +5,7 @@ import { AccessService } from "../src/modules/access-control/application/access-
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
-import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
 const db = env.DB;
 const context = () => createRequestContext("development");
@@ -122,12 +122,13 @@ describe("Access Control security regressions", () => {
       scopeId: null,
       effectiveFrom: "2099-01-01T00:00:00.000Z",
     });
+    const now = new Date().toISOString();
     const current = await db.prepare(`
       SELECT id FROM access_role_assignments
       WHERE user_id = ? AND role_id = ? AND status = 'active'
         AND effective_from <= ? AND (effective_until IS NULL OR effective_until > ?)
       LIMIT 1
-    `).bind(founder.userId, founderRoleId, new Date().toISOString(), new Date().toISOString()).first<{ id: string }>();
+    `).bind(founder.userId, founderRoleId, now, now).first<{ id: string }>();
 
     await expect(db.prepare(`UPDATE access_role_assignments SET status='removed' WHERE id=?`).bind(current!.id).run()).rejects.toThrow(/last active founder assignment/i);
     await expect(db.prepare(`UPDATE access_users SET status='suspended' WHERE id=?`).bind(founder.userId).run()).rejects.toThrow(/last active founder user/i);
