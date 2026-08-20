@@ -98,6 +98,15 @@ export async function ensureFounderBootstrap(
     )),
     audit.prepareAppend(createAuditEvent(
       context,
+      "ACCESS_ROLE_CREATED",
+      "access_role",
+      founderRoleId,
+      { roleKey: "founder", roleType: "system", bootstrap: true },
+      { type: "system", id: null },
+      at,
+    )),
+    audit.prepareAppend(createAuditEvent(
+      context,
       "ACCESS_ROLE_ASSIGNED",
       "access_role_assignment",
       assignmentId,
