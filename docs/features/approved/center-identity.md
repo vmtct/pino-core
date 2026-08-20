@@ -1,7 +1,7 @@
 ---
 title: Canonical Center Identity Foundation
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 canonical_repo: pino-core
 authority: Founder-approved minimal shared Center identity prerequisite
 surfaces:

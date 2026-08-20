@@ -37,6 +37,20 @@ describe("Center Identity", () => {
     expect(Number(count?.count)).toBe(1);
   });
 
+  it("converges concurrent bootstrap retries on one canonical Center", async () => {
+    const results = await Promise.all(
+      Array.from({ length: 8 }, (_, index) => ensureInitialCenter(
+        repository,
+        new Date(`2026-08-20T00:01:0${index}.000Z`),
+      )),
+    );
+    const ids = new Set(results.map((center) => center.id));
+    const count = await db.prepare("SELECT count(*) count FROM centers WHERE center_key = 'can-tho'").first<{ count: number }>();
+
+    expect(ids.size).toBe(1);
+    expect(Number(count?.count)).toBe(1);
+  });
+
   it("rejects a conflicting canonical meaning for the bootstrap key", async () => {
     await db.prepare("UPDATE centers SET display_name = 'Conflicting Center' WHERE center_key = 'can-tho'").run();
     try {
