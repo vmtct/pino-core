@@ -4,6 +4,7 @@ import type { PrivateStaffDocumentStorage } from "./private-staff-document-stora
 
 export interface StaffRecordAuthorizer {
   authorize(principal: AccessPrincipal, permissionKey: string, resource: AccessResourceContext): Promise<void>;
+  authorizeInternalDirectoryRead(principal: AccessPrincipal): Promise<void>;
 }
 
 export interface BroadStaffRecord {
@@ -49,7 +50,9 @@ interface DocumentRow { id: string; document_kind: "government_id"; side: "front
 export class StaffRecordsService {
   constructor(private readonly db: D1Database, private readonly authorizer: StaffRecordAuthorizer, private readonly storage?: PrivateStaffDocumentStorage) {}
 
-  async listBroad(): Promise<BroadStaffRecord[]> {
+  async listBroad(principal: AccessPrincipal): Promise<BroadStaffRecord[]> {
+    requireLinkedStaff(principal);
+    await this.authorizer.authorizeInternalDirectoryRead(principal);
     const result = await this.db.prepare(`SELECT id,display_label,status,department,role_label FROM workforce_staff_members ORDER BY display_label,id`).all<{ id: string; display_label: string; status: "active" | "inactive"; department: string | null; role_label: string | null }>();
     return result.results.map((row) => ({ id: parseCanonicalId<"staff_member">(row.id), displayLabel: row.display_label, status: row.status, department: row.department, roleLabel: row.role_label }));
   }

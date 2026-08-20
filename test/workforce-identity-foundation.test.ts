@@ -56,10 +56,10 @@ describe("Workforce Identity Foundation", () => {
     const plan = await importer.plan("staff-db-test", source);
     expect(plan.items[0]?.canonicalId).toMatch(/^[0-9a-f-]{36}$/);
     expect(plan.items[0]?.canonicalId[14]).toBe("7");
-    await expect(importer.apply(plan)).resolves.toEqual({ created: 1, unchanged: 0, sourceValues: 1, documents: 0 });
+    await expect(importer.apply(plan)).resolves.toEqual({ created: 1, enriched: 0, unchanged: 0, sourceValues: 1, documents: 0 });
     const retry = await importer.plan("staff-db-test", source);
     expect(retry.items[0]).toMatchObject({ action: "unchanged", canonicalId: plan.items[0]?.canonicalId });
-    await expect(importer.apply(retry)).resolves.toEqual({ created: 0, unchanged: 1, sourceValues: 0, documents: 0 });
+    await expect(importer.apply(retry)).resolves.toEqual({ created: 0, enriched: 0, unchanged: 1, sourceValues: 0, documents: 0 });
     await expect(importer.verify(retry)).resolves.toMatchObject({ ok: true, verifiedRecords: 1 });
   });
 
@@ -78,7 +78,7 @@ describe("Workforce Identity Foundation", () => {
     expect(inventory.exactSourceFields).toContain("ID Documents");
     const plan = await importer.plan("staff-db-full", [source]);
     expect(importer.dryRun(plan)).toEqual(plan);
-    await expect(importer.apply(plan)).resolves.toEqual({ created: 1, unchanged: 0, sourceValues: 4, documents: 1 });
+    await expect(importer.apply(plan)).resolves.toEqual({ created: 1, enriched: 0, unchanged: 0, sourceValues: 4, documents: 1 });
     await expect(importer.verify(plan)).resolves.toMatchObject({ ok: true, verifiedRecords: 1, verifiedDocuments: 1 });
     const row = await db.prepare(`SELECT display_label,email,mobile,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,app_access,companion_access,source_checksum FROM workforce_staff_members WHERE id=?`).bind(plan.items[0]!.canonicalId).first<Record<string, unknown>>();
     expect(row).toMatchObject({ display_label: "Tran Binh", email: "binh@example.com", mobile: "0901234567", employment_type: "Full-time", department: "Academy", role_label: "Teacher", date_of_birth: "1990-02-03", gender: "Male", government_id: "012345678901", government_id_issue_date: "2021-04-05", government_id_issue_place: "HCMC", legal_address: "Private address", start_date: "2022-06-07", app_access: "Staff", companion_access: 1 });
@@ -90,9 +90,9 @@ describe("Workforce Identity Foundation", () => {
     expect(columns.results.map((column) => column.name)).not.toContain("binary");
     expect(columns.results.map((column) => column.name)).not.toContain("body");
     const principal: AccessPrincipal = { userId: createCanonicalId<"access_user">(), staffMemberId: plan.items[0]!.canonicalId, externalProvider: "cloudflare_access", externalSubject: "full", email: "full@pino.invalid" };
-    const authorizer = { authorize(candidate: AccessPrincipal, permission: string, resource: { targetStaffMemberId?: string }) { expect(candidate).toBe(principal); expect(permission).toBe("staff.profile.view_self"); expect(resource.targetStaffMemberId).toBe(principal.staffMemberId); return Promise.resolve(); } };
+    const authorizer = { authorize(candidate: AccessPrincipal, permission: string, resource: { targetStaffMemberId?: string }) { expect(candidate).toBe(principal); expect(permission).toBe("staff.profile.view_self"); expect(resource.targetStaffMemberId).toBe(principal.staffMemberId); return Promise.resolve(); }, authorizeInternalDirectoryRead(candidate: AccessPrincipal) { expect(candidate).toBe(principal); return Promise.resolve(); } };
     const records = new StaffRecordsService(db, authorizer);
-    const broad = await records.listBroad();
+    const broad = await records.listBroad(principal);
     const broadJson = JSON.stringify(broad.find((item) => item.id === principal.staffMemberId));
     for (const secret of ["binh@example.com", "0901234567", "012345678901", "Private address"]) expect(broadJson).not.toContain(secret);
     await expect(records.getSelfProfile(principal)).resolves.toMatchObject({ governmentId: "012345678901", legalAddress: "Private address" });
@@ -105,6 +105,75 @@ describe("Workforce Identity Foundation", () => {
     const recordsWithStorage = new StaffRecordsService(db, authorizer, { put: () => Promise.reject(new Error("not used")), head: () => Promise.resolve(null), get: () => Promise.resolve(fakeObject) });
     const delivery = await recordsWithStorage.getSelfDocument(principal, metadata[0]!.id);
     expect(delivery.headers).toMatchObject({ "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" });
+  });
+
+  it("enriches the exact pre-0011 Identity Foundation row without replacing its identity or mapping", async () => {
+    const importer = new NotionStaffImporter(db);
+    const canonicalId = createCanonicalId<"staff_member">();
+    const mappingId = createCanonicalId<"legacy_id_mapping">();
+    const at = "2026-08-19T00:00:00.000Z";
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(canonicalId, "Legacy Identity", at, at),
+      db.prepare(`INSERT INTO legacy_id_mappings(id,source_system,source_scope,legacy_id,entity_kind,canonical_id,created_at,created_by,metadata_json) VALUES(?,'notion','staff-db-enrich','legacy-page','staff_member',?,?,NULL,'{}')`).bind(mappingId, canonicalId, at),
+    ]);
+    const source = staff("legacy-page", "Legacy Identity", "Active", { email: "legacy@example.com", department: "Academy", functions: [{ label: "Teacher", legacyId: "fn-teacher" }], sourceCreatedAt: "2024-01-02T03:04:05.000Z", sourceUpdatedAt: "2026-08-18T09:10:11.000Z" });
+    const plan = await importer.plan("staff-db-enrich", [source]);
+    expect(plan.items[0]).toMatchObject({ action: "enrich", canonicalId });
+    await expect(importer.apply(plan)).resolves.toEqual({ created: 0, enriched: 1, unchanged: 0, sourceValues: 2, documents: 0 });
+    const enriched = await db.prepare(`SELECT source_created_at,source_updated_at FROM workforce_staff_members WHERE id=?`).bind(canonicalId).first<Record<string, unknown>>();
+    expect(enriched).toMatchObject({ source_created_at: source.sourceCreatedAt, source_updated_at: source.sourceUpdatedAt });
+    const retry = await importer.plan("staff-db-enrich", [source]);
+    expect(retry.items[0]).toMatchObject({ action: "unchanged", canonicalId });
+    const mappings = await db.prepare(`SELECT id,canonical_id FROM legacy_id_mappings WHERE source_system='notion' AND source_scope='staff-db-enrich' AND legacy_id='legacy-page'`).all<{ id: string; canonical_id: string }>();
+    expect(mappings.results).toEqual([{ id: mappingId, canonical_id: canonicalId }]);
+  });
+
+  it("fails closed before broad staff reads when the caller is not authorized", async () => {
+    const principal: AccessPrincipal = { userId: createCanonicalId<"access_user">(), staffMemberId: createCanonicalId<"staff_member">(), externalProvider: "cloudflare_access", externalSubject: "denied", email: "denied@pino.invalid" };
+    const records = new StaffRecordsService(db, { authorize: () => Promise.resolve(), authorizeInternalDirectoryRead: () => Promise.reject(new Error("ACCESS_DENIED")) });
+    await expect(records.listBroad(principal)).rejects.toThrow("ACCESS_DENIED");
+  });
+
+  it("fails closed when a pre-existing identity mismatches or Staff Records data is already populated", async () => {
+    const importer = new NotionStaffImporter(db);
+    const insertLegacy = async (scope: string, pageId: string, label: string, email: string | null) => {
+      const id = createCanonicalId<"staff_member">(); const at = new Date().toISOString();
+      await db.batch([
+        db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(id, label, email, at, at),
+        db.prepare(`INSERT INTO legacy_id_mappings(id,source_system,source_scope,legacy_id,entity_kind,canonical_id,created_at,created_by,metadata_json) VALUES(?,'notion',?,?,'staff_member',?,?,NULL,'{}')`).bind(createCanonicalId<"legacy_id_mapping">(), scope, pageId, id, at),
+      ]);
+    };
+    await insertLegacy("staff-db-identity-mismatch", "identity-mismatch", "Different Person", null);
+    await expect(importer.plan("staff-db-identity-mismatch", [staff("identity-mismatch", "Expected Person", "Active")])).rejects.toThrow("NOTION_STAFF_MAPPING_CONFLICT");
+    await insertLegacy("staff-db-populated-conflict", "populated-conflict", "Expected Person", "old@example.com");
+    await expect(importer.plan("staff-db-populated-conflict", [staff("populated-conflict", "Expected Person", "Active", { email: "new@example.com" })])).rejects.toThrow("NOTION_STAFF_MAPPING_CONFLICT");
+  });
+
+  it("creates canonical UUIDv7 document IDs once and stabilizes them through persisted legacy mappings", async () => {
+    const importer = new NotionStaffImporter(db); const before = Date.now();
+    const source = staff("mapped-doc-page", "Mapped Document", "Active", { documents: [{ sourceLegacyId: "source-file", name: "front.jpg", side: "front", mimeType: "image/jpeg", byteSize: 10, sha256: "d".repeat(64), extension: "jpg" }] });
+    const plan = await importer.plan("staff-db-mapped-doc", [source]); const documentId = plan.items[0]!.documents[0]!.documentId;
+    const timestamp = Number.parseInt(documentId.replaceAll("-", "").slice(0, 12), 16);
+    expect(timestamp).toBeGreaterThanOrEqual(before); expect(timestamp).toBeLessThanOrEqual(Date.now());
+    await importer.apply(plan);
+    const retry = await importer.plan("staff-db-mapped-doc", [source]);
+    expect(retry.items[0]!.documents[0]).toMatchObject({ documentId, mappingAction: "reuse" });
+    const mapping = await db.prepare(`SELECT entity_kind,canonical_id,metadata_json FROM legacy_id_mappings WHERE entity_kind='staff_document' AND canonical_id=?`).bind(documentId).first<Record<string, unknown>>();
+    expect(mapping).toMatchObject({ entity_kind: "staff_document", canonical_id: documentId });
+    expect(JSON.parse(String(mapping?.metadata_json))).toMatchObject({ staffMemberId: plan.items[0]!.canonicalId, sourceScope: "staff-db-mapped-doc", sourcePageId: "mapped-doc-page" });
+  });
+
+  it("detects source-value and document metadata/provenance corruption even when row counts match", async () => {
+    const importer = new NotionStaffImporter(db);
+    const source = staff("verify-corruption", "Verify Corruption", "Active", { functions: [{ label: "Teacher", legacyId: "teacher" }], documents: [{ sourceLegacyId: "verify-file", name: "front.jpg", side: "front", mimeType: "image/jpeg", byteSize: 12, sha256: "e".repeat(64), extension: "jpg", sourceCreatedAt: "2026-08-01T00:00:00.000Z", sourceUpdatedAt: "2026-08-02T00:00:00.000Z" }] });
+    const plan = await importer.plan("staff-db-verify-corruption", [source]); await importer.apply(plan);
+    const id = plan.items[0]!.canonicalId;
+    const sourceRow = await db.prepare(`SELECT id,provenance_json FROM workforce_staff_source_values WHERE staff_member_id=? AND field_kind='function'`).bind(id).first<{ id: string; provenance_json: string }>();
+    await db.prepare(`UPDATE workforce_staff_source_values SET provenance_json='{"sourceSystem":"notion","sourceScope":"wrong"}' WHERE id=?`).bind(sourceRow!.id).run();
+    await expect(importer.verify(plan)).rejects.toThrow("NOTION_STAFF_VERIFY_SOURCE_VALUE_CONFLICT");
+    await db.prepare(`UPDATE workforce_staff_source_values SET provenance_json=? WHERE id=?`).bind(sourceRow!.provenance_json, sourceRow!.id).run();
+    await db.prepare(`UPDATE workforce_staff_documents SET mime_type='image/png' WHERE staff_member_id=?`).bind(id).run();
+    await expect(importer.verify(plan)).rejects.toThrow("NOTION_STAFF_VERIFY_DOCUMENT_CONFLICT");
   });
 
   it("fails closed on malformed dates and conflicting document inventory", () => {

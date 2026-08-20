@@ -15,6 +15,8 @@ ALTER TABLE workforce_staff_members ADD COLUMN start_date TEXT;
 ALTER TABLE workforce_staff_members ADD COLUMN app_access TEXT;
 ALTER TABLE workforce_staff_members ADD COLUMN companion_access INTEGER NOT NULL DEFAULT 0 CHECK (companion_access IN (0, 1));
 ALTER TABLE workforce_staff_members ADD COLUMN source_checksum TEXT CHECK (source_checksum IS NULL OR (length(source_checksum) = 64 AND lower(source_checksum) = source_checksum));
+ALTER TABLE workforce_staff_members ADD COLUMN source_created_at TEXT;
+ALTER TABLE workforce_staff_members ADD COLUMN source_updated_at TEXT;
 
 CREATE UNIQUE INDEX idx_workforce_staff_members_email
   ON workforce_staff_members (lower(email)) WHERE email IS NOT NULL AND trim(email) <> '';
