@@ -1,12 +1,13 @@
 import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import type { AuditEvent } from "../../../platform/audit/audit-event";
 import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { evaluateFeatureAuthorization, evaluateSurfaceEntitlement } from "../domain/authorization";
-import { getPermissionDefinition } from "../domain/permission-registry";
+import { getPermissionDefinition, PERMISSION_REGISTRY } from "../domain/permission-registry";
 import type {
   AccessPrincipal,
   AccessResourceContext,
@@ -36,11 +37,7 @@ export class AccessService {
     if (!byEmail) principalUnknown();
     if (byEmail.provider_subject !== null && byEmail.provider_subject !== identity.subject) principalUnknown();
     if (byEmail.provider_subject === null) {
-      const bound = await this.repository.bindProviderSubject(
-        parseCanonicalId(byEmail.identity_id),
-        identity.subject,
-        boundAt,
-      );
+      const bound = await this.repository.bindProviderSubject(parseCanonicalId(byEmail.identity_id), identity.subject, boundAt);
       if (!bound) {
         const raced = await this.repository.findIdentityBySubject(identity.subject);
         if (!raced || raced.user_id !== byEmail.user_id) principalUnknown();
@@ -112,6 +109,23 @@ export class AccessService {
     return this.repository.listRoles();
   }
 
+  async getRole(principal: AccessPrincipal, roleId: CanonicalId<"access_role">, resource: AccessResourceContext): Promise<unknown> {
+    await this.authorize(principal, "access.role.view", resource);
+    const role = await this.repository.getRoleDetail(roleId);
+    if (!role) notFound("Role not found");
+    return role;
+  }
+
+  async listPermissionRegistry(principal: AccessPrincipal, resource: AccessResourceContext): Promise<unknown[]> {
+    await this.authorize(principal, "access.role.view", resource);
+    return PERMISSION_REGISTRY.map((definition) => ({ ...definition, allowedScopes: [...definition.allowedScopes] }));
+  }
+
+  async listAudit(principal: AccessPrincipal, resource: AccessResourceContext, limit = 100): Promise<unknown[]> {
+    await this.authorize(principal, "access.audit.view", resource);
+    return this.repository.listAccessAudit(Math.max(1, Math.min(250, Math.trunc(limit))));
+  }
+
   async createRole(
     context: RequestContext,
     principal: AccessPrincipal,
@@ -149,6 +163,47 @@ export class AccessService {
     return id;
   }
 
+  async duplicateRole(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    sourceRoleId: CanonicalId<"access_role">,
+    input: { roleKey: string; displayName: string; description?: string | null },
+  ): Promise<CanonicalId<"access_role">> {
+    await this.authorize(principal, "access.role.create", {});
+    const source = await this.repository.getRole(sourceRoleId);
+    if (!source) notFound("Source role not found");
+    if (source.roleKey === "founder") protectedFounder("Founder cannot be duplicated");
+    if (source.status !== "active") conflict("Archived roles cannot be duplicated");
+    const roleKey = normalizeRoleKey(input.roleKey);
+    if (roleKey === "founder") protectedFounder();
+    const displayName = requiredLabel(input.displayName, 120, "Role display name");
+    const description = input.description === undefined ? source.description : optionalText(input.description, 1000);
+    const id = createCanonicalId<"access_role">();
+    const at = new Date().toISOString();
+    const statements = [
+      this.db.prepare(`
+        INSERT INTO access_roles (
+          id, role_key, display_name, role_type, status, description, created_at, updated_at, archived_at
+        ) VALUES (?, ?, ?, 'custom', 'active', ?, ?, ?, NULL)
+      `).bind(id, roleKey, displayName, description, at, at),
+      this.db.prepare(`
+        INSERT INTO access_role_permissions (role_id, permission_id, granted_at)
+        SELECT ?, permission_id, ? FROM access_role_permissions WHERE role_id = ?
+      `).bind(id, at, sourceRoleId),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(
+        context,
+        "ACCESS_ROLE_CREATED",
+        "access_role",
+        id,
+        { roleKey, displayName, duplicatedFromRoleId: sourceRoleId },
+        { type: "user", id: principal.userId },
+        at,
+      )),
+    ];
+    await commitConflictSafe(this.db, statements, "Role could not be duplicated");
+    return id;
+  }
+
   async updateRole(
     context: RequestContext,
     principal: AccessPrincipal,
@@ -160,63 +215,48 @@ export class AccessService {
     if (!role) notFound("Role not found");
     if (role.roleType !== "custom" || role.roleKey === "founder") protectedFounder();
     if (role.status !== "active") conflict("Archived roles cannot be edited");
+    if (await this.roleAssignedToUser(roleId, principal.userId)) protectedFounder("A user cannot edit a role currently assigned to themselves");
     const displayName = input.displayName === undefined ? role.displayName : requiredLabel(input.displayName, 120, "Role display name");
-    const description = input.description === undefined ? undefined : optionalText(input.description, 1000);
+    const description = input.description === undefined ? role.description : optionalText(input.description, 1000);
     const permissionKeys = input.permissionKeys === undefined ? undefined : validatePermissionKeys(input.permissionKeys);
     const at = new Date().toISOString();
     const updateSql = input.expectedUpdatedAt
-      ? `UPDATE access_roles SET display_name = ?, description = COALESCE(?, description), updated_at = ? WHERE id = ? AND updated_at = ?`
-      : `UPDATE access_roles SET display_name = ?, description = COALESCE(?, description), updated_at = ? WHERE id = ?`;
+      ? `UPDATE access_roles SET display_name = ?, description = ?, updated_at = ? WHERE id = ? AND status = 'active' AND updated_at = ?`
+      : `UPDATE access_roles SET display_name = ?, description = ?, updated_at = ? WHERE id = ? AND status = 'active'`;
     const updateArgs = input.expectedUpdatedAt
-      ? [displayName, description ?? null, at, roleId, input.expectedUpdatedAt]
-      : [displayName, description ?? null, at, roleId];
+      ? [displayName, description, at, roleId, input.expectedUpdatedAt]
+      : [displayName, description, at, roleId];
     const statements: D1PreparedStatement[] = [this.db.prepare(updateSql).bind(...updateArgs)];
     if (permissionKeys) {
       statements.push(
-        this.db.prepare(`DELETE FROM access_role_permissions WHERE role_id = ?`).bind(roleId),
+        this.db.prepare(`
+          DELETE FROM access_role_permissions
+          WHERE role_id = ? AND EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND updated_at = ?)
+        `).bind(roleId, roleId, at),
         ...permissionKeys.map((key) => this.db.prepare(`
           INSERT INTO access_role_permissions (role_id, permission_id, granted_at)
-          SELECT ?, id, ? FROM access_permissions WHERE permission_key = ?
-        `).bind(roleId, at, key)),
+          SELECT ?, p.id, ? FROM access_permissions p
+          WHERE p.permission_key = ? AND EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND updated_at = ?)
+        `).bind(roleId, at, key, roleId, at)),
       );
     }
-    statements.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(
-      context,
-      "ACCESS_ROLE_UPDATED",
-      "access_role",
-      roleId,
-      { displayName, ...(permissionKeys ? { permissionKeys } : {}) },
-      { type: "user", id: principal.userId },
-      at,
-    )));
+    const event = createAuditEvent(context, "ACCESS_ROLE_UPDATED", "access_role", roleId, { displayName, description, ...(permissionKeys ? { permissionKeys } : {}) }, { type: "user", id: principal.userId }, at);
+    statements.push(prepareConditionalAudit(this.db, event, "EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND updated_at = ?)", [roleId, at]));
     const results = await new D1AtomicWriter(this.db).commit(statements);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Role was changed by another request");
   }
 
-  async archiveRole(
-    context: RequestContext,
-    principal: AccessPrincipal,
-    roleId: CanonicalId<"access_role">,
-  ): Promise<void> {
+  async archiveRole(context: RequestContext, principal: AccessPrincipal, roleId: CanonicalId<"access_role">): Promise<void> {
     await this.authorize(principal, "access.role.archive", {});
     const role = await this.repository.getRole(roleId);
     if (!role) notFound("Role not found");
     if (role.roleType !== "custom" || role.roleKey === "founder") protectedFounder();
+    if (await this.roleAssignedToUser(roleId, principal.userId)) protectedFounder("A user cannot archive a role currently assigned to themselves");
     const at = new Date().toISOString();
+    const event = createAuditEvent(context, "ACCESS_ROLE_ARCHIVED", "access_role", roleId, { roleKey: role.roleKey }, { type: "user", id: principal.userId }, at);
     const statements = [
-      this.db.prepare(`
-        UPDATE access_roles SET status = 'archived', archived_at = ?, updated_at = ?
-        WHERE id = ? AND status = 'active'
-      `).bind(at, at, roleId),
-      new AuditRepository(this.db).prepareAppend(createAuditEvent(
-        context,
-        "ACCESS_ROLE_ARCHIVED",
-        "access_role",
-        roleId,
-        { roleKey: role.roleKey },
-        { type: "user", id: principal.userId },
-        at,
-      )),
+      this.db.prepare(`UPDATE access_roles SET status = 'archived', archived_at = ?, updated_at = ? WHERE id = ? AND status = 'active'`).bind(at, at, roleId),
+      prepareConditionalAudit(this.db, event, "EXISTS (SELECT 1 FROM access_roles WHERE id = ? AND archived_at = ?)", [roleId, at]),
     ];
     const results = await new D1AtomicWriter(this.db).commit(statements);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Role is already archived");
@@ -235,6 +275,7 @@ export class AccessService {
     },
   ): Promise<CanonicalId<"access_role_assignment">> {
     await this.authorize(principal, "access.role.assign", scopeResource(input.scopeType, input.scopeId));
+    if (input.userId === principal.userId) protectedFounder("Self-assignment of roles is denied");
     const role = await this.repository.getRole(input.roleId);
     if (!role) notFound("Role not found");
     if (role.status !== "active") conflict("Archived roles cannot be assigned");
@@ -242,9 +283,7 @@ export class AccessService {
     validateScope(input.scopeType, input.scopeId);
     const at = new Date().toISOString();
     const effectiveFrom = input.effectiveFrom ?? at;
-    if (input.effectiveUntil !== undefined && input.effectiveUntil !== null && input.effectiveUntil <= effectiveFrom) {
-      invalid("effectiveUntil must be later than effectiveFrom");
-    }
+    if (input.effectiveUntil !== undefined && input.effectiveUntil !== null && input.effectiveUntil <= effectiveFrom) invalid("effectiveUntil must be later than effectiveFrom");
     const id = createCanonicalId<"access_role_assignment">();
     const statements = [
       this.db.prepare(`
@@ -253,25 +292,13 @@ export class AccessService {
           status, created_at, created_by_user_id, removed_at, removed_by_user_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL, NULL)
       `).bind(id, input.userId, input.roleId, input.scopeType, input.scopeId, effectiveFrom, input.effectiveUntil ?? null, at, principal.userId),
-      new AuditRepository(this.db).prepareAppend(createAuditEvent(
-        context,
-        "ACCESS_ROLE_ASSIGNED",
-        "access_role_assignment",
-        id,
-        { userId: input.userId, roleId: input.roleId, scopeType: input.scopeType, scopeId: input.scopeId },
-        { type: "user", id: principal.userId },
-        at,
-      )),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "ACCESS_ROLE_ASSIGNED", "access_role_assignment", id, { userId: input.userId, roleId: input.roleId, scopeType: input.scopeType, scopeId: input.scopeId }, { type: "user", id: principal.userId }, at)),
     ];
     await commitConflictSafe(this.db, statements, "Role assignment conflicts with an existing active assignment");
     return id;
   }
 
-  async removeRoleAssignment(
-    context: RequestContext,
-    principal: AccessPrincipal,
-    assignmentId: CanonicalId<"access_role_assignment">,
-  ): Promise<void> {
+  async removeRoleAssignment(context: RequestContext, principal: AccessPrincipal, assignmentId: CanonicalId<"access_role_assignment">): Promise<void> {
     const assignment = await this.db.prepare(`
       SELECT a.id, a.user_id userId, a.scope_type scopeType, a.scope_id scopeId, r.role_key roleKey
       FROM access_role_assignments a JOIN access_roles r ON r.id = a.role_id
@@ -279,23 +306,13 @@ export class AccessService {
     `).bind(assignmentId).first<{ id: string; userId: string; scopeType: AccessScopeType; scopeId: string | null; roleKey: string }>();
     if (!assignment) notFound("Role assignment not found");
     await this.authorize(principal, "access.role.assign", scopeResource(assignment.scopeType, assignment.scopeId ? parseCanonicalId(assignment.scopeId) : null));
+    if (assignment.userId === principal.userId) protectedFounder("Removing your own role assignment is denied");
     if (assignment.roleKey === "founder" && !(await this.isFounder(principal))) protectedFounder();
     const at = new Date().toISOString();
+    const event = createAuditEvent(context, "ACCESS_ROLE_REMOVED", "access_role_assignment", assignmentId, { userId: assignment.userId, roleKey: assignment.roleKey }, { type: "user", id: principal.userId }, at);
     const statements = [
-      this.db.prepare(`
-        UPDATE access_role_assignments
-        SET status = 'removed', removed_at = ?, removed_by_user_id = ?
-        WHERE id = ? AND status = 'active'
-      `).bind(at, principal.userId, assignmentId),
-      new AuditRepository(this.db).prepareAppend(createAuditEvent(
-        context,
-        "ACCESS_ROLE_REMOVED",
-        "access_role_assignment",
-        assignmentId,
-        { userId: assignment.userId, roleKey: assignment.roleKey },
-        { type: "user", id: principal.userId },
-        at,
-      )),
+      this.db.prepare(`UPDATE access_role_assignments SET status = 'removed', removed_at = ?, removed_by_user_id = ? WHERE id = ? AND status = 'active'`).bind(at, principal.userId, assignmentId),
+      prepareConditionalAudit(this.db, event, "EXISTS (SELECT 1 FROM access_role_assignments WHERE id = ? AND removed_at = ?)", [assignmentId, at]),
     ];
     try {
       const results = await new D1AtomicWriter(this.db).commit(statements);
@@ -306,35 +323,18 @@ export class AccessService {
     }
   }
 
-  async setUserStatus(
-    context: RequestContext,
-    principal: AccessPrincipal,
-    userId: CanonicalId<"access_user">,
-    status: "active" | "suspended",
-    reason?: string,
-  ): Promise<void> {
+  async setUserStatus(context: RequestContext, principal: AccessPrincipal, userId: CanonicalId<"access_user">, status: "active" | "suspended", reason?: string): Promise<void> {
     await this.authorize(principal, "access.user.manage", {});
-    if (status === "suspended" && principal.userId === userId) protectedFounder("Self-suspension is denied");
+    if (principal.userId === userId) protectedFounder("Changing your own access status is denied");
     if (status === "suspended" && (!reason || !reason.trim())) invalid("Suspend reason is required");
     const targetFounder = await this.userIsFounder(userId);
     if (targetFounder && !(await this.isFounder(principal))) protectedFounder();
     const at = new Date().toISOString();
-    const event = status === "active" ? "ACCESS_USER_ACTIVATED" : "ACCESS_USER_SUSPENDED";
+    const eventName = status === "active" ? "ACCESS_USER_ACTIVATED" : "ACCESS_USER_SUSPENDED";
+    const event = createAuditEvent(context, eventName, "access_user", userId, { reason: status === "suspended" ? reason!.trim().slice(0, 1000) : null }, { type: "user", id: principal.userId }, at);
     const statements = [
-      this.db.prepare(`
-        UPDATE access_users
-        SET status = ?, updated_at = ?, suspended_at = ?, suspension_reason = ?
-        WHERE id = ? AND status <> ?
-      `).bind(status, at, status === "suspended" ? at : null, status === "suspended" ? reason!.trim().slice(0, 1000) : null, userId, status),
-      new AuditRepository(this.db).prepareAppend(createAuditEvent(
-        context,
-        event,
-        "access_user",
-        userId,
-        { reason: status === "suspended" ? reason!.trim().slice(0, 1000) : null },
-        { type: "user", id: principal.userId },
-        at,
-      )),
+      this.db.prepare(`UPDATE access_users SET status = ?, updated_at = ?, suspended_at = ?, suspension_reason = ? WHERE id = ? AND status <> ?`).bind(status, at, status === "suspended" ? at : null, status === "suspended" ? reason!.trim().slice(0, 1000) : null, userId, status),
+      prepareConditionalAudit(this.db, event, "EXISTS (SELECT 1 FROM access_users WHERE id = ? AND updated_at = ? AND status = ?)", [userId, at, status]),
     ];
     try {
       const results = await new D1AtomicWriter(this.db).commit(statements);
@@ -351,12 +351,13 @@ export class AccessService {
   }
 
   private async userIsFounder(userId: CanonicalId<"access_user">): Promise<boolean> {
-    const row = await this.db.prepare(`
-      SELECT 1 present
-      FROM access_role_assignments a JOIN access_roles r ON r.id = a.role_id
-      WHERE a.user_id = ? AND a.status = 'active' AND r.role_key = 'founder'
-      LIMIT 1
-    `).bind(userId).first<{ present: number }>();
+    const row = await this.db.prepare(`SELECT 1 present FROM access_role_assignments a JOIN access_roles r ON r.id = a.role_id WHERE a.user_id = ? AND a.status = 'active' AND r.role_key = 'founder' LIMIT 1`).bind(userId).first<{ present: number }>();
+    return Boolean(row);
+  }
+
+  private async roleAssignedToUser(roleId: CanonicalId<"access_role">, userId: CanonicalId<"access_user">): Promise<boolean> {
+    const now = new Date().toISOString();
+    const row = await this.db.prepare(`SELECT 1 present FROM access_role_assignments WHERE role_id = ? AND user_id = ? AND status = 'active' AND effective_from <= ? AND (effective_until IS NULL OR effective_until > ?) LIMIT 1`).bind(roleId, userId, now, now).first<{ present: number }>();
     return Boolean(row);
   }
 }
@@ -366,29 +367,24 @@ function validatePermissionKeys(keys: readonly string[]): string[] {
   for (const key of unique) if (!getPermissionDefinition(key)) invalid(`Unknown permission key: ${key}`);
   return unique.sort();
 }
-
 function normalizeRoleKey(value: string): string {
   const normalized = value.trim().toLowerCase();
   if (!/^[a-z][a-z0-9._-]{1,95}$/.test(normalized)) invalid("Role key must be a stable lowercase machine key");
   return normalized;
 }
-
 function requiredLabel(value: string, max: number, name: string): string {
   const trimmed = value.trim();
   if (!trimmed || trimmed.length > max) invalid(`${name} is invalid`);
   return trimmed;
 }
-
 function optionalText(value: string | null | undefined, max: number): string | null {
   if (value === null || value === undefined || !value.trim()) return null;
   return value.trim().slice(0, max);
 }
-
 function validateScope(scopeType: AccessScopeType, scopeId: CanonicalId | null): void {
   if (scopeType === "GLOBAL" && scopeId !== null) invalid("GLOBAL assignments must not have a scopeId");
   if (scopeType !== "GLOBAL" && scopeId === null) invalid(`${scopeType} assignments require a canonical scopeId`);
 }
-
 function scopeResource(scopeType: AccessScopeType, scopeId: CanonicalId | null): AccessResourceContext {
   validateScope(scopeType, scopeId);
   if (scopeType === "GLOBAL") return {};
@@ -396,27 +392,16 @@ function scopeResource(scopeType: AccessScopeType, scopeId: CanonicalId | null):
   if (scopeType === "PATH") return { pathId: scopeId as CanonicalId<"path_program"> };
   return { runningClassId: scopeId as CanonicalId<"running_class"> };
 }
-
+function prepareConditionalAudit(db: D1Database, event: AuditEvent, conditionSql: string, conditionArgs: unknown[]): D1PreparedStatement {
+  return db.prepare(`INSERT INTO audit_events (id, occurred_at, request_id, actor_type, actor_id, action, subject_type, subject_id, outcome, environment, payload_json, schema_version) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${conditionSql}`).bind(event.id, event.occurredAt, event.requestId, event.actorType, event.actorId, event.action, event.subjectType, event.subjectId, event.outcome, event.environment, JSON.stringify(event.payload), event.schemaVersion, ...conditionArgs);
+}
 async function commitConflictSafe(db: D1Database, statements: D1PreparedStatement[], message: string): Promise<void> {
   try { await new D1AtomicWriter(db).commit(statements); }
   catch (cause) { throw new DomainError({ code: ErrorCode.AccessAssignmentConflict, message, category: "conflict", httpStatus: 409, cause }); }
 }
-
-function invalid(message: string): never {
-  throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 });
-}
-function conflict(message: string): never {
-  throw new DomainError({ code: ErrorCode.Conflict, message, category: "conflict", httpStatus: 409 });
-}
-function notFound(message: string): never {
-  throw new DomainError({ code: ErrorCode.NotFound, message, category: "not_found", httpStatus: 404 });
-}
-function principalUnknown(): never {
-  throw new DomainError({ code: ErrorCode.AccessPrincipalUnknown, message: "Authenticated identity is not provisioned", category: "unauthorized", httpStatus: 403 });
-}
-function userInactive(): never {
-  throw new DomainError({ code: ErrorCode.AccessUserInactive, message: "User access is not active", category: "forbidden", httpStatus: 403 });
-}
-function protectedFounder(message = "Founder recovery authority is protected"): never {
-  throw new DomainError({ code: ErrorCode.AccessProtectedFounder, message, category: "forbidden", httpStatus: 403 });
-}
+function invalid(message: string): never { throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 }); }
+function conflict(message: string): never { throw new DomainError({ code: ErrorCode.Conflict, message, category: "conflict", httpStatus: 409 }); }
+function notFound(message: string): never { throw new DomainError({ code: ErrorCode.NotFound, message, category: "not_found", httpStatus: 404 }); }
+function principalUnknown(): never { throw new DomainError({ code: ErrorCode.AccessPrincipalUnknown, message: "Authenticated identity is not provisioned", category: "unauthorized", httpStatus: 403 }); }
+function userInactive(): never { throw new DomainError({ code: ErrorCode.AccessUserInactive, message: "User access is not active", category: "forbidden", httpStatus: 403 }); }
+function protectedFounder(message = "Founder recovery authority is protected"): never { throw new DomainError({ code: ErrorCode.AccessProtectedFounder, message, category: "forbidden", httpStatus: 403 }); }
