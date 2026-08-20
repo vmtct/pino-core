@@ -22,6 +22,17 @@ interface GrantRow {
   contextual_policy: string | null;
 }
 
+export interface AccessRoleRecord {
+  id: string;
+  roleKey: string;
+  displayName: string;
+  roleType: "system" | "custom";
+  status: "active" | "archived";
+  description: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export class AccessRepository {
   constructor(private readonly db: D1Database) {}
 
@@ -107,12 +118,27 @@ export class AccessRepository {
   async listUsers(): Promise<unknown[]> {
     const rows = await this.db.prepare(`
       SELECT u.id, u.staff_member_id staffMemberId, u.status, u.created_at createdAt,
-             u.updated_at updatedAt, i.normalized_email email
+             u.updated_at updatedAt, i.normalized_email email,
+             COALESCE((
+               SELECT json_group_array(json_object(
+                 'assignmentId', a.id,
+                 'roleId', r.id,
+                 'roleKey', r.role_key,
+                 'roleName', r.display_name,
+                 'scopeType', a.scope_type,
+                 'scopeId', a.scope_id,
+                 'effectiveFrom', a.effective_from,
+                 'effectiveUntil', a.effective_until
+               ))
+               FROM access_role_assignments a
+               JOIN access_roles r ON r.id = a.role_id
+               WHERE a.user_id = u.id AND a.status = 'active'
+             ), '[]') assignmentsJson
       FROM access_users u
       LEFT JOIN access_user_external_identities i ON i.user_id = u.id AND i.provider = 'cloudflare_access'
       ORDER BY i.normalized_email, u.id
-    `).all();
-    return rows.results;
+    `).all<Record<string, unknown> & { assignmentsJson: string }>();
+    return rows.results.map((row) => ({ ...row, assignments: JSON.parse(row.assignmentsJson), assignmentsJson: undefined }));
   }
 
   async listRoles(): Promise<unknown[]> {
@@ -138,11 +164,34 @@ export class AccessRepository {
     return rows.results.map((row) => row.permission_key);
   }
 
-  async getRole(roleId: CanonicalId<"access_role">): Promise<{ id: string; roleKey: string; displayName: string; roleType: string; status: string } | null> {
+  async getRole(roleId: CanonicalId<"access_role">): Promise<AccessRoleRecord | null> {
     return this.db.prepare(`
-      SELECT id, role_key roleKey, display_name displayName, role_type roleType, status
+      SELECT id, role_key roleKey, display_name displayName, role_type roleType, status,
+             description, created_at createdAt, updated_at updatedAt
       FROM access_roles WHERE id = ?
-    `).bind(roleId).first();
+    `).bind(roleId).first<AccessRoleRecord>();
+  }
+
+  async getRoleDetail(roleId: CanonicalId<"access_role">): Promise<(AccessRoleRecord & { permissionKeys: string[] }) | null> {
+    const role = await this.getRole(roleId);
+    if (!role) return null;
+    const permissionKeys = role.roleType === "system" && role.roleKey === "founder"
+      ? PERMISSION_REGISTRY.map((definition) => definition.key)
+      : await this.listRolePermissions(roleId);
+    return { ...role, permissionKeys };
+  }
+
+  async listAccessAudit(limit: number): Promise<unknown[]> {
+    const rows = await this.db.prepare(`
+      SELECT id, occurred_at occurredAt, request_id requestId, actor_type actorType,
+             actor_id actorId, action, subject_type subjectType, subject_id subjectId,
+             outcome, payload_json payloadJson
+      FROM audit_events
+      WHERE action LIKE 'ACCESS_%'
+      ORDER BY occurred_at DESC, id DESC
+      LIMIT ?
+    `).bind(limit).all<Record<string, unknown> & { payloadJson: string }>();
+    return rows.results.map((row) => ({ ...row, payload: JSON.parse(row.payloadJson), payloadJson: undefined }));
   }
 
   async countOtherActiveFounderUsers(userId: CanonicalId<"access_user">): Promise<number> {
