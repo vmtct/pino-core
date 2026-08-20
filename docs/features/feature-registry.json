@@ -73,6 +73,25 @@
       "surfaces": ["pino-core"]
     },
     {
+      "featureId": "workforce-staff-records",
+      "title": "Workforce Staff Records",
+      "specPath": "docs/features/approved/workforce-staff-records.md",
+      "supplementalPaths": ["docs/founder-workforce-cutover-amendment-2026-08-20.md"],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": ["docs/features/approved/workforce-staff-records.md"],
+      "readinessStatus": "READY_FOR_CODEX",
+      "handoffPath": "docs/features/approved/workforce-staff-records-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [
+        {"featureId": "workforce-identity-foundation", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "tos-access-control", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+      ],
+      "surfaces": ["pino-core", "pino-team-os"]
+    },
+    {
       "featureId": "policy-center",
       "title": "Founder Policy Center",
       "specPath": "docs/features/approved/policy-center.md",

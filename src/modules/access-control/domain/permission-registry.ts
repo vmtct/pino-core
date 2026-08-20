@@ -26,6 +26,12 @@ export const PERMISSION_REGISTRY = [
   permission("workforce.absence.report", "workforce", "Report absence", "Report own workforce absence.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.support.request", "workforce", "Request workforce support", "Request support for own workforce context.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
 
+  permission("staff.schedule.view_self", "staff", "View own schedule", "View the authenticated staff member's current compatibility schedule.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("staff.profile.view_self", "staff", "View own profile", "View the authenticated staff member's operational profile.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("staff.profile.update_self", "staff", "Update own profile", "Update allowed fields on the authenticated staff member's operational profile.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("staff.timekeeping.view_self", "staff", "View own timekeeping", "View the authenticated staff member's timekeeping history.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("staff.timekeeping.record_self", "staff", "Record own timekeeping", "Record check-in or check-out for the authenticated staff member.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+
   permission("session.attendance.submit", "session", "Submit attendance", "Submit attendance for an authorized operational session context.", "mutation", "TOS", ALL_SCOPES),
   permission("session.evidence.submit", "session", "Submit evidence", "Submit learning evidence for an authorized operational session context.", "mutation", "TOS", ALL_SCOPES),
   permission("student.profile.view", "student", "View student profile", "View the permitted student learning profile context.", "read", "BOTH", ALL_SCOPES),
