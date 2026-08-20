@@ -8,8 +8,7 @@
     "afterwork": 3003,
     "pinoria": 3004,
     "afterworkTosReview": 3005,
-    "tosAdaptiveReview": 3006,
-    "tosShellFoundationReview": 3007
+    "tosAdaptiveReview": 3006
   },
   "repos": {
     "pino-core": {
@@ -114,18 +113,6 @@
       "featureId": null,
       "governanceReadiness": null,
       "governanceExemptReason": "Founder-approved app-local presentation shell prototype; no canonical business behavior, backend contract, or implementation authority"
-    },
-    {
-      "key": "tos-shell-foundation",
-      "label": "TOS Shell Foundation",
-      "repo": "pino-team-os",
-      "branch": "chore/tos-shell-foundation-v1",
-      "route": "/prototype/tos-shell-foundation",
-      "port": 3007,
-      "badge": "LOCAL REVIEW / MAIN-BOUND UI FOUNDATION",
-      "featureId": null,
-      "governanceReadiness": null,
-      "governanceExemptReason": "app-local presentation foundation review; no canonical business behavior or Core feature authority"
     },
     {
       "key": "afterwork-public",
