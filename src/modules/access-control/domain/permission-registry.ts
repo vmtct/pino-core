@@ -1,0 +1,55 @@
+import type { PermissionDefinition } from "./types";
+
+const ALL_SCOPES = ["GLOBAL", "CENTER", "PATH", "RUNNING_CLASS"] as const;
+const GLOBAL_ONLY = ["GLOBAL"] as const;
+
+export const PERMISSION_REGISTRY = [
+  permission("team.bo.access", "team", "Back Office access", "Enter the PINO Team Back Office surface. Feature actions still require their own permission.", "read", "BO", ALL_SCOPES),
+
+  permission("access.user.view", "access", "View users", "View canonical access users and their assignments.", "read", "BO", ALL_SCOPES),
+  permission("access.user.manage", "access", "Manage users", "Activate or suspend canonical access users.", "mutation", "BO", GLOBAL_ONLY),
+  permission("access.role.view", "access", "View roles", "View access roles and permission membership.", "read", "BO", ALL_SCOPES),
+  permission("access.role.create", "access", "Create roles", "Create configurable custom roles.", "mutation", "BO", ALL_SCOPES),
+  permission("access.role.edit", "access", "Edit roles", "Edit configurable custom roles and permission membership.", "mutation", "BO", ALL_SCOPES),
+  permission("access.role.archive", "access", "Archive roles", "Archive configurable custom roles.", "mutation", "BO", ALL_SCOPES),
+  permission("access.role.assign", "access", "Assign roles", "Assign or remove roles for canonical users.", "mutation", "BO", ALL_SCOPES),
+  permission("access.audit.view", "access", "View access audit", "View privileged access administration history.", "read", "BO", ALL_SCOPES),
+
+  permission("workforce.plan.view", "workforce", "View workforce plans", "View workforce planning state.", "read", "BO", ALL_SCOPES),
+  permission("workforce.plan.edit", "workforce", "Edit workforce plans", "Edit workforce planning state within assigned scope.", "mutation", "BO", ALL_SCOPES),
+  permission("workforce.plan.publish", "workforce", "Publish workforce plans", "Publish workforce plans within assigned scope.", "mutation", "BO", ALL_SCOPES),
+  permission("workforce.assignment.assign", "workforce", "Assign workforce", "Create or change workforce assignments.", "mutation", "BO", ALL_SCOPES),
+  permission("workforce.policy.manage", "workforce", "Manage workforce policy", "Manage canonical Workforce policy through the approved policy boundary.", "mutation", "BO", GLOBAL_ONLY),
+
+  permission("workforce.availability.submit", "workforce", "Submit availability", "Submit own workforce availability.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.preference.submit", "workforce", "Submit preference", "Submit own workforce preferences.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.absence.report", "workforce", "Report absence", "Report own workforce absence.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.support.request", "workforce", "Request workforce support", "Request support for own workforce context.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+
+  permission("session.attendance.submit", "session", "Submit attendance", "Submit attendance for an authorized operational session context.", "mutation", "TOS", ALL_SCOPES),
+  permission("session.evidence.submit", "session", "Submit evidence", "Submit learning evidence for an authorized operational session context.", "mutation", "TOS", ALL_SCOPES),
+  permission("student.profile.view", "student", "View student profile", "View the permitted student learning profile context.", "read", "BOTH", ALL_SCOPES),
+] as const satisfies readonly PermissionDefinition[];
+
+const registryByKey = new Map<string, PermissionDefinition>(PERMISSION_REGISTRY.map((definition) => [definition.key, definition]));
+
+export function getPermissionDefinition(key: string): PermissionDefinition | null {
+  return registryByKey.get(key) ?? null;
+}
+
+export function isPermissionApplicableToSurface(definition: PermissionDefinition, surface: "TOS" | "BO"): boolean {
+  return definition.surfaceApplicability === "BOTH" || definition.surfaceApplicability === surface;
+}
+
+function permission(
+  key: string,
+  domain: string,
+  displayLabel: string,
+  description: string,
+  accessKind: "read" | "mutation",
+  surfaceApplicability: "TOS" | "BO" | "BOTH",
+  allowedScopes: readonly ("GLOBAL" | "CENTER" | "PATH" | "RUNNING_CLASS")[],
+  contextualPolicy: "SELF_STAFF_ONLY" | null = null,
+): PermissionDefinition {
+  return { key, domain, displayLabel, description, accessKind, surfaceApplicability, allowedScopes, contextualPolicy };
+}
