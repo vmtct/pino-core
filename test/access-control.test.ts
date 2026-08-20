@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
-import { evaluateFeatureAuthorization, evaluateSurfaceEntitlement } from "../src/modules/access-control/domain/authorization";
+import { evaluateFeatureAuthorization } from "../src/modules/access-control/domain/authorization";
 import type { AccessPrincipal, EffectiveGrant, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
 
@@ -87,7 +87,7 @@ describe("TOS Access Control runtime", () => {
     });
   });
 
-  it("enforces exact scopes and GLOBAL-only permission constraints", async () => {
+  it("enforces exact scopes and GLOBAL-only permission constraints", () => {
     const principal = syntheticPrincipal();
     const centerA = createCanonicalId<"center">();
     const centerB = createCanonicalId<"center">();
