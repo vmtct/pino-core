@@ -91,7 +91,7 @@ describe("Access Control security regressions", () => {
     });
   });
 
-  it("blocks self-assignment and editing a role currently granting the actor access", async () => {
+  it("blocks self-assignment and editing a role currently or prospectively assigned to the actor", async () => {
     const user = await createUser("self-escalation@pino.invalid");
     const adminRole = await service.createRole(context(), founder, {
       roleKey: uniqueKey("self-admin"),
@@ -99,18 +99,44 @@ describe("Access Control security regressions", () => {
       permissionKeys: ["access.role.assign", "access.role.edit", "team.bo.access"],
     });
     await service.assignRole(context(), founder, { userId: user.userId, roleId: adminRole, scopeType: "GLOBAL", scopeId: null });
-    const otherRole = await service.createRole(context(), founder, {
-      roleKey: uniqueKey("extra-role"),
-      displayName: "Extra role",
+    const futureRole = await service.createRole(context(), founder, {
+      roleKey: uniqueKey("future-role"),
+      displayName: "Future role",
       permissionKeys: ["access.user.view"],
     });
+    await service.assignRole(context(), founder, {
+      userId: user.userId,
+      roleId: futureRole,
+      scopeType: "GLOBAL",
+      scopeId: null,
+      effectiveFrom: "2099-01-01T00:00:00.000Z",
+    });
 
-    await expect(service.assignRole(context(), user.principal, { userId: user.userId, roleId: otherRole, scopeType: "GLOBAL", scopeId: null })).rejects.toMatchObject({
+    await expect(service.assignRole(context(), user.principal, { userId: user.userId, roleId: futureRole, scopeType: "GLOBAL", scopeId: null })).rejects.toMatchObject({
       code: "ACCESS_PROTECTED_FOUNDER",
     });
-    await expect(service.updateRole(context(), user.principal, adminRole, { permissionKeys: ["access.role.assign", "access.role.edit", "access.user.manage", "team.bo.access"] })).rejects.toMatchObject({
-      code: "ACCESS_PROTECTED_FOUNDER",
-    });
+    await expect(service.updateRole(context(), user.principal, futureRole, {
+      permissionKeys: ["access.user.manage"],
+      expectedUpdatedAt: "2099-01-01T00:00:00.000Z",
+    })).rejects.toMatchObject({ code: "ACCESS_PROTECTED_FOUNDER" });
+  });
+
+  it("requires permanent GLOBAL Founder assignments", async () => {
+    const user = await createUser("scoped-founder@pino.invalid");
+    const centerId = createCanonicalId<"center">();
+    await expect(service.assignRole(context(), founder, {
+      userId: user.userId,
+      roleId: founderRoleId,
+      scopeType: "CENTER",
+      scopeId: centerId,
+    })).rejects.toMatchObject({ code: "ACCESS_PROTECTED_FOUNDER" });
+    await expect(service.assignRole(context(), founder, {
+      userId: user.userId,
+      roleId: founderRoleId,
+      scopeType: "GLOBAL",
+      scopeId: null,
+      effectiveUntil: "2099-01-01T00:00:00.000Z",
+    })).rejects.toMatchObject({ code: "ACCESS_PROTECTED_FOUNDER" });
   });
 
   it("does not count a future Founder assignment as a current recovery path", async () => {
@@ -134,6 +160,25 @@ describe("Access Control security regressions", () => {
     await expect(db.prepare(`UPDATE access_users SET status='suspended' WHERE id=?`).bind(founder.userId).run()).rejects.toThrow(/last active founder user/i);
   });
 
+  it("requires optimistic concurrency for privileged role edits and emits no success audit on stale writes", async () => {
+    const roleId = await service.createRole(context(), founder, {
+      roleKey: uniqueKey("stale-role"),
+      displayName: "Stale role",
+      permissionKeys: ["access.user.view"],
+    });
+    const initial = await roleUpdatedAt(roleId);
+    await service.updateRole(context(), founder, roleId, { displayName: "Fresh role", expectedUpdatedAt: initial });
+    const updated = await roleUpdatedAt(roleId);
+    expect(updated >= initial).toBe(true);
+
+    const before = await auditCount("ACCESS_ROLE_UPDATED", roleId);
+    await expect(service.updateRole(context(), founder, roleId, { displayName: "Stale overwrite", expectedUpdatedAt: initial })).rejects.toMatchObject({
+      code: "PLATFORM_CONFLICT",
+    });
+    const after = await auditCount("ACCESS_ROLE_UPDATED", roleId);
+    expect(after).toBe(before);
+  });
+
   it("fails closed when persisted permission metadata drifts from the canonical registry", async () => {
     const original = await db.prepare(`SELECT display_label FROM access_permissions WHERE permission_key='team.bo.access'`).first<{ display_label: string }>();
     await db.prepare(`UPDATE access_permissions SET display_label='DRIFTED' WHERE permission_key='team.bo.access'`).run();
@@ -151,6 +196,16 @@ async function createUser(email: string): Promise<{ userId: CanonicalId<"access_
   const now = new Date().toISOString();
   await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, now, now).run();
   return { userId, principal: principal(userId, null, email) };
+}
+
+async function roleUpdatedAt(roleId: CanonicalId<"access_role">): Promise<string> {
+  const row = await db.prepare(`SELECT updated_at updatedAt FROM access_roles WHERE id=?`).bind(roleId).first<{ updatedAt: string }>();
+  return row!.updatedAt;
+}
+
+async function auditCount(action: string, subjectId: CanonicalId): Promise<number> {
+  const row = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action=? AND subject_id=?`).bind(action, subjectId).first<{ count: number }>();
+  return Number(row?.count ?? 0);
 }
 
 function principal(userId: CanonicalId<"access_user">, staffMemberId: CanonicalId<"staff_member"> | null, email: string): AccessPrincipal {
