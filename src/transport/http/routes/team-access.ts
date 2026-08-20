@@ -1,0 +1,197 @@
+import type { RequestContext } from "../../../app/request-context";
+import { AccessService } from "../../../modules/access-control/application/access-service";
+import { ensureFounderBootstrap } from "../../../modules/access-control/application/bootstrap";
+import type { AccessResourceContext, TeamSurface } from "../../../modules/access-control/domain/types";
+import { verifyCloudflareAccessJwt } from "../../../modules/access-control/infrastructure/cloudflare/access-jwt-verifier";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
+import { parseCanonicalId } from "../../../platform/ids/canonical-id";
+
+interface TeamAccessEnv {
+  PINO_BOOTSTRAP_FOUNDER_EMAIL?: string;
+  CF_ACCESS_TEAM_DOMAIN?: string;
+  CF_ACCESS_TOS_AUD?: string;
+  CF_ACCESS_BO_AUD?: string;
+}
+
+export async function teamAccess(request: Request, env: Env, context: RequestContext): Promise<Response> {
+  const config = env as Env & TeamAccessEnv;
+  await ensureFounderBootstrap(env.DB, context, config.PINO_BOOTSTRAP_FOUNDER_EMAIL);
+
+  const surface = resolveSurface(request, env.APP_ENV);
+  const identity = await verifyCloudflareAccessJwt(
+    request.headers.get("Cf-Access-Jwt-Assertion"),
+    surface,
+    {
+      teamDomain: requiredConfig(config.CF_ACCESS_TEAM_DOMAIN, "CF_ACCESS_TEAM_DOMAIN"),
+      tosAudience: requiredConfig(config.CF_ACCESS_TOS_AUD, "CF_ACCESS_TOS_AUD"),
+      boAudience: requiredConfig(config.CF_ACCESS_BO_AUD, "CF_ACCESS_BO_AUD"),
+    },
+  );
+  const service = new AccessService(env.DB);
+  const principal = await service.resolvePrincipal(identity);
+  const resource = parseResourceContext(new URL(request.url));
+
+  // StaffMember lifecycle authority is intentionally not duplicated inside Access Control.
+  // Until an owning StaffMember runtime supplies server-side ACTIVE proof, TOS entry fails closed.
+  const staffMemberProof = null;
+  await service.authorizeSurface(principal, surface, resource, staffMemberProof);
+
+  const url = new URL(request.url);
+  const path = url.pathname.replace(/^\/v1\/team\/access\/?/, "");
+  if (request.method === "GET" && (path === "" || path === "context")) {
+    const projection = await service.getEntitlementProjection(principal, resource, staffMemberProof);
+    return json({
+      data: {
+        userId: principal.userId,
+        staffMemberId: principal.staffMemberId,
+        email: principal.email,
+        surface,
+        entitlement: projection,
+      },
+    });
+  }
+
+  if (surface !== "BO") forbidden("Access administration is available only in BO");
+
+  if (request.method === "GET" && path === "users") {
+    return json({ data: await service.listUsers(principal, resource) });
+  }
+  if (request.method === "GET" && path === "roles") {
+    return json({ data: await service.listRoles(principal, resource) });
+  }
+  if (request.method === "POST" && path === "roles") {
+    const body = await objectBody(request);
+    const id = await service.createRole(context, principal, {
+      roleKey: stringField(body.roleKey),
+      displayName: stringField(body.displayName),
+      ...(body.description === undefined ? {} : { description: nullableString(body.description) }),
+      ...(body.permissionKeys === undefined ? {} : { permissionKeys: stringArray(body.permissionKeys) }),
+    });
+    return json({ data: { id } }, 201);
+  }
+
+  const roleMatch = /^roles\/([0-9a-f-]{36})$/.exec(path);
+  if (roleMatch && request.method === "PATCH") {
+    const body = await objectBody(request);
+    await service.updateRole(context, principal, parseCanonicalId<"access_role">(roleMatch[1]!), {
+      ...(body.displayName === undefined ? {} : { displayName: stringField(body.displayName) }),
+      ...(body.description === undefined ? {} : { description: nullableString(body.description) }),
+      ...(body.permissionKeys === undefined ? {} : { permissionKeys: stringArray(body.permissionKeys) }),
+      ...(body.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: stringField(body.expectedUpdatedAt) }),
+    });
+    return json({ data: { id: roleMatch[1] } });
+  }
+
+  const archiveMatch = /^roles\/([0-9a-f-]{36})\/archive$/.exec(path);
+  if (archiveMatch && request.method === "POST") {
+    await service.archiveRole(context, principal, parseCanonicalId<"access_role">(archiveMatch[1]!));
+    return json({ data: { id: archiveMatch[1], status: "archived" } });
+  }
+
+  if (request.method === "POST" && path === "assignments") {
+    const body = await objectBody(request);
+    const scopeType = scopeTypeField(body.scopeType);
+    const scopeId = scopeType === "GLOBAL" ? null : parseCanonicalId(stringField(body.scopeId));
+    const id = await service.assignRole(context, principal, {
+      userId: parseCanonicalId<"access_user">(stringField(body.userId)),
+      roleId: parseCanonicalId<"access_role">(stringField(body.roleId)),
+      scopeType,
+      scopeId,
+      ...(body.effectiveFrom === undefined ? {} : { effectiveFrom: stringField(body.effectiveFrom) }),
+      ...(body.effectiveUntil === undefined ? {} : { effectiveUntil: nullableString(body.effectiveUntil) }),
+    });
+    return json({ data: { id } }, 201);
+  }
+
+  const removeAssignmentMatch = /^assignments\/([0-9a-f-]{36})\/remove$/.exec(path);
+  if (removeAssignmentMatch && request.method === "POST") {
+    await service.removeRoleAssignment(context, principal, parseCanonicalId<"access_role_assignment">(removeAssignmentMatch[1]!));
+    return json({ data: { id: removeAssignmentMatch[1], status: "removed" } });
+  }
+
+  const userStatusMatch = /^users\/([0-9a-f-]{36})\/(activate|suspend)$/.exec(path);
+  if (userStatusMatch && request.method === "POST") {
+    const body = await objectBody(request);
+    const status = userStatusMatch[2] === "activate" ? "active" : "suspended";
+    await service.setUserStatus(
+      context,
+      principal,
+      parseCanonicalId<"access_user">(userStatusMatch[1]!),
+      status,
+      body.reason === undefined ? undefined : stringField(body.reason),
+    );
+    return json({ data: { id: userStatusMatch[1], status } });
+  }
+
+  throw new DomainError({ code: ErrorCode.NotFound, message: "Team Access operation not found", category: "not_found", httpStatus: 404 });
+}
+
+function resolveSurface(request: Request, environment: string): TeamSurface {
+  const host = new URL(request.url).hostname.toLowerCase();
+  if (host === "tos.pinohouse.art") return "TOS";
+  if (host === "bo.pinohouse.art") return "BO";
+  if (environment !== "production") {
+    const local = request.headers.get("x-pino-team-surface")?.toUpperCase();
+    if (local === "TOS" || local === "BO") return local;
+  }
+  throw new DomainError({
+    code: ErrorCode.AccessSurfaceDenied,
+    message: "Request host is not an approved PINO Team surface",
+    category: "forbidden",
+    httpStatus: 403,
+  });
+}
+
+function parseResourceContext(url: URL): AccessResourceContext {
+  const context: AccessResourceContext = {};
+  const centerId = url.searchParams.get("centerId");
+  const pathId = url.searchParams.get("pathId");
+  const runningClassId = url.searchParams.get("runningClassId");
+  const targetStaffMemberId = url.searchParams.get("targetStaffMemberId");
+  if (centerId) context.centerId = parseCanonicalId<"center">(centerId);
+  if (pathId) context.pathId = parseCanonicalId<"path_program">(pathId);
+  if (runningClassId) context.runningClassId = parseCanonicalId<"running_class">(runningClassId);
+  if (targetStaffMemberId) context.targetStaffMemberId = parseCanonicalId<"staff_member">(targetStaffMemberId);
+  return context;
+}
+
+function requiredConfig(value: string | undefined, name: string): string {
+  if (!value?.trim()) {
+    throw new DomainError({ code: ErrorCode.DatabaseUnavailable, message: `${name} is not configured`, category: "infrastructure", httpStatus: 503 });
+  }
+  return value.trim();
+}
+
+async function objectBody(request: Request): Promise<Record<string, unknown>> {
+  let value: unknown;
+  try { value = await request.json(); } catch { invalid("Request body must be valid JSON"); }
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Request body must be an object");
+  return value as Record<string, unknown>;
+}
+
+function stringField(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) invalid("Required string is missing");
+  return value.trim();
+}
+function nullableString(value: unknown): string | null {
+  if (value === null) return null;
+  return stringField(value);
+}
+function stringArray(value: unknown): string[] {
+  if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) invalid("Expected an array of strings");
+  return value as string[];
+}
+function scopeTypeField(value: unknown): "GLOBAL" | "CENTER" | "PATH" | "RUNNING_CLASS" {
+  if (value === "GLOBAL" || value === "CENTER" || value === "PATH" || value === "RUNNING_CLASS") return value;
+  invalid("Invalid access scope type");
+}
+function invalid(message: string): never {
+  throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 });
+}
+function forbidden(message: string): never {
+  throw new DomainError({ code: ErrorCode.AccessSurfaceDenied, message, category: "forbidden", httpStatus: 403 });
+}
+function json(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
+}
