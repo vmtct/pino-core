@@ -63,6 +63,40 @@ This approval is a **business-baseline checkpoint**, not full Workforce implemen
 
 `workforce-scheduling` remains `PROPOSAL_ONLY` until its remaining F3/F4/F6 and handoff gaps are closed, including publish/correction semantics, cutoffs, revision/concurrency/idempotency behavior, exact service-level vocabulary, override reasons, policy payloads/composition, and any concrete Room dependency.
 
+### 2.1 Canonical StaffMember migration from Notion
+
+Founder approves migration/provisioning of the currently operating PINO staff population from the existing Notion Staff dataset into canonical Core `StaffMember` identity as the bridge needed to complete protected TOS integration.
+
+Approved migration semantics:
+
+- `StaffMember` is owned by the Workforce domain in `pino-core`; `User` remains owned by Access Control;
+- `User != StaffMember` remains an invariant even when the same person has both records;
+- every migrated StaffMember receives a new canonical Core opaque UUIDv7 identity;
+- the source Notion Staff record ID is retained only as a legacy/external mapping and must never become the canonical StaffMember ID;
+- migration/provisioning must be idempotent and must fail closed on ambiguous or conflicting mappings rather than silently creating duplicate canonical staff identities;
+- migration of StaffMember identity does not automatically migrate unrelated HR/payroll/scheduling fields that are not part of the approved narrow StaffMember foundation;
+- a StaffMember may exist without a User; TOS access still requires a separately provisioned ACTIVE User, the canonical User↔StaffMember link, and effective TOS/BOTH permissions;
+- a User may exist without a StaffMember; such a User does not gain TOS entry merely because the User exists;
+- the Founder must have a real StaffMember record when participating operationally in TOS. If the Founder is already represented in the source Staff dataset, migrate that real record; if not, provision one explicit real StaffMember record through the Workforce identity process. Access bootstrap must not fabricate it;
+- User↔StaffMember linking must be explicit and server-authoritative. Email/name similarity may assist migration review but is not by itself canonical identity or authorization proof;
+- after the StaffMember identity cutover is verified, Core becomes authoritative for StaffMember identity/lifecycle used by Access/TOS. Notion may continue temporarily for explicitly unmigrated staff/ops fields, but it must not remain a competing canonical StaffMember identity store;
+- no production migration is authorized by this decision alone. Exact mapping, dry-run evidence, rollback/repair handling, and production cutover require the normal runtime handoff and release gates.
+
+This decision intentionally creates a narrow **Workforce Identity Foundation** path before full Workforce Scheduling. It is meant to break the dependency cycle where Access needs authoritative ACTIVE StaffMember proof while full Workforce Scheduling itself still depends on Access integration.
+
+The narrow foundation may include only what is required for canonical staff identity and Access proof, such as:
+
+```text
+StaffMember
+StaffCapability where required for the approved identity slice
+legacy Notion Staff mapping
+User <-> StaffMember link contract
+ACTIVE / INACTIVE lifecycle
+server-side ACTIVE StaffMember proof for Access
+```
+
+It must not silently expand into monthly TE planning, weekly PA scheduling, CoverageDemand, ShiftTemplate policy runtime, payroll, leave entitlement, timesheets, generic HR, or production TOS UI.
+
 ## 3. Policy Center placement
 
 Founder approves the canonical Team Platform placement:
@@ -108,10 +142,13 @@ The current implementation sequence should therefore resolve as:
 ```text
 Center Identity canonical main
 -> Access Control PARTIAL canonical main
--> real StaffMember foundation / Workforce readiness
+-> Workforce Identity Foundation
+   -> migrate/provision real StaffMember identities from Notion
+   -> link canonical User <-> StaffMember explicitly
+   -> provide authoritative ACTIVE StaffMember proof
 -> Founder + staff TOS integration proof
--> Workforce bounded runtime slices
 -> Access Control LOCAL_INTEGRATED evidence
+-> Workforce bounded scheduling/runtime slices after remaining governance closes
 -> Policy Center in BO / System / Policies
 -> Learning / Journal / Achievement Founder review
 ```
