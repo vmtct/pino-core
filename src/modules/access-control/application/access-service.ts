@@ -215,17 +215,15 @@ export class AccessService {
     if (!role) notFound("Role not found");
     if (role.roleType !== "custom" || role.roleKey === "founder") protectedFounder();
     if (role.status !== "active") conflict("Archived roles cannot be edited");
-    if (await this.roleAssignedToUser(roleId, principal.userId)) protectedFounder("A user cannot edit a role currently assigned to themselves");
+    if (await this.roleAssignedToUser(roleId, principal.userId)) protectedFounder("A user cannot edit a role assigned to themselves");
+    if (!input.expectedUpdatedAt) invalid("expectedUpdatedAt is required for privileged role edits");
+    const expectedUpdatedAt = canonicalInstant(input.expectedUpdatedAt, "expectedUpdatedAt");
     const displayName = input.displayName === undefined ? role.displayName : requiredLabel(input.displayName, 120, "Role display name");
     const description = input.description === undefined ? role.description : optionalText(input.description, 1000);
     const permissionKeys = input.permissionKeys === undefined ? undefined : validatePermissionKeys(input.permissionKeys);
     const at = new Date().toISOString();
-    const updateSql = input.expectedUpdatedAt
-      ? `UPDATE access_roles SET display_name = ?, description = ?, updated_at = ? WHERE id = ? AND status = 'active' AND updated_at = ?`
-      : `UPDATE access_roles SET display_name = ?, description = ?, updated_at = ? WHERE id = ? AND status = 'active'`;
-    const updateArgs = input.expectedUpdatedAt
-      ? [displayName, description, at, roleId, input.expectedUpdatedAt]
-      : [displayName, description, at, roleId];
+    const updateSql = `UPDATE access_roles SET display_name = ?, description = ?, updated_at = ? WHERE id = ? AND status = 'active' AND updated_at = ?`;
+    const updateArgs = [displayName, description, at, roleId, expectedUpdatedAt];
     const statements: D1PreparedStatement[] = [this.db.prepare(updateSql).bind(...updateArgs)];
     if (permissionKeys) {
       statements.push(
@@ -251,7 +249,7 @@ export class AccessService {
     const role = await this.repository.getRole(roleId);
     if (!role) notFound("Role not found");
     if (role.roleType !== "custom" || role.roleKey === "founder") protectedFounder();
-    if (await this.roleAssignedToUser(roleId, principal.userId)) protectedFounder("A user cannot archive a role currently assigned to themselves");
+    if (await this.roleAssignedToUser(roleId, principal.userId)) protectedFounder("A user cannot archive a role assigned to themselves");
     const at = new Date().toISOString();
     const event = createAuditEvent(context, "ACCESS_ROLE_ARCHIVED", "access_role", roleId, { roleKey: role.roleKey }, { type: "user", id: principal.userId }, at);
     const statements = [
@@ -282,8 +280,14 @@ export class AccessService {
     if (role.roleKey === "founder" && !(await this.isFounder(principal))) protectedFounder();
     validateScope(input.scopeType, input.scopeId);
     const at = new Date().toISOString();
-    const effectiveFrom = input.effectiveFrom ?? at;
-    if (input.effectiveUntil !== undefined && input.effectiveUntil !== null && input.effectiveUntil <= effectiveFrom) invalid("effectiveUntil must be later than effectiveFrom");
+    const effectiveFrom = input.effectiveFrom === undefined ? at : canonicalInstant(input.effectiveFrom, "effectiveFrom");
+    const effectiveUntil = input.effectiveUntil === undefined || input.effectiveUntil === null
+      ? null
+      : canonicalInstant(input.effectiveUntil, "effectiveUntil");
+    if (effectiveUntil !== null && effectiveUntil <= effectiveFrom) invalid("effectiveUntil must be later than effectiveFrom");
+    if (role.roleKey === "founder" && (input.scopeType !== "GLOBAL" || input.scopeId !== null || effectiveUntil !== null)) {
+      protectedFounder("Founder assignments must be permanent GLOBAL assignments");
+    }
     const id = createCanonicalId<"access_role_assignment">();
     const statements = [
       this.db.prepare(`
@@ -291,7 +295,7 @@ export class AccessService {
           id, user_id, role_id, scope_type, scope_id, effective_from, effective_until,
           status, created_at, created_by_user_id, removed_at, removed_by_user_id
         ) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, NULL, NULL)
-      `).bind(id, input.userId, input.roleId, input.scopeType, input.scopeId, effectiveFrom, input.effectiveUntil ?? null, at, principal.userId),
+      `).bind(id, input.userId, input.roleId, input.scopeType, input.scopeId, effectiveFrom, effectiveUntil, at, principal.userId),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "ACCESS_ROLE_ASSIGNED", "access_role_assignment", id, { userId: input.userId, roleId: input.roleId, scopeType: input.scopeType, scopeId: input.scopeId }, { type: "user", id: principal.userId }, at)),
     ];
     await commitConflictSafe(this.db, statements, "Role assignment conflicts with an existing active assignment");
@@ -347,17 +351,28 @@ export class AccessService {
 
   private async isFounder(principal: AccessPrincipal): Promise<boolean> {
     const grants = await this.repository.listEffectiveGrants(principal.userId, new Date().toISOString());
-    return grants.some((grant) => grant.roleKey === "founder" && grant.roleType === "system");
+    return grants.some((grant) => grant.roleKey === "founder" && grant.roleType === "system" && grant.scopeType === "GLOBAL" && grant.scopeId === null);
   }
 
   private async userIsFounder(userId: CanonicalId<"access_user">): Promise<boolean> {
-    const row = await this.db.prepare(`SELECT 1 present FROM access_role_assignments a JOIN access_roles r ON r.id = a.role_id WHERE a.user_id = ? AND a.status = 'active' AND r.role_key = 'founder' LIMIT 1`).bind(userId).first<{ present: number }>();
+    const now = new Date().toISOString();
+    const row = await this.db.prepare(`
+      SELECT 1 present
+      FROM access_role_assignments a JOIN access_roles r ON r.id = a.role_id
+      WHERE a.user_id = ? AND a.status = 'active' AND r.role_key = 'founder'
+        AND a.scope_type = 'GLOBAL' AND a.scope_id IS NULL AND a.effective_until IS NULL
+        AND a.effective_from <= ?
+      LIMIT 1
+    `).bind(userId, now).first<{ present: number }>();
     return Boolean(row);
   }
 
   private async roleAssignedToUser(roleId: CanonicalId<"access_role">, userId: CanonicalId<"access_user">): Promise<boolean> {
-    const now = new Date().toISOString();
-    const row = await this.db.prepare(`SELECT 1 present FROM access_role_assignments WHERE role_id = ? AND user_id = ? AND status = 'active' AND effective_from <= ? AND (effective_until IS NULL OR effective_until > ?) LIMIT 1`).bind(roleId, userId, now, now).first<{ present: number }>();
+    const row = await this.db.prepare(`
+      SELECT 1 present FROM access_role_assignments
+      WHERE role_id = ? AND user_id = ? AND status = 'active'
+      LIMIT 1
+    `).bind(roleId, userId).first<{ present: number }>();
     return Boolean(row);
   }
 }
@@ -391,6 +406,13 @@ function scopeResource(scopeType: AccessScopeType, scopeId: CanonicalId | null):
   if (scopeType === "CENTER") return { centerId: scopeId as CanonicalId<"center"> };
   if (scopeType === "PATH") return { pathId: scopeId as CanonicalId<"path_program"> };
   return { runningClassId: scopeId as CanonicalId<"running_class"> };
+}
+function canonicalInstant(value: string, name: string): string {
+  const parsed = Date.parse(value);
+  if (!Number.isFinite(parsed)) invalid(`${name} must be a valid UTC instant`);
+  const canonical = new Date(parsed).toISOString();
+  if (canonical !== value) invalid(`${name} must use canonical UTC ISO format`);
+  return canonical;
 }
 function prepareConditionalAudit(db: D1Database, event: AuditEvent, conditionSql: string, conditionArgs: unknown[]): D1PreparedStatement {
   return db.prepare(`INSERT INTO audit_events (id, occurred_at, request_id, actor_type, actor_id, action, subject_type, subject_id, outcome, environment, payload_json, schema_version) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${conditionSql}`).bind(event.id, event.occurredAt, event.requestId, event.actorType, event.actorId, event.action, event.subjectType, event.subjectId, event.outcome, event.environment, JSON.stringify(event.payload), event.schemaVersion, ...conditionArgs);
