@@ -6,6 +6,7 @@ import type {
   AccessScopeType,
   AuthorizationDecision,
   EffectiveGrant,
+  StaffMemberAccessProof,
   TeamSurface,
 } from "./types";
 
@@ -45,9 +46,13 @@ export function evaluateSurfaceEntitlement(
   surface: TeamSurface,
   resource: AccessResourceContext,
   grants: readonly EffectiveGrant[],
+  staffMemberProof: StaffMemberAccessProof | null = null,
 ): AuthorizationDecision {
   if (surface === "TOS") {
     if (!principal.staffMemberId) return { allowed: false, reason: "TOS_STAFF_REQUIRED" };
+    if (!staffMemberProof || staffMemberProof.staffMemberId !== principal.staffMemberId || !staffMemberProof.active) {
+      return { allowed: false, reason: "TOS_STAFF_INACTIVE" };
+    }
 
     for (const grant of grants) {
       const definition = getPermissionDefinition(grant.permissionKey);
