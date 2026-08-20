@@ -12,8 +12,9 @@ export interface PrivateStaffDocumentStorage {
 }
 
 export function staffDocumentObjectKey(staffMemberId: string, documentId: string, side: "front" | "back" | "unspecified", extension: string): string {
-  if (!/^[0-9a-f-]{36}$/.test(staffMemberId) || !/^[0-9a-f-]{36}$/.test(documentId)) throw new TypeError("Invalid canonical document identity");
+  if (!isCanonicalId(staffMemberId) || !isCanonicalId(documentId)) throw new TypeError("Invalid canonical document identity");
   const safeExtension = extension.toLowerCase().replace(/[^a-z0-9]/g, "");
   if (!safeExtension) throw new TypeError("Document extension is required");
   return `staff/${staffMemberId}/government-id/${documentId}-${side}.${safeExtension}`;
 }
+import { isCanonicalId } from "../../../platform/ids/canonical-id";

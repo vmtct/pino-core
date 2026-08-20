@@ -75,6 +75,14 @@ Cover full field inventory, no silent loss, idempotency, duplicate/conflict/bad-
 
 Run `npm run verify`, `npm run verify:feature-contracts`, `npm run verify:migrations:portable`, fresh local D1 apply, and exact-head CI.
 
+The one-time importer application entry point is `NotionStaffImporter` in
+`src/modules/workforce/application/notion-staff-import.ts`. Invoke its phases in order:
+`inventory(sourceScope, records)`, `plan(sourceScope, inventory.records)`, `dryRun(plan)`,
+`apply(plan)`, and `verify(plan)`. `npm run test:workforce-staff-records` exercises all phases
+with adapter-shaped fixtures and makes no network or production-resource calls. A live operator
+must supply records from a separately reviewed read-only Notion extractor; no Notion client or
+credential is embedded in Core.
+
 ## Rollout and rollback safety
 
 Prepare inventory/backup/dry-run/apply/verify/cutover steps only. Before the irreversible authority switch, rollback is code/config rollback plus untouched Notion runtime. After switch, Core is authoritative and Notion remains read-only evidence. No production action is authorized.
