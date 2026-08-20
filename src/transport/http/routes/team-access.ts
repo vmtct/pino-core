@@ -49,12 +49,16 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
 
   if (surface !== "BO") forbidden("Access administration is available only in BO");
 
-  if (request.method === "GET" && path === "users") return json({ data: await service.listUsers(principal, resource) });
-  if (request.method === "GET" && path === "roles") return json({ data: await service.listRoles(principal, resource) });
-  if (request.method === "GET" && path === "permissions") return json({ data: await service.listPermissionRegistry(principal, resource) });
+  // Access admin collections and role definitions are not canonically scoped resources in v1.
+  // Never let caller-supplied query context widen these reads. Until a scoped projection contract
+  // exists, authorize them against empty resource context so only a matching GLOBAL grant can pass.
+  const globalAdminResource: AccessResourceContext = {};
+  if (request.method === "GET" && path === "users") return json({ data: await service.listUsers(principal, globalAdminResource) });
+  if (request.method === "GET" && path === "roles") return json({ data: await service.listRoles(principal, globalAdminResource) });
+  if (request.method === "GET" && path === "permissions") return json({ data: await service.listPermissionRegistry(principal, globalAdminResource) });
   if (request.method === "GET" && path === "audit") {
     const limit = Number(url.searchParams.get("limit") ?? "100");
-    return json({ data: await service.listAudit(principal, resource, Number.isFinite(limit) ? limit : 100) });
+    return json({ data: await service.listAudit(principal, globalAdminResource, Number.isFinite(limit) ? limit : 100) });
   }
 
   if (request.method === "POST" && path === "roles") {
@@ -70,7 +74,7 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
 
   const roleMatch = /^roles\/([0-9a-f-]{36})$/.exec(path);
   if (roleMatch && request.method === "GET") {
-    return json({ data: await service.getRole(principal, parseCanonicalId<"access_role">(roleMatch[1]!), resource) });
+    return json({ data: await service.getRole(principal, parseCanonicalId<"access_role">(roleMatch[1]!), globalAdminResource) });
   }
   if (roleMatch && request.method === "PATCH") {
     const body = await objectBody(request);
