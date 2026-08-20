@@ -1,0 +1,140 @@
+import { DomainError } from "../../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../../platform/errors/error-codes";
+import type { TeamSurface, VerifiedAccessIdentity } from "../../domain/types";
+
+interface JwkSet { keys: JsonWebKey[] }
+interface JwtHeader { alg?: string; kid?: string; typ?: string }
+interface JwtPayload {
+  iss?: string;
+  sub?: string;
+  email?: string;
+  aud?: string | string[];
+  exp?: number;
+  nbf?: number;
+}
+
+const jwksCache = new Map<string, { expiresAt: number; keys: JsonWebKey[] }>();
+const JWKS_TTL_MS = 5 * 60_000;
+
+export interface AccessJwtConfig {
+  teamDomain: string;
+  tosAudience: string;
+  boAudience: string;
+}
+
+export async function verifyCloudflareAccessJwt(
+  assertion: string | null,
+  surface: TeamSurface,
+  config: AccessJwtConfig,
+  nowMs = Date.now(),
+): Promise<VerifiedAccessIdentity> {
+  if (!assertion) authenticationFailed();
+  const parts = assertion.split(".");
+  if (parts.length !== 3) authenticationFailed();
+  const [encodedHeader, encodedPayload, encodedSignature] = parts as [string, string, string];
+  const header = parseJson<JwtHeader>(decodeBase64Url(encodedHeader));
+  const payload = parseJson<JwtPayload>(decodeBase64Url(encodedPayload));
+  if (header.alg !== "RS256" || !header.kid) authenticationFailed();
+
+  const issuer = normalizeTeamDomain(config.teamDomain);
+  const expectedAudience = surface === "TOS" ? config.tosAudience : config.boAudience;
+  if (!expectedAudience.trim()) authenticationFailed();
+  if (payload.iss !== issuer) authenticationFailed();
+  if (!audienceIncludes(payload.aud, expectedAudience)) authenticationFailed();
+  if (!payload.sub || !payload.email) authenticationFailed();
+
+  const nowSeconds = Math.floor(nowMs / 1000);
+  if (!Number.isFinite(payload.exp) || (payload.exp as number) <= nowSeconds) authenticationFailed();
+  if (payload.nbf !== undefined && (!Number.isFinite(payload.nbf) || payload.nbf > nowSeconds)) authenticationFailed();
+
+  const keys = await getJwks(issuer, nowMs);
+  const jwk = keys.find((candidate) => candidate.kid === header.kid);
+  if (!jwk) authenticationFailed();
+  const key = await crypto.subtle.importKey(
+    "jwk",
+    jwk,
+    { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" },
+    false,
+    ["verify"],
+  );
+  const verified = await crypto.subtle.verify(
+    "RSASSA-PKCS1-v1_5",
+    key,
+    decodeBase64UrlBytes(encodedSignature),
+    new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`),
+  );
+  if (!verified) authenticationFailed();
+
+  return {
+    provider: "cloudflare_access",
+    subject: payload.sub,
+    email: normalizeEmail(payload.email),
+    issuer,
+    audience: Array.isArray(payload.aud) ? payload.aud : [payload.aud as string],
+    expiresAt: payload.exp as number,
+  };
+}
+
+async function getJwks(issuer: string, nowMs: number): Promise<JsonWebKey[]> {
+  const cached = jwksCache.get(issuer);
+  if (cached && cached.expiresAt > nowMs) return cached.keys;
+  let response: Response;
+  try {
+    response = await fetch(`${issuer}/cdn-cgi/access/certs`, { headers: { accept: "application/json" } });
+  } catch (cause) {
+    throw new DomainError({
+      code: ErrorCode.AuthenticationFailed,
+      message: "Protected identity verification is unavailable",
+      category: "authentication",
+      httpStatus: 503,
+      cause,
+    });
+  }
+  if (!response.ok) authenticationFailed();
+  const body = await response.json() as Partial<JwkSet>;
+  if (!Array.isArray(body.keys) || body.keys.length === 0) authenticationFailed();
+  jwksCache.set(issuer, { expiresAt: nowMs + JWKS_TTL_MS, keys: body.keys });
+  return body.keys;
+}
+
+function normalizeTeamDomain(value: string): string {
+  const trimmed = value.trim().replace(/\/+$/, "");
+  let url: URL;
+  try { url = new URL(trimmed); } catch { authenticationFailed(); }
+  if (url.protocol !== "https:" || !url.hostname.endsWith(".cloudflareaccess.com")) authenticationFailed();
+  return `${url.protocol}//${url.host}`;
+}
+
+function normalizeEmail(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) || normalized.length > 320) authenticationFailed();
+  return normalized;
+}
+
+function audienceIncludes(value: string | string[] | undefined, expected: string): boolean {
+  return typeof value === "string" ? value === expected : Array.isArray(value) && value.includes(expected);
+}
+
+function decodeBase64Url(value: string): string {
+  return new TextDecoder().decode(decodeBase64UrlBytes(value));
+}
+
+function decodeBase64UrlBytes(value: string): Uint8Array {
+  const base64 = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
+  let binary: string;
+  try { binary = atob(base64); } catch { authenticationFailed(); }
+  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+}
+
+function parseJson<T>(value: string): T {
+  try { return JSON.parse(value) as T; } catch { authenticationFailed(); }
+}
+
+function authenticationFailed(): never {
+  throw new DomainError({
+    code: ErrorCode.AuthenticationFailed,
+    message: "Protected identity could not be verified",
+    category: "authentication",
+    httpStatus: 401,
+  });
+}
