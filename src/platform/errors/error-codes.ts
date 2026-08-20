@@ -25,6 +25,10 @@ export const ErrorCode = {
   SessionWeekdayMismatch: "SESSION_WEEKDAY_MISMATCH",
   SessionSourceUnavailable: "SESSION_SOURCE_UNAVAILABLE",
   SyllabusInvalidLifecycle: "SYLLABUS_INVALID_LIFECYCLE",
+  CenterNotFound: "CENTER_NOT_FOUND",
+  CenterInactive: "CENTER_INACTIVE",
+  CenterTimeZoneInvalid: "CENTER_TIME_ZONE_INVALID",
+  CenterBootstrapConflict: "CENTER_BOOTSTRAP_CONFLICT",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
