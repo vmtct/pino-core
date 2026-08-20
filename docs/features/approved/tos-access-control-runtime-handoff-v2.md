@@ -16,7 +16,7 @@ parent_spec: docs/features/approved/tos-access-control.md
 
 Give a fresh Codex implementation agent one executable greenfield sequence for approved Access Control v1 without importing obsolete staff-migration, dual-auth, or single-surface TOS assumptions.
 
-The approved parent specs are authoritative. If this handoff conflicts with them, stop and follow the newest Founder-approved parent/supplement contract.
+The approved parent specs are authoritative. If this handoff conflicts with them, stop and follow the newest Founder-approved parent/amendment contract.
 
 ## Scope
 
@@ -37,10 +37,10 @@ Implement the canonical Access Control runtime needed for the PINO Team protecte
 Product/security contracts are already approved:
 
 - `docs/features/approved/tos-access-control.md`;
-- `docs/features/approved/tos-access-control-team-surfaces-v1.md`;
+- `docs/team-surface-access-control-v1.md`;
 - `docs/features/approved/tos-access-control-greenfield-bootstrap.md`.
 
-The Team Surface Entitlements supplement is a newer Founder-approved amendment and supersedes conflicting assumptions that TOS is one undifferentiated staff surface.
+The Team Surface Entitlements amendment is a newer Founder-approved contract and supersedes conflicting assumptions that TOS is one undifferentiated staff surface.
 
 Canonical Center identity is a separate runtime prerequisite for real `CENTER` scope relationships, but Access schema/kernel work may begin before Center runtime lands. Unsupported broader scope relationships must deny rather than guess.
 
@@ -67,7 +67,7 @@ RoleAssignment uses exactly one approved scope: `GLOBAL`, `CENTER`, `PATH`, or `
 
 Each staff permission definition includes canonical `surfaceApplicability: TOS | BO | BOTH` in addition to the existing stable permission metadata.
 
-Permission registry includes approved Access and Workforce keys from the parent spec plus `team.bo.access` from the Team Surface Entitlements supplement. `access.user.manage` and `workforce.policy.manage` are GLOBAL-only. Workforce self-service requires `principal.staffMemberId == targetStaffMemberId`.
+Permission registry includes approved Access and Workforce keys from the parent spec plus `team.bo.access` from the Team Surface Entitlements amendment. `access.user.manage` and `workforce.policy.manage` are GLOBAL-only. Workforce self-service requires `principal.staffMemberId == targetStaffMemberId`.
 
 Integrated-v1 applicability:
 
