@@ -11,10 +11,18 @@ import { ensureFounderBootstrap } from "../src/modules/access-control/applicatio
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { authorizeTeamSurfaceWithWorkforceProof } from "../src/transport/http/routes/team-access";
+import { staffDocumentObjectKey } from "../src/modules/workforce/application/private-staff-document-storage";
 
 const db = env.DB;
 
 describe("Workforce Identity Foundation", () => {
+  it("builds private staff document keys only from canonical identities", () => {
+    const staffId = createCanonicalId<"staff_member">();
+    const documentId = createCanonicalId<"staff_document">();
+    expect(staffDocumentObjectKey(staffId, documentId, "front", "JPG"))
+      .toBe(`staff/${staffId}/government-id/${documentId}-front.jpg`);
+    expect(() => staffDocumentObjectKey("not-a-staff-id", documentId, "front", "jpg")).toThrow("Invalid canonical document identity");
+  });
   it("imports exact Notion identity fields with new UUIDv7 IDs and is idempotent", async () => {
     const importer = new NotionStaffImporter(db);
     const source = [{ pageId: "notion-staff-active-1", name: "Nguyen An", employmentStatus: "Active" }];
