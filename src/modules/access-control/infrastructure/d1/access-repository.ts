@@ -138,7 +138,10 @@ export class AccessRepository {
       LEFT JOIN access_user_external_identities i ON i.user_id = u.id AND i.provider = 'cloudflare_access'
       ORDER BY i.normalized_email, u.id
     `).all<Record<string, unknown> & { assignmentsJson: string }>();
-    return rows.results.map((row) => ({ ...row, assignments: JSON.parse(row.assignmentsJson), assignmentsJson: undefined }));
+    return rows.results.map((row) => {
+      const { assignmentsJson, ...user } = row;
+      return { ...user, assignments: parseJsonUnknown(assignmentsJson) };
+    });
   }
 
   async listRoles(): Promise<unknown[]> {
@@ -191,7 +194,10 @@ export class AccessRepository {
       ORDER BY occurred_at DESC, id DESC
       LIMIT ?
     `).bind(limit).all<Record<string, unknown> & { payloadJson: string }>();
-    return rows.results.map((row) => ({ ...row, payload: JSON.parse(row.payloadJson), payloadJson: undefined }));
+    return rows.results.map((row) => {
+      const { payloadJson, ...event } = row;
+      return { ...event, payload: parseJsonUnknown(payloadJson) };
+    });
   }
 
   async countOtherActiveFounderUsers(userId: CanonicalId<"access_user">): Promise<number> {
@@ -222,4 +228,8 @@ function mapGrant(
     surfaceApplicability,
     contextualPolicy,
   };
+}
+
+function parseJsonUnknown(value: string): unknown {
+  return JSON.parse(value);
 }
