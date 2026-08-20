@@ -7,6 +7,7 @@ import { verifyCloudflareAccessJwt } from "../../../modules/access-control/infra
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../../platform/ids/canonical-id";
+import { WorkforceStaffMemberAccessProofProvider } from "../../../modules/workforce/application/staff-member-access-proof-provider";
 
 interface TeamAccessEnv {
   PINO_BOOTSTRAP_FOUNDER_EMAIL?: string;
@@ -36,10 +37,7 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
   const url = new URL(request.url);
   const resource = parseResourceContext(url);
 
-  // StaffMember lifecycle authority is intentionally not duplicated inside Access Control.
-  // Until an owning StaffMember runtime supplies server-side ACTIVE proof, TOS entry fails closed.
-  const staffMemberProof = null;
-  await service.authorizeSurface(principal, surface, resource, staffMemberProof);
+  const staffMemberProof = await authorizeTeamSurfaceWithWorkforceProof(service, env.DB, principal, surface, resource);
 
   const path = url.pathname.replace(/^\/v1\/team\/access\/?/, "");
   if (request.method === "GET" && (path === "" || path === "context")) {
@@ -134,6 +132,20 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
   }
 
   throw new DomainError({ code: ErrorCode.NotFound, message: "Team Access operation not found", category: "not_found", httpStatus: 404 });
+}
+
+export async function authorizeTeamSurfaceWithWorkforceProof(
+  service: AccessService,
+  db: D1Database,
+  principal: Awaited<ReturnType<AccessService["resolvePrincipal"]>>,
+  surface: TeamSurface,
+  resource: AccessResourceContext,
+) {
+  const proof = surface === "TOS" && principal.staffMemberId
+    ? await new WorkforceStaffMemberAccessProofProvider(db).getProof(principal.staffMemberId)
+    : null;
+  await service.authorizeSurface(principal, surface, resource, proof);
+  return proof;
 }
 
 function resolveSurface(request: Request, environment: string): TeamSurface {

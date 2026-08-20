@@ -54,6 +54,25 @@
       "surfaces": ["pino-core", "pino-team-os"]
     },
     {
+      "featureId": "workforce-identity-foundation",
+      "title": "Workforce Identity Foundation",
+      "specPath": "docs/features/approved/workforce-identity-foundation.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": ["docs/features/approved/workforce-identity-foundation.md"],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": "docs/features/approved/workforce-identity-foundation-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [
+        {"featureId": "center-identity", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "tos-access-control", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+      ],
+      "surfaces": ["pino-core"]
+    },
+    {
       "featureId": "policy-center",
       "title": "Founder Policy Center",
       "specPath": "docs/features/approved/policy-center.md",

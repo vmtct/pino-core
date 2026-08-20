@@ -49,6 +49,9 @@ describe("TOS Access Control runtime", () => {
 
   it("allows Founder into TOS only after linking a real active StaffMember and using normal TOS permission semantics", async () => {
     const staffMemberId = createCanonicalId<"staff_member">();
+    const at = new Date().toISOString();
+    await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`)
+      .bind(staffMemberId, "Founder", at, at).run();
     await db.prepare(`UPDATE access_users SET staff_member_id=?, updated_at=? WHERE id=?`)
       .bind(staffMemberId, new Date().toISOString(), founder.userId)
       .run();
@@ -170,6 +173,7 @@ async function createStaffUser(email: string): Promise<{ userId: ReturnType<type
   const subject = `subject-${userId}`;
   const now = new Date().toISOString();
   await db.batch([
+    db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(staffMemberId, email, now, now),
     db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, now, now),
     db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(identityId, userId, subject, email, now, now),
   ]);
