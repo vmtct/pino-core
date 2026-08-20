@@ -29,7 +29,7 @@ Governance version: **2026-08-17**
 | `running-classes-current` — Running Classes Current State | [RECONSTRUCTED](./current/running-classes.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `session-management-current` — Session Management Current State | [RECONSTRUCTED](./current/session-management.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `syllabus-current` — Syllabus Current State | [RECONSTRUCTED](./current/syllabus.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
-| `tos-access-control` — TOS Access Control | [APPROVED](./approved/tos-access-control.md) | NOT_STARTED | INHERITED_COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/tos-access-control-runtime-handoff-v2.md) |
+| `tos-access-control` — TOS Access Control | [APPROVED](./approved/tos-access-control.md) | PARTIAL | INHERITED_COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/tos-access-control-runtime-handoff-v2.md) |
 | `workforce-scheduling` — Workforce Scheduling | [PROPOSED](./proposals/workforce-scheduling.md) | NOT_STARTED | IN_PROGRESS | **PROPOSAL_ONLY** | NOT_READY |
 
 ## Delivery rule

@@ -1,7 +1,7 @@
 ---
 title: TOS Access Control Greenfield Bootstrap
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 canonical_repo: pino-core
 authority: Founder-approved clarification for greenfield TOS bootstrap
 surfaces: pino-team-os

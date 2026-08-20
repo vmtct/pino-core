@@ -1,7 +1,7 @@
 ---
 title: TOS Access Control Foundation
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 canonical_repo: pino-core
 authority: Founder-approved direct implementation authority
 surfaces: pino-team-os
