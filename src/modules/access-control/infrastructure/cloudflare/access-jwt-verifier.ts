@@ -92,10 +92,15 @@ async function getJwks(issuer: string, nowMs: number): Promise<JsonWebKey[]> {
     });
   }
   if (!response.ok) authenticationFailed();
-  const body = await response.json() as Partial<JwkSet>;
-  if (!Array.isArray(body.keys) || body.keys.length === 0) authenticationFailed();
+  const body: unknown = await response.json();
+  if (!isJwkSet(body)) authenticationFailed();
   jwksCache.set(issuer, { expiresAt: nowMs + JWKS_TTL_MS, keys: body.keys });
   return body.keys;
+}
+
+function isJwkSet(value: unknown): value is JwkSet {
+  if (typeof value !== "object" || value === null || !("keys" in value)) return false;
+  return Array.isArray(value.keys) && value.keys.length > 0;
 }
 
 function normalizeTeamDomain(value: string): string {
