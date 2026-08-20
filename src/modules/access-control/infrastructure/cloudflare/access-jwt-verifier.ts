@@ -64,7 +64,7 @@ export async function verifyCloudflareAccessJwt(
     "RSASSA-PKCS1-v1_5",
     key,
     decodeBase64UrlBuffer(encodedSignature),
-    new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`),
+    new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`).buffer,
   );
   if (!verified) authenticationFailed();
 
