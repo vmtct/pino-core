@@ -1,0 +1,176 @@
+import { parseCanonicalId, type CanonicalId } from "../../../../platform/ids/canonical-id";
+import { PERMISSION_REGISTRY } from "../../domain/permission-registry";
+import type { AccessPrincipal, EffectiveGrant } from "../../domain/types";
+
+interface IdentityRow {
+  identity_id: string;
+  user_id: string;
+  staff_member_id: string | null;
+  user_status: string;
+  provider_subject: string | null;
+  normalized_email: string;
+}
+
+interface GrantRow {
+  role_id: string;
+  role_key: string;
+  role_type: "system" | "custom";
+  scope_type: "GLOBAL" | "CENTER" | "PATH" | "RUNNING_CLASS";
+  scope_id: string | null;
+  permission_key: string | null;
+  surface_applicability: "TOS" | "BO" | "BOTH" | null;
+  contextual_policy: string | null;
+}
+
+export class AccessRepository {
+  constructor(private readonly db: D1Database) {}
+
+  async findIdentityBySubject(subject: string): Promise<IdentityRow | null> {
+    return this.db.prepare(`
+      SELECT i.id identity_id, i.user_id, u.staff_member_id, u.status user_status,
+             i.provider_subject, i.normalized_email
+      FROM access_user_external_identities i
+      JOIN access_users u ON u.id = i.user_id
+      WHERE i.provider = 'cloudflare_access' AND i.provider_subject = ?
+    `).bind(subject).first<IdentityRow>();
+  }
+
+  async findIdentityByEmail(email: string): Promise<IdentityRow | null> {
+    return this.db.prepare(`
+      SELECT i.id identity_id, i.user_id, u.staff_member_id, u.status user_status,
+             i.provider_subject, i.normalized_email
+      FROM access_user_external_identities i
+      JOIN access_users u ON u.id = i.user_id
+      WHERE i.provider = 'cloudflare_access' AND i.normalized_email = ?
+    `).bind(email).first<IdentityRow>();
+  }
+
+  async bindProviderSubject(identityId: CanonicalId, subject: string, boundAt: string): Promise<boolean> {
+    const result = await this.db.prepare(`
+      UPDATE access_user_external_identities
+      SET provider_subject = ?, bound_at = ?
+      WHERE id = ? AND provider_subject IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM access_user_external_identities
+          WHERE provider = 'cloudflare_access' AND provider_subject = ? AND id <> ?
+        )
+    `).bind(subject, boundAt, identityId, subject, identityId).run();
+    return Number(result.meta.changes ?? 0) === 1;
+  }
+
+  toPrincipal(row: IdentityRow, externalSubject: string): AccessPrincipal | null {
+    if (row.user_status !== "active") return null;
+    return {
+      userId: parseCanonicalId<"access_user">(row.user_id),
+      staffMemberId: row.staff_member_id ? parseCanonicalId<"staff_member">(row.staff_member_id) : null,
+      externalProvider: "cloudflare_access",
+      externalSubject,
+      email: row.normalized_email,
+    };
+  }
+
+  async listEffectiveGrants(userId: CanonicalId<"access_user">, at: string): Promise<EffectiveGrant[]> {
+    const rows = await this.db.prepare(`
+      SELECT a.role_id, r.role_key, r.role_type, a.scope_type, a.scope_id,
+             p.permission_key, p.surface_applicability, p.contextual_policy
+      FROM access_role_assignments a
+      JOIN access_roles r ON r.id = a.role_id
+      LEFT JOIN access_role_permissions rp ON rp.role_id = r.id
+      LEFT JOIN access_permissions p ON p.id = rp.permission_id
+      WHERE a.user_id = ?
+        AND a.status = 'active'
+        AND r.status = 'active'
+        AND a.effective_from <= ?
+        AND (a.effective_until IS NULL OR a.effective_until > ?)
+      ORDER BY r.role_key, a.id, p.permission_key
+    `).bind(userId, at, at).all<GrantRow>();
+
+    const grants: EffectiveGrant[] = [];
+    const founderScopes = new Map<string, GrantRow>();
+    for (const row of rows.results) {
+      if (row.role_type === "system" && row.role_key === "founder") {
+        founderScopes.set(`${row.role_id}:${row.scope_type}:${row.scope_id ?? ""}`, row);
+        continue;
+      }
+      if (!row.permission_key || !row.surface_applicability) continue;
+      grants.push(mapGrant(row, row.permission_key, row.surface_applicability, row.contextual_policy));
+    }
+
+    for (const row of founderScopes.values()) {
+      for (const definition of PERMISSION_REGISTRY) {
+        grants.push(mapGrant(row, definition.key, definition.surfaceApplicability, definition.contextualPolicy));
+      }
+    }
+    return grants;
+  }
+
+  async listUsers(): Promise<unknown[]> {
+    const rows = await this.db.prepare(`
+      SELECT u.id, u.staff_member_id staffMemberId, u.status, u.created_at createdAt,
+             u.updated_at updatedAt, i.normalized_email email
+      FROM access_users u
+      LEFT JOIN access_user_external_identities i ON i.user_id = u.id AND i.provider = 'cloudflare_access'
+      ORDER BY i.normalized_email, u.id
+    `).all();
+    return rows.results;
+  }
+
+  async listRoles(): Promise<unknown[]> {
+    const rows = await this.db.prepare(`
+      SELECT r.id, r.role_key roleKey, r.display_name displayName, r.role_type roleType,
+             r.status, r.description, r.created_at createdAt, r.updated_at updatedAt,
+             (SELECT COUNT(*) FROM access_role_permissions rp WHERE rp.role_id = r.id) permissionCount,
+             (SELECT COUNT(*) FROM access_role_assignments ra WHERE ra.role_id = r.id AND ra.status = 'active') assignmentCount
+      FROM access_roles r
+      ORDER BY CASE r.role_type WHEN 'system' THEN 0 ELSE 1 END, r.display_name, r.id
+    `).all();
+    return rows.results;
+  }
+
+  async listRolePermissions(roleId: CanonicalId<"access_role">): Promise<string[]> {
+    const rows = await this.db.prepare(`
+      SELECT p.permission_key
+      FROM access_role_permissions rp
+      JOIN access_permissions p ON p.id = rp.permission_id
+      WHERE rp.role_id = ?
+      ORDER BY p.permission_key
+    `).bind(roleId).all<{ permission_key: string }>();
+    return rows.results.map((row) => row.permission_key);
+  }
+
+  async getRole(roleId: CanonicalId<"access_role">): Promise<{ id: string; roleKey: string; displayName: string; roleType: string; status: string } | null> {
+    return this.db.prepare(`
+      SELECT id, role_key roleKey, display_name displayName, role_type roleType, status
+      FROM access_roles WHERE id = ?
+    `).bind(roleId).first();
+  }
+
+  async countOtherActiveFounderUsers(userId: CanonicalId<"access_user">): Promise<number> {
+    const row = await this.db.prepare(`
+      SELECT COUNT(DISTINCT a.user_id) count
+      FROM access_role_assignments a
+      JOIN access_roles r ON r.id = a.role_id
+      JOIN access_users u ON u.id = a.user_id
+      WHERE r.role_key = 'founder' AND a.status = 'active' AND u.status = 'active' AND a.user_id <> ?
+    `).bind(userId).first<{ count: number }>();
+    return Number(row?.count ?? 0);
+  }
+}
+
+function mapGrant(
+  row: GrantRow,
+  permissionKey: string,
+  surfaceApplicability: "TOS" | "BO" | "BOTH",
+  contextualPolicy: string | null,
+): EffectiveGrant {
+  return {
+    roleId: parseCanonicalId<"access_role">(row.role_id),
+    roleKey: row.role_key,
+    roleType: row.role_type,
+    scopeType: row.scope_type,
+    scopeId: row.scope_id ? parseCanonicalId(row.scope_id) : null,
+    permissionKey,
+    surfaceApplicability,
+    contextualPolicy,
+  };
+}
