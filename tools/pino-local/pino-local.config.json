@@ -7,7 +7,8 @@
     "piner": 3002,
     "afterwork": 3003,
     "pinoria": 3004,
-    "afterworkTosReview": 3005
+    "afterworkTosReview": 3005,
+    "tosAdaptiveReview": 3006
   },
   "repos": {
     "pino-core": {
@@ -100,6 +101,18 @@
       "featureId": null,
       "governanceReadiness": null,
       "governanceExemptReason": "Founder product prototype for UI and interaction review only; no canonical backend writes or implementation authority until the Pinoria Core feature is registered and approved"
+    },
+    {
+      "key": "tos-adaptive-workspace",
+      "label": "TOS Adaptive Workspace",
+      "repo": "pino-team-os",
+      "branch": "prototype/tos-adaptive-workspace-v1",
+      "route": "/prototype/tos-v1",
+      "port": 3006,
+      "badge": "PROTOTYPE / FOUNDER APPROVED UI",
+      "featureId": null,
+      "governanceReadiness": null,
+      "governanceExemptReason": "Founder-approved app-local presentation shell prototype; no canonical business behavior, backend contract, or implementation authority"
     },
     {
       "key": "afterwork-public",
