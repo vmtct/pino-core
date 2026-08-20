@@ -18,9 +18,11 @@ Before changing architecture or business behavior, read:
 10. the referenced Codex handoff when the registry says `READY_FOR_CODEX`
 11. relevant module source, migrations, and tests
 
+For the current Team Platform implementation sequence, also read `docs/founder-product-decisions-2026-08-20.md`. It is the Founder-approved reconciliation amendment for Founder participation in TOS, the confirmed Workforce business baseline, Policy Center placement in BO, and the later Learning / Journal / Achievement review gate. Where older wording conflicts with that amendment, stop and reconcile rather than following the stale wording.
+
 Before changing local development tooling, application launch behavior, ports, worktree conventions, or cross-repository local setup, also read `docs/local-development.md`.
 
-Before changing TOS authorization, authentication-to-user access, roles, permissions, scopes, protected internal actions, or legacy staff-auth migration, also read `docs/access-control-doctrine.md` and `docs/features/approved/tos-access-control.md`.
+Before changing TOS/BO authorization, authentication-to-user access, roles, permissions, scopes, protected internal actions, Team surface entitlement, or legacy staff-auth migration, also read `docs/access-control-doctrine.md`, `docs/team-surface-access-control-v1.md`, and `docs/features/approved/tos-access-control.md`.
 
 Before introducing or changing Founder-configurable business policy, policy effective dates/versioning, policy resolution/composition, policy-management UI, or configuration that might be mistaken for policy, also read `docs/features/approved/policy-center.md` and ADR 0016.
 
@@ -111,13 +113,13 @@ Only `POLICY` is a candidate for the Founder Policy Center.
 
 ## Access-control discipline
 
-When work touches a protected TOS capability, read `docs/access-control-doctrine.md` and `docs/features/approved/tos-access-control.md` before implementation.
+When work touches a protected PINO Team capability, read `docs/access-control-doctrine.md`, `docs/team-surface-access-control-v1.md`, and `docs/features/approved/tos-access-control.md` before implementation.
 
 - Deny by default when no explicit permission grants access.
 - Authorize by stable permission contract, scope, and contextual policy; never by job title, UI route, client-side state, Access group, email allowlist, or hard-coded role name.
 - Treat roles as configurable permission bundles rather than application behavior switches.
 - Client-side visibility is not authorization. Every privileged server action requires server-side authorization.
-- Cloudflare Access is the approved TOS authentication boundary for integrated v1; pino-core remains authorization authority.
+- Cloudflare Access is the approved PINO Team authentication boundary for integrated v1; pino-core remains authorization authority.
 - Authentication resolves an external identity to a canonical User. Do not treat long-lived client/session permission claims as canonical effective access.
 - User and StaffMember are distinct concepts even when linked.
 - Protect the built-in Founder role and the last active Founder recovery path.
@@ -127,7 +129,7 @@ When work touches a protected TOS capability, read `docs/access-control-doctrine
 - Access-management mutations and privileged domain mutations must emit the required audit events.
 - Do not introduce ad-hoc permission strings in route code; register permissions through the canonical permission contract/spec.
 - Legacy username bearer links are not an approved privileged TOS auth path and must be removed after the replacement Access + canonical User path is verified. Do not preserve a hidden bypass.
-- Any new TOS feature that reads non-public data or performs privileged actions must complete the access/trust portion of the canonical foundation review before implementation authority is granted.
+- Any new Team feature that reads non-public data or performs privileged actions must complete the access/trust portion of the canonical foundation review before implementation authority is granted.
 
 ## Pre-governance branch discipline
 
