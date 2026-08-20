@@ -33,8 +33,8 @@ export async function verifyCloudflareAccessJwt(
   const parts = assertion.split(".");
   if (parts.length !== 3) authenticationFailed();
   const [encodedHeader, encodedPayload, encodedSignature] = parts as [string, string, string];
-  const header = parseJson<JwtHeader>(decodeBase64Url(encodedHeader));
-  const payload = parseJson<JwtPayload>(decodeBase64Url(encodedPayload));
+  const header = parseJwtHeader(decodeBase64Url(encodedHeader));
+  const payload = parseJwtPayload(decodeBase64Url(encodedPayload));
   if (header.alg !== "RS256" || !header.kid) authenticationFailed();
 
   const issuer = normalizeTeamDomain(config.teamDomain);
@@ -101,8 +101,51 @@ async function getJwks(issuer: string, nowMs: number): Promise<AccessJwk[]> {
 }
 
 function isJwkSet(value: unknown): value is JwkSet {
-  if (typeof value !== "object" || value === null || !("keys" in value)) return false;
-  return Array.isArray(value.keys) && value.keys.length > 0;
+  if (!isRecord(value) || !Array.isArray(value.keys) || value.keys.length === 0) return false;
+  return value.keys.every((key) => isRecord(key));
+}
+
+function parseJwtHeader(value: string): JwtHeader {
+  const record = parseJsonRecord(value);
+  if (record.alg !== undefined && typeof record.alg !== "string") authenticationFailed();
+  if (record.kid !== undefined && typeof record.kid !== "string") authenticationFailed();
+  if (record.typ !== undefined && typeof record.typ !== "string") authenticationFailed();
+  return {
+    ...(typeof record.alg === "string" ? { alg: record.alg } : {}),
+    ...(typeof record.kid === "string" ? { kid: record.kid } : {}),
+    ...(typeof record.typ === "string" ? { typ: record.typ } : {}),
+  };
+}
+
+function parseJwtPayload(value: string): JwtPayload {
+  const record = parseJsonRecord(value);
+  const stringFields = ["iss", "sub", "email"] as const;
+  for (const field of stringFields) {
+    if (record[field] !== undefined && typeof record[field] !== "string") authenticationFailed();
+  }
+  if (record.aud !== undefined && typeof record.aud !== "string"
+    && (!Array.isArray(record.aud) || !record.aud.every((entry) => typeof entry === "string"))) authenticationFailed();
+  if (record.exp !== undefined && typeof record.exp !== "number") authenticationFailed();
+  if (record.nbf !== undefined && typeof record.nbf !== "number") authenticationFailed();
+  return {
+    ...(typeof record.iss === "string" ? { iss: record.iss } : {}),
+    ...(typeof record.sub === "string" ? { sub: record.sub } : {}),
+    ...(typeof record.email === "string" ? { email: record.email } : {}),
+    ...(typeof record.aud === "string" || Array.isArray(record.aud) ? { aud: record.aud } : {}),
+    ...(typeof record.exp === "number" ? { exp: record.exp } : {}),
+    ...(typeof record.nbf === "number" ? { nbf: record.nbf } : {}),
+  };
+}
+
+function parseJsonRecord(value: string): Record<string, unknown> {
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { authenticationFailed(); }
+  if (!isRecord(parsed)) authenticationFailed();
+  return parsed;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function normalizeTeamDomain(value: string): string {
@@ -121,7 +164,7 @@ function normalizeEmail(value: string): string {
 
 function normalizeAudience(value: string | string[] | undefined): string[] {
   if (typeof value === "string" && value.length > 0) return [value];
-  if (Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string" && entry.length > 0)) return value;
+  if (Array.isArray(value) && value.length > 0 && value.every((entry) => entry.length > 0)) return value;
   authenticationFailed();
 }
 
@@ -136,10 +179,6 @@ function decodeBase64UrlBuffer(value: string): ArrayBuffer {
   const bytes = new Uint8Array(binary.length);
   for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
   return bytes.buffer;
-}
-
-function parseJson<T>(value: string): T {
-  try { return JSON.parse(value) as T; } catch { authenticationFailed(); }
 }
 
 function authenticationFailed(): never {
