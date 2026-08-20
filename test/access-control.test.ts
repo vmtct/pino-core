@@ -1,0 +1,207 @@
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { AccessService } from "../src/modules/access-control/application/access-service";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { evaluateFeatureAuthorization } from "../src/modules/access-control/domain/authorization";
+import type { AccessPrincipal, EffectiveGrant, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import { createCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
+
+const db = env.DB;
+const context = () => createRequestContext("development");
+const founderEmail = "founder-access-test@pino.invalid";
+let founder: AccessPrincipal;
+let service: AccessService;
+
+beforeAll(async () => {
+  await ensureFounderBootstrap(db, context(), founderEmail);
+  service = new AccessService(db);
+  founder = await service.resolvePrincipal(identity("founder-subject", founderEmail));
+});
+
+describe("TOS Access Control runtime", () => {
+  it("bootstraps exactly one protected Founder and all canonical permissions", async () => {
+    const rerun = await ensureFounderBootstrap(db, context(), "changed-email@pino.invalid");
+    expect(rerun.created).toBe(false);
+    expect(rerun.normalizedEmail).toBe(founderEmail);
+
+    const counts = await db.prepare(`
+      SELECT
+        (SELECT count(*) FROM access_users) users,
+        (SELECT count(*) FROM access_roles WHERE role_key='founder') founders,
+        (SELECT count(*) FROM access_permissions) permissions,
+        (SELECT count(*) FROM access_bootstrap_state) bootstrap_rows
+    `).first<{ users: number; founders: number; permissions: number; bootstrap_rows: number }>();
+    expect(counts?.users).toBe(1);
+    expect(counts?.founders).toBe(1);
+    expect(counts?.permissions).toBeGreaterThan(10);
+    expect(counts?.bootstrap_rows).toBe(1);
+  });
+
+  it("gives Founder BO access dynamically but not TOS without StaffMember proof", async () => {
+    await expect(service.authorizeSurface(founder, "BO", {})).resolves.toBeUndefined();
+    await expect(service.authorize(founder, "access.role.create", {})).resolves.toBeUndefined();
+    await expect(service.authorizeSurface(founder, "TOS", {})).rejects.toMatchObject({
+      code: "ACCESS_SURFACE_DENIED",
+      details: { reason: "TOS_STAFF_REQUIRED" },
+    });
+  });
+
+  it("allows Founder into TOS only after linking a real active StaffMember and using normal TOS permission semantics", async () => {
+    const staffMemberId = createCanonicalId<"staff_member">();
+    await db.prepare(`UPDATE access_users SET staff_member_id=?, updated_at=? WHERE id=?`)
+      .bind(staffMemberId, new Date().toISOString(), founder.userId)
+      .run();
+    founder = await service.resolvePrincipal(identity("founder-subject", founderEmail));
+
+    await expect(service.authorizeSurface(founder, "TOS", { targetStaffMemberId: staffMemberId }, {
+      staffMemberId,
+      active: true,
+    })).resolves.toBeUndefined();
+    await expect(service.authorize(founder, "workforce.availability.submit", {
+      targetStaffMemberId: staffMemberId,
+    })).resolves.toBeUndefined();
+  });
+
+  it("requires BO entry separately from BO feature permissions", async () => {
+    const staff = await createStaffUser("bo-gate@pino.invalid");
+    const featureRole = await service.createRole(context(), founder, {
+      roleKey: "bo-feature-only",
+      displayName: "BO feature only",
+      permissionKeys: ["access.user.view"],
+    });
+    await service.assignRole(context(), founder, { userId: staff.userId, roleId: featureRole, scopeType: "GLOBAL", scopeId: null });
+    await expect(service.authorize(staff.principal, "access.user.view", {})).resolves.toBeUndefined();
+    await expect(service.authorizeSurface(staff.principal, "BO", {})).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
+
+    const entryRole = await service.createRole(context(), founder, {
+      roleKey: "bo-entry-test",
+      displayName: "BO entry test",
+      permissionKeys: ["team.bo.access"],
+    });
+    await service.assignRole(context(), founder, { userId: staff.userId, roleId: entryRole, scopeType: "GLOBAL", scopeId: null });
+    await expect(service.authorizeSurface(staff.principal, "BO", {})).resolves.toBeUndefined();
+  });
+
+  it("derives TOS entry from active StaffMember proof plus a TOS-applicable grant", async () => {
+    const staff = await createStaffUser("tos-gate@pino.invalid");
+    const role = await service.createRole(context(), founder, {
+      roleKey: "tos-self-service-test",
+      displayName: "TOS self service",
+      permissionKeys: ["workforce.availability.submit"],
+    });
+    const assignmentId = await service.assignRole(context(), founder, { userId: staff.userId, roleId: role, scopeType: "GLOBAL", scopeId: null });
+
+    await expect(service.authorizeSurface(staff.principal, "TOS", {}, { staffMemberId: staff.staffMemberId, active: true })).resolves.toBeUndefined();
+    await expect(service.authorizeSurface(staff.principal, "TOS", {}, { staffMemberId: staff.staffMemberId, active: false })).rejects.toMatchObject({
+      details: { reason: "TOS_STAFF_INACTIVE" },
+    });
+
+    await service.removeRoleAssignment(context(), founder, assignmentId);
+    await expect(service.authorizeSurface(staff.principal, "TOS", {}, { staffMemberId: staff.staffMemberId, active: true })).rejects.toMatchObject({
+      details: { reason: "TOS_PERMISSION_REQUIRED" },
+    });
+  });
+
+  it("enforces exact scopes and GLOBAL-only permission constraints", () => {
+    const principal = syntheticPrincipal();
+    const centerA = createCanonicalId<"center">();
+    const centerB = createCanonicalId<"center">();
+    const globalOnlyGrant = grant("access.user.manage", "CENTER", centerA);
+    const editGrant = grant("workforce.plan.edit", "CENTER", centerA);
+
+    expect(evaluateFeatureAuthorization(principal, "access.user.manage", { centerId: centerA }, [globalOnlyGrant])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
+    expect(evaluateFeatureAuthorization(principal, "workforce.plan.edit", { centerId: centerA }, [editGrant]).allowed).toBe(true);
+    expect(evaluateFeatureAuthorization(principal, "workforce.plan.edit", { centerId: centerB }, [editGrant])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
+  });
+
+  it("enforces target-self policy for Workforce self-service", () => {
+    const principal = syntheticPrincipal();
+    const own = principal.staffMemberId!;
+    const other = createCanonicalId<"staff_member">();
+    const selfService = grant("workforce.availability.submit", "GLOBAL", null, "TOS", "SELF_STAFF_ONLY");
+    expect(evaluateFeatureAuthorization(principal, "workforce.availability.submit", { targetStaffMemberId: own }, [selfService]).allowed).toBe(true);
+    expect(evaluateFeatureAuthorization(principal, "workforce.availability.submit", { targetStaffMemberId: other }, [selfService])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
+  });
+
+  it("denies unknown and suspended external identities promptly", async () => {
+    await expect(service.resolvePrincipal(identity("unknown-sub", "unknown@pino.invalid"))).rejects.toMatchObject({ code: "ACCESS_PRINCIPAL_UNKNOWN" });
+    const staff = await createStaffUser("suspend-me@pino.invalid");
+    await db.prepare(`UPDATE access_users SET status='suspended', updated_at=? WHERE id=?`).bind(new Date().toISOString(), staff.userId).run();
+    await expect(service.resolvePrincipal(identity(staff.subject, staff.email))).rejects.toMatchObject({ code: "ACCESS_USER_INACTIVE" });
+  });
+
+  it("duplicates eligible custom roles once and protects Founder from duplication", async () => {
+    const source = await service.createRole(context(), founder, {
+      roleKey: "source-role-test",
+      displayName: "Source role",
+      permissionKeys: ["student.profile.view", "team.bo.access"],
+    });
+    const copy = await service.duplicateRole(context(), founder, source, { roleKey: "copy-role-test", displayName: "Copy role" });
+    const copied = await db.prepare(`SELECT count(*) count FROM access_role_permissions WHERE role_id=?`).bind(copy).first<{ count: number }>();
+    expect(copied?.count).toBe(2);
+
+    const founderRole = await db.prepare(`SELECT id FROM access_roles WHERE role_key='founder'`).first<{ id: string }>();
+    await expect(service.duplicateRole(context(), founder, parseCanonicalId<"access_role">(founderRole!.id), { roleKey: "bad-copy", displayName: "Bad copy" })).rejects.toMatchObject({ code: "ACCESS_PROTECTED_FOUNDER" });
+  });
+
+  it("denies direct database attempts to remove the final Founder recovery path", async () => {
+    const bootstrap = await db.prepare(`SELECT founder_user_id userId, founder_role_id roleId FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<{ userId: string; roleId: string }>();
+    const assignment = await db.prepare(`SELECT id FROM access_role_assignments WHERE user_id=? AND role_id=? AND status='active'`).bind(bootstrap!.userId, bootstrap!.roleId).first<{ id: string }>();
+    await expect(db.prepare(`UPDATE access_role_assignments SET status='removed' WHERE id=?`).bind(assignment!.id).run()).rejects.toThrow(/last active founder assignment/i);
+    await expect(db.prepare(`UPDATE access_users SET status='suspended' WHERE id=?`).bind(bootstrap!.userId).run()).rejects.toThrow(/last active founder user/i);
+    await expect(db.prepare(`UPDATE access_roles SET status='archived' WHERE id=?`).bind(bootstrap!.roleId).run()).rejects.toThrow(/founder role is protected/i);
+  });
+
+  it("writes access audit for successful administration mutations", async () => {
+    const row = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action LIKE 'ACCESS_%'`).first<{ count: number }>();
+    expect(row?.count).toBeGreaterThan(5);
+  });
+});
+
+function identity(subject: string, email: string): VerifiedAccessIdentity {
+  return { provider: "cloudflare_access", subject, email, issuer: "https://test.cloudflareaccess.com", audience: ["test-aud"], expiresAt: 4_000_000_000 };
+}
+
+async function createStaffUser(email: string): Promise<{ userId: ReturnType<typeof createCanonicalId<"access_user">>; staffMemberId: ReturnType<typeof createCanonicalId<"staff_member">>; principal: AccessPrincipal; subject: string; email: string }> {
+  const userId = createCanonicalId<"access_user">();
+  const staffMemberId = createCanonicalId<"staff_member">();
+  const identityId = createCanonicalId<"access_external_identity">();
+  const subject = `subject-${userId}`;
+  const now = new Date().toISOString();
+  await db.batch([
+    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, now, now),
+    db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(identityId, userId, subject, email, now, now),
+  ]);
+  const principal = await service.resolvePrincipal(identity(subject, email));
+  return { userId, staffMemberId, principal, subject, email };
+}
+
+function syntheticPrincipal(): AccessPrincipal {
+  return {
+    userId: createCanonicalId<"access_user">(),
+    staffMemberId: createCanonicalId<"staff_member">(),
+    externalProvider: "cloudflare_access",
+    externalSubject: "synthetic",
+    email: "synthetic@pino.invalid",
+  };
+}
+
+function grant(
+  permissionKey: string,
+  scopeType: "GLOBAL" | "CENTER" | "PATH" | "RUNNING_CLASS",
+  scopeId: ReturnType<typeof createCanonicalId> | null,
+  surfaceApplicability: "TOS" | "BO" | "BOTH" = "BO",
+  contextualPolicy: string | null = null,
+): EffectiveGrant {
+  return {
+    roleId: createCanonicalId<"access_role">(),
+    roleKey: "synthetic-role",
+    roleType: "custom",
+    scopeType,
+    scopeId,
+    permissionKey,
+    surfaceApplicability,
+    contextualPolicy,
+  };
+}

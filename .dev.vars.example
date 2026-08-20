@@ -1,2 +1,9 @@
-# No secrets are required by the foundation Worker.
+# Local-only example values. Never commit real Access credentials or production identifiers.
+# PINO_BOOTSTRAP_FOUNDER_EMAIL is required only until founder-v1 bootstrap completes.
+PINO_BOOTSTRAP_FOUNDER_EMAIL=founder@example.com
 
+# Cloudflare Access verification configuration for protected PINO Team surfaces.
+# Use the exact Access team domain and application AUD values for the environment being tested.
+CF_ACCESS_TEAM_DOMAIN=https://example.cloudflareaccess.com
+CF_ACCESS_TOS_AUD=replace-with-local-or-non-production-tos-aud
+CF_ACCESS_BO_AUD=replace-with-local-or-non-production-bo-aud

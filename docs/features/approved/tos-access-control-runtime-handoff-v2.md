@@ -3,7 +3,7 @@ title: TOS Access Control Runtime Handoff v2
 document_type: CODEX_HANDOFF
 feature_id: tos-access-control
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Technical implementation handoff subordinate to Founder-approved Access Control, Team Surface Entitlements, and Greenfield Bootstrap contracts; introduces no new product semantics
@@ -11,6 +11,31 @@ parent_spec: docs/features/approved/tos-access-control.md
 ---
 
 # TOS Access Control Runtime Handoff v2
+
+## Implementation checkpoint — 2026-08-20
+
+Founder-approved readiness classification: `PARTIAL`.
+
+Implemented and validated on `feat/tos-access-control-runtime-v1`:
+
+- canonical User, external identity, Role, Permission, and RoleAssignment persistence;
+- protected Founder bootstrap and recovery guards;
+- canonical permission registry with `TOS | BO | BOTH` applicability;
+- verified Cloudflare Access JWT boundary with surface-specific audiences;
+- fresh per-request principal/grant resolution and deny-by-default authorization;
+- explicit `team.bo.access`, BO administration APIs, and GLOBAL-only collection reads;
+- scope/context evaluation, prompt revocation, self-escalation guards, and atomic access audit;
+- full repository validation and independent PRE-MAIN audit with no unresolved P0/P1 findings.
+
+Explicitly deferred; therefore this feature is not `LOCAL_INTEGRATED` or complete:
+
+- the HTTP TOS surface remains fail-closed until an owning runtime supplies authoritative `ACTIVE StaffMember` proof;
+- Workforce end-to-end authorization proof is not implemented;
+- legacy protected-TOS bearer removal/regression evidence is not implemented;
+- BO Access administration UI in `pino-team-os` is not implemented;
+- production Cloudflare Access applications, DNS, routing, migration, and deployment remain unauthorized.
+
+This checkpoint narrows readiness only; it does not weaken the approved Definition of Done below.
 
 ## Purpose
 
@@ -38,11 +63,12 @@ Product/security contracts are already approved:
 
 - `docs/features/approved/tos-access-control.md`;
 - `docs/team-surface-access-control-v1.md`;
-- `docs/features/approved/tos-access-control-greenfield-bootstrap.md`.
+- `docs/features/approved/tos-access-control-greenfield-bootstrap.md`;
+- `docs/founder-product-decisions-2026-08-20.md`.
 
 The Team Surface Entitlements amendment is a newer Founder-approved contract and supersedes conflicting assumptions that TOS is one undifferentiated staff surface.
 
-Canonical Center identity is a separate runtime prerequisite for real `CENTER` scope relationships, but Access schema/kernel work may begin before Center runtime lands. Unsupported broader scope relationships must deny rather than guess.
+Canonical Center identity is now present in canonical main through `0008_center_identity.sql`. Access follows it as `0009_tos_access_control.sql`. Unsupported broader scope relationships must still deny rather than guess.
 
 ## Module and ownership boundary
 
@@ -62,6 +88,8 @@ Permission registry: approved integrated-v1 keys + team.bo.access + surfaceAppli
 RoleAssignment: Founder -> Founder @ GLOBAL
 StaffMember: empty
 ```
+
+This is bootstrap state only. Access bootstrap never creates a fake StaffMember. The Founder may later be linked to a real operational `ACTIVE` StaffMember by its owning capability; TOS entry then uses the same effective TOS/BOTH permissions, usable scope/context, and target-self policy as every other staff User. The protected Founder role alone remains insufficient for TOS entry.
 
 RoleAssignment uses exactly one approved scope: `GLOBAL`, `CENTER`, `PATH`, or `RUNNING_CLASS`. `GLOBAL` has no scope ID; non-GLOBAL uses canonical IDs only.
 
