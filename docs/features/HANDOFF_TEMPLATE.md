@@ -46,6 +46,8 @@ Schema/migration/seed changes, constraints, indexes, compatibility, and migratio
 
 Actors, trust zones, permissions/scopes/contextual rules, server enforcement, and explicit deny behavior. Mark `NOT_APPLICABLE` with reason only when genuinely irrelevant.
 
+For staff-facing PINO Team work, distinguish authentication, surface entitlement, and feature authorization. Do not infer permission truth from TOS/BO UI placement. Follow the approved Access Control contract for `surfaceApplicability`, TOS-derived entry, and explicit BO entry.
+
 ## Lifecycle and time
 
 States/transitions/effective time/timezone/clock semantics. Mark `NOT_APPLICABLE` with reason when appropriate.
@@ -62,17 +64,17 @@ Required audit/domain history events, actor/target/reason/before-after metadata,
 
 State relevant F6 classifications. Reference Policy Center contracts when the slice materializes Founder-configurable `POLICY`.
 
-## TOS Layout Decision
+## Team Surface Decision
 
-Required when this feature or implementation slice touches the `pino-team-os` surface. Otherwise write `NOT_APPLICABLE` with reason.
+Required when this feature or implementation slice touches the `pino-team-os` staff platform. Otherwise write `NOT_APPLICABLE` with reason.
 
-The decision must conform to the current Team OS `docs/tos-adaptive-workspace-doctrine-v1.md` and reusable shell foundation on TOS main.
+The decision must conform to the current PINO Team surface doctrine and reusable shell foundation on Team OS main.
 
 ```yaml
-workspace: OPS | BO | DUAL
+surface: TOS | BO | DUAL
 primary_device: MOBILE | DESKTOP
 
-ops:
+tos:
   app_family: CA_LAM | LOP_HOC | VIEC | PINORIA | NONE
   entry_context:
   footer_items: []   # maximum 5
@@ -92,13 +94,20 @@ shared:
 founder_layout_review: APPROVED | PENDING
 ```
 
+Canonical target surfaces:
+
+- TOS — Team Ops, mobile-first, target host `tos.pinohouse.art`.
+- BO — Back Office, desktop-first, target host `bo.pinohouse.art`.
+
 Rules:
 
-- `READY_FOR_CODEX` does not authorize inventing a new Team OS navigation model.
-- A feature may inherit an already-approved Ops app family / BO sidebar slot without a new Founder decision.
+- `READY_FOR_CODEX` does not authorize inventing a new PINO Team surface/navigation model.
+- A feature may inherit an already-approved TOS app family / BO sidebar slot without a new Founder decision.
 - `founder_layout_review: PENDING` means prototype/UI exploration may continue, but final navigation architecture is not implementation authority.
-- If implementation requires a new global Ops app family, changes the max-five contextual footer rule, mixes Pinoria into mentor pedagogy, adds learner Check-in/out actions inside mentor pedagogy, or replaces the BO grouped-sidebar model, stop for Founder review.
-- Existing prototype branches are UX evidence, not shell authority. Runtime implementation should begin from current TOS main and compose the canonical shell rather than merge/cherry-pick an old prototype wholesale.
+- If implementation requires a new global TOS app family, changes the max-five contextual footer rule, mixes Pinoria into mentor pedagogy, adds learner Check-in/out actions inside mentor pedagogy, replaces the BO grouped-sidebar model, or collapses TOS and BO into one workspace/navigation contract, stop for Founder review.
+- Existing prototype branches are UX evidence, not shell authority. Runtime implementation should begin from current Team OS main and compose the canonical `TosShell` / `BoShell` rather than merge/cherry-pick an old prototype wholesale.
+- TOS/BO placement is not authorization. TOS entry is derived from canonical operational authority under Access Control; BO requires effective `team.bo.access`, then every feature still requires its own permission + scope + context.
+- Target hostnames are deployment architecture, not production-release authorization.
 
 ## Errors and observability
 
@@ -108,7 +117,7 @@ Stable caller-facing errors, private diagnostics, correlation IDs, redaction, de
 
 Automated unit/integration/E2E/security/concurrency cases required for Definition of Done.
 
-For TOS UI slices, include app-boundary tests or review evidence that verifies the declared `TOS Layout Decision` is preserved.
+For TOS/BO UI slices, include app-boundary tests or review evidence that verifies the declared `Team Surface Decision` is preserved. Protected slices must test that surface-entry visibility cannot substitute for server authorization.
 
 ## Validation commands
 
@@ -122,16 +131,16 @@ Migration ordering, compatibility window if any, rollback limitations, and what 
 
 Stop and report rather than invent behavior when any listed unresolved condition is encountered.
 
-For a TOS surface, unresolved or contradictory layout placement is a stop condition when the work would otherwise create a new shell/navigation contract.
+For a PINO Team surface, unresolved or contradictory TOS/BO placement is a stop condition when the work would otherwise create a new shell/navigation contract. Missing canonical permission `surfaceApplicability` is also a stop condition for protected staff UI/runtime wiring.
 
 ## Definition of Done
 
 Observable implementation completion criteria. Include docs/spec alignment and no unresolved P0/P1 drift.
 
-For a TOS surface, Definition of Done also includes alignment with the approved TOS Adaptive Workspace placement and shell contract.
+For a PINO Team surface, Definition of Done also includes alignment with the approved TOS/BO placement, shell contract, and Access Control surface-entitlement boundary.
 
 ## Independent audit
 
 Require a fresh spec ↔ code/migrations ↔ tests review before staging/production readiness for material behavior.
 
-For TOS UI work, the audit must also verify workspace placement (`OPS | BO | DUAL`), app family/sidebar group, footer limit/theme orientation, and protected pedagogy boundaries against the declared `TOS Layout Decision`.
+For PINO Team UI work, the audit must also verify surface placement (`TOS | BO | DUAL`), TOS app family / BO sidebar group, TOS footer limit/theme orientation, protected pedagogy boundaries, and that UI/switcher state does not act as authorization authority.
