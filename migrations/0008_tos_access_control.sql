@@ -126,15 +126,24 @@ CREATE TRIGGER access_last_founder_assignment_remove_guard
 BEFORE UPDATE OF status ON access_role_assignments
 WHEN OLD.status = 'active'
   AND NEW.status <> 'active'
-  AND EXISTS (SELECT 1 FROM access_roles r WHERE r.id = OLD.role_id AND r.role_key = 'founder')
+  AND unixepoch(OLD.effective_from) <= unixepoch('now')
+  AND (OLD.effective_until IS NULL OR unixepoch(OLD.effective_until) > unixepoch('now'))
+  AND EXISTS (
+    SELECT 1
+    FROM access_roles r
+    JOIN access_users u ON u.id = OLD.user_id
+    WHERE r.id = OLD.role_id AND r.role_key = 'founder' AND u.status = 'active'
+  )
   AND (
-    SELECT COUNT(*)
+    SELECT COUNT(DISTINCT a.user_id)
     FROM access_role_assignments a
     JOIN access_roles r ON r.id = a.role_id
     JOIN access_users u ON u.id = a.user_id
     WHERE r.role_key = 'founder'
       AND a.status = 'active'
       AND u.status = 'active'
+      AND unixepoch(a.effective_from) <= unixepoch('now')
+      AND (a.effective_until IS NULL OR unixepoch(a.effective_until) > unixepoch('now'))
   ) <= 1
 BEGIN
   SELECT RAISE(ABORT, 'last active founder assignment is protected');
@@ -147,7 +156,11 @@ WHEN OLD.status = 'active'
   AND EXISTS (
     SELECT 1 FROM access_role_assignments a
     JOIN access_roles r ON r.id = a.role_id
-    WHERE a.user_id = OLD.id AND a.status = 'active' AND r.role_key = 'founder'
+    WHERE a.user_id = OLD.id
+      AND a.status = 'active'
+      AND r.role_key = 'founder'
+      AND unixepoch(a.effective_from) <= unixepoch('now')
+      AND (a.effective_until IS NULL OR unixepoch(a.effective_until) > unixepoch('now'))
   )
   AND (
     SELECT COUNT(DISTINCT a.user_id)
@@ -157,6 +170,8 @@ WHEN OLD.status = 'active'
     WHERE r.role_key = 'founder'
       AND a.status = 'active'
       AND u.status = 'active'
+      AND unixepoch(a.effective_from) <= unixepoch('now')
+      AND (a.effective_until IS NULL OR unixepoch(a.effective_until) > unixepoch('now'))
   ) <= 1
 BEGIN
   SELECT RAISE(ABORT, 'last active founder user is protected');
