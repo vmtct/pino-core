@@ -1,6 +1,7 @@
 import type { RequestContext } from "../../../app/request-context";
 import { AccessService } from "../../../modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../../../modules/access-control/application/bootstrap";
+import { ensurePermissionRegistry } from "../../../modules/access-control/application/permission-registry-sync";
 import type { AccessResourceContext, TeamSurface } from "../../../modules/access-control/domain/types";
 import { verifyCloudflareAccessJwt } from "../../../modules/access-control/infrastructure/cloudflare/access-jwt-verifier";
 import { DomainError } from "../../../platform/errors/domain-error";
@@ -16,8 +17,6 @@ interface TeamAccessEnv {
 
 export async function teamAccess(request: Request, env: Env, context: RequestContext): Promise<Response> {
   const config = env as Env & TeamAccessEnv;
-  await ensureFounderBootstrap(env.DB, context, config.PINO_BOOTSTRAP_FOUNDER_EMAIL);
-
   const surface = resolveSurface(request, env.APP_ENV);
   const identity = await verifyCloudflareAccessJwt(
     request.headers.get("Cf-Access-Jwt-Assertion"),
@@ -28,38 +27,36 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
       boAudience: requiredConfig(config.CF_ACCESS_BO_AUD, "CF_ACCESS_BO_AUD"),
     },
   );
+
+  await ensureFounderBootstrap(env.DB, context, config.PINO_BOOTSTRAP_FOUNDER_EMAIL);
+  await ensurePermissionRegistry(env.DB, context);
+
   const service = new AccessService(env.DB);
   const principal = await service.resolvePrincipal(identity);
-  const resource = parseResourceContext(new URL(request.url));
+  const url = new URL(request.url);
+  const resource = parseResourceContext(url);
 
   // StaffMember lifecycle authority is intentionally not duplicated inside Access Control.
   // Until an owning StaffMember runtime supplies server-side ACTIVE proof, TOS entry fails closed.
   const staffMemberProof = null;
   await service.authorizeSurface(principal, surface, resource, staffMemberProof);
 
-  const url = new URL(request.url);
   const path = url.pathname.replace(/^\/v1\/team\/access\/?/, "");
   if (request.method === "GET" && (path === "" || path === "context")) {
     const projection = await service.getEntitlementProjection(principal, resource, staffMemberProof);
-    return json({
-      data: {
-        userId: principal.userId,
-        staffMemberId: principal.staffMemberId,
-        email: principal.email,
-        surface,
-        entitlement: projection,
-      },
-    });
+    return json({ data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, surface, entitlement: projection } });
   }
 
   if (surface !== "BO") forbidden("Access administration is available only in BO");
 
-  if (request.method === "GET" && path === "users") {
-    return json({ data: await service.listUsers(principal, resource) });
+  if (request.method === "GET" && path === "users") return json({ data: await service.listUsers(principal, resource) });
+  if (request.method === "GET" && path === "roles") return json({ data: await service.listRoles(principal, resource) });
+  if (request.method === "GET" && path === "permissions") return json({ data: await service.listPermissionRegistry(principal, resource) });
+  if (request.method === "GET" && path === "audit") {
+    const limit = Number(url.searchParams.get("limit") ?? "100");
+    return json({ data: await service.listAudit(principal, resource, Number.isFinite(limit) ? limit : 100) });
   }
-  if (request.method === "GET" && path === "roles") {
-    return json({ data: await service.listRoles(principal, resource) });
-  }
+
   if (request.method === "POST" && path === "roles") {
     const body = await objectBody(request);
     const id = await service.createRole(context, principal, {
@@ -72,6 +69,9 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
   }
 
   const roleMatch = /^roles\/([0-9a-f-]{36})$/.exec(path);
+  if (roleMatch && request.method === "GET") {
+    return json({ data: await service.getRole(principal, parseCanonicalId<"access_role">(roleMatch[1]!), resource) });
+  }
   if (roleMatch && request.method === "PATCH") {
     const body = await objectBody(request);
     await service.updateRole(context, principal, parseCanonicalId<"access_role">(roleMatch[1]!), {
@@ -81,6 +81,17 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
       ...(body.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: stringField(body.expectedUpdatedAt) }),
     });
     return json({ data: { id: roleMatch[1] } });
+  }
+
+  const duplicateMatch = /^roles\/([0-9a-f-]{36})\/duplicate$/.exec(path);
+  if (duplicateMatch && request.method === "POST") {
+    const body = await objectBody(request);
+    const id = await service.duplicateRole(context, principal, parseCanonicalId<"access_role">(duplicateMatch[1]!), {
+      roleKey: stringField(body.roleKey),
+      displayName: stringField(body.displayName),
+      ...(body.description === undefined ? {} : { description: nullableString(body.description) }),
+    });
+    return json({ data: { id } }, 201);
   }
 
   const archiveMatch = /^roles\/([0-9a-f-]{36})\/archive$/.exec(path);
@@ -114,13 +125,7 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
   if (userStatusMatch && request.method === "POST") {
     const body = await objectBody(request);
     const status = userStatusMatch[2] === "activate" ? "active" : "suspended";
-    await service.setUserStatus(
-      context,
-      principal,
-      parseCanonicalId<"access_user">(userStatusMatch[1]!),
-      status,
-      body.reason === undefined ? undefined : stringField(body.reason),
-    );
+    await service.setUserStatus(context, principal, parseCanonicalId<"access_user">(userStatusMatch[1]!), status, body.reason === undefined ? undefined : stringField(body.reason));
     return json({ data: { id: userStatusMatch[1], status } });
   }
 
@@ -135,12 +140,7 @@ function resolveSurface(request: Request, environment: string): TeamSurface {
     const local = request.headers.get("x-pino-team-surface")?.toUpperCase();
     if (local === "TOS" || local === "BO") return local;
   }
-  throw new DomainError({
-    code: ErrorCode.AccessSurfaceDenied,
-    message: "Request host is not an approved PINO Team surface",
-    category: "forbidden",
-    httpStatus: 403,
-  });
+  throw new DomainError({ code: ErrorCode.AccessSurfaceDenied, message: "Request host is not an approved PINO Team surface", category: "forbidden", httpStatus: 403 });
 }
 
 function parseResourceContext(url: URL): AccessResourceContext {
@@ -157,27 +157,20 @@ function parseResourceContext(url: URL): AccessResourceContext {
 }
 
 function requiredConfig(value: string | undefined, name: string): string {
-  if (!value?.trim()) {
-    throw new DomainError({ code: ErrorCode.DatabaseUnavailable, message: `${name} is not configured`, category: "infrastructure", httpStatus: 503 });
-  }
+  if (!value?.trim()) throw new DomainError({ code: ErrorCode.DatabaseUnavailable, message: `${name} is not configured`, category: "infrastructure", httpStatus: 503 });
   return value.trim();
 }
-
 async function objectBody(request: Request): Promise<Record<string, unknown>> {
   let value: unknown;
   try { value = await request.json(); } catch { invalid("Request body must be valid JSON"); }
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Request body must be an object");
   return value as Record<string, unknown>;
 }
-
 function stringField(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) invalid("Required string is missing");
   return value.trim();
 }
-function nullableString(value: unknown): string | null {
-  if (value === null) return null;
-  return stringField(value);
-}
+function nullableString(value: unknown): string | null { return value === null ? null : stringField(value); }
 function stringArray(value: unknown): string[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) invalid("Expected an array of strings");
   return value as string[];
@@ -186,12 +179,6 @@ function scopeTypeField(value: unknown): "GLOBAL" | "CENTER" | "PATH" | "RUNNING
   if (value === "GLOBAL" || value === "CENTER" || value === "PATH" || value === "RUNNING_CLASS") return value;
   invalid("Invalid access scope type");
 }
-function invalid(message: string): never {
-  throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 });
-}
-function forbidden(message: string): never {
-  throw new DomainError({ code: ErrorCode.AccessSurfaceDenied, message, category: "forbidden", httpStatus: 403 });
-}
-function json(body: unknown, status = 200): Response {
-  return Response.json(body, { status, headers: { "cache-control": "no-store" } });
-}
+function invalid(message: string): never { throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 }); }
+function forbidden(message: string): never { throw new DomainError({ code: ErrorCode.AccessSurfaceDenied, message, category: "forbidden", httpStatus: 403 }); }
+function json(body: unknown, status = 200): Response { return Response.json(body, { status, headers: { "cache-control": "no-store" } }); }
