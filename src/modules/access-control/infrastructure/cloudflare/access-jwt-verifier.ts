@@ -2,7 +2,8 @@ import { DomainError } from "../../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../../platform/errors/error-codes";
 import type { TeamSurface, VerifiedAccessIdentity } from "../../domain/types";
 
-interface JwkSet { keys: JsonWebKey[] }
+interface AccessJwk extends JsonWebKey { kid?: string }
+interface JwkSet { keys: AccessJwk[] }
 interface JwtHeader { alg?: string; kid?: string; typ?: string }
 interface JwtPayload {
   iss?: string;
@@ -13,7 +14,7 @@ interface JwtPayload {
   nbf?: number;
 }
 
-const jwksCache = new Map<string, { expiresAt: number; keys: JsonWebKey[] }>();
+const jwksCache = new Map<string, { expiresAt: number; keys: AccessJwk[] }>();
 const JWKS_TTL_MS = 5 * 60_000;
 
 export interface AccessJwtConfig {
@@ -40,7 +41,8 @@ export async function verifyCloudflareAccessJwt(
   const expectedAudience = surface === "TOS" ? config.tosAudience : config.boAudience;
   if (!expectedAudience.trim()) authenticationFailed();
   if (payload.iss !== issuer) authenticationFailed();
-  if (!audienceIncludes(payload.aud, expectedAudience)) authenticationFailed();
+  const audience = normalizeAudience(payload.aud);
+  if (!audience.includes(expectedAudience)) authenticationFailed();
   if (!payload.sub || !payload.email) authenticationFailed();
 
   const nowSeconds = Math.floor(nowMs / 1000);
@@ -61,7 +63,7 @@ export async function verifyCloudflareAccessJwt(
   const verified = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     key,
-    decodeBase64UrlBytes(encodedSignature),
+    decodeBase64UrlBuffer(encodedSignature),
     new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`),
   );
   if (!verified) authenticationFailed();
@@ -71,12 +73,12 @@ export async function verifyCloudflareAccessJwt(
     subject: payload.sub,
     email: normalizeEmail(payload.email),
     issuer,
-    audience: Array.isArray(payload.aud) ? payload.aud : [payload.aud],
+    audience,
     expiresAt,
   };
 }
 
-async function getJwks(issuer: string, nowMs: number): Promise<JsonWebKey[]> {
+async function getJwks(issuer: string, nowMs: number): Promise<AccessJwk[]> {
   const cached = jwksCache.get(issuer);
   if (cached && cached.expiresAt > nowMs) return cached.keys;
   let response: Response;
@@ -117,19 +119,23 @@ function normalizeEmail(value: string): string {
   return normalized;
 }
 
-function audienceIncludes(value: string | string[] | undefined, expected: string): boolean {
-  return typeof value === "string" ? value === expected : Array.isArray(value) && value.includes(expected);
+function normalizeAudience(value: string | string[] | undefined): string[] {
+  if (typeof value === "string" && value.length > 0) return [value];
+  if (Array.isArray(value) && value.length > 0 && value.every((entry) => typeof entry === "string" && entry.length > 0)) return value;
+  authenticationFailed();
 }
 
 function decodeBase64Url(value: string): string {
-  return new TextDecoder().decode(decodeBase64UrlBytes(value));
+  return new TextDecoder().decode(decodeBase64UrlBuffer(value));
 }
 
-function decodeBase64UrlBytes(value: string): Uint8Array {
+function decodeBase64UrlBuffer(value: string): ArrayBuffer {
   const base64 = value.replace(/-/g, "+").replace(/_/g, "/").padEnd(Math.ceil(value.length / 4) * 4, "=");
   let binary: string;
   try { binary = atob(base64); } catch { authenticationFailed(); }
-  return Uint8Array.from(binary, (character) => character.charCodeAt(0));
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) bytes[index] = binary.charCodeAt(index);
+  return bytes.buffer;
 }
 
 function parseJson<T>(value: string): T {
