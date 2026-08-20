@@ -47,6 +47,22 @@ describe("TOS Access Control runtime", () => {
     });
   });
 
+  it("allows Founder into TOS only after linking a real active StaffMember and using normal TOS permission semantics", async () => {
+    const staffMemberId = createCanonicalId<"staff_member">();
+    await db.prepare(`UPDATE access_users SET staff_member_id=?, updated_at=? WHERE id=?`)
+      .bind(staffMemberId, new Date().toISOString(), founder.userId)
+      .run();
+    founder = await service.resolvePrincipal(identity("founder-subject", founderEmail));
+
+    await expect(service.authorizeSurface(founder, "TOS", { targetStaffMemberId: staffMemberId }, {
+      staffMemberId,
+      active: true,
+    })).resolves.toBeUndefined();
+    await expect(service.authorize(founder, "workforce.availability.submit", {
+      targetStaffMemberId: staffMemberId,
+    })).resolves.toBeUndefined();
+  });
+
   it("requires BO entry separately from BO feature permissions", async () => {
     const staff = await createStaffUser("bo-gate@pino.invalid");
     const featureRole = await service.createRole(context(), founder, {

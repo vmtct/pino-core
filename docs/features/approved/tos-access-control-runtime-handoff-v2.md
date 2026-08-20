@@ -25,7 +25,7 @@ Implemented and validated on `feat/tos-access-control-runtime-v1`:
 - fresh per-request principal/grant resolution and deny-by-default authorization;
 - explicit `team.bo.access`, BO administration APIs, and GLOBAL-only collection reads;
 - scope/context evaluation, prompt revocation, self-escalation guards, and atomic access audit;
-- full repository validation and independent PRE-MAIN audit with no unresolved P0 findings.
+- full repository validation and independent PRE-MAIN audit with no unresolved P0/P1 findings.
 
 Explicitly deferred; therefore this feature is not `LOCAL_INTEGRATED` or complete:
 
@@ -63,11 +63,12 @@ Product/security contracts are already approved:
 
 - `docs/features/approved/tos-access-control.md`;
 - `docs/team-surface-access-control-v1.md`;
-- `docs/features/approved/tos-access-control-greenfield-bootstrap.md`.
+- `docs/features/approved/tos-access-control-greenfield-bootstrap.md`;
+- `docs/founder-product-decisions-2026-08-20.md`.
 
 The Team Surface Entitlements amendment is a newer Founder-approved contract and supersedes conflicting assumptions that TOS is one undifferentiated staff surface.
 
-Canonical Center identity is a separate runtime prerequisite for real `CENTER` scope relationships, but Access schema/kernel work may begin before Center runtime lands. Unsupported broader scope relationships must deny rather than guess.
+Canonical Center identity is now present in canonical main through `0008_center_identity.sql`. Access follows it as `0009_tos_access_control.sql`. Unsupported broader scope relationships must still deny rather than guess.
 
 ## Module and ownership boundary
 
@@ -87,6 +88,8 @@ Permission registry: approved integrated-v1 keys + team.bo.access + surfaceAppli
 RoleAssignment: Founder -> Founder @ GLOBAL
 StaffMember: empty
 ```
+
+This is bootstrap state only. Access bootstrap never creates a fake StaffMember. The Founder may later be linked to a real operational `ACTIVE` StaffMember by its owning capability; TOS entry then uses the same effective TOS/BOTH permissions, usable scope/context, and target-self policy as every other staff User. The protected Founder role alone remains insufficient for TOS entry.
 
 RoleAssignment uses exactly one approved scope: `GLOBAL`, `CENTER`, `PATH`, or `RUNNING_CLASS`. `GLOBAL` has no scope ID; non-GLOBAL uses canonical IDs only.
 
