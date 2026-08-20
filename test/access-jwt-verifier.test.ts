@@ -22,7 +22,7 @@ beforeAll(async () => {
   privateKey = pair.privateKey;
   const exported = await crypto.subtle.exportKey("jwk", pair.publicKey);
   publicJwk = { ...exported, kid: "access-test-key" };
-  vi.stubGlobal("fetch", (_input: RequestInfo | URL) => Promise.resolve(Response.json({ keys: [publicJwk] })));
+  vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ keys: [publicJwk] })));
 });
 
 afterAll(() => {
