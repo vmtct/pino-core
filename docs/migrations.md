@@ -10,6 +10,8 @@ Rules:
 4. Name the target environment explicitly for every remote command.
 5. Export or otherwise verify an approved recovery point before a production migration.
 6. Production migration execution requires separate Founder approval.
+
+Pre-production exception: `0011_workforce_staff_records.sql` was rewritten on 2026-08-20 before any shared apply under ADR 0025 after the Founder selected a greenfield Staff/User model. Disposable local databases that saw the former file must be recreated; no shared reset is authorized.
 `0002_identity_foundation.sql` adds pre-canonical public registrations, canonical Parents and Students, guardian relationships, promotion provenance, hashed parent sessions, and immutable lifetime trial state. Apply migrations in numeric order. The upgrade path is validated from a database containing `0001`; the blank path applies both migrations. Development remote migration is permitted only after local validation and publication of the matching commit.
 
 `0003_open_studio_delivery_foundation.sql` adds Running Classes, Sessions, explicit Capacity Holds, canonical Attendance, command receipts, and the Public Registration delivery lifecycle. It also replaces the identity-promotion admission trigger so promotion is accepted only from confirmed delivery attendance orchestration. Blank and `0001+0002` upgrade paths must both pass before development deployment.

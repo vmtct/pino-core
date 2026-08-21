@@ -24,8 +24,6 @@ export interface StaffOperationalProfile {
   governmentIdIssuePlace: string | null;
   legalAddress: string | null;
   startDate: string | null;
-  appAccess: string | null;
-  companionAccess: boolean;
 }
 
 export interface StaffMemberAccessProof {

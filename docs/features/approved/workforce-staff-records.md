@@ -13,33 +13,26 @@ canonical_repo: pino-core
 
 ## Intent and behavior
 
-Extend the implemented Workforce Identity Foundation into the current operational Staff record without changing canonical identity. Core owns normalized Staff/Profile fields and private document metadata. Notion is one-time read-only migration input and never a request-path dependency.
+Provide native Staff CRUD/profile and private documents without Staff/User data migration. Fields are display label, active/inactive status, email, mobile, employment type, department, role label, DOB, gender, government ID, issue date/place, legal address, and start date. These support current staff identity/profile needs only. `App Access` and `Companion Access` are removed because authorization is canonically owned by Access Control.
 
-Source inventory is fail-closed and preserves: Name, User ID, Email, Mobile, Employment Status, Department, Functions, Programs, App Access, Companion Access, DOB, Gender, CCCD, ID Issue Date/Place, LEG Address, ID Documents, Employment Type, Start Date, and Role. Duplicate Staff/Profile values resolve to one owned field; conflicting non-empty values stop import. Unmapped Functions/Programs retain label, source legacy ID, order, and provenance only; they are not runtime canonical relations.
+Contracts: create, authorized full get, narrow internal directory list, allowed profile update, activate/deactivate, self get/update, and native document upload/list/get. Replacement/revision/delete are deferred. User↔StaffMember link remains Access-owned.
 
 ## Platform Foundations Review
 
 ### F1 — authority and identity
-Workforce owns the existing UUIDv7 `StaffMember` and its operational profile. Notion page IDs occur only in `legacy_id_mappings` or import provenance. Documents have UUIDv7 metadata IDs; keys contain only canonical IDs.
-
+Workforce owns UUIDv7 StaffMember/Profile and UUIDv7 StaffDocument metadata. No Notion or `legacy_id_mappings` dependency exists. Object keys contain canonical IDs only.
 ### F2 — access and trust
-Contracts are private staff/internal. Broad lists exclude DOB, government ID, legal address, Mobile and document metadata. Self profile read/update requires `staff.profile.view_self` / `staff.profile.update_self` with `SELF_STAFF_ONLY`; document reads require the same canonical principal and server-side self check. No client-supplied staff target is authoritative.
-
+BO CRUD uses minimal `staff.record.*` permissions. Broad directory reads require explicit internal authorization and omit DOB, mobile, government ID/address and documents. Self profile uses `staff.profile.view_self`/`update_self` with `SELF_STAFF_ONLY`. Documents are private and server-authorized.
 ### F3 — lifecycle and time
-Existing active/inactive Staff lifecycle remains. Source and import timestamps are preserved separately. Documents are immutable metadata revisions; hard deletion is outside this cutover.
-
+Staff is active/inactive. Create/update/document timestamps are canonical UTC. No hard delete; document replacement/delete are deferred.
 ### F4 — mutation safety
-Import phases are inventory, plan, dry-run, apply, verify, cutover. Checksums and immutable mappings make retries idempotent. Ambiguity, duplicate identity, conflicting normalized fields, or invalid dates fail closed.
-
+IDs are server-owned. Status and metadata constraints fail closed. Document side uniqueness prevents ambiguous current government-ID files; failed metadata commit leaves an object requiring operational cleanup, not public exposure.
 ### F5 — audit and provenance
-Every imported scalar/source value and document retains source scope/page/property provenance. Profile updates and protected document delivery record stable actor/target metadata without PII payloads.
-
+Privileged create/update/status and self profile update emit audit events containing field names, not PII. Native document metadata records creator and time; source provenance does not exist.
 ### F6 — policy/configuration
-Identity separation, privacy and private storage are INVARIANT. Import selection is an OPERATIONAL_DECISION. Notion credentials, source IDs, D1 and private R2 bindings are DEPLOYMENT_CONFIG. No Founder-editable policy is introduced.
-
+Identity/privacy are INVARIANT; CRUD/link/upload are OPERATIONAL_DECISION; D1/R2 bindings are DEPLOYMENT_CONFIG; no POLICY.
 ### F7 — errors/observability
-Stable validation, conflict, not-found, inactive, forbidden, object-missing and integrity errors are returned without raw D1, token, government ID, address, Mobile, file URL or document bytes in logs.
+Stable validation/conflict/not-found/inactive/forbidden/storage/integrity outcomes exclude PII, object keys, URLs and bytes from logs.
 
 ## Acceptance and non-goals
-
-Fresh migrations, complete-field fixtures, conflict/idempotency tests, narrow responses, private object authorization and protected readability must pass. Payroll, leave, public URLs, Notion writes, production resources and future scheduling semantics are excluded.
+Fresh migrations, native CRUD/lifecycle/self projections/private storage and boundary tests pass. Payroll, leave, scheduling, public files, Notion, data import, replacement/delete and production resources are excluded.

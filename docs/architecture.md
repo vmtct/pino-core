@@ -36,7 +36,7 @@ Media metadata is canonical D1 state while bytes live in object storage. Applica
 
 `pino-web` is the public application surface. It may consume Core public contracts for Core-owned capabilities and may continue to use explicitly designated CMS/configuration sources while those domains remain outside Core.
 
-`pino-team-os` is the internal staff/founder application surface. Founder operations for Core-owned domains use the private Core service contract. Staff/HR/schedule domains that have not yet migrated may remain backed by Notion.
+`pino-team-os` is the internal staff/founder application surface. Founder operations for Core-owned domains use the private Core service contract. Core-native Staff/User are greenfield and never Notion-backed; other domains require explicit authority decisions.
 
 Neither application surface may redefine a Core-owned canonical domain rule merely for UI convenience.
 

@@ -8,6 +8,8 @@ authority: Founder-approved product decisions and reconciliation amendment for t
 
 # Founder Product Decisions — 2026-08-20
 
+> Historical notice: Staff/User migration wording below is superseded by `docs/founder-greenfield-workforce-rebaseline-2026-08-20.md`. It remains decision history, not current Staff/User implementation authority.
+
 ## Purpose
 
 Record the Founder decisions made while reviewing the current implementation sequence across Access Control, Workforce, Policy Center, and the next Learning slice.

@@ -6,6 +6,8 @@ authority: Explicit Founder instruction 2026-08-20
 
 # Founder Workforce Notion-to-Core Cutover Amendment
 
+> Superseded for Staff/User migration and cutover by `docs/founder-greenfield-workforce-rebaseline-2026-08-20.md`. Preserved as history only; private-document architecture survives through the native flow.
+
 This amendment supersedes older wording that allowed Staff operational/profile, Shift/Week/Schedule, Check-in/out, Timesheet, or their runtime configuration to remain temporarily in Notion.
 
 At cutover, Core/D1 is the sole runtime authority for those datasets. Notion is permitted only as a one-time read-only migration source. Team OS consumes private Core contracts and must not require the related Notion database IDs or use Notion page IDs, Mobile, username, or `?t=` as identity or authority.

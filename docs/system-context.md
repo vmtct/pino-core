@@ -14,7 +14,7 @@ Public customer-facing application surface. It owns presentation, public funnel 
 
 ### `pino-team-os`
 
-Internal staff/founder application surface. It owns internal UX, authentication/session composition, and application-specific orchestration. Founder operations for Core-owned domains call the private Core service contract. Staff/HR/schedule domains that are still implemented against Notion remain Notion-backed until intentionally migrated.
+Internal staff/founder application surface. It owns internal UX, authentication/session composition, and application-specific orchestration. Founder operations for Core-owned domains call the private Core service contract. Core-native Staff/User are greenfield and never Notion-backed; other domains require their own authority decision.
 
 ## Authority is per domain
 
@@ -35,7 +35,7 @@ Use this rule instead:
                          pino-team-os
                          /            \
           private Core service        Notion
-          Core-owned domains      unmigrated staff/ops
+          Core-owned domains      explicitly unmigrated CMS/ops
                     |
                 pino-core
              canonical D1 state
@@ -50,6 +50,8 @@ Use this rule instead:
 `pino-web` currently contains a Core public adapter for Open Studio Session reads and registration submission. `pino-team-os` currently contains a typed private Core binding for Founder operations. These integrations are application adapters; canonical business rules remain in Core when Core owns the domain.
 
 ## Migration principle
+
+Staff/User are an explicit greenfield exception: they have no legacy-data migration or cutover requirement. SQL schema migrations still apply.
 
 Migration is domain-by-domain, not an all-at-once vendor replacement.
 

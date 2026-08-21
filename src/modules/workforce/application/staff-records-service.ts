@@ -1,90 +1,61 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
-import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
-import type { PrivateStaffDocumentStorage } from "./private-staff-document-storage";
+import { staffDocumentObjectKey, type PrivateStaffDocumentStorage } from "./private-staff-document-storage";
 
 export interface StaffRecordAuthorizer {
   authorize(principal: AccessPrincipal, permissionKey: string, resource: AccessResourceContext): Promise<void>;
   authorizeInternalDirectoryRead(principal: AccessPrincipal): Promise<void>;
 }
 
-export interface BroadStaffRecord {
-  id: CanonicalId<"staff_member">;
-  displayLabel: string;
-  status: "active" | "inactive";
-  department: string | null;
-  roleLabel: string | null;
-}
+export interface BroadStaffRecord { id: CanonicalId<"staff_member">; displayLabel: string; status: "active" | "inactive"; department: string | null; roleLabel: string | null }
+export interface PrivateStaffProfile extends BroadStaffRecord { email: string | null; mobile: string | null; employmentType: string | null; dateOfBirth: string | null; gender: string | null; governmentId: string | null; governmentIdIssueDate: string | null; governmentIdIssuePlace: string | null; legalAddress: string | null; startDate: string | null }
+export type StaffProfileInput = Partial<Omit<PrivateStaffProfile, "id" | "status">>;
+export interface PrivateStaffDocumentMetadata { id: CanonicalId<"staff_document">; kind: "government_id"; side: "front" | "back" | "unspecified"; mimeType: string; byteSize: number; sha256: string; createdAt: string }
 
-export interface PrivateStaffProfile {
-  id: CanonicalId<"staff_member">;
-  displayLabel: string;
-  email: string | null;
-  mobile: string | null;
-  employmentType: string | null;
-  department: string | null;
-  roleLabel: string | null;
-  dateOfBirth: string | null;
-  gender: string | null;
-  governmentId: string | null;
-  governmentIdIssueDate: string | null;
-  governmentIdIssuePlace: string | null;
-  legalAddress: string | null;
-  startDate: string | null;
-  appAccess: string | null;
-  companionAccess: boolean;
-}
-
-export interface PrivateStaffDocumentMetadata {
-  id: CanonicalId<"staff_document">;
-  kind: "government_id";
-  side: "front" | "back" | "unspecified";
-  mimeType: string;
-  byteSize: number;
-  sha256: string;
-  importedAt: string;
-}
-
-interface ProfileRow extends Record<string, unknown> { id: string; display_label: string; companion_access: number }
-interface DocumentRow { id: string; document_kind: "government_id"; side: "front" | "back" | "unspecified"; object_key: string; mime_type: string; byte_size: number; sha256: string; imported_at: string }
+interface ProfileRow extends Record<string, unknown> { id: string; display_label: string; status: "active" | "inactive" }
+interface DocumentRow { id: string; document_kind: "government_id"; side: "front" | "back" | "unspecified"; object_key: string; mime_type: string; byte_size: number; sha256: string; created_at: string }
 
 export class StaffRecordsService {
   constructor(private readonly db: D1Database, private readonly authorizer: StaffRecordAuthorizer, private readonly storage?: PrivateStaffDocumentStorage) {}
 
-  async listBroad(principal: AccessPrincipal): Promise<BroadStaffRecord[]> {
-    requireLinkedStaff(principal);
-    await this.authorizer.authorizeInternalDirectoryRead(principal);
-    const result = await this.db.prepare(`SELECT id,display_label,status,department,role_label FROM workforce_staff_members ORDER BY display_label,id`).all<{ id: string; display_label: string; status: "active" | "inactive"; department: string | null; role_label: string | null }>();
-    return result.results.map((row) => ({ id: parseCanonicalId<"staff_member">(row.id), displayLabel: row.display_label, status: row.status, department: row.department, roleLabel: row.role_label }));
+  async create(context: RequestContext, principal: AccessPrincipal, input: { displayLabel: string } & StaffProfileInput): Promise<CanonicalId<"staff_member">> {
+    await this.authorizer.authorize(principal, "staff.record.create", {});
+    const id = createCanonicalId<"staff_member">(); const at = new Date().toISOString(); const values = normalizeProfile(input);
+    const statements = [this.db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id, required(input.displayLabel), ...values, at, at), new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_CREATED", "staff_member", id, {}, { type: "user", id: principal.userId }, at))];
+    await new D1AtomicWriter(this.db).commit(statements); return id;
   }
 
-  async getSelfProfile(principal: AccessPrincipal): Promise<PrivateStaffProfile> {
-    const staffMemberId = requireLinkedStaff(principal);
-    await this.authorizer.authorize(principal, "staff.profile.view_self", { targetStaffMemberId: staffMemberId });
-    const row = await this.db.prepare(`SELECT id,display_label,email,mobile,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,app_access,companion_access FROM workforce_staff_members WHERE id=? AND status='active'`).bind(staffMemberId).first<ProfileRow>();
-    if (!row) throw new Error("WORKFORCE_STAFF_MEMBER_NOT_FOUND_OR_INACTIVE");
-    return { id: parseCanonicalId<"staff_member">(row.id), displayLabel: row.display_label, email: stringOrNull(row.email), mobile: stringOrNull(row.mobile), employmentType: stringOrNull(row.employment_type), department: stringOrNull(row.department), roleLabel: stringOrNull(row.role_label), dateOfBirth: stringOrNull(row.date_of_birth), gender: stringOrNull(row.gender), governmentId: stringOrNull(row.government_id), governmentIdIssueDate: stringOrNull(row.government_id_issue_date), governmentIdIssuePlace: stringOrNull(row.government_id_issue_place), legalAddress: stringOrNull(row.legal_address), startDate: stringOrNull(row.start_date), appAccess: stringOrNull(row.app_access), companionAccess: row.companion_access === 1 };
+  async get(principal: AccessPrincipal, id: CanonicalId<"staff_member">): Promise<PrivateStaffProfile> { await this.authorizer.authorize(principal, "staff.record.view", {}); return this.readProfile(id, false); }
+  async listBroad(principal: AccessPrincipal): Promise<BroadStaffRecord[]> { requireLinkedStaff(principal); await this.authorizer.authorizeInternalDirectoryRead(principal); const result = await this.db.prepare(`SELECT id,display_label,status,department,role_label FROM workforce_staff_members ORDER BY display_label,id`).all<{ id: string; display_label: string; status: "active" | "inactive"; department: string | null; role_label: string | null }>(); return result.results.map((row) => ({ id: parseCanonicalId<"staff_member">(row.id), displayLabel: row.display_label, status: row.status, department: row.department, roleLabel: row.role_label })); }
+
+  async update(context: RequestContext, principal: AccessPrincipal, id: CanonicalId<"staff_member">, input: StaffProfileInput): Promise<void> { await this.authorizer.authorize(principal, "staff.record.update", {}); await this.updateProfile(context, principal, id, input, "WORKFORCE_STAFF_UPDATED"); }
+  async setStatus(context: RequestContext, principal: AccessPrincipal, id: CanonicalId<"staff_member">, status: "active" | "inactive"): Promise<void> { await this.authorizer.authorize(principal, "staff.record.status.manage", {}); const at = new Date().toISOString(); const event = createAuditEvent(context, status === "active" ? "WORKFORCE_STAFF_ACTIVATED" : "WORKFORCE_STAFF_DEACTIVATED", "staff_member", id, {}, { type: "user", id: principal.userId }, at); const result = await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE workforce_staff_members SET status=?,updated_at=? WHERE id=? AND status<>?`).bind(status, at, id, status), prepareConditionalStaffAudit(this.db, event, id, at)]); if (Number(result[0]?.meta.changes ?? 0) !== 1) throw new Error("WORKFORCE_STAFF_STATUS_CONFLICT"); }
+
+  async getSelfProfile(principal: AccessPrincipal): Promise<PrivateStaffProfile> { const id = requireLinkedStaff(principal); await this.authorizer.authorize(principal, "staff.profile.view_self", { targetStaffMemberId: id }); return this.readProfile(id, true); }
+  async updateSelfProfile(context: RequestContext, principal: AccessPrincipal, input: Pick<StaffProfileInput, "email" | "mobile" | "legalAddress">): Promise<void> { const id = requireLinkedStaff(principal); await this.authorizer.authorize(principal, "staff.profile.update_self", { targetStaffMemberId: id }); await this.updateProfile(context, principal, id, input, "WORKFORCE_STAFF_SELF_PROFILE_UPDATED"); }
+
+  async uploadSelfDocument(principal: AccessPrincipal, input: { body: ArrayBuffer; mimeType: string; side: "front" | "back" | "unspecified"; extension: string }): Promise<PrivateStaffDocumentMetadata> {
+    if (!this.storage) throw new Error("WORKFORCE_PRIVATE_DOCUMENT_STORAGE_UNAVAILABLE"); const staffMemberId = requireLinkedStaff(principal); await this.authorizer.authorize(principal, "staff.profile.update_self", { targetStaffMemberId: staffMemberId });
+    const id = createCanonicalId<"staff_document">(); const sha256 = bytesToHex(await crypto.subtle.digest("SHA-256", input.body)); const objectKey = staffDocumentObjectKey(staffMemberId, id, input.side, input.extension); const stored = await this.storage.put({ objectKey, body: input.body, mimeType: input.mimeType, sha256 }); const at = new Date().toISOString();
+    await this.db.prepare(`INSERT INTO workforce_staff_documents(id,staff_member_id,document_kind,side,object_key,sha256,mime_type,byte_size,created_at,created_by_user_id) VALUES(?,?,'government_id',?,?,?,?,?,?,?)`).bind(id, staffMemberId, input.side, objectKey, sha256, input.mimeType, stored.byteSize, at, principal.userId).run(); return { id, kind: "government_id", side: input.side, mimeType: input.mimeType, byteSize: stored.byteSize, sha256, createdAt: at };
   }
 
-  async listSelfDocuments(principal: AccessPrincipal): Promise<PrivateStaffDocumentMetadata[]> {
-    const staffMemberId = requireLinkedStaff(principal);
-    await this.authorizer.authorize(principal, "staff.profile.view_self", { targetStaffMemberId: staffMemberId });
-    const result = await this.db.prepare(`SELECT id,document_kind,side,object_key,mime_type,byte_size,sha256,imported_at FROM workforce_staff_documents WHERE staff_member_id=? ORDER BY side,id`).bind(staffMemberId).all<DocumentRow>();
-    return result.results.map(publicDocumentMetadata);
-  }
+  async listSelfDocuments(principal: AccessPrincipal): Promise<PrivateStaffDocumentMetadata[]> { const id = requireLinkedStaff(principal); await this.authorizer.authorize(principal, "staff.profile.view_self", { targetStaffMemberId: id }); const rows = await this.db.prepare(`SELECT id,document_kind,side,object_key,mime_type,byte_size,sha256,created_at FROM workforce_staff_documents WHERE staff_member_id=? ORDER BY side,id`).bind(id).all<DocumentRow>(); return rows.results.map(publicDocumentMetadata); }
+  async getSelfDocument(principal: AccessPrincipal, documentId: CanonicalId<"staff_document">): Promise<{ body: R2ObjectBody; metadata: PrivateStaffDocumentMetadata; headers: Readonly<Record<string, string>> }> { if (!this.storage) throw new Error("WORKFORCE_PRIVATE_DOCUMENT_STORAGE_UNAVAILABLE"); const id = requireLinkedStaff(principal); await this.authorizer.authorize(principal, "staff.profile.view_self", { targetStaffMemberId: id }); const row = await this.db.prepare(`SELECT id,document_kind,side,object_key,mime_type,byte_size,sha256,created_at FROM workforce_staff_documents WHERE id=? AND staff_member_id=?`).bind(documentId, id).first<DocumentRow>(); if (!row) throw new Error("WORKFORCE_STAFF_DOCUMENT_NOT_FOUND"); const object = await this.storage.get(row.object_key); if (!object) throw new Error("WORKFORCE_STAFF_DOCUMENT_OBJECT_MISSING"); if (object.size !== row.byte_size || object.customMetadata?.sha256 !== row.sha256 || object.httpMetadata?.contentType !== row.mime_type) throw new Error("WORKFORCE_STAFF_DOCUMENT_INTEGRITY_ERROR"); return { body: object, metadata: publicDocumentMetadata(row), headers: { "Cache-Control": "private, no-store", "Content-Type": row.mime_type, "Content-Length": String(row.byte_size), "X-Content-Type-Options": "nosniff" } }; }
 
-  async getSelfDocument(principal: AccessPrincipal, documentId: CanonicalId<"staff_document">): Promise<{ body: R2ObjectBody; metadata: PrivateStaffDocumentMetadata; headers: Readonly<Record<string, string>> }> {
-    if (!this.storage) throw new Error("WORKFORCE_PRIVATE_DOCUMENT_STORAGE_UNAVAILABLE");
-    const staffMemberId = requireLinkedStaff(principal);
-    await this.authorizer.authorize(principal, "staff.profile.view_self", { targetStaffMemberId: staffMemberId });
-    const row = await this.db.prepare(`SELECT id,document_kind,side,object_key,mime_type,byte_size,sha256,imported_at FROM workforce_staff_documents WHERE id=? AND staff_member_id=?`).bind(documentId, staffMemberId).first<DocumentRow>();
-    if (!row) throw new Error("WORKFORCE_STAFF_DOCUMENT_NOT_FOUND");
-    const object = await this.storage.get(row.object_key);
-    if (!object) throw new Error("WORKFORCE_STAFF_DOCUMENT_OBJECT_MISSING");
-    if (object.size !== row.byte_size || object.customMetadata?.sha256 !== row.sha256 || object.httpMetadata?.contentType !== row.mime_type) throw new Error("WORKFORCE_STAFF_DOCUMENT_INTEGRITY_ERROR");
-    return { body: object, metadata: publicDocumentMetadata(row), headers: { "Cache-Control": "private, no-store", "Content-Type": row.mime_type, "Content-Length": String(row.byte_size), "X-Content-Type-Options": "nosniff" } };
-  }
+  private async readProfile(id: CanonicalId<"staff_member">, activeOnly: boolean): Promise<PrivateStaffProfile> { const row = await this.db.prepare(`SELECT * FROM workforce_staff_members WHERE id=?${activeOnly ? " AND status='active'" : ""}`).bind(id).first<ProfileRow>(); if (!row) throw new Error("WORKFORCE_STAFF_MEMBER_NOT_FOUND_OR_INACTIVE"); return mapProfile(row); }
+  private async updateProfile(context: RequestContext, principal: AccessPrincipal, id: CanonicalId<"staff_member">, input: StaffProfileInput, action: string): Promise<void> { const current = await this.db.prepare(`SELECT * FROM workforce_staff_members WHERE id=?`).bind(id).first<ProfileRow>(); if (!current) throw new Error("WORKFORCE_STAFF_MEMBER_NOT_FOUND"); const merged = { ...mapProfile(current), ...input }; const at = new Date().toISOString(); const values = normalizeProfile(merged); await new D1AtomicWriter(this.db).commit([this.db.prepare(`UPDATE workforce_staff_members SET display_label=?,email=?,mobile=?,employment_type=?,department=?,role_label=?,date_of_birth=?,gender=?,government_id=?,government_id_issue_date=?,government_id_issue_place=?,legal_address=?,start_date=?,updated_at=? WHERE id=?`).bind(required(merged.displayLabel), ...values, at, id), new AuditRepository(this.db).prepareAppend(createAuditEvent(context, action, "staff_member", id, { changedFields: Object.keys(input).sort() }, { type: "user", id: principal.userId }, at))]); }
 }
 
+function normalizeProfile(input: StaffProfileInput): unknown[] { return [optional(input.email), optional(input.mobile), optional(input.employmentType), optional(input.department), optional(input.roleLabel), optional(input.dateOfBirth), optional(input.gender), optional(input.governmentId), optional(input.governmentIdIssueDate), optional(input.governmentIdIssuePlace), optional(input.legalAddress), optional(input.startDate)]; }
+function mapProfile(row: ProfileRow): PrivateStaffProfile { return { id: parseCanonicalId<"staff_member">(row.id), displayLabel: String(row.display_label), status: row.status, email: optional(row.email), mobile: optional(row.mobile), employmentType: optional(row.employment_type), department: optional(row.department), roleLabel: optional(row.role_label), dateOfBirth: optional(row.date_of_birth), gender: optional(row.gender), governmentId: optional(row.government_id), governmentIdIssueDate: optional(row.government_id_issue_date), governmentIdIssuePlace: optional(row.government_id_issue_place), legalAddress: optional(row.legal_address), startDate: optional(row.start_date) }; }
+function required(value: unknown): string { if (typeof value !== "string") throw new Error("WORKFORCE_STAFF_INVALID_INPUT"); const result = value.trim(); if (!result || result.length > 160) throw new Error("WORKFORCE_STAFF_INVALID_INPUT"); return result; }
+function optional(value: unknown): string | null { if (value === undefined || value === null || value === "") return null; if (typeof value !== "string") throw new Error("WORKFORCE_STAFF_INVALID_INPUT"); return value.trim() || null; }
 function requireLinkedStaff(principal: AccessPrincipal): CanonicalId<"staff_member"> { if (!principal.staffMemberId) throw new Error("WORKFORCE_STAFF_MEMBER_REQUIRED"); return principal.staffMemberId; }
-function stringOrNull(value: unknown): string | null { return typeof value === "string" ? value : null; }
-function publicDocumentMetadata(row: DocumentRow): PrivateStaffDocumentMetadata { return { id: parseCanonicalId<"staff_document">(row.id), kind: row.document_kind, side: row.side, mimeType: row.mime_type, byteSize: row.byte_size, sha256: row.sha256, importedAt: row.imported_at }; }
+function publicDocumentMetadata(row: DocumentRow): PrivateStaffDocumentMetadata { return { id: parseCanonicalId<"staff_document">(row.id), kind: row.document_kind, side: row.side, mimeType: row.mime_type, byteSize: row.byte_size, sha256: row.sha256, createdAt: row.created_at }; }
+function bytesToHex(value: ArrayBuffer): string { return [...new Uint8Array(value)].map((byte) => byte.toString(16).padStart(2, "0")).join(""); }
+function prepareConditionalStaffAudit(db: D1Database, event: ReturnType<typeof createAuditEvent>, id: CanonicalId<"staff_member">, updatedAt: string): D1PreparedStatement { return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_staff_members WHERE id=? AND updated_at=?)`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,id,updatedAt); }

@@ -4,7 +4,7 @@ These principles summarize the stable rules that should guide implementation acr
 
 ## 1. Domain authority is explicit
 
-Authority is decided per domain, not per vendor. `pino-core` is authoritative for capabilities already modeled and implemented there. Notion may remain authoritative for explicitly unmigrated CMS, staff, HR, scheduling, or operational domains until those domains are intentionally migrated.
+Authority is decided per domain, not per vendor. `pino-core` is authoritative for capabilities already modeled and implemented there. Notion may remain authoritative only for explicitly unmigrated domains. Staff/User and future Workforce operations are greenfield Core domains, not migration candidates.
 
 ## 2. Canonical identity belongs to Core
 
