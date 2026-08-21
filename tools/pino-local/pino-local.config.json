@@ -74,9 +74,9 @@
       "branch": "feat/policy-center-prototype-v1",
       "route": "/founder/policies",
       "port": 3001,
-      "badge": "PROTOTYPE / READY_WITH_PREREQUISITES",
+      "badge": "PROTOTYPE / IMPLEMENTING",
       "featureId": "policy-center",
-      "governanceReadiness": "READY_WITH_PREREQUISITES"
+      "governanceReadiness": "IMPLEMENTING"
     },
     {
       "key": "piner-member-space",

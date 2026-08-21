@@ -1,0 +1,27 @@
+import type { CanonicalId } from "../../../platform/ids/canonical-id";
+import type { CenterId } from "../../center/domain/center";
+import type { AccessPrincipal } from "../../access-control/domain/types";
+
+export type PolicyStreamId = CanonicalId<"policy_stream">;
+export type PolicyVersionId = CanonicalId<"policy_version">;
+export type PolicyTarget = { type: "GLOBAL"; id: null } | { type: "CENTER"; id: CenterId };
+
+export interface PolicyDefinition<T> {
+  readonly domain: string;
+  readonly key: string;
+  validate(value: unknown): T;
+}
+
+export interface ResolvedPolicy<T> {
+  streamId: PolicyStreamId;
+  versionId: PolicyVersionId;
+  version: number;
+  effectiveFrom: string;
+  effectiveUntil: string | null;
+  value: T;
+}
+
+export interface PolicyAuthorizer {
+  authorizeSurface(principal: AccessPrincipal, surface: "BO", resource: Record<string, never>): Promise<void>;
+  authorize(principal: AccessPrincipal, permissionKey: "workforce.policy.manage", resource: Record<string, never>): Promise<void>;
+}

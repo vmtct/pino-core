@@ -113,15 +113,15 @@
       "specPath": "docs/features/approved/policy-center.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": ["docs/features/approved/policy-center.md", "docs/adr/0016-policy-center-domain-owned-policy-governance.md"],
-      "readinessStatus": "READY_WITH_PREREQUISITES",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/policy-center-runtime-handoff-v1.md",
-      "handoffStatus": "BLOCKED_BY_PREREQUISITES",
+      "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [
-        {"featureId": "tos-access-control", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "tos-access-control", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
         {"featureId": "center-identity", "requiredRuntimeState": "LOCAL_INTEGRATED"}
       ],
       "surfaces": ["pino-core", "pino-team-os"]

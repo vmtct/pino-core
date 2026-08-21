@@ -3,8 +3,8 @@ title: Policy Center Runtime Handoff v1
 document_type: CODEX_HANDOFF
 feature_id: policy-center
 spec_status: APPROVED
-implementation_status: NOT_STARTED
-handoff_status: BLOCKED_BY_PREREQUISITES
+implementation_status: PARTIAL
+handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Technical handoff subordinate to the approved Policy Center feature contract and ADR 0016
 parent_spec: docs/features/approved/policy-center.md
@@ -14,13 +14,13 @@ parent_spec: docs/features/approved/policy-center.md
 
 ## Purpose
 
-Preserve the technically reviewed Policy Center runtime contract in one canonical implementation package while preventing Codex from starting protected runtime work before Access Control and canonical Center prerequisites exist.
+Preserve the technically reviewed Policy Center runtime contract in one canonical implementation package and record the bounded Core-only Workforce seed now authorized for implementation.
 
 The approved Policy Center product contract and ADR 0016 are authoritative. This handoff introduces no new Founder/business semantics.
 
 ## Scope
 
-Once prerequisites are satisfied, implement the smallest Policy Center runtime needed for versioned, effective-dated, domain-owned business policy governance and its first Workforce policy adapter.
+Implement the smallest Policy Center runtime needed for versioned, effective-dated, domain-owned business policy governance and the narrow Availability/Timekeeping Workforce adapters. BO UI and Team OS integration remain outside this handoff slice.
 
 ## Non-goals
 
@@ -34,12 +34,14 @@ Once prerequisites are satisfied, implement the smallest Policy Center runtime n
 
 ## Dependencies and prerequisites
 
-This handoff remains blocked until:
+The original prerequisites were:
 
 1. `tos-access-control` runtime can protect Policy Center reads/writes with canonical authorization; and
-2. `center-identity` runtime provides canonical Center IDs/timezone for the first `PA_EVENING_SHIFT @ CENTER` adapter.
+2. `center-identity` runtime provides canonical Center IDs/timezone for Center policy targets.
 
-Technical design is otherwise ready. When both prerequisites are locally integrated and their contracts remain unchanged, this handoff may be promoted from `BLOCKED_BY_PREREQUISITES` to `READY_FOR_CODEX` without redesigning product semantics.
+Center Identity is locally integrated. Access Control remains globally `PARTIAL`, but its canonical application contract, `team.bo.access`, and `workforce.policy.manage @ GLOBAL` enforcement are locally available for the private mutation boundary. That is sufficient for this Core-only slice; it is not evidence that Access Control's independent DoD or Team OS integration is complete.
+
+The prior `PA_EVENING_SHIFT` candidate is not implemented here because it is unrelated to the two existing mandatory runtime gates and its scheduling semantics remain outside this bounded seed.
 
 ## Module and ownership boundary
 

@@ -1,16 +1,25 @@
 ---
 title: Founder Policy Center
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 canonical_repo: pino-core
 authority: Founder-approved cross-domain policy governance and control-plane contract
 surfaces: pino-team-os
 related_adrs:
   - docs/adr/0016-policy-center-domain-owned-policy-governance.md
 code_modules:
+  - src/modules/policy-center
+  - src/modules/workforce/domain/policy.ts
+  - src/modules/workforce/application/policy-center-adapters.ts
 ---
 
 # Founder Policy Center
+
+## Bounded runtime implementation status
+
+The canonical Core kernel and first narrow Workforce gate adapters are implemented locally through migration `0015`: Center-scoped streams, typed domain validation, Draft/PUBLISHED storage, append-only publication, effective-time resolution, immutable published history, optimistic revision guards, and atomic policy lifecycle audit. The only approved Workforce seed values are explicit allowed-action capabilities for Availability `EDIT`/`SUBMIT` and Timekeeping `CHECK_IN`/`CHECK_OUT`; absence or insufficiency denies.
+
+This remains `PARTIAL`: there is no BO Policies UI, Team OS wiring, policy data deployment, generic policy catalog/impact preview, or end-to-end TOS integration. The older `/founder/policies` prototype remains evidence only.
 
 ## Intent
 
