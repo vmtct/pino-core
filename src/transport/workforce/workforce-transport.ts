@@ -1,0 +1,120 @@
+import { createRequestContext } from "../../app/request-context";
+import { AccessService } from "../../modules/access-control/application/access-service";
+import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
+import { CenterService } from "../../modules/center/application/center-service";
+import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
+import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
+import { D1OperatingCycleRepository } from "../../modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
+import { PolicyResolver } from "../../modules/policy-center/application/policy-resolver";
+import { CenterTimeContextAdapter } from "../../modules/workforce/application/center-time-context-adapter";
+import { PolicyCenterAvailabilityGate, PolicyCenterTimekeepingGate } from "../../modules/workforce/application/policy-center-adapters";
+import { StaffRecordsService } from "../../modules/workforce/application/staff-records-service";
+import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
+import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
+import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
+import { DomainError } from "../../platform/errors/domain-error";
+import { ErrorCode } from "../../platform/errors/error-codes";
+import { parseCanonicalId } from "../../platform/ids/canonical-id";
+
+export interface WorkforceRequest { method: string; path: string; body?: unknown }
+export interface WorkforceResponse { status: number; body: unknown; requestId: string }
+
+export async function executeWorkforceRequest(env: Env, request: WorkforceRequest, identity: VerifiedAccessIdentity): Promise<WorkforceResponse> {
+  const context = createRequestContext(env.APP_ENV);
+  try {
+    const access = new AccessService(env.DB);
+    const principal = await access.resolvePrincipal(identity);
+    const proof = principal.staffMemberId ? await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId) : null;
+    await access.authorizeSurface(principal, "TOS", principal.staffMemberId ? { targetStaffMemberId: principal.staffMemberId } : {}, proof);
+    const body = await dispatch(env, context, access, principal, request);
+    return { status: request.method.toUpperCase() === "POST" ? 201 : 200, body, requestId: context.requestId };
+  } catch (error) {
+    const failure = error instanceof DomainError ? error : new DomainError({ code: ErrorCode.Internal, message: "Workforce operation failed", category: "internal", httpStatus: 500, cause: error });
+    return { status: failure.httpStatus, body: { error: { code: failure.code, message: failure.message, details: failure.details, requestId: context.requestId } }, requestId: context.requestId };
+  }
+}
+
+async function dispatch(env: Env, context: ReturnType<typeof createRequestContext>, access: AccessService, principal: AccessPrincipal, request: WorkforceRequest): Promise<unknown> {
+  const method = request.method.toUpperCase();
+  const path = request.path.replace(/^\/+|\/+$/g, "");
+  const input = objectBody(request.body);
+  const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) });
+  const shifts = shiftService(env, access);
+  const timekeeping = timekeepingService(env, access);
+
+  if (path === "context" && method === "GET") return contextProjection(env.DB, principal);
+  if (path === "profile" && method === "GET") return { data: selfProfileProjection(await staff.getSelfProfile(principal)) };
+  if (path === "profile" && method === "PATCH") {
+    await staff.updateSelfProfile(context, principal, pickProfile(input));
+    return { data: selfProfileProjection(await staff.getSelfProfile(principal)) };
+  }
+  if (path === "schedule" && method === "GET") {
+    const assignments = await shifts.listOwnAssignments(principal, {
+      centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate),
+      ...(input.termWeekId === undefined ? {} : { termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)) }),
+    });
+    return { data: await assignmentProjection(env.DB, assignments) };
+  }
+  if (path === "availability" && method === "GET") return { data: await shifts.getOwnAvailability(principal, parseCanonicalId<"term-week">(stringField(input.termWeekId))) };
+  if (path === "availability/draft" && method === "POST") {
+    const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
+    const [submission, templates] = await Promise.all([shifts.getOrCreateOwnAvailabilityDraft(principal, termWeekId), shifts.listOwnAvailableShiftTemplates(principal, termWeekId)]);
+    return { data: { submission, templates } };
+  }
+  if (path === "availability/items" && method === "PUT") return { data: await shifts.replaceOwnAvailabilityItems(principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion), availabilityItems(input.items)) };
+  if (path === "availability/submit" && method === "POST") return { data: await shifts.submitOwnAvailability(context, principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion)) };
+  if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal) };
+  if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
+  if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf(context, principal, parseCanonicalId<"center">(stringField(input.centerId)), input.assignmentId === undefined || input.assignmentId === null ? null : parseCanonicalId<"shift_assignment">(stringField(input.assignmentId))) };
+  if (path === "timekeeping/check-out" && method === "POST") return { data: await timekeeping.checkOutSelf(context, principal) };
+  throw new DomainError({ code: ErrorCode.NotFound, message: "Workforce operation not found", category: "not_found", httpStatus: 404 });
+}
+
+function shiftService(env: Env, access: AccessService) {
+  const centers = new CenterService(new D1CenterRepository(env.DB));
+  const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+  return new WorkforceShiftOperationsService(env.DB, access, cycles, new PolicyCenterAvailabilityGate(new PolicyResolver(env.DB)), activeStaff(env.DB));
+}
+
+function timekeepingService(env: Env, access: AccessService) {
+  const centers = new CenterService(new D1CenterRepository(env.DB));
+  return new WorkforceTimekeepingService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), new PolicyCenterTimekeepingGate(new PolicyResolver(env.DB)));
+}
+
+function activeStaff(db: D1Database) {
+  const provider = new WorkforceStaffMemberAccessProofProvider(db);
+  return { getAccessProof: async (id: Parameters<typeof provider.getProof>[0]) => {
+    const proof = await provider.getProof(id);
+    if (!proof) throw new DomainError({ code: ErrorCode.WorkforceStaffMemberNotFound, message: "StaffMember was not found", category: "not_found", httpStatus: 404 });
+    return proof;
+  } };
+}
+
+async function contextProjection(db: D1Database, principal: AccessPrincipal) {
+  const centers = await db.prepare(`SELECT id,center_key key,display_name displayName,time_zone timeZone FROM centers WHERE status='active' ORDER BY display_name,id`).all();
+  const weeks = await db.prepare(`SELECT tw.id,tw.term_id termId,t.center_id centerId,tw.code,tw.ordinal,tw.start_date startDate,tw.end_date endDate FROM term_weeks tw JOIN terms t ON t.id=tw.term_id ORDER BY tw.start_date DESC,tw.ordinal DESC,tw.id`).all();
+  return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, centers: centers.results, termWeeks: weeks.results } };
+}
+
+async function assignmentProjection(db: D1Database, assignments: Awaited<ReturnType<WorkforceShiftOperationsService["listOwnAssignments"]>>) {
+  const templates = await db.prepare(`SELECT id,code,display_label,start_local_time,end_local_time FROM workforce_shift_templates`).all<{ id:string;code:string;display_label:string;start_local_time:string;end_local_time:string }>();
+  const byId = new Map(templates.results.map((row) => [row.id, row]));
+  return assignments.map((assignment) => { const template=byId.get(assignment.shiftTemplateId); return { ...assignment, shift: template ? { code:template.code, displayLabel:template.display_label, startLocalTime:template.start_local_time, endLocalTime:template.end_local_time } : null }; });
+}
+
+function pickProfile(input: Record<string, unknown>): { email?: string; mobile?: string; legalAddress?: string } {
+  const result: { email?: string; mobile?: string; legalAddress?: string } = {};
+  for (const key of ["email", "mobile", "legalAddress"] as const) if (input[key] !== undefined) result[key] = stringField(input[key]);
+  return result;
+}
+function selfProfileProjection(profile: Awaited<ReturnType<StaffRecordsService["getSelfProfile"]>>) {
+  return { id: profile.id, displayLabel: profile.displayLabel, status: profile.status, email: profile.email, mobile: profile.mobile, legalAddress: profile.legalAddress };
+}
+function availabilityItems(value: unknown): Array<{ workDate: string; shiftTemplateId: ReturnType<typeof parseCanonicalId<"shift_template">> }> {
+  if (!Array.isArray(value)) invalid("items must be an array");
+  return value.map((item) => { const row = objectBody(item); return { workDate: stringField(row.workDate), shiftTemplateId: parseCanonicalId<"shift_template">(stringField(row.shiftTemplateId)) }; });
+}
+function objectBody(value: unknown): Record<string, unknown> { if (value === undefined) return {}; if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Request body must be an object"); return value as Record<string, unknown>; }
+function stringField(value: unknown): string { if (typeof value !== "string" || !value.trim()) invalid("Required string is missing"); return value.trim(); }
+function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
+function invalid(message: string): never { throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 }); }

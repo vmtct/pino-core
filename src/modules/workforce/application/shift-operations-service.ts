@@ -99,6 +99,15 @@ export class WorkforceShiftOperationsService {
     return this.withItems((await this.findSubmission(staffId, termWeekId))!);
   }
 
+  async listOwnAvailableShiftTemplates(principal: AccessPrincipal, termWeekId: TermWeekId): Promise<ShiftTemplate[]> {
+    const staffId = requireStaff(principal);
+    const week = await this.requireWeek(termWeekId);
+    await this.requireSelf(principal, staffId, week.centerId, "workforce.availability.submit");
+    await this.requirePolicy("EDIT", week.centerId, staffId, termWeekId);
+    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE center_id=? AND status='ACTIVE' ORDER BY start_local_time,code,id`).bind(week.centerId).all<TemplateRow>();
+    return rows.results.map(mapTemplate);
+  }
+
   async replaceOwnAvailabilityItems(principal: AccessPrincipal, submissionId: AvailabilitySubmissionId, expectedVersion: number, items: readonly AvailabilityItem[]): Promise<AvailabilitySubmission> {
     const staffId = requireStaff(principal);
     const submission = await this.requireOwnSubmission(submissionId, staffId);
