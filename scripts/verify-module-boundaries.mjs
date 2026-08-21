@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 const roots = [
   ["src/modules/access-control", ["modules/workforce/infrastructure", "workforce_staff_members"]],
-  ["src/modules/workforce", ["modules/access-control/infrastructure", "access_users", "legacy_id_mappings", "notion", "Notion", "timekeeping", "workforce-scheduling"]],
+  ["src/modules/workforce", ["modules/access-control/infrastructure", "access_users", "legacy_id_mappings", "notion", "Notion", "workforce-scheduling"]],
   ["src/modules/operating-cycle", [
     "modules/center/infrastructure",
     "modules/workforce",
@@ -30,6 +30,9 @@ for (const file of await files("migrations")) {
   }
   if (file.replace(/\\/g, "/").endsWith("0013_workforce_shift_operations.sql") && /legacy_id_mappings|notion|timekeeping|coverage_demand|scheduler|optimizer|team_os/i.test(source)) {
     failures.push(`${file}: Workforce Shift Operations migration leaks excluded scope`);
+  }
+  if (file.replace(/\\/g, "/").endsWith("0014_workforce_timekeeping.sql") && /legacy_id_mappings|notion|rounded_time|payroll|overtime|late|scheduler|optimizer|team_os|ip_address|latitude|longitude/i.test(source)) {
+    failures.push(`${file}: Workforce Timekeeping migration leaks excluded scope`);
   }
 }
 

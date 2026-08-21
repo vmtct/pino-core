@@ -169,6 +169,27 @@
       "surfaces": ["pino-core"]
     },
     {
+      "featureId": "workforce-timekeeping",
+      "title": "Workforce Timekeeping",
+      "specPath": "docs/features/approved/workforce-timekeeping.md",
+      "supplementalPaths": ["docs/adr/0028-workforce-timekeeping.md"],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": ["docs/features/approved/workforce-timekeeping.md", "docs/adr/0028-workforce-timekeeping.md"],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": "docs/features/approved/workforce-timekeeping-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [
+        {"featureId": "center-identity", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "workforce-identity-foundation", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "workforce-shift-operations", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "tos-access-control", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+      ],
+      "surfaces": ["pino-core"]
+    },
+    {
       "featureId": "d1-first-observation",
       "title": "D1 First Observation",
       "specPath": "docs/features/proposals/d1-observation.md",
