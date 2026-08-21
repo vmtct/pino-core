@@ -108,6 +108,28 @@
       "surfaces": ["pino-core", "pino-team-os"]
     },
     {
+      "featureId": "team-os-workforce-core-cutover",
+      "title": "Team OS Workforce Core Cutover",
+      "specPath": "docs/features/approved/team-os-workforce-core-cutover.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": ["docs/features/approved/team-os-workforce-core-cutover.md"],
+      "readinessStatus": "READY_FOR_CODEX",
+      "handoffPath": "docs/features/approved/team-os-workforce-core-cutover-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [
+        {"featureId": "tos-access-control", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "workforce-staff-records", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "workforce-shift-operations", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "workforce-timekeeping", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "policy-center", "requiredRuntimeState": "LOCAL_INTEGRATED_FOR_POLICY_SLICES"}
+      ],
+      "surfaces": ["pino-core", "pino-team-os"]
+    },
+    {
       "featureId": "policy-center",
       "title": "Founder Policy Center",
       "specPath": "docs/features/approved/policy-center.md",
