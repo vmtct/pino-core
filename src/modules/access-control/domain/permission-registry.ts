@@ -19,6 +19,7 @@ export const PERMISSION_REGISTRY = [
   permission("workforce.plan.edit", "workforce", "Edit workforce plans", "Edit workforce planning state within assigned scope.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.plan.publish", "workforce", "Publish workforce plans", "Publish workforce plans within assigned scope.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.assignment.assign", "workforce", "Assign workforce", "Create or change workforce assignments.", "mutation", "BO", ALL_SCOPES),
+  permission("workforce.shift_template.manage", "workforce", "Manage shift templates", "Create and activate or deactivate operational Shift Templates.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.policy.manage", "workforce", "Manage workforce policy", "Manage canonical Workforce policy through the approved policy boundary.", "mutation", "BO", GLOBAL_ONLY),
 
   permission("staff.record.view", "staff", "View staff records", "View an authorized staff operational record.", "read", "BO", ALL_SCOPES),

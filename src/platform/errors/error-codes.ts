@@ -46,6 +46,11 @@ export const ErrorCode = {
   TermWeekAmbiguous: "TERM_WEEK_AMBIGUOUS",
   WorkforceStaffMemberNotFound: "WORKFORCE_STAFF_MEMBER_NOT_FOUND",
   WorkforceStaffMemberInactive: "WORKFORCE_STAFF_MEMBER_INACTIVE",
+  WorkforceShiftInvalidInput: "WORKFORCE_SHIFT_INVALID_INPUT",
+  WorkforceShiftConflict: "WORKFORCE_SHIFT_CONFLICT",
+  WorkforceAvailabilityStaleVersion: "WORKFORCE_AVAILABILITY_STALE_VERSION",
+  WorkforceAvailabilityImmutable: "WORKFORCE_AVAILABILITY_IMMUTABLE",
+  WorkforceAvailabilityPolicyDenied: "WORKFORCE_AVAILABILITY_POLICY_DENIED",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

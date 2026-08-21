@@ -1,0 +1,226 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
+import type { CenterId } from "../../center/domain/center";
+import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
+import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
+import type {
+  AvailabilityItem, AvailabilitySubmission, AvailabilitySubmissionId, ShiftAssignmentId,
+  ShiftTemplate, ShiftTemplateId, StaffShiftAssignment, TermWeekContextProvider,
+} from "../domain/shift-operations";
+
+export interface WorkforceShiftAuthorizer {
+  authorizeSurface(principal: AccessPrincipal, surface: "TOS" | "BO", resource: AccessResourceContext, staffProof?: { staffMemberId: CanonicalId<"staff_member">; active: boolean } | null): Promise<void>;
+  authorize(principal: AccessPrincipal, permissionKey: string, resource: AccessResourceContext): Promise<void>;
+}
+
+export interface AvailabilityPolicyGate {
+  decide(input: {
+    action: "EDIT" | "SUBMIT";
+    centerId: CenterId;
+    staffMemberId: CanonicalId<"staff_member">;
+    termWeekId: TermWeekId;
+    now: string;
+  }): Promise<{ allowed: boolean; reason?: string }>;
+}
+
+export interface ActiveStaffProvider {
+  getAccessProof(id: CanonicalId<"staff_member">): Promise<{ staffMemberId: CanonicalId<"staff_member">; active: boolean }>;
+}
+
+interface SubmissionRow { id: string; staff_member_id: string; center_id: string; term_week_id: string; status: "DRAFT" | "SUBMITTED"; version: number; last_mutation_id: string; submitted_at: string | null; created_at: string; updated_at: string }
+interface TemplateRow { id: string; center_id: string; code: string; display_label: string; start_local_time: string; end_local_time: string; status: "ACTIVE" | "INACTIVE"; created_at: string; updated_at: string }
+interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
+
+export class WorkforceShiftOperationsService {
+  constructor(
+    private readonly db: D1Database,
+    private readonly authorizer: WorkforceShiftAuthorizer,
+    private readonly termWeeks: TermWeekContextProvider,
+    private readonly policy: AvailabilityPolicyGate,
+    private readonly staff: ActiveStaffProvider,
+    private readonly clock: () => Date = () => new Date(),
+  ) {}
+
+  async createShiftTemplate(principal: AccessPrincipal, input: { centerId: CenterId; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string }): Promise<ShiftTemplate> {
+    await this.requireBo(principal, "workforce.shift_template.manage", input.centerId);
+    const start = localTime(input.startLocalTime, "startLocalTime");
+    const end = localTime(input.endLocalTime, "endLocalTime");
+    if (end <= start) invalid("ShiftTemplate must end after it starts; overnight shifts are not supported");
+    const at = this.now();
+    const template: ShiftTemplate = { id: createCanonicalId<"shift_template">(this.clock().valueOf()), centerId: input.centerId, code: text(input.code, "code", 64), displayLabel: text(input.displayLabel, "displayLabel", 160), startLocalTime: start, endLocalTime: end, status: "ACTIVE", createdAt: at, updatedAt: at };
+    try {
+      await this.db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'ACTIVE',?,?)`)
+        .bind(template.id, template.centerId, template.code, template.displayLabel, start, end, at, at).run();
+    } catch (cause) { persistenceConflict(cause, "ShiftTemplate code already exists in this Center"); }
+    return template;
+  }
+
+  async listShiftTemplates(principal: AccessPrincipal, centerId: CenterId): Promise<ShiftTemplate[]> {
+    await this.requireBo(principal, "workforce.shift_template.manage", centerId);
+    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE center_id=? ORDER BY start_local_time,code,id`).bind(centerId).all<TemplateRow>();
+    return rows.results.map(mapTemplate);
+  }
+
+  async getShiftTemplate(principal: AccessPrincipal, centerId: CenterId, id: ShiftTemplateId): Promise<ShiftTemplate | null> {
+    await this.requireBo(principal, "workforce.shift_template.manage", centerId);
+    const row = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE id=? AND center_id=?`).bind(id, centerId).first<TemplateRow>();
+    return row ? mapTemplate(row) : null;
+  }
+
+  async setShiftTemplateStatus(principal: AccessPrincipal, centerId: CenterId, id: ShiftTemplateId, status: "ACTIVE" | "INACTIVE"): Promise<void> {
+    await this.requireBo(principal, "workforce.shift_template.manage", centerId);
+    const result = await this.db.prepare(`UPDATE workforce_shift_templates SET status=?,updated_at=? WHERE id=? AND center_id=? AND status<>?`).bind(status, this.now(), id, centerId, status).run();
+    if (Number(result.meta.changes ?? 0) !== 1) conflict("ShiftTemplate was not found or already has that status");
+  }
+
+  async getOrCreateOwnAvailabilityDraft(principal: AccessPrincipal, termWeekId: TermWeekId): Promise<AvailabilitySubmission> {
+    const staffId = requireStaff(principal);
+    const week = await this.requireWeek(termWeekId);
+    await this.requireSelf(principal, staffId, week.centerId, "workforce.availability.submit");
+    await this.requirePolicy("EDIT", week.centerId, staffId, termWeekId);
+    const existing = await this.findSubmission(staffId, termWeekId);
+    if (existing) return this.withItems(existing);
+    const at = this.now();
+    const id = createCanonicalId<"availability_submission">(this.clock().valueOf());
+    try {
+      await this.db.prepare(`INSERT INTO workforce_availability_submissions(id,staff_member_id,center_id,term_week_id,status,version,last_mutation_id,submitted_at,created_at,updated_at) VALUES(?,?,?,?,'DRAFT',1,?,NULL,?,?)`)
+        .bind(id, staffId, week.centerId, termWeekId, id, at, at).run();
+    } catch (cause) {
+      const raced = await this.findSubmission(staffId, termWeekId);
+      if (raced) return this.withItems(raced);
+      throw cause;
+    }
+    return this.withItems((await this.findSubmission(staffId, termWeekId))!);
+  }
+
+  async replaceOwnAvailabilityItems(principal: AccessPrincipal, submissionId: AvailabilitySubmissionId, expectedVersion: number, items: readonly AvailabilityItem[]): Promise<AvailabilitySubmission> {
+    const staffId = requireStaff(principal);
+    const submission = await this.requireOwnSubmission(submissionId, staffId);
+    const centerId = parseCanonicalId<"center">(submission.center_id);
+    await this.requireSelf(principal, staffId, centerId, "workforce.availability.submit");
+    await this.requirePolicy("EDIT", centerId, staffId, parseCanonicalId<"term-week">(submission.term_week_id));
+    if (submission.status !== "DRAFT") immutable();
+    if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) invalid("expectedVersion must be a positive integer");
+    const normalized = uniqueItems(items);
+    const at = this.now();
+    const nextVersion = expectedVersion + 1;
+    const mutationId = createCanonicalId<"workforce_mutation">();
+    const statements: D1PreparedStatement[] = [
+      this.db.prepare(`UPDATE workforce_availability_submissions SET version=?,last_mutation_id=?,updated_at=? WHERE id=? AND staff_member_id=? AND status='DRAFT' AND version=?`).bind(nextVersion, mutationId, at, submissionId, staffId, expectedVersion),
+      this.db.prepare(`DELETE FROM workforce_availability_items WHERE submission_id=? AND EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND last_mutation_id=?)`).bind(submissionId, submissionId, mutationId),
+      ...normalized.map((item) => this.db.prepare(`INSERT INTO workforce_availability_items(submission_id,work_date,shift_template_id,created_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND last_mutation_id=?)`).bind(submissionId, item.workDate, item.shiftTemplateId, at, submissionId, mutationId)),
+    ];
+    try {
+      const results = await new D1AtomicWriter(this.db).commit(statements);
+      if (Number(results[0]?.meta.changes ?? 0) !== 1) stale();
+    } catch (cause) { mapWriteError(cause); }
+    return this.withItems((await this.findSubmission(staffId, parseCanonicalId<"term-week">(submission.term_week_id)))!);
+  }
+
+  async submitOwnAvailability(context: RequestContext, principal: AccessPrincipal, submissionId: AvailabilitySubmissionId, expectedVersion: number): Promise<AvailabilitySubmission> {
+    const staffId = requireStaff(principal);
+    const submission = await this.requireOwnSubmission(submissionId, staffId);
+    const centerId = parseCanonicalId<"center">(submission.center_id);
+    await this.requireSelf(principal, staffId, centerId, "workforce.availability.submit");
+    await this.requirePolicy("SUBMIT", centerId, staffId, parseCanonicalId<"term-week">(submission.term_week_id));
+    if (submission.status !== "DRAFT") immutable();
+    const at = this.now();
+    const nextVersion = expectedVersion + 1;
+    const mutationId = createCanonicalId<"workforce_mutation">();
+    const event = createAuditEvent(context, "WORKFORCE_AVAILABILITY_SUBMITTED", "availability_submission", submissionId, { termWeekId: submission.term_week_id, version: nextVersion }, { type: "user", id: principal.userId }, at);
+    const results = await new D1AtomicWriter(this.db).commit([
+      this.db.prepare(`UPDATE workforce_availability_submissions SET status='SUBMITTED',version=?,last_mutation_id=?,submitted_at=?,updated_at=? WHERE id=? AND staff_member_id=? AND status='DRAFT' AND version=?`).bind(nextVersion, mutationId, at, at, submissionId, staffId, expectedVersion),
+      prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND status='SUBMITTED' AND last_mutation_id=?)`, [submissionId, mutationId]),
+    ]);
+    if (Number(results[0]?.meta.changes ?? 0) !== 1) stale();
+    return this.withItems((await this.findSubmission(staffId, parseCanonicalId<"term-week">(submission.term_week_id)))!);
+  }
+
+  async getOwnAvailability(principal: AccessPrincipal, termWeekId: TermWeekId): Promise<AvailabilitySubmission | null> {
+    const staffId = requireStaff(principal);
+    const week = await this.requireWeek(termWeekId);
+    await this.requireSelf(principal, staffId, week.centerId, "workforce.availability.submit");
+    const row = await this.findSubmission(staffId, termWeekId);
+    return row ? this.withItems(row) : null;
+  }
+
+  async createAssignment(context: RequestContext, principal: AccessPrincipal, input: { staffMemberId: CanonicalId<"staff_member">; centerId: CenterId; workDate: string; shiftTemplateId: ShiftTemplateId; termWeekId?: TermWeekId | null; replacesAssignmentId?: ShiftAssignmentId | null }): Promise<StaffShiftAssignment> {
+    await this.requireBo(principal, "workforce.assignment.assign", input.centerId);
+    validateIsoDate(input.workDate, "workDate");
+    const at = this.now();
+    const id = createCanonicalId<"shift_assignment">(this.clock().valueOf());
+    const event = createAuditEvent(context, "WORKFORCE_SHIFT_ASSIGNMENT_CREATED", "shift_assignment", id, { staffMemberId: input.staffMemberId, centerId: input.centerId, workDate: input.workDate, shiftTemplateId: input.shiftTemplateId, termWeekId: input.termWeekId ?? null, replacesAssignmentId: input.replacesAssignmentId ?? null }, { type: "user", id: principal.userId }, at);
+    try {
+      await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,NULL,NULL,NULL,?,?,?)`).bind(id, input.staffMemberId, input.centerId, input.workDate, input.shiftTemplateId, input.termWeekId ?? null, principal.userId, at, input.replacesAssignmentId ?? null, at, at),
+        new AuditRepository(this.db).prepareAppend(event),
+      ]);
+    } catch (cause) { mapWriteError(cause); }
+    return (await this.findAssignment(id))!;
+  }
+
+  async cancelAssignment(context: RequestContext, principal: AccessPrincipal, assignmentId: ShiftAssignmentId, reason: string): Promise<StaffShiftAssignment> {
+    const current = await this.findAssignment(assignmentId);
+    if (!current) notFound("Assignment was not found");
+    await this.requireBo(principal, "workforce.assignment.assign", current.centerId);
+    const normalizedReason = text(reason, "cancellationReason", 240);
+    const at = this.now();
+    const mutationId = createCanonicalId<"workforce_mutation">();
+    const event = createAuditEvent(context, "WORKFORCE_SHIFT_ASSIGNMENT_CANCELLED", "shift_assignment", assignmentId, { reason: normalizedReason }, { type: "user", id: principal.userId }, at);
+    const results = await new D1AtomicWriter(this.db).commit([
+      this.db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,cancellation_mutation_id=?,updated_at=? WHERE id=? AND status='ACTIVE'`).bind(principal.userId, at, normalizedReason, mutationId, at, assignmentId),
+      prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND status='CANCELLED' AND cancellation_mutation_id=?)`, [assignmentId, mutationId]),
+    ]);
+    if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Assignment is already cancelled");
+    return (await this.findAssignment(assignmentId))!;
+  }
+
+  async listOwnAssignments(principal: AccessPrincipal, input: { centerId: CenterId; startDate: string; endDate: string; termWeekId?: TermWeekId }): Promise<StaffShiftAssignment[]> {
+    const staffId = requireStaff(principal);
+    await this.requireSelf(principal, staffId, input.centerId, "staff.schedule.view_self");
+    validateRange(input.startDate, input.endDate);
+    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_assignments WHERE staff_member_id=? AND center_id=? AND work_date BETWEEN ? AND ? AND (? IS NULL OR term_week_id=?) ORDER BY work_date,id`).bind(staffId, input.centerId, input.startDate, input.endDate, input.termWeekId ?? null, input.termWeekId ?? null).all<AssignmentRow>();
+    return rows.results.map(mapAssignment);
+  }
+
+  async listAssignmentsForCenter(principal: AccessPrincipal, input: { centerId: CenterId; startDate: string; endDate: string }): Promise<StaffShiftAssignment[]> {
+    await this.requireBo(principal, "workforce.assignment.assign", input.centerId);
+    validateRange(input.startDate, input.endDate);
+    const rows = await this.db.prepare(`SELECT * FROM workforce_shift_assignments WHERE center_id=? AND work_date BETWEEN ? AND ? ORDER BY work_date,id`).bind(input.centerId, input.startDate, input.endDate).all<AssignmentRow>();
+    return rows.results.map(mapAssignment);
+  }
+
+  private async requireBo(principal: AccessPrincipal, permission: string, centerId: CenterId): Promise<void> { const resource = { centerId }; await this.authorizer.authorizeSurface(principal, "BO", resource); await this.authorizer.authorize(principal, permission, resource); }
+  private async requireSelf(principal: AccessPrincipal, staffId: CanonicalId<"staff_member">, centerId: CenterId, permission: string): Promise<void> { const proof = await this.staff.getAccessProof(staffId); const resource = { centerId, targetStaffMemberId: staffId }; await this.authorizer.authorizeSurface(principal, "TOS", resource, proof); await this.authorizer.authorize(principal, permission, resource); }
+  private async requirePolicy(action: "EDIT" | "SUBMIT", centerId: CenterId, staffMemberId: CanonicalId<"staff_member">, termWeekId: TermWeekId): Promise<void> { const decision = await this.policy.decide({ action, centerId, staffMemberId, termWeekId, now: this.now() }); if (!decision.allowed) policyDenied(decision.reason); }
+  private async requireWeek(id: TermWeekId) { const week = await this.termWeeks.getTermWeekContext(id); if (!week) notFound("TermWeek was not found"); return week; }
+  private async findSubmission(staffId: CanonicalId<"staff_member">, weekId: TermWeekId) { return this.db.prepare(`SELECT * FROM workforce_availability_submissions WHERE staff_member_id=? AND term_week_id=?`).bind(staffId, weekId).first<SubmissionRow>(); }
+  private async requireOwnSubmission(id: AvailabilitySubmissionId, staffId: CanonicalId<"staff_member">) { const row = await this.db.prepare(`SELECT * FROM workforce_availability_submissions WHERE id=? AND staff_member_id=?`).bind(id, staffId).first<SubmissionRow>(); if (!row) notFound("Availability submission was not found"); return row; }
+  private async withItems(row: SubmissionRow): Promise<AvailabilitySubmission> { const result = await this.db.prepare(`SELECT work_date,shift_template_id FROM workforce_availability_items WHERE submission_id=? ORDER BY work_date,shift_template_id`).bind(row.id).all<{ work_date: string; shift_template_id: string }>(); return { id: parseCanonicalId<"availability_submission">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), termWeekId: parseCanonicalId<"term-week">(row.term_week_id), status: row.status, version: row.version, submittedAt: row.submitted_at, createdAt: row.created_at, updatedAt: row.updated_at, items: result.results.map((item) => ({ workDate: item.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(item.shift_template_id) })) }; }
+  private async findAssignment(id: ShiftAssignmentId): Promise<StaffShiftAssignment | null> { const row = await this.db.prepare(`SELECT * FROM workforce_shift_assignments WHERE id=?`).bind(id).first<AssignmentRow>(); return row ? mapAssignment(row) : null; }
+  private now(): string { return this.clock().toISOString(); }
+}
+
+function mapTemplate(row: TemplateRow): ShiftTemplate { return { id: parseCanonicalId<"shift_template">(row.id), centerId: parseCanonicalId<"center">(row.center_id), code: row.code, displayLabel: row.display_label, startLocalTime: row.start_local_time, endLocalTime: row.end_local_time, status: row.status, createdAt: row.created_at, updatedAt: row.updated_at }; }
+function mapAssignment(row: AssignmentRow): StaffShiftAssignment { return { id: parseCanonicalId<"shift_assignment">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), workDate: row.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(row.shift_template_id), termWeekId: row.term_week_id ? parseCanonicalId<"term-week">(row.term_week_id) : null, status: row.status, assignedByUserId: parseCanonicalId<"access_user">(row.assigned_by_user_id), assignedAt: row.assigned_at, cancelledByUserId: row.cancelled_by_user_id ? parseCanonicalId<"access_user">(row.cancelled_by_user_id) : null, cancelledAt: row.cancelled_at, cancellationReason: row.cancellation_reason, replacesAssignmentId: row.replaces_assignment_id ? parseCanonicalId<"shift_assignment">(row.replaces_assignment_id) : null, createdAt: row.created_at, updatedAt: row.updated_at }; }
+function requireStaff(principal: AccessPrincipal): CanonicalId<"staff_member"> { if (!principal.staffMemberId) forbidden("An active linked StaffMember is required"); return principal.staffMemberId; }
+function uniqueItems(items: readonly AvailabilityItem[]): AvailabilityItem[] { const seen = new Set<string>(); return items.map((item) => { validateIsoDate(item.workDate, "workDate"); const key = `${item.workDate}:${item.shiftTemplateId}`; if (seen.has(key)) invalid("Availability items must be unique"); seen.add(key); return item; }); }
+function validateRange(start: string, end: string): void { validateIsoDate(start, "startDate"); validateIsoDate(end, "endDate"); if (end < start) invalid("endDate must be on or after startDate"); }
+function localTime(value: string, field: string): string { if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) invalid(`${field} must use HH:mm`); return value; }
+function text(value: string, field: string, max: number): string { const result = value.trim(); if (!result || result.length > max) invalid(`${field} must contain 1-${max} characters`); return result; }
+function prepareConditionalAudit(db: D1Database, event: ReturnType<typeof createAuditEvent>, predicate: string, args: unknown[]): D1PreparedStatement { return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,...args); }
+function mapWriteError(cause: unknown): never { const message = String(cause); if (message.includes("WORKFORCE_ASSIGNMENT_OVERLAP") || message.includes("idx_workforce_shift_assignments_active_exact")) conflict("StaffMember already has an overlapping active assignment"); if (message.includes("WORKFORCE_TERM_WEEK_CONTEXT_INVALID")) conflict("workDate and Center must match the optional TermWeek"); if (message.includes("WORKFORCE_SHIFT_TEMPLATE_CENTER_MISMATCH")) conflict("ShiftTemplate must be active and belong to the assignment Center"); if (message.includes("WORKFORCE_ASSIGNMENT_REPLACEMENT_INVALID")) conflict("Replacement must reference a cancelled assignment for the same StaffMember, Center, and date"); if (message.includes("WORKFORCE_AVAILABILITY_ITEM_CONTEXT_INVALID")) conflict("Availability item must use an active same-Center ShiftTemplate and a date inside the TermWeek"); throw cause; }
+function persistenceConflict(cause: unknown, message: string): never { if (String(cause).includes("UNIQUE constraint failed")) conflict(message); throw cause; }
+function invalid(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceShiftInvalidInput, message, category: "validation", httpStatus: 400 }); }
+function conflict(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceShiftConflict, message, category: "conflict", httpStatus: 409 }); }
+function stale(): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityStaleVersion, message: "Availability draft was changed by another request", category: "conflict", httpStatus: 409 }); }
+function immutable(): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityImmutable, message: "Submitted availability is immutable to staff", category: "conflict", httpStatus: 409 }); }
+function policyDenied(reason?: string): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityPolicyDenied, message: "Availability edit or submit is outside the approved policy window", category: "forbidden", httpStatus: 403, ...(reason ? { details: { reason } } : {}) }); }
+function forbidden(message: string): never { throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message, category: "forbidden", httpStatus: 403 }); }
+function notFound(message: string): never { throw new DomainError({ code: ErrorCode.NotFound, message, category: "not_found", httpStatus: 404 }); }

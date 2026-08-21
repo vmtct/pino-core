@@ -4,7 +4,7 @@ import { parseCanonicalId } from "../../../../platform/ids/canonical-id";
 import type { SqlExecutor } from "../../../../platform/persistence/sql-executor";
 import type { CenterId } from "../../../center/domain/center";
 import type { OperatingCycleRepository } from "../../domain/operating-cycle-repository";
-import { parseRhythmKey, type Term, type TermId, type TermWeek } from "../../domain/operating-cycle";
+import { parseRhythmKey, type Term, type TermId, type TermWeek, type TermWeekContext, type TermWeekId } from "../../domain/operating-cycle";
 
 interface TermRow {
   id: string;
@@ -110,6 +110,24 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
         LIMIT 2
       `).bind(termId, centerId, date).all<TermWeekRow>();
       return rows.results.map(mapTermWeek);
+    } catch (cause) {
+      persistenceUnavailable(cause);
+    }
+  }
+
+  async findTermWeekContext(termWeekId: TermWeekId): Promise<TermWeekContext | null> {
+    try {
+      const row = await this.executor.prepare(`
+        SELECT tw.id, t.center_id, tw.start_date, tw.end_date
+        FROM term_weeks tw JOIN terms t ON t.id = tw.term_id
+        WHERE tw.id = ?
+      `).bind(termWeekId).first<{ id: string; center_id: string; start_date: string; end_date: string }>();
+      return row ? {
+        id: parseCanonicalId<"term-week">(row.id),
+        centerId: parseCanonicalId<"center">(row.center_id),
+        startDate: row.start_date,
+        endDate: row.end_date,
+      } : null;
     } catch (cause) {
       persistenceUnavailable(cause);
     }

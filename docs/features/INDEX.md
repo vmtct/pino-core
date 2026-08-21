@@ -33,6 +33,7 @@ Governance version: **2026-08-17**
 | `tos-access-control` — TOS Access Control | [APPROVED](./approved/tos-access-control.md) | PARTIAL | INHERITED_COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/tos-access-control-runtime-handoff-v2.md) |
 | `workforce-identity-foundation` — Workforce Identity Foundation | [APPROVED](./approved/workforce-identity-foundation.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/workforce-identity-foundation-runtime-handoff-v1.md) |
 | `workforce-scheduling` — Workforce Scheduling | [PROPOSED](./proposals/workforce-scheduling.md) | NOT_STARTED | IN_PROGRESS | **PROPOSAL_ONLY** | NOT_READY |
+| `workforce-shift-operations` — Workforce Shift Operations | [APPROVED](./approved/workforce-shift-operations.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/workforce-shift-operations-runtime-handoff-v1.md) |
 | `workforce-staff-records` — Workforce Staff Records | [APPROVED](./approved/workforce-staff-records.md) | PARTIAL | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/workforce-staff-records-runtime-handoff-v1.md) |
 
 ## Delivery rule

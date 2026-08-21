@@ -99,6 +99,7 @@ describe("Operating Cycle foundation", () => {
       insertTermWeek: () => Promise.resolve(),
       listTermWeeks: () => Promise.resolve([week]),
       findTermWeeksForDate: () => Promise.resolve([week, { ...week, id: createCanonicalId<"term-week">() }]),
+      findTermWeekContext: () => Promise.resolve({ id: week.id, centerId, startDate: week.startDate, endDate: week.endDate }),
     };
     const ambiguousService = new OperatingCycleService(ambiguousRepository, centerService);
     await expect(ambiguousService.resolveTermWeekForDate(term.id, centerId, "2027-05-02"))

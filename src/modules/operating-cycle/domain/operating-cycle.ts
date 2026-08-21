@@ -30,6 +30,13 @@ export interface TermWeek {
   updatedAt: string;
 }
 
+export interface TermWeekContext {
+  id: TermWeekId;
+  centerId: CenterId;
+  startDate: string;
+  endDate: string;
+}
+
 const RHYTHM_KEY_PATTERN = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
 
 export function parseRhythmKey(value: string): RhythmKey {
