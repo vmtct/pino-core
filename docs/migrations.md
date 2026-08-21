@@ -21,3 +21,5 @@ Pre-production exception: `0011_workforce_staff_records.sql` was rewritten on 20
 `0005_media_foundation.sql` adds provider-neutral media metadata only. Object bytes remain in R2 and public URLs are derived from the configured delivery origin. The `(bucket, object_key)` pair is unique.
 
 `0006_running_class_syllabus_session_resolution.sql` evolves Running Classes into explicit weekly schedule masters, adds canonical Syllabi, and links Sessions to a local date and Syllabus while retaining resolved timestamps as historical snapshots. Capacity triggers use inherited Running Class capacity with an optional Session override and a legacy fallback during migration.
+
+`0015_policy_center_workforce_seed.sql` adds canonical Policy Stream/Version history for the bounded Center-scoped Workforce seed. Published versions use effective intervals, remain immutable except for atomic closure of the prior open interval during chronological publication, and retain typed domain payload validation at the application boundary. It contains no Notion provenance, transient Timekeeping evidence, generic rules DSL, UI state, or scheduling state.
