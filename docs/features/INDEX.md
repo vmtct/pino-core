@@ -18,6 +18,7 @@ Governance version: **2026-08-17**
 | `membership-access-booking-current` — Membership Access Booking Current State | [RECONSTRUCTED](./current/membership-access-booking.md) | PARTIAL | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `membership-continuity` — Membership Continuity | [APPROVED](./approved/membership-continuity.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `open-studio-current` — Open Studio Current State | [RECONSTRUCTED](./current/open-studio.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
+| `operating-cycle-foundation` — Operating Cycle Foundation | [APPROVED](./approved/operating-cycle-foundation.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/operating-cycle-foundation-runtime-handoff-v1.md) |
 | `piano-practice` — Piano Practice | [APPROVED](./approved/piano-practice.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `piner-content-cms` — Piner Content CMS | [APPROVED](./approved/piner-content-cms.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `piner-explore` — Piner Explore | [APPROVED](./approved/piner-explore.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |

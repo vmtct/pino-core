@@ -4,6 +4,13 @@ import { join } from "node:path";
 const roots = [
   ["src/modules/access-control", ["modules/workforce/infrastructure", "workforce_staff_members"]],
   ["src/modules/workforce", ["modules/access-control/infrastructure", "access_users"]],
+  ["src/modules/operating-cycle", [
+    "modules/center/infrastructure",
+    "modules/workforce",
+    "legacy_id_mappings",
+    "notion",
+    "Notion",
+  ]],
 ];
 
 const failures = [];
@@ -18,13 +25,16 @@ for (const file of await files("migrations")) {
   const source = await readFile(file, "utf8");
   if (/CREATE TRIGGER[\s\S]*?ON access_users[\s\S]*?workforce_staff_members/i.test(source)) failures.push(`${file}: Access trigger queries Workforce persistence`);
   if (/CREATE TRIGGER[\s\S]*?ON workforce_staff_members[\s\S]*?access_users/i.test(source)) failures.push(`${file}: Workforce trigger queries Access persistence`);
+  if (file.replace(/\\/g, "/").endsWith("0012_operating_cycle_foundation.sql") && /legacy_id_mappings|notion/i.test(source)) {
+    failures.push(`${file}: Operating Cycle foundation depends on legacy/Notion mapping`);
+  }
 }
 
 if (failures.length) {
   console.error(failures.join("\n"));
   process.exitCode = 1;
 } else {
-  console.log("Access/Workforce persistence boundaries verified.");
+  console.log("Access/Workforce/Operating Cycle persistence boundaries verified.");
 }
 
 async function files(root) {

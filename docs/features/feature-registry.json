@@ -54,6 +54,22 @@
       "surfaces": ["pino-core", "pino-team-os"]
     },
     {
+      "featureId": "operating-cycle-foundation",
+      "title": "Operating Cycle Foundation",
+      "specPath": "docs/features/approved/operating-cycle-foundation.md",
+      "supplementalPaths": ["docs/adr/0026-operating-cycle-term-week-foundation.md"],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": ["docs/features/approved/operating-cycle-foundation.md", "docs/adr/0026-operating-cycle-term-week-foundation.md"],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": "docs/features/approved/operating-cycle-foundation-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [{"featureId": "center-identity", "requiredRuntimeState": "LOCAL_INTEGRATED"}],
+      "surfaces": ["pino-core"]
+    },
+    {
       "featureId": "workforce-identity-foundation",
       "title": "Workforce Identity Foundation",
       "specPath": "docs/features/approved/workforce-identity-foundation.md",
@@ -126,6 +142,7 @@
       "dependencies": [
         {"featureId": "tos-access-control", "requiredRuntimeState": "LOCAL_INTEGRATED"},
         {"featureId": "center-identity", "requiredRuntimeState": "LOCAL_INTEGRATED"},
+        {"featureId": "operating-cycle-foundation", "requiredRuntimeState": "LOCAL_INTEGRATED"},
         {"featureId": "policy-center", "requiredRuntimeState": "LOCAL_INTEGRATED_FOR_POLICY_SLICES"}
       ],
       "surfaces": ["pino-core", "pino-team-os"]
