@@ -32,6 +32,10 @@ Catalog/Syllabus concepts own canonical Path lesson identity and public lesson c
 
 Media metadata is canonical D1 state while bytes live in object storage. Application-facing storage contracts remain provider-neutral; Cloudflare-specific object storage belongs in infrastructure adapters.
 
+### Operating Cycle
+
+Operating Cycle neutrally owns canonical Term and TermWeek identities shared by future Workforce, Learning, Pinoria, campaign, and event contexts. A TermWeek is not an ISO/calendar week, and its descriptive `rhythm_key` does not embed downstream behavior. The typical 12-week cadence remains product policy rather than a database hard-cap.
+
 ## Application surfaces
 
 `pino-web` is the public application surface. It may consume Core public contracts for Core-owned capabilities and may continue to use explicitly designated CMS/configuration sources while those domains remain outside Core.
