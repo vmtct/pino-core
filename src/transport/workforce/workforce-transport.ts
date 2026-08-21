@@ -102,9 +102,9 @@ async function assignmentProjection(db: D1Database, assignments: Awaited<ReturnT
   return assignments.map((assignment) => { const template=byId.get(assignment.shiftTemplateId); return { ...assignment, shift: template ? { code:template.code, displayLabel:template.display_label, startLocalTime:template.start_local_time, endLocalTime:template.end_local_time } : null }; });
 }
 
-function pickProfile(input: Record<string, unknown>): { email?: string; mobile?: string; legalAddress?: string } {
-  const result: { email?: string; mobile?: string; legalAddress?: string } = {};
-  for (const key of ["email", "mobile", "legalAddress"] as const) if (input[key] !== undefined) result[key] = stringField(input[key]);
+function pickProfile(input: Record<string, unknown>): { email?: string | null; mobile?: string | null; legalAddress?: string | null } {
+  const result: { email?: string | null; mobile?: string | null; legalAddress?: string | null } = {};
+  for (const key of ["email", "mobile", "legalAddress"] as const) if (input[key] !== undefined) result[key] = optionalStringField(input[key]);
   return result;
 }
 function selfProfileProjection(profile: Awaited<ReturnType<StaffRecordsService["getSelfProfile"]>>) {
@@ -116,5 +116,6 @@ function availabilityItems(value: unknown): Array<{ workDate: string; shiftTempl
 }
 function objectBody(value: unknown): Record<string, unknown> { if (value === undefined) return {}; if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Request body must be an object"); return value as Record<string, unknown>; }
 function stringField(value: unknown): string { if (typeof value !== "string" || !value.trim()) invalid("Required string is missing"); return value.trim(); }
+function optionalStringField(value: unknown): string | null { if (value === null) return null; if (typeof value !== "string") invalid("Optional string must be a string or null"); return value.trim() || null; }
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
 function invalid(message: string): never { throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 }); }
