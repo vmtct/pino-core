@@ -1,0 +1,207 @@
+import { env } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
+import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
+import { CenterService } from "../src/modules/center/application/center-service";
+import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
+import { CenterTimeContextAdapter } from "../src/modules/workforce/application/center-time-context-adapter";
+import type { WorkforceShiftAuthorizer } from "../src/modules/workforce/application/shift-operations-service";
+import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
+import { WorkforceTimekeepingService, type TimekeepingPolicyGate } from "../src/modules/workforce/application/timekeeping-service";
+import type { ShiftAssignmentId } from "../src/modules/workforce/domain/shift-operations";
+import type { CenterTimeContextProvider } from "../src/modules/workforce/domain/timekeeping";
+import { createCanonicalId, isCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+
+const db = env.DB;
+const centerRepository = new D1CenterRepository(db);
+const centerTime = new CenterTimeContextAdapter(new CenterService(centerRepository));
+let centerId: CanonicalId<"center">;
+let otherCenterId: CanonicalId<"center">;
+let staffId: CanonicalId<"staff_member">;
+let otherStaffId: CanonicalId<"staff_member">;
+let userId: CanonicalId<"access_user">;
+let principal: AccessPrincipal;
+let now: Date;
+let granted: Set<string>;
+let policyAllowed: boolean;
+let policyThrows: boolean;
+let policyCalls: Array<Parameters<TimekeepingPolicyGate["decide"]>[0]>;
+let service: WorkforceTimekeepingService;
+
+const authorizer: WorkforceShiftAuthorizer = {
+  authorizeSurface: (_principal, surface, _resource, proof) => surface === "TOS" && !proof?.active ? Promise.reject(forbidden("ACCESS_SURFACE_DENIED")) : Promise.resolve(),
+  authorize: (_principal, permission) => granted.has(permission) ? Promise.resolve() : Promise.reject(forbidden()),
+};
+const policy: TimekeepingPolicyGate = { decide: (input) => { policyCalls.push(input); if (policyThrows) return Promise.reject(new Error("unwired")); return Promise.resolve(policyAllowed ? { allowed: true } : { allowed: false, reason: "POLICY_DENIED" }); } };
+
+describe("Workforce timekeeping", () => {
+  beforeAll(async () => {
+    centerId = (await ensureInitialCenter(centerRepository)).id;
+    otherCenterId = createCanonicalId<"center">();
+    const at = "2026-08-21T00:00:00.000Z";
+    await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'timekeeping-other','Other','UTC','active',?,?)`).bind(otherCenterId, at, at).run();
+    staffId = await insertStaff("Timekeeping Staff", "active");
+    otherStaffId = await insertStaff("Other Timekeeping Staff", "active");
+    userId = createCanonicalId<"access_user">();
+    await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffId, at, at).run();
+    principal = { userId, staffMemberId: staffId, externalProvider: "cloudflare_access", externalSubject: "timekeeping-user", email: "timekeeping@example.com" };
+  });
+
+  beforeEach(() => {
+    now = new Date("2026-08-21T18:30:00.000Z");
+    granted = new Set(["staff.timekeeping.record_self", "staff.timekeeping.view_self"]);
+    policyAllowed = true;
+    policyThrows = false;
+    policyCalls = [];
+    service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now);
+  });
+
+  it("creates a UUIDv7 OPEN session with UTC instant and Center-local work_date", async () => {
+    const session = await service.checkInSelf(context(), principal, centerId);
+    expect(isCanonicalId(session.id)).toBe(true);
+    expect(session).toMatchObject({ staffMemberId: staffId, centerId, assignmentId: null, status: "OPEN", checkInAt: "2026-08-21T18:30:00.000Z", workDate: "2026-08-22" });
+    expect(policyCalls[0]).toMatchObject({ action: "CHECK_IN", userId, staffMemberId: staffId, centerId, workDate: "2026-08-22", currentSession: null, assignment: null });
+    await closeCurrent();
+  });
+
+  it("fails closed when Center timezone or policy decision is unavailable", async () => {
+    const unavailable: CenterTimeContextProvider = { getCenterTimeContext: () => Promise.resolve(null) };
+    const noTime = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), unavailable, policy, () => now);
+    await expect(noTime.checkInSelf(context(), principal, centerId)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CENTER_TIME_UNAVAILABLE" });
+    policyThrows = true;
+    await expect(service.checkInSelf(context(), principal, centerId)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_POLICY_UNAVAILABLE" });
+  });
+
+  it("denies inactive staff and never accepts a client-selected staff target", async () => {
+    await db.prepare(`UPDATE workforce_staff_members SET status='inactive' WHERE id=?`).bind(staffId).run();
+    await expect(service.checkInSelf(context(), principal, centerId)).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    await expect(service.checkOutSelf(context(), principal)).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    await db.prepare(`UPDATE workforce_staff_members SET status='active' WHERE id=?`).bind(staffId).run();
+    const session = await service.checkInSelf(context(), principal, centerId);
+    expect(session.staffMemberId).toBe(staffId);
+    await closeCurrent();
+  });
+
+  it("requires the record policy for CHECK_IN and CHECK_OUT and fails closed on denial", async () => {
+    policyAllowed = false;
+    await expect(service.checkInSelf(context(), principal, centerId)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_POLICY_DENIED" });
+    policyAllowed = true;
+    await service.checkInSelf(context(), principal, centerId);
+    now = new Date("2026-08-21T19:30:00.000Z");
+    policyAllowed = false;
+    await expect(service.checkOutSelf(context(), principal)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_POLICY_DENIED" });
+    policyAllowed = true;
+    await service.checkOutSelf(context(), principal);
+    expect(policyCalls.map((call) => call.action)).toEqual(["CHECK_IN", "CHECK_IN", "CHECK_OUT", "CHECK_OUT"]);
+  });
+
+  it("allows no assignment only when policy allows and validates an optional ACTIVE assignment", async () => {
+    const assignmentId = await insertAssignment(staffId, centerId, "2026-08-22", "ACTIVE");
+    const linked = await service.checkInSelf(context(), principal, centerId, assignmentId);
+    expect(linked.assignmentId).toBe(assignmentId);
+    expect(policyCalls[0]?.assignment?.id).toBe(assignmentId);
+    await closeCurrent();
+    for (const invalidId of [
+      await insertAssignment(otherStaffId, centerId, "2026-08-22", "ACTIVE"),
+      await insertAssignment(staffId, otherCenterId, "2026-08-21", "ACTIVE"),
+      await insertAssignment(staffId, centerId, "2026-08-23", "ACTIVE"),
+      await insertAssignment(staffId, centerId, "2026-08-22", "CANCELLED"),
+    ]) await expect(service.checkInSelf(context(), principal, centerId, invalidId)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_ASSIGNMENT_INVALID" });
+  });
+
+  it("keeps the immutable assignment link after the assignment is cancelled", async () => {
+    const assignmentId = await insertAssignment(staffId, centerId, "2026-08-22", "ACTIVE");
+    const session = await service.checkInSelf(context(), principal, centerId, assignmentId);
+    const token = createCanonicalId<"workforce_mutation">();
+    await db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason='Cancelled later',cancellation_mutation_id=?,updated_at=? WHERE id=?`).bind(userId, now.toISOString(), token, now.toISOString(), assignmentId).run();
+    expect((await service.getCurrentSelfSession(principal))?.assignmentId).toBe(assignmentId);
+    expect((await db.prepare(`SELECT assignment_id FROM workforce_timekeeping_sessions WHERE id=?`).bind(session.id).first<{ assignment_id: string }>())?.assignment_id).toBe(assignmentId);
+    await closeCurrent();
+  });
+
+  it("permits only one concurrent OPEN session and audits only the winner", async () => {
+    const results = await Promise.allSettled([service.checkInSelf(context(), principal, centerId), service.checkInSelf(context(), principal, centerId)]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const open = await service.getCurrentSelfSession(principal);
+    const audit = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_TIMEKEEPING_CHECKED_IN' AND subject_id=?`).bind(open!.id).first<{ count: number }>();
+    expect(audit?.count).toBe(1);
+    await closeCurrent();
+  });
+
+  it("rejects checkout without OPEN and checkout at/before check-in", async () => {
+    await expect(service.checkOutSelf(context(), principal)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_OPEN_SESSION_NOT_FOUND" });
+    await service.checkInSelf(context(), principal, centerId);
+    await expect(service.checkOutSelf(context(), principal)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_INVALID_INPUT" });
+    now = new Date("2026-08-21T18:29:59.000Z");
+    await expect(service.checkOutSelf(context(), principal)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_INVALID_INPUT" });
+    now = new Date("2026-08-21T18:31:00.000Z");
+    await service.checkOutSelf(context(), principal);
+  });
+
+  it("lets only one concurrent checkout win and emits one success audit", async () => {
+    const opened = await service.checkInSelf(context(), principal, centerId);
+    now = new Date("2026-08-21T19:30:00.000Z");
+    const results = await Promise.allSettled([service.checkOutSelf(context(), principal), service.checkOutSelf(context(), principal)]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const audit = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_TIMEKEEPING_CHECKED_OUT' AND subject_id=?`).bind(opened.id).first<{ count: number }>();
+    expect(audit?.count).toBe(1);
+  });
+
+  it("keeps CLOSED rows immutable and permits split sessions on one work_date", async () => {
+    const first = await service.checkInSelf(context(), principal, centerId);
+    now = new Date("2026-08-21T19:00:00.000Z");
+    await service.checkOutSelf(context(), principal);
+    now = new Date("2026-08-21T20:00:00.000Z");
+    const second = await service.checkInSelf(context(), principal, centerId);
+    expect(second.workDate).toBe(first.workDate);
+    now = new Date("2026-08-21T21:00:00.000Z");
+    await service.checkOutSelf(context(), principal);
+    await expect(db.prepare(`UPDATE workforce_timekeeping_sessions SET check_in_at='2026-08-21T18:00:00.000Z' WHERE id=?`).bind(first.id).run()).rejects.toThrow(/WORKFORCE_TIMEKEEPING_IMMUTABLE/);
+    await expect(db.prepare(`DELETE FROM workforce_timekeeping_sessions WHERE id=?`).bind(first.id).run()).rejects.toThrow(/WORKFORCE_TIMEKEEPING_DELETE_FORBIDDEN/);
+  });
+
+  it("protects own current/history reads with view_self and Center/date scoping", async () => {
+    const own = await service.checkInSelf(context(), principal, centerId);
+    const history = await service.listSelfSessions(principal, { centerId, startDate: "2026-08-22", endDate: "2026-08-22" });
+    expect(history.some((item) => item.id === own.id)).toBe(true);
+    expect(await service.listSelfSessions(principal, { centerId: otherCenterId, startDate: "2026-08-22", endDate: "2026-08-22" })).toEqual([]);
+    granted.delete("staff.timekeeping.view_self");
+    await expect(service.getCurrentSelfSession(principal)).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    await expect(service.listSelfSessions(principal, { centerId, startDate: "2026-08-22", endDate: "2026-08-22" })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    granted.add("staff.timekeeping.view_self");
+    await closeCurrent();
+  });
+
+  it("does not persist policy/network evidence or derived payroll semantics", async () => {
+    const richContext = { ...context(), policyEvidence: { ip: "203.0.113.1", latitude: 10.7, longitude: 106.6 } };
+    const session = await service.checkInSelf(richContext, principal, centerId);
+    const columns = await db.prepare(`PRAGMA table_info(workforce_timekeeping_sessions)`).all<{ name: string }>();
+    expect(columns.results.map((row) => row.name)).toEqual(["id", "staff_member_id", "center_id", "assignment_id", "work_date", "status", "check_in_at", "check_out_at", "close_mutation_id", "created_at", "updated_at"]);
+    const audit = await db.prepare(`SELECT payload_json FROM audit_events WHERE subject_id=? AND action='WORKFORCE_TIMEKEEPING_CHECKED_IN'`).bind(session.id).first<{ payload_json: string }>();
+    expect(audit?.payload_json).not.toContain("203.0.113.1");
+    expect(policyCalls[0]?.evidence).toEqual(richContext.policyEvidence);
+    await closeCurrent();
+  });
+});
+
+function context() { return createRequestContext("development"); }
+async function closeCurrent() { now = new Date(now.valueOf() + 60_000); await service.checkOutSelf(context(), principal); }
+async function insertStaff(label: string, status: "active" | "inactive"): Promise<CanonicalId<"staff_member">> { const id = createCanonicalId<"staff_member">(); const at = "2026-08-21T00:00:00.000Z"; await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,?,?,?)`).bind(id,label,status,at,at).run(); return id; }
+let assignmentSlot = 0;
+async function insertAssignment(memberId: CanonicalId<"staff_member">, assignmentCenterId: CanonicalId<"center">, workDate: string, status: "ACTIVE" | "CANCELLED"): Promise<ShiftAssignmentId> {
+  const at = "2026-08-21T00:00:00.000Z";
+  const templateId = createCanonicalId<"shift_template">();
+  const startMinute = assignmentSlot++ * 2;
+  const start = `${String(Math.floor(startMinute / 60)).padStart(2, "0")}:${String(startMinute % 60).padStart(2, "0")}`;
+  const endMinute = startMinute + 1;
+  const end = `${String(Math.floor(endMinute / 60)).padStart(2, "0")}:${String(endMinute % 60).padStart(2, "0")}`;
+  await db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'Timekeeping',?,?,'ACTIVE',?,?)`).bind(templateId, assignmentCenterId, `TK-${templateId.slice(-8)}`, start, end, at, at).run();
+  const id = createCanonicalId<"shift_assignment">();
+  await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(id, memberId, assignmentCenterId, workDate, templateId, userId, at, at, at).run();
+  if (status === "CANCELLED") { const token = createCanonicalId<"workforce_mutation">(); await db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason='Cancelled',cancellation_mutation_id=?,updated_at=? WHERE id=?`).bind(userId, at, token, at, id).run(); }
+  return id;
+}
+function forbidden(code = "ACCESS_PERMISSION_DENIED") { return Object.assign(new Error("denied"), { code }); }

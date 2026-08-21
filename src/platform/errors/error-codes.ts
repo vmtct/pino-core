@@ -51,6 +51,13 @@ export const ErrorCode = {
   WorkforceAvailabilityStaleVersion: "WORKFORCE_AVAILABILITY_STALE_VERSION",
   WorkforceAvailabilityImmutable: "WORKFORCE_AVAILABILITY_IMMUTABLE",
   WorkforceAvailabilityPolicyDenied: "WORKFORCE_AVAILABILITY_POLICY_DENIED",
+  WorkforceTimekeepingInvalidInput: "WORKFORCE_TIMEKEEPING_INVALID_INPUT",
+  WorkforceTimekeepingConflict: "WORKFORCE_TIMEKEEPING_CONFLICT",
+  WorkforceTimekeepingAssignmentInvalid: "WORKFORCE_TIMEKEEPING_ASSIGNMENT_INVALID",
+  WorkforceTimekeepingPolicyDenied: "WORKFORCE_TIMEKEEPING_POLICY_DENIED",
+  WorkforceTimekeepingPolicyUnavailable: "WORKFORCE_TIMEKEEPING_POLICY_UNAVAILABLE",
+  WorkforceTimekeepingCenterTimeUnavailable: "WORKFORCE_TIMEKEEPING_CENTER_TIME_UNAVAILABLE",
+  WorkforceTimekeepingOpenSessionNotFound: "WORKFORCE_TIMEKEEPING_OPEN_SESSION_NOT_FOUND",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];

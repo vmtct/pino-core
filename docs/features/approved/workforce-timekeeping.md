@@ -1,0 +1,79 @@
+---
+title: Workforce Timekeeping
+document_type: FEATURE_SPEC
+feature_id: workforce-timekeeping
+spec_status: APPROVED
+implementation_status: IMPLEMENTED
+foundation_review_status: COMPLETE
+readiness_status: LOCAL_INTEGRATED
+canonical_repo: pino-core
+authority: Founder-approved bounded greenfield actual-attendance decision
+surfaces: pino-core
+related_adrs: docs/adr/0028-workforce-timekeeping.md
+code_modules: src/modules/workforce
+---
+
+# Workforce Timekeeping
+
+## Intent and model
+
+Core Workforce owns `TimekeepingSession` as the canonical actual-attendance fact. The relationship is `TermWeek/Availability -> StaffShiftAssignment (planned/final) -> TimekeepingSession (actual)`. Scheduling may create assignments later but Timekeeping does not depend on a scheduler.
+
+A UUIDv7 session is `OPEN` after check-in and `CLOSED` after check-out. It stores required StaffMember, Center, Center-local `work_date`, UTC `check_in_at`, nullable UTC `check_out_at`, and an optional immutable assignment reference. One StaffMember may have only one OPEN session globally; multiple CLOSED intervals on one date are valid. CLOSED history is not edited, reopened, voided, or deleted in this slice.
+
+## Behavior
+
+- Self commands derive StaffMember only from the canonical principal and require an active link.
+- Check-in resolves `work_date` from the canonical Center IANA timezone and fails closed when Center time is unavailable or invalid.
+- Optional assignment linkage requires an ACTIVE assignment for the same StaffMember, Center, and `work_date` at the protected insert boundary. Later assignment cancellation never changes attendance history.
+- A mandatory narrow policy port decides CHECK_IN/CHECK_OUT using actor/staff, Center, instant, work date, current session where relevant, optional assignment, and optional ephemeral request evidence. Missing/failed/denied decisions fail closed.
+- Check-out closes the exact OPEN row and must be strictly later than check-in.
+- State and success audit commit atomically. Stable actions are `WORKFORCE_TIMEKEEPING_CHECKED_IN` and `WORKFORCE_TIMEKEEPING_CHECKED_OUT`.
+- Own current/history reads require the existing self-view permission. No anonymous HTTP, admin writes, or Team OS transport is introduced.
+
+## Platform Foundations Review
+
+### F1. Domain Authority and Canonical Identity
+
+Workforce owns TimekeepingSession and its Core UUIDv7 identity. StaffMember and StaffShiftAssignment are Workforce references; Center remains Center-owned and is consumed through a typed time-context adapter. There are no legacy or Notion IDs.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+Authenticated self-service only. Record requires `staff.timekeeping.record_self`; current/history requires `staff.timekeeping.view_self`. Target self comes exclusively from `AccessPrincipal.staffMemberId`, inactive staff is denied, and no `team.tos.access` permission or public transport is added. No BO read is justified for v1.
+
+### F3. Lifecycle and Time
+
+`OPEN -> CLOSED` only. Actual instants are UTC; `work_date` is the Center-local calendar date at check-in using the Center-owned IANA timezone. Equal or earlier checkout is invalid. Assignment cancellation does not revise history.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+A D1 partial unique index enforces one OPEN session per StaffMember globally. Assignment context is revalidated by the insert trigger. Check-out is a conditional exact-row transition with a unique mutation token. Concurrent check-in/check-out losers return stable conflicts. No external retriable transport exists, so v1 adds no command receipt.
+
+### F5. Audit and Change Provenance
+
+Check-in/out success audit includes actor, StaffMember, Center, session, optional assignment, UTC instant, and work date. Insert plus audit is one D1 batch; close audit is conditional on the exact mutation token. Policy/network evidence is excluded.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+- `INVARIANT`: identity, self-targeting, active staff, lifecycle, actual timestamps, Center-local work date, one global OPEN, optional immutable assignment consistency, no history rewrite.
+- `POLICY`: action eligibility, assignment-required behavior, IP/location/window/grace rules; invoked through the narrow fail-closed port and later owned by Policy Center.
+- `OPERATIONAL_DECISION`: staff check-in/check-out and assignment cancellation.
+- `DEPLOYMENT_CONFIG`: D1/environment bindings only.
+
+No default allow, generic rules DSL, rounding, payroll, overtime, late/early, or grace semantics are implemented.
+
+### F7. Errors, Observability, and Operational Failure
+
+Stable errors distinguish invalid instant, open-session conflict/missing session, assignment mismatch, policy denial/unavailability, Center-time unavailability, and authorization denial. Audit payloads exclude sensitive decision evidence.
+
+## Deferred decisions
+
+Missed checkout, wrong timestamps, void/reopen, manager correction authority, correction reasons/provenance, and an append-only correction representation require separate Founder/governance approval. Rounding/payable duration/late/early/overtime remain future versioned calculations. IP/location is passed ephemerally only when available and is not canonical session or audit state.
+
+## Non-goals
+
+Notion migration, legacy mapping, Team OS wiring, public HTTP, admin correction/write, scheduling compiler, assignment creation/cancellation, payroll, rounded time, location persistence, production/shared D1 mutation, deploy, or infrastructure changes.
+
+## Acceptance and readiness
+
+Migration `0014`, native contracts, migration portability, module-boundary checks, focused/full tests, fresh `0001..0014`, repository verification, and independent PRE-MAIN audit must pass. Local completion does not authorize publication, merge, deployment, or Team OS integration.
