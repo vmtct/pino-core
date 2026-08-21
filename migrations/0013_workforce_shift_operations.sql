@@ -1,3 +1,4 @@
+-- Keep LF line endings: remote D1 migration parsing can reject CRLF trigger definitions.
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE workforce_shift_templates (
