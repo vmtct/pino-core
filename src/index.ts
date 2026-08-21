@@ -4,6 +4,7 @@ import { executeFounderRequest, type FounderRequest, type FounderResponse } from
 import type { FounderActorContext } from "./app/request-context";
 import { executeWorkforceRequest, type WorkforceRequest, type WorkforceResponse } from "./transport/workforce/workforce-transport";
 import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
+import { executeBoAccessRequest, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -20,6 +21,12 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
 export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
   async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity): Promise<WorkforceResponse> {
     return executeWorkforceRequest(this.env, request, identity);
+  }
+}
+
+export class BoAccessControlPlane extends WorkerEntrypoint<Env> {
+  async execute(request: BoAccessRequest, identity: VerifiedAccessIdentity): Promise<BoAccessResponse> {
+    return executeBoAccessRequest(this.env, request, identity);
   }
 }
 
