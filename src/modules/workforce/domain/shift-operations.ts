@@ -1,0 +1,66 @@
+import type { CanonicalId } from "../../../platform/ids/canonical-id";
+import type { CenterId } from "../../center/domain/center";
+import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
+
+export type ShiftTemplateId = CanonicalId<"shift_template">;
+export type AvailabilitySubmissionId = CanonicalId<"availability_submission">;
+export type ShiftAssignmentId = CanonicalId<"shift_assignment">;
+
+export interface ShiftTemplate {
+  id: ShiftTemplateId;
+  centerId: CenterId;
+  code: string;
+  displayLabel: string;
+  startLocalTime: string;
+  endLocalTime: string;
+  status: "ACTIVE" | "INACTIVE";
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AvailabilityItem {
+  workDate: string;
+  shiftTemplateId: ShiftTemplateId;
+}
+
+export interface AvailabilitySubmission {
+  id: AvailabilitySubmissionId;
+  staffMemberId: CanonicalId<"staff_member">;
+  centerId: CenterId;
+  termWeekId: TermWeekId;
+  status: "DRAFT" | "SUBMITTED";
+  version: number;
+  submittedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  items: AvailabilityItem[];
+}
+
+export interface StaffShiftAssignment {
+  id: ShiftAssignmentId;
+  staffMemberId: CanonicalId<"staff_member">;
+  centerId: CenterId;
+  workDate: string;
+  shiftTemplateId: ShiftTemplateId;
+  termWeekId: TermWeekId | null;
+  status: "ACTIVE" | "CANCELLED";
+  assignedByUserId: CanonicalId<"access_user">;
+  assignedAt: string;
+  cancelledByUserId: CanonicalId<"access_user"> | null;
+  cancelledAt: string | null;
+  cancellationReason: string | null;
+  replacesAssignmentId: ShiftAssignmentId | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface TermWeekContext {
+  id: TermWeekId;
+  centerId: CenterId;
+  startDate: string;
+  endDate: string;
+}
+
+export interface TermWeekContextProvider {
+  getTermWeekContext(termWeekId: TermWeekId): Promise<TermWeekContext | null>;
+}

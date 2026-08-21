@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 const roots = [
   ["src/modules/access-control", ["modules/workforce/infrastructure", "workforce_staff_members"]],
-  ["src/modules/workforce", ["modules/access-control/infrastructure", "access_users"]],
+  ["src/modules/workforce", ["modules/access-control/infrastructure", "access_users", "legacy_id_mappings", "notion", "Notion", "timekeeping", "workforce-scheduling"]],
   ["src/modules/operating-cycle", [
     "modules/center/infrastructure",
     "modules/workforce",
@@ -27,6 +27,9 @@ for (const file of await files("migrations")) {
   if (/CREATE TRIGGER[\s\S]*?ON workforce_staff_members[\s\S]*?access_users/i.test(source)) failures.push(`${file}: Workforce trigger queries Access persistence`);
   if (file.replace(/\\/g, "/").endsWith("0012_operating_cycle_foundation.sql") && /legacy_id_mappings|notion/i.test(source)) {
     failures.push(`${file}: Operating Cycle foundation depends on legacy/Notion mapping`);
+  }
+  if (file.replace(/\\/g, "/").endsWith("0013_workforce_shift_operations.sql") && /legacy_id_mappings|notion|timekeeping|coverage_demand|scheduler|optimizer|team_os/i.test(source)) {
+    failures.push(`${file}: Workforce Shift Operations migration leaks excluded scope`);
   }
 }
 

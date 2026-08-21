@@ -12,6 +12,8 @@ import {
   type Term,
   type TermId,
   type TermWeek,
+  type TermWeekContext,
+  type TermWeekId,
 } from "../domain/operating-cycle";
 
 export interface ActiveCenterProvider {
@@ -120,6 +122,10 @@ export class OperatingCycleService {
       });
     }
     return matches[0]!;
+  }
+
+  async getTermWeekContext(termWeekId: TermWeekId): Promise<TermWeekContext | null> {
+    return this.cycles.findTermWeekContext(termWeekId);
   }
 
   private async requireTerm(termId: TermId): Promise<Term> {

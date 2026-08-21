@@ -1,5 +1,5 @@
 import type { CenterId } from "../../center/domain/center";
-import type { Term, TermId, TermWeek } from "./operating-cycle";
+import type { Term, TermId, TermWeek, TermWeekContext, TermWeekId } from "./operating-cycle";
 
 export interface OperatingCycleRepository {
   insertTerm(term: Term): Promise<void>;
@@ -8,4 +8,5 @@ export interface OperatingCycleRepository {
   insertTermWeek(termWeek: TermWeek): Promise<void>;
   listTermWeeks(termId: TermId): Promise<TermWeek[]>;
   findTermWeeksForDate(termId: TermId, centerId: CenterId, date: string): Promise<TermWeek[]>;
+  findTermWeekContext(termWeekId: TermWeekId): Promise<TermWeekContext | null>;
 }

@@ -1,0 +1,93 @@
+---
+title: Workforce Shift Operations
+document_type: FEATURE_SPEC
+feature_id: workforce-shift-operations
+spec_status: APPROVED
+implementation_status: IMPLEMENTED
+foundation_review_status: COMPLETE
+readiness_status: LOCAL_INTEGRATED
+canonical_repo: pino-core
+authority: Founder-approved greenfield Workforce operational shift decision
+surfaces: pino-core
+related_adrs: docs/adr/0027-workforce-shift-operations.md
+code_modules: src/modules/workforce
+---
+
+# Workforce Shift Operations
+
+## Intent
+
+Own the bounded greenfield operational facts needed to define reusable Center shifts, let active staff submit weekly willingness to work, and record final staff assignments. Future scheduling composes with these facts and writes the same assignment model; it does not create a second assignment universe.
+
+## Behavior and canonical model
+
+- `ShiftTemplate` is a Center-scoped UUIDv7 operational time template with a stable per-Center code, label, local start/end, `ACTIVE | INACTIVE`, and timestamps. V1 is same-day only and rejects `end <= start`.
+- `StaffAvailabilitySubmission` is unique per StaffMember + canonical TermWeek. It is `DRAFT -> SUBMITTED`; DRAFT items can be atomically replaced under optimistic version control, while SUBMITTED is immutable to staff.
+- Availability items are only `(work_date, shift_template_id)` willingness facts. Omission means not offered as available.
+- `StaffShiftAssignment` is a UUIDv7 final operational fact. It records StaffMember, Center, date, ShiftTemplate, optional TermWeek, `ACTIVE | CANCELLED`, assigning/cancelling User attribution, timestamps/reason, and an optional self-referential correction link.
+- Assignment correction never edits an old active fact in place: cancel it, then create a new active fact which may reference the cancelled record.
+
+No anonymous/public HTTP transport or Team OS integration is included.
+
+## Domain rules
+
+- Workforce does not own a Week table. Availability requires canonical `term_week_id`.
+- Assignment always has `work_date`; `term_week_id` is optional so non-term operations remain representable. When present, Center and inclusive date containment must match.
+- Availability item dates lie within the submission TermWeek. Templates must be active and in the same Center at item replacement time.
+- Only active linked StaffMembers use self-service. The principal determines StaffMember identity; no self-service command accepts a target StaffMember.
+- ACTIVE assignment exact duplicates and same-date interval overlaps for one StaffMember are rejected inside D1.
+- Deactivation prevents future use of a ShiftTemplate but does not rewrite historical availability or assignments.
+
+## Platform Foundations Review
+
+### F1. Domain Authority and Canonical Identity
+
+`src/modules/workforce` owns ShiftTemplate, AvailabilitySubmission/items, and StaffShiftAssignment. All aggregate IDs are Core UUIDv7. Center, StaffMember, User, and TermWeek remain references to their canonical owners. Workforce consumes a TermWeek context contract and does not import Operating Cycle persistence. Codes, dates, labels, and legacy/Notion values are not identity; there is no import or mapping.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+Contracts are authenticated internal/TOS or BO only. Self availability requires `workforce.availability.submit`; own final schedule requires `staff.schedule.view_self`; both use target-self context derived exclusively from `AccessPrincipal.staffMemberId` and active Staff proof. ShiftTemplate administration requires `team.bo.access` plus `workforce.shift_template.manage`. Assignment administration requires `team.bo.access` plus existing `workforce.assignment.assign`, scoped to Center. No `team.tos.access`, wildcard permission, anonymous endpoint, or client-selected self target exists.
+
+### F3. Lifecycle and Time
+
+ShiftTemplate is ACTIVE/INACTIVE. Availability is DRAFT -> SUBMITTED only; no persisted LOCKED, reopen, supersede, delete, or post-submit staff correction. Assignment is ACTIVE -> CANCELLED, retaining immutable operational history. `work_date` and template times are Center-local calendar values; audit and lifecycle timestamps are UTC instants. Overnight semantics are deferred.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+D1 uniqueness, checks, partial indexes, triggers, and atomic batches enforce Center/TermWeek/date/template context, one submission per StaffMember+TermWeek, optimistic availability versions, immutable submission, assignment duplicate/overlap prevention, and valid correction links. Creates are not exposed through a retriable external transport, so v1 adds no command receipt; callers receive stable conflict outcomes. Future retriable transport must add an idempotency contract before exposure.
+
+### F5. Audit and Change Provenance
+
+Availability submit and assignment create/cancel emit existing `audit_events` entries with canonical User actor and target attribution. State and audit commit in the same D1 batch; conditional audit statements ensure a failed stale/cancel transition cannot emit a success event. ShiftTemplate changes remain protected internal operations but are not asserted as a complete Team OS audit integration in this slice.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+- `INVARIANT`: identity, Center scoping, same-day positive interval, required availability TermWeek, optional assignment TermWeek consistency, lifecycle limits, self targeting, and active assignment non-overlap.
+- `POLICY`: availability edit/submit eligibility and cutoff. Workforce invokes a narrow decision port with Center, StaffMember, TermWeek, action, and current instant. Denial/unavailability fails closed. Policy Center owns the future governed decision; no Saturday/Sunday constant or rules DSL is embedded.
+- `OPERATIONAL_DECISION`: template creation/status, availability item selection/submit, assignment/cancellation/correction.
+- `DEPLOYMENT_CONFIG`: D1/environment bindings only; they do not affect business eligibility.
+
+### F7. Errors, Observability, and Operational Failure
+
+Stable errors distinguish invalid input, stale availability version, immutable submission, policy denial, authorization denial, missing resources, and operational conflicts. DB messages are mapped at the service boundary for load-bearing conflicts. Existing request/audit correlation applies; sensitive payloads and generic free-form audit data are excluded.
+
+## Acceptance criteria
+
+Migration `0013` and native contracts prove UUIDv7, Center scope, template uniqueness/status/time, required weekly availability, optimistic replacement, containment, policy denial, active-staff/self targeting, immutable submission, optional assignment week consistency, duplicate/overlap rejection, cancellation/correction history, actor attribution, self schedule isolation, BO boundaries, atomic audit, portability, module boundaries, fresh migrations, and full verification.
+
+## Non-goals
+
+Notion or legacy migration, Team OS wiring, Timekeeping, teaching/class assignment, CoverageDemand, demand logic, automatic scheduling/optimization, payroll/leave, preference/ranking, absence/reason models, publish state, policy engine/DSL, overnight shifts, production mutation, or `pino-team-os` changes.
+
+## Technical readiness
+
+Center, Workforce identity, Access domain contracts, and Operating Cycle are locally available. Policy Center runtime is not locally integrated, so self-service mutation remains explicitly behind the injected fail-closed policy gate and Team OS integration is not claimed. This bounded Core runtime is locally integrated when all repository validation and independent PRE-MAIN review pass.
+
+## Related
+
+- `workforce-shift-operations-runtime-handoff-v1.md`
+- `../proposals/workforce-scheduling.md`
+- `../../platform-foundations.md`
+- `../../team-surface-access-control-v1.md`
+- `../../adr/0027-workforce-shift-operations.md`
+
