@@ -1,6 +1,6 @@
 ---
 title: Parent / Student Identity & Trial
-spec_status: RECONSTRUCTED
+spec_status: SUPERSEDED
 implementation_status: PARTIAL
 canonical_repo: pino-core
 authority: Reconstructed from current code and accepted ADRs; founder review required
@@ -10,6 +10,8 @@ code_modules: src/modules/identity, src/modules/intake, src/transport/http/route
 ---
 
 # Parent / Student Identity & Trial
+
+> Historical current-state evidence only. The automatic Trial and learner-promotion semantics are superseded by `recurring-learning-commercial-spine`, `participation-attendance-visit-diary`, and ADR 0029. The recorded `PARTIAL` implementation status is intentionally unchanged until the later runtime rebase.
 
 ## Intent
 

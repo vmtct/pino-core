@@ -9,11 +9,13 @@ readiness_status: APPROVED_NOT_HANDOFF_READY
 canonical_repo: pino-core
 authority: Founder-approved Piano Practice resource, access, submission, and authoring contract
 surfaces: piner, pino-core, pino-team-os
-related_adrs: docs/adr/0008-r2-media-foundation.md, docs/adr/0021-learner-state-and-collection-boundary.md
+related_adrs: docs/adr/0008-r2-media-foundation.md, docs/adr/0021-learner-state-and-collection-boundary.md, docs/adr/0029-learner-delivery-greenfield-ontology.md
 code_modules:
 ---
 
 # Piano Practice
+
+> Greenfield rebaseline: Practice remains approved, but future commercial access and learning-participation integration must consume the ADR 0029 commercial/participation contracts rather than superseded Trial/Experience or weekly Explore semantics.
 
 ## Intent
 

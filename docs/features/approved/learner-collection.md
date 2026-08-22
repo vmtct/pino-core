@@ -9,11 +9,13 @@ readiness_status: APPROVED_NOT_HANDOFF_READY
 canonical_repo: pino-core
 authority: Founder-approved learner-facing Collection, publication, retention, and curation boundary
 surfaces: piner, pino-core, pino-team-os
-related_adrs: docs/adr/0008-r2-media-foundation.md, docs/adr/0021-learner-state-and-collection-boundary.md
+related_adrs: docs/adr/0008-r2-media-foundation.md, docs/adr/0021-learner-state-and-collection-boundary.md, docs/adr/0029-learner-delivery-greenfield-ontology.md
 code_modules:
 ---
 
 # Learner Collection
+
+> Greenfield rebaseline: learner-owned Collection semantics remain approved, while future Membership/Session/Attendance integrations must use the ADR 0029 commercial and participation contracts. Current disposable learner rows are not Collection migration authority.
 
 ## Intent
 

@@ -9,11 +9,13 @@ readiness_status: APPROVED_NOT_HANDOFF_READY
 canonical_repo: pino-core
 authority: Founder-approved Piner learner and Parent product-shell contract
 surfaces: piner, pino-core, pino-team-os, pino-web
-related_adrs: docs/adr/0019-pino-member-authentication-boundary.md, docs/adr/0020-membership-continuity-and-staff-authorization.md, docs/adr/0021-learner-state-and-collection-boundary.md, docs/adr/0022-member-session-pending-booking-and-participant-registration.md, docs/adr/0023-piner-content-cms-release-model.md
+related_adrs: docs/adr/0019-pino-member-authentication-boundary.md, docs/adr/0021-learner-state-and-collection-boundary.md, docs/adr/0023-piner-content-cms-release-model.md, docs/adr/0029-learner-delivery-greenfield-ontology.md
 code_modules:
 ---
 
 # Piner Member Experience
+
+> Greenfield rebaseline: this shell/IA contract remains approved, but all Trial/Experience, Membership, Session access, Explore, and participation semantics now defer to the four ADR 0029 greenfield features. Historical family-facing vocabulary in this document is presentation evidence only where it conflicts with `FREE -> PREMIUM -> SPECIALTY` and universal Open Studio PLG.
 
 ## Intent
 

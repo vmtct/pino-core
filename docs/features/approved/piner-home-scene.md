@@ -9,11 +9,13 @@ readiness_status: APPROVED_NOT_HANDOFF_READY
 canonical_repo: pino-core
 authority: Founder-approved future Piner Home projection and prioritization contract
 surfaces: piner, pino-core, pino-team-os
-related_adrs: docs/adr/0020-membership-continuity-and-staff-authorization.md
+related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md
 code_modules:
 ---
 
 # Piner Home Scene
+
+> Greenfield rebaseline: Home composition remains approved, but commercial and participation state now comes from `recurring-learning-commercial-spine`, `participation-attendance-visit-diary`, and `open-studio-plg`, not superseded Trial/Experience or member-session-access behavior.
 
 ## Intent
 

@@ -2,10 +2,10 @@
 title: Member Session Access
 feature_id: member-session-access
 document_type: FEATURE_SPEC
-spec_status: APPROVED
+spec_status: SUPERSEDED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: RECONSTRUCTED_ONLY
 canonical_repo: pino-core
 authority: Founder-approved authenticated member Session access, Booking, Registration, age-fit, and TOS Booking Management contract
 surfaces: piner, pino-core, pino-team-os, pino-web
@@ -14,6 +14,8 @@ code_modules:
 ---
 
 # Member Session Access
+
+> Historical approved contract, superseded by `participation-attendance-visit-diary`, `delivery-occurrence-capacity`, `open-studio-plg`, and ADR 0029. Regular Premium Booking, weekly Explore claims, and old Experience/access semantics are not greenfield implementation authority. `implementation_status: NOT_STARTED` is unchanged.
 
 ## Intent
 
