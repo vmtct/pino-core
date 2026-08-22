@@ -127,13 +127,13 @@ describe("private BO entitlement transport", () => {
     expect(founderResponse.status).toBe(404);
   });
 
-  it("rejects every BO operation except the bounded context read", async () => {
+  it("rejects BO mutation methods", async () => {
     const user = await provisionUser("bo-context-bounded", "active", ["team.bo.access"]);
 
     const response = await executeBoAccessRequest(env, { method: "POST", path: "founder/access/users" }, user.identity);
 
-    expect(response.status).toBe(404);
-    expect(response.body).toMatchObject({ error: { code: "PLATFORM_NOT_FOUND" } });
+    expect(response.status).toBe(405);
+    expect(response.body).toMatchObject({ error: { code: "PLATFORM_METHOD_NOT_ALLOWED" } });
   });
 });
 

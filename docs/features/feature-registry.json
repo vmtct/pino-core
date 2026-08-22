@@ -3,6 +3,28 @@
   "governanceVersion": "2026-08-17",
   "features": [
     {
+      "featureId": "bo-operational-read-plane",
+      "title": "BO Operational Read Plane",
+      "specPath": "docs/features/approved/bo-operational-read-plane.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": ["docs/features/approved/bo-operational-read-plane.md"],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [
+        {"featureId": "tos-access-control", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "running-classes-current", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "session-management-current", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "syllabus-current", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
+        {"featureId": "registration-attendance-current", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"}
+      ],
+      "surfaces": ["pino-core", "pino-team-os"]
+    },
+    {
       "featureId": "afterwork-experience",
       "title": "PINO Afterwork Experience",
       "specPath": "docs/features/proposals/afterwork-experience.md",
