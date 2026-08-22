@@ -14,7 +14,7 @@ import { MediaAssetRepository } from "../../modules/media/infrastructure/d1/medi
 import { R2MediaStorage } from "../../modules/media/infrastructure/r2/r2-media-storage";
 import { resolvePublicMediaUrl } from "../../modules/media/application/media-storage";
 import { D1AtomicWriter } from "../../platform/persistence/atomic-writer";
-import { allocatedSeatsSql, EFFECTIVE_CAPACITY_SQL, mapAvailability } from "../../modules/delivery/infrastructure/d1/session-availability";
+import { OperationalReadService } from "../../app/operational-read-service";
 
 export interface FounderRequest { method: string; path: string; body?: unknown; idempotencyKey?: string }
 export interface FounderResponse { status: number; body: unknown; requestId: string }
@@ -36,9 +36,10 @@ async function dispatch(env: Env, context: ReturnType<typeof createFounderReques
   const parts = request.path.replace(/^\/+|\/+$/g, "").split("/").filter(Boolean);
   const [resource, id, action] = parts;
   const input = objectBody(request.body);
+  const reads = new OperationalReadService(env.DB);
   if (resource === "path-programs") {
-    if (method === "GET" && !id) return { data: await listPathPrograms(env.DB) };
-    if (method === "GET" && id) return required(await getPathProgram(env.DB,id), "Path Program");
+    if (method === "GET" && !id) return { data: await reads.listPathPrograms() };
+    if (method === "GET" && id) return required(await reads.getPathProgram(parseCanonicalId<"path_program">(id)), "Path Program");
   }
   if (resource === "running-classes") {
     const service = new RunningClassService(env.DB);
@@ -55,14 +56,14 @@ async function dispatch(env: Env, context: ReturnType<typeof createFounderReques
     if (method === "PUT" && id) { await service.update(context, parseCanonicalId<"syllabus">(id), input as never); return { id }; }
   }
   if (resource === "sessions") {
-    if (method === "GET" && !id) return { data: await listSessions(env.DB,new Date().toISOString()) };
-    if (method === "GET" && id && action === "registrations") return { data: await listRegistrations(env.DB, id) };
-    if (method === "GET" && id) return required(await getSession(env.DB,id,new Date().toISOString()), "Session");
+    if (method === "GET" && !id) return { data: await reads.listSessions() };
+    if (method === "GET" && id && action === "registrations") return { data: await reads.listRegistrations(parseCanonicalId<"session">(id)) };
+    if (method === "GET" && id) return required(await reads.getSession(parseCanonicalId<"session">(id)), "Session");
     if (method === "POST" && !id) return { id: await new SessionService(env.DB).materializeOccurrence(context, input as never) };
     if (method === "PATCH" && id) { await new SessionService(env.DB).updateCapacity(context, parseCanonicalId<"session">(id), numberField(input.capacity)); return { id }; }
   }
   if (resource === "registrations" && id) {
-    if (method === "GET" && !action) return required(await getRegistration(env.DB, id), "Registration");
+    if (method === "GET" && !action) return required(await reads.getRegistration(parseCanonicalId<"public_registration">(id)), "Registration");
     if (method === "POST" && (action === "confirm" || action === "cancel")) {
       await new RegistrationLifecycleService(env.DB).execute(context, parseCanonicalId<"public_registration">(id), action, requiredKey(request.idempotencyKey)); return { id, status: action === "confirm" ? "confirmed" : "cancelled" };
     }
@@ -71,18 +72,6 @@ async function dispatch(env: Env, context: ReturnType<typeof createFounderReques
   if (resource === "media" && method === "POST" && !id) return uploadMedia(env, context, input);
   throw new DomainError({ code: ErrorCode.NotFound, message: "Founder operation not found", category: "not_found", httpStatus: 404 });
 }
-
-interface FounderSessionRow {id:string;running_class_id:string|null;path_program_id:string|null;syllabus_id:string|null;local_date:string|null;starts_at:string;ends_at:string;booking_opens_at:string;booking_closes_at:string;capacity:number;allocated:number;status:string;access_offers_json:string}
-interface FounderRegistrationRow {id:string;session_id:string;registration_status:string;contact_name:string;contact_phone:string;contact_email:string|null;child_name:string;child_date_of_birth:string|null;canonical_student_id:string|null;submitted_at:string}
-async function listPathPrograms(db:D1Database){return(await db.prepare(`SELECT id,code,display_name displayName,status FROM path_programs ORDER BY display_name,id`).all()).results;}
-async function getPathProgram(db:D1Database,id:string){return db.prepare(`SELECT id,code,display_name displayName,status FROM path_programs WHERE id=?`).bind(id).first();}
-const FOUNDER_SESSION_SELECT=`SELECT s.id,s.running_class_id,s.path_program_id,s.syllabus_id,s.local_date,s.starts_at,s.ends_at,s.booking_opens_at,s.booking_closes_at,${EFFECTIVE_CAPACITY_SQL} capacity,${allocatedSeatsSql("?")} allocated,s.status,COALESCE((SELECT json_group_array(json_object('offerType',offer_type)) FROM (SELECT offer_type FROM session_access_offers WHERE session_id=s.id ORDER BY offer_type)),'[]') access_offers_json FROM sessions s LEFT JOIN running_classes rc ON rc.id=s.running_class_id`;
-async function listSessions(db:D1Database,now:string){const rows=await db.prepare(`${FOUNDER_SESSION_SELECT} WHERE unixepoch(s.ends_at)>=unixepoch(?) ORDER BY s.starts_at,s.id`).bind(now,now).all<FounderSessionRow>();return rows.results.map(mapFounderSession);}
-async function getSession(db:D1Database,id:string,now:string){const row=await db.prepare(`${FOUNDER_SESSION_SELECT} WHERE s.id=?`).bind(now,id).first<FounderSessionRow>();return row?mapFounderSession(row):null;}
-function mapFounderSession(row:FounderSessionRow){return{id:row.id,runningClassId:row.running_class_id,pathProgramId:row.path_program_id,syllabusId:row.syllabus_id,localDate:row.local_date,startsAt:row.starts_at,endsAt:row.ends_at,bookingOpensAt:row.booking_opens_at,bookingClosesAt:row.booking_closes_at,availability:mapAvailability(row.capacity,row.allocated),accessOffers:JSON.parse(row.access_offers_json) as Array<{offerType:string}>,status:row.status};}
-async function listRegistrations(db:D1Database,id:string){const rows=await db.prepare(`SELECT id,session_id,registration_status,contact_name,contact_phone,contact_email,child_name,child_date_of_birth,canonical_student_id,submitted_at FROM lead_public_registrations WHERE session_id=? ORDER BY submitted_at,id`).bind(id).all<FounderRegistrationRow>();return rows.results.map(mapFounderRegistration);}
-async function getRegistration(db:D1Database,id:string){const row=await db.prepare(`SELECT id,session_id,registration_status,contact_name,contact_phone,contact_email,child_name,child_date_of_birth,canonical_student_id,submitted_at FROM lead_public_registrations WHERE id=?`).bind(id).first<FounderRegistrationRow>();return row?mapFounderRegistration(row):null;}
-function mapFounderRegistration(row:FounderRegistrationRow){return{id:row.id,sessionId:row.session_id,status:row.registration_status,contactName:row.contact_name,contactPhone:row.contact_phone,contactEmail:row.contact_email,childName:row.child_name,childDateOfBirth:row.child_date_of_birth,canonicalStudentId:row.canonical_student_id,createdAt:row.submitted_at};}
 
 async function uploadMedia(env:Env, context:ReturnType<typeof createFounderRequestContext>, input:Record<string,unknown>) {
   if (!env.MEDIA) throw new DomainError({ code: ErrorCode.DatabaseUnavailable, message: "Media storage is unavailable", category: "infrastructure", httpStatus: 503 });

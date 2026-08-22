@@ -7,6 +7,7 @@ Governance version: **2026-08-17**
 | Feature | Spec | Implementation | Foundations | Readiness | Handoff |
 |---|---|---|---|---|---|
 | `afterwork-experience` — PINO Afterwork Experience | [APPROVED](./proposals/afterwork-experience.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `bo-operational-read-plane` — BO Operational Read Plane | [APPROVED](./approved/bo-operational-read-plane.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/bo-operational-read-plane-runtime-handoff-v1.md) |
 | `campaign-content` — Campaign Content | [APPROVED](./approved/campaign-content.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `center-identity` — Canonical Center Identity | [APPROVED](./approved/center-identity.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/center-identity-runtime-handoff-v1.md) |
 | `d1-first-observation` — D1 First Observation | [PROPOSED](./proposals/d1-observation.md) | NOT_STARTED | NOT_STARTED | **PROPOSAL_ONLY** | NOT_READY |
