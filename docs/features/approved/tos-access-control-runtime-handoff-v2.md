@@ -12,6 +12,57 @@ parent_spec: docs/features/approved/tos-access-control.md
 
 # TOS Access Control Runtime Handoff v2
 
+## Canonical permission-registry reconciliation — 2026-08-22
+
+The complete governed source `PERMISSION_REGISTRY` is canonical platform metadata. Runtime persistence must converge additively to the complete source registry; it must not synchronize only the permission needed by the current caller or release. Existing keys whose persisted metadata differs from source fail closed. Permission removal or rename requires a separate governed compatibility migration and is never inferred from source absence.
+
+Registry persistence is not a grant. Custom roles retain only their explicit `access_role_permissions` membership. The protected Founder system role continues to synthesize effective grants from the governed source registry and therefore needs no materialized Founder role-permission rows or assignment rewrite when the registry grows.
+
+Registry reconciliation must run through the shared Access runtime preflight before principal resolution and authorization on every Access-governed entry path, including HTTP Team Access, the private BO control plane, and the private Workforce control plane. Founder bootstrap remains separate clean-install identity/recovery initialization.
+
+The source registry revision is the SHA-256 digest of a deterministic key-sorted serialization covering key, domain, display label, description, access kind, surface applicability, allowed scopes, and contextual policy. An immutable revision claim provides concurrency-safe, at-most-once reconciliation audit provenance. Steady-state calls validate the current registry and perform no writes.
+
+Observed production reconciliation evidence for this repair is 32 governed source definitions versus 6 persisted definitions, so the first complete production reconciliation is expected to add 26 definitions. Six is an observed release baseline, not a permanent invariant. Runtime derives `previousPersistedCount`, `newPersistedCount`, and `addedKeys`; production-specific counts are not hard-coded.
+
+### Governed source registry baseline
+
+| Permission key | Domain | Surface | Scope rule | Approved authority |
+| --- | --- | --- | --- | --- |
+| `team.bo.access` | team | BO | GLOBAL, CENTER, PATH, RUNNING_CLASS | `docs/team-surface-access-control-v1.md`; this handoff |
+| `bo.operations.view` | bo | BO | GLOBAL only | `docs/features/approved/bo-operational-read-plane.md` and runtime handoff v1 |
+| `access.user.view` | access | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `access.user.manage` | access | BO | GLOBAL only | `docs/features/approved/tos-access-control.md` |
+| `access.role.view` | access | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `access.role.create` | access | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `access.role.edit` | access | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `access.role.archive` | access | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `access.role.assign` | access | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `access.audit.view` | access | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `workforce.plan.view` | workforce | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `workforce.plan.edit` | workforce | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `workforce.plan.publish` | workforce | BO | all v1 scopes | `docs/features/approved/tos-access-control.md` |
+| `workforce.assignment.assign` | workforce | BO | all v1 scopes | `docs/features/approved/tos-access-control.md`; Workforce Shift Operations |
+| `workforce.shift_template.manage` | workforce | BO | all v1 scopes | `docs/features/approved/workforce-shift-operations.md` |
+| `workforce.policy.manage` | workforce | BO | GLOBAL only | `docs/features/approved/tos-access-control.md`; Policy Center runtime handoff v1 |
+| `staff.record.view` | staff | BO | all v1 scopes | `docs/features/approved/workforce-staff-records.md` |
+| `staff.record.create` | staff | BO | all v1 scopes | `docs/features/approved/workforce-staff-records.md` |
+| `staff.record.update` | staff | BO | all v1 scopes | `docs/features/approved/workforce-staff-records.md` |
+| `staff.record.status.manage` | staff | BO | all v1 scopes | `docs/features/approved/workforce-staff-records.md` |
+| `workforce.availability.submit` | workforce | TOS | all v1 scopes; SELF_STAFF_ONLY | `docs/features/approved/tos-access-control.md`; Workforce Shift Operations |
+| `workforce.preference.submit` | workforce | TOS | all v1 scopes; SELF_STAFF_ONLY | `docs/features/approved/tos-access-control.md` and this handoff |
+| `workforce.absence.report` | workforce | TOS | all v1 scopes; SELF_STAFF_ONLY | `docs/features/approved/tos-access-control.md` and this handoff |
+| `workforce.support.request` | workforce | TOS | all v1 scopes; SELF_STAFF_ONLY | `docs/features/approved/tos-access-control.md` and this handoff |
+| `staff.schedule.view_self` | staff | TOS | all v1 scopes; SELF_STAFF_ONLY | `docs/features/approved/workforce-shift-operations.md` |
+| `staff.profile.view_self` | staff | TOS | all v1 scopes; SELF_STAFF_ONLY | `docs/features/approved/workforce-staff-records.md` and runtime handoff v1 |
+| `staff.profile.update_self` | staff | TOS | all v1 scopes; SELF_STAFF_ONLY | `docs/features/approved/workforce-staff-records.md` and runtime handoff v1 |
+| `staff.timekeeping.view_self` | staff | TOS | all v1 scopes; SELF_STAFF_ONLY | `docs/features/approved/workforce-timekeeping.md` and runtime handoff v1 |
+| `staff.timekeeping.record_self` | staff | TOS | all v1 scopes; SELF_STAFF_ONLY | `docs/features/approved/workforce-timekeeping.md` and runtime handoff v1 |
+| `session.attendance.submit` | session | TOS | all v1 scopes | `docs/features/approved/tos-access-control.md`; `docs/features/approved/member-session-access.md` |
+| `session.evidence.submit` | session | TOS | all v1 scopes | `docs/features/approved/tos-access-control.md` registry contract; feature runtime remains separately governed |
+| `student.profile.view` | student | BOTH | all v1 scopes | `docs/features/approved/tos-access-control.md` registry contract; feature runtime remains separately governed |
+
+All 32 definitions have approved authority as canonical permission metadata. Registration does not promote deferred feature runtime to `READY_FOR_CODEX` and grants no User or custom role by itself.
+
 ## Implementation checkpoint — 2026-08-20
 
 Founder-approved readiness classification: `PARTIAL`.

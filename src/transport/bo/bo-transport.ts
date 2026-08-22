@@ -1,6 +1,7 @@
 import { createRequestContext } from "../../app/request-context";
 import { OperationalReadService } from "../../app/operational-read-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
+import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
 import { SyllabusService } from "../../modules/catalog/application/syllabus-service";
 import { RunningClassService } from "../../modules/delivery/application/running-class-service";
 import type { AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
@@ -32,6 +33,7 @@ export async function executeBoAccessRequest(
 ): Promise<BoAccessResponse> {
   const context = createRequestContext(env.APP_ENV);
   try {
+    await preflightAccessRuntime(env.DB, context);
     const method = request.method.toUpperCase();
     const path = request.path.replace(/^\/+|\/+$/g, "");
     if (method !== "GET") methodNotAllowed();
