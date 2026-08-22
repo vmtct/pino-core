@@ -1,11 +1,11 @@
 import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
-import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { PERMISSION_REGISTRY } from "../domain/permission-registry";
+import { permissionRegistryRevision } from "./permission-registry-revision";
 
 interface PermissionRow {
   permission_key: string;
@@ -18,41 +18,61 @@ interface PermissionRow {
   contextual_policy: string | null;
 }
 
-export async function ensurePermissionRegistry(db: D1Database, context: RequestContext): Promise<void> {
-  const rows = await db.prepare(`
-    SELECT permission_key, domain, display_label, description, access_kind,
-           surface_applicability, allowed_scopes_json, contextual_policy
-    FROM access_permissions
-  `).all<PermissionRow>();
-  const existing = new Map(rows.results.map((row) => [row.permission_key, row]));
-  const missing = [];
+interface RegistryRevisionRow {
+  registry_revision: string;
+}
 
-  for (const definition of PERMISSION_REGISTRY) {
-    const row = existing.get(definition.key);
-    if (!row) {
-      missing.push(definition);
-      continue;
-    }
-    if (!matches(row, definition)) {
-      throw new DomainError({
-        code: ErrorCode.AccessBootstrapConflict,
-        message: `Canonical permission registry drift detected for ${definition.key}`,
-        category: "conflict",
-        httpStatus: 409,
-      });
-    }
+interface CandidatePermission {
+  id: string;
+  definition: (typeof PERMISSION_REGISTRY)[number];
+}
+
+export async function ensurePermissionRegistry(db: D1Database, context: RequestContext): Promise<void> {
+  const revision = await permissionRegistryRevision();
+  const [permissions, claimed] = await Promise.all([
+    db.prepare(`
+      SELECT permission_key, domain, display_label, description, access_kind,
+             surface_applicability, allowed_scopes_json, contextual_policy
+      FROM access_permissions
+    `).all<PermissionRow>(),
+    db.prepare(`
+      SELECT registry_revision
+      FROM access_permission_registry_revisions
+      WHERE registry_revision = ?
+    `).bind(revision).first<RegistryRevisionRow>(),
+  ]);
+  const canonical = new Map(PERMISSION_REGISTRY.map((definition) => [definition.key, definition]));
+  const existing = new Map(permissions.results.map((row) => [row.permission_key, row]));
+
+  for (const row of permissions.results) {
+    const definition = canonical.get(row.permission_key);
+    if (!definition || !matches(row, definition)) registryConflict(row.permission_key);
   }
 
-  if (missing.length === 0) return;
+  const missing = PERMISSION_REGISTRY.filter((definition) => !existing.has(definition.key));
+  if (claimed) {
+    if (missing.length > 0) registryConflict(missing[0]!.key);
+    return;
+  }
+
+  if (missing.length === 0) {
+    await claimObservedRevision(db, context, revision, permissions.results.length);
+    return;
+  }
+
+  const candidates: CandidatePermission[] = missing.map((definition) => ({
+    id: createCanonicalId<"access_permission">(),
+    definition,
+  }));
   const at = new Date().toISOString();
-  const statements: D1PreparedStatement[] = missing.map((definition) => db.prepare(`
+  const statements = candidates.map(({ id, definition }) => db.prepare(`
     INSERT INTO access_permissions (
       id, permission_key, domain, display_label, description, access_kind,
       surface_applicability, allowed_scopes_json, contextual_policy, created_at, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(permission_key) DO NOTHING
   `).bind(
-    createCanonicalId<"access_permission">(),
+    id,
     definition.key,
     definition.domain,
     definition.displayLabel,
@@ -64,16 +84,122 @@ export async function ensurePermissionRegistry(db: D1Database, context: RequestC
     at,
     at,
   ));
-  statements.push(new AuditRepository(db).prepareAppend(createAuditEvent(
+  statements.push(prepareRevisionClaim(db, context, revision, candidates, at));
+  statements.push(prepareRegistryAudit(db, context, revision, at));
+  await new D1AtomicWriter(db).commit(statements);
+
+  const reconciled = await db.prepare(`
+    SELECT registry_revision
+    FROM access_permission_registry_revisions
+    WHERE registry_revision = ?
+  `).bind(revision).first<RegistryRevisionRow>();
+  if (!reconciled) registryConflict(missing[0]!.key);
+}
+
+async function claimObservedRevision(
+  db: D1Database,
+  context: RequestContext,
+  revision: string,
+  persistedCount: number,
+): Promise<void> {
+  await db.prepare(`
+    INSERT INTO access_permission_registry_revisions (
+      registry_revision, source_definition_count, previous_persisted_count,
+      new_persisted_count, added_keys_json, reconciled_at, reconciled_request_id
+    ) VALUES (?, ?, ?, ?, '[]', ?, ?)
+    ON CONFLICT(registry_revision) DO NOTHING
+  `).bind(revision, PERMISSION_REGISTRY.length, persistedCount, persistedCount, new Date().toISOString(), context.requestId).run();
+}
+
+function prepareRevisionClaim(
+  db: D1Database,
+  context: RequestContext,
+  revision: string,
+  candidates: readonly CandidatePermission[],
+  at: string,
+): D1PreparedStatement {
+  const candidateIds = candidates.map((candidate) => candidate.id);
+  const candidateIdsJson = JSON.stringify(candidateIds);
+  return db.prepare(`
+    INSERT INTO access_permission_registry_revisions (
+      registry_revision, source_definition_count, previous_persisted_count,
+      new_persisted_count, added_keys_json, reconciled_at, reconciled_request_id
+    )
+    SELECT ?, ?,
+      (SELECT COUNT(*) FROM access_permissions) -
+        (SELECT COUNT(*) FROM access_permissions WHERE id IN (SELECT value FROM json_each(?))),
+      (SELECT COUNT(*) FROM access_permissions),
+      json((
+        SELECT json_group_array(permission_key)
+        FROM (
+          SELECT permission.permission_key
+          FROM json_each(?) AS candidate
+          JOIN access_permissions AS permission ON permission.id = candidate.value
+          ORDER BY CAST(candidate.key AS INTEGER)
+          LIMIT -1
+        )
+      )),
+      ?, ?
+    WHERE EXISTS (SELECT 1 FROM access_permissions WHERE id IN (SELECT value FROM json_each(?)))
+    ON CONFLICT(registry_revision) DO NOTHING
+  `).bind(
+    revision,
+    PERMISSION_REGISTRY.length,
+    candidateIdsJson,
+    candidateIdsJson,
+    at,
+    context.requestId,
+    candidateIdsJson,
+  );
+}
+
+function prepareRegistryAudit(
+  db: D1Database,
+  context: RequestContext,
+  revision: string,
+  at: string,
+): D1PreparedStatement {
+  const event = createAuditEvent(
     context,
     "ACCESS_PERMISSION_REGISTRY_CHANGED",
     "access_permission_registry",
     null,
-    { addedKeys: missing.map((definition) => definition.key), mode: "additive-sync" },
+    {},
     { type: "system", id: null },
     at,
-  )));
-  await new D1AtomicWriter(db).commit(statements);
+  );
+  return db.prepare(`
+    INSERT INTO audit_events (
+      id, occurred_at, request_id, actor_type, actor_id, action,
+      subject_type, subject_id, outcome, environment, payload_json, schema_version
+    )
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+      json_object(
+        'registryRevision', registry_revision,
+        'previousPersistedCount', previous_persisted_count,
+        'newPersistedCount', new_persisted_count,
+        'addedKeys', json(added_keys_json),
+        'mode', 'additive-sync'
+      ),
+      ?
+    FROM access_permission_registry_revisions
+    WHERE registry_revision = ? AND reconciled_request_id = ?
+      AND json_array_length(added_keys_json) > 0
+  `).bind(
+    event.id,
+    event.occurredAt,
+    event.requestId,
+    event.actorType,
+    event.actorId,
+    event.action,
+    event.subjectType,
+    event.subjectId,
+    event.outcome,
+    event.environment,
+    event.schemaVersion,
+    revision,
+    context.requestId,
+  );
 }
 
 function matches(row: PermissionRow, definition: (typeof PERMISSION_REGISTRY)[number]): boolean {
@@ -84,4 +210,13 @@ function matches(row: PermissionRow, definition: (typeof PERMISSION_REGISTRY)[nu
     && row.surface_applicability === definition.surfaceApplicability
     && row.allowed_scopes_json === JSON.stringify(definition.allowedScopes)
     && row.contextual_policy === definition.contextualPolicy;
+}
+
+function registryConflict(key: string): never {
+  throw new DomainError({
+    code: ErrorCode.AccessBootstrapConflict,
+    message: `Canonical permission registry drift detected for ${key}`,
+    category: "conflict",
+    httpStatus: 409,
+  });
 }

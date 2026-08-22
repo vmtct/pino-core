@@ -1,5 +1,6 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
+import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
@@ -22,6 +23,7 @@ export interface WorkforceResponse { status: number; body: unknown; requestId: s
 export async function executeWorkforceRequest(env: Env, request: WorkforceRequest, identity: VerifiedAccessIdentity): Promise<WorkforceResponse> {
   const context = createRequestContext(env.APP_ENV);
   try {
+    await preflightAccessRuntime(env.DB, context);
     const access = new AccessService(env.DB);
     const principal = await access.resolvePrincipal(identity);
     const proof = principal.staffMemberId ? await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId) : null;

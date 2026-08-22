@@ -1,7 +1,7 @@
 import type { RequestContext } from "../../../app/request-context";
 import { AccessService } from "../../../modules/access-control/application/access-service";
+import { preflightAccessRuntime } from "../../../modules/access-control/application/access-runtime-preflight";
 import { ensureFounderBootstrap } from "../../../modules/access-control/application/bootstrap";
-import { ensurePermissionRegistry } from "../../../modules/access-control/application/permission-registry-sync";
 import type { AccessResourceContext, TeamSurface } from "../../../modules/access-control/domain/types";
 import { verifyCloudflareAccessJwt } from "../../../modules/access-control/infrastructure/cloudflare/access-jwt-verifier";
 import { DomainError } from "../../../platform/errors/domain-error";
@@ -30,7 +30,7 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
   );
 
   await ensureFounderBootstrap(env.DB, context, config.PINO_BOOTSTRAP_FOUNDER_EMAIL);
-  await ensurePermissionRegistry(env.DB, context);
+  await preflightAccessRuntime(env.DB, context);
 
   const service = new AccessService(env.DB);
   const principal = await service.resolvePrincipal(identity);
