@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0021_student_guardian_house_membership_foundation.sql");
+assert.equal(migrationNames.at(-1), "0022_subscription_service_units_specialty_entitlement.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -17,12 +17,12 @@ verifyRepresentativeUpgrade();
 verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
-console.log("Verified fresh 0001..0021, representative 0016 -> 0017 -> ... -> 0021, post-A0 -> 0021, populated post-A2 -> 0021, and post-A3 -> 0021 paths.");
+console.log("Verified fresh 0001..0022, representative 0016 -> 0017 -> ... -> 0022, post-A0 -> 0022, populated post-A2 -> 0022, and populated post-B0 -> 0022 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
-  assertB0Boundary(db);
+  assertB1Boundary(db);
   db.close();
 }
 
@@ -58,6 +58,8 @@ function verifyRepresentativeUpgrade() {
   assertA21Boundary(db);
   db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
   assertB0Boundary(db);
+  db.exec(requiredMigration("0022_subscription_service_units_specialty_entitlement.sql"));
+  assertB1Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -78,6 +80,8 @@ function verifyPostA0Upgrade() {
   assertA21Boundary(db);
   db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
   assertB0Boundary(db);
+  db.exec(requiredMigration("0022_subscription_service_units_specialty_entitlement.sql"));
+  assertB1Boundary(db);
   db.close();
 }
 
@@ -103,6 +107,8 @@ function verifyPopulatedA2Upgrade() {
   assertA21Boundary(db);
   db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
   assertB0Boundary(db);
+  db.exec(requiredMigration("0022_subscription_service_units_specialty_entitlement.sql"));
+  assertB1Boundary(db);
   db.close();
 }
 
@@ -112,6 +118,10 @@ function verifyPostA3Upgrade() {
   assertA21Boundary(db);
   db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
   assertB0Boundary(db);
+  seedPostB0CommercialReferences(db);
+  db.exec(requiredMigration("0022_subscription_service_units_specialty_entitlement.sql"));
+  assertB1Boundary(db);
+  seedAndAssertB1Ledger(db);
   db.close();
 }
 
@@ -176,6 +186,44 @@ function assertB0Boundary(db: DatabaseSync) {
   for (const table of ["students","subscriptions","enrollments","registrations","attendances","attendance_records","open_studio_passes","parent_auth_sessions"]) {
     assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
   }
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertB1Boundary(db: DatabaseSync) {
+  assertA21Boundary(db);
+  for (const table of ["student_profiles","parent_users","parent_contact_identifiers","guardian_relationships","house_memberships","subscriptions","service_unit_movements","subscription_pauses","renewal_grace_authorizations","specialty_entitlements"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  }
+  for (const table of ["students","enrollments","registrations","attendances","attendance_records","open_studio_passes","payments"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  }
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function seedPostB0CommercialReferences(db:DatabaseSync){
+  const id=(n:number)=>`00000000-0000-7000-8000-${String(n).padStart(12,"0")}`,at="2026-08-23T00:00:00.000Z";
+  db.exec(`
+    INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES('${id(501)}','b1-chain-center','B1 Chain Center','Asia/Ho_Chi_Minh','active','${at}','${at}');
+    INSERT INTO access_users(id,status,created_at,updated_at) VALUES('${id(502)}','active','${at}','${at}');
+    INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,created_at,updated_at,version) VALUES('${id(503)}','B1 Chain Student',2018,6,NULL,'YEAR_MONTH','ACTIVE','${at}','${at}',1);
+    INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES('${id(504)}','b1-chain-path','B1 Chain Path','ACTIVE','${at}','${at}',1);
+    INSERT INTO specialty_families(id,path_program_id,code,display_name,status,created_at,updated_at,version) VALUES('${id(505)}','${id(504)}','b1-chain-family','B1 Chain Family','ACTIVE','${at}','${at}',1);
+    INSERT INTO specialty_modules(id,family_id,code,display_name,level,status,created_at,updated_at,version) VALUES('${id(506)}','${id(505)}','b1-chain-module','B1 Chain Module',1,'ACTIVE','${at}','${at}',1);
+    INSERT INTO sessions(id,center_id,path_program_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,calendar_provenance_json,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(507)}','${id(501)}','${id(504)}','2026-09-01','2026-09-01T18:00','2026-09-01T19:00','2026-09-01T11:00:00.000Z','2026-09-01T12:00:00.000Z','Asia/Ho_Chi_Minh','[]','SCHEDULED',1,'${id(502)}','${at}','${at}');
+  `);
+}
+
+function seedAndAssertB1Ledger(db:DatabaseSync){
+  const id=(n:number)=>`00000000-0000-7000-8000-${String(n).padStart(12,"0")}`,at="2026-08-23T00:00:00.000Z";
+  db.exec(`
+    INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,activated_at,created_at,updated_at,version) VALUES('${id(508)}','${id(503)}','${id(504)}','DRAFT','2026-09-01',2,NULL,'${at}','${at}',1);
+    INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,actor_user_id,created_at) VALUES('${id(509)}','${id(508)}','PURCHASED',3,'${id(502)}','${at}');
+    UPDATE subscriptions SET lifecycle='ACTIVE',activated_at='${at}',version=2 WHERE id='${id(508)}';
+    INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,session_id,actor_user_id,created_at) VALUES('${id(510)}','${id(508)}','CONSUME',-1,'${id(507)}','${id(502)}','${at}');
+    INSERT INTO specialty_entitlements(id,student_profile_id,specialty_module_id,source_type,source_subscription_id,granted_at,created_at) VALUES('${id(511)}','${id(503)}','${id(506)}','BUNDLED','${id(508)}','${at}','${at}');
+  `);
+  assert.equal(scalar(db,"SELECT sum(quantity_delta) FROM service_unit_movements WHERE subscription_id=?",id(508)),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM specialty_entitlements WHERE student_profile_id=?",id(503)),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }
 
