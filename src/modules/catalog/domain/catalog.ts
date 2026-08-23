@@ -1,6 +1,7 @@
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
+import type { PianoRepertoireItemId } from "./piano-catalog";
 
 export type CatalogStatus = "ACTIVE" | "INACTIVE" | "ARCHIVED";
 export type PublicationStatus = "DRAFT" | "PUBLISHED" | "ARCHIVED";
@@ -20,7 +21,7 @@ export interface Syllabus {
   publicDescription: string | null; skillSummary: string | null; keywords: string | null;
   ageMinMonths: number | null; ageMaxMonths: number | null;
   thumbnailMediaAssetId: CanonicalId<"media_asset"> | null; coverMediaAssetId: CanonicalId<"media_asset"> | null;
-  specialtyModuleId: SpecialtyModuleId | null; publicationStatus: PublicationStatus; sortOrder: number; version: number;
+  specialtyModuleId: SpecialtyModuleId | null; pianoRepertoireItemId:PianoRepertoireItemId|null; publicationStatus: PublicationStatus; sortOrder: number; version: number;
 }
 
 export function normalizedCode(value: string): string {

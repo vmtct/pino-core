@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0027_visit_diary_first_attendance_promotion.sql");
+assert.equal(migrationNames.at(-1), "0028_piano_repertoire_progression_foundation.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -18,12 +18,12 @@ verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
-console.log("Verified fresh 0001..0027, representative 0016 -> ... -> 0027, post-A0 -> 0027, populated post-A2 -> 0027, populated post-B1 -> 0027, and populated 0026 -> 0027 paths.");
+console.log("Verified fresh 0001..0028, representative 0016 -> ... -> 0028, post-A0 -> 0028, populated post-A2 -> 0028, populated post-B1 -> 0028, and populated 0027 -> 0028 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
-  assertC1BBoundary(db);
+  assertD0Boundary(db);
   db.close();
 }
 
@@ -71,6 +71,8 @@ function verifyRepresentativeUpgrade() {
   assertC1ABoundary(db);
   db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
   assertC1BBoundary(db);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -103,6 +105,8 @@ function verifyPostA0Upgrade() {
   assertC1ABoundary(db);
   db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
   assertC1BBoundary(db);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
   db.close();
 }
 
@@ -140,6 +144,8 @@ function verifyPopulatedA2Upgrade() {
   assertC1ABoundary(db);
   db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
   assertC1BBoundary(db);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
   db.close();
 }
 
@@ -163,6 +169,8 @@ function verifyPostA3Upgrade() {
   assertC1ABoundary(db);
   db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
   assertC1BBoundary(db);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
   db.close();
 }
 
@@ -202,6 +210,11 @@ function verifyPopulatedC0Upgrade(){
   assert.equal(scalar(db,"SELECT count(*) FROM parent_contact_identifiers WHERE normalized_value='+84901234567'"),2);
   assert.equal(scalar(db,"SELECT count(*) FROM parent_contact_identifiers WHERE normalized_value='+84901234567' AND verified_at IS NOT NULL"),1);
   assert.equal(scalar(db,"SELECT count(*) FROM registrations WHERE normalized_contact_value='+84901234567'"),1);
+  db.prepare(`INSERT INTO classroom_diaries(id,session_participation_id,syllabus_id,learning_owner_staff_id,learning_note,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,1)`).run(id(623),id(614),id(620),id(621),"Preserved C1B learning history",at,at);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
+  assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=?",id(623)),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   db.close();
 }
@@ -317,6 +330,17 @@ function assertC1BBoundary(db:DatabaseSync){
   for(const table of ["student_visits","classroom_diaries"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
   for(const column of ["no_show_recorded_at","no_show_voided_at"])assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('registrations') WHERE name=?",column),1,`${column} missing`);
   for(const trigger of ["house_membership_attendance_guard","registration_settlement_cancellation_guard","booking_settlement_cancellation_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertD0Boundary(db:DatabaseSync){
+  assertC1BBoundary(db);
+  for(const table of ["piano_progression_profiles","piano_progression_milestones","piano_repertoire_items","piano_repertoire_milestone_specs","syllabus_practice_pages","student_repertoire_progress","piano_milestone_achievements"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  assert.equal(scalar(db,"SELECT count(*) FROM piano_progression_profiles"),3);
+  assert.equal(scalar(db,"SELECT count(*) FROM piano_progression_milestones"),16);
+  assert.equal(scalar(db,"SELECT count(*) FROM piano_progression_milestones WHERE milestone_code IS NOT NULL"),10);
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('syllabi') WHERE name='piano_repertoire_item_id'"),1);
+  for(const table of ["premium_access_grants","member_content_preview_assignments","student_piano_level","student_level","piano_rank"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }
 
