@@ -11,7 +11,6 @@ const disposableTables = [
   "student_trials",
   "running_class_weekdays",
   "session_access_offers",
-  "enrollments",
   "bookings",
   "booking_access_decisions",
   "weekly_explore_claims",
@@ -26,6 +25,7 @@ describe("learner/delivery greenfield A0 schema boundary", () => {
       `SELECT name FROM sqlite_master WHERE type='table' AND name IN (${disposableTables.map(() => "?").join(",")})`,
     ).bind(...disposableTables).all<{ name: string }>();
     expect(names.results).toEqual([]);
+    expect(await env.DB.prepare(`SELECT count(*) count FROM enrollments`).first<{count:number}>()).toMatchObject({count:0});
 
     const contactColumns = await env.DB.prepare(`SELECT name FROM pragma_table_info('parent_contact_identifiers')`).all<{name:string}>();
     const guardianColumns = await env.DB.prepare(`SELECT name FROM pragma_table_info('guardian_relationships')`).all<{name:string}>();
