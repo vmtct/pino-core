@@ -12,7 +12,6 @@ const disposableTables = [
   "parent_auth_sessions",
   "student_trials",
   "running_class_weekdays",
-  "sessions",
   "session_access_offers",
   "subscriptions",
   "subscription_pauses",

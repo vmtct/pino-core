@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0018_catalog_learning_space_running_class_foundation.sql");
+assert.equal(migrationNames.at(-1), "0019_delivery_calendar_occurrence_session.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -15,12 +15,12 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 verifyFreshChain();
 verifyRepresentativeUpgrade();
 verifyPostA0Upgrade();
-console.log("Verified fresh 0001..0018, representative 0016 -> 0017 -> 0018, and post-A0 -> 0018 paths.");
+console.log("Verified fresh 0001..0019, representative 0016 -> 0017 -> 0018 -> 0019, and post-A0 -> 0019 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
-  assertA1Boundary(db);
+  assertA2Boundary(db);
   db.close();
 }
 
@@ -50,6 +50,8 @@ function verifyRepresentativeUpgrade() {
   assert.throws(() => db.exec("DELETE FROM audit_events"), /append-only/i);
   db.exec(requiredMigration("0018_catalog_learning_space_running_class_foundation.sql"));
   assertA1Boundary(db);
+  db.exec(requiredMigration("0019_delivery_calendar_occurrence_session.sql"));
+  assertA2Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -64,6 +66,8 @@ function verifyPostA0Upgrade() {
   assertA0Boundary(db);
   db.exec(requiredMigration("0018_catalog_learning_space_running_class_foundation.sql"));
   assertA1Boundary(db);
+  db.exec(requiredMigration("0019_delivery_calendar_occurrence_session.sql"));
+  assertA2Boundary(db);
   db.close();
 }
 
@@ -100,6 +104,17 @@ function assertA1Boundary(db: DatabaseSync) {
   }
   assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('running_classes') WHERE name IN ('recurrence_rule','is_rolling')"),0);
   assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('syllabi') WHERE name='curriculum_week'"),0);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertA2Boundary(db: DatabaseSync) {
+  for (const table of ["calendar_exclusions","sessions"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  }
+  for (const table of ["projected_occurrences","occurrence_cache","recurrence_instance","future_occurrences","capacity_holds","bookings","registrations","attendances","enrollments"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  }
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_sessions_recurring_occurrence'"),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }
 
