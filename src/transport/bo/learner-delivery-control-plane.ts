@@ -38,12 +38,14 @@ import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
 import type {BoAccessRequest} from "./bo-transport";
+import {dispatchLearnerLifecycleTransport} from "./learner-lifecycle-transport";
 
 export interface BoDispatchResult{status:number;body:{data:unknown}}
 
 export async function dispatchLearnerDeliveryControlPlane(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<BoDispatchResult>{
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=objectBody(request.body),db=env.DB;
   const centers=new CenterService(new D1CenterRepository(db)),paths=new PathProgramService(db),specialties=new SpecialtyCatalogService(db),syllabi=new SyllabusService(db),piano=new PianoCatalogService(db),spaces=new LearningSpaceService(db),classes=new RunningClassService(db),blocks=new RunningClassBlockService(db),exclusions=new CalendarExclusionService(db),sessions=new SessionService(db),policies=new PolicyResolver(db),policyService=new PolicyService(db,access),policyQueries=new PolicyQueryService(db),openStudioQueries=new OpenStudioAdminQueryService(db),centerAuthority=new OpenStudioCenterAuthorityService(db),listingService=new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),passService=new OpenStudioPassService(db,centerAuthority,new OpenStudioCenterReader(db),new OpenStudioMembershipReader(db),policies);
+  const learnerLifecycle=await dispatchLearnerLifecycleTransport(env,context,access,principal,request);if(learnerLifecycle)return learnerLifecycle;
 
   if(method==="GET"&&path==="centers"){await authorize(access,principal,"bo.operations.view",{});return ok(await centers.listActiveCenters());}
   const centerMatch=/^centers\/([0-9a-f-]{36})$/.exec(path);
