@@ -6,13 +6,14 @@ import type { DeliveryTopology, LearningSpaceId, RunningClassBlock, RunningClass
 
 export const OCCURRENCE_RESOLVER_VERSION="delivery-occurrence-resolver.v1";
 export type OccurrenceResolutionStatus="NO_OCCURRENCE"|"EXCLUDED"|"PROJECTED";
+export interface CapacitySnapshot{optimal:number;hard:number|null}
 export interface OperatingCycleContext{termId:CanonicalId<"term">;termWeekId:CanonicalId<"term_week">;termWeekOrdinal:number;rhythmKey:string}
 export interface ProjectedOccurrence{
   status:OccurrenceResolutionStatus;occurrenceKey:string;runningClassId:RunningClassId;localDate:string;
   centerId:CanonicalId<"center">;pathProgramId:CanonicalId<"path_program">;learningSpaceId:LearningSpaceId;
   timeZone:string;resolverVersion:string;runningClassVersion:number;weekdayIso:number;deliveryTopology:DeliveryTopology;
   localInterval:{startsAt:string;endsAt:string}|null;utcInterval:{startsAt:string;endsAt:string}|null;
-  blocks:RunningClassBlock[];optimalConcurrentCapacity:number;hardConcurrentCapacity:number|null;
+  blocks:RunningClassBlock[];runningClassCapacity:CapacitySnapshot;learningSpaceCapacity:CapacitySnapshot;
   matchingExclusions:MatchingCalendarExclusion[];operatingCycle:OperatingCycleContext|null;effectiveOverrides:readonly [];
   provenance:{runningClassVersion:number;calendarVersions:readonly string[];resolverVersion:string};
 }

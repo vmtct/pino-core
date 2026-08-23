@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0019_delivery_calendar_occurrence_session.sql");
+assert.equal(migrationNames.at(-1), "0020_session_learning_space_capacity_snapshot.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -15,12 +15,13 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 verifyFreshChain();
 verifyRepresentativeUpgrade();
 verifyPostA0Upgrade();
-console.log("Verified fresh 0001..0019, representative 0016 -> 0017 -> 0018 -> 0019, and post-A0 -> 0019 paths.");
+verifyPopulatedA2Upgrade();
+console.log("Verified fresh 0001..0020, representative 0016 -> 0017 -> 0018 -> 0019 -> 0020, post-A0 -> 0020, and populated post-A2 -> 0020 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
-  assertA2Boundary(db);
+  assertA21Boundary(db);
   db.close();
 }
 
@@ -52,6 +53,8 @@ function verifyRepresentativeUpgrade() {
   assertA1Boundary(db);
   db.exec(requiredMigration("0019_delivery_calendar_occurrence_session.sql"));
   assertA2Boundary(db);
+  db.exec(requiredMigration("0020_session_learning_space_capacity_snapshot.sql"));
+  assertA21Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -68,6 +71,31 @@ function verifyPostA0Upgrade() {
   assertA1Boundary(db);
   db.exec(requiredMigration("0019_delivery_calendar_occurrence_session.sql"));
   assertA2Boundary(db);
+  db.exec(requiredMigration("0020_session_learning_space_capacity_snapshot.sql"));
+  assertA21Boundary(db);
+  db.close();
+}
+
+function verifyPopulatedA2Upgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0019_delivery_calendar_occurrence_session.sql")) db.exec(requiredMigration(name));
+  const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  const at="2026-08-23T00:00:00.000Z",center=id(401),user=id(402),path=id(403),space=id(404),runningClass=id(405);
+  db.exec(`
+    INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES('${center}','a21-center','A2.1 Center','Asia/Ho_Chi_Minh','active','${at}','${at}');
+    INSERT INTO access_users(id,status,created_at,updated_at) VALUES('${user}','active','${at}','${at}');
+    INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES('${path}','a21-path','A2.1 Path','ACTIVE','${at}','${at}',1);
+    INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES('${space}','${center}','a21-room','A2.1 Room',8,10,'ACTIVE',1,'${at}','${at}');
+    INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES('${runningClass}','${center}','${path}','${space}','A2.1 Class',3,'09:00','11:00','FIXED_COHORT',NULL,5,7,'ACTIVE',1,'${at}','${at}');
+    INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(406)}','${center}','${path}','${space}','${runningClass}','2026-09-02','2026-09-02T09:00','2026-09-02T11:00','2026-09-02T02:00:00.000Z','2026-09-02T04:00:00.000Z','Asia/Ho_Chi_Minh','FIXED_COHORT',1,'delivery-occurrence-resolver.v1','{}',5,7,'SCHEDULED',1,'${user}','${at}','${at}');
+    INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(407)}','${center}','${path}','${space}',NULL,'2026-09-03','2026-09-03T09:00','2026-09-03T10:00','2026-09-03T02:00:00.000Z','2026-09-03T03:00:00.000Z','Asia/Ho_Chi_Minh',NULL,NULL,NULL,'[]',NULL,NULL,'SCHEDULED',1,'${user}','${at}','${at}');
+    INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(408)}','${center}','${path}',NULL,NULL,'2026-09-04','2026-09-04T09:00','2026-09-04T10:00','2026-09-04T02:00:00.000Z','2026-09-04T03:00:00.000Z','Asia/Ho_Chi_Minh',NULL,NULL,NULL,'[]',NULL,NULL,'SCHEDULED',1,'${user}','${at}','${at}');
+  `);
+  db.exec(requiredMigration("0020_session_learning_space_capacity_snapshot.sql"));
+  assert.equal(scalar(db,"SELECT count(*) FROM sessions WHERE learning_space_id IS NOT NULL AND learning_space_optimal_concurrent_capacity=8 AND learning_space_hard_concurrent_capacity=10"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM sessions WHERE learning_space_id IS NULL AND learning_space_optimal_concurrent_capacity IS NULL AND learning_space_hard_concurrent_capacity IS NULL"),1);
+  assert.equal(scalar(db,"SELECT optimal_concurrent_capacity FROM sessions WHERE id=?",id(406)),5);
+  assertA21Boundary(db);
   db.close();
 }
 
@@ -116,6 +144,12 @@ function assertA2Boundary(db: DatabaseSync) {
   }
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_sessions_recurring_occurrence'"),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertA21Boundary(db: DatabaseSync) {
+  assertA2Boundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('learning_space_optimal_concurrent_capacity','learning_space_hard_concurrent_capacity')"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('session_capacity_snapshot_shape_insert','session_capacity_snapshot_shape_update','session_learning_space_capacity_snapshot_immutable')"),3);
 }
 
 function seedRepresentativeProductionState(db: DatabaseSync) {

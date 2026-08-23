@@ -2,6 +2,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
 import type { SyllabusId } from "../../catalog/domain/catalog";
+import type { CapacitySnapshot } from "./occurrence";
 import type { DeliveryTopology, LearningSpaceId, RunningClassId } from "./topology";
 
 export type SessionId=CanonicalId<"session">;
@@ -11,7 +12,7 @@ export interface Session{
   runningClassId:RunningClassId|null;localDate:string;scheduledStartsLocal:string;scheduledEndsLocal:string;
   scheduledStartsAt:string;scheduledEndsAt:string;timeZone:string;deliveryTopology:DeliveryTopology|null;
   primarySyllabusId:SyllabusId|null;runningClassVersion:number|null;resolverVersion:string|null;
-  calendarProvenance:unknown;optimalConcurrentCapacity:number|null;hardConcurrentCapacity:number|null;
+  calendarProvenance:unknown;runningClassCapacity:CapacitySnapshot|null;learningSpaceCapacity:CapacitySnapshot|null;
   replacementForSessionId:SessionId|null;status:SessionStatus;version:number;
   deliveredAt:string|null;cancelledAt:string|null;cancellationReason:string|null;interruptedAt:string|null;interruptionReason:string|null;
 }
