@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0026_session_participation_attendance_settlement.sql");
+assert.equal(migrationNames.at(-1), "0027_visit_diary_first_attendance_promotion.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -18,12 +18,12 @@ verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
-console.log("Verified fresh 0001..0026, representative 0016 -> ... -> 0026, post-A0 -> 0026, populated post-A2 -> 0026, populated post-B1 -> 0026, and populated 0024 -> 0026 paths.");
+console.log("Verified fresh 0001..0027, representative 0016 -> ... -> 0027, post-A0 -> 0027, populated post-A2 -> 0027, populated post-B1 -> 0027, and populated 0026 -> 0027 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
-  assertC1ABoundary(db);
+  assertC1BBoundary(db);
   db.close();
 }
 
@@ -69,6 +69,8 @@ function verifyRepresentativeUpgrade() {
   assertC01Boundary(db);
   db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
   assertC1ABoundary(db);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -99,6 +101,8 @@ function verifyPostA0Upgrade() {
   assertC01Boundary(db);
   db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
   assertC1ABoundary(db);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
   db.close();
 }
 
@@ -134,6 +138,8 @@ function verifyPopulatedA2Upgrade() {
   assertC01Boundary(db);
   db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
   assertC1ABoundary(db);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
   db.close();
 }
 
@@ -155,6 +161,8 @@ function verifyPostA3Upgrade() {
   assertC01Boundary(db);
   db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
   assertC1ABoundary(db);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
   db.close();
 }
 
@@ -176,6 +184,20 @@ function verifyPopulatedC0Upgrade(){
   assertC01Boundary(db);
   db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
   assertC1ABoundary(db);
+  db.exec(`
+    INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES('${id(611)}','Member Student',2018,6,'YEAR_MONTH','ACTIVE','${at}','${at}',1),('${id(612)}','Present Student',2018,7,'YEAR_MONTH','ACTIVE','${at}','${at}',1),('${id(613)}','Absent Student',2018,8,'YEAR_MONTH','ACTIVE','${at}','${at}',1);
+    INSERT INTO house_memberships(id,student_id,joined_at,source_attendance_id,created_at) VALUES('${id(618)}','${id(611)}','${at}','${id(619)}','${at}');
+    INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES('${id(621)}','Migration Staff','active','${at}','${at}');
+    INSERT INTO syllabi(id,path_program_id,title,publication_status,sort_order,version,created_at,updated_at) VALUES('${id(620)}','${id(607)}','Migration Syllabus','PUBLISHED',0,1,'${at}','${at}');
+    INSERT INTO bookings(id,student_profile_id,session_id,booking_basis,status,participation_starts_at_utc,participation_ends_at_utc,capacity_status_at_admission,capacity_decision_json,confirmed_at,confirmed_by_user_id,created_at,updated_at,version) VALUES('${id(622)}','${id(611)}','${id(608)}','EXPLORE','CONFIRMED','2026-09-02T02:00:00.000Z','2026-09-02T03:00:00.000Z','AVAILABLE','{}','${at}','${id(606)}','${at}','${at}',2);
+    INSERT INTO session_participations(id,student_profile_id,session_id,participation_basis,commercial_consequence,authorized_by_user_id,authorization_reason,settled_at,created_at) VALUES('${id(614)}','${id(612)}','${id(608)}','AUTHORIZED_EXCEPTION','NO_SERVICE_UNIT','${id(606)}','Migration fixture','2026-09-02T03:00:00.000Z','${at}'),('${id(615)}','${id(613)}','${id(608)}','AUTHORIZED_EXCEPTION','NO_SERVICE_UNIT','${id(606)}','Migration fixture','2026-09-02T03:00:00.000Z','${at}');
+    INSERT INTO attendance_records(id,session_participation_id,status,recorded_at,recorded_by_user_id,created_at,updated_at,version) VALUES('${id(616)}','${id(614)}','PRESENT','2026-09-02T03:00:00.000Z','${id(606)}','${at}','${at}',1),('${id(617)}','${id(615)}','ABSENT','2026-09-02T03:00:00.000Z','${id(606)}','${at}','${at}',1);
+  `);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
+  assert.equal(scalar(db,"SELECT count(*) FROM attendance_records WHERE id IN (?, ?)",id(616),id(617)),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM house_memberships WHERE id=?",id(618)),1);
   db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,'PHONE','+84901234567',0,NULL,?,NULL)`).run(id(610),id(602),retired);
   assert.equal(scalar(db,"SELECT count(*) FROM parent_contact_identifiers WHERE normalized_value='+84901234567'"),2);
   assert.equal(scalar(db,"SELECT count(*) FROM parent_contact_identifiers WHERE normalized_value='+84901234567' AND verified_at IS NOT NULL"),1);
@@ -287,6 +309,14 @@ function assertC1ABoundary(db:DatabaseSync){
   for(const table of ["session_participations","attendance_records"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
   assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('bookings') WHERE name='source_session_id'"),1);
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name='session_attendance_cancellation_guard'"),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertC1BBoundary(db:DatabaseSync){
+  assertC1ABoundary(db);
+  for(const table of ["student_visits","classroom_diaries"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  for(const column of ["no_show_recorded_at","no_show_voided_at"])assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('registrations') WHERE name=?",column),1,`${column} missing`);
+  for(const trigger of ["house_membership_attendance_guard","registration_settlement_cancellation_guard","booking_settlement_cancellation_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }
 

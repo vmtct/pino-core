@@ -16,6 +16,7 @@ export interface Registration{
   id:RegistrationId;sessionId:SessionId;displayName:string;birthYear:number;birthMonth:number;birthDay:number|null;birthPrecision:BirthPrecision;
   guardianDisplayName:string|null;contactType:ParentContactIdentifierType;normalizedContactValue:string;sourceType:RegistrationSource;sponsorHouseMembershipId:CanonicalId<"house_membership">|null;
   status:RegistrationStatus;interval:ParticipationInterval;expiresAt:string|null;arrivedAt:string|null;resolvedStudentProfileId:StudentProfileId|null;resolvedAt:string|null;
+  noShowRecordedAt:string|null;noShowRecordedByUserId:CanonicalId<"access_user">|null;noShowReason:string|null;noShowVoidedAt:string|null;noShowVoidedByUserId:CanonicalId<"access_user">|null;noShowVoidReason:string|null;
   admission:AdmissionEvidence|null;confirmedAt:string|null;confirmedByUserId:CanonicalId<"access_user">|null;rejectedAt:string|null;rejectedByUserId:CanonicalId<"access_user">|null;rejectionReason:string|null;
   cancelledAt:string|null;cancelledByUserId:CanonicalId<"access_user">|null;cancellationReason:string|null;expiredAt:string|null;createdAt:string;updatedAt:string;version:number;
 }
