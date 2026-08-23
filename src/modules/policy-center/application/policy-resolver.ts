@@ -35,6 +35,8 @@ export class PolicyResolver {
     const global=await this.find(definition,{type:"GLOBAL",id:null},effectiveAt);if(!global)unavailable("No effective Center or GLOBAL policy version exists");return global;
   }
 
+  async resolveVersion<T>(definition:PolicyDefinition<T>,versionId:string):Promise<ResolvedPolicy<T>>{const row=await this.db.prepare(`SELECT v.stream_id,v.id,v.version,v.effective_from,v.effective_until,v.payload_json FROM policy_streams s JOIN policy_versions v ON v.stream_id=s.id WHERE v.id=? AND s.domain=? AND s.policy_key=? AND v.stored_state='PUBLISHED'`).bind(versionId,definition.domain,definition.key).first<EffectiveRow>();if(!row)unavailable("Historical policy version is unavailable");return map(definition,row);}
+
   private async find<T>(definition:PolicyDefinition<T>,target:PolicyTarget,effectiveAt:string):Promise<ResolvedPolicy<T>|null>{const at=canonicalInstant(effectiveAt),rows=await this.db.prepare(`SELECT v.stream_id,v.id,v.version,v.effective_from,v.effective_until,v.payload_json FROM policy_streams s JOIN policy_versions v ON v.stream_id=s.id WHERE s.domain=? AND s.policy_key=? AND s.target_type=? AND s.target_id IS ? AND v.stored_state='PUBLISHED' AND v.effective_from<=? AND (v.effective_until IS NULL OR v.effective_until>?) ORDER BY v.effective_from DESC,v.id LIMIT 2`).bind(definition.domain,definition.key,target.type,target.id,at,at).all<EffectiveRow>();if(rows.results.length===0)return null;if(rows.results.length!==1)unavailable("Effective policy version is ambiguous");return map(definition,rows.results[0]!);}
 }
 

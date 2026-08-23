@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0030_open_studio_listing_pass_foundation.sql");
+assert.equal(migrationNames.at(-1), "0031_open_studio_pass_claim_admission.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -18,7 +18,7 @@ verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
-console.log("Verified fresh 0001..0030, representative 0016 -> ... -> 0030, post-A0 -> 0030, populated post-A2 -> 0030, populated post-B1 -> 0030, and populated 0029 -> 0030 paths.");
+console.log("Verified fresh 0001..0031, representative 0016 -> ... -> 0031, post-A0 -> 0031, populated post-A2 -> 0031, populated post-B1 -> 0031, and populated 0030 -> 0031 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
@@ -76,6 +76,7 @@ function verifyRepresentativeUpgrade() {
   db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
   assertE0Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
@@ -114,6 +115,7 @@ function verifyPostA0Upgrade() {
   db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
   assertE0Boundary(db);
   db.close();
 }
@@ -157,6 +159,7 @@ function verifyPopulatedA2Upgrade() {
   db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
   assertE0Boundary(db);
   db.close();
 }
@@ -186,6 +189,7 @@ function verifyPostA3Upgrade() {
   db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
   assertE0Boundary(db);
   db.close();
 }
@@ -232,6 +236,7 @@ function verifyPopulatedC0Upgrade(){
   db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
   assertE0Boundary(db);
   assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
   assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=?",id(623)),1);
@@ -375,7 +380,8 @@ function assertD1Boundary(db:DatabaseSync){
 function assertE0Boundary(db:DatabaseSync){
   assertD1Boundary(db);
   for(const table of ["open_studio_member_path_center_assignments","open_studio_member_center_assignments","open_studio_listings","open_studio_passes"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
-  for(const table of ["open_studio_pass_claims","weekly_explore_claims","session_access_offers"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?","open_studio_pass_claims"),1,"open_studio_pass_claims missing");
+  for(const table of ["weekly_explore_claims","session_access_offers"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_open_studio_monthly_path_issue'"),1);
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_open_studio_baf_issue'"),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);

@@ -40,6 +40,8 @@ Open Studio owns Listing, Pass issue/claim/settlement history, and PLG eligibili
 
 E0 clarification: Listing lifecycle is exactly `DRAFT | PUBLISHED | CLOSED | CANCELLED`; booking-window phase and Session lifecycle remain independent derived inputs and `WITHDRAWN` does not exist. Monthly Path issuance resolves Center through an explicit effective House Membership + Path Open Studio assignment. Bring-a-Friend resolves Center through a separate effective sponsor House Membership assignment. Neither is a general home-Center relation or derived from source Attendance, and issued Passes snapshot the issuance Center. Both V1 classes use one immutable row per right and Center-local `YYYY-MM` period identity; Center or Policy changes never multiply an already-issued period. Bring-a-Friend V1 is explicitly monthly, cross-Path, quantity-configurable, valid for the exact sponsor-Center calendar month, non-carrying, and creates no guest identity until later claim/admission.
 
+E1A clarification: a Pass Claim becomes `RESERVED` only in the same atomic boundary that confirms its dated Booking or Registration and acquires final C0 capacity; pending requests do not hold Pass authority. V1 redemption Center is the Pass issuance Center. `OWNER` uses Booking, while every `SIBLING` and `GUEST` uses Registration. A canonical sibling Claim may retain the explicitly validated sibling Student ID, but Registration resolution remains deferred until qualifying PRESENT settlement. Same-Path active Premium `CAO_CAP` Pass admission is rejected, and Public Acquisition creates a confirmed Registration without a Pass or Claim.
+
 Eligibility input: actor/principal context, intended participant (Student or Registration), sponsor/owner, Listing/Session/Syllabus resolution, Pass/class/period, Membership/Subscription/Specialty context, age/fit, capacity, campaign, effective Policy/version, decision instant. Output: `eligible`, stable reasons, Pass requirement/claim effect, capacity state, participation lane `BOOKING | REGISTRATION`, basis `EXPLORE`, resolved Path/Specialty, policy versions, and non-localized recommended action.
 
 Commands: draft/publish/close/cancel Listing; issue monthly Pass deterministically; claim/release/consume; submit public acquisition; sponsor Bring-a-Friend; create sibling Registration; book existing Student; cancel/reject; settle Attendance exposure. Queries: public-safe listings/availability, member opportunities/Pass availability, staff listing/claim status, exposure/conversion projections.
@@ -66,7 +68,7 @@ Pass issue/claim/release/consume use generic receipts and domain unique indexes.
 
 ## Audit and provenance
 
-Events: `OPEN_STUDIO_LISTING_PUBLISHED|CLOSED|CANCELLED`, `OPEN_STUDIO_PASS_ISSUED|CLAIMED|RELEASED|CONSUMED`, `OPEN_STUDIO_ELIGIBILITY_DECIDED` where material, `OPEN_STUDIO_GUEST_SPONSORED`, `OPEN_STUDIO_EXPOSURE_SETTLED`. Record bounded owner/sponsor/participant reference, Path/Syllabus/Specialty, experience/class/period, Session, policy/campaign, capacity/consequence, reason/time/correlation without unnecessary PII.
+Events: `OPEN_STUDIO_LISTING_PUBLISHED|CLOSED|CANCELLED`, `OPEN_STUDIO_PASS_ISSUED|RESERVED|RELEASED|CONSUMED`, `OPEN_STUDIO_ELIGIBILITY_DECIDED` where material, `OPEN_STUDIO_GUEST_SPONSORED`, `OPEN_STUDIO_EXPOSURE_SETTLED`. Record bounded owner/sponsor/participant reference, Path/Syllabus/Specialty, experience/class/period, Session, policy/campaign, capacity/consequence, reason/time/correlation without unnecessary PII.
 
 ## Policy and configuration implications
 

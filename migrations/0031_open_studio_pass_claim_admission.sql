@@ -1,0 +1,83 @@
+-- Keep LF line endings: remote D1 migration parsing can reject CRLF trigger definitions.
+PRAGMA foreign_keys = OFF;
+PRAGMA legacy_alter_table = ON;
+
+-- Widen the existing C0 sponsor shape so SIBLING Registration preserves its
+-- canonical sponsor House Membership without changing any historical row.
+CREATE TABLE registrations_v31 (
+  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE RESTRICT,
+  display_name TEXT NOT NULL CHECK(length(trim(display_name)) BETWEEN 1 AND 160),
+  birth_year INTEGER NOT NULL CHECK(birth_year BETWEEN 1900 AND 2100), birth_month INTEGER NOT NULL CHECK(birth_month BETWEEN 1 AND 12), birth_day INTEGER,
+  birth_precision TEXT NOT NULL CHECK(birth_precision IN ('YEAR_MONTH','FULL_DATE')),
+  guardian_display_name TEXT CHECK(guardian_display_name IS NULL OR length(trim(guardian_display_name)) BETWEEN 1 AND 160),
+  contact_type TEXT NOT NULL CHECK(contact_type IN ('PHONE','EMAIL')), normalized_contact_value TEXT NOT NULL CHECK(length(normalized_contact_value) BETWEEN 3 AND 320),
+  source_type TEXT NOT NULL CHECK(source_type IN ('PUBLIC_ACQUISITION','BRING_A_FRIEND','SIBLING','STAFF_INTAKE','CAMPAIGN')),
+  sponsor_house_membership_id TEXT REFERENCES house_memberships(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL DEFAULT 'SUBMITTED' CHECK(status IN ('SUBMITTED','CONFIRMED','REJECTED','CANCELLED','EXPIRED')),
+  participation_starts_at_utc TEXT NOT NULL, participation_ends_at_utc TEXT NOT NULL CHECK(participation_ends_at_utc>participation_starts_at_utc), expires_at TEXT, arrived_at TEXT,
+  resolved_student_profile_id TEXT REFERENCES student_profiles(id) ON DELETE RESTRICT, resolved_at TEXT,
+  capacity_status_at_admission TEXT CHECK(capacity_status_at_admission IS NULL OR capacity_status_at_admission IN ('AVAILABLE','ABOVE_OPTIMAL')),
+  capacity_decision_json TEXT CHECK(capacity_decision_json IS NULL OR json_valid(capacity_decision_json) AND length(capacity_decision_json)<=8000),
+  admission_policy_version_id TEXT REFERENCES policy_versions(id) ON DELETE RESTRICT, confirmed_at TEXT, confirmed_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT,
+  rejected_at TEXT, rejected_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT, rejection_reason TEXT CHECK(rejection_reason IS NULL OR length(trim(rejection_reason)) BETWEEN 1 AND 500),
+  cancelled_at TEXT, cancelled_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT, cancellation_reason TEXT CHECK(cancellation_reason IS NULL OR length(trim(cancellation_reason)) BETWEEN 1 AND 500), expired_at TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
+  no_show_recorded_at TEXT, no_show_recorded_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT, no_show_reason TEXT CHECK(no_show_reason IS NULL OR length(trim(no_show_reason)) BETWEEN 1 AND 500),
+  no_show_voided_at TEXT, no_show_voided_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT, no_show_void_reason TEXT CHECK(no_show_void_reason IS NULL OR length(trim(no_show_void_reason)) BETWEEN 1 AND 500),
+  CHECK((birth_precision='YEAR_MONTH' AND birth_day IS NULL) OR (birth_precision='FULL_DATE' AND birth_day BETWEEN 1 AND CASE WHEN birth_month IN (1,3,5,7,8,10,12) THEN 31 WHEN birth_month IN (4,6,9,11) THEN 30 WHEN birth_month=2 AND (birth_year%400=0 OR (birth_year%4=0 AND birth_year%100<>0)) THEN 29 ELSE 28 END)),
+  CHECK((contact_type='EMAIL' AND normalized_contact_value=lower(normalized_contact_value) AND instr(normalized_contact_value,'@')>1) OR (contact_type='PHONE' AND substr(normalized_contact_value,1,1)='+' AND length(normalized_contact_value) BETWEEN 9 AND 16 AND ltrim(substr(normalized_contact_value,2),'0123456789')='')),
+  CHECK((source_type IN ('BRING_A_FRIEND','SIBLING') AND sponsor_house_membership_id IS NOT NULL) OR (source_type NOT IN ('BRING_A_FRIEND','SIBLING') AND sponsor_house_membership_id IS NULL)),
+  CHECK((resolved_student_profile_id IS NULL AND resolved_at IS NULL) OR (resolved_student_profile_id IS NOT NULL AND resolved_at IS NOT NULL)),
+  CHECK((capacity_status_at_admission IS NULL AND capacity_decision_json IS NULL) OR (capacity_status_at_admission IS NOT NULL AND capacity_decision_json IS NOT NULL)),
+  CHECK((status='SUBMITTED' AND confirmed_at IS NULL AND rejected_at IS NULL AND rejection_reason IS NULL AND cancelled_at IS NULL AND cancellation_reason IS NULL AND expired_at IS NULL AND capacity_status_at_admission IS NULL) OR (status='CONFIRMED' AND confirmed_at IS NOT NULL AND rejected_at IS NULL AND rejection_reason IS NULL AND cancelled_at IS NULL AND cancellation_reason IS NULL AND expired_at IS NULL AND capacity_status_at_admission IS NOT NULL) OR (status='REJECTED' AND confirmed_at IS NULL AND rejected_at IS NOT NULL AND rejected_by_user_id IS NOT NULL AND rejection_reason IS NOT NULL AND cancelled_at IS NULL AND cancellation_reason IS NULL AND expired_at IS NULL AND capacity_status_at_admission IS NULL) OR (status='CANCELLED' AND rejected_at IS NULL AND rejection_reason IS NULL AND cancelled_at IS NOT NULL AND cancellation_reason IS NOT NULL AND expired_at IS NULL) OR (status='EXPIRED' AND confirmed_at IS NULL AND rejected_at IS NULL AND rejection_reason IS NULL AND cancelled_at IS NULL AND cancellation_reason IS NULL AND expired_at IS NOT NULL AND capacity_status_at_admission IS NULL)),
+  CHECK((no_show_recorded_at IS NULL AND no_show_recorded_by_user_id IS NULL AND no_show_reason IS NULL AND no_show_voided_at IS NULL AND no_show_voided_by_user_id IS NULL AND no_show_void_reason IS NULL) OR (no_show_recorded_at IS NOT NULL AND no_show_recorded_by_user_id IS NOT NULL AND no_show_reason IS NOT NULL AND ((no_show_voided_at IS NULL AND no_show_voided_by_user_id IS NULL AND no_show_void_reason IS NULL) OR (no_show_voided_at IS NOT NULL AND no_show_voided_by_user_id IS NOT NULL AND no_show_void_reason IS NOT NULL))))
+);
+INSERT INTO registrations_v31 SELECT * FROM registrations;
+DROP TABLE registrations;
+ALTER TABLE registrations_v31 RENAME TO registrations;
+CREATE INDEX idx_registrations_session_status ON registrations(session_id,status,participation_starts_at_utc);
+CREATE INDEX idx_registrations_contact_session ON registrations(contact_type,normalized_contact_value,session_id,status);
+CREATE INDEX idx_registrations_resolved_student ON registrations(resolved_student_profile_id) WHERE resolved_student_profile_id IS NOT NULL;
+
+CREATE TRIGGER registration_session_interval_insert BEFORE INSERT ON registrations WHEN NOT EXISTS(SELECT 1 FROM sessions s WHERE s.id=NEW.session_id AND s.status='SCHEDULED' AND unixepoch(NEW.participation_starts_at_utc)>=unixepoch(s.scheduled_starts_at) AND unixepoch(NEW.participation_ends_at_utc)<=unixepoch(s.scheduled_ends_at) AND unixepoch(NEW.participation_starts_at_utc)<unixepoch(NEW.participation_ends_at_utc)) BEGIN SELECT RAISE(ABORT,'DATED_RESERVATION_CONFLICT'); END;
+CREATE TRIGGER registration_lifecycle_update BEFORE UPDATE ON registrations WHEN NEW.version<>OLD.version+1 OR NOT(NEW.status=OLD.status OR (OLD.status='SUBMITTED' AND NEW.status IN ('CONFIRMED','REJECTED','CANCELLED','EXPIRED')) OR (OLD.status='CONFIRMED' AND NEW.status='CANCELLED')) BEGIN SELECT RAISE(ABORT,'REGISTRATION_INVALID_STATE'); END;
+CREATE TRIGGER registration_structural_immutable BEFORE UPDATE OF session_id,display_name,birth_year,birth_month,birth_day,birth_precision,guardian_display_name,contact_type,normalized_contact_value,source_type,sponsor_house_membership_id,participation_starts_at_utc,participation_ends_at_utc,expires_at ON registrations BEGIN SELECT RAISE(ABORT,'REGISTRATION_INVALID_STATE'); END;
+CREATE TRIGGER registration_resolution_immutable BEFORE UPDATE OF resolved_student_profile_id,resolved_at ON registrations WHEN OLD.resolved_student_profile_id IS NOT NULL OR NEW.resolved_student_profile_id IS NULL OR NEW.resolved_at IS NULL BEGIN SELECT RAISE(ABORT,'REGISTRATION_INVALID_STATE'); END;
+CREATE TRIGGER registration_arrival_immutable BEFORE UPDATE OF arrived_at ON registrations WHEN OLD.arrived_at IS NOT NULL OR NEW.arrived_at IS NULL BEGIN SELECT RAISE(ABORT,'REGISTRATION_INVALID_STATE'); END;
+CREATE TRIGGER registration_admission_provenance_immutable BEFORE UPDATE OF capacity_status_at_admission,capacity_decision_json,admission_policy_version_id,confirmed_at,confirmed_by_user_id ON registrations WHEN OLD.confirmed_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'REGISTRATION_INVALID_STATE'); END;
+CREATE TRIGGER registration_confirm_session AFTER INSERT ON registrations WHEN NEW.status='CONFIRMED' AND NOT EXISTS(SELECT 1 FROM sessions WHERE id=NEW.session_id AND status='SCHEDULED') BEGIN SELECT RAISE(ABORT,'SESSION_INVALID_STATE'); END;
+CREATE TRIGGER registration_confirm_session_update AFTER UPDATE OF status ON registrations WHEN NEW.status='CONFIRMED' AND OLD.status<>'CONFIRMED' AND NOT EXISTS(SELECT 1 FROM sessions WHERE id=NEW.session_id AND status='SCHEDULED') BEGIN SELECT RAISE(ABORT,'SESSION_INVALID_STATE'); END;
+CREATE TRIGGER registration_capacity_insert AFTER INSERT ON registrations WHEN NEW.status='CONFIRMED' AND EXISTS(SELECT 1 FROM dated_capacity_breaches WHERE demand_type='REGISTRATION' AND demand_id=NEW.id) BEGIN SELECT RAISE(ABORT,'DELIVERY_HARD_CAPACITY_BLOCKED'); END;
+CREATE TRIGGER registration_capacity_confirm AFTER UPDATE OF status ON registrations WHEN NEW.status='CONFIRMED' AND OLD.status<>'CONFIRMED' AND EXISTS(SELECT 1 FROM dated_capacity_breaches WHERE demand_type='REGISTRATION' AND demand_id=NEW.id) BEGIN SELECT RAISE(ABORT,'DELIVERY_HARD_CAPACITY_BLOCKED'); END;
+CREATE TRIGGER registration_no_show_shape_insert BEFORE INSERT ON registrations WHEN NOT((NEW.no_show_recorded_at IS NULL AND NEW.no_show_recorded_by_user_id IS NULL AND NEW.no_show_reason IS NULL AND NEW.no_show_voided_at IS NULL AND NEW.no_show_voided_by_user_id IS NULL AND NEW.no_show_void_reason IS NULL) OR (NEW.no_show_recorded_at IS NOT NULL AND NEW.no_show_recorded_by_user_id IS NOT NULL AND NEW.no_show_reason IS NOT NULL)) BEGIN SELECT RAISE(ABORT,'REGISTRATION_NO_SHOW_INVALID'); END;
+CREATE TRIGGER registration_no_show_shape_update BEFORE UPDATE OF no_show_recorded_at,no_show_recorded_by_user_id,no_show_reason,no_show_voided_at,no_show_voided_by_user_id,no_show_void_reason ON registrations WHEN OLD.no_show_voided_at IS NOT NULL OR NEW.status<>'CONFIRMED' OR NEW.no_show_recorded_at IS NULL OR NEW.no_show_recorded_by_user_id IS NULL OR NEW.no_show_reason IS NULL OR ((NEW.no_show_voided_at IS NULL)!=(NEW.no_show_voided_by_user_id IS NULL)) OR ((NEW.no_show_voided_at IS NULL)!=(NEW.no_show_void_reason IS NULL)) BEGIN SELECT RAISE(ABORT,'REGISTRATION_NO_SHOW_INVALID'); END;
+CREATE TRIGGER registration_settlement_cancellation_guard BEFORE UPDATE OF status ON registrations WHEN NEW.status='CANCELLED' AND EXISTS(SELECT 1 FROM session_participations p JOIN attendance_records a ON a.session_participation_id=p.id WHERE p.registration_id=OLD.id) BEGIN SELECT RAISE(ABORT,'REGISTRATION_SETTLED'); END;
+CREATE TRIGGER registration_delete_guard BEFORE DELETE ON registrations BEGIN SELECT RAISE(ABORT,'REGISTRATION_HISTORY_IMMUTABLE'); END;
+
+CREATE TABLE open_studio_pass_claims (
+  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
+  open_studio_pass_id TEXT NOT NULL REFERENCES open_studio_passes(id) ON DELETE RESTRICT,
+  open_studio_listing_id TEXT NOT NULL REFERENCES open_studio_listings(id) ON DELETE RESTRICT,
+  participant_mode TEXT NOT NULL CHECK(participant_mode IN ('OWNER','SIBLING','GUEST')),
+  booking_id TEXT REFERENCES bookings(id) ON DELETE RESTRICT, registration_id TEXT REFERENCES registrations(id) ON DELETE RESTRICT,
+  student_profile_id TEXT REFERENCES student_profiles(id) ON DELETE RESTRICT,
+  status TEXT NOT NULL CHECK(status IN ('RESERVED','CONSUMED','RELEASED')),
+  claimed_at TEXT NOT NULL, claimed_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT,
+  released_at TEXT, released_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT, release_reason TEXT CHECK(release_reason IS NULL OR length(trim(release_reason)) BETWEEN 1 AND 500),
+  consumed_at TEXT, consumption_reason TEXT CHECK(consumption_reason IS NULL OR length(trim(consumption_reason)) BETWEEN 1 AND 500), created_at TEXT NOT NULL,
+  CHECK((participant_mode='OWNER' AND booking_id IS NOT NULL AND registration_id IS NULL AND student_profile_id IS NOT NULL) OR (participant_mode='SIBLING' AND booking_id IS NULL AND registration_id IS NOT NULL) OR (participant_mode='GUEST' AND booking_id IS NULL AND registration_id IS NOT NULL AND student_profile_id IS NULL)),
+  CHECK((status='RESERVED' AND released_at IS NULL AND released_by_user_id IS NULL AND release_reason IS NULL AND consumed_at IS NULL AND consumption_reason IS NULL) OR (status='RELEASED' AND released_at IS NOT NULL AND released_by_user_id IS NOT NULL AND release_reason IS NOT NULL AND consumed_at IS NULL AND consumption_reason IS NULL) OR (status='CONSUMED' AND consumed_at IS NOT NULL AND consumption_reason IS NOT NULL AND released_at IS NULL AND released_by_user_id IS NULL AND release_reason IS NULL))
+);
+CREATE UNIQUE INDEX idx_open_studio_claim_live_pass ON open_studio_pass_claims(open_studio_pass_id) WHERE status IN ('RESERVED','CONSUMED');
+CREATE UNIQUE INDEX idx_open_studio_claim_live_booking ON open_studio_pass_claims(booking_id) WHERE booking_id IS NOT NULL AND status IN ('RESERVED','CONSUMED');
+CREATE UNIQUE INDEX idx_open_studio_claim_live_registration ON open_studio_pass_claims(registration_id) WHERE registration_id IS NOT NULL AND status IN ('RESERVED','CONSUMED');
+CREATE TRIGGER open_studio_claim_insert_guard BEFORE INSERT ON open_studio_pass_claims WHEN NEW.status<>'RESERVED' OR NOT EXISTS(SELECT 1 FROM open_studio_passes p JOIN open_studio_listings l ON l.id=NEW.open_studio_listing_id JOIN sessions s ON s.id=l.session_id WHERE p.id=NEW.open_studio_pass_id AND ((NEW.participant_mode='OWNER' AND p.pass_class='MONTHLY_PATH' AND EXISTS(SELECT 1 FROM bookings b WHERE b.id=NEW.booking_id AND b.status='CONFIRMED' AND b.session_id=l.session_id AND b.student_profile_id=NEW.student_profile_id AND NEW.student_profile_id=p.owner_student_profile_id)) OR (NEW.participant_mode='SIBLING' AND p.pass_class='MONTHLY_PATH' AND EXISTS(SELECT 1 FROM registrations r WHERE r.id=NEW.registration_id AND r.status='CONFIRMED' AND r.session_id=l.session_id AND r.source_type='SIBLING' AND r.sponsor_house_membership_id=p.house_membership_id)) OR (NEW.participant_mode='GUEST' AND p.pass_class='BRING_A_FRIEND' AND EXISTS(SELECT 1 FROM registrations r WHERE r.id=NEW.registration_id AND r.status='CONFIRMED' AND r.session_id=l.session_id AND r.source_type='BRING_A_FRIEND' AND r.sponsor_house_membership_id=p.house_membership_id)))) BEGIN SELECT RAISE(ABORT,'OPEN_STUDIO_CLAIM_NOT_ALLOWED'); END;
+CREATE TRIGGER open_studio_claim_update_guard BEFORE UPDATE ON open_studio_pass_claims WHEN NOT(OLD.status='RESERVED' AND NEW.status IN ('RELEASED','CONSUMED') AND NEW.id=OLD.id AND NEW.open_studio_pass_id=OLD.open_studio_pass_id AND NEW.open_studio_listing_id=OLD.open_studio_listing_id AND NEW.participant_mode=OLD.participant_mode AND NEW.booking_id IS OLD.booking_id AND NEW.registration_id IS OLD.registration_id AND NEW.student_profile_id IS OLD.student_profile_id AND NEW.claimed_at=OLD.claimed_at AND NEW.claimed_by_user_id IS OLD.claimed_by_user_id AND NEW.created_at=OLD.created_at) BEGIN SELECT RAISE(ABORT,'OPEN_STUDIO_CLAIM_IMMUTABLE'); END;
+CREATE TRIGGER open_studio_claim_delete_guard BEFORE DELETE ON open_studio_pass_claims BEGIN SELECT RAISE(ABORT,'OPEN_STUDIO_CLAIM_IMMUTABLE'); END;
+CREATE TRIGGER open_studio_booking_cancel_guard BEFORE UPDATE OF status ON bookings WHEN NEW.status='CANCELLED' AND EXISTS(SELECT 1 FROM open_studio_pass_claims WHERE booking_id=OLD.id AND status='RESERVED') BEGIN SELECT RAISE(ABORT,'OPEN_STUDIO_RECONCILIATION_REQUIRED'); END;
+CREATE TRIGGER open_studio_registration_cancel_guard BEFORE UPDATE OF status ON registrations WHEN NEW.status='CANCELLED' AND EXISTS(SELECT 1 FROM open_studio_pass_claims WHERE registration_id=OLD.id AND status='RESERVED') BEGIN SELECT RAISE(ABORT,'OPEN_STUDIO_RECONCILIATION_REQUIRED'); END;
+CREATE TRIGGER open_studio_listing_terminal_claim_guard BEFORE UPDATE OF status ON open_studio_listings WHEN NEW.status IN ('CLOSED','CANCELLED') AND EXISTS(SELECT 1 FROM open_studio_pass_claims WHERE open_studio_listing_id=OLD.id AND status='RESERVED') BEGIN SELECT RAISE(ABORT,'OPEN_STUDIO_RECONCILIATION_REQUIRED'); END;
+
+PRAGMA legacy_alter_table = OFF;
+PRAGMA foreign_keys = ON;
