@@ -5,13 +5,20 @@ import type { AppEnvironment } from "../platform/audit/audit-event";
 export interface RequestContext {
   requestId: CanonicalId<"request">;
   environment: AppEnvironment;
-  actor?: FounderActorContext;
+  actor?: FounderActorContext | AccessActorContext;
 }
 
 export interface FounderActorContext {
   actorType: "founder";
   subject: string;
   email?: string;
+}
+
+export interface AccessActorContext {
+  actorType:"user";
+  actorId:CanonicalId<"access_user">;
+  subject:string;
+  email?:string;
 }
 
 export function createRequestContext(environment: string): RequestContext {

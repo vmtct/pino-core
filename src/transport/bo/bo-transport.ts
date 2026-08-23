@@ -5,6 +5,7 @@ import type { AccessResourceContext, VerifiedAccessIdentity } from "../../module
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
 
 export interface BoAccessRequest {
   method: string;
@@ -15,8 +16,8 @@ export interface BoAccessRequest {
     runningClassId?: string;
   };
   body?: unknown;
+  idempotencyKey?: string;
 }
-
 export interface BoAccessResponse {
   status: number;
   body: unknown;
@@ -31,10 +32,7 @@ export async function executeBoAccessRequest(
   const context = createRequestContext(env.APP_ENV);
   try {
     await preflightAccessRuntime(env.DB, context);
-    const method = request.method.toUpperCase();
     const path = request.path.replace(/^\/+|\/+$/g, "");
-    if (method !== "GET") methodNotAllowed();
-
     const access = new AccessService(env.DB);
     const principal = await access.resolvePrincipal(identity);
     if (path === "context") {
@@ -55,9 +53,8 @@ export async function executeBoAccessRequest(
       };
     }
 
-    await access.authorizeSurface(principal, "BO", {});
-    await access.authorize(principal, "bo.operations.view", {});
-    learnerDeliveryUnavailable();
+    const result=await dispatchLearnerDeliveryControlPlane(env,{...context,actor:{actorType:"user",actorId:principal.userId,subject:principal.externalSubject,email:principal.email}},access,principal,request);
+    return{status:result.status,body:result.body,requestId:context.requestId};
   } catch (error) {
     const failure = error instanceof DomainError
       ? error
@@ -85,22 +82,4 @@ function boResourceContext(resource: BoAccessRequest["resource"]): AccessResourc
       ? {}
       : { runningClassId: parseCanonicalId<"running_class">(resource.runningClassId) }),
   };
-}
-
-function learnerDeliveryUnavailable(): never {
-  throw new DomainError({
-    code: ErrorCode.LearnerDeliveryUnavailable,
-    message: "Learner and delivery operations are unavailable during the greenfield rebase",
-    category: "infrastructure",
-    httpStatus: 503,
-  });
-}
-
-function methodNotAllowed(): never {
-  throw new DomainError({
-    code: ErrorCode.MethodNotAllowed,
-    message: "BO operational reads only support GET",
-    category: "validation",
-    httpStatus: 405,
-  });
 }

@@ -127,13 +127,13 @@ describe("private BO entitlement transport", () => {
     expect(founderResponse.status).toBe(404);
   });
 
-  it("rejects BO mutation methods", async () => {
+  it("keeps Center mutation outside the governed BO surface", async () => {
     const user = await provisionUser("bo-context-bounded", "active", ["team.bo.access"]);
 
-    const response = await executeBoAccessRequest(env, { method: "POST", path: "founder/access/users" }, user.identity);
+    const response = await executeBoAccessRequest(env, { method: "POST", path: "centers", body:{centerKey:"not-approved"} }, user.identity);
 
-    expect(response.status).toBe(405);
-    expect(response.body).toMatchObject({ error: { code: "PLATFORM_METHOD_NOT_ALLOWED" } });
+    expect(response.status).toBe(404);
+    expect(response.body).toMatchObject({ error: { code: "PLATFORM_NOT_FOUND" } });
   });
 
   it("makes retired BO learner reads explicitly unavailable after authorization", async () => {

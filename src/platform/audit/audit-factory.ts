@@ -9,7 +9,7 @@ export function createAuditEvent(
   subjectId: CanonicalId | null,
   payload: Readonly<Record<string, unknown>> = {},
   actor: { type: string; id: CanonicalId | null } = context.actor
-    ? { type: context.actor.actorType, id: null }
+    ? { type: context.actor.actorType, id: context.actor.actorType === "user" ? context.actor.actorId : null }
     : { type: "system", id: null },
   occurredAt = new Date().toISOString(),
 ): AuditEvent {
