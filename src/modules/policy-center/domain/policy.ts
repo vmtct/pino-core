@@ -23,5 +23,5 @@ export interface ResolvedPolicy<T> {
 
 export interface PolicyAuthorizer {
   authorizeSurface(principal: AccessPrincipal, surface: "BO", resource: Record<string, never>): Promise<void>;
-  authorize(principal: AccessPrincipal, permissionKey: "workforce.policy.manage", resource: Record<string, never>): Promise<void>;
+  authorize(principal: AccessPrincipal, permissionKey: "workforce.policy.manage"|"learning.policy.manage", resource: Record<string, never>): Promise<void>;
 }

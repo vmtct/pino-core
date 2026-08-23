@@ -15,7 +15,7 @@ export class PolicyService {
   constructor(private readonly db: D1Database, private readonly authorizer: PolicyAuthorizer, private readonly clock: () => Date = () => new Date()) {}
 
   async createDraft<T>(context: RequestContext, principal: AccessPrincipal, definition: PolicyDefinition<T>, target: PolicyTarget, input: { value: unknown; changeReason: string; expectedRevision?: number }): Promise<{ streamId: PolicyStreamId; versionId: PolicyVersionId; version: number; revision: number }> {
-    await this.authorize(principal);
+    await this.authorize(principal,definition);
     validateTarget(definition, target);
     const value = definition.validate(input.value);
     const reason = requiredText(input.changeReason);
@@ -40,7 +40,7 @@ export class PolicyService {
   }
 
   async publish(context: RequestContext, principal: AccessPrincipal, definition: PolicyDefinition<unknown>, versionId: PolicyVersionId, input: { effectiveFrom: string; expectedRevision: number }): Promise<void> {
-    await this.authorize(principal);
+    await this.authorize(principal,definition);
     const effectiveFrom = canonicalInstant(input.effectiveFrom);
     const draft = await this.db.prepare(`SELECT v.id,v.stream_id,v.version,v.stored_state,v.payload_json FROM policy_versions v JOIN policy_streams s ON s.id=v.stream_id WHERE v.id=? AND s.domain=? AND s.policy_key=?`).bind(versionId,definition.domain,definition.key).first<DraftRow>();
     if (!draft || draft.stored_state !== "DRAFT") notFound();
@@ -62,11 +62,11 @@ export class PolicyService {
     catch (cause) { mapConflict(cause); }
   }
 
-  private authorize(principal: AccessPrincipal): Promise<void> { return this.authorizer.authorizeSurface(principal,"BO",{}).then(() => this.authorizer.authorize(principal,"workforce.policy.manage",{})); }
+  private authorize(principal: AccessPrincipal,definition:PolicyDefinition<unknown>): Promise<void> { const permission=definition.domain==="piano"?"learning.policy.manage":"workforce.policy.manage";return this.authorizer.authorizeSurface(principal,"BO",{}).then(() => this.authorizer.authorize(principal,permission,{})); }
   private findStream<T>(definition: PolicyDefinition<T>, target: PolicyTarget): Promise<StreamRow | null> { return this.db.prepare(`SELECT s.id,s.revision,COALESCE(MAX(v.version),0) latest_version FROM policy_streams s LEFT JOIN policy_versions v ON v.stream_id=s.id WHERE s.domain=? AND s.policy_key=? AND s.target_type=? AND s.target_id IS ? GROUP BY s.id,s.revision`).bind(definition.domain,definition.key,target.type,target.id).first<StreamRow>(); }
 }
 
-function validateTarget(definition: PolicyDefinition<unknown>, target: PolicyTarget): void { if (definition.domain !== "workforce" || target.type !== "CENTER" || !target.id) invalid("Workforce seed policies require a canonical Center target"); }
+function validateTarget(definition: PolicyDefinition<unknown>, target: PolicyTarget): void { if(definition.domain==="workforce"){if(target.type!=="CENTER"||!target.id)invalid("Workforce seed policies require a canonical Center target");return;}if(definition.domain==="piano"){if((target.type==="GLOBAL"&&target.id===null)||(target.type==="CENTER"&&target.id!==null))return;invalid("Piano policy requires a GLOBAL or canonical Center target");}invalid("Policy domain is not supported by this bounded service"); }
 function requiredText(value: string): string { const text=value.trim(); if (!text || text.length>1000) invalid("changeReason is required and must be at most 1000 characters"); return text; }
 function canonicalInstant(value: string): string { const parsed=Date.parse(value); if (!Number.isFinite(parsed) || new Date(parsed).toISOString()!==value) invalid("effectiveFrom must be a canonical UTC instant"); return value; }
 function conditionalAudit(db: D1Database,event: AuditEvent,predicate:string,args:unknown[]):D1PreparedStatement{return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,...args);}
