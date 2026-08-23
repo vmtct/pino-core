@@ -5,11 +5,11 @@ document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Founder-approved greenfield Student, House Membership, Subscription, Service Unit, Enrollment, and continuity contract
 surfaces: pino-core, piner, pino-team-os
-related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md
+related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md
 code_modules:
 ---
 
@@ -84,7 +84,7 @@ Service Unit rules:
 
 ## Lifecycle and time
 
-Target Subscription lifecycle concepts are `DRAFT`, `PENDING_PLACEMENT`, `ACTIVE`, `PAUSED`, `COMPLETED`, `SUPERSEDED`, and `CANCELLED`. Technical readiness must define the complete transition table and whether placement state is stored or derived without changing the semantics above.
+Subscription lifecycle is exactly `DRAFT`, `ACTIVE`, `COMPLETED`, `SUPERSEDED`, and `CANCELLED`. `Pause` is a separate effective-dated overlay. Placement is derived as `PENDING_PLACEMENT`, `PARTIALLY_PLACED`, or `PLACED` from qualifying active/future Enrollment count versus `weeklySessionCommitment`; neither Pause nor placement is a Subscription lifecycle state.
 
 Enrollment is effective-dated and preserves replacement lineage. Subscription Pause has an explicit affected interval and provenance. Service Unit movements have effective occurrence/reference time and recorded time. Renewal Grace and policy decisions snapshot the effective policy/version used.
 
@@ -98,7 +98,7 @@ All local calendar calculations use the canonical Center/House timezone supplied
 - Caller-supplied Student, Subscription, Enrollment, Path, or Running Class IDs never prove ownership or scope.
 - Public surfaces receive no private commercial balance or guardian graph unless an intentionally public contract explicitly allows it.
 
-Exact permission keys and scope applicability remain a technical-readiness gap; no role/job title or UI route may substitute for them.
+Exact permission authority is `membership.subscription.view` and `membership.subscription.manage` for staff commercial/placement operations, `student.profile.view` for bounded learner reads, and `learning.policy.manage @ GLOBAL` for the typed Policy stream. Scope/context must resolve the canonical Student/Center/Path/Running Class. No role/job title or UI route may substitute for them.
 
 ## Mutation safety and concurrency
 
@@ -166,7 +166,7 @@ COMPLETE. Core owns Student Profile, Guardian relationship, House Membership, Su
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-COMPLETE at product-contract level. Parent operations require member session plus Guardian authorization; staff/Founder operations require server-side Access Control and Policy Center authority. Exact permission registry additions remain technical readiness.
+COMPLETE. Parent operations require member session plus Guardian authorization; staff/Founder operations require server-side Access Control and Policy Center authority. Exact permission keys/surfaces/scopes are materialized in the shared readiness plan and runtime handoff.
 
 ### F3. Lifecycle and Time
 
@@ -186,7 +186,7 @@ COMPLETE. Invariants, effective Policy, operational placement/adjustment decisio
 
 ### F7. Errors, Observability, and Operational Failure
 
-COMPLETE at product-contract level. Stable domain failures, private diagnostics, correlation, redaction, and no-fabrication behavior are defined; exact codes/metrics remain technical readiness.
+COMPLETE. Stable domain failures, private diagnostics, correlation, redaction, and no-fabrication behavior are defined; exact new error codes and required test/observability gates are materialized in the shared plan and handoff.
 
 ## Acceptance criteria
 
@@ -217,4 +217,19 @@ Current learner/delivery D1 rows are Founder-approved mock/dev and may be erased
 
 ## Technical readiness
 
-`APPROVED_NOT_HANDOFF_READY`. A handoff must still define module boundaries, canonical persistence and transition tables, destructive migration/delete order, command-receipt decoupling, exact permission registry additions, Policy payload/version contracts, transaction/idempotency/revision strategy, audit event keys, stable error codes, occurrence/participation integration, tests, and rollback verification.
+`READY_FOR_CODEX`. The registered runtime handoff and shared technical-readiness plan define module/persistence ownership, exact lifecycle and movement rules, DOB precision, Specialty Entitlement, transaction/idempotency, permissions, Policy payload, errors/audit, destructive migration boundaries, tests, and rollout verification. Runtime remains `NOT_STARTED`.
+
+## Technical materialization amendments
+
+- `house_memberships` is unique by Student and by source Attendance, retaining optional source Registration.
+- Registration and Student store `birth_year`, `birth_month`, nullable `birth_day`, and `YEAR_MONTH | FULL_DATE` precision; promotion never fabricates a day or downgrades precision.
+- Service Unit movement kinds are exactly `PURCHASED | CARRY_IN | SERVICE_GRANT | CONSUME`; `CONSUME = -1`, all positive kinds are greater than zero, and `CARRY_OUT` does not exist.
+- `SERVICE_GRANT` is the only V1 service-value extension and requires `SERVICE_RECOVERY | CUSTOMER_ACCOMMODATION | PROMOTIONAL | ADMIN_CORRECTION | OTHER` provenance. Time-only extension is deferred and no service-end field is introduced for it.
+- Enrollment has `[effective_from, effective_until_exclusive)`, optional predecessor/successor linkage, and for `FLEXIBLE_STUDIO` the planned entry/duration required by ADR 0030.
+- `specialty_entitlements` records narrow grant/revoke history and never owns price, units, or delivery.
+- `membership.renewal_grace.v1` is the only new commercial Policy payload in this V1; unapproved Pause/grant/package limits are not invented as editable policy.
+
+## Related implementation authority
+
+- `docs/features/approved/recurring-learning-commercial-spine-runtime-handoff-v1.md`
+- `docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md`

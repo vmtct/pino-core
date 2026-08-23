@@ -5,11 +5,11 @@ document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Founder-approved greenfield participation basis, Registration, Booking, Attendance, Student Visit, and Classroom Diary contract
 surfaces: pino-core, pino-team-os, piner, pino-web
-related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md
+related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md
 code_modules:
 ---
 
@@ -32,6 +32,7 @@ It does not own Parent authentication, Subscription/Service Unit ledger, recurri
 ## Registration and identity promotion
 
 - `Registration` is one intended participant's pre-canonical intake boundary.
+- Public intake stores birth year/month, nullable day, and precision without fabricating day `01`.
 - A Registration may originate publicly, from an authenticated Parent for a sibling/guest, from Bring-a-Friend sponsorship, or another approved campaign/operational lane.
 - Authenticated origin does not make the intended participant an existing authorized Student and must not fake the current Student identity.
 - Confirmation or check-in does not create Student, Guardian, House Membership, or Attendance.
@@ -117,7 +118,7 @@ This explanation is authoritative domain evidence, not a frontend label or gener
 - Privileged corrections require a separate permission and reason; role/job title never authorizes directly.
 - Learning Owner accountability does not automatically grant every mutation permission.
 
-Exact new permission keys/scope mapping and diary visibility permissions are technical readiness.
+Exact authority uses `session.participation.manage` for Registration/Booking/Participation decisions, existing `session.attendance.submit` for reasoned Attendance submission/correction, `student.arrival.manage` for Visit actions, existing `session.evidence.submit` for reasoned Diary submission/correction, `session.roster.view` for bounded rosters, and `student.profile.view` for learner context. Each uses canonical scope/context and denies by default.
 
 ## Lifecycle and time
 
@@ -198,7 +199,7 @@ COMPLETE. Core owns Registration, Booking, participation-decision evidence, Atte
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-COMPLETE at product-contract level. Public, Parent/member, staff, and Founder/policy contracts are separated; sibling/guest identity and learner-safe Diary visibility are explicit. Exact permissions remain technical readiness.
+COMPLETE. Public, Parent/member, staff, and Founder/policy contracts are separated; sibling/guest identity and learner-safe Diary visibility are explicit. Exact permissions/surfaces/scopes are materialized in the shared plan and handoff.
 
 ### F3. Lifecycle and Time
 
@@ -251,4 +252,19 @@ Current learner/delivery rows are disposable in the later approved rebase. Audit
 
 ## Technical readiness
 
-`APPROVED_NOT_HANDOFF_READY`. A handoff must define bounded entity/schema choices, participation-decision contract, Registration/Booking state machines, Attendance/Visit/Diary persistence and corrections, promotion orchestration, commercial/capacity transaction integration, Learning Owner contract, exact permissions, Policy payloads, audit/error keys, destructive migration and command-receipt decoupling, tests, and rollback verification.
+`READY_FOR_CODEX`. The registered runtime handoff and shared technical-readiness plan define bounded persistence/state machines, typed participation decisions, DOB-preserving promotion, commercial/capacity settlement, Learning Owner/Diary obligations, permissions, atomicity/idempotency, errors/audit, destructive migration decoupling, tests, and rollout verification. Runtime remains `NOT_STARTED`.
+
+## Technical materialization amendments
+
+- Registration sources are at least `PUBLIC_ACQUISITION | BRING_A_FRIEND | SIBLING | STAFF_INTAKE | CAMPAIGN` and retain target Session, arrival time, lifecycle, capacity reservation, sponsor where relevant, and resolved Student provenance.
+- Booking basis is bounded to `EXPLORE | MAKE_UP | PAID_EXTRA | CAMPAIGN_EVENT | AUTHORIZED_EXCEPTION | OCCURRENCE_SWAP | ADVANCE_UNIT`; attended/no-show never becomes Booking status authority.
+- `SessionParticipation` basis is `RECURRING | EXPLORE | MAKE_UP | PAID_EXTRA | CAMPAIGN_EVENT | AUTHORIZED_EXCEPTION | OCCURRENCE_SWAP | ADVANCE_UNIT | RENEWAL_GRACE`. Expected recurring rosters derive from Enrollment and are not pre-materialized.
+- Attendance is exactly `PRESENT | ABSENT` with optional late/left-early/note and uniqueness by Student/Session.
+- At most one Visit is open per Student/Center; one Visit may span multiple Sessions and check-in creates no Attendance.
+- Every PRESENT qualifying learning participation creates one Diary obligation/record; ABSENT creates no fabricated narrative. One accountable Learning Owner exists per qualifying Session.
+- First qualifying Registration Attendance atomically resolves identity, Student, Guardian, Participation, Attendance, Membership, Visit, and Diary obligation with source Registration provenance.
+
+## Related implementation authority
+
+- `docs/features/approved/participation-attendance-visit-diary-runtime-handoff-v1.md`
+- `docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md`

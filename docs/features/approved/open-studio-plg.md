@@ -5,11 +5,11 @@ document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Founder-approved greenfield universal Open Studio PLG, Pass, guest, and eligibility contract
 surfaces: pino-core, piner, pino-web, pino-team-os
-related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md
+related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md
 code_modules:
 ---
 
@@ -40,10 +40,10 @@ PINO product depth is:
 These are product-depth relationships, not exclusive Student types. Open Studio experience types are:
 
 - `KHAM_PHA`;
-- `PREMIUM`;
-- `SPECIALTY`.
+- `CAO_CAP`;
+- `CHUYEN_DE`.
 
-An Open Studio Specialty experience retains a canonical link to the actual Specialty product/module attempted so eligibility, follow-up, and PLG analytics explain what was experienced.
+`CAO_CAP` exposes a real structured Premium-level learning experience. A `CHUYEN_DE` experience resolves the actual Specialty Module through its Listing Syllabus so eligibility, follow-up, and PLG analytics explain what was experienced.
 
 Regular enrolled Premium Session participation remains `RECURRING` through Enrollment and does not use Open Studio Booking or Pass.
 
@@ -51,7 +51,7 @@ Regular enrolled Premium Session participation remains `RECURRING` through Enrol
 
 ### Free House Member
 
-May use Open Studio for initial conversion and, under effective Policy, receive exposure to all three experience types. Direct Premium or Specialty exposure may lead to a Standard Subscription plus Specialty bundle without requiring an invented Trial stage.
+May use Open Studio for initial conversion and, under effective Policy, receive exposure to all three experience types. Direct `CAO_CAP` or `CHUYEN_DE` exposure may lead to a Standard Subscription plus Specialty bundle without requiring an invented Trial stage.
 
 ### Premium subscribed Student
 
@@ -93,7 +93,7 @@ Bring-a-Friend is a distinct Open Studio Pass class:
 - owned/sponsored by an existing House Member;
 - cross-Path;
 - intended for a new guest;
-- may allow `KHAM_PHA`, `PREMIUM`, or `SPECIALTY` under Policy.
+- may allow `KHAM_PHA`, `CAO_CAP`, or `CHUYEN_DE` under Policy.
 
 The guest remains Registration/pre-canonical until qualifying Attendance promotes Student/Guardian/Free House Membership. Sponsorship does not establish guardianship or authenticated Student authorization.
 
@@ -130,11 +130,11 @@ No compatibility mapping, quota carry, Trial conversion, or historical authority
 - Founder changes Policy through Policy Center authority; campaign content/config cannot grant access by itself.
 - Eligibility and Pass state are server-side. Client counters, visible CTAs, phone/name matching, or possession of IDs never authorize participation.
 
-Exact Pass/Open Studio permission keys, public anti-abuse boundary, and scope mapping are technical readiness.
+Exact staff authority uses `open_studio.manage` and `session.participation.manage`; learner context uses `student.profile.view`; typed Policy writes use `learning.policy.manage @ GLOBAL`. Public acquisition uses bounded typed Policy controls, rate/abuse infrastructure, opaque idempotency, and no identity promotion before qualifying Attendance.
 
 ## Lifecycle and time
 
-- Pass lifecycle distinguishes issued/available, reserved where used, consumed, released, expired, and cancelled/revoked where Policy permits; exact states versus append-only movements remain technical readiness.
+- A Pass issue row is durable entitlement history. Current availability/expiry is derived from its effective interval, Policy period, and claim history. Claims/settlements use exactly `RESERVED | CONSUMED | RELEASED`; revocation/cancellation is explicit provenance rather than destructive deletion or a cron-driven expiry mutation.
 - Issue cadence, monthly boundary, expiry/carry, and eligibility use Center/House-local effective Policy time.
 - Registration/Booking/Session/Attendance retain their owning lifecycles and timestamps.
 - Eligibility is evaluated for the intended participant and dated occurrence using the policy/version effective at the canonical decision point.
@@ -167,7 +167,7 @@ Audit/provenance records actor/system source, owner/sponsor/intended participant
 ### `INVARIANT`
 
 - Open Studio is universal PLG, not the Free tier;
-- experience types are KHAM_PHA/PREMIUM/SPECIALTY;
+- experience types are KHAM_PHA/CAO_CAP/CHUYEN_DE;
 - Pass is not unit, money, Booking, or Session;
 - regular Premium is Enrollment-driven and not Open Studio Booking;
 - sibling/guest uses Registration and cannot fake Student identity;
@@ -205,7 +205,7 @@ COMPLETE. Open Studio owns Pass and PLG eligibility/exposure facts; canonical St
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-COMPLETE at product-contract level. Public, authenticated Parent, staff, and Founder policy boundaries are separated; intended participant and guest/sibling protections are explicit. Exact permissions/anti-abuse remain technical readiness.
+COMPLETE. Public, authenticated Parent, staff, and Founder policy boundaries are separated; intended participant and guest/sibling protections are explicit. Exact permissions and bounded public anti-abuse controls are materialized in the shared plan and handoff.
 
 ### F3. Lifecycle and Time
 
@@ -257,4 +257,19 @@ Current mock Open Studio and learner/delivery rows may be erased in the later ap
 
 ## Technical readiness
 
-`APPROVED_NOT_HANDOFF_READY`. A handoff must define Pass persistence/history, issuance/period identity, eligibility decision DTO, Specialty linkage, participant/sponsor constraints, Booking/Registration/capacity transaction integration, public abuse controls, exact permissions, Policy payload/version contracts, audit/error keys, destructive legacy retirement and command-receipt decoupling, tests, and rollback verification.
+`READY_FOR_CODEX`. The registered runtime handoff and shared technical-readiness plan define Listing/Pass persistence, period/claim identity, eligibility DTO, Syllabus-resolved Specialty linkage, sponsor/participant constraints, Booking/Registration/capacity transactions, anti-abuse, permissions, four exact Policy streams, errors/audit, destructive retirement, tests, and rollout verification. Runtime remains `NOT_STARTED`.
+
+## Technical materialization amendments
+
+- `OpenStudioListing` references Session, Syllabus, experience type, booking window, and lifecycle; it does not duplicate Path or Specialty IDs resolvable from Syllabus.
+- `CHUYEN_DE` requires Syllabus to resolve Specialty Module through Piano repertoire or direct non-repertoire linkage.
+- Pass classes are exactly `MONTHLY_PATH | BRING_A_FRIEND`. Owner/sponsor and intended participant are distinct.
+- Cold public acquisition creates Registration and capacity reservation only; it creates no fake Member or Pass before qualifying Attendance.
+- An active same-Path Subscription cannot use a Monthly Path Pass as a free loophole into extra regular `CAO_CAP`; flexibility uses Advance Unit, Occurrence Swap, Make-up, or Schedule Transfer.
+- Valid cancellation before cutoff and PINO rejection/cancellation release a Pass claim; no-show consumes it; hard capacity always wins.
+- Exact streams are `open_studio.monthly_path_pass.v1`, `open_studio.bring_a_friend.v1`, `open_studio.public_acquisition.v1`, and `open_studio.cancellation.v1`.
+
+## Related implementation authority
+
+- `docs/features/approved/open-studio-plg-runtime-handoff-v1.md`
+- `docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md`

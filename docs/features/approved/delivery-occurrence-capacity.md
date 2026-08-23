@@ -5,11 +5,11 @@ document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Founder-approved greenfield Running Class, occurrence resolution, Session lifecycle, calendar exclusion, and capacity contract
 surfaces: pino-core, pino-team-os, piner, pino-web
-related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0026-operating-cycle-term-week-foundation.md
+related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md, docs/adr/0026-operating-cycle-term-week-foundation.md
 code_modules:
 ---
 
@@ -31,8 +31,8 @@ It does not own Subscription/Enrollment commercial lifecycle, discretionary Book
 
 ## Running Class
 
-- A `RunningClass` belongs to one Path and exactly one operational Center/House context.
-- It represents exactly one recurring weekly slot: one weekday, one local start time, one local end time, and capacity semantics.
+- A `RunningClass` belongs to one Path, one Learning Space, and exactly one operational Center/House context.
+- It represents exactly one recurring weekly slot: one weekday, one local start time, one local end time, one topology `FIXED_COHORT | FLEXIBLE_STUDIO | OVERLAPPING_COHORT`, and capacity semantics.
 - Multi-weekday Running Class is not canonical. Multiple weekly commitments use multiple Running Classes/Enrollments.
 - Schedule changes are effective-dated and do not rewrite already materialized Session timestamps or historical participation.
 - Lifecycle must distinguish schedulable active intent from inactive/retired intent without deleting historical references.
@@ -115,7 +115,7 @@ Schedule Transfer and recurring placement remain commercial operations, but they
 - Policy management remains Founder/Policy Center protected.
 - Workforce shift/timekeeping identity does not grant delivery authority automatically; Learning Owner assignment uses explicit governed context.
 
-Exact new permission keys and scope mapping are technical readiness. Existing `GLOBAL`, `CENTER`, `PATH`, and `RUNNING_CLASS` scopes remain preserved platform concepts.
+Staff schedule/materialization/cancellation authority uses `delivery.schedule.manage`; roster projections use `session.roster.view`. Scope mapping uses existing `GLOBAL`, `CENTER`, `PATH`, and `RUNNING_CLASS` contexts. `learning.policy.manage @ GLOBAL` protects the typed delivery Policy streams.
 
 ## Lifecycle and time
 
@@ -188,7 +188,7 @@ COMPLETE. Delivery owns Running Class, exclusions/overrides, projected occurrenc
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-COMPLETE at product-contract level. Public/member/staff/Founder projections and mutations are separated and protected server-side; exact permission additions remain technical readiness.
+COMPLETE. Public/member/staff/Founder projections and mutations are separated and protected server-side; exact permission additions, surface applicability, scopes, and context are materialized in the shared plan and handoff.
 
 ### F3. Lifecycle and Time
 
@@ -240,4 +240,20 @@ Current learner/delivery rows may be erased in the later approved rebase. Center
 
 ## Technical readiness
 
-`APPROVED_NOT_HANDOFF_READY`. A handoff must define resolver identity/version inputs and DTOs, calendar/exclusion persistence, materialization uniqueness, Session schema/transitions, future-capacity query/transaction strategy, exact permissions, Policy payloads, audit/error keys, destructive migration ordering, current command-receipt decoupling impacts, tests, and rollback verification.
+`READY_FOR_CODEX`. The registered runtime handoff and shared technical-readiness plan define resolver identity/version DTOs, Learning Space/topology/Bridge persistence, calendar/exclusions, Session materialization, interval capacity, permissions, Policy, transactions/idempotency, errors/audit, destructive migration order, tests, and rollback verification. Runtime remains `NOT_STARTED`.
+
+## Technical materialization amendments
+
+- `learning_spaces` is the narrow Center physical-capacity primitive; it is not a generic resource engine.
+- `running_classes` carries one Learning Space, weekday/window, delivery topology, optional default participation minutes, optimal/hard concurrent capacity, lifecycle status, and revision.
+- `running_class_blocks` carries `LEARNING | BRIDGE | TRANSITION` offsets. Shared Bridge keys explain intentional overlap but do not create Sessions or bypass space capacity.
+- `FLEXIBLE_STUDIO` recurring placement contributes its planned learner interval to maximum concurrent occupancy; the Session remains the larger Studio Window.
+- Recurring Session identity is exactly Running Class + local date. A projected-occurrence table is not introduced by default.
+- Calendar Exclusion scopes are `HOUSE | PATH | RUNNING_CLASS`; reasons are `PUBLIC_HOLIDAY | HOUSE_CLOSURE | MAINTENANCE | STAFF_EVENT | ACADEMIC_BREAK | OTHER`.
+- Session has nullable `primary_syllabus_id` and lifecycle exactly `SCHEDULED | DELIVERED | CANCELLED | INTERRUPTED`; materialization never implies Booking, Attendance, Diary, unit consumption, or access.
+- Typed Policy streams are `delivery.materialization.v1` and `delivery.future_reservation.v1` with exact payloads in the shared plan.
+
+## Related implementation authority
+
+- `docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md`
+- `docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md`

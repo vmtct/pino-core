@@ -11,18 +11,19 @@ Governance version: **2026-08-17**
 | `campaign-content` — Campaign Content | [APPROVED](./approved/campaign-content.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `center-identity` — Canonical Center Identity | [APPROVED](./approved/center-identity.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/center-identity-runtime-handoff-v1.md) |
 | `d1-first-observation` — D1 First Observation | [PROPOSED](./proposals/d1-observation.md) | NOT_STARTED | NOT_STARTED | **PROPOSAL_ONLY** | NOT_READY |
-| `delivery-occurrence-capacity` — Delivery Calendar Occurrence and Capacity | [APPROVED](./approved/delivery-occurrence-capacity.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `delivery-occurrence-capacity` — Delivery Calendar Occurrence and Capacity | [APPROVED](./approved/delivery-occurrence-capacity.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/delivery-occurrence-capacity-runtime-handoff-v1.md) |
 | `identity-trial-current` — Parent Student Identity and Trial Current State | [SUPERSEDED](./current/identity-trial.md) | PARTIAL | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `learner-collection` — Learner Collection | [APPROVED](./approved/learner-collection.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `learner-journey` — Learner Journey | [APPROVED](./approved/learner-journey.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `member-authentication` — Member Authentication and Student Context | [APPROVED](./approved/member-authentication.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/member-authentication-runtime-handoff-v1.md) |
+| `member-content-access` — Member Content Access | [APPROVED](./approved/member-content-access.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/member-content-access-runtime-handoff-v1.md) |
 | `member-session-access` — Member Session Access | [SUPERSEDED](./approved/member-session-access.md) | NOT_STARTED | COMPLETE | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `membership-access-booking-current` — Membership Access Booking Current State | [SUPERSEDED](./current/membership-access-booking.md) | PARTIAL | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `membership-continuity` — Membership Continuity | [SUPERSEDED](./approved/membership-continuity.md) | NOT_STARTED | COMPLETE | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `open-studio-current` — Open Studio Current State | [SUPERSEDED](./current/open-studio.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
-| `open-studio-plg` — Open Studio Universal PLG | [APPROVED](./approved/open-studio-plg.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `open-studio-plg` — Open Studio Universal PLG | [APPROVED](./approved/open-studio-plg.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/open-studio-plg-runtime-handoff-v1.md) |
 | `operating-cycle-foundation` — Operating Cycle Foundation | [APPROVED](./approved/operating-cycle-foundation.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/operating-cycle-foundation-runtime-handoff-v1.md) |
-| `participation-attendance-visit-diary` — Participation Attendance Visit and Classroom Diary | [APPROVED](./approved/participation-attendance-visit-diary.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `participation-attendance-visit-diary` — Participation Attendance Visit and Classroom Diary | [APPROVED](./approved/participation-attendance-visit-diary.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/participation-attendance-visit-diary-runtime-handoff-v1.md) |
 | `piano-practice` — Piano Practice | [APPROVED](./approved/piano-practice.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `piner-content-cms` — Piner Content CMS | [APPROVED](./approved/piner-content-cms.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `piner-explore` — Piner Explore | [SUPERSEDED](./approved/piner-explore.md) | NOT_STARTED | COMPLETE | **RECONSTRUCTED_ONLY** | NOT_READY |
@@ -30,7 +31,7 @@ Governance version: **2026-08-17**
 | `piner-member-experience` — Piner Member Experience | [APPROVED](./approved/piner-member-experience.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `policy-center` — Founder Policy Center | [APPROVED](./approved/policy-center.md) | PARTIAL | COMPLETE | **IMPLEMENTING** | [READY_FOR_CODEX](./approved/policy-center-runtime-handoff-v1.md) |
 | `public-open-studio-acquisition` — Public Open Studio Acquisition | [SUPERSEDED](./approved/public-open-studio-acquisition.md) | NOT_STARTED | COMPLETE | **RECONSTRUCTED_ONLY** | NOT_READY |
-| `recurring-learning-commercial-spine` — Recurring Learning Commercial Spine | [APPROVED](./approved/recurring-learning-commercial-spine.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
+| `recurring-learning-commercial-spine` — Recurring Learning Commercial Spine | [APPROVED](./approved/recurring-learning-commercial-spine.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/recurring-learning-commercial-spine-runtime-handoff-v1.md) |
 | `registration-attendance-current` — Registration Attendance Current State | [SUPERSEDED](./current/registration-attendance.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `running-classes-current` — Running Classes Current State | [SUPERSEDED](./current/running-classes.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `session-management-current` — Session Management Current State | [SUPERSEDED](./current/session-management.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
