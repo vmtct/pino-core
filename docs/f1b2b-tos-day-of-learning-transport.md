@@ -33,4 +33,6 @@ Session scope is resolved from the stored Session (`Center`, `Path`, and optiona
 
 The authenticated Access User is always the mutation actor. Body actor fields are ignored. Diary Learning Owner and Piano assessor/operational StaffMember IDs remain distinct and must resolve to active canonical Workforce StaffMembers.
 
+Non-Pass Registration no-show, no-show void, and same-status Attendance metadata correction are receipt-backed and replay-safe at their application-command authorities. Exact replays converge without another version change or audit; a reused key with a different command fingerprint conflicts. Outcome-changing Attendance correction remains exclusively under the F1B2B0 coordinated Attendance/Diary authority.
+
 No route exposes raw Participation, Attendance, Diary, Service Unit, Claim consume/release, Student, Guardian, or House Membership creation. The BO Session-cancellation reconciliation remains unchanged. Public Acquisition, Parent/member authentication, member-content/Piner reads, and consumer Open Studio acquisition remain outside this transport.
