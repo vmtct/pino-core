@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0023_enrollment_recurring_seat_authority.sql");
+assert.equal(migrationNames.at(-1), "0024_registration_booking_dated_reservation.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -17,12 +17,12 @@ verifyRepresentativeUpgrade();
 verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
-console.log("Verified fresh 0001..0023, representative 0016 -> 0017 -> ... -> 0023, post-A0 -> 0023, populated post-A2 -> 0023, and populated post-B1 0022 -> 0023 paths.");
+console.log("Verified fresh 0001..0024, representative 0016 -> ... -> 0024, post-A0 -> 0024, populated post-A2 -> 0024, and populated post-B1 0022 -> 0024 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
-  assertB2Boundary(db);
+  assertC0Boundary(db);
   db.close();
 }
 
@@ -62,6 +62,8 @@ function verifyRepresentativeUpgrade() {
   assertB1Boundary(db);
   db.exec(requiredMigration("0023_enrollment_recurring_seat_authority.sql"));
   assertB2Boundary(db);
+  db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
+  assertC0Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -86,6 +88,8 @@ function verifyPostA0Upgrade() {
   assertB1Boundary(db);
   db.exec(requiredMigration("0023_enrollment_recurring_seat_authority.sql"));
   assertB2Boundary(db);
+  db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
+  assertC0Boundary(db);
   db.close();
 }
 
@@ -115,6 +119,8 @@ function verifyPopulatedA2Upgrade() {
   assertB1Boundary(db);
   db.exec(requiredMigration("0023_enrollment_recurring_seat_authority.sql"));
   assertB2Boundary(db);
+  db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
+  assertC0Boundary(db);
   db.close();
 }
 
@@ -130,6 +136,8 @@ function verifyPostA3Upgrade() {
   seedAndAssertB1Ledger(db);
   db.exec(requiredMigration("0023_enrollment_recurring_seat_authority.sql"));
   assertB2Boundary(db);
+  db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
+  assertC0Boundary(db);
   db.close();
 }
 
@@ -213,6 +221,15 @@ function assertB2Boundary(db:DatabaseSync){
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='enrollments'"),1,"enrollments missing");
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='view' AND name='enrollment_recurring_demands'"),1,"recurring demand view missing");
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='capacity_holds'"),0,"generic capacity holds must remain absent");
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertC0Boundary(db:DatabaseSync){
+  for(const table of ["student_profiles","subscriptions","enrollments","sessions","registrations","bookings"]){assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);}
+  for(const view of ["dated_physical_demands","dated_capacity_breaches"]){assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='view' AND name=?",view),1,`${view} missing`);}
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='capacity_holds'"),0,"generic capacity holds must remain absent");
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'registration_capacity_%'"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'booking_capacity_%'"),2);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }
 

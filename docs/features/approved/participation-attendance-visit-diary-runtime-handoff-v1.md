@@ -38,6 +38,8 @@ Registration stores intended participant identity and DOB precision, guardian/co
 
 Booking stores canonical Student/Session, approved basis, request source, lifecycle `REQUESTED -> CONFIRMED | REJECTED | CANCELLED | EXPIRED`, capacity/Pass/access references and revision. It has no attended status.
 
+`SUBMITTED` Registration and `REQUESTED` Booking are non-capacity-bearing requests. Only `CONFIRMED` grants dated reservation authority. Registration identity resolution is separate provenance and does not add a lifecycle state or independently grant/release capacity.
+
 Session Participation is materialized only for resolved actual/discretionary context and records Student/Session, exact basis, Registration/Booking/Enrollment provenance, commercial/capacity/access decision references, effective Policy version, and settlement state. Enrollment-derived expected roster stays projected.
 
 Attendance is unique Student/Session, exactly `PRESENT | ABSENT`, optional late/left-early/note, source Participation, submit/correction version/provenance. Visit is a Student/Center check-in/out interval with at most one open row. Diary is unique qualifying Participation/Student/Session obligation and versioned learner-delivery content; Learning Owner is exactly one canonical StaffMember per qualifying Session.

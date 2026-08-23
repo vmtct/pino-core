@@ -44,6 +44,7 @@ export const PERMISSION_REGISTRY = [
   permission("student.profile.view", "student", "View student profile", "View the permitted student learning profile context.", "read", "BOTH", ALL_SCOPES),
   permission("membership.subscription.view", "membership", "View subscriptions", "View subscription, service-unit, pause, grace, and specialty entitlement state.", "read", "BO", ALL_SCOPES),
   permission("membership.subscription.manage", "membership", "Manage subscriptions", "Manage subscription commercial state, service units, pauses, grace, and specialty entitlements.", "mutation", "BO", ALL_SCOPES),
+  permission("session.participation.manage", "participation", "Manage session participation", "Manage Registration and Booking request, admission, arrival, resolution, rejection, cancellation, and expiry.", "mutation", "BOTH", ALL_SCOPES),
 ] as const satisfies readonly PermissionDefinition[];
 
 const registryByKey = new Map<string, PermissionDefinition>(PERMISSION_REGISTRY.map((definition) => [definition.key, definition]));

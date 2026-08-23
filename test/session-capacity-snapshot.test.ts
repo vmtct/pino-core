@@ -22,7 +22,7 @@ describe("A2.1 Session capacity snapshots",()=>{
 
   it("preserves both snapshots across lifecycle and idempotent replay",async()=>{const f=await fixture("lifecycle-snapshot"),first=await materialize(f,"2026-09-02","e","f"),replay=await materialize(f,"2026-09-02","e","f");expect(replay.id).toBe(first.id);const delivered=await sessions.deliver(context(),first.id,{expectedVersion:1,deliveredByUserId:f.userId});expect(delivered).toMatchObject({status:"DELIVERED",runningClassCapacity:{optimal:5,hard:7},learningSpaceCapacity:{optimal:8,hard:10}});});
 
-  it("leaves exclusion/no-occurrence behavior and non-side-effect boundary unchanged",async()=>{const f=await fixture("unchanged-behavior"),wrong=await sessions.materializeRecurring(context(),materializeInput(f,"2026-09-01","1","2"));expect(wrong.outcome).toBe("NO_OCCURRENCE");for(const table of ["bookings","registrations","attendance_records","capacity_holds"])expect(await tableExists(table)).toBe(false);expect(Number((await db.prepare(`SELECT count(*) count FROM enrollments`).first<{count:number}>())?.count)).toBe(0);});
+  it("leaves exclusion/no-occurrence behavior and non-side-effect boundary unchanged",async()=>{const f=await fixture("unchanged-behavior"),wrong=await sessions.materializeRecurring(context(),materializeInput(f,"2026-09-01","1","2"));expect(wrong.outcome).toBe("NO_OCCURRENCE");for(const table of ["attendance_records","capacity_holds"])expect(await tableExists(table)).toBe(false);expect(Number((await db.prepare(`SELECT count(*) count FROM enrollments`).first<{count:number}>())?.count)).toBe(0);});
 });
 
 interface Fixture{centerId:CanonicalId<"center">;userId:CanonicalId<"access_user">;pathId:PathProgramId;spaceId:LearningSpaceId;spaceCode:string;classId:RunningClassId}

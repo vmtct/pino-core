@@ -2,7 +2,7 @@
 
 Business capabilities in `pino-core` live under this directory as modules inside the modular monolith.
 
-Current modules include access control, catalog, center, delivery, identity, media, membership, operating cycle, policy center, and workforce. Catalog and Delivery contain the greenfield Path/Specialty/Syllabus, Learning Space, Running Class topology, calendar, occurrence, Session, and capacity foundations. Identity owns Student Profile, Parent User/contact, and Guardian Relationship. Membership owns durable House Membership plus the Subscription, Service Unit, Pause, renewal-grace, Specialty Entitlement, and recurring-seat Enrollment spine. Participation, content-access, and Open Studio remain intentionally absent until their authorized slices.
+Current modules include access control, catalog, center, delivery, identity, media, membership, operating cycle, participation, policy center, and workforce. Catalog and Delivery contain the greenfield Path/Specialty/Syllabus, Learning Space, Running Class topology, calendar, occurrence, Session, and capacity foundations. Identity owns Student Profile, Parent User/contact, and Guardian Relationship. Membership owns durable House Membership plus the Subscription, Service Unit, Pause, renewal-grace, Specialty Entitlement, and recurring-seat Enrollment spine. Participation owns pre-canonical Registration, canonical Student Booking, and their confirmed dated-reservation authority. Attendance, content-access, and Open Studio remain intentionally absent until their authorized slices.
 
 ## Boundary rules
 

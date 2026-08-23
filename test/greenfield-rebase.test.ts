@@ -11,7 +11,6 @@ const disposableTables = [
   "student_trials",
   "running_class_weekdays",
   "session_access_offers",
-  "bookings",
   "booking_access_decisions",
   "weekly_explore_claims",
   "upgrade_intents",
