@@ -31,7 +31,7 @@ Current `main` still implements:
 - 30-day absolute session expiry;
 - `parent_auth_sessions` with hashed bearer token storage;
 - active guardian relationships in canonical Identity data;
-- `students.date_of_birth` as a required full date.
+- canonical `student_profiles` DOB precision fields.
 
 The approved future target is OTP + canonical Parent resolution + PINO-owned 90-day member session. Birth data is profile data, not an authentication factor.
 
@@ -65,7 +65,7 @@ Do not implement in this slice:
 - Piner production frontend or Household UI;
 - Membership, Booking, Journey, Collection, Practice, Campaign, or Content CMS behavior;
 - changes to automatic Trial/Experience activation semantics;
-- replacing `students.date_of_birth` with a partial-date canonical model across the platform;
+- replacing the approved `student_profiles` DOB precision model with another canonical birth model;
 - deleting the legacy phone+DOB route during this implementation slice;
 - a generic authentication/rules engine;
 - a generic rate-limit platform.
@@ -200,7 +200,7 @@ The learner-facing summary should expose only fields required for Student switch
 
 ### Birth Profile confirmation
 
-V1 does **not** invent a partial day inside `students.date_of_birth` and does not rewrite the existing full date merely because Piner asks month/year.
+V1 does **not** invent a partial day inside `student_profiles` and does not rewrite the canonical DOB precision fields merely because Piner asks month/year.
 
 For current canonical Students:
 
@@ -225,7 +225,7 @@ confirmedAt
 requestId
 ```
 
-If implementation discovers that current production data already contains partial or conflicting DOB semantics not represented by `students.date_of_birth`, **stop** and report rather than inventing a day or broadening this handoff into platform-wide Birth Profile migration.
+If implementation discovers that current production data contains conflicting DOB semantics not represented by the canonical `student_profiles` precision fields, **stop** and report rather than inventing a day or broadening this handoff into another platform-wide Birth Profile migration.
 
 ## HTTP contract
 
@@ -539,7 +539,7 @@ At minimum add/replace tests covering:
 18. caller-supplied unrelated Student ID is denied server-side;
 19. revoking guardian relationship takes effect without recreating the member session;
 20. matching birth month/year appends confirmation provenance;
-21. birth mismatch returns profile conflict and leaves `students.date_of_birth` unchanged;
+21. birth mismatch returns profile conflict and leaves the `student_profiles` DOB precision fields unchanged;
 22. unauthenticated birth confirmation is denied;
 23. repeated birth-confirmation command is idempotent;
 24. raw OTP/session/provider secrets never appear in audit rows;

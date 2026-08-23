@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0020_session_learning_space_capacity_snapshot.sql");
+assert.equal(migrationNames.at(-1), "0021_student_guardian_house_membership_foundation.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -16,12 +16,13 @@ verifyFreshChain();
 verifyRepresentativeUpgrade();
 verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
-console.log("Verified fresh 0001..0020, representative 0016 -> 0017 -> 0018 -> 0019 -> 0020, post-A0 -> 0020, and populated post-A2 -> 0020 paths.");
+verifyPostA3Upgrade();
+console.log("Verified fresh 0001..0021, representative 0016 -> 0017 -> ... -> 0021, post-A0 -> 0021, populated post-A2 -> 0021, and post-A3 -> 0021 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
-  assertA21Boundary(db);
+  assertB0Boundary(db);
   db.close();
 }
 
@@ -55,6 +56,8 @@ function verifyRepresentativeUpgrade() {
   assertA2Boundary(db);
   db.exec(requiredMigration("0020_session_learning_space_capacity_snapshot.sql"));
   assertA21Boundary(db);
+  db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
+  assertB0Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -73,6 +76,8 @@ function verifyPostA0Upgrade() {
   assertA2Boundary(db);
   db.exec(requiredMigration("0020_session_learning_space_capacity_snapshot.sql"));
   assertA21Boundary(db);
+  db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
+  assertB0Boundary(db);
   db.close();
 }
 
@@ -96,6 +101,17 @@ function verifyPopulatedA2Upgrade() {
   assert.equal(scalar(db,"SELECT count(*) FROM sessions WHERE learning_space_id IS NULL AND learning_space_optimal_concurrent_capacity IS NULL AND learning_space_hard_concurrent_capacity IS NULL"),1);
   assert.equal(scalar(db,"SELECT optimal_concurrent_capacity FROM sessions WHERE id=?",id(406)),5);
   assertA21Boundary(db);
+  db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
+  assertB0Boundary(db);
+  db.close();
+}
+
+function verifyPostA3Upgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0020_session_learning_space_capacity_snapshot.sql")) db.exec(requiredMigration(name));
+  assertA21Boundary(db);
+  db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
+  assertB0Boundary(db);
   db.close();
 }
 
@@ -150,6 +166,17 @@ function assertA21Boundary(db: DatabaseSync) {
   assertA2Boundary(db);
   assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('learning_space_optimal_concurrent_capacity','learning_space_hard_concurrent_capacity')"),2);
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('session_capacity_snapshot_shape_insert','session_capacity_snapshot_shape_update','session_learning_space_capacity_snapshot_immutable')"),3);
+}
+
+function assertB0Boundary(db: DatabaseSync) {
+  assertA21Boundary(db);
+  for (const table of ["student_profiles","parent_users","parent_contact_identifiers","guardian_relationships","house_memberships"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  }
+  for (const table of ["students","subscriptions","enrollments","registrations","attendances","attendance_records","open_studio_passes","parent_auth_sessions"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  }
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }
 
 function seedRepresentativeProductionState(db: DatabaseSync) {

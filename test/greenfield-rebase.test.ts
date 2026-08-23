@@ -5,8 +5,6 @@ import { createCanonicalId } from "../src/platform/ids/canonical-id";
 const disposableTables = [
   "parents",
   "students",
-  "parent_contact_identifiers",
-  "guardian_relationships",
   "lead_public_registrations",
   "identity_promotions",
   "parent_auth_sessions",
@@ -30,6 +28,11 @@ describe("learner/delivery greenfield A0 schema boundary", () => {
       `SELECT name FROM sqlite_master WHERE type='table' AND name IN (${disposableTables.map(() => "?").join(",")})`,
     ).bind(...disposableTables).all<{ name: string }>();
     expect(names.results).toEqual([]);
+
+    const contactColumns = await env.DB.prepare(`SELECT name FROM pragma_table_info('parent_contact_identifiers')`).all<{name:string}>();
+    const guardianColumns = await env.DB.prepare(`SELECT name FROM pragma_table_info('guardian_relationships')`).all<{name:string}>();
+    expect(contactColumns.results.map(row=>row.name)).toContain("parent_user_id");
+    expect(guardianColumns.results.map(row=>row.name)).toContain("student_id");
 
     const coupling = await env.DB.prepare(
       `SELECT name FROM sqlite_master WHERE name IN ('command_receipt_registration_state','idx_command_receipts_one_subject_command')`,
