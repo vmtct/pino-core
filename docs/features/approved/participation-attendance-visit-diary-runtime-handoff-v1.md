@@ -44,6 +44,14 @@ Session Participation is materialized only for resolved actual/discretionary con
 
 Attendance is unique Student/Session, exactly `PRESENT | ABSENT`, optional late/left-early/note, source Participation, submit/correction version/provenance. Visit is a Student/Center check-in/out interval with at most one open row. Diary is unique qualifying Participation/Student/Session obligation and versioned learner-delivery content; Learning Owner is exactly one canonical StaffMember per qualifying Session.
 
+### Attendance / Classroom Diary correction closure
+
+Classroom Diary lifecycle is `ACTIVE | VOIDED`. Existing and newly completed Diaries are `ACTIVE`; a `VOIDED` row is preserved historical narrative and is excluded from current PRESENT projections. A normal Diary content correction is allowed only while `ACTIVE`.
+
+An Attendance outcome correction is one idempotent, optimistic-concurrency application transaction over both records. `PRESENT -> ABSENT` requires the matching active Diary and both expected versions, voids that Diary before changing Attendance, and appends `learning.classroom_diary_voided` plus Attendance-correction audit. `ABSENT -> PRESENT` requires a complete Diary payload, changes Attendance first, then either creates the missing active Diary or restores the same voided row with the supplied payload, and appends `learning.classroom_diary_restored` when restoring. A same-status correction may update Attendance metadata but does not change Diary lifecycle.
+
+Outcome correction never creates another Participation, re-settles a Service Unit or Pass, changes an Open Studio Claim from `CONSUMED`, or reverses identity, Guardian, Membership, Registration resolution, or Visit history. `house_memberships.source_attendance_id` remains immutable causal provenance even if current Attendance truth is later corrected. Database guards reject an active Diary without PRESENT Attendance and reject `PRESENT -> ABSENT` while an active Diary remains.
+
 Commands: submit/confirm/reject/cancel Registration; request/confirm/reject/cancel Booking; resolve Participation; check in/out/correct Visit; submit/correct Attendance; assign/change Learning Owner; complete/correct Diary; settle Attendance; promote qualifying Registration Attendance. Queries: registration/booking status, expected/resolved roster, participation explanation, attendance/visit/diary learner-safe and staff projections.
 
 ## Persistence and migration

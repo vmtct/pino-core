@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0031_open_studio_pass_claim_admission.sql");
+assert.equal(migrationNames.at(-1), "0032_attendance_diary_correction_closure.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -18,7 +18,7 @@ verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
-console.log("Verified fresh 0001..0031, representative 0016 -> ... -> 0031, post-A0 -> 0031, populated post-A2 -> 0031, populated post-B1 -> 0031, and populated 0030 -> 0031 paths.");
+console.log("Verified fresh 0001..0032, representative 0016 -> ... -> 0032, post-A0 -> 0032, populated post-A2 -> 0032, populated post-B1 -> 0032, and populated 0030 -> 0032 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
@@ -77,6 +77,7 @@ function verifyRepresentativeUpgrade() {
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
   db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
   assertE0Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
@@ -116,6 +117,7 @@ function verifyPostA0Upgrade() {
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
   db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
   assertE0Boundary(db);
   db.close();
 }
@@ -160,6 +162,7 @@ function verifyPopulatedA2Upgrade() {
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
   db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
   assertE0Boundary(db);
   db.close();
 }
@@ -190,6 +193,7 @@ function verifyPostA3Upgrade() {
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
   db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
   assertE0Boundary(db);
   db.close();
 }
@@ -237,9 +241,11 @@ function verifyPopulatedC0Upgrade(){
   assertD1Boundary(db);
   db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
   db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
   assertE0Boundary(db);
   assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
   assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=?",id(623)),1);
+  assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=? AND record_state='ACTIVE' AND state_changed_at IS NULL",id(623)),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   db.close();
 }
