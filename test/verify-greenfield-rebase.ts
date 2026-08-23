@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0024_registration_booking_dated_reservation.sql");
+assert.equal(migrationNames.at(-1), "0025_parent_contact_active_owner_uniqueness.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -17,12 +17,13 @@ verifyRepresentativeUpgrade();
 verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
-console.log("Verified fresh 0001..0024, representative 0016 -> ... -> 0024, post-A0 -> 0024, populated post-A2 -> 0024, and populated post-B1 0022 -> 0024 paths.");
+verifyPopulatedC0Upgrade();
+console.log("Verified fresh 0001..0025, representative 0016 -> ... -> 0025, post-A0 -> 0025, populated post-A2 -> 0025, populated post-B1 -> 0025, and populated 0024 -> 0025 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
-  assertC0Boundary(db);
+  assertC01Boundary(db);
   db.close();
 }
 
@@ -64,6 +65,8 @@ function verifyRepresentativeUpgrade() {
   assertB2Boundary(db);
   db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
   assertC0Boundary(db);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -90,6 +93,8 @@ function verifyPostA0Upgrade() {
   assertB2Boundary(db);
   db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
   assertC0Boundary(db);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
   db.close();
 }
 
@@ -121,6 +126,8 @@ function verifyPopulatedA2Upgrade() {
   assertB2Boundary(db);
   db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
   assertC0Boundary(db);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
   db.close();
 }
 
@@ -138,6 +145,32 @@ function verifyPostA3Upgrade() {
   assertB2Boundary(db);
   db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
   assertC0Boundary(db);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
+  db.close();
+}
+
+function verifyPopulatedC0Upgrade(){
+  const db=new DatabaseSync(":memory:");
+  for(const name of migrationNames.filter(name=>name<="0024_registration_booking_dated_reservation.sql"))db.exec(requiredMigration(name));
+  const id=(n:number)=>`00000000-0000-7000-8000-${String(n).padStart(12,"0")}`,at="2026-08-23T00:00:00.000Z",retired="2026-08-23T01:00:00.000Z";
+  db.exec(`
+    INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES('${id(601)}','Historical Parent','ACTIVE','${at}','${at}',1),('${id(602)}','Active Parent','ACTIVE','${at}','${at}',1);
+    INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES('${id(603)}','${id(601)}','PHONE','+84901234567',0,'${at}','${at}','${retired}');
+    INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES('${id(604)}','${id(602)}','EMAIL','active@example.com',1,NULL,'${at}',NULL);
+    INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES('${id(605)}','c01-center','C0.1 Center','Asia/Ho_Chi_Minh','active','${at}','${at}');
+    INSERT INTO access_users(id,status,created_at,updated_at) VALUES('${id(606)}','active','${at}','${at}');
+    INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES('${id(607)}','c01-path','C0.1 Path','ACTIVE','${at}','${at}',1);
+    INSERT INTO sessions(id,center_id,path_program_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,calendar_provenance_json,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(608)}','${id(605)}','${id(607)}','2026-09-02','2026-09-02T09:00','2026-09-02T10:00','2026-09-02T02:00:00.000Z','2026-09-02T03:00:00.000Z','Asia/Ho_Chi_Minh','{}','SCHEDULED',1,'${id(606)}','${at}','${at}');
+    INSERT INTO registrations(id,session_id,display_name,birth_year,birth_month,birth_precision,contact_type,normalized_contact_value,source_type,status,participation_starts_at_utc,participation_ends_at_utc,created_at,updated_at,version) VALUES('${id(609)}','${id(608)}','Matching Intake',2018,6,'YEAR_MONTH','PHONE','+84901234567','PUBLIC_ACQUISITION','SUBMITTED','2026-09-02T02:00:00.000Z','2026-09-02T03:00:00.000Z','${at}','${at}',1);
+  `);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
+  db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,'PHONE','+84901234567',0,NULL,?,NULL)`).run(id(610),id(602),retired);
+  assert.equal(scalar(db,"SELECT count(*) FROM parent_contact_identifiers WHERE normalized_value='+84901234567'"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM parent_contact_identifiers WHERE normalized_value='+84901234567' AND verified_at IS NOT NULL"),1);
+  assert.equal(scalar(db,"SELECT count(*) FROM registrations WHERE normalized_contact_value='+84901234567'"),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   db.close();
 }
 
@@ -231,6 +264,12 @@ function assertC0Boundary(db:DatabaseSync){
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'registration_capacity_%'"),2);
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'booking_capacity_%'"),2);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertC01Boundary(db:DatabaseSync){
+  assertC0Boundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_parent_contact_identifiers_value'"),0);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_parent_contact_identifiers_active_value' AND sql LIKE '%WHERE retired_at IS NULL%'"),1);
 }
 
 function seedPostB0CommercialReferences(db:DatabaseSync){

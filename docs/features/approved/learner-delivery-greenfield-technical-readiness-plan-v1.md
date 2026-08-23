@@ -34,6 +34,7 @@ Modules never import another module's D1 adapter or query its tables as a conven
 ## Cross-module contracts
 
 - Identity: resolve/create Student and Guardian relationship from one qualifying Registration Attendance; preserve DOB precision.
+- Parent contact normalized identity has at most one active owner; retired identifier rows remain durable history and do not block a new active ownership row or satisfy current identity lookup.
 - Catalog: resolve Path, Syllabus, Specialty Family/Module/prerequisites, and unique Piano/direct Specialty linkage.
 - Occurrence Resolver: resolve `RunningClassId + localDate + effective recurrence/calendar versions` into a deterministic projection and materialization input.
 - Capacity: evaluate interval occupancy across one Learning Space and return `AVAILABLE | ABOVE_OPTIMAL | HARD_BLOCKED`; only the last denies.
