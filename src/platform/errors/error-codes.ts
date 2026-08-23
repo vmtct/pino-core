@@ -24,6 +24,7 @@ export const ErrorCode = {
   DeliveryBlockInvalid: "DELIVERY_BLOCK_INVALID",
   DeliveryBridgeIncompatible: "DELIVERY_BRIDGE_INCOMPATIBLE",
   DeliveryCalendarInvalid: "DELIVERY_CALENDAR_INVALID",
+  DeliveryHardCapacityBlocked: "DELIVERY_HARD_CAPACITY_BLOCKED",
   SessionInvalidState: "SESSION_INVALID_STATE",
   SessionMaterializationConflict: "SESSION_MATERIALIZATION_CONFLICT",
   CenterNotFound: "CENTER_NOT_FOUND",
