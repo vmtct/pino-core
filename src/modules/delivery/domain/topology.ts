@@ -1,0 +1,24 @@
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
+import type { CanonicalId } from "../../../platform/ids/canonical-id";
+
+export type DeliveryStatus="ACTIVE"|"INACTIVE"|"ARCHIVED";
+export type DeliveryTopology="FIXED_COHORT"|"FLEXIBLE_STUDIO"|"OVERLAPPING_COHORT";
+export type BlockKind="LEARNING"|"BRIDGE"|"TRANSITION";
+export type LearningSpaceId=CanonicalId<"learning_space">;
+export type RunningClassId=CanonicalId<"running_class">;
+export type RunningClassBlockId=CanonicalId<"running_class_block">;
+export interface LearningSpace{id:LearningSpaceId;centerId:CanonicalId<"center">;code:string;displayName:string;optimalConcurrentCapacity:number;hardConcurrentCapacity:number|null;status:DeliveryStatus;version:number}
+export interface RunningClass{id:RunningClassId;centerId:CanonicalId<"center">;pathProgramId:CanonicalId<"path_program">;learningSpaceId:LearningSpaceId;operationalName:string;weekdayIso:number;windowStartsLocal:string;windowEndsLocal:string;deliveryTopology:DeliveryTopology;defaultParticipationMinutes:number|null;optimalConcurrentCapacity:number;hardConcurrentCapacity:number|null;status:DeliveryStatus;version:number}
+export interface RunningClassBlock{id:RunningClassBlockId;runningClassId:RunningClassId;blockKind:BlockKind;startsOffsetMinutes:number;endsOffsetMinutes:number;sharedBlockKey:string|null;label:string|null}
+export interface PlacementInterval{startsLocal:string;endsLocal:string;durationMinutes:number}
+
+export function parseLocalTime(value:string,field:string):number{if(!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))invalidSchedule(field);const [hour,minute]=value.split(":").map(Number);return hour!*60+minute!;}
+export function windowDuration(starts:string,ends:string):number{const duration=parseLocalTime(ends,"windowEndsLocal")-parseLocalTime(starts,"windowStartsLocal");if(duration<=0)invalidSchedule("window");return duration;}
+export function validateTopology(topology:DeliveryTopology,starts:string,ends:string,defaultMinutes:number|null):void{const duration=windowDuration(starts,ends);if(topology==="FLEXIBLE_STUDIO"){if(!Number.isInteger(defaultMinutes)||defaultMinutes===null||defaultMinutes<=0||defaultMinutes>duration)topologyInvalid();return;}if(defaultMinutes!==null&&defaultMinutes!==duration)topologyInvalid();}
+export function validateCapacity(optimal:number,hard:number|null):void{if(!Number.isInteger(optimal)||optimal<=0||hard!==null&&(!Number.isInteger(hard)||hard<optimal))throw new DomainError({code:ErrorCode.InvalidInput,message:"Capacity values are invalid",category:"validation",httpStatus:400});}
+export function resolvePlacementInterval(runningClass:RunningClass,entryTime:string,durationMinutes?:number):PlacementInterval{if(runningClass.deliveryTopology!=="FLEXIBLE_STUDIO")topologyInvalid();const windowStart=parseLocalTime(runningClass.windowStartsLocal,"windowStartsLocal"),windowEnd=parseLocalTime(runningClass.windowEndsLocal,"windowEndsLocal"),entry=parseLocalTime(entryTime,"entryTime"),duration=durationMinutes??runningClass.defaultParticipationMinutes;if(duration===null||!Number.isInteger(duration)||duration<=0)topologyInvalid();if(entry<windowStart||entry+duration>windowEnd)topologyInvalid();return{startsLocal:formatTime(entry),endsLocal:formatTime(entry+duration),durationMinutes:duration};}
+export function bridgeBlocksCompatible(left:{runningClass:RunningClass;block:RunningClassBlock},right:{runningClass:RunningClass;block:RunningClassBlock}):boolean{return left.block.blockKind==="BRIDGE"&&right.block.blockKind==="BRIDGE"&&left.block.sharedBlockKey!==null&&left.block.sharedBlockKey===right.block.sharedBlockKey&&left.runningClass.centerId===right.runningClass.centerId&&left.runningClass.learningSpaceId===right.runningClass.learningSpaceId&&left.runningClass.weekdayIso===right.runningClass.weekdayIso&&parseLocalTime(left.runningClass.windowStartsLocal,"windowStartsLocal")+left.block.startsOffsetMinutes===parseLocalTime(right.runningClass.windowStartsLocal,"windowStartsLocal")+right.block.startsOffsetMinutes&&parseLocalTime(left.runningClass.windowStartsLocal,"windowStartsLocal")+left.block.endsOffsetMinutes===parseLocalTime(right.runningClass.windowStartsLocal,"windowStartsLocal")+right.block.endsOffsetMinutes;}
+function formatTime(minutes:number):string{return`${String(Math.floor(minutes/60)).padStart(2,"0")}:${String(minutes%60).padStart(2,"0")}`;}
+function invalidSchedule(field:string):never{throw new DomainError({code:ErrorCode.DeliveryRunningClassInvalidSchedule,message:"Running Class schedule is invalid",category:"validation",httpStatus:400,details:{field}});}
+function topologyInvalid():never{throw new DomainError({code:ErrorCode.DeliveryTopologyInvalid,message:"Delivery topology configuration is invalid",category:"validation",httpStatus:400});}

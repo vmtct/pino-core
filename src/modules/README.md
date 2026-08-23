@@ -2,7 +2,7 @@
 
 Business capabilities in `pino-core` live under this directory as modules inside the modular monolith.
 
-Current modules include access control, center, media, operating cycle, policy center, and workforce. Prototype learner, guardian, intake, catalog, delivery, membership, access-policy, and booking modules were retired by greenfield rebase Slice A0; their replacements begin in A1 and are intentionally absent here.
+Current modules include access control, catalog, center, delivery, media, operating cycle, policy center, and workforce. Catalog and Delivery currently contain only the A1 Path/Specialty/Syllabus, Learning Space, one-weekday Running Class, topology, Block, and placement foundations. Learner identity, commercial, occurrence/Session, participation, content-access, and Open Studio modules remain intentionally absent until their authorized slices.
 
 ## Boundary rules
 

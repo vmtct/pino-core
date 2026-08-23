@@ -11,12 +11,9 @@ const disposableTables = [
   "identity_promotions",
   "parent_auth_sessions",
   "student_trials",
-  "path_programs",
-  "running_classes",
   "running_class_weekdays",
   "sessions",
   "session_access_offers",
-  "syllabi",
   "subscriptions",
   "subscription_pauses",
   "enrollments",
@@ -29,7 +26,7 @@ const disposableTables = [
 ] as const;
 
 describe("learner/delivery greenfield A0 schema boundary", () => {
-  it("removes every prototype table and prototype-specific receipt trigger", async () => {
+  it("keeps retired prototype-only tables absent and receipt coupling removed", async () => {
     const names = await env.DB.prepare(
       `SELECT name FROM sqlite_master WHERE type='table' AND name IN (${disposableTables.map(() => "?").join(",")})`,
     ).bind(...disposableTables).all<{ name: string }>();

@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0017_learner_delivery_greenfield_rebase.sql");
+assert.equal(migrationNames.at(-1), "0018_catalog_learning_space_running_class_foundation.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -14,12 +14,13 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 
 verifyFreshChain();
 verifyRepresentativeUpgrade();
-console.log("Verified fresh 0001..0017 and representative 0001..0016 -> 0017 greenfield rebase paths.");
+verifyPostA0Upgrade();
+console.log("Verified fresh 0001..0018, representative 0016 -> 0017 -> 0018, and post-A0 -> 0018 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
-  assertFinalBoundary(db);
+  assertA1Boundary(db);
   db.close();
 }
 
@@ -38,7 +39,7 @@ function verifyRepresentativeUpgrade() {
   }
 
   db.exec(requiredMigration("0017_learner_delivery_greenfield_rebase.sql"));
-  assertFinalBoundary(db);
+  assertA0Boundary(db);
   assert.equal(scalar(db, "SELECT count(*) FROM legacy_id_mappings"), 1);
   assert.equal(scalar(db, "SELECT count(*) FROM audit_events"), 1);
   assert.equal(scalar(db, "SELECT count(*) FROM media_assets"), 1);
@@ -47,10 +48,26 @@ function verifyRepresentativeUpgrade() {
   assert.equal(scalar(db, "SELECT count(*) FROM command_receipts WHERE command_scope LIKE 'registration.%' OR command_scope LIKE 'booking.%' OR command_scope='attendance.record'"), 0);
   assert.throws(() => db.exec("DELETE FROM legacy_id_mappings"), /immutable/i);
   assert.throws(() => db.exec("DELETE FROM audit_events"), /append-only/i);
+  db.exec(requiredMigration("0018_catalog_learning_space_running_class_foundation.sql"));
+  assertA1Boundary(db);
+  const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
+  const newPath = "00000000-0000-7000-8000-000000000099";
+  db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
+  assert.notEqual(oldScope.scope_id, newPath);
+  assert.equal(scalar(db,"SELECT count(*) FROM access_role_assignments WHERE scope_id=?",newPath),0);
   db.close();
 }
 
-function assertFinalBoundary(db: DatabaseSync) {
+function verifyPostA0Upgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0017_learner_delivery_greenfield_rebase.sql")) db.exec(requiredMigration(name));
+  assertA0Boundary(db);
+  db.exec(requiredMigration("0018_catalog_learning_space_running_class_foundation.sql"));
+  assertA1Boundary(db);
+  db.close();
+}
+
+function assertA0Boundary(db: DatabaseSync) {
   const disposable = [
     "parents", "students", "parent_contact_identifiers", "guardian_relationships",
     "lead_public_registrations", "identity_promotions", "parent_auth_sessions", "student_trials",
@@ -72,6 +89,18 @@ function assertFinalBoundary(db: DatabaseSync) {
   }
   assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE name='command_receipt_registration_state'"), 0);
   assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE name='idx_command_receipts_one_subject_command'"), 0);
+}
+
+function assertA1Boundary(db: DatabaseSync) {
+  for (const table of ["path_programs","specialty_families","specialty_modules","specialty_prerequisites","syllabi","learning_spaces","running_classes","running_class_blocks"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  }
+  for (const table of ["parents","students","running_class_weekdays","sessions","subscriptions","enrollments","bookings","attendance_records"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  }
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('running_classes') WHERE name IN ('recurrence_rule','is_rolling')"),0);
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('syllabi') WHERE name='curriculum_week'"),0);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }
 
 function seedRepresentativeProductionState(db: DatabaseSync) {
