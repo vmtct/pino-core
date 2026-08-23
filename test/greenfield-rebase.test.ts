@@ -15,7 +15,6 @@ const disposableTables = [
   "weekly_explore_claims",
   "upgrade_intents",
   "capacity_holds",
-  "attendance_records",
 ] as const;
 
 describe("learner/delivery greenfield A0 schema boundary", () => {

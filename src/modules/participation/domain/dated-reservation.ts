@@ -21,7 +21,7 @@ export interface Registration{
 }
 export interface Booking{
   id:BookingId;studentProfileId:StudentProfileId;sessionId:SessionId;bookingBasis:BookingBasis;status:BookingStatus;interval:ParticipationInterval;expiresAt:string|null;
-  sourceReference:string|null;authorizedByUserId:CanonicalId<"access_user">|null;authorizationReason:string|null;admission:AdmissionEvidence|null;
+  sourceReference:string|null;sourceSessionId:SessionId|null;authorizedByUserId:CanonicalId<"access_user">|null;authorizationReason:string|null;admission:AdmissionEvidence|null;
   confirmedAt:string|null;confirmedByUserId:CanonicalId<"access_user">|null;rejectedAt:string|null;rejectedByUserId:CanonicalId<"access_user">|null;rejectionReason:string|null;
   cancelledAt:string|null;cancelledByUserId:CanonicalId<"access_user">|null;cancellationReason:string|null;expiredAt:string|null;createdAt:string;updatedAt:string;version:number;
 }
