@@ -42,9 +42,46 @@ Commands: manage catalog/Specialty; create/revise/retire Learning Space/Running 
 
 Session persistence includes Running Class/local date uniqueness, scheduled UTC/local snapshots, nullable primary Syllabus, class/resolver/calendar provenance, capacities/override, lifecycle/revision, replacement lineage, and lifecycle timestamps/reasons.
 
+### Calendar Exclusion v1 persistence contract
+
+`calendar_exclusions` represents a bounded whole-local-date range in the referenced Center's canonical local calendar. It is not a UTC instant range, recurring rule, or partial-day closure primitive.
+
+The canonical fields are:
+
+- `id`
+- `center_id`
+- `scope_type`: `HOUSE | PATH | RUNNING_CLASS`
+- `path_program_id` nullable
+- `running_class_id` nullable
+- `starts_on_local_date`
+- `ends_before_local_date`
+- `reason`: `PUBLIC_HOLIDAY | HOUSE_CLOSURE | MAINTENANCE | STAFF_EVENT | ACADEMIC_BREAK | OTHER`
+- `reason_detail` nullable except that it is required when `reason = OTHER`
+- `status`: `ACTIVE | ARCHIVED`
+- `version`
+- `created_by_user_id`
+- `created_at`
+- `archived_by_user_id` nullable
+- `archived_at` nullable
+- `archive_reason` nullable
+
+`starts_on_local_date` and `ends_before_local_date` are both required canonical local DATE values stored in SQLite/D1 ISO `YYYY-MM-DD` form. Their range is exactly half-open, `[starts_on_local_date, ends_before_local_date)`, and must satisfy `starts_on_local_date < ends_before_local_date`. A one-day exclusion starting `2026-09-02` therefore has `ends_before_local_date = 2026-09-03`; an inclusive closure from `2026-09-02` through `2026-09-04` has `ends_before_local_date = 2026-09-05`.
+
+Scope shape is exact:
+
+- `HOUSE`: `center_id` required; `path_program_id` and `running_class_id` null.
+- `PATH`: `center_id` and `path_program_id` required; `running_class_id` null. The Path must exist. The Center/Path pair is valid without an existing Running Class.
+- `RUNNING_CLASS`: `center_id` and `running_class_id` required; `path_program_id` null. The Running Class must exist and its actual `center_id` must equal the exclusion `center_id`; Path is derived from the Running Class and is not duplicated.
+
+For projected local date `D`, an `ACTIVE` exclusion matches when `starts_on_local_date <= D AND D < ends_before_local_date` and its scope applies. `HOUSE`, `PATH`, and `RUNNING_CLASS` scopes are additive: any match excludes the entire normal recurring occurrence. Overlapping exclusions are allowed, there is no specificity override or include rule, and a narrower scope cannot re-enable a broader exclusion. A flexible-studio exclusion suppresses the entire Studio Window; Calendar Exclusion v1 cannot express a partial-day closure.
+
+Structural truth is not silently rewritten. An ordinary correction to scope, date range, or reason archives the old exclusion and creates a new active exclusion. Archived exclusions cannot be reactivated through ordinary commands, no hard-delete business operation exists, and archive uses optimistic versioning. Publishing, correction, and archive retain their actor, timestamp, reason, and audit provenance.
+
+If a matching exclusion is introduced after a Session has already materialized, the Session is not deleted, its lifecycle and recurring identity are not changed automatically, and its historical snapshots are not rewritten. The resolver may report the new exclusion, but the existing Session requires a later explicit operational reconciliation or cancellation.
+
 ## Persistence and migration
 
-The Slice A migration implements the reviewed greenfield destructive sequence in the shared plan. Prerequisite rows enforce `MODULE` xor `FAMILY_LEVEL` shape and AND semantics. Syllabus has one non-contradictory Specialty resolution path. Running Class effective changes preserve materialized Session history. Exclusions use `HOUSE | PATH | RUNNING_CLASS` and approved reasons. Do not persist projections absent measured need and later approval.
+The Slice A migration implements the reviewed greenfield destructive sequence in the shared plan. Prerequisite rows enforce `MODULE` xor `FAMILY_LEVEL` shape and AND semantics. Syllabus has one non-contradictory Specialty resolution path. Running Class effective changes preserve materialized Session history. Exclusions implement the exact Calendar Exclusion v1 persistence, scope, half-open local-date, and archive contracts above. Do not persist projections absent measured need and later approval.
 
 ## Access and trust boundary
 

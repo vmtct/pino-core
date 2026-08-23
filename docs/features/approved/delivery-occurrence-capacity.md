@@ -61,7 +61,21 @@ Consumers may cache projections but cannot create competing recurrence logic or 
 
 ### Calendar Exclusion
 
-Initial exclusion scopes are `HOUSE`, `PATH`, and `RUNNING_CLASS`. Exclusion applies before normal materialization. More specific dated operational overrides may create explicit recovery/replacement delivery only through an authorized decision with provenance; exclusion is never bypassed silently.
+Calendar Exclusion v1 is a bounded whole-local-date range in the Center's canonical local calendar. The persisted `calendar_exclusions` shape is `id`, required `center_id`, `scope_type`, nullable `path_program_id`, nullable `running_class_id`, required `starts_on_local_date`, required `ends_before_local_date`, `reason`, nullable `reason_detail`, `status`, `version`, `created_by_user_id`, `created_at`, nullable `archived_by_user_id`, nullable `archived_at`, and nullable `archive_reason`.
+
+The date range is exactly half-open, `[starts_on_local_date, ends_before_local_date)`. Both values are canonical local DATE values in SQLite/D1 ISO `YYYY-MM-DD` representation and must satisfy `starts_on_local_date < ends_before_local_date`. It is not a UTC instant range, recurring rule, partial-day closure, or weekly exclusion recurrence.
+
+Scope shape is exact:
+
+- `HOUSE`: `path_program_id` and `running_class_id` are null.
+- `PATH`: `path_program_id` is required and references an existing Path; `running_class_id` is null. The Center/Path pair does not require an existing Running Class.
+- `RUNNING_CLASS`: `running_class_id` is required and references a Running Class in the same Center; `path_program_id` is null because Path is derived from the Running Class.
+
+Reasons are exactly `PUBLIC_HOLIDAY | HOUSE_CLOSURE | MAINTENANCE | STAFF_EVENT | ACADEMIC_BREAK | OTHER`; `reason_detail` is required for `OTHER` and optional otherwise. Status is exactly `ACTIVE | ARCHIVED`.
+
+For projected local date `D`, an active exclusion matches when `starts_on_local_date <= D AND D < ends_before_local_date` and its scope applies. `HOUSE`, `PATH`, and `RUNNING_CLASS` scopes are additive, overlapping exclusions are allowed, and any match suppresses the entire normal recurring occurrence before materialization. There is no include rule or specificity override, so a narrower scope cannot re-enable a broader exclusion. Flexible Studio is likewise suppressed for its full Studio Window; Calendar Exclusion v1 does not create partial Studio Sessions.
+
+Scope, date-range, or reason correction archives the old exclusion and creates a new active exclusion. Archived exclusions are not ordinarily reactivated, optimistic versioning protects archive/concurrency behavior, and no hard-delete business operation exists. A later exclusion never deletes, changes lifecycle, or rewrites the occurrence identity of an already materialized Session; that Session requires an explicit later operational reconciliation or cancellation. More specific dated operational overrides may create explicit recovery/replacement delivery only through an authorized decision with provenance; exclusion is never bypassed silently.
 
 ## Session materialization and lifecycle
 
