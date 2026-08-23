@@ -2,7 +2,7 @@
 
 Business capabilities in `pino-core` live under this directory as modules inside the modular monolith.
 
-Current modules include access policy, booking, catalog, center, delivery, identity, intake, media, membership, operating cycle, workforce, and shared module support. Each module owns its domain model, application use cases, repository contracts, and infrastructure adapters where applicable.
+Current modules include access control, center, media, operating cycle, policy center, and workforce. Prototype learner, guardian, intake, catalog, delivery, membership, access-policy, and booking modules were retired by greenfield rebase Slice A0; their replacements begin in A1 and are intentionally absent here.
 
 ## Boundary rules
 

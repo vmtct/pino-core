@@ -107,7 +107,8 @@ describe("production-baseline private Access reconciliation", () => {
     expect(await accessSnapshot()).toEqual(after);
 
     const sessions = await executeBoAccessRequest(env, { method: "GET", path: "sessions" }, founderIdentity);
-    expect(sessions.status).toBe(200);
+    expect(sessions.status).toBe(503);
+    expect(sessions.body).toMatchObject({ error: { code: "LEARNER_DELIVERY_REBASE_IN_PROGRESS" } });
     expect(await accessSnapshot()).toEqual(after);
 
     const workforce = await executeWorkforceRequest(env, { method: "GET", path: "context" }, testUser.identity);
@@ -216,11 +217,11 @@ async function accessSnapshot() {
     db.prepare(`SELECT role_id,permission_id,granted_at FROM access_role_permissions ORDER BY role_id,permission_id`).all(),
     db.prepare(`SELECT count(*) count FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED'`).first<{ count: number }>(),
     db.prepare(`SELECT
-      (SELECT count(*) FROM path_programs) paths,
-      (SELECT count(*) FROM running_classes) classes,
-      (SELECT count(*) FROM syllabi) syllabi,
-      (SELECT count(*) FROM sessions) sessions,
-      (SELECT count(*) FROM lead_public_registrations) registrations`).first(),
+      (SELECT count(*) FROM centers) centers,
+      (SELECT count(*) FROM terms) terms,
+      (SELECT count(*) FROM policy_streams) policy_streams,
+      (SELECT count(*) FROM workforce_staff_members) workforce_staff_members,
+      (SELECT count(*) FROM media_assets) media_assets`).first(),
   ]);
   return {
     permissionKeys: permissions,

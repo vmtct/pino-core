@@ -24,5 +24,16 @@ describe("health endpoints", () => {
     expect(body.error.code).toBe("PLATFORM_NOT_FOUND");
     expect(body.error.requestId).toBe(response.headers.get("x-request-id"));
   });
-});
 
+  it.each([
+    ["POST", "/v1/parent-auth/session"],
+    ["GET", "/v1/open-studio/sessions"],
+    ["POST", "/v1/bookings"],
+    ["POST", "/v1/booking-decisions/evaluate"],
+  ])("returns an explicit A0 boundary for %s %s", async (method, path) => {
+    const response = await SELF.fetch(`https://core.test${path}`, { method });
+    const body = await response.json<{ error: { code: string } }>();
+    expect(response.status).toBe(503);
+    expect(body.error.code).toBe("LEARNER_DELIVERY_REBASE_IN_PROGRESS");
+  });
+});

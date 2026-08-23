@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+
+const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
+  .filter((name) => name.endsWith(".sql"))
+  .sort();
+assert.equal(migrationNames.at(-1), "0017_learner_delivery_greenfield_rebase.sql");
+
+const migrationSql = new Map<string, string>(migrationNames.map((name) => [
+  name,
+  readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"),
+]));
+
+verifyFreshChain();
+verifyRepresentativeUpgrade();
+console.log("Verified fresh 0001..0017 and representative 0001..0016 -> 0017 greenfield rebase paths.");
+
+function verifyFreshChain() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames) db.exec(requiredMigration(name));
+  assertFinalBoundary(db);
+  db.close();
+}
+
+function verifyRepresentativeUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name < "0017")) db.exec(requiredMigration(name));
+  seedRepresentativeProductionState(db);
+
+  for (const trigger of [
+    ["attendance_records", "attendance_immutable_delete"],
+    ["booking_access_decisions", "booking_access_decisions_immutable_delete"],
+    ["identity_promotions", "identity_promotions_immutable_delete"],
+    ["student_trials", "student_trials_immutable_delete"],
+  ] as const) {
+    assert.throws(() => db.exec(`DELETE FROM ${trigger[0]}`), /immutable/i, `${trigger[1]} must guard pre-A0 deletes`);
+  }
+
+  db.exec(requiredMigration("0017_learner_delivery_greenfield_rebase.sql"));
+  assertFinalBoundary(db);
+  assert.equal(scalar(db, "SELECT count(*) FROM legacy_id_mappings"), 1);
+  assert.equal(scalar(db, "SELECT count(*) FROM audit_events"), 1);
+  assert.equal(scalar(db, "SELECT count(*) FROM media_assets"), 1);
+  assert.equal(scalar(db, "SELECT count(*) FROM access_role_assignments WHERE scope_type='PATH'"), 1);
+  assert.equal(scalar(db, "SELECT count(*) FROM command_receipts WHERE command_scope='workforce.shift.publish'"), 2);
+  assert.equal(scalar(db, "SELECT count(*) FROM command_receipts WHERE command_scope LIKE 'registration.%' OR command_scope LIKE 'booking.%' OR command_scope='attendance.record'"), 0);
+  assert.throws(() => db.exec("DELETE FROM legacy_id_mappings"), /immutable/i);
+  assert.throws(() => db.exec("DELETE FROM audit_events"), /append-only/i);
+  db.close();
+}
+
+function assertFinalBoundary(db: DatabaseSync) {
+  const disposable = [
+    "parents", "students", "parent_contact_identifiers", "guardian_relationships",
+    "lead_public_registrations", "identity_promotions", "parent_auth_sessions", "student_trials",
+    "path_programs", "running_classes", "running_class_weekdays", "sessions", "session_access_offers",
+    "syllabi", "subscriptions", "subscription_pauses", "enrollments", "bookings",
+    "booking_access_decisions", "weekly_explore_claims", "upgrade_intents", "capacity_holds",
+    "attendance_records",
+  ];
+  for (const table of disposable) {
+    assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table), 0, `${table} remains`);
+  }
+  for (const table of [
+    "legacy_id_mappings", "audit_events", "command_receipts", "media_assets", "centers",
+    "terms", "term_weeks", "policy_streams", "access_users", "access_roles",
+    "access_permissions", "access_role_assignments", "workforce_staff_members",
+    "workforce_shift_templates", "workforce_shift_assignments", "workforce_timekeeping_sessions",
+  ]) {
+    assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table), 1, `${table} missing`);
+  }
+  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE name='command_receipt_registration_state'"), 0);
+  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE name='idx_command_receipts_one_subject_command'"), 0);
+}
+
+function seedRepresentativeProductionState(db: DatabaseSync) {
+  const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  const at = "2026-08-20T02:00:00.000Z";
+  const starts = "2026-08-20T03:00:00.000Z";
+  const ends = "2026-08-20T05:00:00.000Z";
+  const parent = id(1), student = id(2), guardian = id(3), registration = id(4);
+  const path = id(5), session = id(6), booking = id(7), trial = id(8);
+
+  db.exec(`
+    INSERT INTO parents(id,display_name,created_at,updated_at) VALUES('${parent}','Mock Parent','${at}','${at}');
+    INSERT INTO students(id,display_name,date_of_birth,created_at,updated_at) VALUES('${student}','Mock Learner','2018-01-01','${at}','${at}');
+    INSERT INTO guardian_relationships(id,parent_id,student_id,relationship_kind,granted_at) VALUES('${guardian}','${parent}','${student}','mother','${at}');
+    INSERT INTO path_programs(id,code,display_name,created_at,updated_at) VALUES('${path}','mock-path','Mock Path','${at}','${at}');
+    INSERT INTO sessions(id,running_class_id,path_program_id,delivery_kind,flexible_home,starts_at,ends_at,booking_opens_at,booking_closes_at,capacity,status,created_at,updated_at)
+      VALUES('${session}',NULL,NULL,'open_studio',0,'${starts}','${ends}','2026-08-19T00:00:00.000Z','2026-08-20T02:30:00.000Z',10,'open','${at}','${at}');
+    INSERT INTO session_access_offers(session_id,offer_type,created_at) VALUES('${session}','explore','${at}');
+    INSERT INTO lead_public_registrations(id,contact_name,child_name,status,promotion_claim_id,submitted_at,session_id,registration_status,canonical_student_id,student_association_type,confirmed_at)
+      VALUES('${registration}','Mock Parent','Mock Learner','submitted','${id(9)}','${at}','${session}','confirmed','${student}','attendance_resolution','${at}');
+    INSERT INTO identity_promotions(id,public_registration_id,parent_id,student_id,guardian_relationship_id,parent_resolution,student_resolution,evidence_reference,evidence_type,evidence_provenance,evidence_occurred_at,promoted_at)
+      VALUES('${id(9)}','${registration}','${parent}','${student}','${guardian}','created','created','mock-evidence','attendance','founder_verified','${at}','${at}');
+    INSERT INTO student_trials(id,student_id,activated_at,starts_on,ends_on,evidence_reference,evidence_type,evidence_provenance,evidence_occurred_at,created_request_id)
+      VALUES('${trial}','${student}','${at}','2026-08-20','2026-08-27','mock-trial','attendance','founder_verified','${at}','${id(10)}');
+    INSERT INTO bookings(id,student_id,session_id,requesting_parent_id,requested_actor_type,requested_actor_id,status,created_at,confirmed_at,created_request_id)
+      VALUES('${booking}','${student}','${session}','${parent}','parent','${parent}','confirmed','${at}','${at}','${id(11)}');
+    INSERT INTO booking_access_decisions(id,booking_id,policy_version,access_reason,evaluated_at,entitlement_effective_at,explore_week_starts_on,consumes_explore_quota,evidence_json)
+      VALUES('${id(12)}','${booking}','a0-fixture','free_explore','${at}','${starts}','2026-08-17',1,'{}');
+    INSERT INTO attendance_records(id,session_id,booking_id,student_id,attendance_status,occurred_at,on_premise,provenance_type,provenance_reference,command_key_hash,command_fingerprint,recorded_at,recorded_request_id)
+      VALUES('${id(13)}','${session}','${booking}','${student}','attended','${ends}',1,'canonical_booking','${booking}','${"a".repeat(64)}','${"b".repeat(64)}','${ends}','${id(14)}');
+  `);
+
+  db.exec(`
+    INSERT INTO legacy_id_mappings(id,source_system,source_scope,legacy_id,entity_kind,canonical_id,created_at,metadata_json)
+      VALUES('${id(20)}','mock','learner','legacy-1','student','${student}','${at}','{}');
+    INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json)
+      VALUES('${id(21)}','${at}','${id(22)}','system',NULL,'learner.mocked','student','${student}','succeeded','development','{}');
+    INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,status,created_at,updated_at)
+      VALUES('${id(23)}','r2','pino-media','mock/preserved.webp','image/webp','ready','${at}','${at}');
+    INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES('${id(24)}',NULL,'active','${at}','${at}');
+    INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at)
+      VALUES('${id(25)}','a0-preserved','A0 Preserved','custom','active','${at}','${at}');
+    INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at)
+      VALUES('${id(26)}','${id(24)}','${id(25)}','PATH','${path}','${at}','active','${at}');
+  `);
+
+  const receipt = db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,'{}',?)`);
+  receipt.run(id(30), "workforce.shift.publish", "1".repeat(64), "a".repeat(64), "2".repeat(36), at);
+  receipt.run(id(31), "workforce.shift.publish", "3".repeat(64), "b".repeat(64), "2".repeat(36), at);
+  receipt.run(id(32), "registration.confirm", "4".repeat(64), "5".repeat(64), registration, at);
+  receipt.run(id(33), "booking.create", "6".repeat(64), "7".repeat(64), booking, at);
+  receipt.run(id(34), "attendance.record", "8".repeat(64), "9".repeat(64), id(13), at);
+}
+
+function scalar(db: DatabaseSync, sql: string, ...params: SQLInputValue[]): number {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row);
+  return Number(Object.values(row)[0]);
+}
+
+function requiredMigration(name: string): string {
+  const sql = migrationSql.get(name);
+  assert.ok(sql, `Migration ${name} is missing`);
+  return sql;
+}

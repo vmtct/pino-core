@@ -135,6 +135,17 @@ describe("private BO entitlement transport", () => {
     expect(response.status).toBe(405);
     expect(response.body).toMatchObject({ error: { code: "PLATFORM_METHOD_NOT_ALLOWED" } });
   });
+
+  it("makes retired BO learner reads explicitly unavailable after authorization", async () => {
+    const user = await provisionUser("bo-a0-boundary", "active", ["team.bo.access", "bo.operations.view"]);
+
+    const response = await executeBoAccessRequest(env, { method: "GET", path: "sessions" }, user.identity);
+
+    expect(response.status).toBe(503);
+    expect(response.body).toMatchObject({
+      error: { code: "LEARNER_DELIVERY_REBASE_IN_PROGRESS" },
+    });
+  });
 });
 
 async function provisionUser(prefix: string, status: AccessUserStatus, permissionKeys: string[]) {

@@ -1,9 +1,6 @@
 import { createRequestContext } from "../../app/request-context";
-import { OperationalReadService } from "../../app/operational-read-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import { SyllabusService } from "../../modules/catalog/application/syllabus-service";
-import { RunningClassService } from "../../modules/delivery/application/running-class-service";
 import type { AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -60,8 +57,7 @@ export async function executeBoAccessRequest(
 
     await access.authorizeSurface(principal, "BO", {});
     await access.authorize(principal, "bo.operations.view", {});
-    const body = await dispatchOperationalRead(env.DB, path);
-    return { status: 200, body, requestId: context.requestId };
+    learnerDeliveryUnavailable();
   } catch (error) {
     const failure = error instanceof DomainError
       ? error
@@ -80,22 +76,6 @@ export async function executeBoAccessRequest(
   }
 }
 
-async function dispatchOperationalRead(db: D1Database, path: string): Promise<unknown> {
-  const parts = path.split("/").filter(Boolean);
-  const [resource, id, action, extra] = parts;
-  if (extra !== undefined) notFound();
-  const reads = new OperationalReadService(db);
-
-  if (resource === "path-programs" && id === undefined) return { data: await reads.listPathPrograms() };
-  if (resource === "running-classes" && id === undefined) return { data: await new RunningClassService(db).list() };
-  if (resource === "syllabi" && id === undefined) return { data: await new SyllabusService(db).list() };
-  if (resource === "sessions" && id === undefined) return { data: await reads.listSessions() };
-  if (resource === "sessions" && id !== undefined && action === "registrations") {
-    return { data: await reads.listRegistrations(parseCanonicalId<"session">(id)) };
-  }
-  notFound();
-}
-
 function boResourceContext(resource: BoAccessRequest["resource"]): AccessResourceContext {
   if (!resource) return {};
   return {
@@ -107,12 +87,12 @@ function boResourceContext(resource: BoAccessRequest["resource"]): AccessResourc
   };
 }
 
-function notFound(): never {
+function learnerDeliveryUnavailable(): never {
   throw new DomainError({
-    code: ErrorCode.NotFound,
-    message: "BO operation not found",
-    category: "not_found",
-    httpStatus: 404,
+    code: ErrorCode.LearnerDeliveryUnavailable,
+    message: "Learner and delivery operations are unavailable during the greenfield rebase",
+    category: "infrastructure",
+    httpStatus: 503,
   });
 }
 
