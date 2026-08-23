@@ -381,6 +381,7 @@ function assertE0Boundary(db:DatabaseSync){
   assertD1Boundary(db);
   for(const table of ["open_studio_member_path_center_assignments","open_studio_member_center_assignments","open_studio_listings","open_studio_passes"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?","open_studio_pass_claims"),1,"open_studio_pass_claims missing");
+  for(const trigger of ["open_studio_booking_cancel_guard","open_studio_registration_cancel_guard","open_studio_listing_terminal_claim_guard","open_studio_session_cancel_guard","open_studio_registration_no_show_guard","open_studio_participation_settlement_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
   for(const table of ["weekly_explore_claims","session_access_offers"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_open_studio_monthly_path_issue'"),1);
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_open_studio_baf_issue'"),1);
