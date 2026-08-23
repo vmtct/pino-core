@@ -4,6 +4,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { evaluateFeatureAuthorization } from "../src/modules/access-control/domain/authorization";
+import { PERMISSION_REGISTRY,getPermissionDefinition } from "../src/modules/access-control/domain/permission-registry";
 import type { AccessPrincipal, EffectiveGrant, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
 
@@ -20,6 +21,8 @@ beforeAll(async () => {
 });
 
 describe("TOS Access Control runtime", () => {
+  it("registers the approved learner-delivery permissions exactly once without staff grants",()=>{const expected={"catalog.learning.manage":{surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER","PATH"]},"delivery.schedule.manage":{surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER","PATH","RUNNING_CLASS"]},"session.roster.view":{surfaceApplicability:"BOTH",allowedScopes:["GLOBAL","CENTER","PATH","RUNNING_CLASS"]}} as const;for(const [key,shape] of Object.entries(expected)){expect(PERMISSION_REGISTRY.filter(item=>item.key===key)).toHaveLength(1);expect(getPermissionDefinition(key)).toMatchObject(shape);}});
+
   it("bootstraps exactly one protected Founder and all canonical permissions", async () => {
     const rerun = await ensureFounderBootstrap(db, context(), "changed-email@pino.invalid");
     expect(rerun.created).toBe(false);
