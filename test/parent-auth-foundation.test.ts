@@ -21,7 +21,7 @@ describe("F1C2A Parent OTP challenge", () => {
     const first = await f.auth.startParentAuthChallenge(context(), { identifierType: "PHONE", contactValue: `0${f.contact.slice(3)}`, effectiveAt: at });
     const firstDelivery = f.delivery.latest()!;
     const row = await db.prepare("SELECT * FROM parent_auth_challenges WHERE id=?").bind(first.challengeId).first<Record<string, unknown>>();
-    expect(first.expiresAt).toBe("2026-08-24T00:10:00.000Z");
+    expect(first.expiresAt).toBe("2026-08-24T00:15:00.000Z");
     expect(firstDelivery.otpCode).toMatch(/^\d{6}$/);
     expect(row).toMatchObject({ attempt_count: 0, max_attempts: 5, verifier_algorithm: "PBKDF2-HMAC-SHA-256", verifier_iterations: PARENT_OTP_PBKDF2_ITERATIONS });
     expect(row?.otp_verifier).not.toBe(firstDelivery.otpCode);
@@ -42,7 +42,7 @@ describe("F1C2A Parent OTP challenge", () => {
     const challengesBefore = await count("parent_auth_challenges");
     const unknown = await auth.startParentAuthChallenge(context(), { identifierType: "EMAIL", contactValue: "unknown@example.com", effectiveAt: at });
     expect(unknown.challengeId).toMatch(/-7/);
-    expect(unknown.expiresAt).toBe("2026-08-24T00:10:00.000Z");
+    expect(unknown.expiresAt).toBe("2026-08-24T00:15:00.000Z");
     expect(delivery.deliveries).toHaveLength(0);
     expect(await count("parent_auth_challenges")).toBe(challengesBefore);
     expect(await identityCounts()).toEqual(before);
@@ -86,13 +86,31 @@ describe("F1C2A Parent OTP challenge", () => {
     expect(await count("parent_auth_sessions")).toBe(0);
 
     const expired = await f.auth.startParentAuthChallenge(context(), { identifierType: "PHONE", contactValue: f.contact, effectiveAt: "2026-08-24T01:00:00.000Z" });
-    await expect(f.auth.verifyParentAuthChallenge(context(), { challengeId: expired.challengeId, otpCode: f.delivery.latest()!.otpCode, effectiveAt: "2026-08-24T01:10:00.000Z" }))
+    await expect(f.auth.verifyParentAuthChallenge(context(), { challengeId: expired.challengeId, otpCode: f.delivery.latest()!.otpCode, effectiveAt: "2026-08-24T01:15:00.000Z" }))
       .rejects.toMatchObject({ code: "PARENT_AUTH_CHALLENGE_EXPIRED" });
     const superseded = await f.auth.startParentAuthChallenge(context(), { identifierType: "PHONE", contactValue: f.contact, effectiveAt: "2026-08-24T02:00:00.000Z" });
     const oldOtp = f.delivery.latest()!.otpCode;
     await f.auth.startParentAuthChallenge(context(), { identifierType: "PHONE", contactValue: f.contact, effectiveAt: "2026-08-24T02:01:00.000Z" });
     await expect(f.auth.verifyParentAuthChallenge(context(), { challengeId: superseded.challengeId, otpCode: oldOtp, effectiveAt: "2026-08-24T02:02:00.000Z" }))
       .rejects.toMatchObject({ code: "PARENT_AUTH_CHALLENGE_INVALID" });
+  });
+
+  it("accepts just before the fifteen-minute boundary and expires at equality", async () => {
+    const before = await fixture("ttl-before");
+    const valid = await before.auth.startParentAuthChallenge(context(), { identifierType: "PHONE", contactValue: before.contact, effectiveAt: "2026-08-24T03:00:00.000Z" });
+    await expect(before.auth.verifyParentAuthChallenge(context(), {
+      challengeId: valid.challengeId,
+      otpCode: before.delivery.latest()!.otpCode,
+      effectiveAt: "2026-08-24T03:14:59.999Z",
+    })).resolves.toMatchObject({ principal: { principalType: "PARENT_USER" } });
+
+    const equality = await fixture("ttl-equality");
+    const expired = await equality.auth.startParentAuthChallenge(context(), { identifierType: "PHONE", contactValue: equality.contact, effectiveAt: "2026-08-24T04:00:00.000Z" });
+    await expect(equality.auth.verifyParentAuthChallenge(context(), {
+      challengeId: expired.challengeId,
+      otpCode: equality.delivery.latest()!.otpCode,
+      effectiveAt: "2026-08-24T04:15:00.000Z",
+    })).rejects.toMatchObject({ code: "PARENT_AUTH_CHALLENGE_EXPIRED" });
   });
 });
 

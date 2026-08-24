@@ -9,7 +9,7 @@ readiness_status: APPROVED_NOT_HANDOFF_READY
 canonical_repo: pino-core
 authority: Founder-approved future member authentication and Student-context contract
 surfaces: piner, pino-core, pino-web
-related_adrs: docs/adr/0019-pino-member-authentication-boundary.md
+related_adrs: docs/adr/0019-pino-member-authentication-boundary.md, docs/adr/0031-parent-authentication-and-session-foundation.md, docs/adr/0034-zalo-zbs-parent-otp-delivery.md
 code_modules:
 ---
 
@@ -17,7 +17,7 @@ code_modules:
 
 ## Current authority clarification — F1C2A
 
-ADR 0031 and the Founder-approved F1C2A clarification supersede conflicting shared-active-contact and challenge-lifetime wording below. Current canonical contact authority permits exactly one non-retired owner per `(identifier_type, normalized_value)` while retaining retired history. Parent OTP challenges last ten minutes and allow five failed attempts. F1C2A materializes application and persistence foundations. F1C2B adds the bounded Bearer-based Parent/member HTTP transport described in the runtime handoff without adding Member Content, Piner, or consumer Open Studio operations.
+ADR 0031 and the Founder-approved F1C2A clarification supersede conflicting shared-active-contact wording below. ADR 0034 and the F1C2Z1 clarification align newly issued Parent OTP challenges to fifteen minutes while retaining six digits and five failed attempts. Current canonical contact authority permits exactly one non-retired owner per `(identifier_type, normalized_value)` while retaining retired history. F1C2A materializes application and persistence foundations. F1C2B adds the bounded Bearer-based Parent/member HTTP transport described in the runtime handoff without adding Member Content, Piner, or consumer Open Studio operations. Zalo ZBS Template Message is the approved production PHONE delivery adapter; Parent Auth remains provider-neutral.
 
 ## Intent
 

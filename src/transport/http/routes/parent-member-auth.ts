@@ -1,4 +1,5 @@
 import type { RequestContext } from "../../../app/request-context";
+import { createZaloParentOtpDeliveryAdapter } from "../../../integrations/zalo-oa/zalo-parent-otp-composition";
 import { ParentAuthService } from "../../../modules/identity/application/parent-auth-service";
 import type { ParentOtpDeliveryPort } from "../../../modules/identity/application/parent-otp-delivery-port";
 import { ParentStudentAccessService } from "../../../modules/identity/application/parent-student-access-service";
@@ -39,11 +40,10 @@ export async function parentMemberAuth(
     || url.pathname === STUDENTS_PATH || Boolean(studentMatch);
   if (!matched) return null;
 
-  const services = dependencies ?? defaultDependencies(env);
+  const services = dependencies ?? defaultDependencies(env, context);
   const effectiveAt = services.clock().toISOString();
 
   if (url.pathname === CHALLENGE_PATH && request.method === "POST") {
-    if (env.APP_ENV !== "development") providerUnavailable();
     const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
     exactKeys(body, ["identifierType", "identifierValue"]);
     const result = await services.auth.startParentAuthChallenge(context, {
@@ -115,11 +115,29 @@ export async function parentMemberAuth(
   methodNotAllowed();
 }
 
-function defaultDependencies(env: Env): ParentMemberAuthDependencies {
+interface ZaloParentOtpEnv {
+  ZALO_APP_ID?: string;
+  ZALO_APP_SECRET?: string;
+  ZALO_TOKEN_ENCRYPTION_KEY?: string;
+  ZALO_PARENT_OTP_TEMPLATE_ID?: string;
+}
+
+function defaultDependencies(env: Env, context: RequestContext): ParentMemberAuthDependencies {
   const clock = () => new Date();
+  const zalo = env as Env & ZaloParentOtpEnv;
   const delivery: ParentOtpDeliveryPort = env.APP_ENV === "development"
     ? new LocalParentOtpDeliveryAdapter(env.APP_ENV)
-    : { deliver: () => Promise.reject(new Error("Production Parent OTP delivery is not configured")) };
+    : createZaloParentOtpDeliveryAdapter({
+      db: env.DB,
+      context,
+      config: {
+        appId: zalo.ZALO_APP_ID,
+        appSecret: zalo.ZALO_APP_SECRET,
+        tokenEncryptionKey: zalo.ZALO_TOKEN_ENCRYPTION_KEY,
+        templateId: zalo.ZALO_PARENT_OTP_TEMPLATE_ID,
+      },
+      clock,
+    });
   return {
     auth: new ParentAuthService(env.DB, delivery, clock),
     parents: new ParentUserService(env.DB, clock),
@@ -165,9 +183,6 @@ function invalid(message: string, cause?: unknown): never {
 }
 function memberAuthRequired(): never {
   throw new DomainError({ code: ErrorCode.ParentAuthSessionInvalid, message: "Member authentication is required", category: "unauthorized", httpStatus: 401 });
-}
-function providerUnavailable(): never {
-  throw new DomainError({ code: ErrorCode.ParentAuthDeliveryFailed, message: "Parent authentication delivery is unavailable", category: "infrastructure", httpStatus: 503, retryable: true });
 }
 function methodNotAllowed(): never {
   throw new DomainError({ code: ErrorCode.MethodNotAllowed, message: "Method is not allowed for this Parent/member route", category: "validation", httpStatus: 405 });

@@ -60,7 +60,7 @@ describe("F1C2B public Parent authentication transport", () => {
     const context = createRequestContext("production");
     const request = new Request("https://core.test/v1/parent-auth/challenges", jsonPost({ identifierType: "PHONE", identifierValue: f.contact }));
     let response: Response;
-    try { response = (await parentMemberAuth(request, productionEnv, context, f.dependencies))!; }
+    try { response = (await parentMemberAuth(request, productionEnv, context))!; }
     catch (error) { response = toErrorResponse(error, context.requestId); }
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toMatchObject({ error: { code: "PARENT_AUTH_DELIVERY_FAILED" } });
@@ -87,7 +87,7 @@ describe("F1C2B public Parent authentication transport", () => {
   it("maps expired and unusable challenge failures to the same bounded consumer error", async () => {
     const f = await fixture("challenge-errors");
     const expired = await start(f);
-    f.setAt("2026-08-24T08:10:00.000Z");
+    f.setAt("2026-08-24T08:15:00.000Z");
     const expiredResponse = await f.request(`/v1/parent-auth/challenges/${expired}/verify`, jsonPost({ otp: f.delivery.latest()!.otpCode }));
     f.setAt("2026-08-24T09:00:00.000Z");
     const superseded = await start(f);

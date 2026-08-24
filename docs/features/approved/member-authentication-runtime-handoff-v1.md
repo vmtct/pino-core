@@ -11,13 +11,15 @@ parent_spec: docs/features/approved/member-authentication.md
 related_adrs:
   - docs/adr/0019-pino-member-authentication-boundary.md
   - docs/adr/0031-parent-authentication-and-session-foundation.md
+  - docs/adr/0032-zalo-oa-token-lifecycle.md
+  - docs/adr/0034-zalo-zbs-parent-otp-delivery.md
 ---
 
 # Member Authentication Runtime Handoff v1
 
 ## F1C2A Founder clarification
 
-ADR 0031 and the F1C2A Founder instruction supersede conflicting details in this older broad handoff for the current bounded slice. Active Parent contact ownership is singular, challenge lifetime is ten minutes with five failed attempts, and F1C2A adds no HTTP/cookie/bearer adapter. Provider-neutral delivery, local/test delivery, Parent Session, and current Guardian authorization foundations remain authorized.
+ADR 0031 and the F1C2A Founder instruction supersede conflicting details in this older broad handoff for the current bounded slice. Active Parent contact ownership is singular, and F1C2A adds no HTTP/cookie/bearer adapter. ADR 0034 and F1C2Z1 supersede the earlier challenge lifetime: newly issued challenges last fifteen minutes with five failed attempts. Provider-neutral delivery, local/test delivery, Parent Session, and current Guardian authorization foundations remain authorized.
 
 ## F1C2B transport materialization
 
@@ -34,7 +36,11 @@ Protected routes accept only the strict `Authorization: Bearer <opaque-parent-se
 
 The Student DTO contains only canonical Student ID and display name. F1C2B adds no cookies, refresh tokens, Member Content, Piner, Pass, consumer Open Studio, Parent/Guardian/Student mutation, permission, role, Policy, migration, or binding contract.
 
-Production Parent authentication remains disabled until a real governed OTP delivery adapter is wired. Challenge start and verification also require operational rate/bot protection before production enablement; the five-attempt domain bound is not that operational protection.
+Production Parent authentication remains disabled until the governed Zalo adapter has explicit OA bootstrap and runtime configuration. Challenge start and verification also require operational rate/bot protection before production enablement; the five-attempt domain bound is not that operational protection.
+
+## F1C2Z1 production delivery materialization
+
+Zalo ZBS Template Message is the approved production PHONE delivery infrastructure behind `ParentOtpDeliveryPort`. Template `627390` receives exactly one dynamic key, `otp`, containing the unchanged PINO-generated six-digit code. The canonical Parent Auth challenge lifetime is fifteen minutes, aligned with fixed approved template copy. Zalo delivery obtains OA access authority only through ADR 0032, performs one bounded send attempt without ambiguous-outcome retry, and never uses Zalo UID or provider identity as Parent authority. Production remains disabled until OA bootstrap, explicit non-secret/secret runtime configuration, operational rate/bot protection, and release audit are complete.
 
 ## Purpose
 
@@ -42,7 +48,7 @@ Implement the first governed Piner-cluster runtime slice: provider-neutral OTP a
 
 Parent-spec authority wins if this handoff conflicts with `docs/features/approved/member-authentication.md` or ADR 0019.
 
-This handoff authorizes **local/canonical implementation work only**. It does not authorize production deployment, selection of a production OTP/SMS vendor, migration of Piner UI, or removal of the currently implemented phone + child-DOB login path from a live environment.
+This handoff authorizes **local/canonical implementation work only**. It does not authorize production deployment, remote provider configuration, migration of Piner UI, or removal of the currently implemented phone + child-DOB login path from a live environment.
 
 ## Current-main mismatch being corrected
 
@@ -105,7 +111,7 @@ Required repository authority:
 
 Implementation must branch from **current canonical `main` after the governance reconciliation PR containing this handoff is merged**, not from `feat/piner-content-cms`, the Piner prototype branch, or another legacy branch.
 
-A production OTP provider is a **release prerequisite, not a local implementation prerequisite**. The provider adapter boundary must exist first; production configuration is decided later through release preparation.
+The approved Zalo ZBS provider configuration and OA bootstrap are **release prerequisites, not local implementation prerequisites**. Local and mocked validation must not require live credentials or messages.
 
 ## Module and ownership boundary
 
@@ -398,7 +404,7 @@ No transition reopens a terminal challenge.
 
 Approved v1 security-policy constants for local/canonical implementation:
 
-- challenge maximum lifetime: **5 minutes**;
+- challenge maximum lifetime: **15 minutes**;
 - resend cooldown for the same normalized phone: **60 seconds**;
 - maximum failed verification attempts per challenge: **5**;
 - maximum issued challenges per normalized phone in a rolling hour: **5**.
@@ -495,7 +501,7 @@ Never log/audit:
 Identity/Auth-owned v1 policy constants:
 
 - member session TTL = 90 absolute days;
-- challenge TTL = 5 minutes;
+- challenge TTL = 15 minutes;
 - resend cooldown = 60 seconds;
 - max failed verify attempts = 5;
 - max challenge issues per phone/hour = 5.
@@ -504,7 +510,7 @@ Do not route these through Policy Center in this slice.
 
 ### `DEPLOYMENT_CONFIG`
 
-- production OTP provider selection;
+- approved Zalo ZBS deployment enablement and OA bootstrap;
 - provider credentials/tenant/project IDs;
 - provider endpoints;
 - environment-specific provider binding/secret names;
@@ -618,7 +624,7 @@ Stop and report instead of inventing behavior if:
 - current `main` after reconciliation materially differs from the inspected Identity/session/guardian schema assumed here;
 - another merged feature claims or changes the required migration/session tables in a conflicting way;
 - implementing month/year confirmation requires inventing a birth day or destructive rewrite of canonical DOB;
-- production OTP provider selection becomes necessary to make local/test implementation work;
+- live Zalo provider access becomes necessary to make local/test implementation work;
 - a requested adapter would enable fake OTP in production;
 - shared phone cannot be resolved by exact cardinality without a new Founder recovery decision;
 - an existing live consumer requires immediate destructive change to `/v1/parent-auth/session`;
@@ -630,7 +636,7 @@ Stop and report instead of inventing behavior if:
 
 This implementation slice is done when:
 
-- provider-neutral OTP port + local/test adapter exist;
+- provider-neutral OTP port, local/test adapter, and governed Zalo ZBS production adapter exist;
 - additive migration applies cleanly to a fresh local D1 and passes portability checks;
 - public challenge flow leaks no private identity information;
 - exact-cardinality Parent resolution is enforced;
