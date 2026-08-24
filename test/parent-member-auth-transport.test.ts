@@ -57,7 +57,7 @@ describe("F1C2B public Parent authentication transport", () => {
 
   it("does not expose production provider configuration failure from anonymous challenge start", async () => {
     const f = await fixture("production-disabled");
-    const productionEnv = { DB: db, APP_ENV: "production" } satisfies Env;
+    const productionEnv = { DB: db, APP_ENV: "production" } satisfies Pick<Env, "DB" | "APP_ENV">;
     const context = createRequestContext("production");
     const request = new Request("https://core.test/v1/parent-auth/challenges", jsonPost({ identifierType: "PHONE", identifierValue: f.contact }));
     let response: Response;
@@ -405,7 +405,7 @@ async function transportRequestWithEnvironment(
   init: RequestInit = {},
 ): Promise<Response> {
   const context = createRequestContext(environment);
-  const routeEnv = { DB: db, APP_ENV: environment } satisfies Env;
+  const routeEnv = { DB: db, APP_ENV: environment } satisfies Pick<Env, "DB" | "APP_ENV">;
   try {
     return (await parentMemberAuth(new Request(`https://core.test${path}`, init), routeEnv, context, dependencies))
       ?? new Response(null, { status: 404 });

@@ -33,7 +33,13 @@
     "staging": {
       "name": "pino-core-staging",
       "vars": {
-        "APP_ENV": "staging"
+        "APP_ENV": "staging",
+        "MEMBER_MEDIA_BUCKET_IDENTITY": "pino-member-media-staging",
+        "ZALO_APP_ID": "F1P2_CONFIGURE_ZALO_APP_ID",
+        "ZALO_PARENT_OTP_TEMPLATE_ID": "627390"
+      },
+      "secrets": {
+        "required": ["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY"]
       },
       "observability": {
         "enabled": true,
@@ -43,15 +49,34 @@
         {
           "binding": "DB",
           "database_name": "pino-core-staging",
-          "database_id": "00000000-0000-0000-0000-000000000002",
+          "database_id": "F1P2_PROVISION_STAGING_D1",
           "migrations_dir": "migrations"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "MEDIA",
+          "bucket_name": "pino-media-staging"
+        },
+        {
+          "binding": "STAFF_DOCUMENTS",
+          "bucket_name": "pino-staff-documents-staging"
+        },
+        {
+          "binding": "MEMBER_MEDIA",
+          "bucket_name": "pino-member-media-staging"
         }
       ]
     },
     "production": {
       "name": "pino-core",
       "vars": {
-        "APP_ENV": "production"
+        "APP_ENV": "production",
+        "ZALO_APP_ID": "F1P2_CONFIGURE_PRODUCTION_ZALO_APP_ID",
+        "ZALO_PARENT_OTP_TEMPLATE_ID": "627390"
+      },
+      "secrets": {
+        "required": ["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY"]
       },
       "observability": {
         "enabled": true,

@@ -23,11 +23,6 @@ export interface MemberProtectedPracticeMediaDependencies {
   clock: () => Date;
 }
 
-interface FutureMemberMediaEnv {
-  MEMBER_MEDIA?: R2Bucket;
-  MEMBER_MEDIA_BUCKET_IDENTITY?: string;
-}
-
 export async function memberProtectedPracticeMedia(
   request: Request,
   env: Env,
@@ -69,11 +64,10 @@ function defaults(env: Env): MemberProtectedPracticeMediaDependencies {
   const catalog = new PianoCatalogService(env.DB);
   const progress = new PianoProgressService(env.DB, catalog);
   const access = new PianoContentAccessService(catalog, progress, new MemberContentMembershipReader(env.DB), new MemberContentAuthorityService(env.DB), new PolicyResolver(env.DB));
-  const future = env as Env & FutureMemberMediaEnv;
-  const storage: ProtectedMemberMediaStorage = future.MEMBER_MEDIA
-    ? new R2ProtectedMemberMediaStorage(future.MEMBER_MEDIA)
+  const storage: ProtectedMemberMediaStorage = env.MEMBER_MEDIA
+    ? new R2ProtectedMemberMediaStorage(env.MEMBER_MEDIA)
     : { get: () => Promise.reject(new Error("MEMBER_MEDIA binding is not configured")) };
-  const bucketIdentity = future.MEMBER_MEDIA_BUCKET_IDENTITY?.trim() || null;
+  const bucketIdentity = env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim() || null;
   return {
     resolver: new MemberPrincipalResolver(auth, students),
     media: new ProtectedPracticeMediaService(students, catalog, new SyllabusService(env.DB), access, new MediaAssetService(env.DB), storage, bucketIdentity),

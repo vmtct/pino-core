@@ -20,7 +20,9 @@
     "verify:migrations:portable": "node scripts/verify-migration-portability.mjs",
     "verify:greenfield-rebase": "node test/verify-greenfield-rebase.ts",
     "verify:module-boundaries": "node scripts/verify-module-boundaries.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run verify:feature-contracts && npm run verify:migrations:portable && npm run verify:greenfield-rebase && npm run verify:module-boundaries && npm test"
+    "verify:runtime-config": "node scripts/verify-runtime-environment-config.mjs",
+    "deploy:staging": "node scripts/verify-runtime-environment-config.mjs --require-staging-materialized && wrangler deploy --env staging",
+    "verify": "npm run lint && npm run typecheck && npm run verify:feature-contracts && npm run verify:migrations:portable && npm run verify:greenfield-rebase && npm run verify:module-boundaries && npm run verify:runtime-config && npm test"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
