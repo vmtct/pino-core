@@ -9,7 +9,7 @@ readiness_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Founder-approved member-facing content access, Piano repertoire progression, practice, and curated preview contract
 surfaces: pino-core, piner, pino-team-os
-related_adrs: docs/adr/0030-piano-member-content-and-delivery-topology.md
+related_adrs: docs/adr/0030-piano-member-content-and-delivery-topology.md, docs/adr/0033-protected-member-media-delivery.md
 code_modules:
 ---
 
@@ -64,7 +64,7 @@ Versioned `piano_progression_profiles` own class and milestone count. V1 counts 
 
 ## Practice Pages and free Piano policy
 
-`syllabus_practice_pages` is unique by Syllabus/page number and references authorized sheet/worksheet Media plus layout profile. Layout is a viewer concern; access decisions use domain capabilities.
+`syllabus_practice_pages` is unique by Syllabus/page number and references authorized sheet/worksheet Media, a nullable separately authored right-hand-safe worksheet Media representation, and layout profile. Practice delivery assets are `PROTECTED_MEMBER`; missing right-hand-safe media is unavailable and never falls back to the complete worksheet. Layout is a viewer concern; access decisions use domain capabilities.
 
 Without effective Premium Piano access, Khởi Hành practice/right-hand guidance remains available while left-hand guidance is locked. Hành Trình history/library remains discoverable but practice is locked absent another entitlement/preview. Chuyên Đề remains discoverable where relevant and requires compatible Specialty/Premium/preview Policy for practice. Typed `piano.practice_access.v1` owns these rules.
 

@@ -7,6 +7,7 @@ import { publicOpenStudio } from "./routes/public-open-studio";
 import { parentMemberAuth } from "./routes/parent-member-auth";
 import { memberContentReads } from "./routes/member-content-reads";
 import { memberOpenStudioCommands } from "./routes/member-open-studio-commands";
+import { memberProtectedPracticeMedia } from "./routes/member-protected-practice-media";
 
 export async function route(request: Request, env: Env, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
@@ -16,6 +17,8 @@ export async function route(request: Request, env: Env, context: RequestContext)
   if (publicOpenStudioResponse) return publicOpenStudioResponse;
   const parentMemberResponse = await parentMemberAuth(request, env, context);
   if (parentMemberResponse) return parentMemberResponse;
+  const memberProtectedMediaResponse = await memberProtectedPracticeMedia(request, env, context);
+  if (memberProtectedMediaResponse) return memberProtectedMediaResponse;
   const memberContentResponse = await memberContentReads(request, env, context);
   if (memberContentResponse) return memberContentResponse;
   const memberOpenStudioCommandResponse = await memberOpenStudioCommands(request, env, context);

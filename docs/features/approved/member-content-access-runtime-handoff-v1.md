@@ -45,6 +45,8 @@ Implement tables/fields from ADR 0030 and parent spec with UUIDv7 IDs, status/re
 - Premium grant scope/path shape and valid half-open interval;
 - exactly one ACTIVE preview per Student/Path.
 
+Protected Practice Media uses asset-level `PUBLIC | PROTECTED_MEMBER` delivery classification. New sheet, worksheet, and nullable right-hand-safe worksheet references require ready `PROTECTED_MEMBER` assets. Protected bytes come only from one dedicated private member-media R2 binding whose configured bucket identity must match the Media Asset; they are streamed through the contextual authenticated MEMBER route after current Parent/Student/publication/capability checks. V1 is image-only (`image/webp | image/png | image/jpeg`), same-origin, private/no-store, and has no public/signed URL, raw MediaAsset route, Range, HEAD, CORS, or fallback from missing right-hand-safe media to the full worksheet. Staff ingest, object cutover, bucket creation, and production binding are later rollout work.
+
 Commands: manage/publish/retire repertoire/profile/milestone/spec/practice pages; start/stop progress; achieve/void milestone; issue/revoke temporary grant; assign/replace/convert preview. Queries: evaluate capability; Hành Trình library; repertoire/progress detail; staff learner-content context; authorized Practice Page representation.
 
 Access evaluator output exactly includes resource, `FULL | BASELINE | PARTIAL_PREVIEW | LOCKED_DISCOVERABLE | HIDDEN`, capability decisions, stable reasons, governing Policy/version, and `UPGRADE_PREMIUM | ADD_SPECIALTY | RENEW_SUBSCRIPTION | NONE`. It is pure over canonical inputs/as-of time and mutates no learning/commercial truth.
