@@ -19,6 +19,10 @@ const LOGOUT_PATH = "/v1/member/session/logout";
 const STUDENTS_PATH = "/v1/member/students";
 const MAX_AUTH_BODY_BYTES = 4_096;
 
+type ParentMemberAuthEnv = Pick<Env,
+  "DB" | "APP_ENV" | "ZALO_APP_ID" | "ZALO_APP_SECRET" | "ZALO_TOKEN_ENCRYPTION_KEY" | "ZALO_PARENT_OTP_TEMPLATE_ID"
+>;
+
 export interface ParentMemberAuthDependencies {
   auth: ParentAuthService;
   parents: ParentUserService;
@@ -28,7 +32,7 @@ export interface ParentMemberAuthDependencies {
 
 export async function parentMemberAuth(
   request: Request,
-  env: Env,
+  env: ParentMemberAuthEnv,
   context: RequestContext,
   dependencies?: ParentMemberAuthDependencies,
 ): Promise<Response | null> {
@@ -124,26 +128,18 @@ export async function parentMemberAuth(
   methodNotAllowed();
 }
 
-interface ZaloParentOtpEnv {
-  ZALO_APP_ID?: string;
-  ZALO_APP_SECRET?: string;
-  ZALO_TOKEN_ENCRYPTION_KEY?: string;
-  ZALO_PARENT_OTP_TEMPLATE_ID?: string;
-}
-
-function defaultDependencies(env: Env, context: RequestContext): ParentMemberAuthDependencies {
+function defaultDependencies(env: ParentMemberAuthEnv, context: RequestContext): ParentMemberAuthDependencies {
   const clock = () => new Date();
-  const zalo = env as Env & ZaloParentOtpEnv;
   const delivery: ParentOtpDeliveryPort = env.APP_ENV === "development"
     ? new LocalParentOtpDeliveryAdapter(env.APP_ENV)
     : createZaloParentOtpDeliveryAdapter({
       db: env.DB,
       context,
       config: {
-        appId: zalo.ZALO_APP_ID,
-        appSecret: zalo.ZALO_APP_SECRET,
-        tokenEncryptionKey: zalo.ZALO_TOKEN_ENCRYPTION_KEY,
-        templateId: zalo.ZALO_PARENT_OTP_TEMPLATE_ID,
+        appId: env.ZALO_APP_ID,
+        appSecret: env.ZALO_APP_SECRET,
+        tokenEncryptionKey: env.ZALO_TOKEN_ENCRYPTION_KEY,
+        templateId: env.ZALO_PARENT_OTP_TEMPLATE_ID,
       },
       clock,
     });
@@ -202,7 +198,7 @@ function deliveryFailureHandle(error: unknown): ParentAuthChallengeHandle | null
   if (typeof challengeId !== "string" || typeof expiresAt !== "string") throw error;
   return { challengeId: canonicalId<"parent_auth_challenge">(challengeId), expiresAt };
 }
-function acceptedChallenge(env: Env, auth: ParentAuthService, result: ParentAuthChallengeHandle): Response {
+function acceptedChallenge(env: ParentMemberAuthEnv, auth: ParentAuthService, result: ParentAuthChallengeHandle): Response {
   const developmentOtp = env.APP_ENV === "development" && auth.usesDevelopmentOnlyDelivery()
     ? auth.developmentOtpFor(result.challengeId)
     : null;

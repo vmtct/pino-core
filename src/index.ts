@@ -6,6 +6,7 @@ import { executeWorkforceRequest, type WorkforceRequest, type WorkforceResponse 
 import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
 import { executeBoAccessRequest, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
 import {executeTosLearningRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
+import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOperatorResponse } from "./transport/operations/zalo-oa-operations";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -33,5 +34,11 @@ export class BoAccessControlPlane extends WorkerEntrypoint<Env> {
 
 export class TosLearningControlPlane extends WorkerEntrypoint<Env>{
   async execute(request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{return executeTosLearningRequest(this.env,request,identity);}
+}
+
+export class ZaloOaOperationsControlPlane extends WorkerEntrypoint<Env> {
+  async execute(request: ZaloOaOperatorRequest): Promise<ZaloOaOperatorResponse> {
+    return executeZaloOaOperatorRequest(this.env, request);
+  }
 }
 

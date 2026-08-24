@@ -51,7 +51,7 @@ describe("media foundation", () => {
   });
 
   it("derives an encoded public URL without persisting it", () => {
-    const storage = new R2MediaStorage(env.MEDIA!);
+    const storage = new R2MediaStorage(env.MEDIA);
     expect(publicUrlForMediaAsset({ ...readyAsset(), objectKey: "site/shared/a name.webp" }, storage))
       .toBe("https://assets.pinohouse.art/site/shared/a%20name.webp");
     expect(readyAsset()).not.toHaveProperty("publicUrl");
@@ -65,7 +65,7 @@ describe("media foundation", () => {
   });
 
   it("puts and heads objects through the R2 adapter", async () => {
-    const storage = new R2MediaStorage(env.MEDIA!);
+    const storage = new R2MediaStorage(env.MEDIA);
     const key = `dev/smoke/${createCanonicalId()}.txt`;
     const stored = await storage.put({ objectKey: key, body: "pino", mimeType: "text/plain" });
     expect(stored.objectKey).toBe(key);
