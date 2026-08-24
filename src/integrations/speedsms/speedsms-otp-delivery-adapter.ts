@@ -16,10 +16,20 @@ export type SpeedSmsOtpDeliveryErrorCode =
 
 const SAFE_PROVIDER_CODES = new Set(["007", "008", "009", "101", "105", "110", "113", "300", "500"]);
 
+export interface SpeedSmsProviderTelemetry {
+  httpStatus: number;
+  providerStatus: "success" | "error" | null;
+  providerCode: string | null;
+  transactionPresent: boolean;
+  invalidPhoneContainsTarget: boolean;
+}
+
+export type SpeedSmsProviderTelemetrySink = (telemetry: SpeedSmsProviderTelemetry) => void;
+
 export class SpeedSmsOtpDeliveryError extends Error {
   constructor(
     readonly code: SpeedSmsOtpDeliveryErrorCode,
-    readonly providerCode?: string,
+    readonly telemetry?: SpeedSmsProviderTelemetry,
   ) {
     super(code === "UNSUPPORTED_CHANNEL"
       ? "SpeedSMS OTP delivery does not support this channel"
@@ -41,6 +51,7 @@ export class SpeedSmsOtpDeliveryAdapter implements ParentOtpDeliveryPort {
   constructor(
     private readonly config: SpeedSmsOtpRuntimeConfig,
     private readonly fetcher: Fetcher = fetch,
+    private readonly telemetrySink: SpeedSmsProviderTelemetrySink = () => undefined,
   ) {}
 
   async deliver(input: ParentOtpDelivery): Promise<void> {
@@ -82,9 +93,21 @@ export class SpeedSmsOtpDeliveryAdapter implements ParentOtpDeliveryPort {
 
     let parsed: unknown;
     try { parsed = JSON.parse(body); }
-    catch { fail("PROVIDER_REJECTED"); }
-    const providerCode = safeProviderCode(parsed);
-    if (!response.ok || !documentedSuccess(parsed, phone)) fail("PROVIDER_REJECTED", providerCode);
+    catch {
+      const telemetry = providerTelemetry(response.status, null, phone);
+      this.report(telemetry);
+      fail("PROVIDER_REJECTED", telemetry);
+    }
+    if (!response.ok || !documentedSuccess(parsed, phone)) {
+      const telemetry = providerTelemetry(response.status, parsed, phone);
+      this.report(telemetry);
+      fail("PROVIDER_REJECTED", telemetry);
+    }
+  }
+
+  private report(telemetry: SpeedSmsProviderTelemetry): void {
+    try { this.telemetrySink(telemetry); }
+    catch { /* Diagnostics must not alter delivery behavior. */ }
   }
 }
 
@@ -132,12 +155,27 @@ function transactionPresent(value: unknown): boolean {
     || (typeof value === "string" && value.length >= 1 && value.length <= 256 && value.trim() === value);
 }
 
-function safeProviderCode(value: unknown): string | undefined {
-  if (!isRecord(value)) return undefined;
+function providerTelemetry(httpStatus: number, value: unknown, targetPhone: string): SpeedSmsProviderTelemetry {
+  const data = isRecord(value) && isRecord(value.data) ? value.data : null;
+  const invalidPhone = data && Array.isArray(data.invalidPhone)
+    ? data.invalidPhone
+    : isRecord(value) && Array.isArray(value.invalidPhone) ? value.invalidPhone : [];
+  return {
+    httpStatus,
+    providerStatus: isRecord(value) && (value.status === "success" || value.status === "error") ? value.status : null,
+    providerCode: safeProviderCode(value),
+    transactionPresent: data !== null && transactionPresent(data.tranId),
+    invalidPhoneContainsTarget: invalidPhone.some((phone) => phone === targetPhone),
+  };
+}
+
+function safeProviderCode(value: unknown): string | null {
+  if (!isRecord(value)) return null;
   const code = typeof value.code === "number" && Number.isSafeInteger(value.code)
     ? String(value.code)
     : typeof value.code === "string" && value.code.trim() === value.code ? value.code : undefined;
-  return code !== undefined && SAFE_PROVIDER_CODES.has(code) ? code : undefined;
+  if (code === "00") return code;
+  return code !== undefined && SAFE_PROVIDER_CODES.has(code) ? code : null;
 }
 
 function hasControlCharacter(value: string): boolean {
@@ -171,6 +209,6 @@ async function readBoundedBody(response: Response, maximumBytes = 16_384): Promi
   }
 }
 
-function fail(code: SpeedSmsOtpDeliveryErrorCode, providerCode?: string): never {
-  throw new SpeedSmsOtpDeliveryError(code, providerCode);
+function fail(code: SpeedSmsOtpDeliveryErrorCode, telemetry?: SpeedSmsProviderTelemetry): never {
+  throw new SpeedSmsOtpDeliveryError(code, telemetry);
 }

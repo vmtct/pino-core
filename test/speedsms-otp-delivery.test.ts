@@ -7,6 +7,7 @@ import {
   SPEEDSMS_SMS_ENDPOINT,
   SpeedSmsOtpDeliveryAdapter,
   SpeedSmsOtpDeliveryError,
+  type SpeedSmsProviderTelemetry,
 } from "../src/integrations/speedsms/speedsms-otp-delivery-adapter";
 import { ZaloTemplateOtpDeliveryAdapter } from "../src/integrations/zalo-oa/zalo-template-otp-delivery-adapter";
 import type { ParentOtpDelivery } from "../src/modules/identity/domain/parent-auth";
@@ -41,16 +42,43 @@ describe("SpeedSMS Parent OTP delivery", () => {
 
   it("accepts only the complete documented success shape", async () => {
     await expect(adapter(() => Promise.resolve(success())).deliver(delivery())).resolves.toBeUndefined();
-    await expect(adapter(() => Promise.resolve(success({ invalidPhone: [LOCAL_PHONE] }))).deliver(delivery()))
+    const telemetry = vi.fn<(value: SpeedSmsProviderTelemetry) => void>();
+    await expect(adapter(() => Promise.resolve(success({ invalidPhone: [LOCAL_PHONE] })), telemetry).deliver(delivery()))
       .rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
+    expect(telemetry).toHaveBeenCalledWith({
+      httpStatus: 200,
+      providerStatus: "success",
+      providerCode: "00",
+      transactionPresent: true,
+      invalidPhoneContainsTarget: true,
+    });
     await expect(adapter(() => Promise.resolve(response({ status: "success", code: "00", data: { invalidPhone: [] } }))).deliver(delivery()))
       .rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
   });
 
-  it.each(["300", "009"])("bounds known provider rejection code %s", async (code) => {
-    const result = adapter(() => Promise.resolve(response({ status: "error", code, message: "provider detail must not escape" })));
-    await expect(result.deliver(delivery())).rejects.toMatchObject({ code: "PROVIDER_REJECTED", providerCode: code });
-    await expect(result.deliver(delivery())).rejects.not.toThrow("provider detail must not escape");
+  it.each(["007", "008", "009", "101", "105", "110", "113", "300", "500"])("distinguishes safe provider rejection code %s", async (code) => {
+    const telemetry = vi.fn<(value: SpeedSmsProviderTelemetry) => void>();
+    const result = adapter(
+      () => Promise.resolve(response({ status: "error", code, message: "provider detail must not escape" }, 400)),
+      telemetry,
+    );
+    await expect(result.deliver(delivery())).rejects.toMatchObject({
+      code: "PROVIDER_REJECTED",
+      telemetry: {
+        httpStatus: 400,
+        providerStatus: "error",
+        providerCode: code,
+        transactionPresent: false,
+        invalidPhoneContainsTarget: false,
+      },
+    });
+    expect(telemetry).toHaveBeenCalledWith({
+      httpStatus: 400,
+      providerStatus: "error",
+      providerCode: code,
+      transactionPresent: false,
+      invalidPhoneContainsTarget: false,
+    });
   });
 
   it("maps transport exceptions and timeouts to SEND_FAILED", async () => {
@@ -68,8 +96,16 @@ describe("SpeedSMS Parent OTP delivery", () => {
     ["malformed JSON", "{"],
     ["non-JSON", "not json"],
   ])("fails closed for %s", async (_label, body) => {
-    await expect(adapter(() => Promise.resolve(new Response(body, { status: 200 }))).deliver(delivery()))
+    const telemetry = vi.fn<(value: SpeedSmsProviderTelemetry) => void>();
+    await expect(adapter(() => Promise.resolve(new Response(body, { status: 200 })), telemetry).deliver(delivery()))
       .rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
+    expect(telemetry).toHaveBeenCalledWith({
+      httpStatus: 200,
+      providerStatus: null,
+      providerCode: null,
+      transactionPresent: false,
+      invalidPhoneContainsTarget: false,
+    });
   });
 
   it("rejects unsupported channels locally without network", async () => {
@@ -100,9 +136,18 @@ describe("SpeedSMS Parent OTP delivery", () => {
   });
 
   it("never exposes the token, OTP, full phone, authorization value, or provider body in errors", async () => {
+    const telemetry = vi.fn<(value: SpeedSmsProviderTelemetry) => void>();
     let error: unknown;
     try {
-      await adapter(() => Promise.resolve(response({ status: "error", code: "500", message: `${ACCESS_TOKEN}:${OTP}:${LOCAL_PHONE}` }))).deliver(delivery());
+      await adapter(
+        () => Promise.resolve(response({
+          status: "error",
+          code: "500",
+          message: `${ACCESS_TOKEN}:${OTP}:${LOCAL_PHONE}`,
+          invalidPhone: [LOCAL_PHONE],
+        })),
+        telemetry,
+      ).deliver(delivery());
     } catch (caught) { error = caught; }
     expect(error).toBeInstanceOf(SpeedSmsOtpDeliveryError);
     const serialized = JSON.stringify(error);
@@ -110,6 +155,13 @@ describe("SpeedSMS Parent OTP delivery", () => {
     expect(`${String(error)}${serialized}`).not.toContain(OTP);
     expect(`${String(error)}${serialized}`).not.toContain(LOCAL_PHONE);
     expect(`${String(error)}${serialized}`).not.toContain("Basic");
+    const diagnostic = JSON.stringify(telemetry.mock.calls);
+    expect(diagnostic).toContain('"providerCode":"500"');
+    expect(diagnostic).toContain('"invalidPhoneContainsTarget":true');
+    expect(diagnostic).not.toContain(ACCESS_TOKEN);
+    expect(diagnostic).not.toContain(OTP);
+    expect(diagnostic).not.toContain(LOCAL_PHONE);
+    expect(diagnostic).not.toContain("provider detail");
   });
 });
 
@@ -125,6 +177,34 @@ describe("Parent OTP provider composition", () => {
     expect(deliveryPort).toBeInstanceOf(SpeedSmsOtpDeliveryAdapter);
     await expect(deliveryPort.deliver(delivery())).resolves.toBeUndefined();
     expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it("logs only bounded safe telemetry for staging provider rejection", async () => {
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    try {
+      const deliveryPort = createParentOtpDeliveryAdapter({
+        db: {} as D1Database,
+        context: createRequestContext("staging"),
+        config: { provider: "speedsms", speedSmsAccessToken: ACCESS_TOKEN },
+        fetcher: () => Promise.resolve(response({
+          status: "error",
+          code: "105",
+          message: `${ACCESS_TOKEN}:${OTP}:${LOCAL_PHONE}`,
+        }, 400)),
+      });
+      await expect(deliveryPort.deliver(delivery())).rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
+      expect(warning).toHaveBeenCalledWith("speedsms_parent_otp_delivery_rejected", {
+        httpStatus: 400,
+        providerStatus: "error",
+        providerCode: "105",
+        transactionPresent: false,
+        invalidPhoneContainsTarget: false,
+      });
+      const logged = JSON.stringify(warning.mock.calls);
+      expect(logged).not.toContain(ACCESS_TOKEN);
+      expect(logged).not.toContain(OTP);
+      expect(logged).not.toContain(LOCAL_PHONE);
+    } finally { warning.mockRestore(); }
   });
 
   it("retains Zalo as a supported provider", () => {
@@ -146,8 +226,11 @@ describe("Parent OTP provider composition", () => {
   });
 });
 
-function adapter(fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>): SpeedSmsOtpDeliveryAdapter {
-  return new SpeedSmsOtpDeliveryAdapter(config(), fetcher);
+function adapter(
+  fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
+  telemetry?: (value: SpeedSmsProviderTelemetry) => void,
+): SpeedSmsOtpDeliveryAdapter {
+  return new SpeedSmsOtpDeliveryAdapter(config(), fetcher, telemetry);
 }
 
 function config(overrides: Partial<ConstructorParameters<typeof SpeedSmsOtpDeliveryAdapter>[0]> = {}) {
