@@ -1,0 +1,12 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "compatibility_date": "2026-08-13",
+  "services": [
+    {
+      "binding": "ZALO_OA_OPERATIONS",
+      "service": "pino-core-staging",
+      "entrypoint": "ZaloOaOperationsControlPlane",
+      "remote": true
+    }
+  ]
+}
