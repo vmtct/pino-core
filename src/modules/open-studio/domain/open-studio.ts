@@ -10,6 +10,7 @@ export type OpenStudioPassClass="MONTHLY_PATH"|"BRING_A_FRIEND";
 export type OpenStudioWindowPhase="BEFORE_WINDOW"|"OPEN"|"AFTER_WINDOW";
 export type OpenStudioClaimStatus="RESERVED"|"CONSUMED"|"RELEASED";
 export type OpenStudioParticipantMode="OWNER"|"SIBLING"|"GUEST";
+export type OpenStudioCommandActor={type:"ACCESS_USER";id:CanonicalId<"access_user">}|{type:"PARENT_USER";id:CanonicalId<"parent_user">};
 export type OpenStudioClaimEligibilityReason="PASS_NOT_EFFECTIVE"|"PASS_ALREADY_RESERVED"|"PASS_CONSUMED"|"WRONG_CENTER"|"WRONG_PATH"|"EXPERIENCE_NOT_ALLOWED"|"PARTICIPANT_MODE_NOT_ALLOWED"|"SAME_PATH_PREMIUM_CAO_CAP"|"LISTING_NOT_BOOKABLE"|"CAPACITY_HARD_BLOCKED";
 export type OpenStudioListingId=CanonicalId<"open_studio_listing">;
 export type OpenStudioPassId=CanonicalId<"open_studio_pass">;

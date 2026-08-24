@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0034_zalo_oa_token_lifecycle.sql");
+assert.equal(migrationNames.at(-1), "0035_open_studio_parent_actor_provenance.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -18,7 +18,8 @@ verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
-console.log("Verified fresh 0001..0034, representative 0016 -> ... -> 0034, post-A0 -> 0034, populated post-A2 -> 0034, populated post-B1 -> 0034, and populated 0030 -> 0034 paths.");
+verifyPopulated0034ClaimUpgrade();
+console.log("Verified fresh 0001..0035, representative 0016 -> ... -> 0035, post-A0 -> 0035, populated post-A2 -> 0035, populated post-B1 -> 0035, populated 0030 -> 0035, and populated 0034 -> 0035 Claim provenance paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
@@ -84,6 +85,7 @@ function verifyRepresentativeUpgrade() {
   assertF1C2ABoundary(db);
   db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
   assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -128,6 +130,7 @@ function verifyPostA0Upgrade() {
   assertF1C2ABoundary(db);
   db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
   assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.close();
 }
 
@@ -177,6 +180,7 @@ function verifyPopulatedA2Upgrade() {
   assertF1C2ABoundary(db);
   db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
   assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.close();
 }
 
@@ -212,6 +216,7 @@ function verifyPostA3Upgrade() {
   assertF1C2ABoundary(db);
   db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
   assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.close();
 }
 
@@ -265,11 +270,40 @@ function verifyPopulatedC0Upgrade(){
   assertF1C2ABoundary(db);
   db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
   assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   assert.equal(scalar(db,"SELECT count(*) FROM parent_users") + scalar(db,"SELECT count(*) FROM parent_contact_identifiers") + scalar(db,"SELECT count(*) FROM guardian_relationships"),identityBeforeAuth);
   assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
   assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=?",id(623)),1);
   assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=? AND record_state='ACTIVE' AND state_changed_at IS NULL",id(623)),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  db.close();
+}
+
+function verifyPopulated0034ClaimUpgrade(){
+  const db=new DatabaseSync(":memory:"),id=(n:number)=>`00000000-0000-7000-8000-${String(n).padStart(12,"0")}`,at="2026-08-23T00:00:00.000Z";
+  db.exec(`
+    CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE parent_users(id TEXT PRIMARY KEY);
+    CREATE TABLE open_studio_passes(id TEXT PRIMARY KEY); CREATE TABLE open_studio_listings(id TEXT PRIMARY KEY); CREATE TABLE sessions(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE bookings(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE registrations(id TEXT PRIMARY KEY,status TEXT,no_show_recorded_at TEXT);
+    CREATE TABLE student_profiles(id TEXT PRIMARY KEY); CREATE TABLE session_participations(id TEXT,booking_id TEXT,registration_id TEXT);
+    CREATE TABLE open_studio_pass_claims(id TEXT PRIMARY KEY,open_studio_pass_id TEXT,open_studio_listing_id TEXT,participant_mode TEXT,booking_id TEXT,registration_id TEXT,student_profile_id TEXT,status TEXT,claimed_at TEXT,claimed_by_user_id TEXT,released_at TEXT,released_by_user_id TEXT,release_reason TEXT,consumed_at TEXT,consumption_reason TEXT,created_at TEXT);
+    INSERT INTO access_users VALUES('${id(701)}');
+    INSERT INTO open_studio_passes VALUES('${id(702)}'),('${id(703)}');
+    INSERT INTO open_studio_listings VALUES('${id(704)}');
+    INSERT INTO bookings VALUES('${id(705)}','CONFIRMED'),('${id(706)}','CANCELLED');
+    INSERT INTO student_profiles VALUES('${id(707)}'),('${id(708)}');
+    INSERT INTO open_studio_pass_claims VALUES('${id(709)}','${id(702)}','${id(704)}','OWNER','${id(705)}',NULL,'${id(707)}','RESERVED','${at}','${id(701)}',NULL,NULL,NULL,NULL,NULL,'${at}');
+    INSERT INTO open_studio_pass_claims VALUES('${id(710)}','${id(703)}','${id(704)}','OWNER','${id(706)}',NULL,'${id(708)}','RELEASED','${at}','${id(701)}','2026-08-23T01:00:00.000Z','${id(701)}','Historical Staff release',NULL,NULL,'${at}');
+  `);
+  const bookingCount=scalar(db,"SELECT count(*) FROM bookings"),passCount=scalar(db,"SELECT count(*) FROM open_studio_passes");
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
+  assert.deepEqual(db.prepare("SELECT status,reserved_actor_type,reserved_actor_id,released_actor_type,released_actor_id FROM open_studio_pass_claims ORDER BY id").all().map(row=>({...row})),[
+    {status:"RESERVED",reserved_actor_type:"ACCESS_USER",reserved_actor_id:id(701),released_actor_type:null,released_actor_id:null},
+    {status:"RELEASED",reserved_actor_type:"ACCESS_USER",reserved_actor_id:id(701),released_actor_type:"ACCESS_USER",released_actor_id:id(701)},
+  ]);
+  assert.equal(scalar(db,"SELECT count(*) FROM open_studio_pass_claims"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM bookings"),bookingCount);
+  assert.equal(scalar(db,"SELECT count(*) FROM open_studio_passes"),passCount);
   db.close();
 }
 
