@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0033_parent_authentication_session_foundation.sql");
+assert.equal(migrationNames.at(-1), "0034_zalo_oa_token_lifecycle.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -18,13 +18,13 @@ verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
-console.log("Verified fresh 0001..0033, representative 0016 -> ... -> 0033, post-A0 -> 0033, populated post-A2 -> 0033, populated post-B1 -> 0033, and populated 0030 -> 0033 paths.");
+console.log("Verified fresh 0001..0034, representative 0016 -> ... -> 0034, post-A0 -> 0034, populated post-A2 -> 0034, populated post-B1 -> 0034, and populated 0030 -> 0034 paths.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames) db.exec(requiredMigration(name));
   assertE0Boundary(db);
-  assertF1C2ABoundary(db);
+  assertF1C2Z0Boundary(db);
   db.close();
 }
 
@@ -82,6 +82,8 @@ function verifyRepresentativeUpgrade() {
   assertE0Boundary(db);
   db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
   assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -124,6 +126,8 @@ function verifyPostA0Upgrade() {
   assertE0Boundary(db);
   db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
   assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
   db.close();
 }
 
@@ -171,6 +175,8 @@ function verifyPopulatedA2Upgrade() {
   assertE0Boundary(db);
   db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
   assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
   db.close();
 }
 
@@ -204,6 +210,8 @@ function verifyPostA3Upgrade() {
   assertE0Boundary(db);
   db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
   assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
   db.close();
 }
 
@@ -255,6 +263,8 @@ function verifyPopulatedC0Upgrade(){
   const identityBeforeAuth = scalar(db,"SELECT count(*) FROM parent_users") + scalar(db,"SELECT count(*) FROM parent_contact_identifiers") + scalar(db,"SELECT count(*) FROM guardian_relationships");
   db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
   assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
   assert.equal(scalar(db,"SELECT count(*) FROM parent_users") + scalar(db,"SELECT count(*) FROM parent_contact_identifiers") + scalar(db,"SELECT count(*) FROM guardian_relationships"),identityBeforeAuth);
   assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
   assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=?",id(623)),1);
@@ -412,6 +422,15 @@ function assertF1C2ABoundary(db:DatabaseSync){
   for(const table of ["parent_auth_challenges","parent_auth_sessions"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
   for(const trigger of ["parent_auth_challenge_contact_owner_insert","parent_auth_challenge_update_guard","parent_auth_challenge_delete_guard","parent_auth_session_challenge_owner_insert","parent_auth_session_update_guard","parent_auth_session_delete_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_parent_auth_challenge_one_open_contact'"),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertF1C2Z0Boundary(db:DatabaseSync){
+  assertF1C2ABoundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='zalo_oa_token_states'"),1,"zalo_oa_token_states missing");
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('zalo_oa_token_states') WHERE name IN ('access_token_ciphertext','access_token_iv','refresh_token_ciphertext','refresh_token_iv','access_expires_at','token_version','refresh_lease_id','refresh_lease_expires_at')"),8);
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('zalo_oa_token_states') WHERE name IN ('access_token','refresh_token','refresh_expires_at')"),0);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('zalo_oa_token_state_update_guard','zalo_oa_token_state_delete_guard')"),2);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }
 
