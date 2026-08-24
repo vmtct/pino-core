@@ -13,6 +13,7 @@ import {
   type ParentAuthChallengeId,
   type ParentAuthSessionId,
   type ParentAuthSessionIssuance,
+  type ParentAuthSessionSummary,
   type ParentPrincipal,
 } from "../domain/parent-auth";
 import { normalizeParentContact, type ParentContactIdentifierType } from "../domain/parent-user";
@@ -202,6 +203,17 @@ export class ParentAuthService {
     if (at >= row.expires_at) sessionExpired();
     if (row.parent_status !== "ACTIVE") sessionInvalid();
     return { principalType: "PARENT_USER", parentUserId: parseCanonicalId(row.parent_user_id), sessionId: parseCanonicalId(row.id) };
+  }
+
+  async getParentSessionSummary(principal: ParentPrincipal): Promise<ParentAuthSessionSummary> {
+    const row = await this.session(principal.sessionId);
+    if (!row || row.parent_user_id !== principal.parentUserId) sessionInvalid();
+    return {
+      sessionId: parseCanonicalId(row.id),
+      parentUserId: parseCanonicalId(row.parent_user_id),
+      issuedAt: row.issued_at,
+      expiresAt: row.expires_at,
+    };
   }
 
   async revokeParentSession(context: RequestContext, principal: ParentPrincipal, input: RevokeParentSessionInput): Promise<{ sessionId: ParentAuthSessionId; revokedAt: string }> {

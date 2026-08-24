@@ -4,6 +4,7 @@ import { live, ready } from "./routes/health";
 import type { RequestContext } from "../../app/request-context";
 import { teamAccess } from "./routes/team-access";
 import { publicOpenStudio } from "./routes/public-open-studio";
+import { parentMemberAuth } from "./routes/parent-member-auth";
 
 export async function route(request: Request, env: Env, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
@@ -11,6 +12,8 @@ export async function route(request: Request, env: Env, context: RequestContext)
   if (url.pathname === "/health/ready" && request.method === "GET") return ready(env.DB);
   const publicOpenStudioResponse = await publicOpenStudio(request, env, context);
   if (publicOpenStudioResponse) return publicOpenStudioResponse;
+  const parentMemberResponse = await parentMemberAuth(request, env, context);
+  if (parentMemberResponse) return parentMemberResponse;
   if (
     url.pathname === "/v1/parent-auth/session"
     || url.pathname.startsWith("/v1/open-studio/")

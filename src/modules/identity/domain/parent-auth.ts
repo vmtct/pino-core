@@ -27,6 +27,13 @@ export interface ParentAuthSessionIssuance {
   principal: ParentPrincipal;
 }
 
+export interface ParentAuthSessionSummary {
+  sessionId: ParentAuthSessionId;
+  parentUserId: ParentUserId;
+  issuedAt: string;
+  expiresAt: string;
+}
+
 export interface AccessibleStudentSummary {
   id: CanonicalId<"student_profile">;
   displayName: string;

@@ -17,7 +17,7 @@ code_modules:
 
 ## Current authority clarification — F1C2A
 
-ADR 0031 and the Founder-approved F1C2A clarification supersede conflicting shared-active-contact and challenge-lifetime wording below. Current canonical contact authority permits exactly one non-retired owner per `(identifier_type, normalized_value)` while retaining retired history. Parent OTP challenges last ten minutes and allow five failed attempts. F1C2A materializes application and persistence foundations only; Parent/member HTTP transport remains F1C2B scope.
+ADR 0031 and the Founder-approved F1C2A clarification supersede conflicting shared-active-contact and challenge-lifetime wording below. Current canonical contact authority permits exactly one non-retired owner per `(identifier_type, normalized_value)` while retaining retired history. Parent OTP challenges last ten minutes and allow five failed attempts. F1C2A materializes application and persistence foundations. F1C2B adds the bounded Bearer-based Parent/member HTTP transport described in the runtime handoff without adding Member Content, Piner, or consumer Open Studio operations.
 
 ## Intent
 

@@ -19,6 +19,23 @@ related_adrs:
 
 ADR 0031 and the F1C2A Founder instruction supersede conflicting details in this older broad handoff for the current bounded slice. Active Parent contact ownership is singular, challenge lifetime is ten minutes with five failed attempts, and F1C2A adds no HTTP/cookie/bearer adapter. Provider-neutral delivery, local/test delivery, Parent Session, and current Guardian authorization foundations remain authorized.
 
+## F1C2B transport materialization
+
+F1C2B exposes only this public/member route matrix:
+
+- `POST /v1/parent-auth/challenges` — generic accepted challenge handle for known and unknown contacts;
+- `POST /v1/parent-auth/challenges/:challengeId/verify` — bounded verification result containing the opaque Parent Session token once;
+- `GET /v1/member/session` — current Parent principal and absolute Session summary;
+- `POST /v1/member/session/logout` — replay-safe revocation of the authenticated current Session;
+- `GET /v1/member/students` — current authorized Student selector;
+- `GET /v1/member/students/:studentId` — current Parent-to-Student authorization proof and the same minimal Student DTO.
+
+Protected routes accept only the strict `Authorization: Bearer <opaque-parent-session-token>` contract. They never accept Parent identity from headers, query, or body, and they do not fall back to Cloudflare Access/Staff identity. Invalid, unknown, expired, and revoked Session secrets map to one consumer-visible authentication failure. Student authorization is re-evaluated from current effective Guardian relationships for each request.
+
+The Student DTO contains only canonical Student ID and display name. F1C2B adds no cookies, refresh tokens, Member Content, Piner, Pass, consumer Open Studio, Parent/Guardian/Student mutation, permission, role, Policy, migration, or binding contract.
+
+Production Parent authentication remains disabled until a real governed OTP delivery adapter is wired. Challenge start and verification also require operational rate/bot protection before production enablement; the five-attempt domain bound is not that operational protection.
+
 ## Purpose
 
 Implement the first governed Piner-cluster runtime slice: provider-neutral OTP authentication, PINO-owned 90-day member sessions, current Parent→Student authorization, and authenticated month/year Birth Profile confirmation.

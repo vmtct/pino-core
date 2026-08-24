@@ -14,6 +14,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { commandReplayEvidence } from "../../command-replay-evidence";
+import { boundedObjectBody, exactKeys } from "../bounded-json-body";
 
 const COLLECTION_PATH = "/v1/open-studio/listings";
 const ACQUISITION_PATH = "/v1/open-studio/public-acquisitions";
@@ -100,8 +101,8 @@ export async function publicOpenStudio(
   }
 
   if (isAcquisition && request.method === "POST") {
-    const body = await boundedObjectBody(request);
-    exactKeys(body, ["listingId", "displayName", "birthYear", "birthMonth", "birthDay", "birthPrecision", "guardianDisplayName", "contactType", "contactValue"]);
+    const body = await boundedObjectBody(request, MAX_REQUEST_BYTES);
+    exactKeys(body, ["listingId", "displayName", "birthYear", "birthMonth", "birthDay", "birthPrecision", "guardianDisplayName", "contactType", "contactValue"], "Public acquisition contains unsupported fields");
     const registrationDetails = registrationInput(body);
     const replay = await commandReplayEvidence({ method: request.method, path: url.pathname, idempotencyKey: request.headers.get("Idempotency-Key"), body });
     const service = new OpenStudioClaimAdmissionService(
@@ -180,36 +181,6 @@ function registrationInput(body: Record<string, unknown>): RegistrationDetails {
     contactType: contactType(body.contactType),
     contactValue: string(body.contactValue),
   };
-}
-
-async function boundedObjectBody(request: Request): Promise<Record<string, unknown>> {
-  const declaredLength = Number(request.headers.get("content-length") ?? "0");
-  if (Number.isFinite(declaredLength) && declaredLength > MAX_REQUEST_BYTES) invalid("Request body is too large");
-  if (!request.body) invalid("Request body must be valid JSON");
-  const reader = request.body.getReader();
-  const decoder = new TextDecoder();
-  let bytes = 0;
-  let text = "";
-  while (true) {
-    const chunk = await reader.read();
-    if (chunk.done) break;
-    bytes += chunk.value.byteLength;
-    if (bytes > MAX_REQUEST_BYTES) {
-      await reader.cancel();
-      invalid("Request body is too large");
-    }
-    text += decoder.decode(chunk.value, { stream: true });
-  }
-  text += decoder.decode();
-  let value: unknown;
-  try { value = JSON.parse(text); } catch { invalid("Request body must be valid JSON"); }
-  if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Request body must be an object");
-  return value as Record<string, unknown>;
-}
-
-function exactKeys(body: Record<string, unknown>, allowed: readonly string[]): void {
-  const extras = Object.keys(body).filter((key) => !allowed.includes(key));
-  if (extras.length > 0) invalid("Public acquisition contains unsupported fields");
 }
 
 function canonicalId<T extends string>(value: string): CanonicalId<T> {
