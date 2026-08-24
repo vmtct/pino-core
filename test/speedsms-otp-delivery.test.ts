@@ -9,6 +9,7 @@ import {
   SpeedSmsOtpDeliveryError,
   type SpeedSmsProviderTelemetry,
 } from "../src/integrations/speedsms/speedsms-otp-delivery-adapter";
+import type { SpeedSmsTransportTelemetry } from "../src/integrations/speedsms/speedsms-http-transport";
 import { ZaloTemplateOtpDeliveryAdapter } from "../src/integrations/zalo-oa/zalo-template-otp-delivery-adapter";
 import type { ParentOtpDelivery } from "../src/modules/identity/domain/parent-auth";
 import { parseCanonicalId } from "../src/platform/ids/canonical-id";
@@ -26,7 +27,9 @@ describe("SpeedSMS Parent OTP delivery", () => {
 
     expect(fetcher).toHaveBeenCalledOnce();
     const [endpoint, init] = fetcher.mock.calls[0]!;
-    expect(endpoint).toBe(SPEEDSMS_SMS_ENDPOINT);
+    expect(endpoint).toBeInstanceOf(URL);
+    if (!(endpoint instanceof URL)) throw new Error("expected URL request input");
+    expect(endpoint.href).toBe(SPEEDSMS_SMS_ENDPOINT);
     expect(init?.method).toBe("POST");
     expect(new Headers(init?.headers).get("Authorization")).toBe(`Basic ${btoa(`${ACCESS_TOKEN}:x`)}`);
     expect(new Headers(init?.headers).get("Content-Type")).toBe("application/json");
@@ -82,14 +85,30 @@ describe("SpeedSMS Parent OTP delivery", () => {
   });
 
   it("maps transport exceptions and timeouts to SEND_FAILED", async () => {
-    await expect(adapter(() => Promise.reject(new Error("network contained sensitive detail"))).deliver(delivery()))
+    const rejected = vi.fn<(value: SpeedSmsTransportTelemetry) => void>();
+    await expect(adapter(
+      () => Promise.reject(new TypeError("network contained sensitive detail")),
+      undefined,
+      rejected,
+    ).deliver(delivery()))
       .rejects.toMatchObject({ code: "SEND_FAILED" });
+    expect(rejected).toHaveBeenCalledWith({ stage: "FETCH_REJECTED", errorClass: "TYPE_ERROR", timeoutTriggered: false });
+    const timedOut = vi.fn<(value: SpeedSmsTransportTelemetry) => void>();
     const timed = new SpeedSmsOtpDeliveryAdapter(config({ timeoutMs: 100 }), async (input, init) => {
       void input;
       await new Promise<void>((_resolve, reject) => init?.signal?.addEventListener("abort", () => reject(new Error("aborted")), { once: true }));
       throw new Error("unreachable");
-    });
+    }, undefined, timedOut);
     await expect(timed.deliver(delivery())).rejects.toMatchObject({ code: "SEND_FAILED" });
+    expect(timedOut).toHaveBeenCalledWith({ stage: "FETCH_REJECTED", errorClass: "ABORT", timeoutTriggered: true });
+  });
+
+  it("distinguishes response receipt from a response-body stream failure", async () => {
+    const transport = vi.fn<(value: SpeedSmsTransportTelemetry) => void>();
+    const body = new ReadableStream<Uint8Array>({ start(controller) { controller.error(new TypeError("body stream failed")); } });
+    await expect(adapter(() => Promise.resolve(new Response(body, { status: 502 })), undefined, transport).deliver(delivery()))
+      .rejects.toMatchObject({ code: "SEND_FAILED" });
+    expect(transport).toHaveBeenCalledWith({ stage: "RESPONSE_RECEIVED", errorClass: "TYPE_ERROR", timeoutTriggered: false });
   });
 
   it.each([
@@ -229,8 +248,9 @@ describe("Parent OTP provider composition", () => {
 function adapter(
   fetcher: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>,
   telemetry?: (value: SpeedSmsProviderTelemetry) => void,
+  transportTelemetry?: (value: SpeedSmsTransportTelemetry) => void,
 ): SpeedSmsOtpDeliveryAdapter {
-  return new SpeedSmsOtpDeliveryAdapter(config(), fetcher, telemetry);
+  return new SpeedSmsOtpDeliveryAdapter(config(), fetcher, telemetry, transportTelemetry);
 }
 
 function config(overrides: Partial<ConstructorParameters<typeof SpeedSmsOtpDeliveryAdapter>[0]> = {}) {

@@ -6,6 +6,7 @@ import {
   SpeedSmsOtpDeliveryAdapter,
   type SpeedSmsProviderTelemetry,
 } from "../speedsms/speedsms-otp-delivery-adapter";
+import type { SpeedSmsTransportTelemetry } from "../speedsms/speedsms-http-transport";
 import { createZaloParentOtpDeliveryAdapter, type ZaloParentOtpRuntimeConfig } from "../zalo-oa/zalo-parent-otp-composition";
 
 export type ParentOtpProvider = "speedsms" | "zalo";
@@ -29,7 +30,9 @@ export function createParentOtpDeliveryAdapter(input: {
       accessToken: input.config.speedSmsAccessToken,
       smsType: SPEEDSMS_PARENT_OTP_SMS_TYPE,
       sender: SPEEDSMS_PARENT_OTP_SENDER,
-    }, input.fetcher, input.context.environment === "staging" ? stagingDiagnostic : undefined);
+    }, input.fetcher,
+    input.context.environment === "staging" ? stagingDiagnostic : undefined,
+    input.context.environment === "staging" ? stagingTransportDiagnostic : undefined);
   }
   if (input.config.provider === "zalo") {
     return createZaloParentOtpDeliveryAdapter({
@@ -45,6 +48,10 @@ export function createParentOtpDeliveryAdapter(input: {
 
 function stagingDiagnostic(telemetry: SpeedSmsProviderTelemetry): void {
   console.warn("speedsms_parent_otp_delivery_rejected", telemetry);
+}
+
+function stagingTransportDiagnostic(telemetry: SpeedSmsTransportTelemetry): void {
+  console.warn("speedsms_parent_otp_transport_failed", telemetry);
 }
 
 class UnavailableParentOtpDeliveryAdapter implements ParentOtpDeliveryPort {

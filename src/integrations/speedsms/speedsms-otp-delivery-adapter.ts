@@ -1,5 +1,10 @@
 import type { ParentOtpDeliveryPort } from "../../modules/identity/application/parent-otp-delivery-port";
 import type { ParentOtpDelivery } from "../../modules/identity/domain/parent-auth";
+import {
+  executeSpeedSmsHttp,
+  SpeedSmsTransportError,
+  type SpeedSmsTransportTelemetry,
+} from "./speedsms-http-transport";
 
 export const SPEEDSMS_SMS_ENDPOINT = "https://api.speedsms.vn/index.php/sms/send";
 // SpeedSMS documents type 4 as its default Verify/Notify sender class; sender is required only for types 3 and 5.
@@ -25,6 +30,7 @@ export interface SpeedSmsProviderTelemetry {
 }
 
 export type SpeedSmsProviderTelemetrySink = (telemetry: SpeedSmsProviderTelemetry) => void;
+export type SpeedSmsTransportTelemetrySink = (telemetry: SpeedSmsTransportTelemetry) => void;
 
 export class SpeedSmsOtpDeliveryError extends Error {
   constructor(
@@ -52,6 +58,7 @@ export class SpeedSmsOtpDeliveryAdapter implements ParentOtpDeliveryPort {
     private readonly config: SpeedSmsOtpRuntimeConfig,
     private readonly fetcher: Fetcher = fetch,
     private readonly telemetrySink: SpeedSmsProviderTelemetrySink = () => undefined,
+    private readonly transportTelemetrySink: SpeedSmsTransportTelemetrySink = () => undefined,
   ) {}
 
   async deliver(input: ParentOtpDelivery): Promise<void> {
@@ -63,33 +70,23 @@ export class SpeedSmsOtpDeliveryAdapter implements ParentOtpDeliveryPort {
     const phone = providerPhone(input.destination);
     const content = otpContent(input.otpCode);
     const timeoutMs = boundedTimeout(this.config.timeoutMs);
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
-
     let response: Response;
-    try {
-      response = await this.fetcher(SPEEDSMS_SMS_ENDPOINT, {
-        method: "POST",
-        headers: {
-          Authorization: `Basic ${btoa(`${accessToken}:x`)}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ to: [phone], content, sms_type: smsType, sender }),
-        signal: controller.signal,
-      });
-    } catch {
-      clearTimeout(timeout);
-      fail("SEND_FAILED");
-    }
-
     let body: string;
     try {
-      body = await readBoundedBody(response);
-    } catch {
-      clearTimeout(timeout);
+      const result = await executeSpeedSmsHttp({
+        url: SPEEDSMS_SMS_ENDPOINT,
+        accessToken,
+        method: "POST",
+        body: JSON.stringify({ to: [phone], content, sms_type: smsType, sender }),
+        timeoutMs,
+        fetcher: this.fetcher,
+      });
+      response = result.response;
+      body = result.body;
+    } catch (error) {
+      if (error instanceof SpeedSmsTransportError) this.reportTransport(error.telemetry);
       fail("SEND_FAILED");
     }
-    clearTimeout(timeout);
 
     let parsed: unknown;
     try { parsed = JSON.parse(body); }
@@ -107,6 +104,11 @@ export class SpeedSmsOtpDeliveryAdapter implements ParentOtpDeliveryPort {
 
   private report(telemetry: SpeedSmsProviderTelemetry): void {
     try { this.telemetrySink(telemetry); }
+    catch { /* Diagnostics must not alter delivery behavior. */ }
+  }
+
+  private reportTransport(telemetry: SpeedSmsTransportTelemetry): void {
+    try { this.transportTelemetrySink(telemetry); }
     catch { /* Diagnostics must not alter delivery behavior. */ }
   }
 }
@@ -187,26 +189,6 @@ function hasControlCharacter(value: string): boolean {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-async function readBoundedBody(response: Response, maximumBytes = 16_384): Promise<string> {
-  if (!response.body) throw new Error("missing response body");
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder();
-  let size = 0;
-  let result = "";
-  try {
-    while (true) {
-      const part = await reader.read();
-      if (part.done) break;
-      size += part.value.byteLength;
-      if (size > maximumBytes) throw new Error("provider response exceeded bound");
-      result += decoder.decode(part.value, { stream: true });
-    }
-    return result + decoder.decode();
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 function fail(code: SpeedSmsOtpDeliveryErrorCode, telemetry?: SpeedSmsProviderTelemetry): never {
