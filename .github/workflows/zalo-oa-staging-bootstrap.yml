@@ -93,76 +93,86 @@ jobs:
         run: |
           set -euo pipefail
           node --input-type=module <<'NODE'
-          import { spawn } from "node:child_process";
           import { appendFileSync } from "node:fs";
+          import { getPlatformProxy } from "wrangler";
 
-          const payload = JSON.stringify({
+          const SAFE_REMOTE_CODES = new Set([
+            "PLATFORM_INVALID_INPUT",
+            "PLATFORM_CONFLICT",
+            "PLATFORM_INTERNAL_ERROR",
+            "PLATFORM_DATABASE_UNAVAILABLE",
+          ]);
+          const SAFE_CATEGORIES = new Set(["validation", "conflict", "infrastructure", "internal"]);
+          const SAFE_HTTP_STATUSES = new Set([400, 409, 500, 503]);
+
+          function boundedRemoteDiagnostic(error) {
+            const diagnostic = { code: "OA_REMOTE_UNCLASSIFIED" };
+            if (!error || typeof error !== "object") return diagnostic;
+            if (typeof error.code === "string" && SAFE_REMOTE_CODES.has(error.code)) diagnostic.code = error.code;
+            if (typeof error.category === "string" && SAFE_CATEGORIES.has(error.category)) diagnostic.category = error.category;
+            if (Number.isInteger(error.httpStatus) && SAFE_HTTP_STATUSES.has(error.httpStatus)) diagnostic.httpStatus = error.httpStatus;
+            return diagnostic;
+          }
+
+          function sanitizeResult(result) {
+            if (!result || typeof result !== "object" || Array.isArray(result)) throw new Error("OA_RESULT_INVALID");
+            if (typeof result.integrationKey !== "string" || result.integrationKey.length === 0) throw new Error("OA_RESULT_INVALID");
+            if (result.status !== "ACTIVE") throw new Error("OA_RESULT_INVALID");
+            if (!Number.isInteger(result.tokenVersion) || result.tokenVersion < 1) throw new Error("OA_RESULT_INVALID");
+            if (typeof result.accessExpiresAt !== "string" || Number.isNaN(Date.parse(result.accessExpiresAt))) throw new Error("OA_RESULT_INVALID");
+            return {
+              integrationKey: result.integrationKey,
+              status: result.status,
+              tokenVersion: result.tokenVersion,
+              accessExpiresAt: result.accessExpiresAt,
+            };
+          }
+
+          const request = {
             operation: "INITIAL_BOOTSTRAP",
             accessToken: process.env.OA_ACCESS_TOKEN,
             refreshToken: process.env.OA_REFRESH_TOKEN,
             accessExpiresAt: process.env.ACCESS_EXPIRES_AT,
-          });
-
-          const child = spawn(process.execPath, ["ops/zalo-oa-staging-operator.mjs"], {
-            env: process.env,
-            stdio: ["pipe", "pipe", "pipe"],
-          });
-
-          let stdout = "";
-          let stderr = "";
-          child.stdout.setEncoding("utf8");
-          child.stderr.setEncoding("utf8");
-          child.stdout.on("data", (chunk) => { stdout += chunk; });
-          child.stderr.on("data", (chunk) => { stderr += chunk; });
-          child.stdin.end(payload);
-
-          const exitCode = await new Promise((resolve, reject) => {
-            child.once("error", reject);
-            child.once("close", resolve);
-          });
-
-          if (exitCode !== 0) {
-            let code = "OA_OPERATOR_FAILED";
-            try {
-              const parsed = JSON.parse(stderr.trim());
-              if (parsed && typeof parsed.code === "string" && /^[A-Z0-9_]{1,80}$/.test(parsed.code)) code = parsed.code;
-            } catch {
-              // Never emit raw stderr because it may be diagnostic-sensitive.
-            }
-            console.error(JSON.stringify({ status: "ERROR", code }));
-            process.exit(typeof exitCode === "number" && exitCode > 0 ? exitCode : 1);
-          }
-
-          let result;
-          try {
-            result = JSON.parse(stdout.trim());
-          } catch {
-            console.error(JSON.stringify({ status: "ERROR", code: "OA_OPERATOR_RESULT_INVALID" }));
-            process.exit(1);
-          }
-
-          const safe = {
-            integrationKey: result.integrationKey,
-            status: result.status,
-            tokenVersion: result.tokenVersion,
-            accessExpiresAt: result.accessExpiresAt,
           };
-          console.log(JSON.stringify(safe));
 
-          if (process.env.GITHUB_STEP_SUMMARY) {
-            appendFileSync(
-              process.env.GITHUB_STEP_SUMMARY,
-              [
-                "## Zalo OA staging bootstrap",
-                "",
-                `- Status: ${safe.status}`,
-                `- Integration: ${safe.integrationKey}`,
-                `- Token version: ${safe.tokenVersion}`,
-                `- Access expiry: ${safe.accessExpiresAt}`,
-                "",
-                "After successful verification, remove `ZALO_OA_ACCESS_TOKEN` and `ZALO_OA_REFRESH_TOKEN` from the `staging-zalo-bootstrap` GitHub Environment.",
-                "",
-              ].join("\n"),
-            );
+          const platform = await getPlatformProxy({
+            configPath: "ops/wrangler.zalo-oa-staging.jsonc",
+            remoteBindings: true,
+            persist: false,
+            envFiles: [],
+          });
+
+          try {
+            const service = platform.env?.ZALO_OA_OPERATIONS;
+            if (!service || typeof service.execute !== "function") {
+              console.error(JSON.stringify({ status: "ERROR", code: "OA_OPERATOR_BINDING_UNAVAILABLE" }));
+              process.exitCode = 1;
+            } else {
+              try {
+                const safe = sanitizeResult(await service.execute(request));
+                console.log(JSON.stringify(safe));
+                if (process.env.GITHUB_STEP_SUMMARY) {
+                  appendFileSync(
+                    process.env.GITHUB_STEP_SUMMARY,
+                    [
+                      "## Zalo OA staging bootstrap",
+                      "",
+                      `- Status: ${safe.status}`,
+                      `- Integration: ${safe.integrationKey}`,
+                      `- Token version: ${safe.tokenVersion}`,
+                      `- Access expiry: ${safe.accessExpiresAt}`,
+                      "",
+                      "After successful verification, remove `ZALO_OA_ACCESS_TOKEN` and `ZALO_OA_REFRESH_TOKEN` from the `staging-zalo-bootstrap` GitHub Environment.",
+                      "",
+                    ].join("\n"),
+                  );
+                }
+              } catch (error) {
+                console.error(JSON.stringify({ status: "ERROR", ...boundedRemoteDiagnostic(error) }));
+                process.exitCode = 1;
+              }
+            }
+          } finally {
+            await platform.dispose();
           }
           NODE
