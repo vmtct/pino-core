@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { GuardianRelationshipService } from "../src/modules/identity/application/guardian-relationship-service";
 import { ParentAuthService } from "../src/modules/identity/application/parent-auth-service";
+import type { ParentOtpDeliveryPort } from "../src/modules/identity/application/parent-otp-delivery-port";
 import { ParentStudentAccessService } from "../src/modules/identity/application/parent-student-access-service";
 import { ParentUserService } from "../src/modules/identity/application/parent-user-service";
 import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
@@ -15,7 +16,7 @@ const db = env.DB;
 const baseAt = "2026-08-24T08:00:00.000Z";
 
 describe("F1C2B public Parent authentication transport", () => {
-  it("returns the same accepted shape for known and unknown contacts without creating identity", async () => {
+  it("keeps identity creation bounded while development capture appears only for a real local challenge", async () => {
     const f = await fixture("privacy");
     const before = await identityCounts();
     const accessUsersBefore = await count("access_users");
@@ -33,10 +34,10 @@ describe("F1C2B public Parent authentication transport", () => {
     const retiredBody = await data<Record<string, unknown>>(retired);
     const inactiveBody = await data<Record<string, unknown>>(inactive);
     expect([known.status, unknown.status]).toEqual([202, 202]);
-    expect(Object.keys(knownBody).sort()).toEqual(["challengeId", "expiresAt"]);
-    expect(Object.keys(unknownBody).sort()).toEqual(Object.keys(knownBody).sort());
-    expect(Object.keys(retiredBody).sort()).toEqual(Object.keys(knownBody).sort());
-    expect(Object.keys(inactiveBody).sort()).toEqual(Object.keys(knownBody).sort());
+    expect(Object.keys(knownBody).sort()).toEqual(["challengeId", "developmentOtp", "expiresAt"]);
+    expect(Object.keys(unknownBody).sort()).toEqual(["challengeId", "expiresAt"]);
+    expect(Object.keys(retiredBody).sort()).toEqual(Object.keys(unknownBody).sort());
+    expect(Object.keys(inactiveBody).sort()).toEqual(Object.keys(unknownBody).sort());
     expect(f.delivery.deliveries).toHaveLength(1);
     expect(await identityCounts()).toEqual(before);
     expect(await count("access_users")).toBe(accessUsersBefore);
@@ -54,7 +55,7 @@ describe("F1C2B public Parent authentication transport", () => {
     expect(malformedId.status).toBe(404);
   });
 
-  it("cannot select the local OTP adapter in production", async () => {
+  it("does not expose production provider configuration failure from anonymous challenge start", async () => {
     const f = await fixture("production-disabled");
     const productionEnv = { DB: db, APP_ENV: "production" } satisfies Env;
     const context = createRequestContext("production");
@@ -62,9 +63,108 @@ describe("F1C2B public Parent authentication transport", () => {
     let response: Response;
     try { response = (await parentMemberAuth(request, productionEnv, context))!; }
     catch (error) { response = toErrorResponse(error, context.requestId); }
-    expect(response.status).toBe(503);
-    await expect(response.json()).resolves.toMatchObject({ error: { code: "PARENT_AUTH_DELIVERY_FAILED" } });
+    expect(response.status).toBe(202);
+    expect(Object.keys(await data<Record<string, unknown>>(response)).sort()).toEqual(["challengeId", "expiresAt"]);
     expect(f.delivery.deliveries).toHaveLength(0);
+  });
+
+  it("rejects EMAIL before Parent lookup or delivery with one account-independent result", async () => {
+    const delivery = new ExternalDelivery();
+    const f = await externalFixture("email-channel", delivery, "EMAIL", "known-email@example.com");
+    const known = await f.request(jsonPost({ identifierType: "EMAIL", identifierValue: f.contact }));
+    const unknown = await f.request(jsonPost({ identifierType: "EMAIL", identifierValue: "unknown-email@example.com" }));
+    const contact = (await f.parents.listContacts(f.parent.id))[0]!;
+    await f.parents.retireContact(f.context(), contact.id);
+    const retired = await f.request(jsonPost({ identifierType: "EMAIL", identifierValue: f.contact }));
+    const inactive = await externalFixture("inactive-email-channel", delivery, "EMAIL", "inactive-email@example.com");
+    await inactive.parents.update(inactive.context(), inactive.parent.id, { displayName: inactive.parent.displayName, status: "INACTIVE", expectedVersion: 1 });
+    const inactiveResponse = await inactive.request(jsonPost({ identifierType: "EMAIL", identifierValue: inactive.contact }));
+    const responses = [known, unknown, retired, inactiveResponse];
+    expect(responses.map(({ status }) => status)).toEqual([400, 400, 400, 400]);
+    const bodies = await Promise.all(responses.map((response) => response.json<{ error: { code: string; message: string } }>()));
+    expect(new Set(bodies.map(({ error }) => `${error.code}:${error.message}`))).toEqual(new Set(["PLATFORM_INVALID_INPUT:Parent authentication supports PHONE only"]));
+    expect(delivery.calls).toBe(0);
+  });
+
+  it("keeps supported PHONE challenge-start responses equivalent across provider and account states", async () => {
+    const outcomes: Array<ExternalDelivery["outcome"]> = ["SUCCESS", "BUSINESS_FAILURE", "TIMEOUT", "REAUTH_REQUIRED"];
+    const responses: Response[] = [];
+    for (const outcome of outcomes) {
+      const delivery = new ExternalDelivery(outcome);
+      const f = await externalFixture(`phone-${outcome.toLowerCase()}`, delivery);
+      responses.push(await f.request(jsonPost({ identifierType: "PHONE", identifierValue: f.contact })));
+      expect(delivery.calls).toBe(1);
+    }
+    const unknownDelivery = new ExternalDelivery();
+    const unknown = await externalFixture("phone-unknown", unknownDelivery);
+    responses.push(await unknown.request(jsonPost({ identifierType: "PHONE", identifierValue: "+84988888888" })));
+    const retiredContact = (await unknown.parents.listContacts(unknown.parent.id))[0]!;
+    await unknown.parents.retireContact(unknown.context(), retiredContact.id);
+    responses.push(await unknown.request(jsonPost({ identifierType: "PHONE", identifierValue: unknown.contact })));
+    const inactive = await externalFixture("phone-inactive", unknownDelivery);
+    await inactive.parents.update(inactive.context(), inactive.parent.id, { displayName: inactive.parent.displayName, status: "INACTIVE", expectedVersion: 1 });
+    responses.push(await inactive.request(jsonPost({ identifierType: "PHONE", identifierValue: inactive.contact })));
+    expect(responses.map(({ status }) => status)).toEqual(Array(7).fill(202));
+    const bodies = await Promise.all(responses.map((response) => data<Record<string, unknown>>(response)));
+    expect(bodies.every((body) => Object.keys(body).sort().join(",") === "challengeId,expiresAt")).toBe(true);
+    expect(JSON.stringify(bodies)).not.toMatch(/delivery|provider|account|zalo|reauth/i);
+    expect(unknownDelivery.calls).toBe(0);
+  });
+
+  it("cancels a failed real challenge internally while keeping anonymous start accepted", async () => {
+    const delivery = new ExternalDelivery("BUSINESS_FAILURE");
+    const f = await externalFixture("delivery-failure-internal", delivery);
+    const started = await f.request(jsonPost({ identifierType: "PHONE", identifierValue: f.contact }));
+    const handle = await data<{ challengeId: string; expiresAt: string }>(started);
+    expect(started.status).toBe(202);
+    expect(delivery.calls).toBe(1);
+    await expect(db.prepare("SELECT cancellation_reason FROM parent_auth_challenges WHERE id=?").bind(handle.challengeId).first())
+      .resolves.toEqual({ cancellation_reason: "DELIVERY_FAILED" });
+    const verify = await f.request(jsonPost({ otp: "000000" }), `/v1/parent-auth/challenges/${handle.challengeId}/verify`);
+    expect(verify.status).toBe(401);
+    await expect(verify.json()).resolves.toMatchObject({ error: { code: "PARENT_AUTH_CHALLENGE_INVALID" } });
+    expect(await db.prepare("SELECT count(*) count FROM parent_auth_sessions WHERE parent_user_id=?").bind(f.parent.id).first())
+      .toEqual({ count: 0 });
+  });
+
+  it("forbids local OTP delivery and exposure in staging and production even when injected", async () => {
+    const f = await fixture("non-development-local-guard");
+    for (const environment of ["staging", "production"] as const) {
+      const response = await transportRequestWithEnvironment(
+        "/v1/parent-auth/challenges",
+        f.dependencies,
+        environment,
+        jsonPost({ identifierType: "PHONE", identifierValue: f.contact }),
+      );
+      expect(response.status).toBe(503);
+      expect(JSON.stringify(await response.json())).not.toContain("developmentOtp");
+    }
+    expect(() => new LocalParentOtpDeliveryAdapter("staging")).toThrow(/only in development/);
+    expect(() => new LocalParentOtpDeliveryAdapter("production")).toThrow(/only in development/);
+  });
+
+  it("completes the default development Worker flow across independent requests", async () => {
+    const parents = new ParentUserService(db);
+    const students = new StudentProfileService(db);
+    const guardians = new GuardianRelationshipService(db);
+    const context = createRequestContext("development");
+    const contact = uniquePhone();
+    const parent = await parents.create(context, { displayName: "Default Composition Parent", contacts: [{ identifierType: "PHONE", value: contact, isPrimary: true }] });
+    const studentProfile = await students.create(context, student("Default Composition Student", 2018));
+    await guardians.create(context, { studentId: studentProfile.id, parentUserId: parent.id, relationshipType: "PARENT", isPrimaryGuardian: true, effectiveFrom: "2026-01-01T00:00:00.000Z" });
+
+    const started = await SELF.fetch("https://core.test/v1/parent-auth/challenges", jsonPost({ identifierType: "PHONE", identifierValue: contact }));
+    const challenge = await data<{ challengeId: string; expiresAt: string; developmentOtp: string }>(started);
+    expect(started.status).toBe(202);
+    expect(challenge.developmentOtp).toMatch(/^\d{6}$/);
+
+    const verified = await SELF.fetch(`https://core.test/v1/parent-auth/challenges/${challenge.challengeId}/verify`, jsonPost({ otp: challenge.developmentOtp }));
+    const session = await data<{ token: string; tokenType: string; expiresAt: string }>(verified);
+    expect(verified.status).toBe(200);
+    expect(session.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    const member = await SELF.fetch("https://core.test/v1/member/students", bearer(session.token));
+    expect(member.status).toBe(200);
+    expect(await data(member)).toEqual([{ id: studentProfile.id, displayName: studentProfile.displayName }]);
   });
 
   it("returns a raw session token once and exposes no verifier or token hash", async () => {
@@ -210,6 +310,54 @@ interface Fixture {
   request(path: string, init?: RequestInit): Promise<Response>;
 }
 
+type ExternalOutcome = "SUCCESS" | "BUSINESS_FAILURE" | "TIMEOUT" | "REAUTH_REQUIRED";
+
+class ExternalDelivery implements ParentOtpDeliveryPort {
+  calls = 0;
+  constructor(readonly outcome: ExternalOutcome = "SUCCESS") {}
+  deliver(): Promise<void> {
+    this.calls += 1;
+    if (this.outcome !== "SUCCESS") return Promise.reject(new Error(this.outcome));
+    return Promise.resolve();
+  }
+}
+
+interface ExternalFixture {
+  dependencies: ParentMemberAuthDependencies;
+  parents: ParentUserService;
+  parent: Awaited<ReturnType<ParentUserService["create"]>>;
+  contact: string;
+  context(): ReturnType<typeof createRequestContext>;
+  request(init: RequestInit, path?: string): Promise<Response>;
+}
+
+async function externalFixture(
+  seed: string,
+  delivery: ParentOtpDeliveryPort,
+  identifierType: "PHONE" | "EMAIL" = "PHONE",
+  contactValue?: string,
+): Promise<ExternalFixture> {
+  const clock = () => new Date(baseAt);
+  const context = () => createRequestContext("staging");
+  const parents = new ParentUserService(db, clock);
+  const contact = contactValue ?? uniquePhone();
+  const parent = await parents.create(context(), { displayName: `External ${seed}`, contacts: [{ identifierType, value: contact, isPrimary: true }] });
+  const dependencies = {
+    auth: new ParentAuthService(db, delivery, clock),
+    parents,
+    students: new ParentStudentAccessService(db),
+    clock,
+  };
+  return {
+    dependencies,
+    parents,
+    parent,
+    contact,
+    context,
+    request: (init, path = "/v1/parent-auth/challenges") => transportRequestWithEnvironment(path, dependencies, "staging", init),
+  };
+}
+
 async function fixture(seed: string, displayName = `Parent ${seed}`): Promise<Fixture> {
   let now = baseAt;
   const clock = () => new Date(now);
@@ -247,9 +395,19 @@ async function fixtureForParent(source: Fixture, parentId: CanonicalId<"parent_u
 }
 
 async function transportRequest(path: string, dependencies: ParentMemberAuthDependencies, init: RequestInit = {}): Promise<Response> {
-  const context = createRequestContext("development");
+  return transportRequestWithEnvironment(path, dependencies, "development", init);
+}
+
+async function transportRequestWithEnvironment(
+  path: string,
+  dependencies: ParentMemberAuthDependencies,
+  environment: "development" | "staging" | "production",
+  init: RequestInit = {},
+): Promise<Response> {
+  const context = createRequestContext(environment);
+  const routeEnv = { DB: db, APP_ENV: environment } satisfies Env;
   try {
-    return (await parentMemberAuth(new Request(`https://core.test${path}`, init), env, context, dependencies))
+    return (await parentMemberAuth(new Request(`https://core.test${path}`, init), routeEnv, context, dependencies))
       ?? new Response(null, { status: 404 });
   } catch (error) { return toErrorResponse(error, context.requestId); }
 }

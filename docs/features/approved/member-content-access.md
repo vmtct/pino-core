@@ -3,9 +3,9 @@ title: Member Content Access
 feature_id: member-content-access
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved member-facing content access, Piano repertoire progression, practice, and curated preview contract
 surfaces: pino-core, piner, pino-team-os
@@ -144,7 +144,7 @@ Automated recommendations, detailed Specialty delivery/accounting, time-only ext
 
 ## Technical readiness
 
-`READY_FOR_CODEX`. The registered runtime handoff and shared readiness plan define persistence, commands/projections, access, Policy, atomicity/idempotency, audit/errors, greenfield migration implications, tests, rollout, and stop conditions. Runtime remains `NOT_STARTED`.
+`LOCAL_INTEGRATED`. Core now implements the registered handoff's Piano repertoire/progression, Practice Page, grant/preview, typed access decision, authorized MEMBER reads, and protected contextual media contracts with Policy, atomicity/idempotency, audit/errors, and tests. Piner/TOS/BO presentation, remote data/configuration, staging, and production remain separate release work.
 
 ## Related
 

@@ -116,10 +116,19 @@ export class ParentAuthService {
         category: "infrastructure",
         httpStatus: 503,
         retryable: true,
+        details: { challengeId, expiresAt },
         cause,
       });
     }
     return { challengeId, expiresAt };
+  }
+
+  usesDevelopmentOnlyDelivery(): boolean {
+    return this.delivery.developmentOnly === true;
+  }
+
+  developmentOtpFor(challengeId: ParentAuthChallengeId): string | null {
+    return this.delivery.developmentOtpFor?.(challengeId) ?? null;
   }
 
   async verifyParentAuthChallenge(

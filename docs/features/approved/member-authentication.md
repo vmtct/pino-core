@@ -3,29 +3,31 @@ title: Member Authentication and Student Context
 feature_id: member-authentication
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved future member authentication and Student-context contract
 surfaces: piner, pino-core, pino-web
 related_adrs: docs/adr/0019-pino-member-authentication-boundary.md, docs/adr/0031-parent-authentication-and-session-foundation.md, docs/adr/0034-zalo-zbs-parent-otp-delivery.md
-code_modules:
+code_modules: src/modules/identity, src/transport/http/routes/parent-member-auth.ts, src/integrations/zalo-oa
 ---
 
 # Member Authentication and Student Context
 
-## Current authority clarification — F1C2A
+## Current implementation authority — F1C2A through F1R0A
 
-ADR 0031 and the Founder-approved F1C2A clarification supersede conflicting shared-active-contact wording below. ADR 0034 and the F1C2Z1 clarification align newly issued Parent OTP challenges to fifteen minutes while retaining six digits and five failed attempts. Current canonical contact authority permits exactly one non-retired owner per `(identifier_type, normalized_value)` while retaining retired history. F1C2A materializes application and persistence foundations. F1C2B adds the bounded Bearer-based Parent/member HTTP transport described in the runtime handoff without adding Member Content, Piner, or consumer Open Studio operations. Zalo ZBS Template Message is the approved production PHONE delivery adapter; Parent Auth remains provider-neutral.
+ADR 0031 and the Founder-approved F1C2A clarification supersede conflicting shared-active-contact wording below. ADR 0034 and F1C2Z1 align newly issued Parent OTP challenges to fifteen minutes while retaining six digits and five failed attempts. Current canonical contact authority permits exactly one non-retired owner per `(identifier_type, normalized_value)` while retaining retired history. F1C2A materializes application and persistence foundations; F1C2B adds the bounded Bearer-based Parent/member HTTP transport; F1C2Z0/Z1 add fail-closed Zalo OA token and production delivery adapters. F1R0A closes anonymous delivery-outcome enumeration and makes the default local-development flow usable.
+
+The V1 public login channel is `PHONE` only. `EMAIL` remains valid canonical Parent contact vocabulary but is not an enabled login channel. Supported PHONE challenge start returns the same bounded `202` handle whether the contact is unknown, retired, belongs to an inactive Parent, or a real delivery succeeds or fails. A real delivery failure still cancels its persisted challenge as `DELIVERY_FAILED`, and verification maps every unusable challenge to the same bounded consumer failure. Development may additionally return `developmentOtp` only when `APP_ENV=development` and the explicit local adapter is effective; staging and production cannot select or expose it.
 
 ## Intent
 
 Define the canonical future member-authentication boundary for Parents using Piner/member surfaces: OTP authentication, PINO-owned member session, Parent→Student authorization, one active Student context at a time, and first-activation birth-profile completion.
 
-This specification is Founder-approved future behavior. It supersedes the pre-Governance Piner proposal on these decisions while preserving current runtime as current-state evidence until an explicit governed implementation/cutover occurs.
+This specification is Founder-approved behavior. The current release-candidate Core runtime now has provider-neutral PHONE OTP authentication, six-digit challenges with fifteen-minute expiry and five failed attempts, Zalo ZBS production delivery infrastructure, opaque hash-only Parent Sessions with ninety-day absolute expiry, explicit revocation, concurrent Sessions, and per-request Guardian relationship revalidation. Sessions do not slide and have no refresh token. Phone+DOB and thirty-day Parent Session behavior is historical pre-greenfield context, not current release-candidate runtime.
 
-Current reconstructed Core behavior still uses phone + related Student DOB and a 30-day session. That is not the approved future target and must not be mistaken for this feature's implementation status.
+The feature remains `PARTIAL / IMPLEMENTING`: authenticated birth-profile confirmation, active-Student preference/presentation, Piner consumer integration, production provider bootstrap/configuration, operational bot/rate/cost controls, and deployment remain outside the completed Core authentication boundary.
 
 ## Approved experience
 
@@ -183,7 +185,7 @@ That exception:
 - A Birth Profile representation may be added/refined only as needed to preserve month/year/full-date precision and provenance.
 - External references: normalized phone, OTP-provider challenge/subject, device/browser hints, active-Student preference.
 - Cross-module consumers such as Membership, Booking, Journey, Collection, Practice, and Explore receive authenticated Parent + authorized Student context through explicit contracts; they do not query Identity persistence directly.
-- Current phone+DOB auth remains implementation evidence until cutover; ADR 0019 governs the future target.
+- Historical phone+DOB auth remains migration/cutover evidence only; the current release-candidate member flow is PHONE OTP under ADRs 0019, 0031, and 0034.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
@@ -347,23 +349,9 @@ Requirements:
 
 ## Technical Readiness
 
-Product/security behavior and F1-F7 are approved, but this feature is **`APPROVED_NOT_HANDOFF_READY`**.
+`IMPLEMENTING`. The registered handoff has locally integrated the provider-neutral challenge/session foundation, PHONE-only public transport, Zalo OA/token and ZBS delivery adapters, MEMBER Bearer principal, current Guardian authorization, development-only OTP tooling, and privacy-safe anonymous delivery-failure behavior.
 
-Before a `READY_FOR_CODEX` handoff, technical review must resolve:
-
-- exact Identity/Auth module integration with current Parent/Student/guardianship schema;
-- OTP provider port/adapter and challenge persistence contract;
-- session token issuance/storage/rotation/revocation contract compatible with 90-day product semantics;
-- D1 migration and compatibility/cutover from current phone+DOB 30-day auth;
-- Birth Profile month/year/full-date precision and provenance model;
-- rate limiting, retry/idempotency, concurrency, and stale-profile conflict behavior;
-- stable error codes and privacy-safe telemetry;
-- test matrix for shared phone, unknown/ambiguous identity, session revocation, stale relationships, provider failures, replay/retry, and pre-auth disclosure;
-- rollout/no-hidden-fallback plan proving phone+DOB is not retained as an unintended alternate member-auth path after cutover.
-
-If technical review discovers a new product/security choice rather than an implementation detail, return to Founder review instead of letting Codex infer it.
-
-No runtime implementation, migration execution, or deployment is authorized by this approval alone.
+Remaining approved implementation work is bounded to authenticated Birth Profile confirmation and consumer active-Student/Piner composition. Production remains separately blocked on provider bootstrap/configuration, Turnstile/rate/cost-abuse controls, exact release audit, and explicit deployment authority. Local implementation status does not assert staging, production, or live-message completion.
 
 ## Related
 
@@ -375,4 +363,4 @@ No runtime implementation, migration execution, or deployment is authorized by t
 
 ## Registry update requirement
 
-Register this feature as `APPROVED / COMPLETE / APPROVED_NOT_HANDOFF_READY`. A separate technical handoff is required before canonical runtime implementation.
+Register this feature as `APPROVED / PARTIAL / COMPLETE / IMPLEMENTING` with the existing `READY_FOR_CODEX` handoff. Do not infer staging or production readiness.

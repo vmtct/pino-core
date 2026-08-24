@@ -3,7 +3,7 @@ title: Participation Attendance Visit Diary Runtime Handoff v1
 document_type: CODEX_HANDOFF
 feature_id: participation-attendance-visit-diary
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Participation Attendance Visit and Classroom Diary feature

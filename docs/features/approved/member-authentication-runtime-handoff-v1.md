@@ -3,7 +3,7 @@ title: Member Authentication Runtime Handoff v1
 document_type: CODEX_HANDOFF
 feature_id: member-authentication
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Member Authentication and Student Context spec
@@ -16,6 +16,12 @@ related_adrs:
 ---
 
 # Member Authentication Runtime Handoff v1
+
+## F1R0A release-candidate closure
+
+The V1 public Parent-auth login channel is `PHONE` only. `EMAIL` remains canonical contact vocabulary but is rejected before Parent lookup or delivery. Anonymous supported-PHONE challenge start always returns the bounded accepted handle without exposing Parent/contact existence, delivery attempt, provider result, or OA/token state. Real delivery failure still cancels the persisted challenge as `DELIVERY_FAILED`; later verification maps it into the same bounded unusable-challenge response.
+
+Default development composition uses the explicit local adapter and may include `developmentOtp` in the challenge-start response only when `APP_ENV=development`. The local adapter cannot be constructed for staging or production, and non-development challenge routes reject an injected development-only adapter. Turnstile, operational rate limiting, and cost-abuse controls remain pre-production security hardening, not part of this source closure.
 
 ## F1C2A Founder clarification
 
@@ -50,9 +56,9 @@ Parent-spec authority wins if this handoff conflicts with `docs/features/approve
 
 This handoff authorizes **local/canonical implementation work only**. It does not authorize production deployment, remote provider configuration, migration of Piner UI, or removal of the currently implemented phone + child-DOB login path from a live environment.
 
-## Current-main mismatch being corrected
+## Historical current-main mismatch corrected by the release candidate
 
-Current `main` still implements:
+The pre-greenfield `main` baseline implemented:
 
 - `POST /v1/parent-auth/session` with normalized phone + related Student full DOB;
 - session creation directly from that credential pair;
@@ -61,7 +67,7 @@ Current `main` still implements:
 - active guardian relationships in canonical Identity data;
 - canonical `student_profiles` DOB precision fields.
 
-The approved future target is OTP + canonical Parent resolution + PINO-owned 90-day member session. Birth data is profile data, not an authentication factor.
+The current release candidate implements OTP + canonical Parent resolution + PINO-owned 90-day member sessions. Birth data remains profile data, not an authentication factor. Authenticated Birth Profile confirmation and Piner composition remain incomplete broader feature scope, so the feature is `PARTIAL / IMPLEMENTING` rather than production-ready.
 
 Implementation must evolve current-main Identity/Auth; it must not copy pre-Governance Piner runtime code.
 

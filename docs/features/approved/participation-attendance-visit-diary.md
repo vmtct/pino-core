@@ -3,9 +3,9 @@ title: Participation Attendance Visit and Classroom Diary
 feature_id: participation-attendance-visit-diary
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved greenfield participation basis, Registration, Booking, Attendance, Student Visit, and Classroom Diary contract
 surfaces: pino-core, pino-team-os, piner, pino-web
@@ -252,7 +252,7 @@ Current learner/delivery rows are disposable in the later approved rebase. Audit
 
 ## Technical readiness
 
-`READY_FOR_CODEX`. The registered runtime handoff and shared technical-readiness plan define bounded persistence/state machines, typed participation decisions, DOB-preserving promotion, commercial/capacity settlement, Learning Owner/Diary obligations, permissions, atomicity/idempotency, errors/audit, destructive migration decoupling, tests, and rollout verification. Runtime remains `NOT_STARTED`.
+`LOCAL_INTEGRATED`. Core now implements the registered handoff's bounded Registration, Booking, Participation, Attendance, Visit, first-attendance promotion, Learning Owner and Classroom Diary contracts, including correction history, commercial/capacity settlement, permissions, atomicity/idempotency, audit, transports, and tests. Team UI, remote migration execution, staging, and production remain separate release work.
 
 ## Technical materialization amendments
 

@@ -3,9 +3,9 @@ title: Open Studio Universal PLG
 feature_id: open-studio-plg
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved greenfield universal Open Studio PLG, Pass, guest, and eligibility contract
 surfaces: pino-core, piner, pino-web, pino-team-os
@@ -257,7 +257,7 @@ Current mock Open Studio and learner/delivery rows may be erased in the later ap
 
 ## Technical readiness
 
-`READY_FOR_CODEX`. The registered runtime handoff and shared technical-readiness plan define Listing/Pass persistence, period/claim identity, eligibility DTO, Syllabus-resolved Specialty linkage, sponsor/participant constraints, Booking/Registration/capacity transactions, anti-abuse, permissions, four exact Policy streams, errors/audit, destructive retirement, tests, and rollout verification. Runtime remains `NOT_STARTED`.
+`LOCAL_INTEGRATED`. Core now implements governed Listing, Pass, claim/admission/settlement, public acquisition, Parent command authority, sponsor/participant provenance, Booking/Registration/capacity transactions, permissions, four typed Policy streams, errors/audit, transports, and tests. Turnstile/rate/cost-abuse controls, application presentation, remote migration execution, staging, and production remain separate pre-production work.
 
 ## Technical materialization amendments
 

@@ -3,10 +3,11 @@ import type { ParentOtpDeliveryPort } from "../../application/parent-otp-deliver
 import type { ParentOtpDelivery } from "../../domain/parent-auth";
 
 export class LocalParentOtpDeliveryAdapter implements ParentOtpDeliveryPort {
+  readonly developmentOnly = true;
   readonly deliveries: ParentOtpDelivery[] = [];
 
   constructor(environment: AppEnvironment) {
-    if (environment === "production") throw new Error("Local Parent OTP delivery is forbidden in production");
+    if (environment !== "development") throw new Error("Local Parent OTP delivery is available only in development");
   }
 
   deliver(input: ParentOtpDelivery): Promise<void> {
@@ -16,5 +17,13 @@ export class LocalParentOtpDeliveryAdapter implements ParentOtpDeliveryPort {
 
   latest(): ParentOtpDelivery | null {
     return this.deliveries.at(-1) ?? null;
+  }
+
+  developmentOtpFor(challengeId: ParentOtpDelivery["challengeId"]): string | null {
+    for (let index = this.deliveries.length - 1; index >= 0; index -= 1) {
+      const delivery = this.deliveries[index]!;
+      if (delivery.challengeId === challengeId) return delivery.otpCode;
+    }
+    return null;
   }
 }

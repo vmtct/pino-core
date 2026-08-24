@@ -4,7 +4,7 @@ import { ParentAuthService } from "../../../modules/identity/application/parent-
 import type { ParentOtpDeliveryPort } from "../../../modules/identity/application/parent-otp-delivery-port";
 import { ParentStudentAccessService } from "../../../modules/identity/application/parent-student-access-service";
 import { ParentUserService } from "../../../modules/identity/application/parent-user-service";
-import type { ParentContactIdentifierType } from "../../../modules/identity/domain/parent-user";
+import type { ParentAuthChallengeHandle } from "../../../modules/identity/domain/parent-auth";
 import { LocalParentOtpDeliveryAdapter } from "../../../modules/identity/infrastructure/otp/local-parent-otp-delivery-adapter";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
@@ -44,14 +44,23 @@ export async function parentMemberAuth(
   const effectiveAt = services.clock().toISOString();
 
   if (url.pathname === CHALLENGE_PATH && request.method === "POST") {
+    if (env.APP_ENV !== "development" && services.auth.usesDevelopmentOnlyDelivery()) deliveryUnavailable();
     const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
     exactKeys(body, ["identifierType", "identifierValue"]);
-    const result = await services.auth.startParentAuthChallenge(context, {
-      identifierType: identifierType(body.identifierType),
-      contactValue: boundedString(body.identifierValue, 320),
-      effectiveAt,
-    });
-    return json({ data: { challengeId: result.challengeId, expiresAt: result.expiresAt } }, 202);
+    loginIdentifierType(body.identifierType);
+    const contactValue = boundedString(body.identifierValue, 320);
+    try {
+      const result = await services.auth.startParentAuthChallenge(context, {
+        identifierType: "PHONE",
+        contactValue,
+        effectiveAt,
+      });
+      return acceptedChallenge(env, services.auth, result);
+    } catch (error) {
+      const result = deliveryFailureHandle(error);
+      if (result) return acceptedChallenge(env, services.auth, result);
+      throw error;
+    }
   }
 
   if (verifyMatch && request.method === "POST") {
@@ -163,9 +172,8 @@ function mapChallengeFailure(error: unknown): never {
   throw error;
 }
 
-function identifierType(value: unknown): ParentContactIdentifierType {
-  if (value !== "PHONE" && value !== "EMAIL") invalid("Identifier type is invalid");
-  return value;
+function loginIdentifierType(value: unknown): asserts value is "PHONE" {
+  if (value !== "PHONE") invalid("Parent authentication supports PHONE only");
 }
 function boundedString(value: unknown, maximumLength: number): string {
   if (typeof value !== "string" || !value.trim() || value.length > maximumLength) invalid("Identifier value is invalid");
@@ -183,6 +191,26 @@ function invalid(message: string, cause?: unknown): never {
 }
 function memberAuthRequired(): never {
   throw new DomainError({ code: ErrorCode.ParentAuthSessionInvalid, message: "Member authentication is required", category: "unauthorized", httpStatus: 401 });
+}
+function deliveryUnavailable(): never {
+  throw new DomainError({ code: ErrorCode.ParentAuthDeliveryFailed, message: "Parent authentication delivery is unavailable", category: "infrastructure", httpStatus: 503 });
+}
+function deliveryFailureHandle(error: unknown): ParentAuthChallengeHandle | null {
+  if (!(error instanceof DomainError) || error.code !== ErrorCode.ParentAuthDeliveryFailed) return null;
+  const challengeId = error.details?.challengeId;
+  const expiresAt = error.details?.expiresAt;
+  if (typeof challengeId !== "string" || typeof expiresAt !== "string") throw error;
+  return { challengeId: canonicalId<"parent_auth_challenge">(challengeId), expiresAt };
+}
+function acceptedChallenge(env: Env, auth: ParentAuthService, result: ParentAuthChallengeHandle): Response {
+  const developmentOtp = env.APP_ENV === "development" && auth.usesDevelopmentOnlyDelivery()
+    ? auth.developmentOtpFor(result.challengeId)
+    : null;
+  return json({ data: {
+    challengeId: result.challengeId,
+    expiresAt: result.expiresAt,
+    ...(developmentOtp === null ? {} : { developmentOtp }),
+  } }, 202);
 }
 function methodNotAllowed(): never {
   throw new DomainError({ code: ErrorCode.MethodNotAllowed, message: "Method is not allowed for this Parent/member route", category: "validation", httpStatus: 405 });

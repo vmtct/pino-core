@@ -3,9 +3,9 @@ title: Delivery Calendar Occurrence and Capacity
 feature_id: delivery-occurrence-capacity
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved greenfield Running Class, occurrence resolution, Session lifecycle, calendar exclusion, and capacity contract
 surfaces: pino-core, pino-team-os, piner, pino-web
@@ -254,7 +254,7 @@ Current learner/delivery rows may be erased in the later approved rebase. Center
 
 ## Technical readiness
 
-`READY_FOR_CODEX`. The registered runtime handoff and shared technical-readiness plan define resolver identity/version DTOs, Learning Space/topology/Bridge persistence, calendar/exclusions, Session materialization, interval capacity, permissions, Policy, transactions/idempotency, errors/audit, destructive migration order, tests, and rollback verification. Runtime remains `NOT_STARTED`.
+`LOCAL_INTEGRATED`. The registered runtime handoff is implemented in Core through the greenfield migrations, deterministic resolver, Learning Space/topology/Bridge model, Calendar Exclusions, Session materialization and snapshots, concurrent interval-capacity projection, permissions, typed Policy, transactional/idempotent commands, audit, and tests. Application UI, remote migration execution, staging, and production remain separate release work.
 
 ## Technical materialization amendments
 

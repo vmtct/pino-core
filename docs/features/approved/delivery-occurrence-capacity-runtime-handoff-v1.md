@@ -3,7 +3,7 @@ title: Delivery Occurrence Capacity Runtime Handoff v1
 document_type: CODEX_HANDOFF
 feature_id: delivery-occurrence-capacity
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Delivery Calendar Occurrence and Capacity feature
