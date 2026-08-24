@@ -49,6 +49,7 @@ describe("SpeedSMS Parent OTP delivery", () => {
     await expect(adapter(() => Promise.resolve(success({ invalidPhone: [LOCAL_PHONE] })), telemetry).deliver(delivery()))
       .rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
     expect(telemetry).toHaveBeenCalledWith({
+      stage: "RESPONSE_RECEIVED",
       httpStatus: 200,
       providerStatus: "success",
       providerCode: "00",
@@ -68,6 +69,7 @@ describe("SpeedSMS Parent OTP delivery", () => {
     await expect(result.deliver(delivery())).rejects.toMatchObject({
       code: "PROVIDER_REJECTED",
       telemetry: {
+        stage: "RESPONSE_RECEIVED",
         httpStatus: 400,
         providerStatus: "error",
         providerCode: code,
@@ -76,12 +78,37 @@ describe("SpeedSMS Parent OTP delivery", () => {
       },
     });
     expect(telemetry).toHaveBeenCalledWith({
+      stage: "RESPONSE_RECEIVED",
       httpStatus: 400,
       providerStatus: "error",
       providerCode: code,
       transactionPresent: false,
       invalidPhoneContainsTarget: false,
     });
+  });
+
+  it.each([
+    ["bounded unknown code", "CUSTOM_42", "CUSTOM_42"],
+    ["numeric code", 418, "418"],
+    ["overlong code", "X".repeat(33), "UNKNOWN"],
+    ["leading whitespace", " 101", "UNKNOWN"],
+    ["trailing whitespace", "101 ", "UNKNOWN"],
+    ["punctuation", "10.1", "UNKNOWN"],
+  ])("normalizes %s safely", async (_label, code, expected) => {
+    const telemetry = vi.fn<(value: SpeedSmsProviderTelemetry) => void>();
+    await expect(adapter(
+      () => Promise.resolve(response({ status: "error", code, message: "discard me" }, 400)),
+      telemetry,
+    ).deliver(delivery())).rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
+    expect(telemetry).toHaveBeenCalledWith({
+      stage: "RESPONSE_RECEIVED",
+      httpStatus: 400,
+      providerStatus: "error",
+      providerCode: expected,
+      transactionPresent: false,
+      invalidPhoneContainsTarget: false,
+    });
+    expect(JSON.stringify(telemetry.mock.calls)).not.toContain("discard me");
   });
 
   it("maps transport exceptions and timeouts to SEND_FAILED", async () => {
@@ -119,9 +146,10 @@ describe("SpeedSMS Parent OTP delivery", () => {
     await expect(adapter(() => Promise.resolve(new Response(body, { status: 200 })), telemetry).deliver(delivery()))
       .rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
     expect(telemetry).toHaveBeenCalledWith({
+      stage: "RESPONSE_RECEIVED",
       httpStatus: 200,
       providerStatus: null,
-      providerCode: null,
+      providerCode: "UNKNOWN",
       transactionPresent: false,
       invalidPhoneContainsTarget: false,
     });
@@ -213,6 +241,7 @@ describe("Parent OTP provider composition", () => {
       });
       await expect(deliveryPort.deliver(delivery())).rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
       expect(warning).toHaveBeenCalledWith("speedsms_parent_otp_delivery_rejected", {
+        stage: "RESPONSE_RECEIVED",
         httpStatus: 400,
         providerStatus: "error",
         providerCode: "105",

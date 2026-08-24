@@ -19,12 +19,11 @@ export type SpeedSmsOtpDeliveryErrorCode =
   | "SEND_FAILED"
   | "PROVIDER_REJECTED";
 
-const SAFE_PROVIDER_CODES = new Set(["007", "008", "009", "101", "105", "110", "113", "300", "500"]);
-
 export interface SpeedSmsProviderTelemetry {
+  stage: "RESPONSE_RECEIVED";
   httpStatus: number;
   providerStatus: "success" | "error" | null;
-  providerCode: string | null;
+  providerCode: string;
   transactionPresent: boolean;
   invalidPhoneContainsTarget: boolean;
 }
@@ -163,6 +162,7 @@ function providerTelemetry(httpStatus: number, value: unknown, targetPhone: stri
     ? data.invalidPhone
     : isRecord(value) && Array.isArray(value.invalidPhone) ? value.invalidPhone : [];
   return {
+    stage: "RESPONSE_RECEIVED",
     httpStatus,
     providerStatus: isRecord(value) && (value.status === "success" || value.status === "error") ? value.status : null,
     providerCode: safeProviderCode(value),
@@ -171,13 +171,15 @@ function providerTelemetry(httpStatus: number, value: unknown, targetPhone: stri
   };
 }
 
-function safeProviderCode(value: unknown): string | null {
-  if (!isRecord(value)) return null;
-  const code = typeof value.code === "number" && Number.isSafeInteger(value.code)
-    ? String(value.code)
-    : typeof value.code === "string" && value.code.trim() === value.code ? value.code : undefined;
-  if (code === "00") return code;
-  return code !== undefined && SAFE_PROVIDER_CODES.has(code) ? code : null;
+function safeProviderCode(value: unknown): string {
+  if (!isRecord(value)) return "UNKNOWN";
+  const raw = value.code;
+  if (typeof raw !== "string" && typeof raw !== "number") return "UNKNOWN";
+  if (typeof raw === "number" && !Number.isFinite(raw)) return "UNKNOWN";
+  const code = String(raw);
+  return code === code.trim() && code.length >= 1 && code.length <= 32 && /^[A-Za-z0-9_-]+$/.test(code)
+    ? code
+    : "UNKNOWN";
 }
 
 function hasControlCharacter(value: string): boolean {
