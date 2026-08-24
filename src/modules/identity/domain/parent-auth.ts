@@ -4,7 +4,7 @@ import type { ParentContactIdentifierType, ParentUserId } from "./parent-user";
 export const PARENT_OTP_DIGITS = 6;
 export const PARENT_OTP_LIFETIME_MS = 15 * 60 * 1000;
 export const PARENT_OTP_MAX_ATTEMPTS = 5;
-export const PARENT_OTP_PBKDF2_ITERATIONS = 210_000;
+export const PARENT_OTP_PBKDF2_ITERATIONS = 100_000;
 export const PARENT_SESSION_LIFETIME_MS = 90 * 24 * 60 * 60 * 1000;
 
 export type ParentAuthChallengeId = CanonicalId<"parent_auth_challenge">;

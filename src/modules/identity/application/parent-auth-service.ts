@@ -88,7 +88,7 @@ export class ParentAuthService {
 
     const otpCode = generateOtp();
     const salt = crypto.getRandomValues(new Uint8Array(16));
-    const verifier = await deriveOtpVerifier(otpCode, salt, PARENT_OTP_PBKDF2_ITERATIONS);
+    const verifier = await deriveParentOtpVerifier(otpCode, salt, PARENT_OTP_PBKDF2_ITERATIONS);
     const event = identityAudit(context, "identity.parent_auth_challenge_issued", "parent_auth_challenge", challengeId, {
       parentUserId: contact.parent_user_id,
       parentContactIdentifierId: contact.id,
@@ -139,7 +139,8 @@ export class ParentAuthService {
     if (!/^\d{6}$/.test(input.otpCode)) challengeInvalid();
     const challenge = await this.challenge(input.challengeId);
     assertChallengeUsable(challenge, at);
-    const candidate = await deriveOtpVerifier(input.otpCode, decodeBase64Url(challenge.otp_salt), challenge.verifier_iterations);
+    if (challenge.verifier_iterations !== PARENT_OTP_PBKDF2_ITERATIONS) retryRequiresNewChallenge();
+    const candidate = await deriveParentOtpVerifier(input.otpCode, decodeBase64Url(challenge.otp_salt), challenge.verifier_iterations);
     if (!constantTimeEqual(candidate, decodeBase64Url(challenge.otp_verifier))) {
       const attempts = await this.recordFailedAttempt(input.challengeId, at);
       if (attempts >= PARENT_OTP_MAX_ATTEMPTS) attemptsExceeded();
@@ -305,7 +306,7 @@ function randomToken(): string {
   return encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-async function deriveOtpVerifier(otp: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
+export async function deriveParentOtpVerifier(otp: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(otp), "PBKDF2", false, ["deriveBits"]);
   const saltBuffer = new ArrayBuffer(salt.byteLength);
   new Uint8Array(saltBuffer).set(salt);
