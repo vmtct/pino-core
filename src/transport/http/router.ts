@@ -6,6 +6,7 @@ import { teamAccess } from "./routes/team-access";
 import { publicOpenStudio } from "./routes/public-open-studio";
 import { parentMemberAuth } from "./routes/parent-member-auth";
 import { memberContentReads } from "./routes/member-content-reads";
+import { memberOpenStudioCommands } from "./routes/member-open-studio-commands";
 
 export async function route(request: Request, env: Env, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
@@ -17,6 +18,8 @@ export async function route(request: Request, env: Env, context: RequestContext)
   if (parentMemberResponse) return parentMemberResponse;
   const memberContentResponse = await memberContentReads(request, env, context);
   if (memberContentResponse) return memberContentResponse;
+  const memberOpenStudioCommandResponse = await memberOpenStudioCommands(request, env, context);
+  if (memberOpenStudioCommandResponse) return memberOpenStudioCommandResponse;
   if (
     url.pathname === "/v1/parent-auth/session"
     || url.pathname.startsWith("/v1/open-studio/")
