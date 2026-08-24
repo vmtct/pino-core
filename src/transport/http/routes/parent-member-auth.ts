@@ -1,5 +1,5 @@
 import type { RequestContext } from "../../../app/request-context";
-import { createZaloParentOtpDeliveryAdapter } from "../../../integrations/zalo-oa/zalo-parent-otp-composition";
+import { createParentOtpDeliveryAdapter } from "../../../integrations/parent-otp/parent-otp-provider-composition";
 import { ParentAuthService } from "../../../modules/identity/application/parent-auth-service";
 import type { ParentOtpDeliveryPort } from "../../../modules/identity/application/parent-otp-delivery-port";
 import { ParentStudentAccessService } from "../../../modules/identity/application/parent-student-access-service";
@@ -20,7 +20,8 @@ const STUDENTS_PATH = "/v1/member/students";
 const MAX_AUTH_BODY_BYTES = 4_096;
 
 type ParentMemberAuthEnv = Pick<Env,
-  "DB" | "APP_ENV" | "ZALO_APP_ID" | "ZALO_APP_SECRET" | "ZALO_TOKEN_ENCRYPTION_KEY" | "ZALO_PARENT_OTP_TEMPLATE_ID"
+  "DB" | "APP_ENV" | "PARENT_OTP_PROVIDER" | "SPEEDSMS_ACCESS_TOKEN"
+  | "ZALO_APP_ID" | "ZALO_APP_SECRET" | "ZALO_TOKEN_ENCRYPTION_KEY" | "ZALO_PARENT_OTP_TEMPLATE_ID"
 >;
 
 export interface ParentMemberAuthDependencies {
@@ -132,10 +133,12 @@ function defaultDependencies(env: ParentMemberAuthEnv, context: RequestContext):
   const clock = () => new Date();
   const delivery: ParentOtpDeliveryPort = env.APP_ENV === "development"
     ? new LocalParentOtpDeliveryAdapter(env.APP_ENV)
-    : createZaloParentOtpDeliveryAdapter({
+    : createParentOtpDeliveryAdapter({
       db: env.DB,
       context,
       config: {
+        provider: env.PARENT_OTP_PROVIDER,
+        speedSmsAccessToken: env.SPEEDSMS_ACCESS_TOKEN,
         appId: env.ZALO_APP_ID,
         appSecret: env.ZALO_APP_SECRET,
         tokenEncryptionKey: env.ZALO_TOKEN_ENCRYPTION_KEY,

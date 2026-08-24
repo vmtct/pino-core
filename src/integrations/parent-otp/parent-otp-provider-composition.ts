@@ -1,0 +1,49 @@
+import type { RequestContext } from "../../app/request-context";
+import type { ParentOtpDeliveryPort } from "../../modules/identity/application/parent-otp-delivery-port";
+import {
+  SPEEDSMS_PARENT_OTP_SENDER,
+  SPEEDSMS_PARENT_OTP_SMS_TYPE,
+  SpeedSmsOtpDeliveryAdapter,
+} from "../speedsms/speedsms-otp-delivery-adapter";
+import { createZaloParentOtpDeliveryAdapter, type ZaloParentOtpRuntimeConfig } from "../zalo-oa/zalo-parent-otp-composition";
+
+export type ParentOtpProvider = "speedsms" | "zalo";
+
+export interface ParentOtpProviderRuntimeConfig extends ZaloParentOtpRuntimeConfig {
+  provider?: string | undefined;
+  speedSmsAccessToken?: string | undefined;
+}
+
+type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+export function createParentOtpDeliveryAdapter(input: {
+  db: D1Database;
+  context: RequestContext;
+  config: ParentOtpProviderRuntimeConfig;
+  clock?: () => Date;
+  fetcher?: Fetcher;
+}): ParentOtpDeliveryPort {
+  if (input.config.provider === "speedsms") {
+    return new SpeedSmsOtpDeliveryAdapter({
+      accessToken: input.config.speedSmsAccessToken,
+      smsType: SPEEDSMS_PARENT_OTP_SMS_TYPE,
+      sender: SPEEDSMS_PARENT_OTP_SENDER,
+    }, input.fetcher);
+  }
+  if (input.config.provider === "zalo") {
+    return createZaloParentOtpDeliveryAdapter({
+      db: input.db,
+      context: input.context,
+      config: input.config,
+      ...(input.clock === undefined ? {} : { clock: input.clock }),
+      ...(input.fetcher === undefined ? {} : { fetcher: input.fetcher }),
+    });
+  }
+  return new UnavailableParentOtpDeliveryAdapter();
+}
+
+class UnavailableParentOtpDeliveryAdapter implements ParentOtpDeliveryPort {
+  deliver(): Promise<void> {
+    return Promise.reject(new Error("Parent OTP provider configuration is unavailable"));
+  }
+}

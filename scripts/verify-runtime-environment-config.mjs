@@ -8,6 +8,8 @@ const errors = [];
 equal(config.vars?.APP_ENV, "development", "default APP_ENV");
 equal(staging?.vars?.APP_ENV, "staging", "staging APP_ENV");
 equal(production?.vars?.APP_ENV, "production", "production APP_ENV");
+equal(staging?.vars?.PARENT_OTP_PROVIDER, "speedsms", "staging Parent OTP provider");
+equal(production?.vars?.PARENT_OTP_PROVIDER, "zalo", "production Parent OTP provider");
 
 const stagingD1 = binding(staging?.d1_databases, "DB");
 equal(stagingD1?.database_name, "pino-core-staging", "staging DB name");
@@ -26,14 +28,18 @@ markerOr(production?.vars?.ZALO_APP_ID, "F1P2_CONFIGURE_PRODUCTION_ZALO_APP_ID",
 equal(production?.vars?.ZALO_PARENT_OTP_TEMPLATE_ID, "627390", "production approved Zalo OTP template");
 
 const requiredSecrets = staging?.secrets?.required;
-equal(JSON.stringify(requiredSecrets), JSON.stringify(["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY"]), "staging required secrets");
+equal(JSON.stringify(requiredSecrets), JSON.stringify(["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY", "SPEEDSMS_ACCESS_TOKEN"]), "staging required secrets");
 equal(JSON.stringify(production?.secrets?.required), JSON.stringify(["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY"]), "production required secrets");
 for (const environment of [config, staging, production]) {
   for (const secret of ["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY"]) {
     if (Object.hasOwn(environment?.vars ?? {}, secret)) errors.push(`${secret} must not be a plaintext var`);
   }
 }
-for (const name of ["MEMBER_MEDIA_BUCKET_IDENTITY", "ZALO_APP_ID", "ZALO_PARENT_OTP_TEMPLATE_ID"]) {
+for (const environment of [config, staging, production]) {
+  if (Object.hasOwn(environment?.vars ?? {}, "SPEEDSMS_ACCESS_TOKEN")) errors.push("SPEEDSMS_ACCESS_TOKEN must not be a plaintext var");
+}
+if ((production?.secrets?.required ?? []).includes("SPEEDSMS_ACCESS_TOKEN")) errors.push("production must not require SPEEDSMS_ACCESS_TOKEN");
+for (const name of ["MEMBER_MEDIA_BUCKET_IDENTITY", "PARENT_OTP_PROVIDER", "ZALO_APP_ID", "ZALO_PARENT_OTP_TEMPLATE_ID"]) {
   if (Object.hasOwn(config.vars ?? {}, name)) errors.push(`development must not require ${name}`);
 }
 if (bindingOptional(config.r2_buckets, "MEMBER_MEDIA")) errors.push("development MEMBER_MEDIA must remain optional/unconfigured");
