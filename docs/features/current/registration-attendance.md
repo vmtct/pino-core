@@ -1,6 +1,6 @@
 ---
 title: Registration & Attendance
-spec_status: RECONSTRUCTED
+spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core
 authority: Reconstructed from current code and accepted ADRs; founder review required
@@ -10,6 +10,8 @@ code_modules: src/modules/delivery/application/registration-service.ts, src/modu
 ---
 
 # Registration & Attendance
+
+> Historical current-state evidence only. Trial activation, Booking/Registration lifecycle coupling, and old Attendance consequences are superseded by `participation-attendance-visit-diary`, `recurring-learning-commercial-spine`, and ADR 0029. The recorded `IMPLEMENTED` status remains current-runtime evidence.
 
 ## Intent
 

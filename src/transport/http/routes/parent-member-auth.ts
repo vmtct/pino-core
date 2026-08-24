@@ -1,0 +1,220 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createZaloParentOtpDeliveryAdapter } from "../../../integrations/zalo-oa/zalo-parent-otp-composition";
+import { ParentAuthService } from "../../../modules/identity/application/parent-auth-service";
+import type { ParentOtpDeliveryPort } from "../../../modules/identity/application/parent-otp-delivery-port";
+import { ParentStudentAccessService } from "../../../modules/identity/application/parent-student-access-service";
+import { ParentUserService } from "../../../modules/identity/application/parent-user-service";
+import type { ParentAuthChallengeHandle } from "../../../modules/identity/domain/parent-auth";
+import { LocalParentOtpDeliveryAdapter } from "../../../modules/identity/infrastructure/otp/local-parent-otp-delivery-adapter";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
+import { parseCanonicalId } from "../../../platform/ids/canonical-id";
+import { commandReplayEvidence } from "../../command-replay-evidence";
+import { MemberPrincipalResolver } from "../../member/member-principal";
+import { boundedObjectBody, exactKeys } from "../bounded-json-body";
+
+const CHALLENGE_PATH = "/v1/parent-auth/challenges";
+const SESSION_PATH = "/v1/member/session";
+const LOGOUT_PATH = "/v1/member/session/logout";
+const STUDENTS_PATH = "/v1/member/students";
+const MAX_AUTH_BODY_BYTES = 4_096;
+
+export interface ParentMemberAuthDependencies {
+  auth: ParentAuthService;
+  parents: ParentUserService;
+  students: ParentStudentAccessService;
+  clock: () => Date;
+}
+
+export async function parentMemberAuth(
+  request: Request,
+  env: Env,
+  context: RequestContext,
+  dependencies?: ParentMemberAuthDependencies,
+): Promise<Response | null> {
+  const url = new URL(request.url);
+  const verifyMatch = /^\/v1\/parent-auth\/challenges\/([0-9a-f-]{36})\/verify$/.exec(url.pathname);
+  const studentMatch = /^\/v1\/member\/students\/([0-9a-f-]{36})$/.exec(url.pathname);
+  const matched = url.pathname === CHALLENGE_PATH || Boolean(verifyMatch)
+    || url.pathname === SESSION_PATH || url.pathname === LOGOUT_PATH
+    || url.pathname === STUDENTS_PATH || Boolean(studentMatch);
+  if (!matched) return null;
+
+  const services = dependencies ?? defaultDependencies(env, context);
+  const effectiveAt = services.clock().toISOString();
+
+  if (url.pathname === CHALLENGE_PATH && request.method === "POST") {
+    if (env.APP_ENV !== "development" && services.auth.usesDevelopmentOnlyDelivery()) deliveryUnavailable();
+    const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
+    exactKeys(body, ["identifierType", "identifierValue"]);
+    loginIdentifierType(body.identifierType);
+    const contactValue = boundedString(body.identifierValue, 320);
+    try {
+      const result = await services.auth.startParentAuthChallenge(context, {
+        identifierType: "PHONE",
+        contactValue,
+        effectiveAt,
+      });
+      return acceptedChallenge(env, services.auth, result);
+    } catch (error) {
+      const result = deliveryFailureHandle(error);
+      if (result) return acceptedChallenge(env, services.auth, result);
+      throw error;
+    }
+  }
+
+  if (verifyMatch && request.method === "POST") {
+    const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
+    exactKeys(body, ["otp"]);
+    const challengeId = canonicalId<"parent_auth_challenge">(verifyMatch[1]!);
+    try {
+      const result = await services.auth.verifyParentAuthChallenge(context, {
+        challengeId,
+        otpCode: otp(body.otp),
+        effectiveAt,
+      });
+      return json({ data: { token: result.token, tokenType: "Bearer", expiresAt: result.expiresAt } });
+    } catch (error) { mapChallengeFailure(error); }
+  }
+
+  const resolver = new MemberPrincipalResolver(services.auth, services.students);
+  const member = await resolver.resolve(request, context, effectiveAt);
+
+  if (url.pathname === SESSION_PATH && request.method === "GET") {
+    const [session, parent] = await Promise.all([
+      services.auth.getParentSessionSummary(member.principal),
+      services.parents.get(member.principal.parentUserId),
+    ]);
+    if (!parent || parent.status !== "ACTIVE") memberAuthRequired();
+    return json({
+      data: {
+        principalType: member.principal.principalType,
+        parent: { id: parent.id, displayName: parent.displayName },
+        session: { id: session.sessionId, issuedAt: session.issuedAt, expiresAt: session.expiresAt },
+      },
+    });
+  }
+
+  if (url.pathname === LOGOUT_PATH && request.method === "POST") {
+    if (request.body) exactKeys(await boundedObjectBody(request, MAX_AUTH_BODY_BYTES), []);
+    const replay = await commandReplayEvidence({
+      method: request.method,
+      path: url.pathname,
+      idempotencyKey: request.headers.get("Idempotency-Key"),
+      body: {},
+    });
+    await services.auth.revokeParentSession(member.context, member.principal, {
+      ...replay,
+      effectiveAt,
+      reason: "Parent logout",
+    });
+    return json({ data: { revoked: true } });
+  }
+
+  if (url.pathname === STUDENTS_PATH && request.method === "GET") {
+    const students = await services.students.listStudentsAccessibleToParent(member.principal.parentUserId, effectiveAt);
+    return json({ data: students });
+  }
+
+  if (studentMatch && request.method === "GET") {
+    const student = await resolver.requireStudent(member.principal, canonicalId<"student_profile">(studentMatch[1]!), effectiveAt);
+    return json({ data: student });
+  }
+
+  methodNotAllowed();
+}
+
+interface ZaloParentOtpEnv {
+  ZALO_APP_ID?: string;
+  ZALO_APP_SECRET?: string;
+  ZALO_TOKEN_ENCRYPTION_KEY?: string;
+  ZALO_PARENT_OTP_TEMPLATE_ID?: string;
+}
+
+function defaultDependencies(env: Env, context: RequestContext): ParentMemberAuthDependencies {
+  const clock = () => new Date();
+  const zalo = env as Env & ZaloParentOtpEnv;
+  const delivery: ParentOtpDeliveryPort = env.APP_ENV === "development"
+    ? new LocalParentOtpDeliveryAdapter(env.APP_ENV)
+    : createZaloParentOtpDeliveryAdapter({
+      db: env.DB,
+      context,
+      config: {
+        appId: zalo.ZALO_APP_ID,
+        appSecret: zalo.ZALO_APP_SECRET,
+        tokenEncryptionKey: zalo.ZALO_TOKEN_ENCRYPTION_KEY,
+        templateId: zalo.ZALO_PARENT_OTP_TEMPLATE_ID,
+      },
+      clock,
+    });
+  return {
+    auth: new ParentAuthService(env.DB, delivery, clock),
+    parents: new ParentUserService(env.DB, clock),
+    students: new ParentStudentAccessService(env.DB),
+    clock,
+  };
+}
+
+function mapChallengeFailure(error: unknown): never {
+  if (error instanceof DomainError && (
+    error.code === ErrorCode.ParentAuthChallengeInvalid
+    || error.code === ErrorCode.ParentAuthChallengeExpired
+    || error.code === ErrorCode.ParentAuthChallengeAttemptsExceeded
+    || error.code === ErrorCode.ParentAuthRetryRequiresNewChallenge
+  )) {
+    throw new DomainError({
+      code: ErrorCode.ParentAuthChallengeInvalid,
+      message: "Parent authentication challenge is invalid or unusable",
+      category: "unauthorized",
+      httpStatus: 401,
+    });
+  }
+  throw error;
+}
+
+function loginIdentifierType(value: unknown): asserts value is "PHONE" {
+  if (value !== "PHONE") invalid("Parent authentication supports PHONE only");
+}
+function boundedString(value: unknown, maximumLength: number): string {
+  if (typeof value !== "string" || !value.trim() || value.length > maximumLength) invalid("Identifier value is invalid");
+  return value;
+}
+function otp(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{6}$/.test(value)) invalid("OTP must contain exactly six decimal digits");
+  return value;
+}
+function canonicalId<T extends string>(value: string) {
+  try { return parseCanonicalId<T>(value); } catch (cause) { invalid("Canonical ID is invalid", cause); }
+}
+function invalid(message: string, cause?: unknown): never {
+  throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400, ...(cause === undefined ? {} : { cause }) });
+}
+function memberAuthRequired(): never {
+  throw new DomainError({ code: ErrorCode.ParentAuthSessionInvalid, message: "Member authentication is required", category: "unauthorized", httpStatus: 401 });
+}
+function deliveryUnavailable(): never {
+  throw new DomainError({ code: ErrorCode.ParentAuthDeliveryFailed, message: "Parent authentication delivery is unavailable", category: "infrastructure", httpStatus: 503 });
+}
+function deliveryFailureHandle(error: unknown): ParentAuthChallengeHandle | null {
+  if (!(error instanceof DomainError) || error.code !== ErrorCode.ParentAuthDeliveryFailed) return null;
+  const challengeId = error.details?.challengeId;
+  const expiresAt = error.details?.expiresAt;
+  if (typeof challengeId !== "string" || typeof expiresAt !== "string") throw error;
+  return { challengeId: canonicalId<"parent_auth_challenge">(challengeId), expiresAt };
+}
+function acceptedChallenge(env: Env, auth: ParentAuthService, result: ParentAuthChallengeHandle): Response {
+  const developmentOtp = env.APP_ENV === "development" && auth.usesDevelopmentOnlyDelivery()
+    ? auth.developmentOtpFor(result.challengeId)
+    : null;
+  return json({ data: {
+    challengeId: result.challengeId,
+    expiresAt: result.expiresAt,
+    ...(developmentOtp === null ? {} : { developmentOtp }),
+  } }, 202);
+}
+function methodNotAllowed(): never {
+  throw new DomainError({ code: ErrorCode.MethodNotAllowed, message: "Method is not allowed for this Parent/member route", category: "validation", httpStatus: 405 });
+}
+function json(body: unknown, status = 200): Response {
+  return Response.json(body, { status, headers: { "cache-control": "no-store", "x-content-type-options": "nosniff" } });
+}

@@ -1,6 +1,6 @@
 ---
 title: Membership, Access & Booking
-spec_status: RECONSTRUCTED
+spec_status: SUPERSEDED
 implementation_status: PARTIAL
 canonical_repo: pino-core
 authority: Reconstructed from current code and accepted ADRs; founder review required
@@ -10,6 +10,8 @@ code_modules: src/modules/membership, src/modules/access-policy, src/modules/boo
 ---
 
 # Membership, Access & Booking
+
+> Historical current-state evidence only. Optional Enrollment, weekly Explore claims, premium-home access, regular Premium Booking, and dated-end entitlement semantics are superseded by the greenfield commercial, delivery, participation, and Open Studio specs under ADR 0029. The recorded `PARTIAL` implementation status is intentionally unchanged.
 
 ## Intent
 

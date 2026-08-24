@@ -1,8 +1,8 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createCanonicalId, isCanonicalId } from "../src/platform/ids/canonical-id";
 import { D1Executor } from "../src/platform/persistence/d1-executor";
-import type { MediaStorage, PutMediaObject, StoredMediaObject } from "../src/modules/media/application/media-storage";
+import { publicUrlForMediaAsset, type MediaStorage, type PutMediaObject, type StoredMediaObject } from "../src/modules/media/application/media-storage";
 import type { MediaAsset } from "../src/modules/media/domain/media-asset";
 import { MediaAssetRepository } from "../src/modules/media/infrastructure/d1/media-asset-repository";
 import { R2MediaStorage } from "../src/modules/media/infrastructure/r2/r2-media-storage";
@@ -21,6 +21,7 @@ function readyAsset(objectKey = "site/shared/example.webp"): MediaAsset {
     altText: "Synthetic fixture",
     checksumSha256: "a".repeat(64),
     status: "ready",
+    deliveryClass: "PUBLIC",
     createdAt: now,
     updatedAt: now,
     archivedAt: null,
@@ -51,9 +52,16 @@ describe("media foundation", () => {
 
   it("derives an encoded public URL without persisting it", () => {
     const storage = new R2MediaStorage(env.MEDIA!);
-    expect(storage.getPublicUrl("site/shared/a name.webp"))
+    expect(publicUrlForMediaAsset({ ...readyAsset(), objectKey: "site/shared/a name.webp" }, storage))
       .toBe("https://assets.pinohouse.art/site/shared/a%20name.webp");
     expect(readyAsset()).not.toHaveProperty("publicUrl");
+  });
+
+  it("refuses deterministic public URLs for protected member assets", () => {
+    const storage = { getPublicUrl: vi.fn(() => "https://assets.pinohouse.art/should-not-run") };
+    expect(() => publicUrlForMediaAsset({ ...readyAsset(), deliveryClass: "PROTECTED_MEMBER" }, storage))
+      .toThrow(/not eligible for public delivery/);
+    expect(storage.getPublicUrl).not.toHaveBeenCalled();
   });
 
   it("puts and heads objects through the R2 adapter", async () => {

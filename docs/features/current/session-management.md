@@ -1,6 +1,6 @@
 ---
 title: Session Management
-spec_status: RECONSTRUCTED
+spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core
 authority: Reconstructed from current code and accepted ADRs; founder review required
@@ -10,6 +10,8 @@ code_modules: src/modules/delivery/application/session-service.ts, src/modules/d
 ---
 
 # Session Management
+
+> Historical current-state evidence only. The current access-offer, materialization, and dated-hold model is superseded by `delivery-occurrence-capacity`, `participation-attendance-visit-diary`, `open-studio-plg`, and ADR 0029. The recorded `IMPLEMENTED` status remains current-runtime evidence.
 
 ## Intent
 

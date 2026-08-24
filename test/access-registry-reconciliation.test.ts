@@ -42,7 +42,7 @@ beforeAll(async () => {
 describe("canonical permission registry revision", () => {
   it("is deterministic across input ordering and changes with canonical metadata", async () => {
     const reversed = [...PERMISSION_REGISTRY].reverse();
-    expect(revision).toBe("b3b7a72e4336944dee33a935c6d84c6f915b5465df94932b75e953011c00cd8b");
+    expect(revision).toBe("dadd3361bbf4c71cfac42efb6db2a6bf8ea5e3948726d4d8154c1900a01372e6");
     expect(serializePermissionRegistry(reversed)).toBe(serializePermissionRegistry(PERMISSION_REGISTRY));
     expect(await permissionRegistryRevision(reversed)).toBe(await permissionRegistryRevision(PERMISSION_REGISTRY));
 
@@ -54,7 +54,7 @@ describe("canonical permission registry revision", () => {
 });
 
 describe("production-baseline private Access reconciliation", () => {
-  it("reconciles 6 to 32 exactly once through BO context without privilege drift", async () => {
+  it("reconciles 6 to 42 exactly once through BO context without privilege drift", async () => {
     const before = await accessSnapshot();
     expect(before.permissionKeys).toEqual([...retainedProductionKeys].sort());
     expect(before.permissionKeys).toHaveLength(6);
@@ -68,7 +68,7 @@ describe("production-baseline private Access reconciliation", () => {
 
     const after = await accessSnapshot();
     expect(after.permissionKeys).toEqual(PERMISSION_REGISTRY.map((definition) => definition.key).sort());
-    expect(after.permissionKeys).toHaveLength(32);
+    expect(after.permissionKeys).toHaveLength(42);
     expect(after.roles).toEqual(before.roles);
     expect(after.assignments).toEqual(before.assignments);
     expect(after.rolePermissions).toEqual(before.rolePermissions);
@@ -78,9 +78,9 @@ describe("production-baseline private Access reconciliation", () => {
     const evidence = await registryEvidence();
     expect(evidence).toMatchObject({
       registry_revision: revision,
-      source_definition_count: 32,
+      source_definition_count: 42,
       previous_persisted_count: 6,
-      new_persisted_count: 32,
+      new_persisted_count: 42,
       addedKeys: expectedAddedKeys,
       auditAddedKeys: expectedAddedKeys,
       auditMode: "additive-sync",
@@ -107,7 +107,8 @@ describe("production-baseline private Access reconciliation", () => {
     expect(await accessSnapshot()).toEqual(after);
 
     const sessions = await executeBoAccessRequest(env, { method: "GET", path: "sessions" }, founderIdentity);
-    expect(sessions.status).toBe(200);
+    expect(sessions.status).toBe(503);
+    expect(sessions.body).toMatchObject({ error: { code: "LEARNER_DELIVERY_REBASE_IN_PROGRESS" } });
     expect(await accessSnapshot()).toEqual(after);
 
     const workforce = await executeWorkforceRequest(env, { method: "GET", path: "context" }, testUser.identity);
@@ -216,11 +217,11 @@ async function accessSnapshot() {
     db.prepare(`SELECT role_id,permission_id,granted_at FROM access_role_permissions ORDER BY role_id,permission_id`).all(),
     db.prepare(`SELECT count(*) count FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED'`).first<{ count: number }>(),
     db.prepare(`SELECT
-      (SELECT count(*) FROM path_programs) paths,
-      (SELECT count(*) FROM running_classes) classes,
-      (SELECT count(*) FROM syllabi) syllabi,
-      (SELECT count(*) FROM sessions) sessions,
-      (SELECT count(*) FROM lead_public_registrations) registrations`).first(),
+      (SELECT count(*) FROM centers) centers,
+      (SELECT count(*) FROM terms) terms,
+      (SELECT count(*) FROM policy_streams) policy_streams,
+      (SELECT count(*) FROM workforce_staff_members) workforce_staff_members,
+      (SELECT count(*) FROM media_assets) media_assets`).first(),
   ]);
   return {
     permissionKeys: permissions,

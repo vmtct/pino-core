@@ -2,10 +2,10 @@
 title: Piner Explore
 feature_id: piner-explore
 document_type: FEATURE_SPEC
-spec_status: APPROVED
+spec_status: SUPERSEDED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: RECONSTRUCTED_ONLY
 canonical_repo: pino-core
 authority: Founder-approved authenticated Piner Explore presentation and interaction contract
 surfaces: piner, pino-core
@@ -14,6 +14,8 @@ code_modules:
 ---
 
 # Piner Explore
+
+> Historical approved presentation contract, superseded where necessary by `open-studio-plg`, `participation-attendance-visit-diary`, and ADR 0029. Its old Session-family/Booking/Experience assumptions are not implementation authority. Reusable presentation findings may be reconciled into a later Piner handoff.
 
 ## Intent
 

@@ -2,18 +2,34 @@ import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { live, ready } from "./routes/health";
 import type { RequestContext } from "../../app/request-context";
-import { parentAuth } from "./routes/parent-auth";
-import { openStudio } from "./routes/open-studio";
-import { bookings } from "./routes/bookings";
 import { teamAccess } from "./routes/team-access";
+import { publicOpenStudio } from "./routes/public-open-studio";
+import { parentMemberAuth } from "./routes/parent-member-auth";
+import { memberContentReads } from "./routes/member-content-reads";
+import { memberOpenStudioCommands } from "./routes/member-open-studio-commands";
+import { memberProtectedPracticeMedia } from "./routes/member-protected-practice-media";
 
 export async function route(request: Request, env: Env, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/health/live" && request.method === "GET") return live();
   if (url.pathname === "/health/ready" && request.method === "GET") return ready(env.DB);
-  if (url.pathname === "/v1/parent-auth/session") return parentAuth(request, env, context);
-  if (url.pathname.startsWith("/v1/open-studio/")) return openStudio(request, env, context);
-  if (url.pathname === "/v1/bookings" || url.pathname.startsWith("/v1/bookings/") || url.pathname === "/v1/booking-decisions/evaluate") return bookings(request, env, context);
+  const publicOpenStudioResponse = await publicOpenStudio(request, env, context);
+  if (publicOpenStudioResponse) return publicOpenStudioResponse;
+  const parentMemberResponse = await parentMemberAuth(request, env, context);
+  if (parentMemberResponse) return parentMemberResponse;
+  const memberProtectedMediaResponse = await memberProtectedPracticeMedia(request, env, context);
+  if (memberProtectedMediaResponse) return memberProtectedMediaResponse;
+  const memberContentResponse = await memberContentReads(request, env, context);
+  if (memberContentResponse) return memberContentResponse;
+  const memberOpenStudioCommandResponse = await memberOpenStudioCommands(request, env, context);
+  if (memberOpenStudioCommandResponse) return memberOpenStudioCommandResponse;
+  if (
+    url.pathname === "/v1/parent-auth/session"
+    || url.pathname.startsWith("/v1/open-studio/")
+    || url.pathname === "/v1/bookings"
+    || url.pathname.startsWith("/v1/bookings/")
+    || url.pathname === "/v1/booking-decisions/evaluate"
+  ) learnerDeliveryUnavailable();
   if (url.pathname === "/v1/team/access" || url.pathname.startsWith("/v1/team/access/")) return teamAccess(request, env, context);
 
   throw new DomainError({
@@ -21,5 +37,14 @@ export async function route(request: Request, env: Env, context: RequestContext)
     message: "The requested resource was not found",
     category: "not_found",
     httpStatus: 404,
+  });
+}
+
+function learnerDeliveryUnavailable(): never {
+  throw new DomainError({
+    code: ErrorCode.LearnerDeliveryUnavailable,
+    message: "Learner and delivery operations are unavailable during the greenfield rebase",
+    category: "infrastructure",
+    httpStatus: 503,
   });
 }

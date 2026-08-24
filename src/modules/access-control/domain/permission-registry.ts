@@ -2,6 +2,7 @@ import type { PermissionDefinition } from "./types";
 
 const ALL_SCOPES = ["GLOBAL", "CENTER", "PATH", "RUNNING_CLASS"] as const;
 const GLOBAL_ONLY = ["GLOBAL"] as const;
+const CATALOG_SCOPES = ["GLOBAL", "CENTER", "PATH"] as const;
 
 export const PERMISSION_REGISTRY = [
   permission("team.bo.access", "team", "Back Office access", "Enter the PINO Team Back Office surface. Feature actions still require their own permission.", "read", "BO", ALL_SCOPES),
@@ -41,7 +42,17 @@ export const PERMISSION_REGISTRY = [
 
   permission("session.attendance.submit", "session", "Submit attendance", "Submit attendance for an authorized operational session context.", "mutation", "TOS", ALL_SCOPES),
   permission("session.evidence.submit", "session", "Submit evidence", "Submit learning evidence for an authorized operational session context.", "mutation", "TOS", ALL_SCOPES),
+  permission("session.roster.view", "session", "View session roster", "View bounded expected and resolved rosters in an authorized operational or management context.", "read", "BOTH", ALL_SCOPES),
+  permission("student.arrival.manage", "student", "Manage student arrival", "Check canonical Students into and out of a Center Visit context.", "mutation", "TOS", ALL_SCOPES),
   permission("student.profile.view", "student", "View student profile", "View the permitted student learning profile context.", "read", "BOTH", ALL_SCOPES),
+  permission("membership.subscription.view", "membership", "View subscriptions", "View subscription, service-unit, pause, grace, and specialty entitlement state.", "read", "BO", ALL_SCOPES),
+  permission("membership.subscription.manage", "membership", "Manage subscriptions", "Manage subscription commercial state, service units, pauses, grace, and specialty entitlements.", "mutation", "BO", ALL_SCOPES),
+  permission("student.content_preview.manage", "student", "Manage content preview", "Assign, replace, convert, or expire a Student's targeted member-content preview.", "mutation", "BOTH", ALL_SCOPES),
+  permission("catalog.learning.manage", "catalog", "Manage learning catalog", "Manage Path, Specialty, Syllabus, and Piano learning catalog within canonical scope.", "mutation", "BO", CATALOG_SCOPES),
+  permission("delivery.schedule.manage", "delivery", "Manage delivery schedule", "Manage Learning Spaces, Running Classes, exclusions, materialization, and dated Session decisions.", "mutation", "BO", ALL_SCOPES),
+  permission("learning.policy.manage", "learning", "Manage learning policy", "Manage typed learner and member-content policy through Policy Center.", "mutation", "BO", GLOBAL_ONLY),
+  permission("open_studio.manage", "open_studio", "Manage Open Studio", "Manage Open Studio listings, Pass issuance, and bounded operational authority.", "mutation", "BOTH", ALL_SCOPES),
+  permission("session.participation.manage", "participation", "Manage session participation", "Manage Registration and Booking request, admission, arrival, resolution, rejection, cancellation, and expiry.", "mutation", "BOTH", ALL_SCOPES),
 ] as const satisfies readonly PermissionDefinition[];
 
 const registryByKey = new Map<string, PermissionDefinition>(PERMISSION_REGISTRY.map((definition) => [definition.key, definition]));

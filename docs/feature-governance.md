@@ -79,6 +79,8 @@ Every new or materially changed feature must address all seven foundations from 
 
 For older reconstructed/current documents that predate this gate, the registry may explicitly mark `governanceMode: LEGACY_RECONSTRUCTED`. Those documents remain useful evidence of current behavior but cannot become new implementation authority or `PROD_READY` until upgraded to `STANDARD_V1`.
 
+When a later Founder-approved contract supersedes either reconstructed current-state documentation or a formerly approved standard-v1 spec, the registry uses `governanceMode: HISTORICAL_SUPERSEDED`, `specStatus: SUPERSEDED`, and a non-implementation readiness state. Historical `implementationStatus` remains unchanged so the registry does not pretend the old runtime disappeared before its governed rebase.
+
 ## Machine-readable registry
 
 `docs/features/feature-registry.json` is the canonical machine index. Each material feature records at least:

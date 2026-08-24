@@ -9,11 +9,13 @@ readiness_status: APPROVED_NOT_HANDOFF_READY
 canonical_repo: pino-core
 authority: Founder-approved learner progression, Journey-definition, and assessment boundary
 surfaces: piner, pino-core, pino-team-os
-related_adrs: docs/adr/0009-running-class-syllabus-session-resolution.md, docs/adr/0021-learner-state-and-collection-boundary.md
+related_adrs: docs/adr/0021-learner-state-and-collection-boundary.md, docs/adr/0029-learner-delivery-greenfield-ontology.md
 code_modules:
 ---
 
 # Learner Journey
+
+> Greenfield rebaseline: Journey remains approved and distinct from commercial entitlement. Its future Session/Attendance/Subscription integrations must use the ADR 0029 commercial, occurrence, and participation contracts rather than superseded current learner/delivery schemas.
 
 ## Intent
 

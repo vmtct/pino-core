@@ -9,11 +9,13 @@ readiness_status: APPROVED_NOT_HANDOFF_READY
 canonical_repo: pino-core
 authority: Founder-approved Piano Practice resource, access, submission, and authoring contract
 surfaces: piner, pino-core, pino-team-os
-related_adrs: docs/adr/0008-r2-media-foundation.md, docs/adr/0021-learner-state-and-collection-boundary.md
+related_adrs: docs/adr/0008-r2-media-foundation.md, docs/adr/0021-learner-state-and-collection-boundary.md, docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0033-protected-member-media-delivery.md
 code_modules:
 ---
 
 # Piano Practice
+
+> Greenfield rebaseline: Practice remains approved, but future commercial access and learning-participation integration must consume the ADR 0029 commercial/participation contracts rather than superseded Trial/Experience or weekly Explore semantics.
 
 ## Intent
 
@@ -170,9 +172,9 @@ For `PIANO_SHEET_176X250_8ROW_V1`, left-hand guidance is the left 50% of the wor
 
 When current access does not include left-hand guidance:
 
-- the worksheet remains contextually visible;
-- the left-hand section is materially obscured/gated;
-- the right-hand section remains readable;
+- the complete worksheet is not delivered;
+- a separately authored right-hand-safe worksheet representation may remain readable when `RIGHT_HAND_GUIDANCE` is allowed;
+- if that safe representation is absent, it is unavailable and never falls back to the complete worksheet;
 - the learner receives a contextual Premium explanation/CTA from presentation copy;
 - Founder does not configure per-resource lock rectangles for this format.
 

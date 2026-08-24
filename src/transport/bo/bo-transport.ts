@@ -1,13 +1,11 @@
 import { createRequestContext } from "../../app/request-context";
-import { OperationalReadService } from "../../app/operational-read-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import { SyllabusService } from "../../modules/catalog/application/syllabus-service";
-import { RunningClassService } from "../../modules/delivery/application/running-class-service";
 import type { AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
 
 export interface BoAccessRequest {
   method: string;
@@ -18,8 +16,8 @@ export interface BoAccessRequest {
     runningClassId?: string;
   };
   body?: unknown;
+  idempotencyKey?: string;
 }
-
 export interface BoAccessResponse {
   status: number;
   body: unknown;
@@ -34,10 +32,7 @@ export async function executeBoAccessRequest(
   const context = createRequestContext(env.APP_ENV);
   try {
     await preflightAccessRuntime(env.DB, context);
-    const method = request.method.toUpperCase();
     const path = request.path.replace(/^\/+|\/+$/g, "");
-    if (method !== "GET") methodNotAllowed();
-
     const access = new AccessService(env.DB);
     const principal = await access.resolvePrincipal(identity);
     if (path === "context") {
@@ -58,10 +53,8 @@ export async function executeBoAccessRequest(
       };
     }
 
-    await access.authorizeSurface(principal, "BO", {});
-    await access.authorize(principal, "bo.operations.view", {});
-    const body = await dispatchOperationalRead(env.DB, path);
-    return { status: 200, body, requestId: context.requestId };
+    const result=await dispatchLearnerDeliveryControlPlane(env,{...context,actor:{actorType:"user",actorId:principal.userId,subject:principal.externalSubject,email:principal.email}},access,principal,request);
+    return{status:result.status,body:result.body,requestId:context.requestId};
   } catch (error) {
     const failure = error instanceof DomainError
       ? error
@@ -80,22 +73,6 @@ export async function executeBoAccessRequest(
   }
 }
 
-async function dispatchOperationalRead(db: D1Database, path: string): Promise<unknown> {
-  const parts = path.split("/").filter(Boolean);
-  const [resource, id, action, extra] = parts;
-  if (extra !== undefined) notFound();
-  const reads = new OperationalReadService(db);
-
-  if (resource === "path-programs" && id === undefined) return { data: await reads.listPathPrograms() };
-  if (resource === "running-classes" && id === undefined) return { data: await new RunningClassService(db).list() };
-  if (resource === "syllabi" && id === undefined) return { data: await new SyllabusService(db).list() };
-  if (resource === "sessions" && id === undefined) return { data: await reads.listSessions() };
-  if (resource === "sessions" && id !== undefined && action === "registrations") {
-    return { data: await reads.listRegistrations(parseCanonicalId<"session">(id)) };
-  }
-  notFound();
-}
-
 function boResourceContext(resource: BoAccessRequest["resource"]): AccessResourceContext {
   if (!resource) return {};
   return {
@@ -105,22 +82,4 @@ function boResourceContext(resource: BoAccessRequest["resource"]): AccessResourc
       ? {}
       : { runningClassId: parseCanonicalId<"running_class">(resource.runningClassId) }),
   };
-}
-
-function notFound(): never {
-  throw new DomainError({
-    code: ErrorCode.NotFound,
-    message: "BO operation not found",
-    category: "not_found",
-    httpStatus: 404,
-  });
-}
-
-function methodNotAllowed(): never {
-  throw new DomainError({
-    code: ErrorCode.MethodNotAllowed,
-    message: "BO operational reads only support GET",
-    category: "validation",
-    httpStatus: 405,
-  });
 }

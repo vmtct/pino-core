@@ -1,6 +1,6 @@
 ---
 title: Running Classes
-spec_status: RECONSTRUCTED
+spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core
 authority: Reconstructed from current code and accepted ADRs; founder review required
@@ -10,6 +10,8 @@ code_modules: src/modules/delivery/application/running-class-service.ts, src/tra
 ---
 
 # Running Classes
+
+> Historical current-state evidence only. Multi-weekday Running Class and current materialization/capacity semantics are superseded by `delivery-occurrence-capacity` and ADR 0029. The recorded `IMPLEMENTED` status remains current-runtime evidence.
 
 ## Intent
 

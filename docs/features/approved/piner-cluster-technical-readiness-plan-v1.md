@@ -72,7 +72,7 @@ The ready handoff reconciles current phone+DOB/30-day runtime with approved OTP/
 - additive migration strategy from current main;
 - concurrency/idempotency/security tests.
 
-A production OTP provider remains a **release prerequisite**, not a blocker to local canonical implementation. Do not remove current phone+DOB behavior until replacement cutover is proven and separately release-audited.
+The approved Zalo ZBS OTP provider remains a **release-configuration prerequisite**, not a blocker to local canonical implementation. Do not remove current phone+DOB behavior until replacement cutover is proven and separately release-audited.
 
 ### Phase B — access and physical return
 

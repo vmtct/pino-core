@@ -1,6 +1,6 @@
 ---
 title: Open Studio
-spec_status: RECONSTRUCTED
+spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core
 authority: Reconstructed from current code and accepted ADRs; founder review required
@@ -10,6 +10,8 @@ code_modules: src/modules/delivery, src/transport/http/routes/open-studio.ts, sr
 ---
 
 # Open Studio
+
+> Historical current-state evidence only. This mock Open Studio model is not semantic authority for the greenfield capability and is superseded by `open-studio-plg` and ADR 0029. The recorded `IMPLEMENTED` status describes the runtime being retired, not the greenfield target.
 
 ## Intent
 

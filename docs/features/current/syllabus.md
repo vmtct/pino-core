@@ -1,6 +1,6 @@
 ---
 title: Syllabus
-spec_status: RECONSTRUCTED
+spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core
 authority: Reconstructed from current code and accepted ADRs; founder review required
@@ -10,6 +10,8 @@ code_modules: src/modules/catalog, src/modules/media, src/transport/founder/foun
 ---
 
 # Syllabus
+
+> Historical current-state evidence only. Current Syllabus rows/schema are disposable under ADR 0029 and are not greenfield implementation authority. Future curriculum definition remains governed by `learner-journey` plus a later technical handoff. The recorded `IMPLEMENTED` status remains current-runtime evidence.
 
 ## Intent
 

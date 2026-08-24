@@ -2,15 +2,17 @@
 title: Public Open Studio Acquisition Runtime Readiness
 document_type: READINESS_PLAN
 feature_id: public-open-studio-acquisition
-spec_status: APPROVED
+spec_status: SUPERSEDED
 implementation_status: NOT_STARTED
-readiness_status: NOT_READY
+readiness_status: RECONSTRUCTED_ONLY
 canonical_repo: pino-core
 authority: Technical-readiness queue subordinate to the approved Public Open Studio Acquisition spec
 parent_spec: docs/features/approved/public-open-studio-acquisition.md
 ---
 
 # Public Open Studio Acquisition Runtime Readiness
+
+> Historical readiness analysis only. The parent feature is superseded by `open-studio-plg`, `participation-attendance-visit-diary`, and ADR 0029; this plan must not be promoted into a runtime handoff.
 
 ## Purpose
 

@@ -2,10 +2,10 @@
 title: Public Open Studio Acquisition
 feature_id: public-open-studio-acquisition
 document_type: FEATURE_SPEC
-spec_status: APPROVED
+spec_status: SUPERSEDED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: RECONSTRUCTED_ONLY
 canonical_repo: pino-core
 authority: Founder-approved public commercial Open Studio acquisition, routing, lead-verification, and quota contract
 surfaces: pino-web, pino-core, pino-team-os, piner
@@ -14,6 +14,8 @@ code_modules:
 ---
 
 # Public Open Studio Acquisition
+
+> Historical approved acquisition contract, superseded by `open-studio-plg`, `participation-attendance-visit-diary`, and ADR 0029. Weekly public quota, Trial/Experience, and legacy Open Studio assumptions are not greenfield implementation authority. `implementation_status: NOT_STARTED` remains unchanged.
 
 ## Intent
 

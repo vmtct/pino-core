@@ -1,0 +1,590 @@
+import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { DatabaseSync, type SQLInputValue } from "node:sqlite";
+
+const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
+  .filter((name) => name.endsWith(".sql"))
+  .sort();
+assert.equal(migrationNames.at(-1), "0036_protected_member_media_delivery.sql");
+
+const migrationSql = new Map<string, string>(migrationNames.map((name) => [
+  name,
+  readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"),
+]));
+
+verifyFreshChain();
+verifyRepresentativeUpgrade();
+verifyPostA0Upgrade();
+verifyPopulatedA2Upgrade();
+verifyPostA3Upgrade();
+verifyPopulatedC0Upgrade();
+verifyPopulated0034ClaimUpgrade();
+console.log("Verified fresh 0001..0036, representative 0016 -> ... -> 0036, post-A0 -> 0036, populated post-A2 -> 0036, populated post-B1 -> 0036, populated 0030 -> 0036, and populated 0034 -> 0036 paths.");
+
+function verifyFreshChain() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames) db.exec(requiredMigration(name));
+  assertE0Boundary(db);
+  assertF1C2Z0Boundary(db);
+  assertF1C3B1Boundary(db);
+  db.close();
+}
+
+function verifyRepresentativeUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name < "0017")) db.exec(requiredMigration(name));
+  seedRepresentativeProductionState(db);
+
+  for (const trigger of [
+    ["attendance_records", "attendance_immutable_delete"],
+    ["booking_access_decisions", "booking_access_decisions_immutable_delete"],
+    ["identity_promotions", "identity_promotions_immutable_delete"],
+    ["student_trials", "student_trials_immutable_delete"],
+  ] as const) {
+    assert.throws(() => db.exec(`DELETE FROM ${trigger[0]}`), /immutable/i, `${trigger[1]} must guard pre-A0 deletes`);
+  }
+
+  db.exec(requiredMigration("0017_learner_delivery_greenfield_rebase.sql"));
+  assertA0Boundary(db);
+  assert.equal(scalar(db, "SELECT count(*) FROM legacy_id_mappings"), 1);
+  assert.equal(scalar(db, "SELECT count(*) FROM audit_events"), 1);
+  assert.equal(scalar(db, "SELECT count(*) FROM media_assets"), 1);
+  assert.equal(scalar(db, "SELECT count(*) FROM access_role_assignments WHERE scope_type='PATH'"), 1);
+  assert.equal(scalar(db, "SELECT count(*) FROM command_receipts WHERE command_scope='workforce.shift.publish'"), 2);
+  assert.equal(scalar(db, "SELECT count(*) FROM command_receipts WHERE command_scope LIKE 'registration.%' OR command_scope LIKE 'booking.%' OR command_scope='attendance.record'"), 0);
+  assert.throws(() => db.exec("DELETE FROM legacy_id_mappings"), /immutable/i);
+  assert.throws(() => db.exec("DELETE FROM audit_events"), /append-only/i);
+  db.exec(requiredMigration("0018_catalog_learning_space_running_class_foundation.sql"));
+  assertA1Boundary(db);
+  db.exec(requiredMigration("0019_delivery_calendar_occurrence_session.sql"));
+  assertA2Boundary(db);
+  db.exec(requiredMigration("0020_session_learning_space_capacity_snapshot.sql"));
+  assertA21Boundary(db);
+  db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
+  assertB0Boundary(db);
+  db.exec(requiredMigration("0022_subscription_service_units_specialty_entitlement.sql"));
+  assertB1Boundary(db);
+  db.exec(requiredMigration("0023_enrollment_recurring_seat_authority.sql"));
+  assertB2Boundary(db);
+  db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
+  assertC0Boundary(db);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
+  db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
+  assertC1ABoundary(db);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
+  db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
+  assertD1Boundary(db);
+  db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
+  assertE0Boundary(db);
+  db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
+  assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
+  db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  assertF1C3B1Boundary(db, 1);
+  const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
+  const newPath = "00000000-0000-7000-8000-000000000099";
+  db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
+  assert.notEqual(oldScope.scope_id, newPath);
+  assert.equal(scalar(db,"SELECT count(*) FROM access_role_assignments WHERE scope_id=?",newPath),0);
+  db.close();
+}
+
+function verifyPostA0Upgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0017_learner_delivery_greenfield_rebase.sql")) db.exec(requiredMigration(name));
+  assertA0Boundary(db);
+  db.exec(requiredMigration("0018_catalog_learning_space_running_class_foundation.sql"));
+  assertA1Boundary(db);
+  db.exec(requiredMigration("0019_delivery_calendar_occurrence_session.sql"));
+  assertA2Boundary(db);
+  db.exec(requiredMigration("0020_session_learning_space_capacity_snapshot.sql"));
+  assertA21Boundary(db);
+  db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
+  assertB0Boundary(db);
+  db.exec(requiredMigration("0022_subscription_service_units_specialty_entitlement.sql"));
+  assertB1Boundary(db);
+  db.exec(requiredMigration("0023_enrollment_recurring_seat_authority.sql"));
+  assertB2Boundary(db);
+  db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
+  assertC0Boundary(db);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
+  db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
+  assertC1ABoundary(db);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
+  db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
+  assertD1Boundary(db);
+  db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
+  assertE0Boundary(db);
+  db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
+  assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
+  db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  assertF1C3B1Boundary(db);
+  db.close();
+}
+
+function verifyPopulatedA2Upgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0019_delivery_calendar_occurrence_session.sql")) db.exec(requiredMigration(name));
+  const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  const at="2026-08-23T00:00:00.000Z",center=id(401),user=id(402),path=id(403),space=id(404),runningClass=id(405);
+  db.exec(`
+    INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES('${center}','a21-center','A2.1 Center','Asia/Ho_Chi_Minh','active','${at}','${at}');
+    INSERT INTO access_users(id,status,created_at,updated_at) VALUES('${user}','active','${at}','${at}');
+    INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES('${path}','a21-path','A2.1 Path','ACTIVE','${at}','${at}',1);
+    INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES('${space}','${center}','a21-room','A2.1 Room',8,10,'ACTIVE',1,'${at}','${at}');
+    INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES('${runningClass}','${center}','${path}','${space}','A2.1 Class',3,'09:00','11:00','FIXED_COHORT',NULL,5,7,'ACTIVE',1,'${at}','${at}');
+    INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(406)}','${center}','${path}','${space}','${runningClass}','2026-09-02','2026-09-02T09:00','2026-09-02T11:00','2026-09-02T02:00:00.000Z','2026-09-02T04:00:00.000Z','Asia/Ho_Chi_Minh','FIXED_COHORT',1,'delivery-occurrence-resolver.v1','{}',5,7,'SCHEDULED',1,'${user}','${at}','${at}');
+    INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(407)}','${center}','${path}','${space}',NULL,'2026-09-03','2026-09-03T09:00','2026-09-03T10:00','2026-09-03T02:00:00.000Z','2026-09-03T03:00:00.000Z','Asia/Ho_Chi_Minh',NULL,NULL,NULL,'[]',NULL,NULL,'SCHEDULED',1,'${user}','${at}','${at}');
+    INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(408)}','${center}','${path}',NULL,NULL,'2026-09-04','2026-09-04T09:00','2026-09-04T10:00','2026-09-04T02:00:00.000Z','2026-09-04T03:00:00.000Z','Asia/Ho_Chi_Minh',NULL,NULL,NULL,'[]',NULL,NULL,'SCHEDULED',1,'${user}','${at}','${at}');
+  `);
+  db.exec(requiredMigration("0020_session_learning_space_capacity_snapshot.sql"));
+  assert.equal(scalar(db,"SELECT count(*) FROM sessions WHERE learning_space_id IS NOT NULL AND learning_space_optimal_concurrent_capacity=8 AND learning_space_hard_concurrent_capacity=10"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM sessions WHERE learning_space_id IS NULL AND learning_space_optimal_concurrent_capacity IS NULL AND learning_space_hard_concurrent_capacity IS NULL"),1);
+  assert.equal(scalar(db,"SELECT optimal_concurrent_capacity FROM sessions WHERE id=?",id(406)),5);
+  assertA21Boundary(db);
+  db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
+  assertB0Boundary(db);
+  db.exec(requiredMigration("0022_subscription_service_units_specialty_entitlement.sql"));
+  assertB1Boundary(db);
+  db.exec(requiredMigration("0023_enrollment_recurring_seat_authority.sql"));
+  assertB2Boundary(db);
+  db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
+  assertC0Boundary(db);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
+  db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
+  assertC1ABoundary(db);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
+  db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
+  assertD1Boundary(db);
+  db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
+  assertE0Boundary(db);
+  db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
+  assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
+  db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  assertF1C3B1Boundary(db);
+  db.close();
+}
+
+function verifyPostA3Upgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0020_session_learning_space_capacity_snapshot.sql")) db.exec(requiredMigration(name));
+  assertA21Boundary(db);
+  db.exec(requiredMigration("0021_student_guardian_house_membership_foundation.sql"));
+  assertB0Boundary(db);
+  seedPostB0CommercialReferences(db);
+  db.exec(requiredMigration("0022_subscription_service_units_specialty_entitlement.sql"));
+  assertB1Boundary(db);
+  seedAndAssertB1Ledger(db);
+  db.exec(requiredMigration("0023_enrollment_recurring_seat_authority.sql"));
+  assertB2Boundary(db);
+  db.exec(requiredMigration("0024_registration_booking_dated_reservation.sql"));
+  assertC0Boundary(db);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
+  db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
+  assertC1ABoundary(db);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
+  db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
+  assertD1Boundary(db);
+  db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
+  assertE0Boundary(db);
+  db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
+  assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
+  db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  assertF1C3B1Boundary(db);
+  db.close();
+}
+
+function verifyPopulatedC0Upgrade(){
+  const db=new DatabaseSync(":memory:");
+  for(const name of migrationNames.filter(name=>name<="0024_registration_booking_dated_reservation.sql"))db.exec(requiredMigration(name));
+  const id=(n:number)=>`00000000-0000-7000-8000-${String(n).padStart(12,"0")}`,at="2026-08-23T00:00:00.000Z",retired="2026-08-23T01:00:00.000Z";
+  db.exec(`
+    INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES('${id(601)}','Historical Parent','ACTIVE','${at}','${at}',1),('${id(602)}','Active Parent','ACTIVE','${at}','${at}',1);
+    INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES('${id(603)}','${id(601)}','PHONE','+84901234567',0,'${at}','${at}','${retired}');
+    INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES('${id(604)}','${id(602)}','EMAIL','active@example.com',1,NULL,'${at}',NULL);
+    INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES('${id(605)}','c01-center','C0.1 Center','Asia/Ho_Chi_Minh','active','${at}','${at}');
+    INSERT INTO access_users(id,status,created_at,updated_at) VALUES('${id(606)}','active','${at}','${at}');
+    INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES('${id(607)}','c01-path','C0.1 Path','ACTIVE','${at}','${at}',1);
+    INSERT INTO sessions(id,center_id,path_program_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,calendar_provenance_json,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(608)}','${id(605)}','${id(607)}','2026-09-02','2026-09-02T09:00','2026-09-02T10:00','2026-09-02T02:00:00.000Z','2026-09-02T03:00:00.000Z','Asia/Ho_Chi_Minh','{}','SCHEDULED',1,'${id(606)}','${at}','${at}');
+    INSERT INTO registrations(id,session_id,display_name,birth_year,birth_month,birth_precision,contact_type,normalized_contact_value,source_type,status,participation_starts_at_utc,participation_ends_at_utc,created_at,updated_at,version) VALUES('${id(609)}','${id(608)}','Matching Intake',2018,6,'YEAR_MONTH','PHONE','+84901234567','PUBLIC_ACQUISITION','SUBMITTED','2026-09-02T02:00:00.000Z','2026-09-02T03:00:00.000Z','${at}','${at}',1);
+  `);
+  db.exec(requiredMigration("0025_parent_contact_active_owner_uniqueness.sql"));
+  assertC01Boundary(db);
+  db.exec(requiredMigration("0026_session_participation_attendance_settlement.sql"));
+  assertC1ABoundary(db);
+  db.exec(`
+    INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES('${id(611)}','Member Student',2018,6,'YEAR_MONTH','ACTIVE','${at}','${at}',1),('${id(612)}','Present Student',2018,7,'YEAR_MONTH','ACTIVE','${at}','${at}',1),('${id(613)}','Absent Student',2018,8,'YEAR_MONTH','ACTIVE','${at}','${at}',1);
+    INSERT INTO house_memberships(id,student_id,joined_at,source_attendance_id,created_at) VALUES('${id(618)}','${id(611)}','${at}','${id(619)}','${at}');
+    INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES('${id(621)}','Migration Staff','active','${at}','${at}');
+    INSERT INTO syllabi(id,path_program_id,title,publication_status,sort_order,version,created_at,updated_at) VALUES('${id(620)}','${id(607)}','Migration Syllabus','PUBLISHED',0,1,'${at}','${at}');
+    INSERT INTO bookings(id,student_profile_id,session_id,booking_basis,status,participation_starts_at_utc,participation_ends_at_utc,capacity_status_at_admission,capacity_decision_json,confirmed_at,confirmed_by_user_id,created_at,updated_at,version) VALUES('${id(622)}','${id(611)}','${id(608)}','EXPLORE','CONFIRMED','2026-09-02T02:00:00.000Z','2026-09-02T03:00:00.000Z','AVAILABLE','{}','${at}','${id(606)}','${at}','${at}',2);
+    INSERT INTO session_participations(id,student_profile_id,session_id,participation_basis,commercial_consequence,authorized_by_user_id,authorization_reason,settled_at,created_at) VALUES('${id(614)}','${id(612)}','${id(608)}','AUTHORIZED_EXCEPTION','NO_SERVICE_UNIT','${id(606)}','Migration fixture','2026-09-02T03:00:00.000Z','${at}'),('${id(615)}','${id(613)}','${id(608)}','AUTHORIZED_EXCEPTION','NO_SERVICE_UNIT','${id(606)}','Migration fixture','2026-09-02T03:00:00.000Z','${at}');
+    INSERT INTO attendance_records(id,session_participation_id,status,recorded_at,recorded_by_user_id,created_at,updated_at,version) VALUES('${id(616)}','${id(614)}','PRESENT','2026-09-02T03:00:00.000Z','${id(606)}','${at}','${at}',1),('${id(617)}','${id(615)}','ABSENT','2026-09-02T03:00:00.000Z','${id(606)}','${at}','${at}',1);
+  `);
+  db.exec(requiredMigration("0027_visit_diary_first_attendance_promotion.sql"));
+  assertC1BBoundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
+  assert.equal(scalar(db,"SELECT count(*) FROM attendance_records WHERE id IN (?, ?)",id(616),id(617)),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM house_memberships WHERE id=?",id(618)),1);
+  db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,'PHONE','+84901234567',0,NULL,?,NULL)`).run(id(610),id(602),retired);
+  assert.equal(scalar(db,"SELECT count(*) FROM parent_contact_identifiers WHERE normalized_value='+84901234567'"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM parent_contact_identifiers WHERE normalized_value='+84901234567' AND verified_at IS NOT NULL"),1);
+  assert.equal(scalar(db,"SELECT count(*) FROM registrations WHERE normalized_contact_value='+84901234567'"),1);
+  db.prepare(`INSERT INTO classroom_diaries(id,session_participation_id,syllabus_id,learning_owner_staff_id,learning_note,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,1)`).run(id(623),id(614),id(620),id(621),"Preserved C1B learning history",at,at);
+  db.exec(requiredMigration("0028_piano_repertoire_progression_foundation.sql"));
+  assertD0Boundary(db);
+  db.exec(requiredMigration("0029_member_content_access_foundation.sql"));
+  assertD1Boundary(db);
+  db.exec(requiredMigration("0030_open_studio_listing_pass_foundation.sql"));
+  db.exec(requiredMigration("0031_open_studio_pass_claim_admission.sql"));
+  db.exec(requiredMigration("0032_attendance_diary_correction_closure.sql"));
+  assertE0Boundary(db);
+  const identityBeforeAuth = scalar(db,"SELECT count(*) FROM parent_users") + scalar(db,"SELECT count(*) FROM parent_contact_identifiers") + scalar(db,"SELECT count(*) FROM guardian_relationships");
+  db.exec(requiredMigration("0033_parent_authentication_session_foundation.sql"));
+  assertF1C2ABoundary(db);
+  db.exec(requiredMigration("0034_zalo_oa_token_lifecycle.sql"));
+  assertF1C2Z0Boundary(db);
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
+  db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  assertF1C3B1Boundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM parent_users") + scalar(db,"SELECT count(*) FROM parent_contact_identifiers") + scalar(db,"SELECT count(*) FROM guardian_relationships"),identityBeforeAuth);
+  assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
+  assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=?",id(623)),1);
+  assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=? AND record_state='ACTIVE' AND state_changed_at IS NULL",id(623)),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  db.close();
+}
+
+function verifyPopulated0034ClaimUpgrade(){
+  const db=new DatabaseSync(":memory:"),id=(n:number)=>`00000000-0000-7000-8000-${String(n).padStart(12,"0")}`,at="2026-08-23T00:00:00.000Z";
+  db.exec(`
+    CREATE TABLE access_users(id TEXT PRIMARY KEY); CREATE TABLE parent_users(id TEXT PRIMARY KEY);
+    CREATE TABLE open_studio_passes(id TEXT PRIMARY KEY); CREATE TABLE open_studio_listings(id TEXT PRIMARY KEY); CREATE TABLE sessions(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE bookings(id TEXT PRIMARY KEY,status TEXT); CREATE TABLE registrations(id TEXT PRIMARY KEY,status TEXT,no_show_recorded_at TEXT);
+    CREATE TABLE student_profiles(id TEXT PRIMARY KEY); CREATE TABLE session_participations(id TEXT,booking_id TEXT,registration_id TEXT);
+    CREATE TABLE media_assets(id TEXT PRIMARY KEY,status TEXT);
+    CREATE TABLE syllabi(id TEXT PRIMARY KEY,thumbnail_media_asset_id TEXT,cover_media_asset_id TEXT);
+    CREATE TABLE piano_repertoire_items(id TEXT PRIMARY KEY,thumbnail_media_asset_id TEXT,cover_media_asset_id TEXT);
+    CREATE TABLE syllabus_practice_pages(id TEXT PRIMARY KEY,sheet_media_asset_id TEXT,worksheet_media_asset_id TEXT);
+    CREATE TABLE open_studio_pass_claims(id TEXT PRIMARY KEY,open_studio_pass_id TEXT,open_studio_listing_id TEXT,participant_mode TEXT,booking_id TEXT,registration_id TEXT,student_profile_id TEXT,status TEXT,claimed_at TEXT,claimed_by_user_id TEXT,released_at TEXT,released_by_user_id TEXT,release_reason TEXT,consumed_at TEXT,consumption_reason TEXT,created_at TEXT);
+    INSERT INTO access_users VALUES('${id(701)}');
+    INSERT INTO open_studio_passes VALUES('${id(702)}'),('${id(703)}');
+    INSERT INTO open_studio_listings VALUES('${id(704)}');
+    INSERT INTO bookings VALUES('${id(705)}','CONFIRMED'),('${id(706)}','CANCELLED');
+    INSERT INTO student_profiles VALUES('${id(707)}'),('${id(708)}');
+    INSERT INTO media_assets VALUES('${id(711)}','ready');
+    INSERT INTO open_studio_pass_claims VALUES('${id(709)}','${id(702)}','${id(704)}','OWNER','${id(705)}',NULL,'${id(707)}','RESERVED','${at}','${id(701)}',NULL,NULL,NULL,NULL,NULL,'${at}');
+    INSERT INTO open_studio_pass_claims VALUES('${id(710)}','${id(703)}','${id(704)}','OWNER','${id(706)}',NULL,'${id(708)}','RELEASED','${at}','${id(701)}','2026-08-23T01:00:00.000Z','${id(701)}','Historical Staff release',NULL,NULL,'${at}');
+  `);
+  const bookingCount=scalar(db,"SELECT count(*) FROM bookings"),passCount=scalar(db,"SELECT count(*) FROM open_studio_passes");
+  db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
+  db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  assertF1C3B1Boundary(db, 1);
+  assert.deepEqual(db.prepare("SELECT status,reserved_actor_type,reserved_actor_id,released_actor_type,released_actor_id FROM open_studio_pass_claims ORDER BY id").all().map(row=>({...row})),[
+    {status:"RESERVED",reserved_actor_type:"ACCESS_USER",reserved_actor_id:id(701),released_actor_type:null,released_actor_id:null},
+    {status:"RELEASED",reserved_actor_type:"ACCESS_USER",reserved_actor_id:id(701),released_actor_type:"ACCESS_USER",released_actor_id:id(701)},
+  ]);
+  assert.equal(scalar(db,"SELECT count(*) FROM open_studio_pass_claims"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM bookings"),bookingCount);
+  assert.equal(scalar(db,"SELECT count(*) FROM open_studio_passes"),passCount);
+  db.close();
+}
+
+function assertA0Boundary(db: DatabaseSync) {
+  const disposable = [
+    "parents", "students", "parent_contact_identifiers", "guardian_relationships",
+    "lead_public_registrations", "identity_promotions", "parent_auth_sessions", "student_trials",
+    "path_programs", "running_classes", "running_class_weekdays", "sessions", "session_access_offers",
+    "syllabi", "subscriptions", "subscription_pauses", "enrollments", "bookings",
+    "booking_access_decisions", "weekly_explore_claims", "upgrade_intents", "capacity_holds",
+    "attendance_records",
+  ];
+  for (const table of disposable) {
+    assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table), 0, `${table} remains`);
+  }
+  for (const table of [
+    "legacy_id_mappings", "audit_events", "command_receipts", "media_assets", "centers",
+    "terms", "term_weeks", "policy_streams", "access_users", "access_roles",
+    "access_permissions", "access_role_assignments", "workforce_staff_members",
+    "workforce_shift_templates", "workforce_shift_assignments", "workforce_timekeeping_sessions",
+  ]) {
+    assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table), 1, `${table} missing`);
+  }
+  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE name='command_receipt_registration_state'"), 0);
+  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE name='idx_command_receipts_one_subject_command'"), 0);
+}
+
+function assertA1Boundary(db: DatabaseSync) {
+  for (const table of ["path_programs","specialty_families","specialty_modules","specialty_prerequisites","syllabi","learning_spaces","running_classes","running_class_blocks"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  }
+  for (const table of ["parents","students","running_class_weekdays","sessions","subscriptions","enrollments","bookings","attendance_records"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  }
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('running_classes') WHERE name IN ('recurrence_rule','is_rolling')"),0);
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('syllabi') WHERE name='curriculum_week'"),0);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertA2Boundary(db: DatabaseSync) {
+  for (const table of ["calendar_exclusions","sessions"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  }
+  for (const table of ["projected_occurrences","occurrence_cache","recurrence_instance","future_occurrences","capacity_holds","bookings","registrations","attendances"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  }
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_sessions_recurring_occurrence'"),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertA21Boundary(db: DatabaseSync) {
+  assertA2Boundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('sessions') WHERE name IN ('learning_space_optimal_concurrent_capacity','learning_space_hard_concurrent_capacity')"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('session_capacity_snapshot_shape_insert','session_capacity_snapshot_shape_update','session_learning_space_capacity_snapshot_immutable')"),3);
+}
+
+function assertB0Boundary(db: DatabaseSync) {
+  assertA21Boundary(db);
+  for (const table of ["student_profiles","parent_users","parent_contact_identifiers","guardian_relationships","house_memberships"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  }
+  for (const table of ["students","subscriptions","enrollments","registrations","attendances","attendance_records","open_studio_passes","parent_auth_sessions"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  }
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertB1Boundary(db: DatabaseSync) {
+  assertA21Boundary(db);
+  for (const table of ["student_profiles","parent_users","parent_contact_identifiers","guardian_relationships","house_memberships","subscriptions","service_unit_movements","subscription_pauses","renewal_grace_authorizations","specialty_entitlements"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  }
+  for (const table of ["students","registrations","attendances","attendance_records","open_studio_passes","payments"]) {
+    assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  }
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertB2Boundary(db:DatabaseSync){
+  assertB1Boundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='enrollments'"),1,"enrollments missing");
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='view' AND name='enrollment_recurring_demands'"),1,"recurring demand view missing");
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='capacity_holds'"),0,"generic capacity holds must remain absent");
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertC0Boundary(db:DatabaseSync){
+  for(const table of ["student_profiles","subscriptions","enrollments","sessions","registrations","bookings"]){assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);}
+  for(const view of ["dated_physical_demands","dated_capacity_breaches"]){assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='view' AND name=?",view),1,`${view} missing`);}
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='capacity_holds'"),0,"generic capacity holds must remain absent");
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'registration_capacity_%'"),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name LIKE 'booking_capacity_%'"),2);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertC01Boundary(db:DatabaseSync){
+  assertC0Boundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_parent_contact_identifiers_value'"),0);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_parent_contact_identifiers_active_value' AND sql LIKE '%WHERE retired_at IS NULL%'"),1);
+}
+
+function assertC1ABoundary(db:DatabaseSync){
+  assertC01Boundary(db);
+  for(const table of ["session_participations","attendance_records"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('bookings') WHERE name='source_session_id'"),1);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name='session_attendance_cancellation_guard'"),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertC1BBoundary(db:DatabaseSync){
+  assertC1ABoundary(db);
+  for(const table of ["student_visits","classroom_diaries"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  for(const column of ["no_show_recorded_at","no_show_voided_at"])assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('registrations') WHERE name=?",column),1,`${column} missing`);
+  for(const trigger of ["house_membership_attendance_guard","registration_settlement_cancellation_guard","booking_settlement_cancellation_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertD0Boundary(db:DatabaseSync){
+  assertC1BBoundary(db);
+  for(const table of ["piano_progression_profiles","piano_progression_milestones","piano_repertoire_items","piano_repertoire_milestone_specs","syllabus_practice_pages","student_repertoire_progress","piano_milestone_achievements"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  assert.equal(scalar(db,"SELECT count(*) FROM piano_progression_profiles"),3);
+  assert.equal(scalar(db,"SELECT count(*) FROM piano_progression_milestones"),16);
+  assert.equal(scalar(db,"SELECT count(*) FROM piano_progression_milestones WHERE milestone_code IS NOT NULL"),10);
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('syllabi') WHERE name='piano_repertoire_item_id'"),1);
+  for(const table of ["student_piano_level","student_level","piano_rank"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertD1Boundary(db:DatabaseSync){
+  assertD0Boundary(db);
+  for(const table of ["premium_access_grants","member_content_preview_assignments"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  for(const table of ["student_trials","member_content_access_state","student_content_access","practice_page_entitlements"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_member_content_one_active_preview'"),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertE0Boundary(db:DatabaseSync){
+  assertD1Boundary(db);
+  for(const table of ["open_studio_member_path_center_assignments","open_studio_member_center_assignments","open_studio_listings","open_studio_passes"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?","open_studio_pass_claims"),1,"open_studio_pass_claims missing");
+  for(const trigger of ["open_studio_booking_cancel_guard","open_studio_registration_cancel_guard","open_studio_listing_terminal_claim_guard","open_studio_session_cancel_guard","open_studio_registration_no_show_guard","open_studio_participation_settlement_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
+  for(const table of ["weekly_explore_claims","session_access_offers"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),0,`${table} must remain absent`);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_open_studio_monthly_path_issue'"),1);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_open_studio_baf_issue'"),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertF1C2ABoundary(db:DatabaseSync){
+  assertE0Boundary(db);
+  for(const table of ["parent_auth_challenges","parent_auth_sessions"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  for(const trigger of ["parent_auth_challenge_contact_owner_insert","parent_auth_challenge_update_guard","parent_auth_challenge_delete_guard","parent_auth_session_challenge_owner_insert","parent_auth_session_update_guard","parent_auth_session_delete_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_parent_auth_challenge_one_open_contact'"),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function assertF1C2Z0Boundary(db:DatabaseSync){
+  assertF1C2ABoundary(db);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='zalo_oa_token_states'"),1,"zalo_oa_token_states missing");
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('zalo_oa_token_states') WHERE name IN ('access_token_ciphertext','access_token_iv','refresh_token_ciphertext','refresh_token_iv','access_expires_at','token_version','refresh_lease_id','refresh_lease_expires_at')"),8);
+  assert.equal(scalar(db,"SELECT count(*) FROM pragma_table_info('zalo_oa_token_states') WHERE name IN ('access_token','refresh_token','refresh_expires_at')"),0);
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('zalo_oa_token_state_update_guard','zalo_oa_token_state_delete_guard')"),2);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function seedPostB0CommercialReferences(db:DatabaseSync){
+  const id=(n:number)=>`00000000-0000-7000-8000-${String(n).padStart(12,"0")}`,at="2026-08-23T00:00:00.000Z";
+  db.exec(`
+    INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES('${id(501)}','b1-chain-center','B1 Chain Center','Asia/Ho_Chi_Minh','active','${at}','${at}');
+    INSERT INTO access_users(id,status,created_at,updated_at) VALUES('${id(502)}','active','${at}','${at}');
+    INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,created_at,updated_at,version) VALUES('${id(503)}','B1 Chain Student',2018,6,NULL,'YEAR_MONTH','ACTIVE','${at}','${at}',1);
+    INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES('${id(504)}','b1-chain-path','B1 Chain Path','ACTIVE','${at}','${at}',1);
+    INSERT INTO specialty_families(id,path_program_id,code,display_name,status,created_at,updated_at,version) VALUES('${id(505)}','${id(504)}','b1-chain-family','B1 Chain Family','ACTIVE','${at}','${at}',1);
+    INSERT INTO specialty_modules(id,family_id,code,display_name,level,status,created_at,updated_at,version) VALUES('${id(506)}','${id(505)}','b1-chain-module','B1 Chain Module',1,'ACTIVE','${at}','${at}',1);
+    INSERT INTO sessions(id,center_id,path_program_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,calendar_provenance_json,status,version,created_by_user_id,created_at,updated_at) VALUES('${id(507)}','${id(501)}','${id(504)}','2026-09-01','2026-09-01T18:00','2026-09-01T19:00','2026-09-01T11:00:00.000Z','2026-09-01T12:00:00.000Z','Asia/Ho_Chi_Minh','[]','SCHEDULED',1,'${id(502)}','${at}','${at}');
+  `);
+}
+
+function seedAndAssertB1Ledger(db:DatabaseSync){
+  const id=(n:number)=>`00000000-0000-7000-8000-${String(n).padStart(12,"0")}`,at="2026-08-23T00:00:00.000Z";
+  db.exec(`
+    INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,activated_at,created_at,updated_at,version) VALUES('${id(508)}','${id(503)}','${id(504)}','DRAFT','2026-09-01',2,NULL,'${at}','${at}',1);
+    INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,actor_user_id,created_at) VALUES('${id(509)}','${id(508)}','PURCHASED',3,'${id(502)}','${at}');
+    UPDATE subscriptions SET lifecycle='ACTIVE',activated_at='${at}',version=2 WHERE id='${id(508)}';
+    INSERT INTO service_unit_movements(id,subscription_id,movement_type,quantity_delta,session_id,actor_user_id,created_at) VALUES('${id(510)}','${id(508)}','CONSUME',-1,'${id(507)}','${id(502)}','${at}');
+    INSERT INTO specialty_entitlements(id,student_profile_id,specialty_module_id,source_type,source_subscription_id,granted_at,created_at) VALUES('${id(511)}','${id(503)}','${id(506)}','BUNDLED','${id(508)}','${at}','${at}');
+  `);
+  assert.equal(scalar(db,"SELECT sum(quantity_delta) FROM service_unit_movements WHERE subscription_id=?",id(508)),2);
+  assert.equal(scalar(db,"SELECT count(*) FROM specialty_entitlements WHERE student_profile_id=?",id(503)),1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+}
+
+function seedRepresentativeProductionState(db: DatabaseSync) {
+  const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  const at = "2026-08-20T02:00:00.000Z";
+  const starts = "2026-08-20T03:00:00.000Z";
+  const ends = "2026-08-20T05:00:00.000Z";
+  const parent = id(1), student = id(2), guardian = id(3), registration = id(4);
+  const path = id(5), session = id(6), booking = id(7), trial = id(8);
+
+  db.exec(`
+    INSERT INTO parents(id,display_name,created_at,updated_at) VALUES('${parent}','Mock Parent','${at}','${at}');
+    INSERT INTO students(id,display_name,date_of_birth,created_at,updated_at) VALUES('${student}','Mock Learner','2018-01-01','${at}','${at}');
+    INSERT INTO guardian_relationships(id,parent_id,student_id,relationship_kind,granted_at) VALUES('${guardian}','${parent}','${student}','mother','${at}');
+    INSERT INTO path_programs(id,code,display_name,created_at,updated_at) VALUES('${path}','mock-path','Mock Path','${at}','${at}');
+    INSERT INTO sessions(id,running_class_id,path_program_id,delivery_kind,flexible_home,starts_at,ends_at,booking_opens_at,booking_closes_at,capacity,status,created_at,updated_at)
+      VALUES('${session}',NULL,NULL,'open_studio',0,'${starts}','${ends}','2026-08-19T00:00:00.000Z','2026-08-20T02:30:00.000Z',10,'open','${at}','${at}');
+    INSERT INTO session_access_offers(session_id,offer_type,created_at) VALUES('${session}','explore','${at}');
+    INSERT INTO lead_public_registrations(id,contact_name,child_name,status,promotion_claim_id,submitted_at,session_id,registration_status,canonical_student_id,student_association_type,confirmed_at)
+      VALUES('${registration}','Mock Parent','Mock Learner','submitted','${id(9)}','${at}','${session}','confirmed','${student}','attendance_resolution','${at}');
+    INSERT INTO identity_promotions(id,public_registration_id,parent_id,student_id,guardian_relationship_id,parent_resolution,student_resolution,evidence_reference,evidence_type,evidence_provenance,evidence_occurred_at,promoted_at)
+      VALUES('${id(9)}','${registration}','${parent}','${student}','${guardian}','created','created','mock-evidence','attendance','founder_verified','${at}','${at}');
+    INSERT INTO student_trials(id,student_id,activated_at,starts_on,ends_on,evidence_reference,evidence_type,evidence_provenance,evidence_occurred_at,created_request_id)
+      VALUES('${trial}','${student}','${at}','2026-08-20','2026-08-27','mock-trial','attendance','founder_verified','${at}','${id(10)}');
+    INSERT INTO bookings(id,student_id,session_id,requesting_parent_id,requested_actor_type,requested_actor_id,status,created_at,confirmed_at,created_request_id)
+      VALUES('${booking}','${student}','${session}','${parent}','parent','${parent}','confirmed','${at}','${at}','${id(11)}');
+    INSERT INTO booking_access_decisions(id,booking_id,policy_version,access_reason,evaluated_at,entitlement_effective_at,explore_week_starts_on,consumes_explore_quota,evidence_json)
+      VALUES('${id(12)}','${booking}','a0-fixture','free_explore','${at}','${starts}','2026-08-17',1,'{}');
+    INSERT INTO attendance_records(id,session_id,booking_id,student_id,attendance_status,occurred_at,on_premise,provenance_type,provenance_reference,command_key_hash,command_fingerprint,recorded_at,recorded_request_id)
+      VALUES('${id(13)}','${session}','${booking}','${student}','attended','${ends}',1,'canonical_booking','${booking}','${"a".repeat(64)}','${"b".repeat(64)}','${ends}','${id(14)}');
+  `);
+
+  db.exec(`
+    INSERT INTO legacy_id_mappings(id,source_system,source_scope,legacy_id,entity_kind,canonical_id,created_at,metadata_json)
+      VALUES('${id(20)}','mock','learner','legacy-1','student','${student}','${at}','{}');
+    INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json)
+      VALUES('${id(21)}','${at}','${id(22)}','system',NULL,'learner.mocked','student','${student}','succeeded','development','{}');
+    INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,status,created_at,updated_at)
+      VALUES('${id(23)}','r2','pino-media','mock/preserved.webp','image/webp','ready','${at}','${at}');
+    INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES('${id(24)}',NULL,'active','${at}','${at}');
+    INSERT INTO access_roles(id,role_key,display_name,role_type,status,created_at,updated_at)
+      VALUES('${id(25)}','a0-preserved','A0 Preserved','custom','active','${at}','${at}');
+    INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at)
+      VALUES('${id(26)}','${id(24)}','${id(25)}','PATH','${path}','${at}','active','${at}');
+  `);
+
+  const receipt = db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,'{}',?)`);
+  receipt.run(id(30), "workforce.shift.publish", "1".repeat(64), "a".repeat(64), "2".repeat(36), at);
+  receipt.run(id(31), "workforce.shift.publish", "3".repeat(64), "b".repeat(64), "2".repeat(36), at);
+  receipt.run(id(32), "registration.confirm", "4".repeat(64), "5".repeat(64), registration, at);
+  receipt.run(id(33), "booking.create", "6".repeat(64), "7".repeat(64), booking, at);
+  receipt.run(id(34), "attendance.record", "8".repeat(64), "9".repeat(64), id(13), at);
+}
+
+function assertF1C3B1Boundary(db: DatabaseSync, expectedLegacyPublic = 0) {
+  const delivery = db.prepare("PRAGMA table_info(media_assets)").all().find((row) => (row as { name: string }).name === "delivery_class") as { notnull: number; dflt_value: string } | undefined;
+  assert.ok(delivery);
+  assert.equal(delivery.notnull, 1);
+  assert.equal(delivery.dflt_value, "'PUBLIC'");
+  assert.ok(db.prepare("PRAGMA table_info(syllabus_practice_pages)").all().some((row) => (row as { name: string }).name === "right_hand_worksheet_media_asset_id"));
+  assert.ok(db.prepare("PRAGMA foreign_key_list(syllabus_practice_pages)").all().some((row) => (row as { table: string; from: string }).table === "media_assets" && (row as { from: string }).from === "right_hand_worksheet_media_asset_id"));
+  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('practice_page_media_class_insert','practice_page_media_class_update','piano_repertoire_public_media_insert','piano_repertoire_public_media_update','syllabus_public_media_insert','syllabus_public_media_update','media_asset_practice_reference_update','media_asset_public_reference_update')"), 8);
+  assert.ok(scalar(db, "SELECT count(*) FROM media_assets WHERE delivery_class='PUBLIC'") >= expectedLegacyPublic);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+}
+
+function scalar(db: DatabaseSync, sql: string, ...params: SQLInputValue[]): number {
+  const row = db.prepare(sql).get(...params);
+  assert.ok(row);
+  return Number(Object.values(row)[0]);
+}
+
+function requiredMigration(name: string): string {
+  const sql = migrationSql.get(name);
+  assert.ok(sql, `Migration ${name} is missing`);
+  return sql;
+}

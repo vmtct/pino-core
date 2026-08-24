@@ -3,16 +3,50 @@ title: Member Authentication Runtime Handoff v1
 document_type: CODEX_HANDOFF
 feature_id: member-authentication
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Member Authentication and Student Context spec
 parent_spec: docs/features/approved/member-authentication.md
 related_adrs:
   - docs/adr/0019-pino-member-authentication-boundary.md
+  - docs/adr/0031-parent-authentication-and-session-foundation.md
+  - docs/adr/0032-zalo-oa-token-lifecycle.md
+  - docs/adr/0034-zalo-zbs-parent-otp-delivery.md
 ---
 
 # Member Authentication Runtime Handoff v1
+
+## F1R0A release-candidate closure
+
+The V1 public Parent-auth login channel is `PHONE` only. `EMAIL` remains canonical contact vocabulary but is rejected before Parent lookup or delivery. Anonymous supported-PHONE challenge start always returns the bounded accepted handle without exposing Parent/contact existence, delivery attempt, provider result, or OA/token state. Real delivery failure still cancels the persisted challenge as `DELIVERY_FAILED`; later verification maps it into the same bounded unusable-challenge response.
+
+Default development composition uses the explicit local adapter and may include `developmentOtp` in the challenge-start response only when `APP_ENV=development`. The local adapter cannot be constructed for staging or production, and non-development challenge routes reject an injected development-only adapter. Turnstile, operational rate limiting, and cost-abuse controls remain pre-production security hardening, not part of this source closure.
+
+## F1C2A Founder clarification
+
+ADR 0031 and the F1C2A Founder instruction supersede conflicting details in this older broad handoff for the current bounded slice. Active Parent contact ownership is singular, and F1C2A adds no HTTP/cookie/bearer adapter. ADR 0034 and F1C2Z1 supersede the earlier challenge lifetime: newly issued challenges last fifteen minutes with five failed attempts. Provider-neutral delivery, local/test delivery, Parent Session, and current Guardian authorization foundations remain authorized.
+
+## F1C2B transport materialization
+
+F1C2B exposes only this public/member route matrix:
+
+- `POST /v1/parent-auth/challenges` — generic accepted challenge handle for known and unknown contacts;
+- `POST /v1/parent-auth/challenges/:challengeId/verify` — bounded verification result containing the opaque Parent Session token once;
+- `GET /v1/member/session` — current Parent principal and absolute Session summary;
+- `POST /v1/member/session/logout` — replay-safe revocation of the authenticated current Session;
+- `GET /v1/member/students` — current authorized Student selector;
+- `GET /v1/member/students/:studentId` — current Parent-to-Student authorization proof and the same minimal Student DTO.
+
+Protected routes accept only the strict `Authorization: Bearer <opaque-parent-session-token>` contract. They never accept Parent identity from headers, query, or body, and they do not fall back to Cloudflare Access/Staff identity. Invalid, unknown, expired, and revoked Session secrets map to one consumer-visible authentication failure. Student authorization is re-evaluated from current effective Guardian relationships for each request.
+
+The Student DTO contains only canonical Student ID and display name. F1C2B adds no cookies, refresh tokens, Member Content, Piner, Pass, consumer Open Studio, Parent/Guardian/Student mutation, permission, role, Policy, migration, or binding contract.
+
+Production Parent authentication remains disabled until the governed Zalo adapter has explicit OA bootstrap and runtime configuration. Challenge start and verification also require operational rate/bot protection before production enablement; the five-attempt domain bound is not that operational protection.
+
+## F1C2Z1 production delivery materialization
+
+Zalo ZBS Template Message is the approved production PHONE delivery infrastructure behind `ParentOtpDeliveryPort`. Template `627390` receives exactly one dynamic key, `otp`, containing the unchanged PINO-generated six-digit code. The canonical Parent Auth challenge lifetime is fifteen minutes, aligned with fixed approved template copy. Zalo delivery obtains OA access authority only through ADR 0032, performs one bounded send attempt without ambiguous-outcome retry, and never uses Zalo UID or provider identity as Parent authority. Production remains disabled until OA bootstrap, explicit non-secret/secret runtime configuration, operational rate/bot protection, and release audit are complete.
 
 ## Purpose
 
@@ -20,20 +54,20 @@ Implement the first governed Piner-cluster runtime slice: provider-neutral OTP a
 
 Parent-spec authority wins if this handoff conflicts with `docs/features/approved/member-authentication.md` or ADR 0019.
 
-This handoff authorizes **local/canonical implementation work only**. It does not authorize production deployment, selection of a production OTP/SMS vendor, migration of Piner UI, or removal of the currently implemented phone + child-DOB login path from a live environment.
+This handoff authorizes **local/canonical implementation work only**. It does not authorize production deployment, remote provider configuration, migration of Piner UI, or removal of the currently implemented phone + child-DOB login path from a live environment.
 
-## Current-main mismatch being corrected
+## Historical current-main mismatch corrected by the release candidate
 
-Current `main` still implements:
+The pre-greenfield `main` baseline implemented:
 
 - `POST /v1/parent-auth/session` with normalized phone + related Student full DOB;
 - session creation directly from that credential pair;
 - 30-day absolute session expiry;
 - `parent_auth_sessions` with hashed bearer token storage;
 - active guardian relationships in canonical Identity data;
-- `students.date_of_birth` as a required full date.
+- canonical `student_profiles` DOB precision fields.
 
-The approved future target is OTP + canonical Parent resolution + PINO-owned 90-day member session. Birth data is profile data, not an authentication factor.
+The current release candidate implements OTP + canonical Parent resolution + PINO-owned 90-day member sessions. Birth data remains profile data, not an authentication factor. Authenticated Birth Profile confirmation and Piner composition remain incomplete broader feature scope, so the feature is `PARTIAL / IMPLEMENTING` rather than production-ready.
 
 Implementation must evolve current-main Identity/Auth; it must not copy pre-Governance Piner runtime code.
 
@@ -65,7 +99,7 @@ Do not implement in this slice:
 - Piner production frontend or Household UI;
 - Membership, Booking, Journey, Collection, Practice, Campaign, or Content CMS behavior;
 - changes to automatic Trial/Experience activation semantics;
-- replacing `students.date_of_birth` with a partial-date canonical model across the platform;
+- replacing the approved `student_profiles` DOB precision model with another canonical birth model;
 - deleting the legacy phone+DOB route during this implementation slice;
 - a generic authentication/rules engine;
 - a generic rate-limit platform.
@@ -83,7 +117,7 @@ Required repository authority:
 
 Implementation must branch from **current canonical `main` after the governance reconciliation PR containing this handoff is merged**, not from `feat/piner-content-cms`, the Piner prototype branch, or another legacy branch.
 
-A production OTP provider is a **release prerequisite, not a local implementation prerequisite**. The provider adapter boundary must exist first; production configuration is decided later through release preparation.
+The approved Zalo ZBS provider configuration and OA bootstrap are **release prerequisites, not local implementation prerequisites**. Local and mocked validation must not require live credentials or messages.
 
 ## Module and ownership boundary
 
@@ -200,7 +234,7 @@ The learner-facing summary should expose only fields required for Student switch
 
 ### Birth Profile confirmation
 
-V1 does **not** invent a partial day inside `students.date_of_birth` and does not rewrite the existing full date merely because Piner asks month/year.
+V1 does **not** invent a partial day inside `student_profiles` and does not rewrite the canonical DOB precision fields merely because Piner asks month/year.
 
 For current canonical Students:
 
@@ -225,7 +259,7 @@ confirmedAt
 requestId
 ```
 
-If implementation discovers that current production data already contains partial or conflicting DOB semantics not represented by `students.date_of_birth`, **stop** and report rather than inventing a day or broadening this handoff into platform-wide Birth Profile migration.
+If implementation discovers that current production data contains conflicting DOB semantics not represented by the canonical `student_profiles` precision fields, **stop** and report rather than inventing a day or broadening this handoff into another platform-wide Birth Profile migration.
 
 ## HTTP contract
 
@@ -376,7 +410,7 @@ No transition reopens a terminal challenge.
 
 Approved v1 security-policy constants for local/canonical implementation:
 
-- challenge maximum lifetime: **5 minutes**;
+- challenge maximum lifetime: **15 minutes**;
 - resend cooldown for the same normalized phone: **60 seconds**;
 - maximum failed verification attempts per challenge: **5**;
 - maximum issued challenges per normalized phone in a rolling hour: **5**.
@@ -473,7 +507,7 @@ Never log/audit:
 Identity/Auth-owned v1 policy constants:
 
 - member session TTL = 90 absolute days;
-- challenge TTL = 5 minutes;
+- challenge TTL = 15 minutes;
 - resend cooldown = 60 seconds;
 - max failed verify attempts = 5;
 - max challenge issues per phone/hour = 5.
@@ -482,7 +516,7 @@ Do not route these through Policy Center in this slice.
 
 ### `DEPLOYMENT_CONFIG`
 
-- production OTP provider selection;
+- approved Zalo ZBS deployment enablement and OA bootstrap;
 - provider credentials/tenant/project IDs;
 - provider endpoints;
 - environment-specific provider binding/secret names;
@@ -539,7 +573,7 @@ At minimum add/replace tests covering:
 18. caller-supplied unrelated Student ID is denied server-side;
 19. revoking guardian relationship takes effect without recreating the member session;
 20. matching birth month/year appends confirmation provenance;
-21. birth mismatch returns profile conflict and leaves `students.date_of_birth` unchanged;
+21. birth mismatch returns profile conflict and leaves the `student_profiles` DOB precision fields unchanged;
 22. unauthenticated birth confirmation is denied;
 23. repeated birth-confirmation command is idempotent;
 24. raw OTP/session/provider secrets never appear in audit rows;
@@ -596,7 +630,7 @@ Stop and report instead of inventing behavior if:
 - current `main` after reconciliation materially differs from the inspected Identity/session/guardian schema assumed here;
 - another merged feature claims or changes the required migration/session tables in a conflicting way;
 - implementing month/year confirmation requires inventing a birth day or destructive rewrite of canonical DOB;
-- production OTP provider selection becomes necessary to make local/test implementation work;
+- live Zalo provider access becomes necessary to make local/test implementation work;
 - a requested adapter would enable fake OTP in production;
 - shared phone cannot be resolved by exact cardinality without a new Founder recovery decision;
 - an existing live consumer requires immediate destructive change to `/v1/parent-auth/session`;
@@ -608,7 +642,7 @@ Stop and report instead of inventing behavior if:
 
 This implementation slice is done when:
 
-- provider-neutral OTP port + local/test adapter exist;
+- provider-neutral OTP port, local/test adapter, and governed Zalo ZBS production adapter exist;
 - additive migration applies cleanly to a fresh local D1 and passes portability checks;
 - public challenge flow leaks no private identity information;
 - exact-cardinality Parent resolution is enforced;

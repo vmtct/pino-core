@@ -1,0 +1,8 @@
+import type {CanonicalId} from "../../../platform/ids/canonical-id";
+import type {StudentProfileId} from "../../identity/domain/student-profile";
+
+export interface MemberContentMembershipFacts{isHouseMember:boolean;hasActivePathSubscription:boolean;hasPriorPathSubscription:boolean;hasActiveSpecialtyEntitlement:boolean}
+export class MemberContentMembershipReader{
+  constructor(private readonly db:D1Database){}
+  async resolve(studentProfileId:StudentProfileId,pathProgramId:CanonicalId<"path_program">,specialtyModuleId:CanonicalId<"specialty_module">|null,effectiveAt:string):Promise<MemberContentMembershipFacts>{const [membership,active,prior,specialty]=await Promise.all([this.db.prepare(`SELECT 1 ok FROM house_memberships WHERE student_id=?`).bind(studentProfileId).first(),this.db.prepare(`SELECT 1 ok FROM subscriptions WHERE student_profile_id=? AND path_program_id=? AND lifecycle='ACTIVE' LIMIT 1`).bind(studentProfileId,pathProgramId).first(),this.db.prepare(`SELECT 1 ok FROM subscriptions WHERE student_profile_id=? AND path_program_id=? AND lifecycle IN ('COMPLETED','SUPERSEDED','CANCELLED') LIMIT 1`).bind(studentProfileId,pathProgramId).first(),specialtyModuleId?this.db.prepare(`SELECT 1 ok FROM specialty_entitlements WHERE student_profile_id=? AND specialty_module_id=? AND granted_at<=? AND (revoked_at IS NULL OR ?<revoked_at) LIMIT 1`).bind(studentProfileId,specialtyModuleId,effectiveAt,effectiveAt).first():Promise.resolve(null)]);return{isHouseMember:Boolean(membership),hasActivePathSubscription:Boolean(active),hasPriorPathSubscription:Boolean(prior),hasActiveSpecialtyEntitlement:Boolean(specialty)};}
+}

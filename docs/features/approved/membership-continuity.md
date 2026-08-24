@@ -2,10 +2,10 @@
 title: Membership Continuity
 feature_id: membership-continuity
 document_type: FEATURE_SPEC
-spec_status: APPROVED
+spec_status: SUPERSEDED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: RECONSTRUCTED_ONLY
 canonical_repo: pino-core
 authority: Founder-approved future Membership continuity and lifecycle provenance contract
 surfaces: piner, pino-core, pino-team-os, pino-web
@@ -14,6 +14,8 @@ code_modules:
 ---
 
 # Membership Continuity
+
+> Historical approved contract, superseded by `recurring-learning-commercial-spine` and ADR 0029. Its automatic 14-day Experience/Trial activation and former continuity/access semantics are not greenfield implementation authority. `implementation_status: NOT_STARTED` is preserved as historical truth.
 
 ## Intent
 

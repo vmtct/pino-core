@@ -14,6 +14,7 @@ interface MediaAssetRow {
   alt_text: string | null;
   checksum_sha256: string | null;
   status: "ready" | "archived";
+  delivery_class: "PUBLIC" | "PROTECTED_MEMBER";
   created_at: string;
   updated_at: string;
   archived_at: string | null;
@@ -26,12 +27,12 @@ export class MediaAssetRepository {
     return this.executor.prepare(`
       INSERT INTO media_assets (
         id, provider, bucket, object_key, mime_type, byte_size, width, height,
-        alt_text, checksum_sha256, status, created_at, updated_at, archived_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        alt_text, checksum_sha256, status, delivery_class, created_at, updated_at, archived_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `).bind(
       asset.id, asset.provider, asset.bucket, asset.objectKey, asset.mimeType,
       asset.byteSize, asset.width, asset.height, asset.altText, asset.checksumSha256,
-      asset.status, asset.createdAt, asset.updatedAt, asset.archivedAt,
+      asset.status, asset.deliveryClass, asset.createdAt, asset.updatedAt, asset.archivedAt,
     );
   }
 
@@ -55,6 +56,7 @@ function mapRow(row: MediaAssetRow): MediaAsset {
     altText: row.alt_text,
     checksumSha256: row.checksum_sha256,
     status: row.status,
+    deliveryClass: row.delivery_class,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     archivedAt: row.archived_at,
