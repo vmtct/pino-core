@@ -19,7 +19,7 @@ jobs:
   bootstrap:
     name: Bootstrap staging OA token state
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 3
     environment: staging-zalo-bootstrap
     env:
       PINO_STAGING_SOURCE_SHA: ad5ea977273e798f4894c30a1029f831b32194be
@@ -78,12 +78,7 @@ jobs:
           }
           NODE
 
-      - name: Probe private staging RPC
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npm run ops:zalo-oa-staging:probe
-
-      - name: Bootstrap staging OA state
+      - name: Probe and bootstrap over one private RPC session
         env:
           ACCESS_EXPIRES_AT: ${{ inputs.access_expires_at }}
           OA_ACCESS_TOKEN: ${{ secrets.ZALO_OA_ACCESS_TOKEN }}
@@ -104,6 +99,8 @@ jobs:
           ]);
           const SAFE_CATEGORIES = new Set(["validation", "conflict", "infrastructure", "internal"]);
           const SAFE_HTTP_STATUSES = new Set([400, 409, 500, 503]);
+          const BOOTSTRAP_TIMEOUT_MS = 60_000;
+          const DISPOSE_TIMEOUT_MS = 5_000;
 
           function boundedRemoteDiagnostic(error) {
             const diagnostic = { code: "OA_REMOTE_UNCLASSIFIED" };
@@ -112,6 +109,15 @@ jobs:
             if (typeof error.category === "string" && SAFE_CATEGORIES.has(error.category)) diagnostic.category = error.category;
             if (Number.isInteger(error.httpStatus) && SAFE_HTTP_STATUSES.has(error.httpStatus)) diagnostic.httpStatus = error.httpStatus;
             return diagnostic;
+          }
+
+          function isExpectedProbeRejection(error) {
+            if (!error || typeof error !== "object") return false;
+            if (error.code === "PLATFORM_INVALID_INPUT") return true;
+            return typeof error.message === "string" && [
+              "Zalo OA operator request is invalid",
+              "DomainError: Zalo OA operator request is invalid",
+            ].includes(error.message);
           }
 
           function sanitizeResult(result) {
@@ -126,6 +132,13 @@ jobs:
               tokenVersion: result.tokenVersion,
               accessExpiresAt: result.accessExpiresAt,
             };
+          }
+
+          function timeoutAfter(milliseconds, code) {
+            return new Promise((_, reject) => {
+              const timer = setTimeout(() => reject(Object.assign(new Error(code), { code })), milliseconds);
+              timer.unref?.();
+            });
           }
 
           const request = {
@@ -149,7 +162,18 @@ jobs:
               process.exitCode = 1;
             } else {
               try {
-                const safe = sanitizeResult(await service.execute(request));
+                try {
+                  await service.execute({});
+                  throw Object.assign(new Error("OA_OPERATOR_PROBE_UNEXPECTED_SUCCESS"), { code: "OA_OPERATOR_PROBE_UNEXPECTED_SUCCESS" });
+                } catch (probeError) {
+                  if (!isExpectedProbeRejection(probeError)) throw probeError;
+                }
+
+                const rawResult = await Promise.race([
+                  service.execute(request),
+                  timeoutAfter(BOOTSTRAP_TIMEOUT_MS, "OA_REMOTE_TIMEOUT_UNCERTAIN"),
+                ]);
+                const safe = sanitizeResult(rawResult);
                 console.log(JSON.stringify(safe));
                 if (process.env.GITHUB_STEP_SUMMARY) {
                   appendFileSync(
@@ -168,11 +192,20 @@ jobs:
                   );
                 }
               } catch (error) {
-                console.error(JSON.stringify({ status: "ERROR", ...boundedRemoteDiagnostic(error) }));
+                if (error && typeof error === "object" && error.code === "OA_REMOTE_TIMEOUT_UNCERTAIN") {
+                  console.error(JSON.stringify({ status: "ERROR", code: "OA_REMOTE_TIMEOUT_UNCERTAIN" }));
+                } else if (error && typeof error === "object" && error.code === "OA_OPERATOR_PROBE_UNEXPECTED_SUCCESS") {
+                  console.error(JSON.stringify({ status: "ERROR", code: "OA_OPERATOR_PROBE_UNEXPECTED_SUCCESS" }));
+                } else {
+                  console.error(JSON.stringify({ status: "ERROR", ...boundedRemoteDiagnostic(error) }));
+                }
                 process.exitCode = 1;
               }
             }
           } finally {
-            await platform.dispose();
+            await Promise.race([
+              platform.dispose(),
+              new Promise((resolve) => setTimeout(resolve, DISPOSE_TIMEOUT_MS)),
+            ]);
           }
           NODE
