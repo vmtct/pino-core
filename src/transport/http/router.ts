@@ -3,11 +3,14 @@ import { ErrorCode } from "../../platform/errors/error-codes";
 import { live, ready } from "./routes/health";
 import type { RequestContext } from "../../app/request-context";
 import { teamAccess } from "./routes/team-access";
+import { publicOpenStudio } from "./routes/public-open-studio";
 
 export async function route(request: Request, env: Env, context: RequestContext): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname === "/health/live" && request.method === "GET") return live();
   if (url.pathname === "/health/ready" && request.method === "GET") return ready(env.DB);
+  const publicOpenStudioResponse = await publicOpenStudio(request, env, context);
+  if (publicOpenStudioResponse) return publicOpenStudioResponse;
   if (
     url.pathname === "/v1/parent-auth/session"
     || url.pathname.startsWith("/v1/open-studio/")

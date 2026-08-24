@@ -40,6 +40,7 @@ import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id
 import type {BoAccessRequest} from "./bo-transport";
 import {dispatchLearnerLifecycleTransport} from "./learner-lifecycle-transport";
 import {dispatchDayOfLearningTransport} from "../tos/day-of-learning-transport";
+import {commandReplayEvidence} from "../command-replay-evidence";
 
 export interface BoDispatchResult{status:number;body:{data:unknown}}
 
@@ -126,8 +127,7 @@ function prerequisites(value:unknown){if(!Array.isArray(value))invalid("Prerequi
 function policyTarget(body:Record<string,unknown>):PolicyTarget{if(body.targetType==="GLOBAL"){if(body.targetId!==undefined&&body.targetId!==null)invalid("GLOBAL target cannot have an ID");return{type:"GLOBAL",id:null};}if(body.targetType==="CENTER")return{type:"CENTER",id:id<"center">(body.targetId)};invalid("Policy target is invalid");}
 function policyDefinition(domain:string,key:string):PolicyDefinition<unknown>{const definitions:PolicyDefinition<unknown>[]=[DELIVERY_MATERIALIZATION_POLICY,DELIVERY_FUTURE_RESERVATION_POLICY,MEMBERSHIP_RENEWAL_GRACE_POLICY,PIANO_PRACTICE_ACCESS_POLICY,MONTHLY_PATH_PASS_POLICY,BRING_A_FRIEND_POLICY,PUBLIC_ACQUISITION_POLICY,OPEN_STUDIO_CANCELLATION_POLICY,WORKFORCE_AVAILABILITY_POLICY,WORKFORCE_TIMEKEEPING_POLICY],found=definitions.find(value=>value.domain===domain&&value.key===key);if(!found)throw new DomainError({code:ErrorCode.PolicyInvalidInput,message:"Unknown typed Policy stream",category:"validation",httpStatus:400});return found;}
 function deferred(path:string){return path==="sessions"||/^(subscriptions|enrollments|attendance|visits|registrations|bookings|first-attendance|member-content)(\/|$)/.test(path)||/^open-studio\/(claims|admission|settlement|public-acquisition)(\/|$)/.test(path);}
-async function replayEvidence(request:BoAccessRequest,body:Record<string,unknown>){const key=request.idempotencyKey;if(typeof key!=="string"||!key.trim())invalid("Idempotency-Key is required");return{idempotencyKeyHash:await sha256(key.trim()),requestFingerprint:await sha256(JSON.stringify({method:request.method.toUpperCase(),path:request.path.replace(/^\/+|\/+$/g,""),body}))};}
-async function sha256(value:string){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");}
+function replayEvidence(request:BoAccessRequest,body:Record<string,unknown>){return commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});}
 function required<T>(value:T|null,subject:string):Promise<T>{if(value===null)notFound(subject);return Promise.resolve(value);}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function notFound(subject:string):never{throw new DomainError({code:ErrorCode.NotFound,message:`${subject} was not found`,category:"not_found",httpStatus:404});}
