@@ -10,9 +10,14 @@ authority: Implementation handoff subordinate to the approved Member Authenticat
 parent_spec: docs/features/approved/member-authentication.md
 related_adrs:
   - docs/adr/0019-pino-member-authentication-boundary.md
+  - docs/adr/0031-parent-authentication-and-session-foundation.md
 ---
 
 # Member Authentication Runtime Handoff v1
+
+## F1C2A Founder clarification
+
+ADR 0031 and the F1C2A Founder instruction supersede conflicting details in this older broad handoff for the current bounded slice. Active Parent contact ownership is singular, challenge lifetime is ten minutes with five failed attempts, and F1C2A adds no HTTP/cookie/bearer adapter. Provider-neutral delivery, local/test delivery, Parent Session, and current Guardian authorization foundations remain authorized.
 
 ## Purpose
 

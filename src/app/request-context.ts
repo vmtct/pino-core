@@ -5,7 +5,7 @@ import type { AppEnvironment } from "../platform/audit/audit-event";
 export interface RequestContext {
   requestId: CanonicalId<"request">;
   environment: AppEnvironment;
-  actor?: FounderActorContext | AccessActorContext | PublicAnonymousActorContext;
+  actor?: FounderActorContext | AccessActorContext | PublicAnonymousActorContext | ParentActorContext;
 }
 
 export interface FounderActorContext {
@@ -25,6 +25,12 @@ export interface PublicAnonymousActorContext {
   actorType: "public_anonymous";
 }
 
+export interface ParentActorContext {
+  actorType: "parent_user";
+  actorId: CanonicalId<"parent_user">;
+  sessionId: CanonicalId<"parent_auth_session">;
+}
+
 export function createRequestContext(environment: string): RequestContext {
   if (!isEnvironment(environment)) throw new Error(`Unsupported APP_ENV: ${environment}`);
   return { requestId: createCanonicalId<"request">(), environment };
@@ -36,6 +42,13 @@ export function createFounderRequestContext(environment: string, actor: FounderA
 
 export function asPublicAnonymousRequestContext(context: RequestContext): RequestContext {
   return { requestId: context.requestId, environment: context.environment, actor: { actorType: "public_anonymous" } };
+}
+
+export function asParentRequestContext(
+  context: RequestContext,
+  actor: Omit<ParentActorContext, "actorType">,
+): RequestContext {
+  return { requestId: context.requestId, environment: context.environment, actor: { actorType: "parent_user", ...actor } };
 }
 
 function isEnvironment(value: string): value is AppEnvironment {

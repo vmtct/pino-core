@@ -7,7 +7,6 @@ const disposableTables = [
   "students",
   "lead_public_registrations",
   "identity_promotions",
-  "parent_auth_sessions",
   "student_trials",
   "running_class_weekdays",
   "session_access_offers",
@@ -29,6 +28,8 @@ describe("learner/delivery greenfield A0 schema boundary", () => {
     const guardianColumns = await env.DB.prepare(`SELECT name FROM pragma_table_info('guardian_relationships')`).all<{name:string}>();
     expect(contactColumns.results.map(row=>row.name)).toContain("parent_user_id");
     expect(guardianColumns.results.map(row=>row.name)).toContain("student_id");
+    expect(await env.DB.prepare("SELECT count(*) count FROM sqlite_master WHERE type='table' AND name IN ('parent_auth_challenges','parent_auth_sessions')").first())
+      .toEqual({ count: 2 });
 
     const coupling = await env.DB.prepare(
       `SELECT name FROM sqlite_master WHERE name IN ('command_receipt_registration_state','idx_command_receipts_one_subject_command')`,

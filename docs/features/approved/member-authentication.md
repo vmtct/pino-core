@@ -15,6 +15,10 @@ code_modules:
 
 # Member Authentication and Student Context
 
+## Current authority clarification — F1C2A
+
+ADR 0031 and the Founder-approved F1C2A clarification supersede conflicting shared-active-contact and challenge-lifetime wording below. Current canonical contact authority permits exactly one non-retired owner per `(identifier_type, normalized_value)` while retaining retired history. Parent OTP challenges last ten minutes and allow five failed attempts. F1C2A materializes application and persistence foundations only; Parent/member HTTP transport remains F1C2B scope.
+
 ## Intent
 
 Define the canonical future member-authentication boundary for Parents using Piner/member surfaces: OTP authentication, PINO-owned member session, Parent→Student authorization, one active Student context at a time, and first-activation birth-profile completion.

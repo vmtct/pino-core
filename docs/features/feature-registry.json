@@ -274,7 +274,7 @@
       "implementationStatus": "NOT_STARTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": ["docs/features/approved/member-authentication.md", "docs/adr/0019-pino-member-authentication-boundary.md", "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"],
+      "foundationReviewEvidence": ["docs/features/approved/member-authentication.md", "docs/adr/0019-pino-member-authentication-boundary.md", "docs/adr/0031-parent-authentication-and-session-foundation.md", "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"],
       "readinessStatus": "READY_FOR_CODEX",
       "handoffPath": "docs/features/approved/member-authentication-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_CODEX",
