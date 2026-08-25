@@ -113,8 +113,14 @@ jobs:
           version_id="$(jq -r 'select(.type=="version-upload") | .version_id // empty' "$upload_output" | tail -1)"
           [ -n "$version_id" ] || fail "Version upload succeeded but no structured version ID was returned."
 
-          detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/versions/${version_id}" "${auth[@]}")" || fail "Cannot inspect uploaded Core version."
-          jq -e --arg t "$VERSION_TAG" '.result.metadata.annotations["workers/tag"] == $t' <<<"$detail" >/dev/null || fail "Uploaded version tag does not match the approved candidate."
+          # The legacy Script Versions API exposes resources but not annotations.
+          # Wrangler's JSON list includes annotations and is the canonical CLI
+          # surface for tag/message verification.
+          versions_json="$(npx wrangler versions list --env production --json)" || fail "Cannot list uploaded Core versions through Wrangler."
+          jq -e --arg id "$version_id" --arg t "$VERSION_TAG" '.[] | select(.id==$id) | .annotations["workers/tag"] == $t' <<<"$versions_json" >/dev/null || fail "Uploaded version tag does not match the approved candidate."
+          jq -e --arg id "$version_id" --arg m "Arrival v0 Core ${CORE_SHA}" '.[] | select(.id==$id) | .annotations["workers/message"] == $m' <<<"$versions_json" >/dev/null || fail "Uploaded version message does not match the approved candidate."
+
+          detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/versions/${version_id}" "${auth[@]}")" || fail "Cannot inspect uploaded Core version resources."
           jq -e '[.result.resources.bindings[]?.name] | index("PARENT_PIN_PEPPER") != null' <<<"$detail" >/dev/null || fail "Uploaded version lost PARENT_PIN_PEPPER binding."
           jq -e '[.result.resources.bindings[]?.name] | index("ZALO_APP_ID") != null' <<<"$detail" >/dev/null || fail "Uploaded version lost runtime-managed ZALO_APP_ID binding."
 
