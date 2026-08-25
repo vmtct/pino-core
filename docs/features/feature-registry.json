@@ -327,9 +327,9 @@
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": ["docs/features/approved/learner-journey.md", "docs/adr/0009-running-class-syllabus-session-resolution.md", "docs/adr/0021-learner-state-and-collection-boundary.md", "docs/features/approved/tos-access-control.md", "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"],
-      "readinessStatus": "APPROVED_NOT_HANDOFF_READY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
+      "readinessStatus": "READY_WITH_PREREQUISITES",
+      "handoffPath": "docs/features/approved/learner-journey-f0-read-runtime-handoff-v1.md",
+      "handoffStatus": "BLOCKED_BY_PREREQUISITES",
       "dependencies": [
         {"featureId": "tos-access-control", "requiredRuntimeState": "LOCAL_INTEGRATED"},
         {"featureId": "member-authentication", "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"},
