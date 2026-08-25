@@ -191,6 +191,44 @@ No MutationObserver/text-scanning/DOM-rewrite/CSS-hash business behavior is allo
 
 ADR 0029 and `learner-delivery-greenfield-technical-readiness-plan-v1.md` additionally require Piner/TOS/BO consumer surfaces to land as learner-delivery **Slice F**, after the owning greenfield runtime contracts required by those surfaces are integrated.
 
+### Slice F0 — first canonical Piner loop
+
+The first production-shaped Piner milestone is deliberately narrower than the complete Piner cluster. It exists to cross the product boundary from architecture/prototype into a real member-facing loop on canonical Core truth.
+
+The required loop is:
+
+`Parent PIN → authorized Household/Student → Piner Home → Journey → canonical next action → Open Studio / recurring class / member content → Home refresh from Core`
+
+F0 keeps all four primary destinations visible, but **does not require full Collection implementation to launch the first canonical loop**. `Thành quả` may render a canonical empty/degraded state until `learner-collection` has an executable owner contract. This is not permission to synthesize Collection data locally.
+
+F0 critical-path prerequisites are therefore:
+
+1. Parent PIN/member session usable in the target non-production integration environment;
+2. Guardian-based Parent→Student authorization enforced server-side on every protected read/action;
+3. a Path-native Journey read projection sufficient to show current focus/progress;
+4. a deterministic Home read model that can select a canonical next action without frontend business inference;
+5. an ADR-0029-aligned Explore/action projection over Open Studio, recurring delivery and member-content capabilities;
+6. a private authenticated `pino-web → pino-core` member transport, preferably a dedicated Core `WorkerEntrypoint` service binding rather than the current public dev Worker URL;
+7. pino-web adapter tests proving sibling isolation, fail-closed degraded states and no fixture/Notion fallback in production.
+
+F0 explicitly does **not** require Piano Practice, Campaign CMS, the complete Collection lifecycle, rewards/companion/world persistence or every future Piner surface before the first canonical loop can be integrated.
+
+The protected member runtime must never use the existing public `pino-core-dev...workers.dev` origin or legacy Notion reads/writes as canonical learner, entitlement, pass, booking, journey or commercial authority. Consumer UI owns no duplicate D1 business ledger.
+
+F0 acceptance requires:
+
+- unauthenticated/expired sessions fail closed;
+- an unauthorized Student id is rejected server-side;
+- sibling switching replaces all Student-owned projections atomically from the consumer perspective;
+- Home next-action state is Core-derived;
+- Journey remains Path-native and does not fabricate a cross-program global level;
+- OpenStudioPass is not conflated with HouseMembership, Subscription or Enrollment;
+- an action followed by refresh changes Home only because Core canonical state changed;
+- `Thành quả` empty/degraded presentation contains no synthesized learner outcome;
+- no production merge/deploy occurs without a separate Founder gate.
+
+Until an official current-main runtime handoff promotes F0, branch-only Piner UI remains fixture/source-seam evidence only and must stay out of auto-deploying `pino-web` main.
+
 ## Parallelism
 
 Technical readiness documents may be produced in parallel, but implementation dependencies remain real.
