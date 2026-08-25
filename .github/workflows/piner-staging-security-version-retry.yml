@@ -1,0 +1,32 @@
+name: Piner Staging Security Version Retry
+
+on:
+  push:
+    branches:
+      - 'ops/piner-parent-pin-staging-readiness'
+
+permissions:
+  contents: read
+
+jobs:
+  retry-existing-version:
+    if: >-
+      github.event.head_commit.message == 'ops(piner): execute staging security version retry'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      PINO_WEB_SHA: 6ab210f363400d6aa7bd0d0d8167e39128a2e151
+      EXPECTED_PREVIOUS_CONSUMER_VERSION: 4f7990d9-2be9-4bfc-9aa0-8eaf0e2c0e12
+      TARGET_CONSUMER_VERSION: 406cbc43-bf9c-408a-bfcf-d3977f7d0ac4
+      EXPECTED_CORE_VERSION: 7d7a255d-1fcb-42fe-8237-290a2d842729
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Promote existing security version, stabilize, smoke, and rollback on failure
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: bash ops/piner-staging-security-version-retry.sh
