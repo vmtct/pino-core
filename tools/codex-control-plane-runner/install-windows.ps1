@@ -7,7 +7,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
+$RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
 $StateDir = Join-Path $env:LOCALAPPDATA "PINO\codex-control-plane-runner"
 $ConfigPath = Join-Path $StateDir "config.json"
 $StartupDir = [Environment]::GetFolderPath("Startup")
