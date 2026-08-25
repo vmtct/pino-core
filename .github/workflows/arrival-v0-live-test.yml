@@ -1,0 +1,294 @@
+name: Arrival v0 Live Production Test
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: arrival-v0-live-production-test
+  cancel-in-progress: false
+
+jobs:
+  live-test:
+    if: github.event.issue.title == '[GPT] Arrival v0 live test' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      APPROVED_CORE_VERSION: 73be57df-defe-43ea-8d40-cd0399b259d9
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify approved Core is still active
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN:-}" -H "Content-Type: application/json")
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "Missing Cloudflare token" >&2; exit 1; }
+          deployments="$(curl -fsS "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/pino-core/deployments" "${auth[@]}")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          [ "$active" = "$APPROVED_CORE_VERSION" ] || { echo "Approved Core version is no longer active at 100%" >&2; exit 1; }
+
+      - name: Run one bounded live Arrival cycle
+        id: live
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > /tmp/arrival-live-wrangler.jsonc <<'JSON'
+          {
+            "name": "arrival-v0-live-test-local",
+            "main": "/tmp/arrival-live-empty.mjs",
+            "compatibility_date": "2026-08-25",
+            "d1_databases": [
+              {
+                "binding": "DB",
+                "database_name": "pino-core-prod",
+                "database_id": "2f26900d-ffa0-40aa-9d4e-01b72eb4bd71",
+                "remote": true
+              }
+            ],
+            "services": [
+              {
+                "binding": "CORE",
+                "service": "pino-core",
+                "entrypoint": "TosLearningControlPlane",
+                "remote": true
+              }
+            ]
+          }
+          JSON
+          printf 'export default {}\n' > /tmp/arrival-live-empty.mjs
+
+          cat > /tmp/arrival-live-test.mjs <<'NODE'
+          import { getPlatformProxy } from "wrangler";
+
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          const now = () => new Date();
+          const localDate = (date, timeZone) => {
+            const parts = new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(date);
+            const get = (type) => parts.find((part) => part.type === type)?.value;
+            return `${get("year")}-${get("month")}-${get("day")}`;
+          };
+          const localMinutes = (date, timeZone) => {
+            const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(date);
+            const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
+            const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
+            return hour * 60 + minute;
+          };
+          const timeMinutes = (value) => {
+            const match = String(value ?? "").match(/(?:T|^)(\d{2}):(\d{2})/);
+            return match ? Number(match[1]) * 60 + Number(match[2]) : null;
+          };
+          const unwrap = (response, label) => {
+            if (!response || typeof response.status !== "number") throw new Error(`${label}: malformed Core response`);
+            if (response.status >= 400) throw new Error(`${label}: Core HTTP ${response.status} ${JSON.stringify(response.body)}`);
+            return response.body?.data;
+          };
+          const ref = (value) => typeof value === "string" ? value.slice(0, 8) : "unknown";
+
+          const platform = await getPlatformProxy({ configPath: "/tmp/arrival-live-wrangler.jsonc", remoteBindings: true, persist: false });
+          const { DB, CORE } = platform.env;
+          let identity = null;
+          let selected = null;
+          let visit = null;
+          let checkedOut = false;
+          let result = null;
+
+          async function execute(request, label) {
+            const response = await CORE.execute(request, identity);
+            return unwrap(response, label);
+          }
+
+          async function arrival(centerId, date) {
+            return execute({ method: "GET", path: "arrival-desk", body: { centerId, localDate: date } }, "arrival-desk");
+          }
+
+          async function cleanupOpenVisit() {
+            if (!selected || !identity) return;
+            try {
+              const open = await execute({ method: "GET", path: `students/${selected.studentProfileId}/visits/open`, body: { centerId: selected.centerId } }, "cleanup-read-open");
+              if (!open) return;
+              await CORE.execute({
+                method: "POST",
+                path: `visits/${open.id}/check-out`,
+                body: {
+                  checkedOutAt: now().toISOString(),
+                  reason: "arrival-v0-production-live-test-failsafe-cleanup",
+                  expectedVersion: open.version
+                },
+                idempotencyKey: `arrival-v0-live-cleanup-${process.env.GITHUB_RUN_ID ?? "manual"}`
+              }, identity);
+            } catch (error) {
+              console.error("FAILSAFE_CLEANUP_ERROR", String(error));
+            }
+          }
+
+          try {
+            const founder = await DB.prepare(`
+              SELECT b.founder_user_id AS user_id,
+                     b.normalized_email AS email,
+                     e.provider_subject AS subject
+              FROM access_bootstrap_state b
+              JOIN access_users u ON u.id = b.founder_user_id
+              JOIN access_user_external_identities e
+                ON e.user_id = b.founder_user_id AND e.provider = 'cloudflare_access'
+              WHERE b.bootstrap_key = 'founder-v1'
+                AND u.status = 'active'
+              LIMIT 1
+            `).first();
+            if (!founder?.subject || !founder?.email) throw new Error("Active Founder Cloudflare identity is not fully bound");
+
+            identity = {
+              provider: "cloudflare_access",
+              subject: founder.subject,
+              email: founder.email,
+              issuer: "arrival-v0-live-test-harness",
+              audience: [],
+              expiresAt: Math.floor(Date.now() / 1000) + 600
+            };
+
+            const centers = (await DB.prepare(`SELECT id, display_name, time_zone FROM centers WHERE status='active' ORDER BY center_key`).all()).results;
+            if (!centers.length) throw new Error("No active Center exists in production");
+
+            const candidates = [];
+            for (const center of centers) {
+              const zone = center.time_zone || "Asia/Ho_Chi_Minh";
+              const date = localDate(now(), zone);
+              const desk = await arrival(center.id, date);
+              const sessionMap = new Map((desk.sessions ?? []).map((session) => [session.id, session]));
+              const current = localMinutes(now(), zone);
+
+              for (const learner of desk.learners ?? []) {
+                if (learner.openVisit || learner.hasRosterConflict || !(learner.sessionIds?.length > 0)) continue;
+                const starts = learner.sessionIds
+                  .map((id) => timeMinutes(sessionMap.get(id)?.scheduledStartsLocal))
+                  .filter((value) => Number.isFinite(value));
+                if (!starts.length) continue;
+                const deltas = starts.map((start) => start - current);
+                const safeUpcoming = deltas.filter((delta) => delta >= 30 && delta <= 150);
+                const nearUpcoming = deltas.filter((delta) => delta >= 5 && delta < 30);
+                const nearAny = deltas.filter((delta) => Math.abs(delta) <= 180);
+                let tier = 99, score = 9999;
+                if (safeUpcoming.length) { tier = 0; score = Math.min(...safeUpcoming); }
+                else if (nearUpcoming.length) { tier = 1; score = Math.min(...nearUpcoming); }
+                else if (nearAny.length) { tier = 2; score = Math.min(...nearAny.map(Math.abs)); }
+                else continue;
+                candidates.push({
+                  tier,
+                  score,
+                  centerId: center.id,
+                  centerName: center.display_name,
+                  timeZone: zone,
+                  localDate: date,
+                  studentProfileId: learner.studentProfileId,
+                  sessionIds: learner.sessionIds
+                });
+              }
+            }
+
+            candidates.sort((a, b) => a.tier - b.tier || a.score - b.score || a.studentProfileId.localeCompare(b.studentProfileId));
+            selected = candidates[0];
+            if (!selected) throw new Error("No safe real learner candidate is available within the live-test window");
+
+            const pre = await arrival(selected.centerId, selected.localDate);
+            const before = pre.learners.find((learner) => learner.studentProfileId === selected.studentProfileId);
+            if (!before || before.openVisit) throw new Error("Selected learner is no longer safely absent before mutation");
+
+            const checkedInAt = now().toISOString();
+            visit = await execute({
+              method: "POST",
+              path: `students/${selected.studentProfileId}/visits/open`,
+              body: {
+                centerId: selected.centerId,
+                checkedInAt,
+                reason: "arrival-v0-production-live-test"
+              },
+              idempotencyKey: `arrival-v0-live-in-${process.env.GITHUB_RUN_ID ?? "manual"}`
+            }, "check-in");
+            if (!visit?.id || visit.checkedOutAt !== null || visit.version !== 1) throw new Error("Check-in did not create the expected open Visit v1");
+
+            await sleep(5000);
+            const afterIn = await arrival(selected.centerId, selected.localDate);
+            const present = afterIn.learners.find((learner) => learner.studentProfileId === selected.studentProfileId);
+            if (!present?.openVisit || present.openVisit.id !== visit.id) throw new Error("Arrival projection did not observe absent→present Visit transition");
+
+            const checkedOutAt = now().toISOString();
+            const closed = await execute({
+              method: "POST",
+              path: `visits/${visit.id}/check-out`,
+              body: {
+                checkedOutAt,
+                reason: "arrival-v0-production-live-test-complete",
+                expectedVersion: visit.version
+              },
+              idempotencyKey: `arrival-v0-live-out-${process.env.GITHUB_RUN_ID ?? "manual"}`
+            }, "check-out");
+            checkedOut = true;
+            if (closed?.id !== visit.id || !closed.checkedOutAt || closed.version !== 2) throw new Error("Check-out did not close the Visit at version 2");
+
+            await sleep(5000);
+            const afterOut = await arrival(selected.centerId, selected.localDate);
+            const absentAgain = afterOut.learners.find((learner) => learner.studentProfileId === selected.studentProfileId);
+            if (!absentAgain || absentAgain.openVisit !== null) throw new Error("Arrival projection did not observe present→absent Visit transition");
+
+            const row = await DB.prepare(`SELECT checked_in_at, checked_out_at, check_in_reason, checkout_reason, version FROM student_visits WHERE id=?`).bind(visit.id).first();
+            if (!row || !row.checked_out_at || row.version !== 2 || row.check_in_reason !== "arrival-v0-production-live-test" || row.checkout_reason !== "arrival-v0-production-live-test-complete") {
+              throw new Error("Persisted Visit audit state does not match the bounded live-test contract");
+            }
+
+            result = {
+              pass: true,
+              learnerRef: ref(selected.studentProfileId),
+              centerRef: ref(selected.centerId),
+              visitRef: ref(visit.id),
+              checkInProjectionObserved: true,
+              checkOutProjectionObserved: true,
+              visitClosed: true,
+              finalVersion: row.version,
+              tvPollObservationWindowSeconds: 5
+            };
+            console.log(`LIVE_TEST_RESULT=${JSON.stringify(result)}`);
+          } catch (error) {
+            if (!checkedOut) await cleanupOpenVisit();
+            throw error;
+          } finally {
+            await platform.dispose();
+          }
+          NODE
+
+          set +e
+          node /tmp/arrival-live-test.mjs 2>&1 | tee /tmp/arrival-live-test.log
+          status=${PIPESTATUS[0]}
+          set -e
+
+          if [ "$status" -ne 0 ]; then
+            tail -n 80 /tmp/arrival-live-test.log >&2
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "ARRIVAL_V0_LIVE_TEST: **FAIL_SAFE**\n\nThe bounded live test did not complete. The harness attempted Check-out cleanup if it had created an open Visit. No Attendance/Participation/reward command was invoked. See the workflow run for diagnostics."
+            exit "$status"
+          fi
+
+          result="$(grep '^LIVE_TEST_RESULT=' /tmp/arrival-live-test.log | tail -1 | sed 's/^LIVE_TEST_RESULT=//')"
+          [ -n "$result" ] || { echo "Missing live test result" >&2; exit 1; }
+          learner_ref="$(jq -r '.learnerRef' <<<"$result")"
+          center_ref="$(jq -r '.centerRef' <<<"$result")"
+          visit_ref="$(jq -r '.visitRef' <<<"$result")"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "ARRIVAL_V0_LIVE_TEST: **PASS**\n\n- Real learner ref: ${learner_ref}…\n- Center ref: ${center_ref}…\n- Visit ref: ${visit_ref}…\n- Check-in: canonical Visit v1 created through TosLearningControlPlane\n- Arrival projection: absent → present observed\n- TV poll observation window: 5 seconds\n- Check-out: same Visit closed at v2 through TosLearningControlPlane\n- Departure projection: present → absent observed\n- Final open Visit: none\n- No Attendance/Participation/reward command was invoked\n\nThe Visit remains as intentional production live-test audit evidence with explicit test reasons."
