@@ -55,24 +55,27 @@ Technical readiness must preserve these boundaries:
 
 #### A1. `member-authentication`
 
-**Current readiness: `READY_FOR_CODEX`** via `docs/features/approved/member-authentication-runtime-handoff-v1.md` once this reconciliation package is merged to canonical `main`.
+**Current canonical handoff: `READY_FOR_CODEX` via `docs/features/approved/member-authentication-runtime-handoff-v2.md`; implementation status is `PARTIAL`.** Handoff v2 supersedes conflicting OTP-factor/provider instructions in v1 while preserving historical OTP/provider persistence and audit.
 
-Target first because it has no Piner-cluster runtime prerequisite.
+This remains the first Piner-cluster security foundation because it has no Piner-cluster runtime prerequisite.
 
-The ready handoff reconciles current phone+DOB/30-day runtime with approved OTP/90-day target, including:
+The current handoff defines:
 
-- provider-neutral OTP abstraction;
-- local/test-only deterministic provider adapter;
-- challenge lifecycle, rate/attempt protections and privacy-safe errors;
-- PINO-owned member session;
-- shared-phone fail-closed Parent resolution;
-- Parent→Student authorization contract;
-- authenticated birth month/year confirmation provenance without DOB-as-auth;
-- compatibility with existing legacy session rows/current route during local integration;
-- additive migration strategy from current main;
-- concurrency/idempotency/security tests.
+- Parent PIN as the canonical runtime login factor;
+- PHONE lookup plus exactly six decimal PIN digits without using phone as canonical identity;
+- one-time 72-hour temporary PIN issuing only a 15-minute `PIN_CHANGE_REQUIRED` authorization;
+- persistent PIN issuing the existing opaque 90-day Parent session;
+- Parent→Student authorization through the active Guardian relationship after full Parent authentication;
+- five-failure / 15-minute lockout and reset semantics;
+- private authorized Staff initial-PIN/reset commands;
+- hash-only session lineage and audit redaction;
+- provider-free runtime composition;
+- preserved historical OTP implementation while default Worker OTP login routes return the retired contract;
+- additive migration and local/staging validation only.
 
-The approved Zalo ZBS OTP provider remains a **release-configuration prerequisite**, not a blocker to local canonical implementation. Do not remove current phone+DOB behavior until replacement cutover is proven and separately release-audited.
+`member-authentication-runtime-handoff-v1.md` remains historical handoff evidence where not superseded. It is not authority to restart OTP as the production login factor.
+
+`PARENT_PIN_PEPPER` and the required staging configuration are deployment prerequisites for the v2 staging proof. Production migration, secret installation, deployment and enablement remain separately governed and are not authorized by this plan.
 
 ### Phase B — access and physical return
 
@@ -80,11 +83,11 @@ The approved Zalo ZBS OTP provider remains a **release-configuration prerequisit
 
 Requires TOS Access Control runtime for privileged lifecycle mutations.
 
-Readiness must define canonical Experience/Premium/Pause/end/re-entry entities/effective time, correction provenance, staff command contracts and migration from current Subscription/Trial state.
+Readiness must define canonical Experience/Premium/Pause/end/re-entry entities/effective time, correction provenance, staff command contracts and migration from current Subscription/Trial state, subject to later greenfield supersession where ADR 0029 and its owning runtime handoffs conflict with legacy vocabulary.
 
 #### B2. `member-session-access`
 
-Depends on member-authentication + Membership domain contracts and current Session/Registration/Booking foundations.
+Depends on member-authentication + Membership domain contracts and current Session/Registration/Booking foundations, subject to the greenfield learner/delivery contracts that supersede older access semantics.
 
 Readiness must define:
 
@@ -97,6 +100,8 @@ Readiness must define:
 - authenticated-origin other-child Registration provenance;
 - exact permissions/audit/error contracts;
 - regression compatibility with public Registration/Attendance.
+
+Where these historical decisions conflict with ADR 0029, `learner-delivery-greenfield-technical-readiness-plan-v1.md` and the owning greenfield feature handoffs are authoritative.
 
 ### Phase C — learner-state foundation
 
@@ -164,9 +169,9 @@ Home remains read-oriented and never becomes a business-state store.
 
 #### F2. `piner-explore`
 
-Define typed opportunity DTO/actions over `member-session-access`, status/error mapping, member command integration, filters/pagination and campaign placement composition.
+Define typed opportunity DTO/actions over the current owning access/Open Studio contracts, status/error mapping, member command integration, filters/pagination and campaign placement composition.
 
-Explore never recalculates access from Membership labels.
+Explore never recalculates access from Membership labels and must keep Open Studio Pass authority distinct from recurring Subscription/Enrollment authority under ADR 0029.
 
 #### F3. `piner-member-experience`
 
@@ -184,16 +189,18 @@ Production reconstruction uses:
 
 No MutationObserver/text-scanning/DOM-rewrite/CSS-hash business behavior is allowed.
 
+ADR 0029 and `learner-delivery-greenfield-technical-readiness-plan-v1.md` additionally require Piner/TOS/BO consumer surfaces to land as learner-delivery **Slice F**, after the owning greenfield runtime contracts required by those surfaces are integrated.
+
 ## Parallelism
 
 Technical readiness documents may be produced in parallel, but implementation dependencies remain real.
 
 Safe parallel design lanes:
 
-- Member Auth is now handoff-ready for a current-main-derived local implementation branch after reconciliation merges.
+- Parent PIN authentication v2 is the current member-auth handoff; implementation may continue only from current-main lineage under its local/staging-only authorization and must not revive OTP as the canonical runtime login factor.
 - Journey/Collection schema design can proceed while TOS Access Control runtime is being built, but privileged mutation handoff cannot claim executable readiness without its authorization dependency.
 - Piner Content/Campaign persistence/read-contract design can proceed in parallel, while Founder mutation implementation waits for Access Control as required.
-- Piner visual reconstruction should wait until major typed read contracts are stable to avoid recreating prototype coupling.
+- Piner visual reconstruction may preserve branch-only presentation evidence, but production runtime merge waits until major typed read contracts are stable and the owning consumer-surface handoff is ready.
 
 ## Handoff readiness meanings
 
@@ -205,15 +212,15 @@ Use registry states consistently:
 
 Do not mark a feature `IMPLEMENTED` merely because a legacy branch contains similar code.
 
-## First handoff target
+## Current authentication handoff target
 
-The first Piner-cluster handoff is now:
+The current Piner-cluster authentication handoff is:
 
-`member-authentication-runtime-handoff-v1`
+`member-authentication-runtime-handoff-v2`
 
-It is foundational, has no Piner-cluster runtime dependency, and resolves an explicit current-main mismatch (phone+DOB + 30-day session versus OTP + 90-day PINO session).
+It supersedes the conflicting OTP-factor/runtime-provider instructions of v1. The bounded target is Parent PIN credential/session completion and staging proof while preserving Guardian-based Parent→Student authorization and historical OTP/provider state.
 
-The handoff preserves current compatibility until tested cutover, keeps the OTP vendor replaceable, and does not authorize production deployment.
+The handoff does not authorize production migration, production secret installation, deployment, public enablement, or a Piner frontend merge.
 
 ## Verification gate before any Piner runtime merge
 
@@ -227,7 +234,8 @@ Before merging an implementation slice:
 6. verify current Registration/Booking/Auth regressions relevant to the slice;
 7. confirm no prototype-only runtime pattern entered production modules;
 8. inspect git diff for unrelated legacy branch imports;
-9. no production deploy unless separately authorized.
+9. verify ADR 0029 / greenfield owner contracts for any learner-delivery semantics touched by the slice;
+10. no production deploy unless separately authorized.
 
 ## Issue #12 completion criterion
 
