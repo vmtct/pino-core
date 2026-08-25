@@ -1,3 +1,4 @@
+# One-shot staging-only operator. Runtime candidate is pinned below; no D1 migration is performed here.
 name: Piner Parent PIN Staging Core Deploy
 
 on:
