@@ -22,7 +22,7 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Read active staging version annotation
+      - name: Read active staging version entrypoints
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
@@ -35,10 +35,21 @@ jobs:
           deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${STAGING_WORKER}/deployments" "${auth[@]}")"
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
           [ -n "$active" ] || { echo 'VERSION_AUDIT=NO_ACTIVE_VERSION'; exit 1; }
-          versions="$(npx wrangler versions list --env staging --json)"
-          message="$(jq -r --arg id "$active" '.[] | select(.id==$id) | .annotations["workers/message"] // empty' <<<"$versions" | head -1)"
-          tag="$(jq -r --arg id "$active" '.[] | select(.id==$id) | .annotations["workers/tag"] // empty' <<<"$versions" | head -1)"
+
+          detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${STAGING_WORKER}/versions/${active}" "${auth[@]}")"
+          jq -e '.success == true' <<<"$detail" >/dev/null
+          created_on="$(jq -r '.result.metadata.created_on // "UNKNOWN"' <<<"$detail")"
+          upload_source="$(jq -r '.result.metadata.source // "UNKNOWN"' <<<"$detail")"
+          parent_member="$(jq -r '[.result.resources.script.named_handlers[]?.name, (.result.resources.script_runtime.exports // {} | to_entries[]? | select(.value.type == "worker") | .key)] | map(select(. == "ParentMemberControlPlane")) | length' <<<"$detail")"
+          named="$(jq -r '[.result.resources.script.named_handlers[]?.name] | unique | join(",")' <<<"$detail")"
+
           echo "ACTIVE_VERSION=$active"
-          echo "ACTIVE_MESSAGE=${message:-NONE}"
-          echo "ACTIVE_TAG=${tag:-NONE}"
+          echo "CREATED_ON=$created_on"
+          echo "UPLOAD_SOURCE=$upload_source"
+          echo "NAMED_ENTRYPOINTS=${named:-NONE}"
+          if [ "$parent_member" -gt 0 ]; then
+            echo 'PARENT_MEMBER_ENTRYPOINT=PRESENT'
+          else
+            echo 'PARENT_MEMBER_ENTRYPOINT=ABSENT'
+          fi
           echo 'VERSION_AUDIT=READ_ONLY_PASS'
