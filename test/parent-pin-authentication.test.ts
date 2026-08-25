@@ -158,6 +158,20 @@ describe("Parent PIN issuance, authentication, and change", () => {
     expect(await data<{ authState: string }>(response)).toMatchObject({ authState: "PIN_CHANGE_REQUIRED" });
   });
 
+  it("uses the provider-free default production composition without Zalo or SpeedSMS credentials", async () => {
+    const f = await fixture("default-production");
+    const issued = await f.pin.issueInitialParentPin(staffContext(), f.parentId, BASE_AT);
+    const context = createRequestContext("production");
+    const response = await parentMemberAuth(
+      new Request("https://core.test/v1/parent-auth/pin/login", post({ identifierType: "PHONE", identifierValue: f.phone, pin: issued.temporaryPin })),
+      { DB: db, APP_ENV: "production", PARENT_PIN_PEPPER: PEPPER },
+      context,
+    );
+    if (!response) throw new Error("Parent PIN route was not matched");
+    expect(response.status).toBe(200);
+    expect(await data<{ authState: string }>(response)).toMatchObject({ authState: "PIN_CHANGE_REQUIRED" });
+  });
+
   it("exposes issue/reset only through a BO permission check and never through public fetch", async () => {
     const f = await fixture("bo-command");
     const principal: AccessPrincipal = { userId: createCanonicalId(), staffMemberId: null, externalProvider: "cloudflare_access", externalSubject: "pin-staff", email: "pin-staff@pino.invalid" };
