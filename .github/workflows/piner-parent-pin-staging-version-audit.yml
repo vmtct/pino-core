@@ -49,7 +49,8 @@ jobs:
           echo 'VERSION_AUDIT=READ_ONLY_PASS'
 
   deploy:
-    if: github.event.head_commit.message == 'ops(piner): execute registered staging Core deploy'
+    if: >-
+      github.event.head_commit.message == 'ops(piner): execute registered staging Core deploy'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
