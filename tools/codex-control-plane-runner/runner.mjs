@@ -16,7 +16,7 @@ const LOG_PATH = path.join(STATE_DIR, "runner.log");
 
 const DEFAULT_CONFIG = Object.freeze({
   repo: "vmtct/pino-core",
-  issue: 53,
+  issue: 59,
   pollMs: 20_000,
   ackWaitMs: 45_000,
   repoRoot: DEFAULT_REPO_ROOT,
@@ -100,7 +100,12 @@ async function loadConfig() {
     ...DEFAULT_CONFIG,
     ...fromFile,
     repo: process.env.PINO_CONTROL_REPO || fromFile.repo || DEFAULT_CONFIG.repo,
-    issue: Number(process.env.PINO_CONTROL_ISSUE || fromFile.issue || DEFAULT_CONFIG.issue),
+    issue: Number(
+      process.env.PINO_EXECUTOR_INBOX_ISSUE ||
+      process.env.PINO_CONTROL_ISSUE ||
+      fromFile.issue ||
+      DEFAULT_CONFIG.issue
+    ),
     pollMs: Number(process.env.PINO_CONTROL_POLL_MS || fromFile.pollMs || DEFAULT_CONFIG.pollMs),
     ackWaitMs: Number(process.env.PINO_CONTROL_ACK_WAIT_MS || fromFile.ackWaitMs || DEFAULT_CONFIG.ackWaitMs),
     repoRoot: process.env.PINO_CORE_REPO_PATH || fromFile.repoRoot || DEFAULT_CONFIG.repoRoot,
@@ -205,10 +210,10 @@ async function ghJson(args) {
   return JSON.parse(result.stdout || "null");
 }
 
-async function fetchAllComments(config) {
+async function fetchIssueComments(repo, issue) {
   const comments = [];
   for (let page = 1; ; page += 1) {
-    const endpoint = `repos/${config.repo}/issues/${config.issue}/comments?per_page=100&page=${page}`;
+    const endpoint = `repos/${repo}/issues/${issue}/comments?per_page=100&page=${page}`;
     const batch = await ghJson(["api", "--method", "GET", endpoint]);
     if (!Array.isArray(batch)) throw new Error("unexpected GitHub comments payload");
     comments.push(...batch);
@@ -217,21 +222,51 @@ async function fetchAllComments(config) {
   return comments;
 }
 
-function isActionableGovernorComment(body = "") {
-  if (/^STATE:\s*DECISION_RESPONSE\s*$/im.test(body)) return true;
-  if (/^STATE:\s*EXECUTOR_WAKE\s*$/im.test(body)) return true;
-  if (/^CHECKPOINT:\s*GOVERNOR_[A-Z0-9_]*AUTHORIZED\s*$/im.test(body)) return true;
-  return false;
+function isExecutorDispatch(body = "") {
+  return /^STATE:\s*EXECUTOR_DISPATCH\s*$/im.test(body);
 }
 
 function newestActionable(comments, lastHandledActionId) {
   return comments
     .filter((comment) => Number(comment.id) > Number(lastHandledActionId || 0))
-    .filter((comment) => isActionableGovernorComment(comment.body))
+    .filter((comment) => isExecutorDispatch(comment.body))
     .sort((a, b) => Number(b.id) - Number(a.id))[0] || null;
 }
 
-function isDurableExecutorAck(body = "", actionId) {
+function parseDispatch(config, comment) {
+  const body = comment.body || "";
+  const workItemMatch = body.match(/^WORK_ITEM:\s*(?:(?<repo>[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#|#)?(?<issue>\d+)\s*$/im);
+  if (!workItemMatch?.groups?.issue) {
+    throw new Error("dispatch must include WORK_ITEM: owner/repo#<issue> or WORK_ITEM: #<issue>");
+  }
+
+  const workItemRepo = workItemMatch.groups.repo || config.repo;
+  const workItemIssue = Number(workItemMatch.groups.issue);
+  if (workItemRepo !== config.repo) {
+    throw new Error(`work item repo ${workItemRepo} is not supported by this runner checkout`);
+  }
+  if (!Number.isInteger(workItemIssue) || workItemIssue <= 0) {
+    throw new Error("work item issue must be a positive integer");
+  }
+  if (workItemIssue === config.issue) {
+    throw new Error("executor inbox cannot be its own WORK_ITEM");
+  }
+
+  const kindMatch = body.match(/^DISPATCH_KIND:\s*(START|CONTINUE|DECISION)\s*$/im);
+  return {
+    id: Number(comment.id),
+    body,
+    workItemRepo,
+    workItemIssue,
+    dispatchKind: kindMatch?.[1]?.toUpperCase() || "CONTINUE"
+  };
+}
+
+function workItemRef(action) {
+  return `${action.workItemRepo}#${action.workItemIssue}`;
+}
+
+function isDurableWorkItemAck(body = "", actionId) {
   const stateOk = /^STATE:\s*(STATUS|WAITING_FOR_DECISION|TERMINAL)\s*$/im.test(body);
   if (!stateOk) return false;
   const marker = new RegExp(`^RUNNER_ACTION_ID:\\s*${Number(actionId)}\\s*$`, "im");
@@ -241,14 +276,14 @@ function isDurableExecutorAck(body = "", actionId) {
 function findDurableAck(comments, actionId) {
   return comments
     .filter((comment) => Number(comment.id) > Number(actionId))
-    .find((comment) => isDurableExecutorAck(comment.body, actionId)) || null;
+    .find((comment) => isDurableWorkItemAck(comment.body, actionId)) || null;
 }
 
-async function waitForDurableAck(config, actionId) {
+async function waitForDurableAck(config, action) {
   const deadline = Date.now() + config.ackWaitMs;
   while (Date.now() <= deadline) {
-    const comments = await fetchAllComments(config);
-    const ack = findDurableAck(comments, actionId);
+    const comments = await fetchIssueComments(action.workItemRepo, action.workItemIssue);
+    const ack = findDurableAck(comments, action.id);
     if (ack) return ack;
     const remaining = deadline - Date.now();
     if (remaining <= 0) break;
@@ -259,31 +294,35 @@ async function waitForDurableAck(config, actionId) {
 
 function buildCodexPrompt(config, action, attempt) {
   const lines = [
-    "You are the PINO production-control Executor.",
-    `GitHub issue ${config.repo}#${config.issue} is the durable control plane and source of truth.`,
-    `Runner wake trigger: issue comment id ${action.id}.`,
+    "You are the PINO Engineering Executor.",
+    `GitHub issue ${config.repo}#${config.issue} is the executor transport inbox, not the task source of truth.`,
+    `Runner dispatch comment id: ${action.id}.`,
+    `Dispatch kind: ${action.dispatchKind}.`,
+    `Target work item: ${workItemRef(action)}.`,
     `Runner attempt: ${attempt}.`,
-    "Read the issue body and ALL comments before doing anything.",
-    "Continue only the latest work that is explicitly authorized by the control-plane protocol.",
-    "A matching DECISION_RESPONSE may authorize only its stated mutation budget; never infer broader approval.",
-    "Governor authorization comments may authorize read-only or otherwise explicitly scoped work exactly as written.",
-    "Reconcile canonical production state before any authorized mutation.",
-    "On uncertain mutation outcomes, reconcile before retry.",
-    "If a new product/security/production boundary is needed, post WAITING_FOR_DECISION with a new DECISION_ID and stop.",
+    "Read the inbox dispatch comment that triggered this turn.",
+    `Then read the body and ALL comments of ${workItemRef(action)} before doing anything.`,
+    "The target work-item issue is the durable source of truth for task scope, decisions, status, PRs, and terminal state.",
+    "Execute only the latest scope explicitly authorized by the work item and this dispatch.",
+    "For ordinary product engineering, you may edit source, run tests, and open/update a PR when that is within the stated work-item scope.",
+    "Never infer production/security approval from ordinary product scope. Production-sensitive work keeps any stricter decision and mutation-budget rules recorded on the work item.",
+    "If a new product, architecture, security, destructive-data, or production boundary needs Founder approval, post WAITING_FOR_DECISION on the work item with a clear DECISION_ID/options/recommendation and stop.",
+    "On uncertain mutation outcomes, reconcile before retry; never blindly replay a production mutation just to create an acknowledgement.",
     "Never expose secrets, PINs, tokens, cookies, auth headers, or PII.",
-    `Before exiting, you MUST post exactly one durable response comment to issue #${config.issue}.`,
+    `Before exiting, you MUST post exactly one durable response comment to ${workItemRef(action)}.`,
     "That response must use STATE: STATUS, STATE: WAITING_FOR_DECISION, or STATE: TERMINAL as appropriate.",
     `That response must include the exact line: RUNNER_ACTION_ID: ${action.id}`,
+    "Include the relevant PR/commit/test/result identifiers in that work-item response when applicable.",
     "If posting the durable response fails, exit non-zero.",
-    "If the trigger has already been superseded or fully handled, do not repeat it; reconcile and post a concise durable response with the RUNNER_ACTION_ID before exiting."
+    "If this dispatch has already been superseded or fully handled, do not repeat work; reconcile and post a concise durable response with the RUNNER_ACTION_ID before exiting."
   ];
 
   if (attempt > 1) {
     lines.push(
-      "RETRY SAFETY: a prior executor turn failed or exited without a durable acknowledgement.",
+      "RETRY SAFETY: a prior executor turn failed or exited without a durable work-item acknowledgement.",
       "Do NOT repeat a production mutation merely to obtain an acknowledgement.",
       "First reconcile the outcome of the original action read-only. If it may already have executed, report the reconciled state instead of replaying it.",
-      "If the original mutation outcome is uncertain or broader repair is needed, post WAITING_FOR_DECISION and stop."
+      "If the original mutation outcome is uncertain or broader repair is needed, post WAITING_FOR_DECISION on the work item and stop."
     );
   }
 
@@ -298,37 +337,75 @@ async function runCodex(config, action, attempt) {
   } else {
     args.push("-");
   }
-  await appendLog(`wake action=${action.id} attempt=${attempt} mode=${config.execMode}`);
+  await appendLog(`wake action=${action.id} workItem=${workItemRef(action)} attempt=${attempt} mode=${config.execMode}`);
   const result = await spawnCaptured("codex", args, { cwd: config.repoRoot, stdinText: prompt });
-  await appendLog(`codex exit action=${action.id} attempt=${attempt} code=${result.code} signal=${result.signal || "none"}`);
+  await appendLog(`codex exit action=${action.id} workItem=${workItemRef(action)} attempt=${attempt} code=${result.code} signal=${result.signal || "none"}`);
   return result;
+}
+
+async function postIssueComment(repo, issue, body) {
+  return spawnCaptured("gh", [
+    "api",
+    "--method",
+    "POST",
+    `repos/${repo}/issues/${issue}/comments`,
+    "-f",
+    `body=${body}`
+  ]);
+}
+
+async function postRunnerAck(config, action, ack) {
+  const body = [
+    "STATE: EXECUTOR_ACK",
+    `RUNNER_ACTION_ID: ${action.id}`,
+    `WORK_ITEM: ${workItemRef(action)}`,
+    "RESULT: ACK_RECEIVED",
+    `WORK_ITEM_RESPONSE_COMMENT_ID: ${ack.id}`
+  ].join("\n");
+  const result = await postIssueComment(config.repo, config.issue, body);
+  if (result.code !== 0) {
+    await appendLog(`executor ack post failed action=${action.id}`);
+  }
 }
 
 async function postRunnerAlert(config, action, failureCount) {
   const body = [
     "STATE: RUNNER_ALERT",
-    "WORKFLOW: parent-pin-production-rollout",
-    "CHECKPOINT: CODEX_EXECUTOR_WAKE_FAILED",
+    "CHECKPOINT: CODEX_EXECUTOR_DISPATCH_FAILED",
+    `RUNNER_ACTION_ID: ${action.id}`,
+    `WORK_ITEM: ${workItemRef(action)}`,
     "",
     "RESULT:",
-    `- Control-plane action comment id ${action.id} was not durably acknowledged by the local Codex runner after ${failureCount} attempts.`,
-    "- A Codex process exit code of 0 is not treated as success without a matching durable RUNNER_ACTION_ID response on the control-plane issue.",
-    "- The runner did not grant any new approval and did not expand the mutation budget.",
+    `- Dispatch ${action.id} was not durably acknowledged on the work item after ${failureCount} attempts.`,
+    "- A Codex process exit code of 0 is not treated as success without a matching work-item RUNNER_ACTION_ID response.",
+    "- The runner did not grant any new approval and did not expand task scope.",
     "",
     "NEXT:",
-    "- Keep the GitHub control plane authoritative.",
-    "- Reconcile the executor/runtime state before any retry of production mutations."
+    "- Keep GitHub work-item state authoritative.",
+    "- Reconcile executor/runtime state before repeating any uncertain production mutation."
   ].join("\n");
-  const result = await spawnCaptured("gh", [
-    "api",
-    "--method",
-    "POST",
-    `repos/${config.repo}/issues/${config.issue}/comments`,
-    "-f",
-    `body=${body}`
-  ]);
+  const result = await postIssueComment(config.repo, config.issue, body);
   if (result.code !== 0) {
     await appendLog(`runner alert post failed action=${action.id}`);
+  }
+}
+
+async function postInvalidDispatchAlert(config, comment, error) {
+  const body = [
+    "STATE: RUNNER_ALERT",
+    "CHECKPOINT: INVALID_EXECUTOR_DISPATCH",
+    `RUNNER_ACTION_ID: ${comment.id}`,
+    "",
+    "RESULT:",
+    `- Dispatch rejected before Codex wake: ${String(error?.message || error)}`,
+    "- No task or production mutation was attempted.",
+    "",
+    "NEXT:",
+    "- Post a new STATE: EXECUTOR_DISPATCH with a valid same-repository WORK_ITEM reference."
+  ].join("\n");
+  const result = await postIssueComment(config.repo, config.issue, body);
+  if (result.code !== 0) {
+    await appendLog(`invalid dispatch alert post failed action=${comment.id}`);
   }
 }
 
@@ -377,14 +454,24 @@ async function recordFailure(config, state, action) {
 
 async function mainLoop(config) {
   let state = await loadState();
-  await appendLog(`runner started repo=${config.repo} issue=${config.issue} mode=${config.execMode}`);
+  await appendLog(`runner started repo=${config.repo} inbox=${config.issue} mode=${config.execMode}`);
 
   while (!shuttingDown) {
     try {
-      const comments = await fetchAllComments(config);
-      const action = newestActionable(comments, state.lastHandledActionId);
-      if (!action) {
+      const inboxComments = await fetchIssueComments(config.repo, config.issue);
+      const rawAction = newestActionable(inboxComments, state.lastHandledActionId);
+      if (!rawAction) {
         await sleep(config.pollMs);
+        continue;
+      }
+
+      let action;
+      try {
+        action = parseDispatch(config, rawAction);
+      } catch (error) {
+        await appendLog(`invalid dispatch action=${rawAction.id}: ${String(error?.message || error)}`);
+        await postInvalidDispatchAlert(config, rawAction, error);
+        await markHandled(state, rawAction.id);
         continue;
       }
 
@@ -401,9 +488,11 @@ async function mainLoop(config) {
         continue;
       }
 
-      const existingAck = findDurableAck(comments, action.id);
+      const workItemComments = await fetchIssueComments(action.workItemRepo, action.workItemIssue);
+      const existingAck = findDurableAck(workItemComments, action.id);
       if (existingAck) {
-        await appendLog(`durable ack already present action=${action.id} ack=${existingAck.id}`);
+        await appendLog(`durable work-item ack already present action=${action.id} ack=${existingAck.id}`);
+        await postRunnerAck(config, action, existingAck);
         await markHandled(state, action.id);
         continue;
       }
@@ -411,13 +500,14 @@ async function mainLoop(config) {
       const attempt = state.failureCount + 1;
       const result = await runCodex(config, action, attempt);
       if (result.code === 0) {
-        const ack = await waitForDurableAck(config, action.id);
+        const ack = await waitForDurableAck(config, action);
         if (ack) {
-          await appendLog(`durable ack action=${action.id} ack=${ack.id}`);
+          await appendLog(`durable work-item ack action=${action.id} ack=${ack.id}`);
+          await postRunnerAck(config, action, ack);
           await markHandled(state, action.id);
           continue;
         }
-        await appendLog(`missing durable ack action=${action.id} attempt=${attempt}`);
+        await appendLog(`missing durable work-item ack action=${action.id} attempt=${attempt}`);
       }
 
       await recordFailure(config, state, action);

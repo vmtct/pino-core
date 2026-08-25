@@ -2,7 +2,8 @@ param(
   [ValidateSet("fresh", "resume")]
   [string]$ExecMode = "fresh",
   [string]$SessionId = "01a02e4e-24d3-72b3-b849-699ab6a19cf9",
-  [int]$PollMs = 20000
+  [int]$PollMs = 20000,
+  [int]$InboxIssue = 59
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,12 +31,17 @@ if ($LASTEXITCODE -ne 0) {
   throw "Codex CLI is not available/authenticated."
 }
 
+if ($InboxIssue -le 0) {
+  throw "InboxIssue must be a positive issue number."
+}
+
 New-Item -ItemType Directory -Force -Path $StateDir | Out-Null
 
 $config = [ordered]@{
   repo = "vmtct/pino-core"
-  issue = 53
+  issue = $InboxIssue
   pollMs = $PollMs
+  ackWaitMs = 45000
   repoRoot = $RepoRoot
   execMode = $ExecMode
   sessionId = $SessionId
@@ -62,6 +68,7 @@ if (Test-Path $existingPidPath) {
     $proc = Get-Process -Id ([int]$existingPid) -ErrorAction SilentlyContinue
     if ($proc) {
       Write-Host "Runner already active as PID $existingPid. Config and startup entry updated."
+      Write-Host "Executor inbox: vmtct/pino-core#$InboxIssue"
       exit 0
     }
   }
@@ -82,6 +89,7 @@ if (-not (Test-Path $pidPath)) {
 $runnerPid = (Get-Content $pidPath | Select-Object -First 1)
 Write-Host "PINO Codex Control Plane Runner installed and started."
 Write-Host "Mode: $ExecMode"
+Write-Host "Executor inbox: vmtct/pino-core#$InboxIssue"
 Write-Host "PID: $runnerPid"
 Write-Host "Config: $ConfigPath"
 Write-Host "Log: $(Join-Path $StateDir 'runner.log')"
