@@ -105,7 +105,7 @@ npm install --package-lock=false --no-audit --no-fund
 node --test --experimental-strip-types test/piner-member-core-adapter.test.ts
 npm run build
 
-test -f out/piner/index.html || fail "Piner static export missing"
+{ test -f out/piner.html || test -f out/piner/index.html; } || fail "Piner static export missing"
 grep -q "$PINO_WEB_SHA" worker-build-info.ts || fail "build provenance does not contain exact pino-web SHA"
 
 npx --yes wrangler@4.122.0 deploy --config wrangler.piner-staging.generated.toml >/tmp/piner-staging-deploy.log || fail "staging consumer deploy failed"
@@ -115,7 +115,6 @@ jq -e '[.result.bindings[]?.name] | index("PINO_MEMBER_CORE") != null' <<<"$sett
 consumer_closed="$(subdomain_state "$CONSUMER_WORKER")" || fail "cannot read staging consumer subdomain state"
 jq -e '.success == true and .result.enabled == false and .result.previews_enabled == false' <<<"$consumer_closed" >/dev/null || fail "staging consumer was not deployed closed"
 
-# Prove we have authority to close the temporary smoke ingress before opening it.
 closure_preflight="$(set_subdomain "$CONSUMER_WORKER" false)" || fail "cannot exercise staging consumer closure control"
 jq -e '.success == true and .result.enabled == false and .result.previews_enabled == false' <<<"$closure_preflight" >/dev/null || fail "closure control did not confirm closed state"
 
@@ -137,8 +136,6 @@ for attempt in $(seq 1 15); do
 done
 [ "$build_ok" -eq 1 ] || fail "temporary ingress did not serve exact pino-web candidate"
 
-# Deliberately invalid identifierType: Core rejects before Parent lookup/PIN verification,
-# so this proves BFF -> private Core transport without credential/session/D1 mutation.
 smoke_status="$(curl -sS -o /tmp/piner-auth-smoke.json -w '%{http_code}' \
   -X POST "${CONSUMER_BASE}/api/piner/auth/login" \
   -H 'Content-Type: application/json' \
