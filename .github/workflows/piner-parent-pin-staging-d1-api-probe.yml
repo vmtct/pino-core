@@ -1,0 +1,67 @@
+name: Piner Parent PIN Staging D1 API Probe
+
+on:
+  push:
+    branches:
+      - 'ops/piner-parent-pin-staging-readiness'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    env:
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      STAGING_D1_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+      STAGING_WORKER: pino-core-staging
+    steps:
+      - name: Read-only D1 API classification
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          token="${CLOUDFLARE_API_TOKEN:-}"
+          [ -n "$token" ] || { echo 'D1_API=NO_CREDENTIAL'; exit 1; }
+          auth=(-H "Authorization: Bearer $token" -H "Content-Type: application/json")
+
+          response="$RUNNER_TEMP/d1-response.json"
+          http="$(curl -sS -o "$response" -w '%{http_code}' -X POST \
+            "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${STAGING_D1_ID}/query" \
+            "${auth[@]}" \
+            --data '{"sql":"SELECT name FROM d1_migrations ORDER BY id;"}')"
+
+          case "$http" in
+            200)
+              if jq -e '.success == true' "$response" >/dev/null 2>&1; then
+                if grep -q '0038_parent_pin_authentication.sql' "$response"; then
+                  echo 'D1_API=READ_OK'
+                  echo 'MIGRATION_0038=APPLIED'
+                else
+                  echo 'D1_API=READ_OK'
+                  echo 'MIGRATION_0038=NOT_FOUND_IN_APPLIED_HISTORY'
+                fi
+              else
+                echo 'D1_API=HTTP_200_API_FAILURE'
+              fi
+              ;;
+            401) echo 'D1_API=HTTP_401_AUTHENTICATION' ;;
+            403) echo 'D1_API=HTTP_403_PERMISSION' ;;
+            404) echo 'D1_API=HTTP_404_DATABASE_OR_ROUTE' ;;
+            *) echo "D1_API=HTTP_${http}" ;;
+          esac
+
+          deploy="$RUNNER_TEMP/deployments.json"
+          worker_http="$(curl -sS -o "$deploy" -w '%{http_code}' \
+            "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${STAGING_WORKER}/deployments" \
+            "${auth[@]}")"
+          echo "WORKER_DEPLOYMENTS_HTTP=$worker_http"
+          if [ "$worker_http" = '200' ]; then
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' "$deploy" | head -1)"
+            echo "ACTIVE_VERSION=${active:-NONE}"
+          fi
+
+          echo 'This workflow issued only a SELECT against staging D1 and Worker deployment reads; no mutation endpoint was called.'
