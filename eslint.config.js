@@ -13,6 +13,7 @@ export default tseslint.config(
       "eslint.config.js",
       "scripts/**",
       "ops/**/*.mjs",
+      "tools/codex-control-runner/**/*.mjs",
     ],
   },
   {
