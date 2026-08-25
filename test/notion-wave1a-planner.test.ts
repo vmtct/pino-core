@@ -129,6 +129,7 @@ describe("Notion Wave 1A dry-run plan", () => {
 
   it("rejects a legacy mapping whose entity kind disagrees with the requested target", async () => {
     const mappings: LegacyMappingSnapshot[] = [{ sourceSystem: "notion", sourceScope: SOURCE_SCOPE, legacyId: notionId(1), entityKind: "student_profile", canonicalId: canonicalId(1) }];
-    expect(() => planNotionWave1A({ ...(await inventory()) }, { legacyMappings: mappings })).toThrow("NOTION_WAVE1A_MAPPING_KIND_CONFLICT");
+    const waveInventory = await inventory();
+    expect(() => planNotionWave1A(waveInventory, { legacyMappings: mappings })).toThrow("NOTION_WAVE1A_MAPPING_KIND_CONFLICT");
   });
 });
