@@ -59,7 +59,7 @@ export interface NotionStudentSourceRecord extends NotionSourceBase {
 
 export interface NotionPathProgramSourceRecord extends NotionSourceBase {
   name: string;
-  rootPath: NotionRootPath;
+  rootPath: NotionRootPath | null;
   active: boolean;
 }
 
@@ -220,7 +220,10 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
   const runningClassPlans: Wave1APlanItem[] = [];
   const houseMembershipPlanKeys = new Set<string>();
 
-  for (const rootPath of distinct(source.pathPrograms.map((row) => row.rootPath))) {
+  const classifiedRoots = source.pathPrograms
+    .map((row) => row.rootPath)
+    .filter((value): value is NotionRootPath => value !== null);
+  for (const rootPath of distinct(classifiedRoots)) {
     const root = ROOTS[rootPath];
     items.push(basePlanItem(
       `path-root:${root.code}`,
@@ -233,6 +236,15 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
   }
 
   for (const row of source.pathPrograms) {
+    if (row.rootPath === null) {
+      items.push(planItem(
+        `path-variant:${row.pageId}`, "catalog_source_variant", row.pageId, "BLOCKED", null, row.name,
+        [],
+        [issue("PATH_ROOT_REQUIRED", "BLOCKER", "Notion Path Program is missing its umbrella Path classification; no canonical Path may be inferred from its name.")],
+        { name: row.name, rootPath: null, active: row.active },
+      ));
+      continue;
+    }
     const root = ROOTS[row.rootPath];
     items.push(planItem(
       `path-variant:${row.pageId}`, "catalog_source_variant", row.pageId, "DEFER", null, row.name,
@@ -372,6 +384,9 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
       if (!pathSourceId || !pathSource) {
         action = "BLOCKED";
         issues.push(issue("RUNNING_CLASS_PATH_REQUIRED", "BLOCKER", "Running Class must resolve to exactly one Path Program."));
+      } else if (pathSource.rootPath === null) {
+        action = "BLOCKED";
+        issues.push(issue("RUNNING_CLASS_PATH_ROOT_REQUIRED", "BLOCKER", "Running Class Path Program is missing its umbrella Path classification."));
       }
       if (!studioId || !isResolved(studioPlan)) {
         action = "BLOCKED";
@@ -392,7 +407,7 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
         action = "BLOCKED";
         issues.push(issue("RUNNING_CLASS_CAPACITY_SEMANTICS_REQUIRED", "BLOCKER", "Notion has one Capacity while Core separates optimal and hard capacity; interpretation must be explicit."));
       }
-      const root = pathSource ? ROOTS[pathSource.rootPath] : null;
+      const root = pathSource?.rootPath ? ROOTS[pathSource.rootPath] : null;
       const plan = planItem(
         `running-class:${derivedLegacyId}`, "running_class", derivedLegacyId, action, mapping?.canonicalId ?? null,
         `${root?.code ?? "unknown"}|${weekdayIso}|${timeStart ?? "?"}-${timeEnd ?? "?"}|${row.name}`,
@@ -434,6 +449,9 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
     if (!historical && (!pathSourceId || !pathSource)) {
       action = "BLOCKED";
       issues.push(issue("SUBSCRIPTION_PATH_REQUIRED", "BLOCKER", "Current Subscription must resolve to exactly one Path Program/root Path."));
+    } else if (!historical && pathSource.rootPath === null) {
+      action = "BLOCKED";
+      issues.push(issue("SUBSCRIPTION_PATH_ROOT_REQUIRED", "BLOCKER", "Current Subscription Path Program is missing its umbrella Path classification."));
     }
     const billId = single(row.billPageIds);
     const bill = billId ? bills.get(billId) : undefined;
@@ -457,7 +475,7 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
       action = "BLOCKED";
       issues.push(issue("SUBSCRIPTION_REMAINING_UNITS_REQUIRED", "BLOCKER", "Cutover Subscription requires a positive remaining-unit balance; historical consumption is never fabricated from dates."));
     }
-    const root = pathSource ? ROOTS[pathSource.rootPath] : null;
+    const root = pathSource?.rootPath ? ROOTS[pathSource.rootPath] : null;
     const subscriptionPlan = planItem(
       `subscription:${row.pageId}`, "subscription", row.pageId, action, mapping?.canonicalId ?? null, row.pageId,
       [studentId ? `student:${studentId}` : "student:unresolved", root ? `path-root:${root.code}` : "path-root:unresolved"], issues,
@@ -600,8 +618,8 @@ function normalizeStudent(row: NotionStudentSourceRecord): NotionStudentSourceRe
   return { ...normalizeBase(row), name: requiredText(row.name, "STUDENT_NAME"), birthDate: nullableDate(row.birthDate), parentPageIds: relationIds(row.parentPageIds), subscriptionPageIds: relationIds(row.subscriptionPageIds) };
 }
 function normalizePathProgram(row: NotionPathProgramSourceRecord): NotionPathProgramSourceRecord {
-  if (!(row.rootPath in ROOTS)) throw new Error("NOTION_WAVE1A_PATH_ROOT_INVALID");
-  return { ...normalizeBase(row), name: requiredText(row.name, "PATH_NAME"), active: Boolean(row.active) };
+  if (row.rootPath !== null && !(row.rootPath in ROOTS)) throw new Error("NOTION_WAVE1A_PATH_ROOT_INVALID");
+  return { ...normalizeBase(row), name: requiredText(row.name, "PATH_NAME"), rootPath: row.rootPath, active: Boolean(row.active) };
 }
 function normalizeLocation(row: NotionLocationSourceRecord): NotionLocationSourceRecord {
   return { ...normalizeBase(row), name: requiredText(row.name, "LOCATION_NAME"), code: nullableText(row.code), city: nullableText(row.city), address: nullableText(row.address), status: nullableText(row.status) };

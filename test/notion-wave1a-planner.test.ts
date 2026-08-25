@@ -85,6 +85,18 @@ describe("Notion Wave 1A dry-run plan", () => {
     expect(byKey(plan, `parent:${notionId(2)}`)).toMatchObject({ action: "DEFER" });
   });
 
+  it("blocks an unclassified Path Program without aborting the full inventory", async () => {
+    const unclassified = source();
+    unclassified.pathPrograms = [{ ...unclassified.pathPrograms[0]!, rootPath: null }];
+    const plan = planNotionWave1A(await inventory(unclassified), { legacyMappings: [] });
+    const pathVariant = byKey(plan, `path-variant:${notionId(5)}`);
+    expect(pathVariant.action).toBe("BLOCKED");
+    expect(pathVariant.issues.map((value) => value.code)).toContain("PATH_ROOT_REQUIRED");
+    expect(plan.items.some((item) => item.planKey.startsWith("path-root:"))).toBe(false);
+    expect(byKey(plan, `running-class:${notionId(8)}#weekday:1`).issues.map((value) => value.code)).toContain("RUNNING_CLASS_PATH_ROOT_REQUIRED");
+    expect(byKey(plan, `subscription:${notionId(11)}`).issues.map((value) => value.code)).toContain("SUBSCRIPTION_PATH_ROOT_REQUIRED");
+  });
+
   it("blocks missing DOB, Learning Space capacity provenance, and Running Class capacity semantics", async () => {
     const plan = planNotionWave1A(await inventory(), { legacyMappings: [] });
     expect(byKey(plan, `student:${notionId(4)}`)).toMatchObject({ action: "BLOCKED" });
@@ -129,7 +141,7 @@ describe("Notion Wave 1A dry-run plan", () => {
 
   it("rejects a legacy mapping whose entity kind disagrees with the requested target", async () => {
     const mappings: LegacyMappingSnapshot[] = [{ sourceSystem: "notion", sourceScope: SOURCE_SCOPE, legacyId: notionId(1), entityKind: "student_profile", canonicalId: canonicalId(1) }];
-    const waveInventory = await inventory();
-    expect(() => planNotionWave1A(waveInventory, { legacyMappings: mappings })).toThrow("NOTION_WAVE1A_MAPPING_KIND_CONFLICT");
+    const snapshot = await inventory();
+    expect(() => planNotionWave1A({ ...snapshot }, { legacyMappings: mappings })).toThrow("NOTION_WAVE1A_MAPPING_KIND_CONFLICT");
   });
 });
