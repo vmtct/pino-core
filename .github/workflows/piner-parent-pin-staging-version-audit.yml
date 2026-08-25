@@ -1,0 +1,44 @@
+name: Piner Parent PIN Staging Version Audit
+
+on:
+  push:
+    branches:
+      - 'ops/piner-parent-pin-staging-readiness'
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      STAGING_WORKER: pino-core-staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Read active staging version annotation
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo 'VERSION_AUDIT=NO_CREDENTIAL'; exit 1; }
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${STAGING_WORKER}/deployments" "${auth[@]}")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          [ -n "$active" ] || { echo 'VERSION_AUDIT=NO_ACTIVE_VERSION'; exit 1; }
+          versions="$(npx wrangler versions list --env staging --json)"
+          message="$(jq -r --arg id "$active" '.[] | select(.id==$id) | .annotations["workers/message"] // empty' <<<"$versions" | head -1)"
+          tag="$(jq -r --arg id "$active" '.[] | select(.id==$id) | .annotations["workers/tag"] // empty' <<<"$versions" | head -1)"
+          echo "ACTIVE_VERSION=$active"
+          echo "ACTIVE_MESSAGE=${message:-NONE}"
+          echo "ACTIVE_TAG=${tag:-NONE}"
+          echo 'VERSION_AUDIT=READ_ONLY_PASS'
