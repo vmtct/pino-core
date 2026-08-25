@@ -14,14 +14,7 @@ Founder-facing environment/review states include:
 - `STAGING` — production-like non-production validation.
 - `LIVE` — production.
 
-Feature governance is separate and comes from `pino-core/docs/features/feature-registry.json`:
-
-- `PROPOSAL_ONLY` — prototype/review only; no canonical runtime implementation.
-- `READY_WITH_PREREQUISITES` — design is technically sound but named runtime prerequisites must land first.
-- `READY_FOR_CODEX` — canonical runtime implementation may begin against the registered handoff.
-- `RECONSTRUCTED_ONLY` — current-state evidence, not future implementation authority.
-
-For governed Founder-review drafts, the menu badge includes the registered readiness state. `npm run verify:feature-contracts` fails if a governed draft's displayed readiness drifts from the Core registry.
+Feature governance is separate and comes from `pino-core/docs/features/feature-registry.json`.
 
 ## Platform layout
 
@@ -33,6 +26,7 @@ C:\PINO\
 │   ├── pino-core\
 │   ├── pino-web\
 │   ├── pino-team-os\
+│   ├── toppi\
 │   ├── piner\          future
 │   ├── afterwork\      future
 │   └── pinoria\        future
@@ -58,37 +52,15 @@ The tooling must preserve existing repositories, Git history, local changes, and
 - `3004` — Pinoria, reserved
 - `3005` — Afterwork TOS review
 - `3006` — TOS Adaptive Workspace review
-- `3007` — TOS Shell Foundation review
+- `3007` — TOPPI Web
 
-Dedicated review ports are used when a TOS prototype or main-bound UI foundation should be runnable alongside the regular Team OS without opening the wrong process.
+TOPPI local preview runs the Worker locally while its R2 binding remains remote. This preserves the production-style `/visuals/*` route without relying on legacy `wrangler dev --remote`.
 
 ## Governed drafts
 
 `pino-local.config.json` may associate a draft with a canonical `featureId`.
 
-Examples in governance v1:
-
-```text
-Workforce Draft
-featureId             workforce-scheduling
-governanceReadiness   PROPOSAL_ONLY
-menu badge             PROTOTYPE / PROPOSAL_ONLY
-
-Policy Center
-featureId             policy-center
-governanceReadiness   READY_WITH_PREREQUISITES
-menu badge             PROTOTYPE / READY_WITH_PREREQUISITES
-```
-
-Founder Docs is a tooling/documentation review surface and therefore explicitly governance-exempt. Its TOS preview UI remains on the dedicated preview branch, but `PINO_CORE_REPO_PATH` resolves the Core companion from canonical `pino-core/main` so Founder Docs reads the current governance/spec authority rather than a stale docs branch.
-
-TOS Adaptive Workspace is governance-exempt as the Founder-approved app-local presentation-shell prototype. It remains UX evidence rather than implementation authority.
-
-TOS Shell Foundation is a separate governance-exempt local review entry for the main-bound reusable shell extraction. It points at `chore/tos-shell-foundation-v1` and exists so the Founder can review the exact reusable `OpsShell` / `BoShell` foundation before any Team OS main merge. It contains no canonical business behavior or Core feature authority.
-
-Piner Member Space is a legacy prototype explicitly marked governance-unregistered; it must receive a Core feature spec/registry entry before canonical implementation authority can exist.
-
-The launcher does not infer or approve readiness. CI verifies that the displayed governed readiness matches the Core registry.
+Founder Docs is a tooling/documentation review surface and therefore explicitly governance-exempt. TOS Adaptive Workspace is governance-exempt as the Founder-approved app-local presentation-shell prototype. Piner Member Space is a legacy prototype explicitly marked governance-unregistered and must receive a Core feature spec/registry entry before canonical implementation authority can exist.
 
 ## Draft isolation
 
@@ -100,7 +72,7 @@ C:\PINO\.local\workspaces\
 
 This allows multiple review drafts to coexist without forcing the Founder to switch the primary repository checkout.
 
-Existing clean worktrees may be fast-forwarded to their registered remote branch. Dirty worktrees are preserved and not auto-updated. When a companion branch is already checked out in an existing worktree (for example canonical Core `main`), the launcher reuses that working copy rather than creating a duplicate branch checkout.
+Existing clean worktrees may be fast-forwarded to their registered remote branch. Dirty worktrees are preserved and not auto-updated. When a companion branch is already checked out in an existing worktree, the launcher reuses that working copy rather than creating a duplicate branch checkout.
 
 ## Process ownership
 
