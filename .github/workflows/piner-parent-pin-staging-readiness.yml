@@ -1,0 +1,171 @@
+name: Piner Parent PIN Staging Readiness
+
+on:
+  push:
+    branches:
+      - 'ops/piner-parent-pin-staging-readiness'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: piner-parent-pin-staging-readiness
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CORE_SOURCE_SHA: a3dd97903b85edfcc22791627dcb78ea3200e33b
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      STAGING_WORKER: pino-core-staging
+
+    steps:
+      - name: Check out exact Core source under review
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CORE_SOURCE_SHA }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify source-side staging contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SOURCE_SHA"
+          test -z "$(git status --porcelain)"
+          test -f migrations/0038_parent_pin_authentication.sql
+          node scripts/verify-runtime-environment-config.mjs --require-staging-materialized
+
+      - name: Read-only Cloudflare staging probe
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN:-}" -H "Content-Type: application/json")
+
+          credential="UNAVAILABLE"
+          worker="UNKNOWN"
+          active_version="UNKNOWN"
+          pepper="UNKNOWN"
+          perimeter="UNKNOWN"
+          source_annotation="UNPROVEN"
+          d1_scope="UNKNOWN"
+          migration_0038="UNKNOWN"
+
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            echo "READINESS: BLOCKED_CLOUDFLARE_CREDENTIAL"
+            exit 1
+          fi
+          credential="USABLE"
+
+          settings_file="$RUNNER_TEMP/staging-settings.json"
+          if curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${STAGING_WORKER}/settings" "${auth[@]}" > "$settings_file"; then
+            worker="PRESENT"
+            if jq -e '[.result.bindings[]?.name] | index("PARENT_PIN_PEPPER") != null' "$settings_file" >/dev/null; then
+              pepper="PRESENT"
+            else
+              pepper="ABSENT"
+            fi
+          else
+            worker="UNAVAILABLE_OR_FORBIDDEN"
+          fi
+
+          deployments_file="$RUNNER_TEMP/staging-deployments.json"
+          if curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${STAGING_WORKER}/deployments" "${auth[@]}" > "$deployments_file"; then
+            active_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' "$deployments_file" | head -1)"
+            [ -n "$active_version" ] || active_version="NO_100_PERCENT_VERSION"
+          fi
+
+          subdomain_ok=0
+          domains_ok=0
+          subdomain_file="$RUNNER_TEMP/staging-subdomain.json"
+          if curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${STAGING_WORKER}/subdomain" "${auth[@]}" > "$subdomain_file"; then
+            if jq -e '.result.enabled == false and .result.previews_enabled == false' "$subdomain_file" >/dev/null; then
+              subdomain_ok=1
+            fi
+          fi
+          domains_file="$RUNNER_TEMP/worker-domains.json"
+          if curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}" > "$domains_file"; then
+            if jq -e --arg s "$STAGING_WORKER" '[.result[]? | select(.service==$s)] | length == 0' "$domains_file" >/dev/null; then
+              domains_ok=1
+            fi
+          fi
+          if [ "$subdomain_ok" -eq 1 ] && [ "$domains_ok" -eq 1 ]; then
+            perimeter="CLOSED"
+          else
+            perimeter="UNPROVEN_OR_OPEN"
+          fi
+
+          set +e
+          versions_json="$(npx wrangler versions list --env staging --json 2>"$RUNNER_TEMP/versions.err")"
+          versions_rc=$?
+          set -e
+          if [ "$versions_rc" -eq 0 ] && [ -n "$active_version" ] && [ "$active_version" != "UNKNOWN" ] && [ "$active_version" != "NO_100_PERCENT_VERSION" ]; then
+            annotation="$(jq -r --arg id "$active_version" '.[] | select(.id==$id) | (.annotations["workers/message"] // .annotations["workers/tag"] // empty)' <<<"$versions_json" | head -1)"
+            if [ -n "$annotation" ]; then
+              source_annotation="PRESENT_REDACTED"
+            fi
+          fi
+
+          set +e
+          d1_json="$(npx wrangler d1 execute DB --env staging --remote --json --command 'SELECT name FROM d1_migrations ORDER BY id;' 2>"$RUNNER_TEMP/d1.err")"
+          d1_rc=$?
+          set -e
+          if [ "$d1_rc" -eq 0 ]; then
+            d1_scope="USABLE"
+            if grep -q '0038_parent_pin_authentication.sql' <<<"$d1_json"; then
+              migration_0038="APPLIED"
+            else
+              migration_0038="NOT_FOUND_IN_APPLIED_HISTORY"
+            fi
+          else
+            d1_scope="UNAVAILABLE"
+            migration_0038="UNPROVEN"
+          fi
+
+          readiness="READY_FOR_STAGING_MUTATION_REVIEW"
+          if [ "$worker" != "PRESENT" ] || [ "$d1_scope" != "USABLE" ]; then
+            readiness="BLOCKED_BY_CREDENTIAL_SCOPE_OR_STAGING_RUNTIME"
+          elif [ "$pepper" != "PRESENT" ]; then
+            readiness="NEEDS_STAGING_SECRET_INSTALL"
+          elif [ "$migration_0038" != "APPLIED" ]; then
+            readiness="NEEDS_STAGING_MIGRATION"
+          fi
+
+          {
+            echo "## Parent PIN staging readiness"
+            echo ""
+            echo "- Reviewed Core source: \\`$CORE_SOURCE_SHA\\`"
+            echo "- Cloudflare credential: **$credential**"
+            echo "- Staging Worker: **$worker**"
+            echo "- Active version: **${active_version}**"
+            echo "- PARENT_PIN_PEPPER binding: **$pepper**"
+            echo "- Core staging perimeter: **$perimeter**"
+            echo "- Deployed source annotation: **$source_annotation**"
+            echo "- D1 read scope: **$d1_scope**"
+            echo "- Migration 0038: **$migration_0038**"
+            echo "- Readiness: **$readiness**"
+            echo ""
+            echo "This probe performs only Cloudflare reads and one SELECT against D1. It does not install secrets, apply migrations, upload/deploy Workers, change routes/domains, or mutate application data."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "CREDENTIAL=$credential"
+          echo "WORKER=$worker"
+          echo "PEPPER=$pepper"
+          echo "PERIMETER=$perimeter"
+          echo "D1_SCOPE=$d1_scope"
+          echo "MIGRATION_0038=$migration_0038"
+          echo "READINESS=$readiness"
