@@ -77,6 +77,10 @@ describe("private Zalo OA operator transport", () => {
   });
 
   it("fails closed for missing secrets, invalid KEK, and an extra request field without disclosure", async () => {
+    const unconfiguredProduction = { DB: env.DB, APP_ENV: "production" as const, ZALO_APP_ID: "123456" };
+    await expect(executeZaloOaOperatorRequest(unconfiguredProduction, input("INITIAL_BOOTSTRAP", 60)))
+      .rejects.toMatchObject({ code: "PLATFORM_INTERNAL_ERROR", httpStatus: 503 });
+
     const missingKey = { DB: env.DB, APP_ENV: "staging" as const, ZALO_APP_ID: "123456", ZALO_APP_SECRET: "configured" };
     await expect(executeZaloOaOperatorRequest(missingKey, input("INITIAL_BOOTSTRAP", 60)))
       .rejects.toMatchObject({ code: "PLATFORM_INTERNAL_ERROR", httpStatus: 503 });
