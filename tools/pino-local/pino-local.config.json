@@ -8,7 +8,8 @@
     "afterwork": 3003,
     "pinoria": 3004,
     "afterworkTosReview": 3005,
-    "tosAdaptiveReview": 3006
+    "tosAdaptiveReview": 3006,
+    "toppi": 3007
   },
   "repos": {
     "pino-core": {
@@ -30,6 +31,11 @@
       "kind": "app",
       "target": "repos\\pino-afterwork",
       "candidates": ["${USERPROFILE}\\Documents\\pino-afterwork"]
+    },
+    "toppi": {
+      "kind": "app",
+      "target": "repos\\toppi",
+      "candidates": ["${USERPROFILE}\\Documents\\toppi"]
     }
   },
   "reservedApps": [
