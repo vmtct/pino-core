@@ -44,7 +44,9 @@ $config = [ordered]@{
   maxRetryMs = 900000
   alertAfterFailures = 3
 }
-$config | ConvertTo-Json -Depth 4 | Set-Content -Encoding UTF8 $ConfigPath
+$configJson = $config | ConvertTo-Json -Depth 4
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText($ConfigPath, $configJson + [Environment]::NewLine, $utf8NoBom)
 
 $escapedRunScript = $RunScript.Replace('"', '""')
 $startupBody = @"
