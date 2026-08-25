@@ -10,6 +10,9 @@ equal(staging?.vars?.APP_ENV, "staging", "staging APP_ENV");
 equal(production?.vars?.APP_ENV, "production", "production APP_ENV");
 equal(staging?.vars?.PARENT_OTP_PROVIDER, "speedsms", "staging Parent OTP provider");
 equal(production?.vars?.PARENT_OTP_PROVIDER, "zalo", "production Parent OTP provider");
+equal(config.keep_vars, true, "Wrangler keep_vars");
+equal(production?.workers_dev, false, "production workers.dev ingress");
+equal(production?.preview_urls, false, "production preview URL ingress");
 
 const stagingD1 = binding(staging?.d1_databases, "DB");
 equal(stagingD1?.database_name, "pino-core-staging", "staging DB name");
@@ -24,7 +27,7 @@ equal(stagingMemberMedia?.bucket_name, "pino-member-media-staging", "staging MEM
 equal(staging?.vars?.MEMBER_MEDIA_BUCKET_IDENTITY, stagingMemberMedia?.bucket_name, "staging MEMBER_MEDIA identity");
 equal(staging?.vars?.ZALO_PARENT_OTP_TEMPLATE_ID, "627390", "approved Zalo OTP template");
 markerOr(staging?.vars?.ZALO_APP_ID, "F1P2_CONFIGURE_ZALO_APP_ID", numeric, "staging Zalo app identity");
-markerOr(production?.vars?.ZALO_APP_ID, "F1P2_CONFIGURE_PRODUCTION_ZALO_APP_ID", numeric, "production Zalo app identity");
+if (Object.hasOwn(production?.vars ?? {}, "ZALO_APP_ID")) errors.push("production ZALO_APP_ID must remain runtime-managed and must not be committed as a source var");
 equal(production?.vars?.ZALO_PARENT_OTP_TEMPLATE_ID, "627390", "production approved Zalo OTP template");
 
 const requiredSecrets = staging?.secrets?.required;
