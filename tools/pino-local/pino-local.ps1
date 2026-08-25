@@ -1,5 +1,5 @@
 param(
-  [ValidateSet('menu','status','stop','start-web','start-team','start-core','draft-founder-docs','draft-workforce','draft-policy-center','draft-piner','full')]
+  [ValidateSet('menu','status','stop','start-web','start-team','start-core','start-toppi','draft-founder-docs','draft-workforce','draft-policy-center','draft-piner','full')]
   [string]$Action = 'menu',
   [string]$Root = 'C:\PINO'
 )
@@ -239,7 +239,8 @@ function Show-Status {
   $rows = @(
     @{label='PINO Core';repo='pino-core';port=8787},
     @{label='PINO Web';repo='pino-web';port=3000},
-    @{label='Team OS';repo='pino-team-os';port=3001}
+    @{label='Team OS';repo='pino-team-os';port=3001},
+    @{label='TOPPI Web';repo='toppi';port=3007}
   )
   foreach ($row in $rows) {
     $path = Repo-Path $row.repo
@@ -275,10 +276,13 @@ function Show-Menu {
     Write-Host " 2  Team OS         current local state   :3001"
     Write-Host " 3  PINO Core       local platform        :8787"
     Write-Host ""
+    Write-Host "TOPPI"
+    Write-Host " 4  TOPPI Web       website + R2 preview  :3007"
+    Write-Host ""
     Write-Host "FOUNDER REVIEW"
 
     $draftChoices = @{}
-    $nextChoice = 4
+    $nextChoice = 5
     foreach ($draft in @($config.drafts)) {
       $choiceKey = [string]$nextChoice
       $draftChoices[$choiceKey] = $draft.key
@@ -312,6 +316,7 @@ function Show-Menu {
       '1' { Start-NodeApp 'web' (Repo-Path 'pino-web') 3000 'npm run dev -- -p 3000' 'http://localhost:3000'; Read-Host 'Press Enter' }
       '2' { Start-NodeApp 'team-os' (Repo-Path 'pino-team-os') 3001 'npm run dev -- -p 3001' 'http://localhost:3001'; Read-Host 'Press Enter' }
       '3' { Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787'; Read-Host 'Press Enter' }
+      '4' { Start-NodeApp 'toppi' (Repo-Path 'toppi') 3007 'npm run build && npx wrangler dev --remote --port 3007' 'http://localhost:3007'; Read-Host 'Press Enter' }
       '0' { return }
       default {
         if ($choice -eq $fullChoice) {
@@ -338,6 +343,7 @@ switch ($Action) {
   'start-web' { Start-NodeApp 'web' (Repo-Path 'pino-web') 3000 'npm run dev -- -p 3000' 'http://localhost:3000' }
   'start-team' { Start-NodeApp 'team-os' (Repo-Path 'pino-team-os') 3001 'npm run dev -- -p 3001' 'http://localhost:3001' }
   'start-core' { Start-NodeApp 'core' (Repo-Path 'pino-core') 8787 'npm run dev -- --port 8787' 'http://localhost:8787' }
+  'start-toppi' { Start-NodeApp 'toppi' (Repo-Path 'toppi') 3007 'npm run build && npx wrangler dev --remote --port 3007' 'http://localhost:3007' }
   'draft-founder-docs' { Start-Draft 'founder-docs' }
   'draft-workforce' { Start-Draft 'workforce' }
   'draft-policy-center' { Start-Draft 'policy-center' }
