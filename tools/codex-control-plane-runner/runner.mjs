@@ -18,6 +18,7 @@ const DEFAULT_CONFIG = Object.freeze({
   repo: "vmtct/pino-core",
   issue: 53,
   pollMs: 20_000,
+  ackWaitMs: 45_000,
   repoRoot: DEFAULT_REPO_ROOT,
   execMode: "fresh",
   sessionId: "01a02e4e-24d3-72b3-b849-699ab6a19cf9",
@@ -59,6 +60,9 @@ function validateConfig(config) {
   if (!Number.isFinite(config.pollMs) || config.pollMs < 10_000) {
     throw new Error("pollMs must be >= 10000");
   }
+  if (!Number.isFinite(config.ackWaitMs) || config.ackWaitMs < 5_000) {
+    throw new Error("ackWaitMs must be >= 5000");
+  }
   if (!Number.isFinite(config.maxRetryMs) || config.maxRetryMs < 60_000) {
     throw new Error("maxRetryMs must be >= 60000");
   }
@@ -81,7 +85,8 @@ function validateConfig(config) {
 
 async function loadJson(filePath, fallback) {
   try {
-    return JSON.parse(await fs.readFile(filePath, "utf8"));
+    const text = await fs.readFile(filePath, "utf8");
+    return JSON.parse(text.replace(/^\uFEFF/, ""));
   } catch (error) {
     if (error?.code === "ENOENT") return fallback;
     throw error;
@@ -97,6 +102,7 @@ async function loadConfig() {
     repo: process.env.PINO_CONTROL_REPO || fromFile.repo || DEFAULT_CONFIG.repo,
     issue: Number(process.env.PINO_CONTROL_ISSUE || fromFile.issue || DEFAULT_CONFIG.issue),
     pollMs: Number(process.env.PINO_CONTROL_POLL_MS || fromFile.pollMs || DEFAULT_CONFIG.pollMs),
+    ackWaitMs: Number(process.env.PINO_CONTROL_ACK_WAIT_MS || fromFile.ackWaitMs || DEFAULT_CONFIG.ackWaitMs),
     repoRoot: process.env.PINO_CORE_REPO_PATH || fromFile.repoRoot || DEFAULT_CONFIG.repoRoot,
     execMode: process.env.PINO_CODEX_EXEC_MODE || fromFile.execMode || DEFAULT_CONFIG.execMode,
     sessionId: process.env.PINO_CODEX_SESSION_ID || fromFile.sessionId || DEFAULT_CONFIG.sessionId
@@ -225,35 +231,76 @@ function newestActionable(comments, lastHandledActionId) {
     .sort((a, b) => Number(b.id) - Number(a.id))[0] || null;
 }
 
-function buildCodexPrompt(config, action) {
-  return [
-    `You are the PINO production-control Executor.`,
-    `GitHub issue ${config.repo}#${config.issue} is the durable control plane and source of truth.`,
-    `Runner wake trigger: issue comment id ${action.id}.`,
-    `Read the issue body and ALL comments before doing anything.`,
-    `Continue only the latest work that is explicitly authorized by the control-plane protocol.`,
-    `A matching DECISION_RESPONSE may authorize only its stated mutation budget; never infer broader approval.`,
-    `Governor authorization comments may authorize read-only or otherwise explicitly scoped work exactly as written.`,
-    `Reconcile canonical production state before any authorized mutation.`,
-    `On uncertain mutation outcomes, reconcile before retry.`,
-    `If a new product/security/production boundary is needed, post WAITING_FOR_DECISION with a new DECISION_ID and stop.`,
-    `Post durable STATUS/TERMINAL comments only as required by issue #${config.issue}; do not flood the issue.`,
-    `Never expose secrets, PINs, tokens, cookies, auth headers, or PII.`,
-    `If the trigger has already been superseded or fully handled, reconcile the issue and exit without repeating it.`
-  ].join("\n");
+function isDurableExecutorAck(body = "", actionId) {
+  const stateOk = /^STATE:\s*(STATUS|WAITING_FOR_DECISION|TERMINAL)\s*$/im.test(body);
+  if (!stateOk) return false;
+  const marker = new RegExp(`^RUNNER_ACTION_ID:\\s*${Number(actionId)}\\s*$`, "im");
+  return marker.test(body);
 }
 
-async function runCodex(config, action) {
-  const prompt = buildCodexPrompt(config, action);
+function findDurableAck(comments, actionId) {
+  return comments
+    .filter((comment) => Number(comment.id) > Number(actionId))
+    .find((comment) => isDurableExecutorAck(comment.body, actionId)) || null;
+}
+
+async function waitForDurableAck(config, actionId) {
+  const deadline = Date.now() + config.ackWaitMs;
+  while (Date.now() <= deadline) {
+    const comments = await fetchAllComments(config);
+    const ack = findDurableAck(comments, actionId);
+    if (ack) return ack;
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) break;
+    await sleep(Math.min(2_000, remaining));
+  }
+  return null;
+}
+
+function buildCodexPrompt(config, action, attempt) {
+  const lines = [
+    "You are the PINO production-control Executor.",
+    `GitHub issue ${config.repo}#${config.issue} is the durable control plane and source of truth.`,
+    `Runner wake trigger: issue comment id ${action.id}.`,
+    `Runner attempt: ${attempt}.`,
+    "Read the issue body and ALL comments before doing anything.",
+    "Continue only the latest work that is explicitly authorized by the control-plane protocol.",
+    "A matching DECISION_RESPONSE may authorize only its stated mutation budget; never infer broader approval.",
+    "Governor authorization comments may authorize read-only or otherwise explicitly scoped work exactly as written.",
+    "Reconcile canonical production state before any authorized mutation.",
+    "On uncertain mutation outcomes, reconcile before retry.",
+    "If a new product/security/production boundary is needed, post WAITING_FOR_DECISION with a new DECISION_ID and stop.",
+    "Never expose secrets, PINs, tokens, cookies, auth headers, or PII.",
+    `Before exiting, you MUST post exactly one durable response comment to issue #${config.issue}.`,
+    "That response must use STATE: STATUS, STATE: WAITING_FOR_DECISION, or STATE: TERMINAL as appropriate.",
+    `That response must include the exact line: RUNNER_ACTION_ID: ${action.id}`,
+    "If posting the durable response fails, exit non-zero.",
+    "If the trigger has already been superseded or fully handled, do not repeat it; reconcile and post a concise durable response with the RUNNER_ACTION_ID before exiting."
+  ];
+
+  if (attempt > 1) {
+    lines.push(
+      "RETRY SAFETY: a prior executor turn failed or exited without a durable acknowledgement.",
+      "Do NOT repeat a production mutation merely to obtain an acknowledgement.",
+      "First reconcile the outcome of the original action read-only. If it may already have executed, report the reconciled state instead of replaying it.",
+      "If the original mutation outcome is uncertain or broader repair is needed, post WAITING_FOR_DECISION and stop."
+    );
+  }
+
+  return lines.join("\n");
+}
+
+async function runCodex(config, action, attempt) {
+  const prompt = buildCodexPrompt(config, action, attempt);
   const args = [...config.codexGlobalArgs, "exec", ...config.codexExecArgs];
   if (config.execMode === "resume") {
     args.push("resume", config.sessionId, "-");
   } else {
     args.push("-");
   }
-  await appendLog(`wake action=${action.id} mode=${config.execMode}`);
+  await appendLog(`wake action=${action.id} attempt=${attempt} mode=${config.execMode}`);
   const result = await spawnCaptured("codex", args, { cwd: config.repoRoot, stdinText: prompt });
-  await appendLog(`codex exit action=${action.id} code=${result.code} signal=${result.signal || "none"}`);
+  await appendLog(`codex exit action=${action.id} attempt=${attempt} code=${result.code} signal=${result.signal || "none"}`);
   return result;
 }
 
@@ -264,13 +311,13 @@ async function postRunnerAlert(config, action, failureCount) {
     "CHECKPOINT: CODEX_EXECUTOR_WAKE_FAILED",
     "",
     "RESULT:",
-    `- Control-plane action comment id ${action.id} could not be completed by the local Codex runner after ${failureCount} attempts.`,
+    `- Control-plane action comment id ${action.id} was not durably acknowledged by the local Codex runner after ${failureCount} attempts.`,
+    "- A Codex process exit code of 0 is not treated as success without a matching durable RUNNER_ACTION_ID response on the control-plane issue.",
     "- The runner did not grant any new approval and did not expand the mutation budget.",
-    "- Inspect the local runner/Codex runtime before relying on unattended execution.",
     "",
     "NEXT:",
     "- Keep the GitHub control plane authoritative.",
-    "- Resume or repair the local executor runtime; do not repeat production mutations blindly."
+    "- Reconcile the executor/runtime state before any retry of production mutations."
   ].join("\n");
   const result = await spawnCaptured("gh", [
     "api",
@@ -304,6 +351,30 @@ async function verifyPrerequisites(config) {
   if (root.code !== 0) throw new Error("repoRoot is not a Git repository");
 }
 
+async function markHandled(state, actionId) {
+  state.lastHandledActionId = Number(actionId);
+  state.pendingActionId = null;
+  state.failureCount = 0;
+  state.nextAttemptAt = null;
+  state.alertPostedForActionId = null;
+  await saveState(state);
+}
+
+async function recordFailure(config, state, action) {
+  state.failureCount += 1;
+  const delay = retryDelayMs(state.failureCount, config.maxRetryMs);
+  state.nextAttemptAt = new Date(Date.now() + delay).toISOString();
+  if (
+    state.failureCount >= config.alertAfterFailures &&
+    Number(state.alertPostedForActionId) !== Number(action.id)
+  ) {
+    await postRunnerAlert(config, action, state.failureCount);
+    state.alertPostedForActionId = Number(action.id);
+  }
+  await saveState(state);
+  await sleep(Math.min(config.pollMs, delay));
+}
+
 async function mainLoop(config) {
   let state = await loadState();
   await appendLog(`runner started repo=${config.repo} issue=${config.issue} mode=${config.execMode}`);
@@ -330,29 +401,26 @@ async function mainLoop(config) {
         continue;
       }
 
-      const result = await runCodex(config, action);
-      if (result.code === 0) {
-        state.lastHandledActionId = Number(action.id);
-        state.pendingActionId = null;
-        state.failureCount = 0;
-        state.nextAttemptAt = null;
-        state.alertPostedForActionId = null;
-        await saveState(state);
+      const existingAck = findDurableAck(comments, action.id);
+      if (existingAck) {
+        await appendLog(`durable ack already present action=${action.id} ack=${existingAck.id}`);
+        await markHandled(state, action.id);
         continue;
       }
 
-      state.failureCount += 1;
-      const delay = retryDelayMs(state.failureCount, config.maxRetryMs);
-      state.nextAttemptAt = new Date(Date.now() + delay).toISOString();
-      if (
-        state.failureCount >= config.alertAfterFailures &&
-        Number(state.alertPostedForActionId) !== Number(action.id)
-      ) {
-        await postRunnerAlert(config, action, state.failureCount);
-        state.alertPostedForActionId = Number(action.id);
+      const attempt = state.failureCount + 1;
+      const result = await runCodex(config, action, attempt);
+      if (result.code === 0) {
+        const ack = await waitForDurableAck(config, action.id);
+        if (ack) {
+          await appendLog(`durable ack action=${action.id} ack=${ack.id}`);
+          await markHandled(state, action.id);
+          continue;
+        }
+        await appendLog(`missing durable ack action=${action.id} attempt=${attempt}`);
       }
-      await saveState(state);
-      await sleep(Math.min(config.pollMs, delay));
+
+      await recordFailure(config, state, action);
     } catch (error) {
       await appendLog(`loop error: ${String(error?.message || error)}`);
       await sleep(Math.max(config.pollMs, 30_000));
