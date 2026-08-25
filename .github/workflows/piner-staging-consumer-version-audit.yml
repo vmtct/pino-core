@@ -1,0 +1,45 @@
+name: Piner Staging Consumer Version Audit
+
+on:
+  push:
+    branches:
+      - 'ops/piner-parent-pin-staging-readiness'
+
+permissions:
+  contents: read
+
+jobs:
+  audit-consumer:
+    if: >-
+      github.event.head_commit.message == 'ops(piner): execute staging consumer version audit'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CONSUMER_WORKER: pino-web-piner-staging
+    steps:
+      - name: Audit recent consumer versions and bindings
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          deployments="$(curl -fsS "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${CONSUMER_WORKER}/deployments" "${auth[@]}")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          echo "ACTIVE_VERSION=$active"
+          settings="$(curl -fsS "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${CONSUMER_WORKER}/settings" "${auth[@]}")"
+          echo 'ACTIVE_BINDINGS='
+          jq -c '.result.bindings[]? | {name,type,service,environment,entrypoint,namespace}' <<<"$settings"
+          subdomain="$(curl -fsS "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${CONSUMER_WORKER}/subdomain" "${auth[@]}")"
+          echo "SUBDOMAIN=$(jq -c '.result | {enabled,previews_enabled}' <<<"$subdomain")"
+          versions="$(curl -fsS "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${CONSUMER_WORKER}/versions" "${auth[@]}")"
+          echo 'RECENT_VERSIONS='
+          mapfile -t ids < <(jq -r '.result.items[]?.id // .result[]?.id // empty' <<<"$versions" | head -5)
+          for id in "${ids[@]}"; do
+            detail="$(curl -fsS "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${CONSUMER_WORKER}/versions/${id}" "${auth[@]}")"
+            echo "VERSION=$id"
+            jq -c '[.result.resources.bindings[]? | {name,type,service,environment,entrypoint,namespace}]' <<<"$detail"
+          done
+          echo 'CONSUMER_VERSION_AUDIT=READ_ONLY_PASS'
