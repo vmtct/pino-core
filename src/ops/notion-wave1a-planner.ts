@@ -449,7 +449,7 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
     if (!historical && (!pathSourceId || !pathSource)) {
       action = "BLOCKED";
       issues.push(issue("SUBSCRIPTION_PATH_REQUIRED", "BLOCKER", "Current Subscription must resolve to exactly one Path Program/root Path."));
-    } else if (!historical && pathSource.rootPath === null) {
+    } else if (!historical && pathSource?.rootPath === null) {
       action = "BLOCKED";
       issues.push(issue("SUBSCRIPTION_PATH_ROOT_REQUIRED", "BLOCKER", "Current Subscription Path Program is missing its umbrella Path classification."));
     }
