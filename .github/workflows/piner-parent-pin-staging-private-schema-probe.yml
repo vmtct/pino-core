@@ -11,7 +11,7 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 3
     env:
       CORE_SOURCE_SHA: a3dd97903b85edfcc22791627dcb78ea3200e33b
     steps:
@@ -50,14 +50,25 @@ jobs:
           PROBE_CONFIG="$RUNNER_TEMP/member-probe.jsonc" node --input-type=module <<'NODE'
           import { getPlatformProxy } from "wrangler";
 
-          const platform = await getPlatformProxy({
-            configPath: process.env.PROBE_CONFIG,
-            remoteBindings: true,
-            persist: false,
-            envFiles: [],
-          });
+          const RPC_TIMEOUT_MS = 20_000;
+          const DISPOSE_TIMEOUT_MS = 5_000;
 
+          function timeoutAfter(milliseconds, code) {
+            return new Promise((_, reject) => {
+              const timer = setTimeout(() => reject(Object.assign(new Error(code), { code })), milliseconds);
+              timer.unref?.();
+            });
+          }
+
+          let platform;
           try {
+            platform = await getPlatformProxy({
+              configPath: process.env.PROBE_CONFIG,
+              remoteBindings: true,
+              persist: false,
+              envFiles: [],
+            });
+
             const service = platform.env?.PARENT_MEMBER;
             if (!service || typeof service.fetch !== "function") {
               console.log("PRIVATE_MEMBER_BINDING=UNAVAILABLE");
@@ -71,7 +82,10 @@ jobs:
                 },
                 body: JSON.stringify({ newPin: "123456" }),
               });
-              const response = await service.fetch(request);
+              const response = await Promise.race([
+                service.fetch(request),
+                timeoutAfter(RPC_TIMEOUT_MS, "PRIVATE_MEMBER_RPC_TIMEOUT"),
+              ]);
               let payload = null;
               try { payload = await response.json(); } catch {}
               const code = payload && typeof payload === "object" && payload.error && typeof payload.error.code === "string"
@@ -86,8 +100,19 @@ jobs:
                 process.exitCode = 1;
               }
             }
+          } catch (error) {
+            const code = error && typeof error === "object" && typeof error.code === "string"
+              ? error.code
+              : "PRIVATE_MEMBER_PROBE_UNCLASSIFIED";
+            console.log(`PRIVATE_MEMBER_PROBE=${code}`);
+            process.exitCode = 1;
           } finally {
-            await platform.dispose();
+            if (platform) {
+              await Promise.race([
+                platform.dispose(),
+                new Promise((resolve) => setTimeout(resolve, DISPOSE_TIMEOUT_MS)),
+              ]);
+            }
           }
           NODE
           echo 'Probe used a synthetic non-matching restricted token. It performs no credential/session write and returns no Parent/Student data.'
