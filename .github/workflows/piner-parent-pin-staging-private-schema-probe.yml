@@ -1,0 +1,93 @@
+name: Piner Parent PIN Staging Private Schema Probe
+
+on:
+  push:
+    branches:
+      - 'ops/piner-parent-pin-staging-readiness'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CORE_SOURCE_SHA: a3dd97903b85edfcc22791627dcb78ea3200e33b
+    steps:
+      - name: Check out reviewed Core source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.CORE_SOURCE_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Probe private ParentMemberControlPlane with non-matching restricted token
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo 'PRIVATE_PROBE=NO_CLOUDFLARE_CREDENTIAL'; exit 1; }
+          cat > "$RUNNER_TEMP/member-probe.jsonc" <<'JSON'
+          {
+            "compatibility_date": "2026-08-13",
+            "compatibility_flags": ["nodejs_compat"],
+            "services": [
+              {
+                "binding": "PARENT_MEMBER",
+                "service": "pino-core-staging",
+                "entrypoint": "ParentMemberControlPlane",
+                "remote": true
+              }
+            ]
+          }
+          JSON
+          PROBE_CONFIG="$RUNNER_TEMP/member-probe.jsonc" node --input-type=module <<'NODE'
+          import { getPlatformProxy } from "wrangler";
+
+          const platform = await getPlatformProxy({
+            configPath: process.env.PROBE_CONFIG,
+            remoteBindings: true,
+            persist: false,
+            envFiles: [],
+          });
+
+          try {
+            const service = platform.env?.PARENT_MEMBER;
+            if (!service || typeof service.fetch !== "function") {
+              console.log("PRIVATE_MEMBER_BINDING=UNAVAILABLE");
+              process.exitCode = 1;
+            } else {
+              const request = new Request("https://pino-member-core.internal/v1/parent-auth/pin/change", {
+                method: "POST",
+                headers: {
+                  "content-type": "application/json",
+                  "authorization": `Bearer ${"x".repeat(43)}`,
+                },
+                body: JSON.stringify({ newPin: "123456" }),
+              });
+              const response = await service.fetch(request);
+              let payload = null;
+              try { payload = await response.json(); } catch {}
+              const code = payload && typeof payload === "object" && payload.error && typeof payload.error.code === "string"
+                ? payload.error.code
+                : "NO_SAFE_ERROR_CODE";
+              console.log(`PRIVATE_MEMBER_HTTP=${response.status}`);
+              console.log(`PRIVATE_MEMBER_CODE=${code}`);
+              if (response.status === 401) {
+                console.log("PARENT_PIN_SCHEMA_COMPAT=PROVEN_BY_RESTRICTED_TOKEN_LOOKUP");
+              } else {
+                console.log("PARENT_PIN_SCHEMA_COMPAT=UNPROVEN");
+                process.exitCode = 1;
+              }
+            }
+          } finally {
+            await platform.dispose();
+          }
+          NODE
+          echo 'Probe used a synthetic non-matching restricted token. It performs no credential/session write and returns no Parent/Student data.'
