@@ -23,6 +23,7 @@ const NOW = "2026-08-24T10:00:00.000Z";
 const PHONE = "+84912345678";
 const OTP = "012345";
 const ACCESS_TOKEN = "dummy-zalo-access-token";
+const REPLACEMENT_ACCESS_TOKEN = "dummy-zalo-access-token-replacement";
 const APP_SECRET = "dummy-zalo-app-secret";
 const ENCRYPTION_KEY = encodeBase64Url(new Uint8Array(32).fill(11));
 const context = createRequestContext("development");
@@ -30,7 +31,7 @@ type TestFetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Res
 
 describe("F1C2Z1 Zalo Template OTP delivery adapter", () => {
   it("maps the approved template exactly and formats canonical Vietnamese E.164 without extra data", async () => {
-    const authority = { getValidZaloOaAccessToken: vi.fn(() => Promise.resolve(ACCESS_TOKEN)) };
+    const authority = authorityWith();
     const fetcher = vi.fn<TestFetcher>(() => Promise.resolve(success()));
     const adapter = new ZaloTemplateOtpDeliveryAdapter(
       authority,
@@ -45,6 +46,7 @@ describe("F1C2Z1 Zalo Template OTP delivery adapter", () => {
 
     expect(authority.getValidZaloOaAccessToken).toHaveBeenCalledOnce();
     expect(authority.getValidZaloOaAccessToken).toHaveBeenCalledWith(context, NOW);
+    expect(authority.refreshAfterProviderTokenRejection).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalledOnce();
     const [url, init] = fetcher.mock.calls[0]!;
     expect(url).toBe(ZALO_ZBS_TEMPLATE_ENDPOINT);
@@ -66,23 +68,25 @@ describe("F1C2Z1 Zalo Template OTP delivery adapter", () => {
   });
 
   it("supports PHONE only and rejects EMAIL before token resolution or provider I/O", async () => {
-    const authority = { getValidZaloOaAccessToken: vi.fn(() => Promise.resolve(ACCESS_TOKEN)) };
+    const authority = authorityWith();
     const fetcher = vi.fn<TestFetcher>(() => Promise.resolve(success()));
     const adapter = new ZaloTemplateOtpDeliveryAdapter(authority, context, { templateId: "627390" }, fetcher);
     await expect(adapter.deliver({ ...delivery(), identifierType: "EMAIL", destination: "parent@example.com" }))
       .rejects.toMatchObject({ code: "UNSUPPORTED_CHANNEL" });
     expect(authority.getValidZaloOaAccessToken).not.toHaveBeenCalled();
+    expect(authority.refreshAfterProviderTokenRejection).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
   });
 
   it("requires the approved template configuration and exact six-digit PINO OTP", async () => {
-    const authority = { getValidZaloOaAccessToken: vi.fn(() => Promise.resolve(ACCESS_TOKEN)) };
+    const authority = authorityWith();
     const fetcher = vi.fn<TestFetcher>(() => Promise.resolve(success()));
     await expect(new ZaloTemplateOtpDeliveryAdapter(authority, context, { templateId: "999999" }, fetcher).deliver(delivery()))
       .rejects.toMatchObject({ code: "CONFIGURATION_INVALID" });
     await expect(new ZaloTemplateOtpDeliveryAdapter(authority, context, { templateId: "627390" }, fetcher).deliver({ ...delivery(), otpCode: "1234567" }))
       .rejects.toMatchObject({ code: "CONFIGURATION_INVALID" });
     expect(authority.getValidZaloOaAccessToken).not.toHaveBeenCalled();
+    expect(authority.refreshAfterProviderTokenRejection).not.toHaveBeenCalled();
     expect(fetcher).not.toHaveBeenCalled();
   });
 
@@ -93,14 +97,65 @@ describe("F1C2Z1 Zalo Template OTP delivery adapter", () => {
     ["incomplete apparent success", new Response(JSON.stringify({ error: 0, message: "Success", data: { msg_id: "one" } }), { status: 200 })],
   ])("fails closed for %s", async (_label, response) => {
     const fetcher = vi.fn<TestFetcher>(() => Promise.resolve(response));
-    const adapter = adapterWith(fetcher);
+    const authority = authorityWith();
+    const adapter = adapterWith(fetcher, undefined, authority);
     await expect(adapter.deliver(delivery())).rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(authority.refreshAfterProviderTokenRejection).not.toHaveBeenCalled();
+  });
+
+  it.each([[-124], ["-124"]])("forces one refresh and resends the same logical delivery once after provider code %s", async (providerCode) => {
+    const authority = authorityWith();
+    const responses = [providerError(providerCode), success()];
+    const fetcher = vi.fn<TestFetcher>(() => Promise.resolve(responses.shift()!));
+    await adapterWith(fetcher, undefined, authority).deliver(delivery());
+    expect(authority.refreshAfterProviderTokenRejection).toHaveBeenCalledOnce();
+    expect(authority.refreshAfterProviderTokenRejection).toHaveBeenCalledWith(context, NOW);
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    expect(new Headers(fetcher.mock.calls[0]![1]?.headers).get("access_token")).toBe(ACCESS_TOKEN);
+    expect(new Headers(fetcher.mock.calls[1]![1]?.headers).get("access_token")).toBe(REPLACEMENT_ACCESS_TOKEN);
+    expect(requestBody(fetcher.mock.calls[1]![1])).toBe(requestBody(fetcher.mock.calls[0]![1]));
+  });
+
+  it.each([[" -124"], ["-124 "], [-124.5], ["-0124"]])("does not broaden token recovery to non-exact provider code %s", async (providerCode) => {
+    const authority = authorityWith();
+    const fetcher = vi.fn<TestFetcher>(() => Promise.resolve(providerError(providerCode)));
+    await expect(adapterWith(fetcher, undefined, authority).deliver(delivery()))
+      .rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
+    expect(authority.refreshAfterProviderTokenRejection).not.toHaveBeenCalled();
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
+  it.each([
+    ["a second -124", providerError(-124)],
+    ["another provider rejection", providerError(-115)],
+  ])("does not refresh or resend again after %s", async (_label, secondResponse) => {
+    const authority = authorityWith();
+    const responses = [providerError(-124), secondResponse];
+    const fetcher = vi.fn<TestFetcher>(() => Promise.resolve(responses.shift()!));
+    await expect(adapterWith(fetcher, undefined, authority).deliver(delivery()))
+      .rejects.toMatchObject({ code: "PROVIDER_REJECTED" });
+    expect(authority.refreshAfterProviderTokenRejection).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
   it("does not retry a dispatched network failure", async () => {
+    const authority = authorityWith();
     const fetcher = vi.fn<TestFetcher>(() => Promise.reject(new Error("dummy network detail")));
-    await expect(adapterWith(fetcher).deliver(delivery())).rejects.toMatchObject({ code: "SEND_FAILED" });
+    await expect(adapterWith(fetcher, undefined, authority).deliver(delivery())).rejects.toMatchObject({ code: "SEND_FAILED" });
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(authority.refreshAfterProviderTokenRejection).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["pre-dispatch failure", new ZaloOaTokenError("ZALO_OA_PRE_DISPATCH_FAILURE")],
+    ["uncertain refresh outcome", new ZaloOaTokenError("ZALO_OA_REFRESH_OUTCOME_UNCERTAIN")],
+  ])("does not resend when forced refresh has a %s", async (_label, refreshError) => {
+    const authority = authorityWith(() => Promise.reject(refreshError));
+    const fetcher = vi.fn<TestFetcher>(() => Promise.resolve(providerError(-124)));
+    await expect(adapterWith(fetcher, undefined, authority).deliver(delivery()))
+      .rejects.toMatchObject({ code: "TOKEN_UNAVAILABLE" });
+    expect(authority.refreshAfterProviderTokenRejection).toHaveBeenCalledOnce();
     expect(fetcher).toHaveBeenCalledOnce();
   });
 
@@ -122,11 +177,15 @@ describe("F1C2Z1 Zalo Template OTP delivery adapter", () => {
   });
 
   it("does not send when the canonical token authority requires reauthorization", async () => {
-    const authority = { getValidZaloOaAccessToken: vi.fn(() => Promise.reject(new ZaloOaTokenError("ZALO_OA_REAUTH_REQUIRED"))) };
+    const authority = {
+      getValidZaloOaAccessToken: vi.fn(() => Promise.reject(new ZaloOaTokenError("ZALO_OA_REAUTH_REQUIRED"))),
+      refreshAfterProviderTokenRejection: vi.fn(() => Promise.resolve(REPLACEMENT_ACCESS_TOKEN)),
+    };
     const fetcher = vi.fn<TestFetcher>(() => Promise.resolve(success()));
     const adapter = new ZaloTemplateOtpDeliveryAdapter(authority, context, { templateId: "627390" }, fetcher);
     await expect(adapter.deliver(delivery())).rejects.toMatchObject({ code: "TOKEN_UNAVAILABLE" });
     expect(fetcher).not.toHaveBeenCalled();
+    expect(authority.refreshAfterProviderTokenRejection).not.toHaveBeenCalled();
   });
 
   it("composes through the existing encrypted ZaloOaTokenService without refresh when the token is current", async () => {
@@ -216,15 +275,28 @@ describe("F1C2Z1 Parent Auth integration", () => {
   });
 });
 
-function adapterWith(fetcher: typeof fetch, timeoutMs?: number): ZaloTemplateOtpDeliveryAdapter {
+function adapterWith(
+  fetcher: typeof fetch,
+  timeoutMs?: number,
+  authority = authorityWith(),
+): ZaloTemplateOtpDeliveryAdapter {
   return new ZaloTemplateOtpDeliveryAdapter(
-    { getValidZaloOaAccessToken: () => Promise.resolve(ACCESS_TOKEN) },
+    authority,
     context,
     { templateId: "627390", ...(timeoutMs === undefined ? {} : { timeoutMs }) },
     fetcher,
     () => new Date(NOW),
     () => "abcdefabcdefabcdefabcdefabcdefab",
   );
+}
+
+function authorityWith(
+  refresh: () => Promise<string> = () => Promise.resolve(REPLACEMENT_ACCESS_TOKEN),
+) {
+  return {
+    getValidZaloOaAccessToken: vi.fn(() => Promise.resolve(ACCESS_TOKEN)),
+    refreshAfterProviderTokenRejection: vi.fn(refresh),
+  };
 }
 
 function delivery(): ParentOtpDelivery {
@@ -244,6 +316,11 @@ function success(): Response {
     data: { msg_id: "opaque-zalo-message", sent_time: "1787546400000", sending_mode: "1", quota: { dailyQuota: "500", remainingQuota: "499" } },
   });
 }
+
+function providerError(error: number | string): Response {
+  return Response.json({ error, message: "bounded provider rejection" });
+}
+
 
 function requestBody(init: RequestInit | undefined): string {
   if (typeof init?.body !== "string") throw new Error("expected string request body");

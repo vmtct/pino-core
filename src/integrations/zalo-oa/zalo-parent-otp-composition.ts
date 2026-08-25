@@ -36,6 +36,17 @@ export function createZaloParentOtpDeliveryAdapter(input: {
       );
       return service.getValidZaloOaAccessToken(context, effectiveAt);
     },
+    async refreshAfterProviderTokenRejection(context, effectiveAt) {
+      const { appId, appSecret, tokenEncryptionKey } = requiredTokenConfig(input.config);
+      const cipher = await ZaloOaTokenCipher.fromBase64UrlKey(tokenEncryptionKey);
+      const service = new ZaloOaTokenService(
+        new ZaloOaTokenStore(input.db, PINO_ZALO_OA_INTEGRATION_KEY),
+        cipher,
+        new ZaloOaRefreshClient({ appId, appSecret }, fetcher),
+        clock,
+      );
+      return service.refreshAfterProviderTokenRejection(context, effectiveAt);
+    },
   }, input.context, { templateId: input.config.templateId }, fetcher, clock);
 }
 

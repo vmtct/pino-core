@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0036_protected_member_media_delivery.sql");
+assert.equal(migrationNames.at(-1), "0038_parent_pin_authentication.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -19,7 +19,8 @@ verifyPopulatedA2Upgrade();
 verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
-console.log("Verified fresh 0001..0036, representative 0016 -> ... -> 0036, post-A0 -> 0036, populated post-A2 -> 0036, populated post-B1 -> 0036, populated 0030 -> 0036, and populated 0034 -> 0036 paths.");
+verifyPopulatedParentAuthCompatibilityUpgrade();
+console.log("Verified fresh 0001..0038 and representative upgrade paths through Parent PIN authentication.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
@@ -88,6 +89,8 @@ function verifyRepresentativeUpgrade() {
   assertF1C2Z0Boundary(db);
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db, 1);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
@@ -135,6 +138,8 @@ function verifyPostA0Upgrade() {
   assertF1C2Z0Boundary(db);
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db);
   db.close();
 }
@@ -187,6 +192,8 @@ function verifyPopulatedA2Upgrade() {
   assertF1C2Z0Boundary(db);
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db);
   db.close();
 }
@@ -225,6 +232,8 @@ function verifyPostA3Upgrade() {
   assertF1C2Z0Boundary(db);
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db);
   db.close();
 }
@@ -281,6 +290,8 @@ function verifyPopulatedC0Upgrade(){
   assertF1C2Z0Boundary(db);
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
+  db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db);
   assert.equal(scalar(db,"SELECT count(*) FROM parent_users") + scalar(db,"SELECT count(*) FROM parent_contact_identifiers") + scalar(db,"SELECT count(*) FROM guardian_relationships"),identityBeforeAuth);
   assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
@@ -322,6 +333,54 @@ function verifyPopulated0034ClaimUpgrade(){
   assert.equal(scalar(db,"SELECT count(*) FROM open_studio_pass_claims"),2);
   assert.equal(scalar(db,"SELECT count(*) FROM bookings"),bookingCount);
   assert.equal(scalar(db,"SELECT count(*) FROM open_studio_passes"),passCount);
+  db.close();
+}
+
+function verifyPopulatedParentAuthCompatibilityUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0036_protected_member_media_delivery.sql")) db.exec(requiredMigration(name));
+  const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  const at = "2026-08-24T00:00:00.000Z";
+  const parentId = id(701), contactId = id(702), challengeId = id(703), sessionId = id(704);
+  db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)")
+    .run(parentId, "PBKDF2 Migration Parent", at, at);
+  db.prepare("INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,'PHONE','+84900000702',1,?,?,NULL)")
+    .run(contactId, parentId, at, at);
+  db.prepare(`INSERT INTO parent_auth_challenges(
+    id,parent_user_id,parent_contact_identifier_id,otp_verifier,otp_salt,verifier_algorithm,verifier_iterations,
+    attempt_count,max_attempts,issued_at,expires_at,consumed_at,created_at,version
+  ) VALUES(?,?,?,?,?,'PBKDF2-HMAC-SHA-256',210000,0,5,?,?,?,?,1)`)
+    .run(challengeId, parentId, contactId, "A".repeat(43), "B".repeat(22), at, "2026-08-24T00:15:00.000Z", "2026-08-24T00:01:00.000Z", at);
+  db.prepare(`INSERT INTO parent_auth_sessions(
+    id,parent_user_id,source_auth_challenge_id,token_hash,issued_at,expires_at,created_at,version
+  ) VALUES(?,?,?,?,?,?,?,1)`)
+    .run(sessionId, parentId, challengeId, "a".repeat(64), "2026-08-24T00:01:00.000Z", "2026-11-22T00:01:00.000Z", "2026-08-24T00:01:00.000Z");
+  const challengeBefore = db.prepare("SELECT * FROM parent_auth_challenges WHERE id=?").get(challengeId);
+  const sessionBefore = db.prepare("SELECT * FROM parent_auth_sessions WHERE id=?").get(sessionId);
+
+  db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+
+  assert.deepEqual(db.prepare("SELECT * FROM parent_auth_challenges WHERE id=?").get(challengeId), challengeBefore);
+  assert.deepEqual(db.prepare("SELECT * FROM parent_auth_sessions WHERE id=?").get(sessionId), sessionBefore);
+  assert.equal(scalar(db, "SELECT verifier_iterations FROM parent_auth_challenges WHERE id=?", challengeId), 210000);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assertF1C3B1Boundary(db);
+
+  const insertCancelledChallenge = (challengeNumber: number, iterations: number) => db.prepare(`INSERT INTO parent_auth_challenges(
+    id,parent_user_id,parent_contact_identifier_id,otp_verifier,otp_salt,verifier_algorithm,verifier_iterations,
+    attempt_count,max_attempts,issued_at,expires_at,cancelled_at,cancellation_reason,created_at,version
+  ) VALUES(?,?,?,?,?,'PBKDF2-HMAC-SHA-256',?,0,5,?,?,?,?,?,1)`)
+    .run(id(challengeNumber), parentId, contactId, "C".repeat(43), "D".repeat(22), iterations, at, "2026-08-24T00:15:00.000Z", at, "MIGRATION_TEST", at);
+  insertCancelledChallenge(705, 100000);
+  for (const [challengeNumber, iterations] of [[706, 99999], [707, 100001], [708, 200000]] as const) {
+    assert.throws(() => insertCancelledChallenge(challengeNumber, iterations), /CHECK constraint failed/);
+  }
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
+  assert.deepEqual({ ...db.prepare("SELECT auth_method,source_auth_challenge_id,source_pin_credential_version,token_hash FROM parent_auth_sessions WHERE id=?").get(sessionId) }, {
+    auth_method: "OTP", source_auth_challenge_id: challengeId, source_pin_credential_version: null, token_hash: "a".repeat(64),
+  });
+  for (const table of ["parent_pin_credentials", "parent_pin_change_sessions"]) assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table), 1);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   db.close();
 }
 
@@ -472,7 +531,9 @@ function assertE0Boundary(db:DatabaseSync){
 function assertF1C2ABoundary(db:DatabaseSync){
   assertE0Boundary(db);
   for(const table of ["parent_auth_challenges","parent_auth_sessions"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
-  for(const trigger of ["parent_auth_challenge_contact_owner_insert","parent_auth_challenge_update_guard","parent_auth_challenge_delete_guard","parent_auth_session_challenge_owner_insert","parent_auth_session_update_guard","parent_auth_session_delete_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
+  for(const trigger of ["parent_auth_challenge_contact_owner_insert","parent_auth_challenge_update_guard","parent_auth_challenge_delete_guard","parent_auth_session_update_guard","parent_auth_session_delete_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
+  const pinSchema=scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='parent_pin_credentials'")===1;
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",pinSchema?"parent_auth_session_lineage_insert":"parent_auth_session_challenge_owner_insert"),1,"Parent session lineage trigger missing");
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_parent_auth_challenge_one_open_contact'"),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }

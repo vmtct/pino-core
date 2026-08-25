@@ -58,6 +58,43 @@ describe("Zalo OA token lifecycle", () => {
     expect(state!.accessExpiresAt).toBe("2026-08-25T03:00:00.000Z");
   });
 
+  it("forces leased refresh after provider token rejection despite a future stored expiry",async()=>{
+    let fetchCount=0;
+    const fixture=await createFixture(()=>{
+      fetchCount+=1;
+      return Promise.resolve(response({access_token:NEW_ACCESS,refresh_token:NEW_REFRESH,expires_in:90000}));
+    });
+    await fixture.service.bootstrapInitial(fixture.context,bootstrapInput(60));
+    await expect(fixture.service.refreshAfterProviderTokenRejection(fixture.context,NOW)).resolves.toBe(NEW_ACCESS);
+    expect(fetchCount).toBe(1);
+    expect(await fixture.store.read()).toMatchObject({status:"ACTIVE",tokenVersion:2,refreshLeaseId:null});
+    const audit=await env.DB.prepare(`SELECT action,payload_json FROM audit_events
+      WHERE action='integration.zalo_oa_token_refreshed' AND json_extract(payload_json,'$.integrationKey')=?`)
+      .bind(fixture.store.integrationKey).first<{action:string;payload_json:string}>();
+    expect(audit?.action).toBe("integration.zalo_oa_token_refreshed");
+    expect(audit?.payload_json).not.toContain(ACCESS);
+    expect(audit?.payload_json).not.toContain(REFRESH);
+    expect(audit?.payload_json).not.toContain(NEW_ACCESS);
+    expect(audit?.payload_json).not.toContain(NEW_REFRESH);
+  });
+
+  it("permits only one concurrent forced refresh for a rejected token version",async()=>{
+    let fetchCount=0;
+    let releaseProvider:undefined|(()=>void);
+    const gate=new Promise<void>(resolve=>{releaseProvider=resolve;});
+    const fixture=await createFixture(async()=>{fetchCount+=1;await gate;return response({access_token:NEW_ACCESS,refresh_token:NEW_REFRESH,expires_in:90000});});
+    await fixture.service.bootstrapInitial(fixture.context,bootstrapInput(60));
+    const winner=fixture.service.refreshAfterProviderTokenRejection(fixture.context,NOW);
+    await waitUntil(async()=>Boolean((await fixture.store.read())?.refreshLeaseId));
+    const loser=fixture.service.refreshAfterProviderTokenRejection(fixture.context,NOW);
+    await Promise.resolve();
+    expect(fetchCount).toBe(1);
+    releaseProvider!();
+    await expect(winner).resolves.toBe(NEW_ACCESS);
+    await expect(loser).resolves.toBe(NEW_ACCESS);
+    expect(fetchCount).toBe(1);
+  });
+
   it.each([
     ["contradictory expiry",response({access_token:NEW_ACCESS,refresh_token:NEW_REFRESH,expires_in:90000,expire_in:89999})],
     ["missing expiry",response({access_token:NEW_ACCESS,refresh_token:NEW_REFRESH})],

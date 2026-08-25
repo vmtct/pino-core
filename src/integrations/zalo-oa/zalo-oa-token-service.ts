@@ -56,6 +56,13 @@ export class ZaloOaTokenService {
     return this.refreshUnderLease(context,current,at);
   }
 
+  async refreshAfterProviderTokenRejection(context: RequestContext, effectiveAt = this.clock().toISOString()): Promise<string> {
+    const at = canonicalInstant(effectiveAt);
+    const current = await this.requiredState();
+    if (current.status === "REAUTH_REQUIRED") throw new ZaloOaTokenError("ZALO_OA_REAUTH_REQUIRED");
+    return this.refreshUnderLease(context,current,at);
+  }
+
   private async refreshUnderLease(context: RequestContext, current: ZaloOaTokenState, at: string): Promise<string> {
     const leaseId = createCanonicalId<"zalo_oa_refresh_lease">(Date.parse(at));
     const leaseExpiresAt = new Date(Date.parse(at)+ZALO_OA_REFRESH_LEASE_MS).toISOString();

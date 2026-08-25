@@ -9,13 +9,21 @@ readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved future member authentication and Student-context contract
 surfaces: piner, pino-core, pino-web
-related_adrs: docs/adr/0019-pino-member-authentication-boundary.md, docs/adr/0031-parent-authentication-and-session-foundation.md, docs/adr/0034-zalo-zbs-parent-otp-delivery.md
+related_adrs: docs/adr/0019-pino-member-authentication-boundary.md, docs/adr/0031-parent-authentication-and-session-foundation.md, docs/adr/0034-zalo-zbs-parent-otp-delivery.md, docs/adr/0035-parent-pin-authentication.md
 code_modules: src/modules/identity, src/transport/http/routes/parent-member-auth.ts, src/integrations/zalo-oa
 ---
 
 # Member Authentication and Student Context
 
-## Current implementation authority — F1C2A through F1R0A
+## Current implementation authority — Parent PIN v2
+
+ADR 0035 and the Founder-approved Parent Auth v2 instruction supersede OTP as the canonical runtime authentication factor. Canonical login is PHONE plus a six-digit PIN bootstrapped or reset by authorized staff. A temporary PIN is one-time, expires after 72 hours, and establishes only `PIN_CHANGE_REQUIRED`; the Parent must replace it before a normal ninety-day Parent session is issued. Persistent PIN login is provider-independent. Five failures lock the credential for fifteen minutes. Public credential failures are enumeration-safe.
+
+Zalo, SpeedSMS, OA state, and OTP challenge persistence/source remain historical and operational evidence but are not Parent PIN login dependencies. Contact verification state is not silently changed by staff PIN issuance. The exact runtime authority is materialized in `member-authentication-runtime-handoff-v2.md` and ADR 0035.
+
+The OTP-focused material below documents the superseded v1 flow and remains relevant only for historical compatibility, preserved data/source, and unaffected Parent session/Guardian invariants. Where it conflicts with the v2 section, ADR 0035 and the v2 handoff control.
+
+## Historical implementation authority — F1C2A through F1R0A
 
 ADR 0031 and the Founder-approved F1C2A clarification supersede conflicting shared-active-contact wording below. ADR 0034 and F1C2Z1 align newly issued Parent OTP challenges to fifteen minutes while retaining six digits and five failed attempts. Current canonical contact authority permits exactly one non-retired owner per `(identifier_type, normalized_value)` while retaining retired history. F1C2A materializes application and persistence foundations; F1C2B adds the bounded Bearer-based Parent/member HTTP transport; F1C2Z0/Z1 add fail-closed Zalo OA token and production delivery adapters. F1R0A closes anonymous delivery-outcome enumeration and makes the default local-development flow usable.
 

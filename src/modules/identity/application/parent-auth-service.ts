@@ -52,7 +52,7 @@ interface ChallengeRow {
 interface SessionRow {
   id: string;
   parent_user_id: string;
-  source_auth_challenge_id: string;
+  source_auth_challenge_id: string | null;
   issued_at: string;
   expires_at: string;
   revoked_at: string | null;
@@ -88,7 +88,7 @@ export class ParentAuthService {
 
     const otpCode = generateOtp();
     const salt = crypto.getRandomValues(new Uint8Array(16));
-    const verifier = await deriveOtpVerifier(otpCode, salt, PARENT_OTP_PBKDF2_ITERATIONS);
+    const verifier = await deriveParentOtpVerifier(otpCode, salt, PARENT_OTP_PBKDF2_ITERATIONS);
     const event = identityAudit(context, "identity.parent_auth_challenge_issued", "parent_auth_challenge", challengeId, {
       parentUserId: contact.parent_user_id,
       parentContactIdentifierId: contact.id,
@@ -139,7 +139,8 @@ export class ParentAuthService {
     if (!/^\d{6}$/.test(input.otpCode)) challengeInvalid();
     const challenge = await this.challenge(input.challengeId);
     assertChallengeUsable(challenge, at);
-    const candidate = await deriveOtpVerifier(input.otpCode, decodeBase64Url(challenge.otp_salt), challenge.verifier_iterations);
+    if (challenge.verifier_iterations !== PARENT_OTP_PBKDF2_ITERATIONS) retryRequiresNewChallenge();
+    const candidate = await deriveParentOtpVerifier(input.otpCode, decodeBase64Url(challenge.otp_salt), challenge.verifier_iterations);
     if (!constantTimeEqual(candidate, decodeBase64Url(challenge.otp_verifier))) {
       const attempts = await this.recordFailedAttempt(input.challengeId, at);
       if (attempts >= PARENT_OTP_MAX_ATTEMPTS) attemptsExceeded();
@@ -162,8 +163,8 @@ export class ParentAuthService {
         WHERE id=? AND parent_user_id=? AND retired_at IS NULL
           AND EXISTS(SELECT 1 FROM parent_auth_challenges WHERE id=? AND consumed_at=? AND version=?)`)
         .bind(at, challenge.parent_contact_identifier_id, challenge.parent_user_id, challenge.id, at, challenge.version + 1),
-      this.db.prepare(`INSERT INTO parent_auth_sessions(id,parent_user_id,source_auth_challenge_id,token_hash,issued_at,expires_at,created_at,version)
-        SELECT ?,?,?,?, ?,?,?,1 WHERE EXISTS(SELECT 1 FROM parent_auth_challenges WHERE id=? AND consumed_at=? AND version=?)`)
+      this.db.prepare(`INSERT INTO parent_auth_sessions(id,parent_user_id,auth_method,source_auth_challenge_id,source_pin_credential_version,source_pin_change_session_id,token_hash,issued_at,expires_at,created_at,version)
+        SELECT ?,?,'OTP',?,NULL,NULL,?, ?,?,?,1 WHERE EXISTS(SELECT 1 FROM parent_auth_challenges WHERE id=? AND consumed_at=? AND version=?)`)
         .bind(sessionId, challenge.parent_user_id, challenge.id, tokenHash, at, expiresAt, at, challenge.id, at, challenge.version + 1),
     ];
     if (contactWasUnverified) {
@@ -305,7 +306,7 @@ function randomToken(): string {
   return encodeBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }
 
-async function deriveOtpVerifier(otp: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
+export async function deriveParentOtpVerifier(otp: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
   const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(otp), "PBKDF2", false, ["deriveBits"]);
   const saltBuffer = new ArrayBuffer(salt.byteLength);
   new Uint8Array(saltBuffer).set(salt);

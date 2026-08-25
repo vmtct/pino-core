@@ -55,7 +55,7 @@ describe("F1C2B public Parent authentication transport", () => {
     expect(malformedId.status).toBe(404);
   });
 
-  it("does not expose production provider configuration failure from anonymous challenge start", async () => {
+  it("retires production OTP challenge start before any provider configuration is composed", async () => {
     const f = await fixture("production-disabled");
     const productionEnv = { DB: db, APP_ENV: "production" } satisfies Pick<Env, "DB" | "APP_ENV">;
     const context = createRequestContext("production");
@@ -63,8 +63,8 @@ describe("F1C2B public Parent authentication transport", () => {
     let response: Response;
     try { response = (await parentMemberAuth(request, productionEnv, context))!; }
     catch (error) { response = toErrorResponse(error, context.requestId); }
-    expect(response.status).toBe(202);
-    expect(Object.keys(await data<Record<string, unknown>>(response)).sort()).toEqual(["challengeId", "expiresAt"]);
+    expect(response.status).toBe(410);
+    await expect(response.json()).resolves.toEqual({ error: { code: "PARENT_OTP_LOGIN_RETIRED", message: "Parent OTP login is no longer available" } });
     expect(f.delivery.deliveries).toHaveLength(0);
   });
 
@@ -143,28 +143,10 @@ describe("F1C2B public Parent authentication transport", () => {
     expect(() => new LocalParentOtpDeliveryAdapter("production")).toThrow(/only in development/);
   });
 
-  it("completes the default development Worker flow across independent requests", async () => {
-    const parents = new ParentUserService(db);
-    const students = new StudentProfileService(db);
-    const guardians = new GuardianRelationshipService(db);
-    const context = createRequestContext("development");
-    const contact = uniquePhone();
-    const parent = await parents.create(context, { displayName: "Default Composition Parent", contacts: [{ identifierType: "PHONE", value: contact, isPrimary: true }] });
-    const studentProfile = await students.create(context, student("Default Composition Student", 2018));
-    await guardians.create(context, { studentId: studentProfile.id, parentUserId: parent.id, relationshipType: "PARENT", isPrimaryGuardian: true, effectiveFrom: "2026-01-01T00:00:00.000Z" });
-
-    const started = await SELF.fetch("https://core.test/v1/parent-auth/challenges", jsonPost({ identifierType: "PHONE", identifierValue: contact }));
-    const challenge = await data<{ challengeId: string; expiresAt: string; developmentOtp: string }>(started);
-    expect(started.status).toBe(202);
-    expect(challenge.developmentOtp).toMatch(/^\d{6}$/);
-
-    const verified = await SELF.fetch(`https://core.test/v1/parent-auth/challenges/${challenge.challengeId}/verify`, jsonPost({ otp: challenge.developmentOtp }));
-    const session = await data<{ token: string; tokenType: string; expiresAt: string }>(verified);
-    expect(verified.status).toBe(200);
-    expect(session.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    const member = await SELF.fetch("https://core.test/v1/member/students", bearer(session.token));
-    expect(member.status).toBe(200);
-    expect(await data(member)).toEqual([{ id: studentProfile.id, displayName: studentProfile.displayName }]);
+  it("retires OTP from the default Worker composition without deleting compatibility services", async () => {
+    const started = await SELF.fetch("https://core.test/v1/parent-auth/challenges", jsonPost({ identifierType: "PHONE", identifierValue: uniquePhone() }));
+    expect(started.status).toBe(410);
+    await expect(started.json()).resolves.toEqual({ error: { code: "PARENT_OTP_LOGIN_RETIRED", message: "Parent OTP login is no longer available" } });
   });
 
   it("returns a raw session token once and exposes no verifier or token hash", async () => {

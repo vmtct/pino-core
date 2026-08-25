@@ -8,6 +8,7 @@ export const ZALO_ZBS_SEND_TIMEOUT_MS = 8_000;
 
 export interface ZaloOaAccessTokenAuthority {
   getValidZaloOaAccessToken(context: RequestContext, effectiveAt: string): Promise<string>;
+  refreshAfterProviderTokenRejection(context: RequestContext, effectiveAt: string): Promise<string>;
 }
 
 export type ZaloTemplateOtpDeliveryErrorCode =
@@ -54,6 +55,28 @@ export class ZaloTemplateOtpDeliveryAdapter implements ParentOtpDeliveryPort {
     }
     if (!validCredential(accessToken)) fail("TOKEN_UNAVAILABLE");
 
+    const first = await this.sendOnce(accessToken, phone, templateId, input.otpCode, trackingId, timeoutMs);
+    if (first === "SUCCESS") return;
+
+    let replacementAccessToken: string;
+    try {
+      replacementAccessToken = await this.accessTokens.refreshAfterProviderTokenRejection(this.context, this.clock().toISOString());
+    } catch {
+      fail("TOKEN_UNAVAILABLE");
+    }
+    if (!validCredential(replacementAccessToken)) fail("TOKEN_UNAVAILABLE");
+    const second = await this.sendOnce(replacementAccessToken, phone, templateId, input.otpCode, trackingId, timeoutMs);
+    if (second !== "SUCCESS") fail("PROVIDER_REJECTED");
+  }
+
+  private async sendOnce(
+    accessToken: string,
+    phone: string,
+    templateId: string,
+    otpCode: string,
+    trackingId: string,
+    timeoutMs: number,
+  ): Promise<"SUCCESS" | "PROVIDER_TOKEN_INVALID"> {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     let response: Response;
@@ -64,7 +87,7 @@ export class ZaloTemplateOtpDeliveryAdapter implements ParentOtpDeliveryPort {
         body: JSON.stringify({
           phone,
           template_id: templateId,
-          template_data: { otp: input.otpCode },
+          template_data: { otp: otpCode },
           tracking_id: trackingId,
         }),
         signal: controller.signal,
@@ -82,12 +105,14 @@ export class ZaloTemplateOtpDeliveryAdapter implements ParentOtpDeliveryPort {
       fail("SEND_FAILED");
     }
     clearTimeout(timeout);
-    if (!response.ok || !/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) fail("PROVIDER_REJECTED");
+    if (!/^application\/json(?:\s*;|$)/i.test(response.headers.get("content-type") ?? "")) fail("PROVIDER_REJECTED");
 
     let parsed: unknown;
     try { parsed = JSON.parse(body); }
     catch { fail("PROVIDER_REJECTED"); }
-    if (!isDocumentedSuccess(parsed)) fail("PROVIDER_REJECTED");
+    if (providerErrorCode(parsed) === "-124") return "PROVIDER_TOKEN_INVALID";
+    if (!response.ok || !isDocumentedSuccess(parsed)) fail("PROVIDER_REJECTED");
+    return "SUCCESS";
   }
 }
 
@@ -125,6 +150,14 @@ function isDocumentedSuccess(value: unknown): boolean {
   const data = value.data;
   if (!boundedString(data.msg_id, 256) || !digits(data.sent_time) || data.sending_mode !== "1" || !isRecord(data.quota)) return false;
   return digits(data.quota.dailyQuota) && digits(data.quota.remainingQuota);
+}
+
+function providerErrorCode(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  const error = value.error;
+  if (typeof error === "number" && Number.isSafeInteger(error)) return String(error);
+  if (typeof error === "string" && error.length >= 1 && error.length <= 32 && error.trim() === error) return error;
+  return null;
 }
 
 function boundedString(value: unknown, maximum: number): value is string {

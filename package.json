@@ -22,6 +22,9 @@
     "verify:module-boundaries": "node scripts/verify-module-boundaries.mjs",
     "verify:runtime-config": "node scripts/verify-runtime-environment-config.mjs",
     "deploy:staging": "node scripts/verify-runtime-environment-config.mjs --require-staging-materialized && wrangler deploy --env staging",
+    "ops:zalo-oa-staging": "node ops/zalo-oa-staging-operator.mjs",
+    "ops:zalo-oa-staging:probe": "node ops/zalo-oa-staging-operator.mjs --probe",
+    "test:ops:zalo-oa-staging": "node --test ops/zalo-oa-staging-operator.node-test.mjs",
     "verify": "npm run lint && npm run typecheck && npm run verify:feature-contracts && npm run verify:migrations:portable && npm run verify:greenfield-rebase && npm run verify:module-boundaries && npm run verify:runtime-config && npm test"
   },
   "devDependencies": {

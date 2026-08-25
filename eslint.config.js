@@ -12,6 +12,7 @@ export default tseslint.config(
       "worker-configuration.d.ts",
       "eslint.config.js",
       "scripts/**",
+      "ops/**/*.mjs",
     ],
   },
   {

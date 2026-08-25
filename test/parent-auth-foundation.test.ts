@@ -2,20 +2,27 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { asParentRequestContext, createRequestContext } from "../src/app/request-context";
 import { GuardianRelationshipService } from "../src/modules/identity/application/guardian-relationship-service";
-import { ParentAuthService } from "../src/modules/identity/application/parent-auth-service";
+import { deriveParentOtpVerifier, ParentAuthService } from "../src/modules/identity/application/parent-auth-service";
 import type { ParentOtpDeliveryPort } from "../src/modules/identity/application/parent-otp-delivery-port";
 import { ParentStudentAccessService } from "../src/modules/identity/application/parent-student-access-service";
 import { ParentUserService } from "../src/modules/identity/application/parent-user-service";
 import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
 import { PARENT_OTP_MAX_ATTEMPTS, PARENT_OTP_PBKDF2_ITERATIONS } from "../src/modules/identity/domain/parent-auth";
 import { LocalParentOtpDeliveryAdapter } from "../src/modules/identity/infrastructure/otp/local-parent-otp-delivery-adapter";
-import type { CanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
 const db = env.DB;
 const at = "2026-08-24T00:00:00.000Z";
 const context = () => createRequestContext("development");
 
 describe("F1C2A Parent OTP challenge", () => {
+  it("matches the standard PBKDF2-HMAC-SHA-256 vector at 100000 iterations", async () => {
+    const salt = Uint8Array.from({ length: 16 }, (_, index) => index);
+    const verifier = await deriveParentOtpVerifier("123456", salt, PARENT_OTP_PBKDF2_ITERATIONS);
+    expect(hex(verifier)).toBe("3e3d2422f00f2cc1d1bad045819bfb8360117d59c588035c4294f3403ac097a5");
+    expect(verifier).toHaveLength(32);
+  });
+
   it("persists a salted expensive verifier, delivers only through the port, and supersedes the prior challenge", async () => {
     const f = await fixture("challenge");
     const first = await f.auth.startParentAuthChallenge(context(), { identifierType: "PHONE", contactValue: `0${f.contact.slice(3)}`, effectiveAt: at });
@@ -24,6 +31,8 @@ describe("F1C2A Parent OTP challenge", () => {
     expect(first.expiresAt).toBe("2026-08-24T00:15:00.000Z");
     expect(firstDelivery.otpCode).toMatch(/^\d{6}$/);
     expect(row).toMatchObject({ attempt_count: 0, max_attempts: 5, verifier_algorithm: "PBKDF2-HMAC-SHA-256", verifier_iterations: PARENT_OTP_PBKDF2_ITERATIONS });
+    expect(String(row?.otp_verifier)).toHaveLength(43);
+    expect(String(row?.otp_salt)).toHaveLength(22);
     expect(row?.otp_verifier).not.toBe(firstDelivery.otpCode);
     expect(JSON.stringify(row)).not.toContain(firstDelivery.otpCode);
 
@@ -112,7 +121,26 @@ describe("F1C2A Parent OTP challenge", () => {
       effectiveAt: "2026-08-24T04:15:00.000Z",
     })).rejects.toMatchObject({ code: "PARENT_AUTH_CHALLENGE_EXPIRED" });
   });
+
+  it("requires a new challenge for a preserved 210000-iteration verifier without invoking PBKDF2", async () => {
+    const f = await fixture("legacy-iterations");
+    const challengeId = createCanonicalId<"parent_auth_challenge">(Date.parse(at));
+    await db.prepare(`INSERT INTO parent_auth_challenges(
+      id,parent_user_id,parent_contact_identifier_id,otp_verifier,otp_salt,verifier_algorithm,verifier_iterations,
+      attempt_count,max_attempts,issued_at,expires_at,created_at,version
+    ) VALUES(?,?,?,?,?,'PBKDF2-HMAC-SHA-256',210000,0,5,?,?,?,1)`).bind(
+      challengeId, f.parent.id, f.contactId, "A".repeat(43), "B".repeat(22), at, "2026-08-24T00:15:00.000Z", at,
+    ).run();
+    const before = await db.prepare("SELECT * FROM parent_auth_challenges WHERE id=?").bind(challengeId).first();
+    await expect(f.auth.verifyParentAuthChallenge(context(), { challengeId, otpCode: "123456", effectiveAt: at }))
+      .rejects.toMatchObject({ code: "PARENT_AUTH_RETRY_REQUIRES_NEW_CHALLENGE" });
+    expect(await db.prepare("SELECT * FROM parent_auth_challenges WHERE id=?").bind(challengeId).first()).toEqual(before);
+  });
 });
+
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 describe("F1C2A Parent session", () => {
   it("consumes once, verifies only the exact contact, returns a 256-bit token once, and stores only its hash", async () => {
