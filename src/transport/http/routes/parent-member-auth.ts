@@ -1,11 +1,10 @@
 import type { RequestContext } from "../../../app/request-context";
-import { createParentOtpDeliveryAdapter } from "../../../integrations/parent-otp/parent-otp-provider-composition";
 import { ParentAuthService } from "../../../modules/identity/application/parent-auth-service";
+import { ParentPinService } from "../../../modules/identity/application/parent-pin-service";
 import type { ParentOtpDeliveryPort } from "../../../modules/identity/application/parent-otp-delivery-port";
 import { ParentStudentAccessService } from "../../../modules/identity/application/parent-student-access-service";
 import { ParentUserService } from "../../../modules/identity/application/parent-user-service";
 import type { ParentAuthChallengeHandle } from "../../../modules/identity/domain/parent-auth";
-import { LocalParentOtpDeliveryAdapter } from "../../../modules/identity/infrastructure/otp/local-parent-otp-delivery-adapter";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../../platform/ids/canonical-id";
@@ -14,18 +13,18 @@ import { MemberPrincipalResolver } from "../../member/member-principal";
 import { boundedObjectBody, exactKeys } from "../bounded-json-body";
 
 const CHALLENGE_PATH = "/v1/parent-auth/challenges";
+const PIN_LOGIN_PATH = "/v1/parent-auth/pin/login";
+const PIN_CHANGE_PATH = "/v1/parent-auth/pin/change";
 const SESSION_PATH = "/v1/member/session";
 const LOGOUT_PATH = "/v1/member/session/logout";
 const STUDENTS_PATH = "/v1/member/students";
 const MAX_AUTH_BODY_BYTES = 4_096;
 
-type ParentMemberAuthEnv = Pick<Env,
-  "DB" | "APP_ENV" | "PARENT_OTP_PROVIDER" | "SPEEDSMS_ACCESS_TOKEN"
-  | "ZALO_APP_ID" | "ZALO_APP_SECRET" | "ZALO_TOKEN_ENCRYPTION_KEY" | "ZALO_PARENT_OTP_TEMPLATE_ID"
->;
+type ParentMemberAuthEnv = Pick<Env, "DB" | "APP_ENV" | "PARENT_PIN_PEPPER">;
 
 export interface ParentMemberAuthDependencies {
   auth: ParentAuthService;
+  pin?: ParentPinService;
   parents: ParentUserService;
   students: ParentStudentAccessService;
   clock: () => Date;
@@ -41,12 +40,38 @@ export async function parentMemberAuth(
   const verifyMatch = /^\/v1\/parent-auth\/challenges\/([0-9a-f-]{36})\/verify$/.exec(url.pathname);
   const studentMatch = /^\/v1\/member\/students\/([0-9a-f-]{36})$/.exec(url.pathname);
   const matched = url.pathname === CHALLENGE_PATH || Boolean(verifyMatch)
+    || url.pathname === PIN_LOGIN_PATH || url.pathname === PIN_CHANGE_PATH
     || url.pathname === SESSION_PATH || url.pathname === LOGOUT_PATH
     || url.pathname === STUDENTS_PATH || Boolean(studentMatch);
   if (!matched) return null;
 
-  const services = dependencies ?? defaultDependencies(env, context);
+  if (!dependencies && (url.pathname === CHALLENGE_PATH || verifyMatch)) {
+    return json({ error: { code: ErrorCode.ParentOtpLoginRetired, message: "Parent OTP login is no longer available" } }, 410);
+  }
+
+  const services = dependencies ?? defaultDependencies(env);
   const effectiveAt = services.clock().toISOString();
+
+  if (url.pathname === PIN_LOGIN_PATH && request.method === "POST") {
+    const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
+    exactKeys(body, ["identifierType", "identifierValue", "pin"]);
+    loginIdentifierType(body.identifierType);
+    const result = await requirePinService(services).login(context, {
+      identifierType: "PHONE",
+      identifierValue: boundedString(body.identifierValue, 32),
+      pin: parentPin(body.pin),
+      effectiveAt,
+    });
+    if (result.authState === "PIN_CHANGE_REQUIRED") return json({ data: result });
+    return json({ data: { authState: result.authState, token: result.token, tokenType: "Bearer", expiresAt: result.expiresAt } });
+  }
+
+  if (url.pathname === PIN_CHANGE_PATH && request.method === "POST") {
+    const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
+    exactKeys(body, ["newPin"]);
+    const result = await requirePinService(services).changePin(context, bearerToken(request.headers.get("authorization")), parentPin(body.newPin), effectiveAt);
+    return json({ data: { authState: "AUTHENTICATED", token: result.token, tokenType: "Bearer", expiresAt: result.expiresAt } });
+  }
 
   if (url.pathname === CHALLENGE_PATH && request.method === "POST") {
     if (env.APP_ENV !== "development" && services.auth.usesDevelopmentOnlyDelivery()) deliveryUnavailable();
@@ -129,25 +154,12 @@ export async function parentMemberAuth(
   methodNotAllowed();
 }
 
-function defaultDependencies(env: ParentMemberAuthEnv, context: RequestContext): ParentMemberAuthDependencies {
+function defaultDependencies(env: ParentMemberAuthEnv): ParentMemberAuthDependencies {
   const clock = () => new Date();
-  const delivery: ParentOtpDeliveryPort = env.APP_ENV === "development"
-    ? new LocalParentOtpDeliveryAdapter(env.APP_ENV)
-    : createParentOtpDeliveryAdapter({
-      db: env.DB,
-      context,
-      config: {
-        provider: env.PARENT_OTP_PROVIDER,
-        speedSmsAccessToken: env.SPEEDSMS_ACCESS_TOKEN,
-        appId: env.ZALO_APP_ID,
-        appSecret: env.ZALO_APP_SECRET,
-        tokenEncryptionKey: env.ZALO_TOKEN_ENCRYPTION_KEY,
-        templateId: env.ZALO_PARENT_OTP_TEMPLATE_ID,
-      },
-      clock,
-    });
+  const delivery: ParentOtpDeliveryPort = { deliver: () => { deliveryUnavailable(); } };
   return {
     auth: new ParentAuthService(env.DB, delivery, clock),
+    ...(env.PARENT_PIN_PEPPER ? { pin: new ParentPinService(env.DB, env.PARENT_PIN_PEPPER, clock) } : {}),
     parents: new ParentUserService(env.DB, clock),
     students: new ParentStudentAccessService(env.DB),
     clock,
@@ -181,6 +193,19 @@ function boundedString(value: unknown, maximumLength: number): string {
 function otp(value: unknown): string {
   if (typeof value !== "string" || !/^\d{6}$/.test(value)) invalid("OTP must contain exactly six decimal digits");
   return value;
+}
+function parentPin(value: unknown): string {
+  if (typeof value !== "string" || !/^\d{6}$/.test(value)) invalid("PIN must contain exactly six decimal digits");
+  return value;
+}
+function bearerToken(value: string | null): string {
+  const match = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(value ?? "");
+  if (!match) throw new DomainError({ code: ErrorCode.ParentPinChangeAuthorizationInvalid, message: "PIN change authorization is invalid", category: "unauthorized", httpStatus: 401 });
+  return match[1]!;
+}
+function requirePinService(services: ParentMemberAuthDependencies): ParentPinService {
+  if (!services.pin) throw new DomainError({ code: ErrorCode.ParentPinConfigurationUnavailable, message: "Parent PIN authentication is unavailable", category: "infrastructure", httpStatus: 503 });
+  return services.pin;
 }
 function canonicalId<T extends string>(value: string) {
   try { return parseCanonicalId<T>(value); } catch (cause) { invalid("Canonical ID is invalid", cause); }

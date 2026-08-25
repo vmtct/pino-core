@@ -15,7 +15,7 @@ Governance version: **2026-08-17**
 | `identity-trial-current` — Parent Student Identity and Trial Current State | [SUPERSEDED](./current/identity-trial.md) | PARTIAL | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `learner-collection` — Learner Collection | [APPROVED](./approved/learner-collection.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `learner-journey` — Learner Journey | [APPROVED](./approved/learner-journey.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
-| `member-authentication` — Member Authentication and Student Context | [APPROVED](./approved/member-authentication.md) | PARTIAL | COMPLETE | **IMPLEMENTING** | [READY_FOR_CODEX](./approved/member-authentication-runtime-handoff-v1.md) |
+| `member-authentication` — Member Authentication and Student Context | [APPROVED](./approved/member-authentication.md) | PARTIAL | COMPLETE | **IMPLEMENTING** | [READY_FOR_CODEX](./approved/member-authentication-runtime-handoff-v2.md) |
 | `member-content-access` — Member Content Access | [APPROVED](./approved/member-content-access.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/member-content-access-runtime-handoff-v1.md) |
 | `member-session-access` — Member Session Access | [SUPERSEDED](./approved/member-session-access.md) | NOT_STARTED | COMPLETE | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `membership-access-booking-current` — Membership Access Booking Current State | [SUPERSEDED](./current/membership-access-booking.md) | PARTIAL | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |

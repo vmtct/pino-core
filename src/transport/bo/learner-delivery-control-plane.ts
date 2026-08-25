@@ -21,6 +21,7 @@ import type {CalendarExclusionReason,CalendarExclusionScope} from "../../modules
 import {DELIVERY_MATERIALIZATION_POLICY} from "../../modules/delivery/domain/materialization-policy";
 import type {BlockKind,DeliveryStatus,DeliveryTopology} from "../../modules/delivery/domain/topology";
 import {OpenStudioMembershipReader} from "../../modules/membership/application/open-studio-membership-reader";
+import {ParentPinService} from "../../modules/identity/application/parent-pin-service";
 import {MEMBERSHIP_RENEWAL_GRACE_POLICY} from "../../modules/membership/domain/commercial";
 import {PIANO_PRACTICE_ACCESS_POLICY} from "../../modules/member-content/domain/member-content";
 import {OpenStudioAdminQueryService} from "../../modules/open-studio/application/open-studio-admin-query-service";
@@ -49,6 +50,9 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
   const centers=new CenterService(new D1CenterRepository(db)),paths=new PathProgramService(db),specialties=new SpecialtyCatalogService(db),syllabi=new SyllabusService(db),piano=new PianoCatalogService(db),spaces=new LearningSpaceService(db),classes=new RunningClassService(db),blocks=new RunningClassBlockService(db),exclusions=new CalendarExclusionService(db),sessions=new SessionService(db),policies=new PolicyResolver(db),policyService=new PolicyService(db,access),policyQueries=new PolicyQueryService(db),openStudioQueries=new OpenStudioAdminQueryService(db),centerAuthority=new OpenStudioCenterAuthorityService(db),listingService=new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),passService=new OpenStudioPassService(db,centerAuthority,new OpenStudioCenterReader(db),new OpenStudioMembershipReader(db),policies);
   const dayOf=await dispatchDayOfLearningTransport(env,context,access,principal,request,"BO");if(dayOf)return dayOf;
   const learnerLifecycle=await dispatchLearnerLifecycleTransport(env,context,access,principal,request);if(learnerLifecycle)return learnerLifecycle;
+
+  const parentPinMatch=/^identity\/parents\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
+  if(method==="POST"&&parentPinMatch){if(Object.keys(body).length!==0)invalid("Parent PIN command body must be empty");await authorize(access,principal,"identity.parent_pin.manage",{});const service=new ParentPinService(db,requiredSecret(env.PARENT_PIN_PEPPER,"PARENT_PIN_PEPPER"));const parentUserId=id<"parent_user">(parentPinMatch[1]!);const result=parentPinMatch[2]==="issue-initial"?await service.issueInitialParentPin(context,parentUserId):await service.resetParentPin(context,parentUserId);return created({command:parentPinMatch[2]==="issue-initial"?"ISSUE_INITIAL_PARENT_PIN":"RESET_PARENT_PIN",temporaryPin:result.temporaryPin,expiresAt:result.expiresAt,credentialVersion:result.credentialVersion});}
 
   if(method==="GET"&&path==="centers"){await authorize(access,principal,"bo.operations.view",{});return ok(await centers.listActiveCenters());}
   const centerMatch=/^centers\/([0-9a-f-]{36})$/.exec(path);
@@ -130,4 +134,5 @@ function deferred(path:string){return path==="sessions"||/^(subscriptions|enroll
 function replayEvidence(request:BoAccessRequest,body:Record<string,unknown>){return commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});}
 function required<T>(value:T|null,subject:string):Promise<T>{if(value===null)notFound(subject);return Promise.resolve(value);}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
+function requiredSecret(value:string|undefined,name:string):string{if(!value)throw new DomainError({code:ErrorCode.ParentPinConfigurationUnavailable,message:`${name} is unavailable`,category:"infrastructure",httpStatus:503});return value;}
 function notFound(subject:string):never{throw new DomainError({code:ErrorCode.NotFound,message:`${subject} was not found`,category:"not_found",httpStatus:404});}

@@ -52,7 +52,7 @@ interface ChallengeRow {
 interface SessionRow {
   id: string;
   parent_user_id: string;
-  source_auth_challenge_id: string;
+  source_auth_challenge_id: string | null;
   issued_at: string;
   expires_at: string;
   revoked_at: string | null;
@@ -163,8 +163,8 @@ export class ParentAuthService {
         WHERE id=? AND parent_user_id=? AND retired_at IS NULL
           AND EXISTS(SELECT 1 FROM parent_auth_challenges WHERE id=? AND consumed_at=? AND version=?)`)
         .bind(at, challenge.parent_contact_identifier_id, challenge.parent_user_id, challenge.id, at, challenge.version + 1),
-      this.db.prepare(`INSERT INTO parent_auth_sessions(id,parent_user_id,source_auth_challenge_id,token_hash,issued_at,expires_at,created_at,version)
-        SELECT ?,?,?,?, ?,?,?,1 WHERE EXISTS(SELECT 1 FROM parent_auth_challenges WHERE id=? AND consumed_at=? AND version=?)`)
+      this.db.prepare(`INSERT INTO parent_auth_sessions(id,parent_user_id,auth_method,source_auth_challenge_id,source_pin_credential_version,source_pin_change_session_id,token_hash,issued_at,expires_at,created_at,version)
+        SELECT ?,?,'OTP',?,NULL,NULL,?, ?,?,?,1 WHERE EXISTS(SELECT 1 FROM parent_auth_challenges WHERE id=? AND consumed_at=? AND version=?)`)
         .bind(sessionId, challenge.parent_user_id, challenge.id, tokenHash, at, expiresAt, at, challenge.id, at, challenge.version + 1),
     ];
     if (contactWasUnverified) {

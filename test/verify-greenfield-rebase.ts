@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0037_parent_auth_pbkdf2_runtime_compatibility.sql");
+assert.equal(migrationNames.at(-1), "0038_parent_pin_authentication.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -20,7 +20,7 @@ verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
-console.log("Verified fresh 0001..0037, representative 0016 -> ... -> 0037, post-A0 -> 0037, populated post-A2 -> 0037, populated post-B1 -> 0037, populated 0030 -> 0037, populated 0034 -> 0037, and populated Parent Auth 0036 -> 0037 paths.");
+console.log("Verified fresh 0001..0038 and representative upgrade paths through Parent PIN authentication.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
@@ -90,6 +90,7 @@ function verifyRepresentativeUpgrade() {
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db, 1);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
@@ -138,6 +139,7 @@ function verifyPostA0Upgrade() {
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db);
   db.close();
 }
@@ -191,6 +193,7 @@ function verifyPopulatedA2Upgrade() {
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db);
   db.close();
 }
@@ -230,6 +233,7 @@ function verifyPostA3Upgrade() {
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db);
   db.close();
 }
@@ -287,6 +291,7 @@ function verifyPopulatedC0Upgrade(){
   db.exec(requiredMigration("0035_open_studio_parent_actor_provenance.sql"));
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   assertF1C3B1Boundary(db);
   assert.equal(scalar(db,"SELECT count(*) FROM parent_users") + scalar(db,"SELECT count(*) FROM parent_contact_identifiers") + scalar(db,"SELECT count(*) FROM guardian_relationships"),identityBeforeAuth);
   assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
@@ -370,6 +375,11 @@ function verifyPopulatedParentAuthCompatibilityUpgrade() {
   for (const [challengeNumber, iterations] of [[706, 99999], [707, 100001], [708, 200000]] as const) {
     assert.throws(() => insertCancelledChallenge(challengeNumber, iterations), /CHECK constraint failed/);
   }
+  db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
+  assert.deepEqual({ ...db.prepare("SELECT auth_method,source_auth_challenge_id,source_pin_credential_version,token_hash FROM parent_auth_sessions WHERE id=?").get(sessionId) }, {
+    auth_method: "OTP", source_auth_challenge_id: challengeId, source_pin_credential_version: null, token_hash: "a".repeat(64),
+  });
+  for (const table of ["parent_pin_credentials", "parent_pin_change_sessions"]) assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table), 1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   db.close();
 }
@@ -521,7 +531,9 @@ function assertE0Boundary(db:DatabaseSync){
 function assertF1C2ABoundary(db:DatabaseSync){
   assertE0Boundary(db);
   for(const table of ["parent_auth_challenges","parent_auth_sessions"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
-  for(const trigger of ["parent_auth_challenge_contact_owner_insert","parent_auth_challenge_update_guard","parent_auth_challenge_delete_guard","parent_auth_session_challenge_owner_insert","parent_auth_session_update_guard","parent_auth_session_delete_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
+  for(const trigger of ["parent_auth_challenge_contact_owner_insert","parent_auth_challenge_update_guard","parent_auth_challenge_delete_guard","parent_auth_session_update_guard","parent_auth_session_delete_guard"])assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,`${trigger} missing`);
+  const pinSchema=scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='parent_pin_credentials'")===1;
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",pinSchema?"parent_auth_session_lineage_insert":"parent_auth_session_challenge_owner_insert"),1,"Parent session lineage trigger missing");
   assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_parent_auth_challenge_one_open_contact'"),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
 }
