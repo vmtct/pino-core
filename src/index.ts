@@ -7,6 +7,7 @@ import type { VerifiedAccessIdentity } from "./modules/access-control/domain/typ
 import { executeBoAccessRequest, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
 import {executeTosLearningRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
 import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOperatorResponse } from "./transport/operations/zalo-oa-operations";
+import { executeParentMemberHttpRequest } from "./transport/member/member-http-transport";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -42,3 +43,8 @@ export class ZaloOaOperationsControlPlane extends WorkerEntrypoint<Env> {
   }
 }
 
+export class ParentMemberControlPlane extends WorkerEntrypoint<Env> {
+  override async fetch(request: Request): Promise<Response> {
+    return executeParentMemberHttpRequest(this.env, request);
+  }
+}
