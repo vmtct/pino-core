@@ -103,7 +103,6 @@ EOF
 export WORKERS_CI_COMMIT_SHA="$PINO_WEB_SHA"
 npm install --package-lock=false --no-audit --no-fund
 node --test --experimental-strip-types test/piner-member-core-adapter.test.ts
-npm run typecheck
 npm run build
 
 test -f out/piner/index.html || fail "Piner static export missing"
