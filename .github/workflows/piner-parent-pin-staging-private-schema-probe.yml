@@ -47,7 +47,8 @@ jobs:
             ]
           }
           JSON
-          PROBE_CONFIG="$RUNNER_TEMP/member-probe.jsonc" node --input-type=module <<'NODE'
+          set +e
+          PROBE_CONFIG="$RUNNER_TEMP/member-probe.jsonc" timeout 60s node --input-type=module <<'NODE'
           import { getPlatformProxy } from "wrangler";
 
           const RPC_TIMEOUT_MS = 20_000;
@@ -68,7 +69,6 @@ jobs:
               persist: false,
               envFiles: [],
             });
-
             const service = platform.env?.PARENT_MEMBER;
             if (!service || typeof service.fetch !== "function") {
               console.log("PRIVATE_MEMBER_BINDING=UNAVAILABLE");
@@ -115,4 +115,11 @@ jobs:
             }
           }
           NODE
+          probe_rc=$?
+          set -e
+          if [ "$probe_rc" -eq 124 ]; then
+            echo 'PRIVATE_MEMBER_PROBE=PLATFORM_PROXY_CONNECT_TIMEOUT'
+            exit 1
+          fi
+          [ "$probe_rc" -eq 0 ] || exit "$probe_rc"
           echo 'Probe used a synthetic non-matching restricted token. It performs no credential/session write and returns no Parent/Student data.'
