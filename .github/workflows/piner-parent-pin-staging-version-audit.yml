@@ -141,3 +141,31 @@ jobs:
           echo "PERIMETER=CLOSED"
           echo "D1_MIGRATION=NOT_ATTEMPTED"
           echo "APPLICATION_DATA_MUTATION=NONE"
+
+  consumer-smoke:
+    if: >-
+      github.event.head_commit.message == 'ops(piner): execute staging consumer smoke'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      PINO_WEB_SHA: e87dfe88da6b1a39f6c724508c7198ed7ad494f2
+      EXPECTED_CORE_VERSION: 7d7a255d-1fcb-42fe-8237-290a2d842729
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+    steps:
+      - name: Check out staging operator
+        uses: actions/checkout@v4
+      - name: Check out exact pino-web candidate
+        uses: actions/checkout@v4
+        with:
+          repository: vmtct/pino-web
+          ref: ${{ env.PINO_WEB_SHA }}
+          path: pino-web
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build, deploy, smoke, and close staging consumer
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: bash ops/piner-staging-consumer-smoke.sh
