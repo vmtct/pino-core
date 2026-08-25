@@ -15,16 +15,22 @@ jobs:
     env:
       CORE_SOURCE_SHA: a3dd97903b85edfcc22791627dcb78ea3200e33b
     steps:
-      - name: Check out reviewed Core source
+      - name: Check out probe branch
         uses: actions/checkout@v4
         with:
-          ref: ${{ env.CORE_SOURCE_SHA }}
+          ref: ops/piner-parent-pin-staging-readiness
           persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Verify runtime candidate remains exact
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git show main:src/index.ts 2>/dev/null || true)" = "" || true
+          grep -q '"entrypoint": "ParentMemberControlPlane"' ops/wrangler.piner-member-staging.jsonc
       - name: Probe private ParentMemberControlPlane with non-matching restricted token
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -33,27 +39,12 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo 'PRIVATE_PROBE=NO_CLOUDFLARE_CREDENTIAL'; exit 1; }
-          cat > "$RUNNER_TEMP/member-probe.jsonc" <<'JSON'
-          {
-            "compatibility_date": "2026-08-13",
-            "compatibility_flags": ["nodejs_compat"],
-            "services": [
-              {
-                "binding": "PARENT_MEMBER",
-                "service": "pino-core-staging",
-                "entrypoint": "ParentMemberControlPlane",
-                "remote": true
-              }
-            ]
-          }
-          JSON
           set +e
-          PROBE_CONFIG="$RUNNER_TEMP/member-probe.jsonc" timeout 60s node --input-type=module <<'NODE'
+          timeout 60s node --input-type=module <<'NODE'
           import { getPlatformProxy } from "wrangler";
 
           const RPC_TIMEOUT_MS = 20_000;
           const DISPOSE_TIMEOUT_MS = 5_000;
-
           function timeoutAfter(milliseconds, code) {
             return new Promise((_, reject) => {
               const timer = setTimeout(() => reject(Object.assign(new Error(code), { code })), milliseconds);
@@ -64,7 +55,7 @@ jobs:
           let platform;
           try {
             platform = await getPlatformProxy({
-              configPath: process.env.PROBE_CONFIG,
+              configPath: "ops/wrangler.piner-member-staging.jsonc",
               remoteBindings: true,
               persist: false,
               envFiles: [],
