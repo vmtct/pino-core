@@ -46,6 +46,23 @@ export async function requireActiveStaffMember(db: D1Database, staffMemberId: Ca
   if (row.status !== "active") throw new Error("WORKFORCE_STAFF_MEMBER_INACTIVE");
 }
 
+/**
+ * Prepare a Workforce-owned commit-time assertion that is a no-op while the StaffMember
+ * is active. If it became inactive after preflight, the self-insert selects that existing
+ * row and deterministically collides with its primary key, aborting the surrounding D1
+ * batch. If the row disappeared, the later Access-owned StaffMember FK aborts the batch.
+ */
+export function prepareActiveStaffMemberCommitGuard(
+  db: D1Database,
+  staffMemberId: CanonicalId<"staff_member">,
+): D1PreparedStatement {
+  return db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)
+    SELECT id,display_label,status,created_at,updated_at
+    FROM workforce_staff_members
+    WHERE id=? AND status<>'active'`)
+    .bind(staffMemberId);
+}
+
 function normalizeProfile(input: StaffProfileInput): unknown[] {
   return [optional(input.email), optional(input.mobile), optional(input.employmentType), optional(input.department), optional(input.roleLabel), optional(input.dateOfBirth), optional(input.gender), optional(input.governmentId), optional(input.governmentIdIssueDate), optional(input.governmentIdIssuePlace), optional(input.legalAddress), optional(input.startDate)];
 }
