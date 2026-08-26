@@ -9,7 +9,7 @@ import type {
   NotionWave1ASource,
 } from "./notion-wave1a-planner";
 
-export type CanonicalPathCode = "little-piner" | "artchitect" | "pianohouse";
+export type CanonicalPathCode = "little-piner-art" | "little-piner-piano" | "artchitect" | "pianohouse";
 
 export interface NotionWave1ACsvBundle {
   studentsCsv: string;
@@ -17,10 +17,12 @@ export interface NotionWave1ACsvBundle {
   subscriptionsCsv: string;
   billsCsv: string;
   pathProgramsCsv: string;
+  productPlansCsv?: string;
 }
 
 export interface NotionWave1ACanonicalCrosswalk {
-  pathPrograms: Readonly<Record<string, CanonicalPathCode | null>>;
+  asOfLocalDate: string;
+  pathPrograms?: Readonly<Record<string, CanonicalPathCode | null>>;
   productPlans: Readonly<Record<string, {
     displayName: string;
     weeklySessionCommitment: number | null;
@@ -29,6 +31,7 @@ export interface NotionWave1ACanonicalCrosswalk {
     price?: number | null;
   }>>;
   subscriptionCutoverUnits?: Readonly<Record<string, number | null>>;
+  subscriptionCadenceOverrides?: Readonly<Record<string, number | null>>;
   studentBirthDateOverrides?: Readonly<Record<string, string | null>>;
 }
 
@@ -44,7 +47,7 @@ export interface NotionWave1ACsvAudit {
   unresolvedPathProgramPageIds: readonly string[];
   unresolvedProductPlanPageIds: readonly string[];
   subscriptionsMissingCutoverUnits: readonly string[];
-  suspiciousStudentBirthDatePageIds: readonly string[];
+  studentYearOnlyBirthPageIds: readonly string[];
   discardedLeadOnlyParentPageIds: readonly string[];
 }
 
@@ -56,7 +59,8 @@ export interface NotionWave1ACsvBuildResult {
 type CsvRow = Readonly<Record<string, string>>;
 
 const CANONICAL_PATH_TO_SOURCE: Readonly<Record<CanonicalPathCode, NotionRootPath>> = {
-  "little-piner": "Little Piner",
+  "little-piner-art": "Little Piner Art",
+  "little-piner-piano": "Little Piner Piano",
   artchitect: "Architect",
   pianohouse: "PianoHouse",
 };
@@ -80,19 +84,20 @@ export function buildNotionWave1ASourceFromCsv(
   const subscriptionRows = parseCsv(bundle.subscriptionsCsv);
   const billRows = parseCsv(bundle.billsCsv);
   const pathRows = parseCsv(bundle.pathProgramsCsv);
+  const productPlanRows = bundle.productPlansCsv ? parseCsv(bundle.productPlansCsv) : [];
 
-  const suspiciousStudentBirthDatePageIds: string[] = [];
+  const studentYearOnlyBirthPageIds: string[] = [];
   const discardedLeadOnlyParentPageIds: string[] = [];
-  const students = studentRows.map((row) => parseStudent(row, crosswalk, suspiciousStudentBirthDatePageIds));
+  const students = studentRows.map((row) => parseStudent(row, crosswalk, studentYearOnlyBirthPageIds));
   const referencedParentIds = new Set(students.flatMap((row) => row.parentPageIds).map(compactId));
   const parents = parentRows
     .filter((row) => keepParentRow(row, referencedParentIds, discardedLeadOnlyParentPageIds))
     .map(parseParent);
   const pathPrograms = pathRows.map((row) => parsePathProgram(row, crosswalk));
   const bills = billRows.map(parseBill);
-  const subscriptions = subscriptionRows.map((row) => parseSubscription(row, crosswalk));
   const referencedProductPlanIds = distinct(bills.flatMap((row) => row.productPlanPageIds));
-  const productPlans = productPlanFacts(crosswalk, referencedProductPlanIds);
+  const productPlans = productPlanFacts(productPlanRows, crosswalk, referencedProductPlanIds);
+  const subscriptions = subscriptionRows.map((row) => parseSubscription(row, crosswalk, bills, productPlans));
 
   const unresolvedProductPlanPageIds = referencedProductPlanIds
     .filter((pageId) => crosswalk.productPlans[compactId(pageId)] === undefined)
@@ -132,7 +137,7 @@ export function buildNotionWave1ASourceFromCsv(
       unresolvedPathProgramPageIds,
       unresolvedProductPlanPageIds,
       subscriptionsMissingCutoverUnits,
-      suspiciousStudentBirthDatePageIds: suspiciousStudentBirthDatePageIds.sort(),
+      studentYearOnlyBirthPageIds: studentYearOnlyBirthPageIds.sort(),
       discardedLeadOnlyParentPageIds: discardedLeadOnlyParentPageIds.sort(),
     },
   };
@@ -141,25 +146,20 @@ export function buildNotionWave1ASourceFromCsv(
 function parseStudent(
   row: CsvRow,
   crosswalk: NotionWave1ACanonicalCrosswalk,
-  suspicious: string[],
+  yearOnly: string[],
 ): NotionStudentSourceRecord {
   const pageId = legacyPageId(row);
   const rawBirthDate = optionalField(row, "Date of Birth");
   const override = crosswalk.studentBirthDateOverrides?.[compactId(pageId)];
   let birthDate: string | null;
   if (override !== undefined) {
-    birthDate = override === null ? null : parseDate(override, "STUDENT_BIRTH_DATE_OVERRIDE");
+    birthDate = override === null ? null : yearOnlyDate(parseDate(override, "STUDENT_BIRTH_DATE_OVERRIDE"));
   } else if (rawBirthDate) {
-    const parsed = parseDate(rawBirthDate, "STUDENT_BIRTH_DATE");
-    if (parsed.endsWith("-01-01")) {
-      birthDate = null;
-      suspicious.push(pageId);
-    } else {
-      birthDate = parsed;
-    }
+    birthDate = yearOnlyDate(parseDate(rawBirthDate, "STUDENT_BIRTH_DATE"));
   } else {
     birthDate = null;
   }
+  if (birthDate) yearOnly.push(pageId);
 
   return {
     pageId,
@@ -167,6 +167,7 @@ function parseStudent(
     updatedTime: null,
     name: requiredField(row, "Student Name"),
     birthDate,
+    birthPrecision: birthDate ? "YEAR_ONLY" : undefined,
     parentPageIds: relationIds(optionalField(row, "Parents ", "Parents")),
     subscriptionPageIds: relationIds(optionalField(row, "Subscription Plan")),
   };
@@ -194,8 +195,8 @@ function parseParent(row: CsvRow): NotionParentSourceRecord {
     createdTime: parseExportInstant(optionalField(row, "Created Time")),
     updatedTime: parseExportInstant(optionalField(row, "Last edited time", "Modified Time")),
     name: requiredField(row, "Name"),
-    mobile: nullable(optionalField(row, "Mobile")),
-    phoneNormalized: nullable(optionalField(row, "Phone Normalized")),
+    mobile: nullablePhone(optionalField(row, "Mobile")),
+    phoneNormalized: nullablePhone(optionalField(row, "Phone Normalized")),
     identityStatus: nullable(optionalField(row, "Identity Status")),
     studentPageIds: relationIds(optionalField(row, "Students")),
     billPageIds: relationIds(optionalField(row, "Bills")),
@@ -208,7 +209,7 @@ function parsePathProgram(
   crosswalk: NotionWave1ACanonicalCrosswalk,
 ): NotionPathProgramSourceRecord {
   const pageId = legacyPageId(row);
-  const mapping = crosswalk.pathPrograms[compactId(pageId)];
+  const mapping = canonicalPathForRow(row, crosswalk.pathPrograms?.[compactId(pageId)]);
   return {
     pageId,
     createdTime: null,
@@ -238,9 +239,19 @@ function parseBill(row: CsvRow): NotionBillSourceRecord {
 function parseSubscription(
   row: CsvRow,
   crosswalk: NotionWave1ACanonicalCrosswalk,
+  bills: readonly NotionBillSourceRecord[],
+  productPlans: readonly NotionProductPlanSourceRecord[],
 ): NotionSubscriptionSourceRecord {
   const pageId = legacyPageId(row);
   const explicitUnits = crosswalk.subscriptionCutoverUnits?.[compactId(pageId)];
+  const billIds = relationIds(optionalField(row, "Bills"));
+  const cadenceOverride = crosswalk.subscriptionCadenceOverrides?.[compactId(pageId)];
+  const cadence = cadenceOverride ?? commercialCadence(billIds, bills, productPlans);
+  const scheduleLabels = splitLabels(optionalField(row, "Schedule"));
+  const endDate = parseNullableDate(optionalField(row, "End Date"), "SUBSCRIPTION_END_DATE");
+  const derivedUnits = explicitUnits === undefined
+    ? deriveRemainingUnits(crosswalk.asOfLocalDate, endDate, scheduleLabels, cadence)
+    : explicitUnits;
   return {
     pageId,
     createdTime: null,
@@ -248,39 +259,46 @@ function parseSubscription(
     name: requiredField(row, "Name"),
     studentPageIds: relationIds(optionalField(row, "Student")),
     learningPathPageIds: relationIds(optionalField(row, "Learning Path")),
-    billPageIds: relationIds(optionalField(row, "Bills")),
-    scheduleLabels: splitLabels(optionalField(row, "Schedule")),
+    billPageIds: billIds,
+    scheduleLabels,
     startTime: parseClockNumber(optionalField(row, "Start time")),
     endTime: parseClockNumber(optionalField(row, "End time")),
     startDate: parseNullableDate(optionalField(row, "Start Date"), "SUBSCRIPTION_START_DATE"),
-    endDate: parseNullableDate(optionalField(row, "End Date"), "SUBSCRIPTION_END_DATE"),
+    endDate,
     actionLabel: nullable(optionalField(row, "Action")),
     // Notion `Remaining` is a date-derived formula in the current workspace.
     // It is deliberately ignored. Only an explicitly reviewed cutover balance
     // may become canonical Service Units.
-    remainingUnits: explicitUnits === undefined ? null : explicitUnits,
+    remainingUnits: derivedUnits,
+    weeklySessionCommitmentOverride: cadenceOverride,
   };
 }
 
 function productPlanFacts(
+  rows: readonly CsvRow[],
   crosswalk: NotionWave1ACanonicalCrosswalk,
   referencedPageIds: readonly string[],
 ): NotionProductPlanSourceRecord[] {
+  const rowById = new Map(rows.map((row) => [legacyPageId(row), row]));
   const ids = distinct([
+    ...rowById.keys(),
     ...Object.keys(crosswalk.productPlans).map(notionPageId),
     ...referencedPageIds.map(notionPageId),
   ]);
   return ids.map((pageId) => {
     const mapping = crosswalk.productPlans[compactId(pageId)];
+    const row = rowById.get(pageId);
+    const lengthWeeks = mapping?.lengthWeeks ?? parseNumber(optionalField(row ?? {}, "Length (Week)"));
+    const sourceCadence = parseNumber(optionalField(row ?? {}, "Session/Week"));
     return {
       pageId,
       createdTime: null,
       updatedTime: null,
-      name: mapping?.displayName ?? pageId,
-      lengthWeeks: mapping?.lengthWeeks ?? null,
-      sessionPerWeek: mapping?.weeklySessionCommitment ?? null,
+      name: mapping?.displayName ?? (optionalField(row ?? {}, "Name") || pageId),
+      lengthWeeks,
+      sessionPerWeek: mapping?.weeklySessionCommitment ?? sourceCadence ?? (lengthWeeks === 12 ? 2 : null),
       sessionUnits: mapping?.originalPurchasedUnits ?? null,
-      price: mapping?.price ?? null,
+      price: mapping?.price ?? parseNumber(optionalField(row ?? {}, "Price")),
     };
   });
 }
@@ -469,6 +487,69 @@ function optionalField(row: CsvRow, ...headers: string[]): string {
 function nullable(value: string): string | null {
   return value.trim() || null;
 }
+
+function nullablePhone(value: string): string | null {
+  const normalized = value.trim();
+  return !normalized || /^0(?:\.0+)?$/.test(normalized) ? null : normalized;
+}
+
+function yearOnlyDate(value: string): string {
+  return `${value.slice(0, 4)}-01-01`;
+}
+
+function canonicalPathForRow(row: CsvRow, reviewed: CanonicalPathCode | null | undefined): CanonicalPathCode | null {
+  const family = optionalField(row, "Path").trim();
+  const name = optionalField(row, "Name").trim().toLocaleLowerCase("vi-VN").replace(/\s+/g, " ");
+  let derived: CanonicalPathCode | null = null;
+  if (family === "Architect") derived = "artchitect";
+  else if (family === "PianoHouse") derived = "pianohouse";
+  else if (family === "Little Piner" && name === "mầm non - hội họa") derived = "little-piner-art";
+  else if (family === "Little Piner" && name === "mầm non - piano") derived = "little-piner-piano";
+  if (reviewed !== undefined && reviewed !== derived) throw new Error("NOTION_WAVE1A_CSV_PATH_REVIEW_CONFLICT");
+  return derived;
+}
+
+function commercialCadence(
+  billIds: readonly string[],
+  bills: readonly NotionBillSourceRecord[],
+  productPlans: readonly NotionProductPlanSourceRecord[],
+): number | null {
+  if (billIds.length !== 1) return null;
+  const bill = bills.find((candidate) => candidate.pageId === billIds[0]);
+  if (!bill || bill.productPlanPageIds.length !== 1) return null;
+  return productPlans.find((candidate) => candidate.pageId === bill.productPlanPageIds[0])?.sessionPerWeek ?? null;
+}
+
+export function deriveRemainingUnits(
+  asOfLocalDate: string,
+  endDate: string | null,
+  scheduleLabels: readonly string[],
+  weeklySessionCommitment: number | null,
+): number | null {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(asOfLocalDate) || !endDate) return null;
+  if (!Number.isInteger(weeklySessionCommitment) || weeklySessionCommitment === null || weeklySessionCommitment <= 0) return null;
+  const weekdays = distinct(scheduleLabels.map((label) => WEEKDAY[label] ?? 0));
+  if (weekdays.includes(0) || weekdays.length !== weeklySessionCommitment) return null;
+  const start = new Date(`${asOfLocalDate}T00:00:00.000Z`);
+  const end = new Date(`${endDate}T00:00:00.000Z`);
+  if (Number.isNaN(start.valueOf()) || Number.isNaN(end.valueOf()) || end < start) return null;
+  let remaining = 0;
+  for (const date = new Date(start); date <= end; date.setUTCDate(date.getUTCDate() + 1)) {
+    const isoWeekday = date.getUTCDay() === 0 ? 7 : date.getUTCDay();
+    if (weekdays.includes(isoWeekday)) remaining += 1;
+  }
+  return remaining;
+}
+
+const WEEKDAY: Readonly<Record<string, number>> = {
+  Monday: 1, "Thứ 2": 1,
+  Tuesday: 2, "Thứ 3": 2,
+  Wednesday: 3, "Thứ 4": 3,
+  Thursday: 4, "Thứ 5": 4,
+  Friday: 5, "Thứ 6": 5,
+  Saturday: 6, "Thứ 7": 6,
+  Sunday: 7, "Chủ Nhật": 7,
+};
 
 function distinct<T>(values: readonly T[]): T[] {
   return [...new Set(values)];

@@ -18,13 +18,13 @@ The planner is read-only. It inventories normalized source records, computes a s
 ## Fail-closed decisions
 
 - Lead-only Parent rows are deferred rather than promoted into authenticated Parent principals.
-- Missing Student DOB blocks canonical Student creation; age is never used to fabricate birth facts.
-- Notion Path Program rows do not become root Paths. `Path` derives umbrella `little-piner`, `artchitect`, or `pianohouse`; individual rows remain source catalog provenance.
+- Missing Student birth year blocks canonical Student creation; every present Notion DOB is reduced to trusted year-only precision.
+- Notion Path Program rows do not become root Paths. `Path` identifies the family; the exact Little Piner source name splits Art and Piano into the four approved canonical codes.
 - Studio does not own physical Learning Space capacity, so an unmapped Studio is blocked until explicit Learning Space capacity exists.
 - Notion Running Class `Capacity` is not silently interpreted as both Core optimal and hard capacity. New Running Class creation remains blocked until that semantic is approved; previously mapped rows may be reused.
 - A multi-day Notion Running Class expands into one derived source key per weekday, matching Core's one-weekday Running Class invariant.
-- Product Plan `Session/Week` is the commercial cadence authority. If Subscription operational schedule count disagrees, the Subscription is CONFLICT rather than choosing one side.
-- Cutover units require an explicit `remainingUnits`; dates are not used to reconstruct consumed history.
+- Product Plan `Session/Week` is the commercial cadence authority, with reviewed row overrides and a 2/week fallback for the legacy 12-week plan. If schedule evidence is ambiguous, the Subscription is blocked.
+- Notion `Remaining` is ignored. Cutover units count scheduled sessions from the as-of date through the last scheduled session in the final learning week, inclusive.
 - Bills are deferred because payment/invoice accounting is outside the current Core commercial spine.
 - House Membership is deferred because Core requires qualifying Attendance provenance and Wave 1A does not fabricate Attendance.
 - Guardian relations imported from Notion are non-primary unless source evidence later proves primary authority.

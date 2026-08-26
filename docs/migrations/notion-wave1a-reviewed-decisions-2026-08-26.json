@@ -1,0 +1,49 @@
+{
+  "asOfLocalDate": "2026-08-26",
+  "cadenceOverrides": {
+    "39f8156e326f80a687e2df5a91aedd85": {
+      "weeklySessionCommitment": 3,
+      "basis": "FOUNDER_REVIEW_XUAN_THAO_3_PER_WEEK"
+    }
+  },
+  "subscriptionSplits": {
+    "3a08156e326f80448b96fd62f504164b": [
+      {
+        "suffix": "little-piner-art",
+        "displayName": "Bảo Trân — Little Piner Art",
+        "pathCode": "little-piner-art",
+        "scheduleLabels": ["Monday", "Wednesday"],
+        "weeklySessionCommitment": 2,
+        "basis": "FOUNDER_REVIEW_BAO_TRAN_ART_2_PER_WEEK"
+      },
+      {
+        "suffix": "little-piner-piano",
+        "displayName": "Bảo Trân — Little Piner Piano",
+        "pathCode": "little-piner-piano",
+        "scheduleLabels": ["Friday"],
+        "weeklySessionCommitment": 1,
+        "basis": "FOUNDER_REVIEW_BAO_TRAN_PIANO_1_PER_WEEK"
+      }
+    ]
+  },
+  "deferredSubscriptionPageIds": {
+    "3ba8156e326f81fc8b25ed82c1ae7589": "E2E mock row is test data, not a real commercial Subscription."
+  },
+  "deferredStudentPageIds": {
+    "3ba8156e326f81ddb782da361235c326": "E2E mock row is test data, not a real Student."
+  },
+  "deferredParentPageIds": {
+    "3ba8156e326f81799925c9d3b8dba679": "E2E mock row is test data, not a real Parent."
+  },
+  "reviewFindings": [
+    {
+      "severity": "WARNING",
+      "entityKind": "subscription",
+      "sourceKey": "3a08156e326f80448b96fd62f504164b",
+      "sourceName": "Bảo Trân - 180926",
+      "code": "BAO_TRAN_WEEKDAY_ALLOCATION_INFERRED",
+      "detail": "Founder approved Art 2/week plus Piano 1/week. Monday/Wednesday are allocated to Art from Bảo Trân's prior Art schedule; residual Friday is allocated to Piano.",
+      "resolution": "Verify weekday allocation before executing the production cutover."
+    }
+  ]
+}

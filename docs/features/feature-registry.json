@@ -935,7 +935,8 @@
       "title": "Recurring Learning Commercial Spine",
       "specPath": "docs/features/approved/recurring-learning-commercial-spine.md",
       "supplementalPaths": [
-        "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md"
+        "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
+        "docs/founder-notion-wave1a-cutover-amendment-2026-08-26.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "NOT_STARTED",

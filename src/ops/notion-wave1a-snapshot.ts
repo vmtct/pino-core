@@ -235,7 +235,8 @@ function booleanValue(value: unknown, label: string): boolean {
 
 function rootPathValue(value: unknown, label: string): NotionRootPath | null {
   if (value === null) return null;
-  if (value === "Little Piner" || value === "Architect" || value === "PianoHouse") return value;
+  if (value === "Little Piner") return null;
+  if (value === "Little Piner Art" || value === "Little Piner Piano" || value === "Architect" || value === "PianoHouse") return value;
   invalid(label);
 }
 
