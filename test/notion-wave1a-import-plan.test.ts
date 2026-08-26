@@ -12,7 +12,7 @@ const sourceId = (prefix: string, value: number) => `${prefix}${value.toString(1
 function csv(rows: Record<string, string | number | null>[]): string {
   if (!rows.length) return "";
   const headers = Object.keys(rows[0]!);
-  const q = (value: unknown) => {
+  const q = (value: string | number | null | undefined) => {
     const text = value === null || value === undefined ? "" : String(value);
     return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
   };
