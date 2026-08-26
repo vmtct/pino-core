@@ -1,0 +1,173 @@
+name: Workforce Onboarding Staging Verify
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: write
+
+concurrency:
+  group: workforce-onboarding-staging-verify
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event.issue.title == '[GPT] Workforce onboarding staging verify' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CORE_STAGING_WORKER: pino-core-staging
+
+    steps:
+      - name: Validate Founder staging request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail_request() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "WORKFORCE_ONBOARDING_STAGING_VERIFY: **REJECTED**\n\n$1\n\nNo staging or production mutation was attempted."
+            exit 1
+          }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail_request "Issue body must contain exactly one `CORE_SHA: <40-hex-sha>` line."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          grep -Eq '^CONFIRM:[[:space:]]*VERIFY_STAGING[[:space:]]*$' <<<"$ISSUE_BODY" || fail_request "Issue body must contain `CONFIRM: VERIFY_STAGING`."
+          main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail_request "Cannot resolve current main HEAD."
+          [ "$core_sha" = "$main_sha" ] || fail_request "Requested SHA is not current main. Requested: `$core_sha`; current main: `$main_sha`."
+          prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${repo}/commits/${core_sha}/pulls")" || fail_request "Cannot resolve merged-PR provenance."
+          jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' <<<"$prs" >/dev/null || fail_request "Current main HEAD is not proven to be a merged PR into main."
+          ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || fail_request "Cannot read CI for requested SHA."
+          jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' <<<"$ci" >/dev/null || fail_request "No successful completed main CI exists for this SHA."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+          echo "SHORT_SHA=${core_sha:0:12}" >> "$GITHUB_ENV"
+
+      - name: Check out exact reviewed Core SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Re-run exact source validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci
+          npm run types
+          npm run migrate:local
+          npm run verify
+
+      - name: Verify staging perimeter and bindings before mutation
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN:-}" -H "Content-Type: application/json")
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments" "${auth[@]}")"
+          old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          [ -n "$old_version" ] || { echo "Cannot resolve active staging Core version" >&2; exit 1; }
+          settings="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/settings" "${auth[@]}")"
+          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER; do
+            jq -e --arg b "$binding" '[.result.bindings[]?.name] | index($b) != null' <<<"$settings" >/dev/null || { echo "Missing staging binding: $binding" >&2; exit 1; }
+          done
+          domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")"
+          jq -e --arg s "$CORE_STAGING_WORKER" '[.result[]? | select(.service == $s)] | length == 0' <<<"$domains" >/dev/null || { echo "Staging Core unexpectedly owns a custom domain" >&2; exit 1; }
+          subdomain="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/subdomain" "${auth[@]}")"
+          jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null || { echo "Staging Core workers.dev or previews are enabled" >&2; exit 1; }
+          echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
+
+      - name: Apply pending Core migrations to staging only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler d1 migrations apply pino-core-staging --env staging --remote
+
+      - name: Upload and promote exact staging Core version
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          upload="$RUNNER_TEMP/staging-version-upload.ndjson"
+          rm -f "$upload"
+          WRANGLER_OUTPUT_FILE_PATH="$upload" npx wrangler versions upload --env staging --tag "workforce-onboarding-staging-${SHORT_SHA}" --message "Workforce onboarding staging ${CORE_SHA}" >/dev/null
+          version_id="$(jq -r 'select(.type == "version-upload") | .version_id // empty' "$upload" | tail -1)"
+          [ -n "$version_id" ] || { echo "No staging version ID returned" >&2; exit 1; }
+          echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
+          detail="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/versions/${version_id}")"
+          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER; do
+            jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$detail" >/dev/null || { echo "Uploaded staging version lost binding: $binding" >&2; exit 1; }
+          done
+          npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
+          current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
+          [ "$active" = "$version_id" ] || { echo "Exact staging version is not active at 100%" >&2; exit 1; }
+
+      - name: Run private BO staging probe
+        id: probe
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          CORE_SHA="$CORE_SHA" node ops/workforce-onboarding-staging-probe.ts | tee "$RUNNER_TEMP/workforce-onboarding-staging-probe.json"
+          jq -e '.status == "PASS" and .recordOnlyReplay == true and .withAccessReplay == true and .provisionExistingReplay == true and .zeroRoleDeniedBeforeWrite == true and .staffProjectionPiiSafe == true' "$RUNNER_TEMP/workforce-onboarding-staging-probe.json" >/dev/null
+
+      - name: Verify staging perimeter after probe
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")"
+          jq -e --arg s "$CORE_STAGING_WORKER" '[.result[]? | select(.service == $s)] | length == 0' <<<"$domains" >/dev/null
+          subdomain="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/subdomain" "${auth[@]}")"
+          jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null
+
+      - name: Report staging PASS
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_ONBOARDING_STAGING_VERIFY: **PASS**\n\n- Core source: `${CORE_SHA}`\n- Staging Worker: `${CORE_STAGING_WORKER}`\n- Staging version: `${{ steps.deploy.outputs.version_id }}` at 100%\n- Pending D1 migrations applied to staging only\n- Private BO RPC: PASS\n- Support reads: PASS\n- Record-only + exact replay: PASS\n- Staff + Access + exact replay: PASS\n- Provision existing Staff + exact replay: PASS\n- Zero-role denied before Staff write: PASS\n- Broad Staff projection PII check: PASS\n- workers.dev / previews: disabled\n- Custom domains: none\n\nNo production Worker, production D1, production route/domain, production Access policy, or real production Staff was changed."
+
+      - name: Roll back staging runtime on failure
+        if: failure() && steps.deploy.outputs.version_id != '' && steps.preflight.outputs.old_version != ''
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set +e
+          npx wrangler versions deploy "${{ steps.preflight.outputs.old_version }}@100%" --env staging -y >/dev/null
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_ONBOARDING_STAGING_VERIFY: **FAIL_SAFE**\n\nThe prior staging runtime version was restored after a failed staging deploy/probe. Staging D1 migrations are intentionally not reverse-applied. No production resource was authorized or changed."
