@@ -10,7 +10,7 @@ authority: Direct Founder decisions for the Notion to Core Wave 1A cutover
 
 This amendment is implementation authority for the bounded, non-production Notion migration tooling and the canonical Student DOB precision extension below.
 
-1. Notion Student DOB contributes only its year. Core stores it as `birth_precision = YEAR_ONLY` with null month and day. A later verified fact may enrich `YEAR_ONLY -> YEAR_MONTH | FULL_DATE`; precision may not be downgraded and known facts may not be silently corrected.
+1. Notion Student DOB contributes only its year. Core stores it as `birth_precision = YEAR_ONLY` with null month and day. A Student with no source birth year remains importable with `birth_precision = UNKNOWN` and all birth fields null; this is a non-blocking manual-reconciliation warning, never a fabricated year. A later verified fact may enrich `UNKNOWN | YEAR_ONLY -> YEAR_MONTH | FULL_DATE`; precision may not be downgraded and known facts may not be silently corrected.
 2. Parent phone values `0` and `0.0` are missing contact data, not invalid phone blockers. Parent identity may still migrate; authentication remains unavailable until a real contact identifier exists.
 3. The only canonical Path codes in this cutover are `little-piner-art`, `little-piner-piano`, `artchitect`, and `pianohouse`. The Notion `Path` property identifies the family. Little Piner is split only by the source row name `Mầm Non - Hội Họa` or `Mầm non - Piano`.
 4. A legacy 12-week Product Plan has a commitment of 2 sessions per week.

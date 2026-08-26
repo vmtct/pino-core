@@ -79,7 +79,7 @@ Reconciliation may retain:
 
 `student_profiles` requires at least birth year + month. The current canonical schema supports `YEAR_MONTH` and `FULL_DATE`, but the Notion export does not distinguish a real January 1 birthday from a year-only placeholder.
 
-For this migration, exported `01/01/YYYY` values are therefore treated as `STUDENT_BIRTH_DATE_PRECISION_UNVERIFIED` unless explicitly overridden/reviewed. Missing DOB is `STUDENT_BIRTH_DATE_REQUIRED`. No age/date arithmetic may fabricate month or day.
+For this migration, every exported DOB contributes only its trusted year and is staged as `YEAR_ONLY`; month/day are discarded. A missing DOB is staged as canonical `UNKNOWN` with null year/month/day and emits the non-blocking `STUDENT_BIRTH_YEAR_RECONCILIATION_REQUIRED` warning for a later manual workflow. No age/date arithmetic may fabricate any birth fact.
 
 ## Guardian rule
 

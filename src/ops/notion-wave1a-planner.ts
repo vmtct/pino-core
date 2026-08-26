@@ -332,11 +332,11 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
   for (const row of source.students) {
     const mapping = mappings.find(row.pageId, "student_profile");
     const birth = row.birthDate ? parseBirthDate(row.birthDate, row.birthPrecision ?? "FULL_DATE", inventory.asOfLocalDate) : null;
-    const issues = birth ? [] : [issue("STUDENT_BIRTH_YEAR_REQUIRED", "BLOCKER", "Core Student Profile requires a trustworthy birth year; age is never used to fabricate it.")];
-    const action: Wave1AAction = birth ? (mapping ? "REUSE" : "CREATE") : "BLOCKED";
+    const issues = birth ? [] : [issue("STUDENT_BIRTH_YEAR_RECONCILIATION_REQUIRED", "WARNING", "Student remains canonical with UNKNOWN birth precision; no year is fabricated.")];
+    const action: Wave1AAction = mapping ? "REUSE" : "CREATE";
     const item = planItem(
       `student:${row.pageId}`, "student_profile", row.pageId, action, mapping?.canonicalId ?? null, row.pageId, [], issues,
-      { displayName: row.name, ...(birth ?? {}), status: "ACTIVE" },
+      { displayName: row.name, ...(birth ?? { birthYear: null, birthMonth: null, birthDay: null, birthPrecision: "UNKNOWN" }), status: "ACTIVE" },
     );
     items.push(item);
     studentPlans.set(row.pageId, item);

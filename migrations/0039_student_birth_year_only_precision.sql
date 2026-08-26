@@ -5,21 +5,23 @@ PRAGMA legacy_alter_table = ON;
 CREATE TABLE student_profiles_v39 (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id) = 36 AND lower(id) = id AND substr(id, 15, 1) = '7'),
   display_name TEXT NOT NULL CHECK (length(trim(display_name)) BETWEEN 1 AND 160),
-  birth_year INTEGER NOT NULL CHECK (birth_year BETWEEN 1900 AND 2100),
+  birth_year INTEGER CHECK (birth_year IS NULL OR birth_year BETWEEN 1900 AND 2100),
   birth_month INTEGER CHECK (birth_month IS NULL OR birth_month BETWEEN 1 AND 12),
   birth_day INTEGER,
-  birth_precision TEXT NOT NULL CHECK (birth_precision IN ('YEAR_ONLY', 'YEAR_MONTH', 'FULL_DATE')),
+  birth_precision TEXT NOT NULL CHECK (birth_precision IN ('UNKNOWN', 'YEAR_ONLY', 'YEAR_MONTH', 'FULL_DATE')),
   status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'INACTIVE', 'ARCHIVED')),
   source_registration_id TEXT CHECK (source_registration_id IS NULL OR (length(source_registration_id) = 36 AND lower(source_registration_id) = source_registration_id AND substr(source_registration_id, 15, 1) = '7')),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   version INTEGER NOT NULL CHECK (version >= 1),
   CHECK (
-    (birth_precision = 'YEAR_ONLY' AND birth_month IS NULL AND birth_day IS NULL)
+    (birth_precision = 'UNKNOWN' AND birth_year IS NULL AND birth_month IS NULL AND birth_day IS NULL)
     OR
-    (birth_precision = 'YEAR_MONTH' AND birth_month BETWEEN 1 AND 12 AND birth_day IS NULL)
+    (birth_precision = 'YEAR_ONLY' AND birth_year IS NOT NULL AND birth_month IS NULL AND birth_day IS NULL)
     OR
-    (birth_precision = 'FULL_DATE' AND birth_month BETWEEN 1 AND 12 AND birth_day BETWEEN 1 AND CASE
+    (birth_precision = 'YEAR_MONTH' AND birth_year IS NOT NULL AND birth_month BETWEEN 1 AND 12 AND birth_day IS NULL)
+    OR
+    (birth_precision = 'FULL_DATE' AND birth_year IS NOT NULL AND birth_month BETWEEN 1 AND 12 AND birth_day BETWEEN 1 AND CASE
       WHEN birth_month IN (1, 3, 5, 7, 8, 10, 12) THEN 31
       WHEN birth_month IN (4, 6, 9, 11) THEN 30
       WHEN birth_month = 2 AND (birth_year % 400 = 0 OR (birth_year % 4 = 0 AND birth_year % 100 <> 0)) THEN 29
@@ -45,7 +47,7 @@ END;
 
 CREATE TRIGGER student_birth_fact_correction_guard
 BEFORE UPDATE OF birth_year, birth_month, birth_day, birth_precision ON student_profiles
-WHEN NEW.birth_year <> OLD.birth_year
+WHEN (OLD.birth_year IS NOT NULL AND NEW.birth_year IS NOT OLD.birth_year)
   OR (OLD.birth_precision = 'YEAR_MONTH' AND (
     NEW.birth_precision NOT IN ('YEAR_MONTH', 'FULL_DATE')
     OR NEW.birth_month IS NOT OLD.birth_month

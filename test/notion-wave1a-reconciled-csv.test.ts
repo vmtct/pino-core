@@ -155,6 +155,28 @@ describe("Notion Wave 1A reconciled canonical CSV staging", () => {
     expect(reconciled.tables.subscriptions[0]?.blocker_codes).not.toContain("SUBSCRIPTION_STUDENT_UNRESOLVED");
   });
 
+  it("keeps a Student with no source DOB importable as UNKNOWN", () => {
+    const reconciled = reconcileNotionWave1AForCanonicalCsv(build(""), {
+      sourceScope: "pino-crm-wave1a-2026-08-25",
+      asOfLocalDate: "2026-08-25",
+      canonicalPathIds: { artchitect: canonicalPathId },
+    });
+
+    expect(reconciled.tables.studentProfiles[0]).toMatchObject({
+      migration_status: "READY",
+      birth_year: "",
+      birth_month: "",
+      birth_day: "",
+      birth_precision: "UNKNOWN",
+      blocker_codes: "",
+    });
+    expect(reconciled.tables.subscriptions[0]?.blocker_codes).not.toContain("SUBSCRIPTION_STUDENT_UNRESOLVED");
+    expect(reconciled.issues).toContainEqual(expect.objectContaining({
+      code: "STUDENT_BIRTH_YEAR_RECONCILIATION_REQUIRED",
+      severity: "WARNING",
+    }));
+  });
+
   it("serializes reconciled rows as stable CSV with correct quoting", () => {
     expect(serializeReconciledCsv([
       { id: "a", note: "hello, world" },

@@ -110,10 +110,10 @@ describe("Notion Wave 1A dry-run plan", () => {
     expect(byKey(plan, `subscription:${notionId(11)}`).issues.map((value) => value.code)).toContain("SUBSCRIPTION_PATH_ROOT_REQUIRED");
   });
 
-  it("blocks missing DOB, Learning Space capacity provenance, and Running Class capacity semantics", async () => {
+  it("allows unknown DOB while blocking Learning Space capacity provenance and Running Class capacity semantics", async () => {
     const plan = planNotionWave1A(await inventory(), { legacyMappings: [] });
-    expect(byKey(plan, `student:${notionId(4)}`)).toMatchObject({ action: "BLOCKED" });
-    expect(byKey(plan, `student:${notionId(4)}`).issues.map((value) => value.code)).toContain("STUDENT_BIRTH_YEAR_REQUIRED");
+    expect(byKey(plan, `student:${notionId(4)}`)).toMatchObject({ action: "CREATE", payload: { birthYear: null, birthPrecision: "UNKNOWN" } });
+    expect(byKey(plan, `student:${notionId(4)}`).issues.map((value) => value.code)).toContain("STUDENT_BIRTH_YEAR_RECONCILIATION_REQUIRED");
     expect(byKey(plan, `learning-space:${notionId(7)}`)).toMatchObject({ action: "BLOCKED" });
     const monday = byKey(plan, `running-class:${notionId(8)}#weekday:1`);
     const wednesday = byKey(plan, `running-class:${notionId(8)}#weekday:3`);

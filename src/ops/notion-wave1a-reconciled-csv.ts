@@ -140,11 +140,10 @@ export function reconcileNotionWave1AForCanonicalCsv(
     let birthYear = "";
     let birthMonth = "";
     let birthDay = "";
-    let birthPrecision = "";
+    let birthPrecision: string;
     if (!row.birthDate) {
-      const code = "STUDENT_BIRTH_DATE_REQUIRED";
-      codes.push(code);
-      pushIssue(issues, "student_profile", row.pageId, row.name, code, "BLOCKER", "Canonical StudentProfile requires an explicit birth year.");
+      birthPrecision = "UNKNOWN";
+      pushIssue(issues, "student_profile", row.pageId, row.name, "STUDENT_BIRTH_YEAR_RECONCILIATION_REQUIRED", "WARNING", "Student is canonical with UNKNOWN birth precision; reconcile a verified year later.");
     } else {
       const [year] = row.birthDate.split("-");
       birthYear = year ?? "";

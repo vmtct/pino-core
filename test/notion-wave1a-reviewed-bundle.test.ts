@@ -68,7 +68,7 @@ async function fixture() {
     deferredParentPageIds: {},
     reviewFindings: [],
   };
-  return { data, config, parent, studentBao };
+  return { data, config, parent, studentBao, studentMissing };
 }
 
 describe("Notion Wave 1A reviewed canonical bundle", () => {
@@ -80,16 +80,19 @@ describe("Notion Wave 1A reviewed canonical bundle", () => {
   });
 
   it("emits YEAR_ONLY identity, keeps zero-phone Parent, and applies reviewed cadence/split rules", async () => {
-    const { data, config, parent, studentBao } = await fixture();
+    const { data, config, parent, studentBao, studentMissing } = await fixture();
     const result = await buildReviewedBundle(data, config);
 
     expect(result.students).toContainEqual(expect.objectContaining({ source_page_id: studentBao, birth_year: 2018, birth_month: null, birth_day: null, birth_precision: "YEAR_ONLY" }));
+    expect(result.students).toContainEqual(expect.objectContaining({ source_page_id: studentMissing, birth_year: null, birth_month: null, birth_day: null, birth_precision: "UNKNOWN" }));
     expect(result.parents).toContainEqual(expect.objectContaining({ source_page_id: parent, display_name: "Vũ Vân", normalized_phone: null }));
     expect(result.subscriptions).toEqual(expect.arrayContaining([
       expect.objectContaining({ display_name: "Bảo Trân — Little Piner Art", path_code: "little-piner-art", weekly_session_commitment: 2, last_session_date: "2026-09-16", opening_service_units: 7 }),
       expect.objectContaining({ display_name: "Bảo Trân — Little Piner Piano", path_code: "little-piner-piano", weekly_session_commitment: 1, last_session_date: "2026-09-18", opening_service_units: 4 }),
       expect.objectContaining({ display_name: "Lâm Xuân Thảo", path_code: "artchitect", weekly_session_commitment: 3, opening_service_units: 16 }),
     ]));
-    expect(result.blockers.map((row) => row.code)).toEqual(expect.arrayContaining(["STUDENT_BIRTH_YEAR_REQUIRED", "SUBSCRIPTION_STUDENT_NOT_READY", "PARENT_PHONE_MISSING"]));
+    expect(result.subscriptions).toContainEqual(expect.objectContaining({ display_name: "Missing DOB", student_source_page_id: studentMissing }));
+    expect(result.blockers.map((row) => row.code)).toEqual(expect.arrayContaining(["STUDENT_BIRTH_YEAR_RECONCILIATION_REQUIRED", "PARENT_PHONE_MISSING"]));
+    expect(result.blockers.filter((row) => row.severity === "BLOCKER")).toEqual([]);
   });
 });

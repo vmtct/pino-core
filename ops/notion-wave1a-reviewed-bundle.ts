@@ -104,14 +104,11 @@ export async function buildReviewedBundle(inputDir: string, config: ReviewConfig
     }
     const rawDob = optional(row, "Date of Birth");
     const year = birthYear(rawDob);
-    if (!year) {
-      blockers.push(finding("BLOCKER", "student_profile", id, name, "STUDENT_BIRTH_YEAR_REQUIRED", "Notion DOB has no trusted year.", "Collect a verified birth year before migration."));
-      continue;
-    }
     students.push({
       source_page_id: id, display_name: name, birth_year: year, birth_month: null, birth_day: null,
-      birth_precision: "YEAR_ONLY", status: "ACTIVE", source_registration_id: null,
+      birth_precision: year ? "YEAR_ONLY" : "UNKNOWN", status: "ACTIVE", source_registration_id: null,
     });
+    if (!year) blockers.push(finding("WARNING", "student_profile", id, name, "STUDENT_BIRTH_YEAR_RECONCILIATION_REQUIRED", "Student is canonical with unknown DOB; no year was fabricated.", "Reconcile a verified birth year in the future manual workflow."));
     readyStudentIds.add(id);
   }
 
@@ -214,7 +211,7 @@ export async function buildReviewedBundle(inputDir: string, config: ReviewConfig
       }
       const studentId = studentIds[0]!;
       if (!readyStudentIds.has(studentId)) {
-        blockers.push(finding("BLOCKER", "subscription", sourceKey, sourceName, "SUBSCRIPTION_STUDENT_NOT_READY", "Student lacks a trusted birth year or is otherwise deferred.", "Resolve the Student blocker first."));
+        blockers.push(finding("BLOCKER", "subscription", sourceKey, sourceName, "SUBSCRIPTION_STUDENT_NOT_READY", "Student is deferred or otherwise unavailable for import.", "Resolve the Student import blocker first."));
         continue;
       }
       if (!decision.pathCode) {
@@ -253,7 +250,7 @@ export async function buildReviewedBundle(inputDir: string, config: ReviewConfig
     sourceCounts: { students: studentRows.length, parents: parentRows.length, subscriptions: subscriptionRows.length, currentSubscriptionRows: currentSourceRows.length, bills: billRows.length, productPlans: planRows.length, pathPrograms: pathRows.length },
     canonicalCounts: { students: students.length, parents: parents.length, guardianRelationships: guardianRelationships.length, paths: paths.length, subscriptions: subscriptions.length, serviceUnitMovements: serviceUnitMovements.length },
     findings: { blockers: blockerCount, warnings: blockers.filter((row) => row.severity === "WARNING").length, info: blockers.filter((row) => row.severity === "INFO").length },
-    policies: ["DOB_YEAR_ONLY", "PARENT_ZERO_PHONE_MISSING", "FOUR_CANONICAL_PATHS", "LEGACY_12_WEEK_2_PER_WEEK", "XUAN_THAO_3_PER_WEEK", "BAO_TRAN_SPLIT_2_PLUS_1", "END_DATE_SCHEDULE_DERIVED_REMAINING"],
+    policies: ["DOB_YEAR_ONLY_OR_UNKNOWN", "MISSING_BIRTH_YEAR_NON_BLOCKING_RECONCILIATION", "PARENT_ZERO_PHONE_MISSING", "FOUR_CANONICAL_PATHS", "LEGACY_12_WEEK_2_PER_WEEK", "XUAN_THAO_3_PER_WEEK", "BAO_TRAN_SPLIT_2_PLUS_1", "END_DATE_SCHEDULE_DERIVED_REMAINING"],
     sourceFiles: {
       students: fileName(files.students), parents: fileName(files.parents), subscriptions: fileName(files.subscriptions),
       bills: fileName(files.bills), productPlans: fileName(files.productPlans), pathPrograms: fileName(files.pathPrograms),

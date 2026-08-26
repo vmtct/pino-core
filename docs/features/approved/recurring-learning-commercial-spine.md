@@ -222,7 +222,7 @@ Current learner/delivery D1 rows are Founder-approved mock/dev and may be erased
 ## Technical materialization amendments
 
 - `house_memberships` is unique by Student and by source Attendance, retaining optional source Registration.
-- Registration and Student store `birth_year`, nullable `birth_month`, nullable `birth_day`, and `YEAR_ONLY | YEAR_MONTH | FULL_DATE` precision. `YEAR_ONLY` requires null month/day, `YEAR_MONTH` requires a month and null day, and promotion never fabricates a fact or downgrades precision.
+- Registration stores a known birth year and `YEAR_ONLY | YEAR_MONTH | FULL_DATE` precision. Student additionally permits `UNKNOWN` with a null year/month/day so migration never fabricates a fact; `YEAR_ONLY` requires null month/day, `YEAR_MONTH` requires a month and null day, and promotion never downgrades precision.
 - Service Unit movement kinds are exactly `PURCHASED | CARRY_IN | SERVICE_GRANT | CONSUME`; `CONSUME = -1`, all positive kinds are greater than zero, and `CARRY_OUT` does not exist.
 - `SERVICE_GRANT` is the only V1 service-value extension and requires `SERVICE_RECOVERY | CUSTOMER_ACCOMMODATION | PROMOTIONAL | ADMIN_CORRECTION | OTHER` provenance. Time-only extension is deferred and no service-end field is introduced for it.
 - Enrollment has `[effective_from, effective_until_exclusive)`, optional predecessor/successor linkage, and for `FLEXIBLE_STUDIO` the planned entry/duration required by ADR 0030.
