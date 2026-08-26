@@ -41,6 +41,6 @@ This governance approval does not prove production Staff/User/role row state. Pr
 
 ## Governance handoff state
 
-Founder decisions are fully resolved. The approved spec and `workforce-staff-onboarding-runtime-handoff-v1.md` are intended to become `READY_FOR_CODEX` implementation authority after registry/index synchronization and green repository CI.
+Founder decisions are fully resolved. Registry and generated feature index now classify `workforce-staff-onboarding` as `APPROVED` / `COMPLETE` / `READY_FOR_CODEX` and point to `docs/features/approved/workforce-staff-onboarding-runtime-handoff-v1.md`. This Founder-authored evidence commit exists to run the standard repository CI against that synchronized state.
 
 No production mutation, deployment, BO attach, staff provisioning, or Codex implementation was performed by this discovery/governance work.
