@@ -60,7 +60,7 @@ async function fixture() {
       source_page_id: pageId,
       display_name: index === 0 ? "Bảo Trân — Little Piner Art" : `Subscription ${index + 1}`,
       student_source_page_id: students[index]!.source_page_id,
-      path_code: pathCodes[index % pathCodes.length],
+      path_code: pathCodes[index % pathCodes.length]!,
       weekly_session_commitment: 2,
       schedule_weekdays_iso: "1|3",
       schedule_labels: "Monday|Wednesday",
