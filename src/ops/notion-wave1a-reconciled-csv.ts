@@ -5,7 +5,6 @@ import type {
   NotionParentSourceRecord,
   NotionPathProgramSourceRecord,
   NotionProductPlanSourceRecord,
-  NotionStudentSourceRecord,
   NotionSubscriptionSourceRecord,
 } from "./notion-wave1a-planner";
 
@@ -226,11 +225,11 @@ export function reconcileNotionWave1AForCanonicalCsv(
   const serviceUnitMovements = subscriptions
     .filter((row) => row.source_scope === "CURRENT")
     .map((row) => ({
-      source_subscription_legacy_id: row.source_legacy_id,
+      source_subscription_legacy_id: row.source_legacy_id ?? "",
       id: "",
       subscription_id: "",
       movement_type: "PURCHASED",
-      quantity_delta: row.cutover_remaining_units,
+      quantity_delta: row.cutover_remaining_units ?? "",
       source_subscription_id: "",
       session_id: "",
       reason_code: "",
@@ -238,7 +237,7 @@ export function reconcileNotionWave1AForCanonicalCsv(
       actor_user_id: "",
       created_at: "",
       migration_status: row.migration_status === "READY" ? "READY" : "BLOCKED",
-      blocker_codes: row.cutover_remaining_units ? "" : "CUTOVER_REMAINING_UNITS_REQUIRED",
+      blocker_codes: row.blocker_codes ?? "",
       notes: "Cutover balance only; historical CONSUME replay is intentionally not reconstructed.",
     }));
 

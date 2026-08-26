@@ -21,19 +21,19 @@ function bundle(dateOfBirth = "14/02/2018") {
   return {
     studentsCsv: [
       "Student Name,Parents ,Date of Birth,Subscription Plan,Created Time,Legacy Page ID",
-      `Learner A,Parent A (https://app.notion.com/p/Parent-${parentId}?pvs=21),${dateOfBirth},Sub A (https://app.notion.com/p/Sub-${subscriptionId}?pvs=21),\"August 13, 2026 8:44 PM\",${studentId}`,
+      `Learner A,Parent A (https://app.notion.com/p/Parent-${parentId}?pvs=21),${dateOfBirth},Sub A (https://app.notion.com/p/Sub-${subscriptionId}?pvs=21),"August 13, 2026 8:44 PM",${studentId}`,
     ].join("\n"),
     parentsCsv: [
       "Name,Students,Mobile,Bills,Contract History,Created Time,Last edited time,Identity Status,Phone Normalized,Legacy page id",
-      `Parent A,Learner A (https://app.notion.com/p/Learner-${studentId}?pvs=21),0939980039,Bill A (https://app.notion.com/p/Bill-${billId}?pvs=21),,\"August 1, 2026 9:00 AM\",,,,${parentId}`,
+      `Parent A,Learner A (https://app.notion.com/p/Learner-${studentId}?pvs=21),0939980039,Bill A (https://app.notion.com/p/Bill-${billId}?pvs=21),,"August 1, 2026 9:00 AM",,,,${parentId}`,
     ].join("\n"),
     subscriptionsCsv: [
       "Name,Action,Bills,Learning Path,Legacy page id,Modified Time,Schedule,Start Date,Start time,End Date,End time,Student,Remaining",
-      `Sub A,Winning,Bill A (https://app.notion.com/p/Bill-${billId}?pvs=21),Legacy Path (https://app.notion.com/p/Path-${pathId}?pvs=21),${subscriptionId},\"August 24, 2026 7:26 PM\",\"Monday, Wednesday\",03/06/2026,1930,10/09/2026,2100,Learner A (https://app.notion.com/p/Learner-${studentId}?pvs=21),127`,
+      `Sub A,Winning,Bill A (https://app.notion.com/p/Bill-${billId}?pvs=21),Legacy Path (https://app.notion.com/p/Path-${pathId}?pvs=21),${subscriptionId},"August 24, 2026 7:26 PM","Monday, Wednesday",03/06/2026,1930,10/09/2026,2100,Learner A (https://app.notion.com/p/Learner-${studentId}?pvs=21),127`,
     ].join("\n"),
     billsCsv: [
       "Detail,Parent ,Student,Subscription,Product Plan,Revenue,Payment Date,Payment Method,Legacy page id",
-      `Learner A - 110625,Parent A (https://app.notion.com/p/Parent-${parentId}?pvs=21),Learner A (https://app.notion.com/p/Learner-${studentId}?pvs=21),Sub A (https://app.notion.com/p/Sub-${subscriptionId}?pvs=21),12 weeks (https://app.notion.com/p/Plan-${productPlanId}?pvs=21),\"5,600,000\",\"June 11, 2026\",Cash,${billId}`,
+      `Learner A - 110625,Parent A (https://app.notion.com/p/Parent-${parentId}?pvs=21),Learner A (https://app.notion.com/p/Learner-${studentId}?pvs=21),Sub A (https://app.notion.com/p/Sub-${subscriptionId}?pvs=21),12 weeks (https://app.notion.com/p/Plan-${productPlanId}?pvs=21),"5,600,000","June 11, 2026",Cash,${billId}`,
     ].join("\n"),
     pathProgramsCsv: [
       "Name,Path,Active,Legacy page id",
@@ -129,8 +129,9 @@ describe("Notion Wave 1A reconciled canonical CSV staging", () => {
     expect(reconciled.tables.serviceUnitMovements[0]).toMatchObject({
       quantity_delta: "",
       migration_status: "BLOCKED",
-      blocker_codes: "CUTOVER_REMAINING_UNITS_REQUIRED",
     });
+    expect(reconciled.tables.serviceUnitMovements[0]?.blocker_codes).toContain("TARGET_PATH_ID_UNVERIFIED");
+    expect(reconciled.tables.serviceUnitMovements[0]?.blocker_codes).toContain("CUTOVER_REMAINING_UNITS_REQUIRED");
   });
 
   it("keeps suspicious 01/01/year DOB blocked and never fabricates canonical birth precision", () => {
