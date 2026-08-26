@@ -59,6 +59,8 @@ jobs:
               || fail "Production D1 query returned HTTP ${http_code}; verify the dedicated token has D1 Read access to the production account."
             jq -e '.success == true and (.result | type == "array") and all(.result[]; .success == true)' "$output" >/dev/null \
               || fail "Production D1 returned a non-success query result."
+            jq -e 'all(.result[]; ((.meta.rows_written // 0) == 0 and (.meta.changes // 0) == 0))' "$output" >/dev/null \
+              || fail "Production D1 reported a write/change from a SELECT-only probe."
           }
 
           read -r -d '' SCHEMA_SQL <<'SQL' || true
@@ -119,4 +121,4 @@ jobs:
           count_summary="$(jq -r '[.[] | select(.row_kind=="COUNT")] | sort_by(.key1) | map("- `" + .key1 + "`: " + .key2) | join("\n")' <<<"$rows")"
           mapping_count="$(jq -r '[.[] | select(.row_kind=="MAPPING_COUNT")][0].key2 // "0"' <<<"$rows")"
 
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_TARGET: **PASS**\n\nProduction D1 canonical target snapshot (SELECT-only).\n\n**Canonical Paths**\n${path_summary}\n\n**Current canonical row counts**\n${count_summary}\n\n**Existing Notion mappings in scope** \`${SOURCE_SCOPE}\`: ${mapping_count}\n\nCredential: dedicated D1 Read token. No contact/guardian graph or learner PII was read. No production data mutation was attempted."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_TARGET: **PASS**\n\nProduction D1 canonical target snapshot (SELECT-only).\n\n**Canonical Paths**\n${path_summary}\n\n**Current canonical row counts**\n${count_summary}\n\n**Existing Notion mappings in scope** \`${SOURCE_SCOPE}\`: ${mapping_count}\n\nCredential: dedicated D1 Read token. API metadata verified zero rows written/changed. No contact/guardian graph or learner PII was read. No production data mutation was attempted."
