@@ -130,3 +130,5 @@ Changing extraction from live Notion reads to CSV does not create a new logical 
 ## Production safety
 
 Target UUIDs must be read from D1 before import and never guessed. If the target read cannot be performed, staging remains target-pending/blocked. Reconciliation itself performs no D1 write and no Notion write.
+
+Merging or releasing Core code does not authorize Wave 1A production D1 writes. Any import/cutover mutation remains a separate Founder-approved operator with its own preflight, reconciliation evidence, exact source scope, and fail-closed behavior.
