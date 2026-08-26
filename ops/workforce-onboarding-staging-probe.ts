@@ -220,14 +220,11 @@ async function ensureProbeUser(
     JOIN access_users u ON u.id = i.user_id
     WHERE i.provider = 'cloudflare_access' AND i.normalized_email = ?
   `).bind(PROBE_EMAIL).first<ProbeUserRow>();
-  let userId: CanonicalId<"access_user">;
-  if (!row) {
-    userId = await access.createUser(context, founder, { email: PROBE_EMAIL });
-    row = { user_id: userId, provider_subject: null, status: "active" };
-  } else {
-    assert(row.status === "active", "PROBE_USER_INACTIVE");
-    userId = parseCanonicalId<"access_user">(row.user_id);
-  }
+  if (row) assert(row.status === "active", "PROBE_USER_INACTIVE");
+  const userId: CanonicalId<"access_user"> = row
+    ? parseCanonicalId<"access_user">(row.user_id)
+    : await access.createUser(context, founder, { email: PROBE_EMAIL });
+  if (!row) row = { user_id: userId, provider_subject: null, status: "active" };
 
   const identity: VerifiedAccessIdentity = {
     provider: "cloudflare_access",
