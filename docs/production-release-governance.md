@@ -1,0 +1,69 @@
+# Production Release Governance
+
+## Purpose
+
+`main` is the reviewed source line. It is not production authorization by itself.
+
+A production Core release is allowed only through `.github/workflows/core-production-release.yml` and only after explicit Founder approval. The release operator deploys one exact commit; it never selects an implicit latest build.
+
+## Current repository constraint
+
+The repository is private and the current GitHub repository/plan combination does not provide enforceable branch protection or repository rulesets for `main`. `main` therefore cannot currently rely on GitHub-hosted required checks to block a direct push.
+
+Until repository-level enforcement becomes available, production safety is compensated at the release boundary. A commit is releasable only when all of the following are true at release time:
+
+1. the request is created by the Founder account `vmtct` with the exact title `[GPT] Core production release`;
+2. the issue body contains exactly one full 40-character `CORE_SHA` and the explicit token `CONFIRM: RELEASE_PRODUCTION`;
+3. `CORE_SHA` equals the current `main` HEAD when the workflow runs;
+4. that exact SHA is proven by GitHub to be a merged pull request into `main`;
+5. the `CI` workflow has a completed successful run for that exact SHA on `main`;
+6. the workflow re-runs locked local validation against the exact checked-out SHA before any Cloudflare mutation;
+7. production perimeter checks pass before version upload and again after traffic promotion.
+
+A direct-pushed `main` commit therefore cannot be released through the governed path even if its CI later succeeds.
+
+## Founder release request
+
+Create an issue with this exact title:
+
+```text
+[GPT] Core production release
+```
+
+Use this body shape:
+
+```text
+CORE_SHA: <40-character current main SHA>
+CONFIRM: RELEASE_PRODUCTION
+```
+
+If `main` advances before the workflow validates the request, the request fails closed. Create a new release request for the new reviewed SHA instead of reusing or editing a stale approval.
+
+## Release behavior
+
+The workflow:
+
+- checks out the exact approved SHA;
+- runs `npm ci`, generated types, local migrations, and the full repository verify suite;
+- verifies the production runtime contract;
+- reads the currently active 100% Core Worker version for rollback;
+- verifies critical runtime-managed bindings remain present;
+- requires `pino-core` to have no custom domain and keeps `workers.dev` plus preview URLs disabled;
+- uploads a tagged Worker version without changing traffic;
+- verifies the uploaded version metadata and bindings;
+- promotes only that verified version to 100%;
+- restores the previous 100% version if a post-mutation verification fails.
+
+This operator does **not** run D1 migrations, change application data, attach routes, attach custom domains, or authorize downstream ingress changes.
+
+## Separation from data migration
+
+Notion-to-D1 migration operators and production Worker release operators remain separate. A Wave migration may require its own Founder-authorized D1 mutation workflow and reconciliation evidence. Merging migration code to `main`, or releasing Core code, does not by itself authorize production D1 writes.
+
+## Legacy retirement
+
+The Arrival v0 production deployment workflow was candidate-specific and pinned a historical Core SHA. Once this generic gate lands on `main`, the Arrival v0 deploy workflow is retired so there is only one governed Core production release path.
+
+## Future hardening
+
+When GitHub branch protection or rulesets become available for this private repository, enable them for `main` and require the `CI` check before merge. Keep the production exact-SHA, merged-PR provenance, Founder approval, and CI revalidation gates even after repository-level protection is enabled.
