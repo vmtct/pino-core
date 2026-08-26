@@ -44,6 +44,7 @@ function bundle(dateOfBirth = "14/02/2018") {
 
 function crosswalk(withUnits = false): NotionWave1ACanonicalCrosswalk {
   return {
+    asOfLocalDate: "2026-08-25",
     pathPrograms: { [pathId]: "artchitect" },
     productPlans: {
       [productPlanId]: {
@@ -78,9 +79,9 @@ describe("Notion Wave 1A reconciled canonical CSV staging", () => {
     expect(reconciled.tables.studentProfiles[0]).toMatchObject({
       migration_status: "READY",
       birth_year: "2018",
-      birth_month: "2",
-      birth_day: "14",
-      birth_precision: "FULL_DATE",
+      birth_month: "",
+      birth_day: "",
+      birth_precision: "YEAR_ONLY",
     });
     expect(reconciled.tables.guardianRelationships[0]).toMatchObject({
       migration_status: "READY",
@@ -101,12 +102,12 @@ describe("Notion Wave 1A reconciled canonical CSV staging", () => {
       lifecycle: "DRAFT",
       weekly_session_commitment: "2",
       path_program_id: canonicalPathId,
-      cutover_remaining_units: "9",
+      cutover_remaining_units: "5",
       migration_status: "READY",
     });
     expect(reconciled.tables.serviceUnitMovements[0]).toMatchObject({
       movement_type: "PURCHASED",
-      quantity_delta: "9",
+      quantity_delta: "5",
       migration_status: "READY",
     });
   });
@@ -125,16 +126,16 @@ describe("Notion Wave 1A reconciled canonical CSV staging", () => {
     });
     expect(reconciled.tables.subscriptions[0]?.migration_status).toBe("BLOCKED");
     expect(reconciled.tables.subscriptions[0]?.blocker_codes).toContain("TARGET_PATH_ID_UNVERIFIED");
-    expect(reconciled.tables.subscriptions[0]?.blocker_codes).toContain("CUTOVER_REMAINING_UNITS_REQUIRED");
+    expect(reconciled.tables.subscriptions[0]?.blocker_codes).not.toContain("CUTOVER_REMAINING_UNITS_REQUIRED");
     expect(reconciled.tables.serviceUnitMovements[0]).toMatchObject({
-      quantity_delta: "",
+      quantity_delta: "5",
       migration_status: "BLOCKED",
     });
     expect(reconciled.tables.serviceUnitMovements[0]?.blocker_codes).toContain("TARGET_PATH_ID_UNVERIFIED");
-    expect(reconciled.tables.serviceUnitMovements[0]?.blocker_codes).toContain("CUTOVER_REMAINING_UNITS_REQUIRED");
+    expect(reconciled.tables.serviceUnitMovements[0]?.blocker_codes).not.toContain("CUTOVER_REMAINING_UNITS_REQUIRED");
   });
 
-  it("keeps suspicious 01/01/year DOB blocked and never fabricates canonical birth precision", () => {
+  it("reduces Notion DOB to an approved YEAR_ONLY canonical fact", () => {
     const buildWithPlaceholderDob = buildNotionWave1ASourceFromCsv(bundle("01/01/2018"), crosswalk());
     const reconciled = reconcileNotionWave1AForCanonicalCsv(buildWithPlaceholderDob, {
       sourceScope: "pino-crm-wave1a-2026-08-25",
@@ -144,14 +145,14 @@ describe("Notion Wave 1A reconciled canonical CSV staging", () => {
     });
 
     expect(reconciled.tables.studentProfiles[0]).toMatchObject({
-      migration_status: "BLOCKED",
-      birth_year: "",
+      migration_status: "READY",
+      birth_year: "2018",
       birth_month: "",
       birth_day: "",
-      birth_precision: "",
-      blocker_codes: "STUDENT_BIRTH_DATE_PRECISION_UNVERIFIED",
+      birth_precision: "YEAR_ONLY",
+      blocker_codes: "",
     });
-    expect(reconciled.tables.subscriptions[0]?.blocker_codes).toContain("SUBSCRIPTION_STUDENT_UNRESOLVED");
+    expect(reconciled.tables.subscriptions[0]?.blocker_codes).not.toContain("SUBSCRIPTION_STUDENT_UNRESOLVED");
   });
 
   it("serializes reconciled rows as stable CSV with correct quoting", () => {

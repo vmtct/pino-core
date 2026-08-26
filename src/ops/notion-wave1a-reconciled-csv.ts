@@ -45,13 +45,15 @@ export interface NotionWave1AReconciledBundle {
 }
 
 const ROOT_TO_CODE = {
-  "Little Piner": "little-piner",
+  "Little Piner Art": "little-piner-art",
+  "Little Piner Piano": "little-piner-piano",
   Architect: "artchitect",
   PianoHouse: "pianohouse",
 } as const;
 
 const ROOT_DISPLAY: Readonly<Record<CanonicalPathCode, string>> = {
-  "little-piner": "Little Piner",
+  "little-piner-art": "Little Piner Art",
+  "little-piner-piano": "Little Piner Piano",
   artchitect: "Artchitect",
   pianohouse: "PianoHouse",
 };
@@ -65,7 +67,7 @@ export function reconcileNotionWave1AForCanonicalCsv(
 
   const issues: ReconciledIssue[] = [];
   const source = build.source;
-  const suspiciousDob = new Set(build.audit.suspiciousStudentBirthDatePageIds.map(compactId));
+  const yearOnlyDob = new Set(build.audit.studentYearOnlyBirthPageIds.map(compactId));
   const pathById = new Map(source.pathPrograms.map((row) => [row.pageId, row]));
   const planById = new Map(source.productPlans.map((row) => [row.pageId, row]));
   const billById = new Map(source.bills.map((row) => [row.pageId, row]));
@@ -140,17 +142,18 @@ export function reconcileNotionWave1AForCanonicalCsv(
     let birthDay = "";
     let birthPrecision = "";
     if (!row.birthDate) {
-      const code = suspiciousDob.has(compactId(row.pageId))
-        ? "STUDENT_BIRTH_DATE_PRECISION_UNVERIFIED"
-        : "STUDENT_BIRTH_DATE_REQUIRED";
+      const code = "STUDENT_BIRTH_DATE_REQUIRED";
       codes.push(code);
-      pushIssue(issues, "student_profile", row.pageId, row.name, code, "BLOCKER", "Canonical StudentProfile requires explicit birth year and month; source precision is insufficient.");
+      pushIssue(issues, "student_profile", row.pageId, row.name, code, "BLOCKER", "Canonical StudentProfile requires an explicit birth year.");
     } else {
-      const [year, month, day] = row.birthDate.split("-");
+      const [year] = row.birthDate.split("-");
       birthYear = year ?? "";
-      birthMonth = String(Number(month));
-      birthDay = String(Number(day));
-      birthPrecision = "FULL_DATE";
+      birthPrecision = yearOnlyDob.has(compactId(row.pageId)) || row.birthPrecision === "YEAR_ONLY" ? "YEAR_ONLY" : "FULL_DATE";
+      if (birthPrecision === "FULL_DATE") {
+        const [, month, day] = row.birthDate.split("-");
+        birthMonth = String(Number(month));
+        birthDay = String(Number(day));
+      }
     }
     const status: ReconciledStatus = codes.length ? "BLOCKED" : "READY";
     studentSourceStatus.set(row.pageId, status);
@@ -364,7 +367,7 @@ function reconcileSubscription(
   const pathTargetId = pathCode ? options.canonicalPathIds?.[pathCode] ?? "" : "";
   const productPlanIds = distinct(row.billPageIds.flatMap((billId) => billById.get(billId)?.productPlanPageIds ?? []));
   const weekly = resolveWeeklyCommitment(productPlanIds, planById);
-  const explicitUnits = options.cutoverUnits?.[compactId(row.pageId)] ?? null;
+  const derivedUnits = row.remainingUnits;
   const codes: string[] = [];
 
   if (!historical) {
@@ -374,7 +377,7 @@ function reconcileSubscription(
     if (!pathCode) codes.push("SUBSCRIPTION_PATH_ROOT_REQUIRED");
     else if (!pathTargetId) codes.push("TARGET_PATH_ID_UNVERIFIED");
     if (weekly === null) codes.push("SUBSCRIPTION_WEEKLY_COMMITMENT_REQUIRED");
-    if (explicitUnits === null || explicitUnits <= 0) codes.push("CUTOVER_REMAINING_UNITS_REQUIRED");
+    if (derivedUnits === null || derivedUnits <= 0) codes.push("CUTOVER_REMAINING_UNITS_REQUIRED");
     for (const code of codes) pushIssue(issues, "subscription", row.pageId, row.name, code, code === "TARGET_PATH_ID_UNVERIFIED" ? "TARGET" : "BLOCKER", subscriptionIssueDetail(code));
   }
 
@@ -400,7 +403,7 @@ function reconcileSubscription(
     created_at: "",
     updated_at: "",
     version: "1",
-    cutover_remaining_units: explicitUnits === null ? "" : String(explicitUnits),
+    cutover_remaining_units: derivedUnits === null ? "" : String(derivedUnits),
     source_product_plan_legacy_ids: productPlanIds.join(";"),
     source_scope: historical ? "HISTORICAL" : "CURRENT",
     migration_status: historical ? "DEFER" : (codes.length ? "BLOCKED" : "READY"),
@@ -429,7 +432,7 @@ function buildLegacyMappingPlan(
   for (const row of students) push(sourceScope, row.source_legacy_id!, "student_profile", "", row.migration_status === "READY" ? "TARGET_PENDING" : "BLOCKED");
   for (const row of guardians) push(`${sourceScope}/guardian`, row.source_legacy_id!, "guardian_relationship", "", row.migration_status === "READY" ? "TARGET_PENDING" : "BLOCKED");
   for (const row of subscriptions) if (row.source_scope === "CURRENT") push(sourceScope, row.source_legacy_id!, "subscription", "", row.migration_status === "READY" ? "TARGET_PENDING" : "BLOCKED");
-  for (const code of ["little-piner", "artchitect", "pianohouse"] as const) push(sourceScope, `path-root:${code}`, "path_program", pathIds?.[code] ?? "", pathIds?.[code] ? "READY" : "TARGET_PENDING");
+  for (const code of ["little-piner-art", "little-piner-piano", "artchitect", "pianohouse"] as const) push(sourceScope, `path-root:${code}`, "path_program", pathIds?.[code] ?? "", pathIds?.[code] ? "READY" : "TARGET_PENDING");
   return rows;
 }
 
@@ -477,7 +480,7 @@ function subscriptionIssueDetail(code: string): string {
     SUBSCRIPTION_PATH_ROOT_REQUIRED: "Subscription source Path does not resolve to one explicit canonical root.",
     TARGET_PATH_ID_UNVERIFIED: "Canonical Path UUID must be read from target D1 and is never guessed.",
     SUBSCRIPTION_WEEKLY_COMMITMENT_REQUIRED: "Commercial cadence cannot be resolved from Product Plan source facts.",
-    CUTOVER_REMAINING_UNITS_REQUIRED: "Explicit remaining Service Units are required; Notion Remaining, dates, schedules, and nominal package units are not authority.",
+    CUTOVER_REMAINING_UNITS_REQUIRED: "Remaining Service Units could not be derived from End Date, schedule, and reviewed cadence; Notion Remaining is not authority.",
   };
   return detail[code] ?? "Subscription source fact is unresolved.";
 }
