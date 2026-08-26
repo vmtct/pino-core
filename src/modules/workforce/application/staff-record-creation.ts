@@ -47,20 +47,21 @@ export async function requireActiveStaffMember(db: D1Database, staffMemberId: Ca
 }
 
 /**
- * Prepare a Workforce-owned commit-time assertion that is a no-op while the StaffMember
- * is active. If it became inactive after preflight, the self-insert selects that existing
- * row and deterministically collides with its primary key, aborting the surrounding D1
- * batch. If the row disappeared, the later Access-owned StaffMember FK aborts the batch.
+ * Workforce-owned commit-time assertion. While the canonical StaffMember exists and is
+ * active, the SELECT yields no row and this statement is a no-op. If that precondition
+ * became false after preflight (inactive or missing), it attempts an intentionally invalid
+ * Workforce status value so the surrounding D1 batch aborts before Access state can commit.
  */
 export function prepareActiveStaffMemberCommitGuard(
   db: D1Database,
   staffMemberId: CanonicalId<"staff_member">,
 ): D1PreparedStatement {
   return db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)
-    SELECT id,display_label,status,created_at,updated_at
-    FROM workforce_staff_members
-    WHERE id=? AND status<>'active'`)
-    .bind(staffMemberId);
+    SELECT ?,'Staff onboarding commit guard','__commit_guard_failure__','',''
+    WHERE NOT EXISTS (
+      SELECT 1 FROM workforce_staff_members WHERE id=? AND status='active'
+    )`)
+    .bind(staffMemberId, staffMemberId);
 }
 
 function normalizeProfile(input: StaffProfileInput): unknown[] {
