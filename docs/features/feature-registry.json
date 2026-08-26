@@ -1330,20 +1330,24 @@
       "title": "Workforce Staff Onboarding",
       "specPath": "docs/features/proposals/workforce-staff-onboarding.md",
       "supplementalPaths": [
+        "docs/reviews/workforce-staff-onboarding-discovery-2026-08-26.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/proposals/workforce-staff-onboarding.md",
+        "docs/reviews/workforce-staff-onboarding-discovery-2026-08-26.md",
         "docs/founder-greenfield-workforce-rebaseline-2026-08-20.md",
         "docs/founder-workforce-cutover-amendment-2026-08-20.md",
+        "docs/features/approved/workforce-staff-records.md",
+        "docs/features/approved/tos-access-control.md",
         "docs/adr/0025-greenfield-workforce-identity-and-staff-records.md"
       ],
-      "specStatus": "PROPOSED",
-      "implementationStatus": "NOT_STARTED",
-      "governanceMode": "STANDARD_V1_IN_PROGRESS",
-      "foundationReviewStatus": "IN_PROGRESS",
-      "foundationReviewEvidence": [
-        "docs/features/proposals/workforce-staff-onboarding.md"
-      ],
-      "readinessStatus": "PROPOSAL_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
+      "readinessStatus": "READY_FOR_CODEX",
+      "handoffPath": "docs/features/approved/workforce-staff-onboarding-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [
         {
           "featureId": "workforce-identity-foundation",
@@ -1356,10 +1360,6 @@
         {
           "featureId": "tos-access-control",
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "bo-operational-read-plane",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
         }
       ],
       "surfaces": [
