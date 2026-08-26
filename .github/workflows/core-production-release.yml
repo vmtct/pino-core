@@ -28,6 +28,7 @@ jobs:
 
     steps:
       - name: Validate Founder release request
+        id: gate
         shell: bash
         run: |
           set -euo pipefail
@@ -64,6 +65,7 @@ jobs:
             || fail_request "No successful completed CI run exists for this main SHA."
 
           short_sha="${core_sha:0:12}"
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
           {
             echo "CORE_SHA=$core_sha"
             echo "SHORT_SHA=$short_sha"
@@ -73,7 +75,7 @@ jobs:
       - name: Check out exact approved main SHA
         uses: actions/checkout@v4
         with:
-          ref: ${{ env.CORE_SHA }}
+          ref: ${{ steps.gate.outputs.core_sha }}
           persist-credentials: false
 
       - name: Set up Node.js
