@@ -1,0 +1,152 @@
+name: Notion Wave1A Apply Staging Migrations
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: notion-wave1a-staging-migrations
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: github.event.issue.title == '[GPT] Notion Wave1A apply staging migrations' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      D1_DATABASE_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+      D1_DATABASE_NAME: pino-core-staging
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      SOURCE_SCOPE: pino-crm-wave1a-2026-08-25
+      EXPECTED_BASE_COUNT: '38'
+      EXPECTED_BASE_LATEST: 0038_parent_pin_authentication.sql
+      EXPECTED_HEAD_COUNT: '41'
+      EXPECTED_HEAD_LATEST: 0041_workforce_staff_onboarding_receipts.sql
+
+    steps:
+      - name: Check out reviewed migration catalog
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Preflight exact staging state
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4"
+
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_STAGING_MIGRATION_APPLY: **FAIL_SAFE**\n\n$1\n\nNo staging migration apply was started. No production access was attempted."
+            exit 1
+          }
+
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated CLOUDFLARE_D1_STAGING_WRITE_TOKEN is unavailable."
+
+          query_json() {
+            local sql="$1"
+            local output="$2"
+            payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
+            http_code="$(curl -sS -o "$output" -w '%{http_code}' \
+              -X POST "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -H 'Content-Type: application/json' \
+              --data "$payload")" \
+              || fail "Staging D1 preflight transport failed."
+            [ "$http_code" = "200" ] || fail "Staging D1 preflight returned HTTP ${http_code}."
+            jq -e '.success == true and (.result | type == "array") and all(.result[]; .success == true)' "$output" >/dev/null \
+              || fail "Staging D1 preflight returned a non-success result."
+            jq -e 'all(.result[]; ((.meta.rows_written // 0) == 0 and (.meta.changes // 0) == 0))' "$output" >/dev/null \
+              || fail "Staging D1 preflight unexpectedly reported a write/change."
+          }
+
+          state_out="$RUNNER_TEMP/preflight-state.json"
+          query_json "SELECT (SELECT COUNT(*) FROM d1_migrations) AS migration_count, COALESCE((SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1),'') AS latest_migration, (SELECT COUNT(*) FROM student_profiles) AS students, (SELECT COUNT(*) FROM subscriptions) AS subscriptions, (SELECT COUNT(*) FROM service_unit_movements) AS movements, (SELECT COUNT(*) FROM path_programs WHERE code IN ('little-piner-art','little-piner-piano','artchitect','pianohouse')) AS canonical_paths, (SELECT COUNT(*) FROM legacy_id_mappings WHERE source_system='notion' AND (source_scope='${SOURCE_SCOPE}' OR source_scope LIKE '${SOURCE_SCOPE}/%')) AS wave1a_mappings;" "$state_out"
+          state="$(jq -c '[.result[].results[]?][0]' "$state_out")"
+          [ "$state" != "null" ] || fail "Staging D1 preflight returned no state row."
+
+          [ "$(jq -r '.migration_count' <<<"$state")" = "$EXPECTED_BASE_COUNT" ] || fail "Staging migration count changed since review."
+          [ "$(jq -r '.latest_migration' <<<"$state")" = "$EXPECTED_BASE_LATEST" ] || fail "Staging latest migration changed since review."
+          [ "$(jq -r '.students' <<<"$state")" = "0" ] || fail "Staging student_profiles is no longer empty; re-review required."
+          [ "$(jq -r '.subscriptions' <<<"$state")" = "0" ] || fail "Staging subscriptions is no longer empty; re-review required."
+          [ "$(jq -r '.movements' <<<"$state")" = "0" ] || fail "Staging service_unit_movements is no longer empty; re-review required."
+          [ "$(jq -r '.canonical_paths' <<<"$state")" = "0" ] || fail "Canonical Path rows already exist on staging; re-review required."
+          [ "$(jq -r '.wave1a_mappings' <<<"$state")" = "0" ] || fail "Wave 1A mappings already exist on staging; import race detected."
+
+          pending="$(find migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort | awk '$0 > "0038_parent_pin_authentication.sql"')"
+          expected_pending=$'0039_student_birth_year_only_precision.sql\n0040_canonical_path_catalog_seed.sql\n0041_workforce_staff_onboarding_receipts.sql'
+          [ "$pending" = "$expected_pending" ] || fail "Repo migration catalog changed; exact reviewed pending set no longer matches."
+
+      - name: Apply reviewed migrations to staging D1
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler d1 migrations apply "$D1_DATABASE_NAME" --remote --env staging
+
+      - name: Verify exact staging post-state
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4"
+
+          fail_after() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_STAGING_MIGRATION_APPLY: **POSTCHECK_FAILED**\n\n$1\n\nMigration command completed; staging requires investigation before any learner-data import. Production was not accessed."
+            exit 1
+          }
+
+          query_json() {
+            local sql="$1"
+            local output="$2"
+            payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
+            http_code="$(curl -sS -o "$output" -w '%{http_code}' \
+              -X POST "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -H 'Content-Type: application/json' \
+              --data "$payload")" \
+              || fail_after "Staging D1 postcheck transport failed."
+            [ "$http_code" = "200" ] || fail_after "Staging D1 postcheck returned HTTP ${http_code}."
+            jq -e '.success == true and (.result | type == "array") and all(.result[]; .success == true)' "$output" >/dev/null \
+              || fail_after "Staging D1 postcheck returned a non-success result."
+            jq -e 'all(.result[]; ((.meta.rows_written // 0) == 0 and (.meta.changes // 0) == 0))' "$output" >/dev/null \
+              || fail_after "Staging D1 postcheck SELECT unexpectedly reported a write/change."
+          }
+
+          state_out="$RUNNER_TEMP/post-state.json"
+          query_json "SELECT (SELECT COUNT(*) FROM d1_migrations) AS migration_count, COALESCE((SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1),'') AS latest_migration, (SELECT COUNT(*) FROM student_profiles) AS students, (SELECT COUNT(*) FROM subscriptions) AS subscriptions, (SELECT COUNT(*) FROM service_unit_movements) AS movements, (SELECT COUNT(*) FROM legacy_id_mappings WHERE source_system='notion' AND (source_scope='${SOURCE_SCOPE}' OR source_scope LIKE '${SOURCE_SCOPE}/%')) AS wave1a_mappings;" "$state_out"
+          state="$(jq -c '[.result[].results[]?][0]' "$state_out")"
+          [ "$(jq -r '.migration_count' <<<"$state")" = "$EXPECTED_HEAD_COUNT" ] || fail_after "Expected 41 applied migrations after staging apply."
+          [ "$(jq -r '.latest_migration' <<<"$state")" = "$EXPECTED_HEAD_LATEST" ] || fail_after "Staging did not reach the reviewed repo migration head."
+          [ "$(jq -r '.students' <<<"$state")" = "0" ] || fail_after "Unexpected student application-data change occurred during migrations."
+          [ "$(jq -r '.subscriptions' <<<"$state")" = "0" ] || fail_after "Unexpected subscription application-data change occurred during migrations."
+          [ "$(jq -r '.movements' <<<"$state")" = "0" ] || fail_after "Unexpected service-unit application-data change occurred during migrations."
+          [ "$(jq -r '.wave1a_mappings' <<<"$state")" = "0" ] || fail_after "Unexpected Wave 1A mapping data appeared during migrations."
+
+          paths_out="$RUNNER_TEMP/post-paths.json"
+          query_json "SELECT code,id,status FROM path_programs WHERE code IN ('little-piner-art','little-piner-piano','artchitect','pianohouse') ORDER BY code;" "$paths_out"
+          paths="$(jq -c '[.result[].results[]?]' "$paths_out")"
+          [ "$(jq 'length' <<<"$paths")" = "4" ] || fail_after "Expected four canonical Path rows after migration 0040."
+          jq -e 'sort_by(.code) == [
+            {"code":"artchitect","id":"01a03c6e-cc58-78f3-aa4f-3e9b3ac2afe2","status":"ACTIVE"},
+            {"code":"little-piner-art","id":"01a03c6e-cc58-7d81-ac8e-aa15cdc52a9c","status":"ACTIVE"},
+            {"code":"little-piner-piano","id":"01a03c6e-cc58-7175-bec5-b518313a1584","status":"ACTIVE"},
+            {"code":"pianohouse","id":"01a03c6e-cc59-725c-a74b-efd1712cd555","status":"ACTIVE"}
+          ]' <<<"$paths" >/dev/null || fail_after "Canonical Path IDs/codes/status do not match the reviewed Wave 1A target."
+
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_STAGING_MIGRATION_APPLY: **PASS**\n\nStaging D1 advanced from \`${EXPECTED_BASE_LATEST}\` (${EXPECTED_BASE_COUNT}) to \`${EXPECTED_HEAD_LATEST}\` (${EXPECTED_HEAD_COUNT}).\n\n- Reviewed migrations applied: 0039, 0040, 0041\n- Canonical Paths verified: 4/4 with exact reviewed IDs\n- Students/subscriptions/service-unit movements remain 0\n- Wave 1A mappings remain 0\n- Production was not accessed\n\nStaging schema is now ready for the reviewed Wave 1A application-data import gate."
