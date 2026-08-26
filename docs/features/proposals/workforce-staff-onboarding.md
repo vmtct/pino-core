@@ -1,0 +1,260 @@
+---
+title: Workforce Staff Onboarding
+document_type: FEATURE_SPEC
+feature_id: workforce-staff-onboarding
+spec_status: APPROVED
+implementation_status: NOT_STARTED
+foundation_review_status: COMPLETE
+readiness_status: READY_FOR_CODEX
+canonical_repo: pino-core
+authority: Founder-approved direct implementation authority
+surfaces: pino-core, pino-team-os
+related_adrs: docs/adr/0025-greenfield-workforce-identity-and-staff-records.md
+code_modules: workforce, access-control, BO administration
+---
+
+# Workforce Staff Onboarding
+
+## Intent
+
+Provide one governed greenfield path for an authorized PINO administrator to create a native StaffMember and, when required, provision that person to authenticate into PINO Team surfaces.
+
+This approved v1 closes the operational gap between the live TOS Access perimeter and the existing Core primitives for StaffMember, Access User, Cloudflare Access identity, explicit role assignment, and explicit StaffMember linking.
+
+## Approved Founder decisions — 2026-08-26
+
+1. **V1 is full.** It supports both `STAFF_RECORD_ONLY` and `STAFF_WITH_ACCESS` onboarding, plus explicit later access provisioning for an existing StaffMember.
+2. **Role is mandatory for access.** `STAFF_WITH_ACCESS` and later access provisioning cannot commit an active Access User without at least one explicit non-Founder role assignment in the same confirmation.
+3. **Rollout is direct.** There is no pilot/allowlist product gate. After implementation reaches `PROD_READY` and an explicit production release is approved, the capability may be used for the full intended staff population. Direct rollout does not waive fail-closed validation, audit, rollback, or production verification.
+
+## Behavior
+
+### Mode A — `STAFF_RECORD_ONLY`
+
+An authorized BO administrator creates one native canonical StaffMember without creating an Access User. This is valid canonical state and grants no TOS/BO access. The record may later be upgraded through an explicit `PROVISION_ACCESS_FOR_STAFF` command.
+
+### Mode B — `STAFF_WITH_ACCESS`
+
+One confirmation creates and atomically commits:
+
+1. one native StaffMember;
+2. one active Access User;
+3. one unbound `cloudflare_access` external identity for the normalized login email;
+4. an explicit Access User → StaffMember link;
+5. **at least one** explicit, authorized, non-Founder role assignment with canonical scope;
+6. domain audit events plus aggregate onboarding command evidence.
+
+The first verified Cloudflare Access login binds the provider subject through the existing Access principal-resolution contract. Onboarding never pre-populates or invents a provider subject.
+
+### Mode C — `PROVISION_ACCESS_FOR_STAFF`
+
+For an existing active StaffMember that has no linked Access User, one confirmation atomically creates the Access User, unbound Cloudflare identity, explicit StaffMember link, and at least one non-Founder role assignment. It must not recreate or duplicate the StaffMember.
+
+The BO UI must show StaffMember data, login email, all role/scope assignments, and resulting surface access before confirmation. It must never infer access from title, department, Notion fields, mobile number, or historical labels.
+
+## Domain Rules
+
+1. **Greenfield only.** StaffMember and Access User identities are canonical Core identities. Notion Staff/User records are not imported, migrated, mapped, checksummed, mirrored, or production authority.
+2. **Notion is human reference only.** Runtime onboarding code must not read Notion.
+3. **Founder remains independent of StaffMember.** The protected Founder Access User may validly have `staffMemberId = null`; onboarding must not fabricate a Founder StaffMember.
+4. **StaffMember-only is valid.** A StaffMember without an Access User is valid and has no Team access.
+5. **Access-enabled onboarding is never roleless.** Every access-enabled confirmation must contain at least one valid non-Founder role assignment and all such assignments commit in the same atomic command.
+6. **Access identity is email-based before first login.** The external identity stores normalized Cloudflare Access email with `provider_subject = null` until verified first login.
+7. **Staff link is explicit.** No inference or auto-link by email/mobile/title is allowed.
+8. **Role and scope are explicit.** Role, permission, and scope use canonical Access Control definitions only.
+9. **Founder role is protected.** Ordinary onboarding cannot create, duplicate, infer, or assign Founder authority.
+10. **No public Core ingress.** Administration remains behind PINO Team/private Core trust boundaries.
+11. **Fail closed on ambiguity.** Duplicate email, duplicate or conflicting StaffMember/User link, invalid/inactive role, invalid scope, stale state, replay mismatch, or protected-Founder attempt rejects the whole command.
+12. **No partial access graph.** A successful access-enabled command cannot leave StaffMember/User/identity/link/role state partially committed.
+13. **TOS is staff work; BO is management.** Onboarding belongs to BO, never staff self-service TOS.
+
+## UX Implications
+
+V1 is a bounded BO workflow rather than a generic D1/data editor:
+
+- **Staff** — choose `STAFF_RECORD_ONLY` or access-enabled mode and enter canonical StaffMember fields.
+- **Access** — for access-enabled mode, enter intended Cloudflare Access email.
+- **Authority** — choose one or more existing non-Founder roles and explicit scopes. Empty role selection is invalid.
+- **Review** — render exact StaffMember, login email, assignments, and expected TOS/BO entitlement effect.
+- **Confirm** — one privileged command carrying a stable idempotency key.
+- **Result** — return canonical IDs and `awaiting first verified login` when access was provisioned.
+
+For an existing StaffMember, BO exposes a separate explicit “Provision access” action rather than silently upgrading the record during unrelated edits.
+
+## Platform Foundations Review
+
+Status: **COMPLETE**.
+
+### F1. Domain Authority and Canonical Identity
+
+- Workforce owns canonical `StaffMember`.
+- Access Control owns `AccessUser`, external identity, role assignment, and authorization.
+- `pino-team-os` owns BO presentation only.
+- Cross-module composition belongs in a Core application coordinator. Workforce must not absorb Access ownership and Access must not absorb Staff Records ownership.
+- IDs are new Core canonical IDs only; there is no Workforce legacy identity mapping.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+#### Actors
+
+- Onboarding administrator: authenticated BO actor with effective permissions.
+- Target staff member: not an actor during admin creation; later authenticates through Cloudflare Access.
+- Founder: protected recovery/administration actor and may remain unlinked to StaffMember.
+
+#### Trust Zone and Data Exposure
+
+- BO/private Core only; no public administration endpoint.
+- Staff PII is returned only to authorized BO surfaces and must be redacted from ordinary logs.
+
+#### Permissions
+
+Existing permissions are authoritative and sufficient for v1:
+
+- `team.bo.access` for BO surface entry;
+- `staff.record.create` for new StaffMember creation;
+- `access.user.manage` for Access User creation/linking;
+- `access.role.assign` for every requested role/scope assignment.
+
+The implementation must authorize **all required permissions before any write**. No aggregate bypass permission is introduced in v1.
+
+#### Scope and context
+
+- Role assignment scope remains canonical `GLOBAL`, `CENTER`, `PATH`, or `RUNNING_CLASS`.
+- Ordinary onboarding denies Founder role assignment.
+- Existing StaffMember access provisioning requires an active canonical StaffMember and no conflicting existing link.
+- UI visibility is not authorization; Core re-checks every mutation.
+
+### F3. Lifecycle and Time
+
+Staff record lifecycle is existing Workforce authority. Access-enabled onboarding adds an operational projection only:
+
+`PROVISIONED_AWAITING_LOGIN -> ACTIVE_LOGIN_BOUND`
+
+`STAFF_RECORD_ONLY` remains a valid StaffMember state outside Access lifecycle. `PROVISION_ACCESS_FOR_STAFF` may later create the access graph.
+
+Role effective dates use existing canonical UTC ISO instant semantics. Employment dates remain Staff Records authority.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+- Every onboarding/provision-access confirmation requires an `Idempotency-Key`.
+- Existing `commandReplayEvidence` supplies the hashed idempotency key and request fingerprint but does not persist a durable receipt. V1 therefore authorizes a small technical command-receipt persistence boundary if no equivalent durable facility exists at implementation time.
+- Same key + same fingerprint returns/reconstructs the same successful canonical result; same key + different fingerprint is a conflict.
+- `STAFF_WITH_ACCESS` and `PROVISION_ACCESS_FOR_STAFF` use **one D1 atomic commit** for canonical writes, role assignments, audit events, and durable command receipt/result evidence.
+- `STAFF_RECORD_ONLY` also uses one atomic commit for StaffMember + audit + command receipt.
+- Codex must not compose current high-level mutators sequentially when they each commit independently. It should introduce narrow prepare/statement-builder helpers behind existing module ownership and let the cross-module coordinator commit once with `D1AtomicWriter`.
+- Unique constraints and pre-write reads protect duplicate email/link conflicts; the final atomic write remains authority under concurrency.
+
+### F5. Audit and Change Provenance
+
+Successful commands record the existing domain events for the state they create plus one aggregate command event:
+
+- `WORKFORCE_STAFF_CREATED` when a StaffMember is created;
+- `ACCESS_USER_CREATED` when an Access User is created;
+- `ACCESS_USER_STAFF_MEMBER_LINKED` when linked;
+- `ACCESS_ROLE_ASSIGNED` for each assignment;
+- `WORKFORCE_STAFF_ONBOARDED` or `WORKFORCE_STAFF_ACCESS_PROVISIONED` as aggregate command evidence.
+
+Audit identifies the administrator, canonical targets, mode, assignment IDs, request/correlation ID, and idempotency-key hash. It does not duplicate sensitive profile fields or claim Notion provenance.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+#### `INVARIANT`
+
+- greenfield Core identities only;
+- explicit User ↔ StaffMember link;
+- role mandatory for access-enabled onboarding;
+- explicit role/scope assignments;
+- Founder protection;
+- no public admin ingress;
+- atomic access graph;
+- Notion is not runtime/migration authority for Workforce identity.
+
+#### `POLICY`
+
+No new policy in v1. Existing Access role/permission configuration remains authoritative.
+
+#### `OPERATIONAL_DECISION`
+
+- which person to onboard;
+- `STAFF_RECORD_ONLY` versus `STAFF_WITH_ACCESS`;
+- entered canonical staff data;
+- selected non-Founder roles/scopes/effective dates;
+- later provisioning of access for a StaffMember-only record.
+
+#### `DEPLOYMENT_CONFIG`
+
+Cloudflare Access policy/application configuration, Worker bindings, environment credentials, and explicit production release remain deployment concerns.
+
+### F7. Errors, Observability, and Operational Failure
+
+Stable fail-closed classes must cover:
+
+- invalid input / empty role assignment for access-enabled mode;
+- duplicate normalized Access email;
+- StaffMember/User/link conflict;
+- role not found, inactive, invalid scope, or unauthorized scope;
+- stale/concurrent state;
+- idempotency replay mismatch;
+- protected Founder operation;
+- dependency/runtime unavailable.
+
+Private diagnostics carry correlation/request ID and avoid unnecessary PII. Aggregate readiness may expose counts only. First-login binding continues to use existing `resolvePrincipal`; no fallback phone/Notion/token path is added.
+
+## Acceptance Criteria
+
+- Authorized BO admin can create `STAFF_RECORD_ONLY` without creating access state.
+- Authorized BO admin can create `STAFF_WITH_ACCESS` and receive one canonical StaffMember, Access User, unbound Cloudflare identity, explicit link, and one-or-more explicit non-Founder role assignments.
+- Access-enabled confirmation with zero roles is rejected before writes.
+- An existing active StaffMember can receive access later without duplicate StaffMember creation.
+- Duplicate/conflicting/replayed-different commands fail closed and cannot leave partial canonical graph.
+- Same idempotency key + same request is safe to retry and resolves to the same canonical result.
+- First verified Cloudflare Access login binds the expected subject and resolves the same canonical User.
+- Unauthorized/Founder-escalating attempts are denied server-side.
+- No Notion runtime access and no public Core admin route are introduced.
+- Direct rollout requires normal `PROD_READY` evidence and explicit production promotion; there is no pilot product gate.
+
+## Non-goals
+
+- importing/migrating/mirroring Staff/User from Notion;
+- automatic title/department/legacy-role → Access role mapping;
+- bulk CSV staff import;
+- a second identity system in Team OS;
+- parent/learner onboarding;
+- scheduling, payroll, compensation, or employment-policy changes;
+- Cloudflare Access provider reconfiguration;
+- creating a Founder StaffMember;
+- production deployment as part of implementation merge.
+
+## Technical Readiness
+
+Status: **COMPLETE — READY_FOR_CODEX**.
+
+Implementation authority is bounded as follows:
+
+1. Add a Core cross-module `StaffOnboardingService` (or equivalently named application coordinator) that composes Workforce + Access without transferring module ownership.
+2. Add private BO command transport for `STAFF_RECORD_ONLY`, `STAFF_WITH_ACCESS`, and `PROVISION_ACCESS_FOR_STAFF`.
+3. Add narrow prepare/statement-builder helpers to existing Workforce/Access modules so authorization/normalization/domain invariants are reused while one coordinator owns the final atomic `D1AtomicWriter` commit.
+4. Add durable idempotency command receipts. A technical-only migration is authorized if no existing durable receipt table can satisfy replay semantics.
+5. Preserve current first-login Cloudflare subject binding rather than adding invitation tokens or another authentication mechanism.
+6. Add Core tests for authorization, zero-role denial, Founder protection, atomic rollback, duplicate email/link, idempotent replay, replay mismatch, concurrency conflict, and later access provisioning.
+7. Add Team OS BO UI only against the new private Core contract; no direct Team D1 mutation.
+8. Direct rollout is permitted only after independent audit, `PROD_READY`, explicit production release, and live verification.
+
+No unresolved Founder/business decision remains. If implementation uncovers a new product/security semantic not covered here, Codex must stop and return to Founder review.
+
+## Related
+
+- `docs/founder-greenfield-workforce-rebaseline-2026-08-20.md`
+- `docs/founder-workforce-cutover-amendment-2026-08-20.md`
+- `docs/features/approved/workforce-identity-foundation.md`
+- `docs/features/approved/workforce-staff-records.md`
+- `docs/features/approved/tos-access-control.md`
+- `docs/features/approved/tos-access-control-greenfield-bootstrap.md`
+- `docs/features/approved/bo-operational-read-plane.md`
+- `docs/feature-governance.md`
+- `docs/platform-foundations.md`
+- `docs/adr/0025-greenfield-workforce-identity-and-staff-records.md`
+
+## Registry update requirement
+
+Register `workforce-staff-onboarding` as `APPROVED`, foundation review `COMPLETE`, readiness `READY_FOR_CODEX`, with the subordinate runtime handoff referenced by the registry.
