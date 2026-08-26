@@ -66,8 +66,12 @@ export async function prepareStaffAccessProvisioning(
 
   const audit = new AuditRepository(db);
   const statements: D1PreparedStatement[] = [
-    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`)
-      .bind(ids.userId, input.staffMemberId, at, at),
+    // Re-assert StaffMember activity inside the same atomic batch. If the StaffMember
+    // became inactive after preflight, no Access User row is inserted and the following
+    // external-identity FK write aborts the batch rather than committing a partial graph.
+    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at)
+      SELECT ?,s.id,'active',?,? FROM workforce_staff_members s WHERE s.id=? AND s.status='active'`)
+      .bind(ids.userId, at, at, input.staffMemberId),
     db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',NULL,?,?,NULL)`)
       .bind(ids.externalIdentityId, ids.userId, normalizedEmail, at),
     audit.prepareAppend(createAuditEvent(context, "ACCESS_USER_CREATED", "access_user", ids.userId, {}, { type: "user", id: principal.userId }, at)),
@@ -76,7 +80,11 @@ export async function prepareStaffAccessProvisioning(
   normalizedAssignments.forEach((assignment, index) => {
     const assignmentId = ids.assignmentIds[index]!;
     statements.push(
-      db.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,effective_until,status,created_at,created_by_user_id,removed_at,removed_by_user_id) VALUES(?,?,?,?,?,?,?,'active',?,?,NULL,NULL)`)
+      // Re-assert active/non-Founder role state at commit time. The subquery yields
+      // NULL if the role was archived/protected after preflight; role_id is NOT NULL,
+      // so D1 aborts the entire batch including audits and the success receipt.
+      db.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,effective_until,status,created_at,created_by_user_id,removed_at,removed_by_user_id)
+        VALUES(?,?,(SELECT id FROM access_roles WHERE id=? AND status='active' AND role_key<>'founder'),?,?,?,?,'active',?,?,NULL,NULL)`)
         .bind(assignmentId, ids.userId, assignment.roleId, assignment.scopeType, assignment.scopeId, assignment.effectiveFrom, assignment.effectiveUntil, at, principal.userId),
       audit.prepareAppend(createAuditEvent(context, "ACCESS_ROLE_ASSIGNED", "access_role_assignment", assignmentId, { userId: ids.userId, roleId: assignment.roleId, scopeType: assignment.scopeType, scopeId: assignment.scopeId }, { type: "user", id: principal.userId }, at)),
     );
