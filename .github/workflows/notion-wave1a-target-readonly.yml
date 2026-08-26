@@ -14,29 +14,28 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      D1_DATABASE_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
       GH_TOKEN: ${{ github.token }}
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       SOURCE_SCOPE: pino-crm-wave1a-2026-08-25
 
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
       - name: Read canonical Wave 1A target from production D1
         shell: bash
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4"
+
           fail() {
             gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_TARGET: **FAIL_SAFE**\n\n$1\n\nProduction D1 SELECT-only probe; no data mutation was attempted."
             exit 1
           }
-          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Core Cloudflare credential is unavailable."
+
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] \
+            || fail "Dedicated CLOUDFLARE_D1_READ_TOKEN is unavailable."
 
           readonly_guard() {
             local sql="$1"
@@ -49,10 +48,17 @@ jobs:
             local sql="$1"
             local output="$2"
             readonly_guard "$sql"
-            npx wrangler d1 execute DB --env production --remote --json --command "$sql" > "$output" \
-              || fail "Production D1 SELECT could not be executed with the existing Core credential."
-            jq -e 'type=="array" and all(.[]; .success==true)' "$output" >/dev/null \
-              || fail "Production D1 returned a non-success result."
+            payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
+            http_code="$(curl -sS -o "$output" -w '%{http_code}' \
+              -X POST "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -H 'Content-Type: application/json' \
+              --data "$payload")" \
+              || fail "Production D1 query transport failed."
+            [ "$http_code" = "200" ] \
+              || fail "Production D1 query returned HTTP ${http_code}; verify the dedicated token has D1 Read access to the production account."
+            jq -e '.success == true and (.result | type == "array") and all(.result[]; .success == true)' "$output" >/dev/null \
+              || fail "Production D1 returned a non-success query result."
           }
 
           read -r -d '' SCHEMA_SQL <<'SQL' || true
@@ -72,10 +78,11 @@ jobs:
 
           schema_out="$RUNNER_TEMP/schema.json"
           execute_json "$SCHEMA_SQL" "$schema_out"
-          schema_rows="$(jq -c '[.[].results[]?]' "$schema_out")"
+          schema_rows="$(jq -c '[.result[].results[]?]' "$schema_out")"
           found="$(jq -r 'map(.name) | sort | join(",")' <<<"$schema_rows")"
           expected="guardian_relationships,legacy_id_mappings,parent_users,path_programs,service_unit_movements,student_profiles,subscriptions"
-          [ "$found" = "$expected" ] || fail "Canonical target tables are incomplete. Expected \`$expected\`; found \`${found:-none}\`."
+          [ "$found" = "$expected" ] \
+            || fail "Canonical target tables are incomplete. Expected \`$expected\`; found \`${found:-none}\`."
 
           read -r -d '' SNAPSHOT_SQL <<SQL || true
           SELECT 'PATH' AS row_kind,
@@ -103,12 +110,13 @@ jobs:
 
           snapshot_out="$RUNNER_TEMP/snapshot.json"
           execute_json "$SNAPSHOT_SQL" "$snapshot_out"
-          rows="$(jq -c '[.[].results[]?]' "$snapshot_out")"
+          rows="$(jq -c '[.result[].results[]?]' "$snapshot_out")"
           path_count="$(jq '[.[] | select(.row_kind=="PATH")] | length' <<<"$rows")"
-          [ "$path_count" -eq 3 ] || fail "Expected exactly three canonical Path targets (little-piner, artchitect, pianohouse); found ${path_count}."
+          [ "$path_count" -eq 3 ] \
+            || fail "Expected exactly three canonical Path targets (little-piner, artchitect, pianohouse); found ${path_count}."
 
           path_summary="$(jq -r '[.[] | select(.row_kind=="PATH")] | sort_by(.key1) | map("- `" + .key1 + "` → `" + .key2 + "` — " + .value1 + " — " + .value2) | join("\n")' <<<"$rows")"
           count_summary="$(jq -r '[.[] | select(.row_kind=="COUNT")] | sort_by(.key1) | map("- `" + .key1 + "`: " + .key2) | join("\n")' <<<"$rows")"
           mapping_count="$(jq -r '[.[] | select(.row_kind=="MAPPING_COUNT")][0].key2 // "0"' <<<"$rows")"
 
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_TARGET: **PASS**\n\nProduction D1 canonical target snapshot (SELECT-only).\n\n**Canonical Paths**\n${path_summary}\n\n**Current canonical row counts**\n${count_summary}\n\n**Existing Notion mappings in scope** \`${SOURCE_SCOPE}\`: ${mapping_count}\n\nNo contact/guardian graph or learner PII was read. No production data mutation was attempted."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_TARGET: **PASS**\n\nProduction D1 canonical target snapshot (SELECT-only).\n\n**Canonical Paths**\n${path_summary}\n\n**Current canonical row counts**\n${count_summary}\n\n**Existing Notion mappings in scope** \`${SOURCE_SCOPE}\`: ${mapping_count}\n\nCredential: dedicated D1 Read token. No contact/guardian graph or learner PII was read. No production data mutation was attempted."
