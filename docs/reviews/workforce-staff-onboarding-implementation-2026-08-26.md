@@ -1,4 +1,4 @@
-﻿---
+---
 title: Workforce Staff Onboarding v1 Implementation Evidence
 document_type: IMPLEMENTATION_EVIDENCE
 feature_id: workforce-staff-onboarding
@@ -6,7 +6,7 @@ spec_status: APPROVED
 implementation_status: PARTIAL
 readiness_status: IMPLEMENTING
 canonical_repo: pino-core
-base_sha: 8e4f67c0525e0066fa9e11e16cf0b11e5bda816b
+base_sha: 1e606f44a5ba192c63adf5e0bfe9532b20554368
 ---
 
 # Workforce Staff Onboarding v1 Implementation Evidence
@@ -22,7 +22,7 @@ base_sha: 8e4f67c0525e0066fa9e11e16cf0b11e5bda816b
 
 ## Schema and replay
 
-Migration `0040_workforce_staff_onboarding_receipts.sql` adds the technical-only `workforce_staff_onboarding_commands` receipt table with a unique hashed idempotency key, request fingerprint, command type, successful result JSON, actor/request linkage, and creation time.
+Migration `0041_workforce_staff_onboarding_receipts.sql` adds the technical-only `workforce_staff_onboarding_commands` receipt table with a unique hashed idempotency key, request fingerprint, command type, successful result JSON, actor/request linkage, and creation time.
 
 The success receipt commits in the same D1 batch as canonical Staff/Access state, owning-domain audits, and aggregate audit. Same-key/same-fingerprint replay returns the stored canonical result without duplicate state or audit; fingerprint mismatch conflicts; malformed or impossible receipts fail closed. The raw idempotency key is never persisted.
 
@@ -34,8 +34,8 @@ Validation performed on the implementation branch:
 
 - `npm ci` — passed; 164 packages installed, 0 vulnerabilities.
 - `npm run types` — passed.
-- `npm run migrate:local` — passed for the complete 0001..0040 chain after preserving the workspace's stale pre-existing local D1 state under `.wrangler/state/v3/d1-stale-before-workforce-onboarding-20260826`.
-- `npm run verify` / equivalent post-rebase validation — passed: 63 test files and 552 tests, plus lint/typecheck, feature governance, 40-migration portability, fresh/representative 0001..0040 migration-chain verification, module boundaries, and runtime configuration.
+- `npm run migrate:local` — passed for the complete 0001..0041 chain after preserving the stale pre-renumber local D1 state under `.wrangler/state/v3/d1-stale-before-0041-renumber-20260826-1446`.
+- `npm run verify` — passed: 64 test files and 553 tests, plus lint/typecheck, feature governance, 41-migration portability, fresh/representative 0001..0041 migration-chain verification, module boundaries, and runtime configuration.
 - focused onboarding suite — 19 tests passed; commit-race regression suite — 3 tests passed.
 
 ## Independent pre-main review

@@ -1,4 +1,4 @@
-﻿import assert from "node:assert/strict";
+import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 
@@ -94,7 +94,8 @@ function verifyRepresentativeUpgrade() {
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
-  db.exec(requiredMigration("0040_workforce_staff_onboarding_receipts.sql"));
+  db.exec(requiredMigration("0040_canonical_path_catalog_seed.sql"));
+  db.exec(requiredMigration("0041_workforce_staff_onboarding_receipts.sql"));
   assertF1C3B1Boundary(db, 1);
   assertStudentYearOnlyBoundary(db);
   assertStaffOnboardingReceiptBoundary(db);
@@ -147,7 +148,8 @@ function verifyPostA0Upgrade() {
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
-  db.exec(requiredMigration("0040_workforce_staff_onboarding_receipts.sql"));
+  db.exec(requiredMigration("0040_canonical_path_catalog_seed.sql"));
+  db.exec(requiredMigration("0041_workforce_staff_onboarding_receipts.sql"));
   assertF1C3B1Boundary(db);
   assertStudentYearOnlyBoundary(db);
   assertStaffOnboardingReceiptBoundary(db);
@@ -205,7 +207,8 @@ function verifyPopulatedA2Upgrade() {
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
-  db.exec(requiredMigration("0040_workforce_staff_onboarding_receipts.sql"));
+  db.exec(requiredMigration("0040_canonical_path_catalog_seed.sql"));
+  db.exec(requiredMigration("0041_workforce_staff_onboarding_receipts.sql"));
   assertF1C3B1Boundary(db);
   assertStudentYearOnlyBoundary(db);
   assertStaffOnboardingReceiptBoundary(db);
@@ -249,7 +252,8 @@ function verifyPostA3Upgrade() {
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
-  db.exec(requiredMigration("0040_workforce_staff_onboarding_receipts.sql"));
+  db.exec(requiredMigration("0040_canonical_path_catalog_seed.sql"));
+  db.exec(requiredMigration("0041_workforce_staff_onboarding_receipts.sql"));
   assertF1C3B1Boundary(db);
   assertStudentYearOnlyBoundary(db);
   assertStaffOnboardingReceiptBoundary(db);
@@ -311,7 +315,8 @@ function verifyPopulatedC0Upgrade(){
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
-  db.exec(requiredMigration("0040_workforce_staff_onboarding_receipts.sql"));
+  db.exec(requiredMigration("0040_canonical_path_catalog_seed.sql"));
+  db.exec(requiredMigration("0041_workforce_staff_onboarding_receipts.sql"));
   assertF1C3B1Boundary(db);
   assertStudentYearOnlyBoundary(db);
   assertStaffOnboardingReceiptBoundary(db);
@@ -399,7 +404,8 @@ function verifyPopulatedParentAuthCompatibilityUpgrade() {
   }
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
   db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
-  db.exec(requiredMigration("0040_workforce_staff_onboarding_receipts.sql"));
+  db.exec(requiredMigration("0040_canonical_path_catalog_seed.sql"));
+  db.exec(requiredMigration("0041_workforce_staff_onboarding_receipts.sql"));
   assert.deepEqual({ ...db.prepare("SELECT auth_method,source_auth_challenge_id,source_pin_credential_version,token_hash FROM parent_auth_sessions WHERE id=?").get(sessionId) }, {
     auth_method: "OTP", source_auth_challenge_id: challengeId, source_pin_credential_version: null, token_hash: "a".repeat(64),
   });
@@ -685,4 +691,3 @@ function requiredMigration(name: string): string {
   assert.ok(sql, `Migration ${name} is missing`);
   return sql;
 }
-
