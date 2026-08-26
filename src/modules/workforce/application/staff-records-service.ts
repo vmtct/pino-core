@@ -5,6 +5,7 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
 import { staffDocumentObjectKey, type PrivateStaffDocumentStorage } from "./private-staff-document-storage";
+import { prepareStaffRecordCreation } from "./staff-record-creation";
 
 export interface StaffRecordAuthorizer {
   authorize(principal: AccessPrincipal, permissionKey: string, resource: AccessResourceContext): Promise<void>;
@@ -24,9 +25,9 @@ export class StaffRecordsService {
 
   async create(context: RequestContext, principal: AccessPrincipal, input: { displayLabel: string } & StaffProfileInput): Promise<CanonicalId<"staff_member">> {
     await this.authorizer.authorize(principal, "staff.record.create", {});
-    const id = createCanonicalId<"staff_member">(); const at = new Date().toISOString(); const values = normalizeProfile(input);
-    const statements = [this.db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).bind(id, required(input.displayLabel), ...values, at, at), new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_CREATED", "staff_member", id, {}, { type: "user", id: principal.userId }, at))];
-    await new D1AtomicWriter(this.db).commit(statements); return id;
+    const id = createCanonicalId<"staff_member">(); const at = new Date().toISOString();
+    const prepared = prepareStaffRecordCreation(this.db, context, principal, input, id, at);
+    await new D1AtomicWriter(this.db).commit(prepared.statements); return id;
   }
 
   async get(principal: AccessPrincipal, id: CanonicalId<"staff_member">): Promise<PrivateStaffProfile> { await this.authorizer.authorize(principal, "staff.record.view", {}); return this.readProfile(id, false); }

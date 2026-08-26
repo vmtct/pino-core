@@ -1331,10 +1331,11 @@
       "title": "Workforce Staff Onboarding",
       "specPath": "docs/features/proposals/workforce-staff-onboarding.md",
       "supplementalPaths": [
-        "docs/reviews/workforce-staff-onboarding-discovery-2026-08-26.md"
+        "docs/reviews/workforce-staff-onboarding-discovery-2026-08-26.md",
+        "docs/reviews/workforce-staff-onboarding-implementation-2026-08-26.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -1346,7 +1347,7 @@
         "docs/features/approved/tos-access-control.md",
         "docs/adr/0025-greenfield-workforce-identity-and-staff-records.md"
       ],
-      "readinessStatus": "READY_FOR_CODEX",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/workforce-staff-onboarding-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [
