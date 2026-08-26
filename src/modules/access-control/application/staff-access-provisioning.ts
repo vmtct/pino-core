@@ -26,7 +26,11 @@ export interface PreparedStaffAccessProvisioning extends StaffAccessIds {
   statements: D1PreparedStatement[];
 }
 
-/** Access-owned validation and statement preparation for the composed onboarding transaction. */
+/**
+ * Access-owned validation and statement preparation for the composed onboarding transaction.
+ * The cross-module StaffMember-active commit guard and AccessUser creation are owned by the
+ * app coordinator so this module never reaches into Workforce persistence.
+ */
 export async function prepareStaffAccessProvisioning(
   db: D1Database,
   context: RequestContext,
@@ -66,12 +70,6 @@ export async function prepareStaffAccessProvisioning(
 
   const audit = new AuditRepository(db);
   const statements: D1PreparedStatement[] = [
-    // Re-assert StaffMember activity inside the same atomic batch. If the StaffMember
-    // became inactive after preflight, no Access User row is inserted and the following
-    // external-identity FK write aborts the batch rather than committing a partial graph.
-    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at)
-      SELECT ?,s.id,'active',?,? FROM workforce_staff_members s WHERE s.id=? AND s.status='active'`)
-      .bind(ids.userId, at, at, input.staffMemberId),
     db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',NULL,?,?,NULL)`)
       .bind(ids.externalIdentityId, ids.userId, normalizedEmail, at),
     audit.prepareAppend(createAuditEvent(context, "ACCESS_USER_CREATED", "access_user", ids.userId, {}, { type: "user", id: principal.userId }, at)),
