@@ -1,0 +1,131 @@
+name: Notion Wave1A Staging Readonly
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] Notion Wave1A staging snapshot' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+      CORE_CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      D1_DATABASE_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      SOURCE_SCOPE: pino-crm-wave1a-2026-08-25
+
+    steps:
+      - name: Read canonical Wave 1A target from staging D1
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4"
+
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_STAGING_TARGET: **FAIL_SAFE**\n\n$1\n\nStaging D1 SELECT-only probe; no data mutation was attempted."
+            exit 1
+          }
+
+          if [ -n "${D1_READ_TOKEN:-}" ]; then
+            probe_token="$D1_READ_TOKEN"
+            credential_mode="dedicated-staging-d1-read"
+          elif [ -n "${CORE_CLOUDFLARE_TOKEN:-}" ]; then
+            probe_token="$CORE_CLOUDFLARE_TOKEN"
+            credential_mode="existing-core-token-readonly-fallback"
+          else
+            fail "No Cloudflare credential is available for the staging SELECT-only probe."
+          fi
+
+          readonly_guard() {
+            local sql="$1"
+            if grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$sql"; then
+              fail "Probe SQL failed the SELECT-only guard."
+            fi
+          }
+
+          execute_json() {
+            local sql="$1"
+            local output="$2"
+            readonly_guard "$sql"
+            payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
+            http_code="$(curl -sS -o "$output" -w '%{http_code}' \
+              -X POST "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" \
+              -H "Authorization: Bearer ${probe_token}" \
+              -H 'Content-Type: application/json' \
+              --data "$payload")" \
+              || fail "Staging D1 query transport failed."
+            [ "$http_code" = "200" ] \
+              || fail "Staging D1 query returned HTTP ${http_code}; verify the selected credential can read D1 in the staging account."
+            jq -e '.success == true and (.result | type == "array") and all(.result[]; .success == true)' "$output" >/dev/null \
+              || fail "Staging D1 returned a non-success query result."
+            jq -e 'all(.result[]; ((.meta.rows_written // 0) == 0 and (.meta.changes // 0) == 0))' "$output" >/dev/null \
+              || fail "Staging D1 reported a write/change from a SELECT-only probe."
+          }
+
+          read -r -d '' SCHEMA_SQL <<'SQL' || true
+          SELECT name
+          FROM sqlite_master
+          WHERE type='table' AND name IN (
+            'legacy_id_mappings',
+            'parent_users',
+            'student_profiles',
+            'guardian_relationships',
+            'path_programs',
+            'subscriptions',
+            'service_unit_movements'
+          )
+          ORDER BY name;
+          SQL
+
+          schema_out="$RUNNER_TEMP/schema.json"
+          execute_json "$SCHEMA_SQL" "$schema_out"
+          schema_rows="$(jq -c '[.result[].results[]?]' "$schema_out")"
+          found="$(jq -r 'map(.name) | sort | join(",")' <<<"$schema_rows")"
+          expected="guardian_relationships,legacy_id_mappings,parent_users,path_programs,service_unit_movements,student_profiles,subscriptions"
+          [ "$found" = "$expected" ] \
+            || fail "Canonical target tables are incomplete. Expected \`$expected\`; found \`${found:-none}\`."
+
+          read -r -d '' PATH_SQL <<'SQL' || true
+          SELECT code,
+                 id,
+                 display_name,
+                 status
+          FROM path_programs
+          WHERE code IN ('little-piner-art','little-piner-piano','artchitect','pianohouse')
+          ORDER BY code;
+          SQL
+
+          path_out="$RUNNER_TEMP/paths.json"
+          execute_json "$PATH_SQL" "$path_out"
+          path_rows="$(jq -c '[.result[].results[]?]' "$path_out")"
+
+          read -r -d '' COUNTS_SQL <<SQL || true
+          SELECT (SELECT COUNT(*) FROM student_profiles) AS student_profiles,
+                 (SELECT COUNT(*) FROM parent_users) AS parent_users,
+                 (SELECT COUNT(*) FROM subscriptions) AS subscriptions,
+                 (SELECT COUNT(*) FROM service_unit_movements) AS service_unit_movements,
+                 (SELECT COUNT(*)
+                    FROM legacy_id_mappings
+                   WHERE source_system='notion'
+                     AND (source_scope='${SOURCE_SCOPE}' OR source_scope LIKE '${SOURCE_SCOPE}/%')) AS mapping_count;
+          SQL
+
+          counts_out="$RUNNER_TEMP/counts.json"
+          execute_json "$COUNTS_SQL" "$counts_out"
+          counts="$(jq -c '[.result[].results[]?][0]' "$counts_out")"
+          [ "$counts" != "null" ] || fail "Staging D1 count snapshot returned no row."
+
+          path_summary="$(jq -r 'if length == 0 then "- none" else sort_by(.code) | map("- `" + .code + "` → `" + .id + "` — " + .display_name + " — " + .status) | join("\n") end' <<<"$path_rows")"
+          count_summary="$(jq -r --argjson counts "$counts" '["student_profiles", "parent_users", "subscriptions", "service_unit_movements"] | map("- `" + . + "`: " + ($counts[.] | tostring)) | join("\n")' <<<"{}")"
+          mapping_count="$(jq -r '.mapping_count // 0' <<<"$counts")"
+
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_STAGING_TARGET: **PASS**\n\nStaging D1 canonical target snapshot (SELECT-only).\n\n**Canonical Paths**\n${path_summary}\n\n**Current canonical row counts**\n${count_summary}\n\n**Existing Notion mappings in scope** \`${SOURCE_SCOPE}\`: ${mapping_count}\n\nCredential mode: \`${credential_mode}\`. SQL keyword guard and D1 metadata both verified zero rows written/changed. No contact/guardian graph or learner PII was read. No staging data mutation was attempted."
