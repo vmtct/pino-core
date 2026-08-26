@@ -1,0 +1,79 @@
+name: One-shot approve workforce staff onboarding
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.event.pull_request.head.ref == 'spec/workforce-staff-onboarding' && github.event.pull_request.number == 99
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout proposal branch
+        uses: actions/checkout@v4
+        with:
+          ref: spec/workforce-staff-onboarding
+          fetch-depth: 0
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Approve registry entry
+        run: |
+          node <<'NODE'
+          const fs = require('fs');
+          const path = 'docs/features/feature-registry.json';
+          const registry = JSON.parse(fs.readFileSync(path, 'utf8'));
+          const feature = registry.features.find((item) => item.featureId === 'workforce-staff-onboarding');
+          if (!feature) throw new Error('workforce-staff-onboarding registry entry not found');
+          Object.assign(feature, {
+            title: 'Workforce Staff Onboarding',
+            specPath: 'docs/features/proposals/workforce-staff-onboarding.md',
+            supplementalPaths: ['docs/reviews/workforce-staff-onboarding-discovery-2026-08-26.md'],
+            specStatus: 'APPROVED',
+            implementationStatus: 'NOT_STARTED',
+            governanceMode: 'STANDARD_V1',
+            foundationReviewStatus: 'COMPLETE',
+            foundationReviewEvidence: [
+              'docs/features/proposals/workforce-staff-onboarding.md',
+              'docs/reviews/workforce-staff-onboarding-discovery-2026-08-26.md',
+              'docs/founder-greenfield-workforce-rebaseline-2026-08-20.md',
+              'docs/founder-workforce-cutover-amendment-2026-08-20.md',
+              'docs/features/approved/workforce-staff-records.md',
+              'docs/features/approved/tos-access-control.md',
+              'docs/adr/0025-greenfield-workforce-identity-and-staff-records.md'
+            ],
+            readinessStatus: 'READY_FOR_CODEX',
+            handoffPath: 'docs/features/approved/workforce-staff-onboarding-runtime-handoff-v1.md',
+            handoffStatus: 'READY_FOR_CODEX',
+            dependencies: [
+              { featureId: 'workforce-identity-foundation', requiredRuntimeState: 'LOCAL_INTEGRATED' },
+              { featureId: 'workforce-staff-records', requiredRuntimeState: 'DOMAIN_CONTRACT_AVAILABLE' },
+              { featureId: 'tos-access-control', requiredRuntimeState: 'DOMAIN_CONTRACT_AVAILABLE' }
+            ],
+            surfaces: ['pino-core', 'pino-team-os']
+          });
+          fs.writeFileSync(path, JSON.stringify(registry, null, 2) + '\n');
+          NODE
+
+      - name: Regenerate canonical feature index
+        run: npm run features:index
+
+      - name: Remove one-shot workflow and commit governance evidence
+        run: |
+          rm .github/workflows/one-shot-approve-workforce-staff-onboarding.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/features/feature-registry.json docs/features/INDEX.md .github/workflows/one-shot-approve-workforce-staff-onboarding.yml
+          git diff --cached --quiet && exit 0
+          git commit -m 'chore(governance): approve workforce staff onboarding'
+          git push origin HEAD:spec/workforce-staff-onboarding
