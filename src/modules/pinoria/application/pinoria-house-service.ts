@@ -1,0 +1,61 @@
+import type {RequestContext} from "../../../app/request-context";
+import {AuditRepository} from "../../../platform/audit/audit-repository";
+import {createAuditEvent} from "../../../platform/audit/audit-factory";
+import {DomainError} from "../../../platform/errors/domain-error";
+import {ErrorCode} from "../../../platform/errors/error-codes";
+import {createCanonicalId,parseCanonicalId,type CanonicalId} from "../../../platform/ids/canonical-id";
+import {StudentProfileService} from "../../identity/application/student-profile-service";
+import {StudentVisitService} from "../../participation/application/student-visit-service";
+import {receipt,replay,validateReplay} from "../../participation/application/participation-support";
+
+type CharacterConfig={hair:string;face:string;outfit:string;back?:string};
+interface PresetRow{id:string;preset_key:string;display_name:string;config_json:string;sort_order:number}
+interface CharacterRow{id:string;student_profile_id:string;source_preset_id:string;config_json:string;version:number}
+interface PresenceRow{student_profile_id:string;display_name:string;visit_id:string;checked_in_at:string;visit_version:number;character_id:string;config_json:string}
+interface EventRow{sequence:number;id:string;center_id:string;event_type:"ARRIVAL"|"DEPARTURE";student_profile_id:string;visit_id:string;character_id:string;occurred_at:string;payload_json:string}
+export interface ReplayEvidence{idempotencyKeyHash:string;requestFingerprint:string}
+
+export class PinoriaHouseService{
+  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
+
+  async search(centerId:CanonicalId<"center">,query:string,limit=30){const value=query.trim();if(value.length<1||value.length>120)invalid("Search query is invalid");const bounded=Math.min(Math.max(limit,1),50),pattern=`%${value.replaceAll("\\","\\\\").replaceAll("%","\\%").replaceAll("_","\\_")}%`;const rows=(await this.db.prepare(`SELECT s.id,s.display_name,s.status,v.id visit_id,v.checked_in_at,v.version visit_version,c.id character_id FROM student_profiles s LEFT JOIN student_visits v ON v.student_profile_id=s.id AND v.center_id=? AND v.checked_out_at IS NULL LEFT JOIN pinoria_characters c ON c.student_profile_id=s.id WHERE s.status='ACTIVE' AND s.display_name LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY CASE WHEN lower(s.display_name)=lower(?) THEN 0 ELSE 1 END,s.display_name,s.id LIMIT ?`).bind(centerId,pattern,value,bounded).all<{id:string;display_name:string;status:string;visit_id:string|null;checked_in_at:string|null;visit_version:number|null;character_id:string|null}>()).results;return rows.map(row=>({studentProfileId:parseCanonicalId<"student_profile">(row.id),displayName:row.display_name,hasCharacter:!!row.character_id,openVisit:row.visit_id?{id:parseCanonicalId<"student_visit">(row.visit_id),checkedInAt:row.checked_in_at!,version:row.visit_version!}:null}));}
+
+  async listPresets(){const rows=(await this.db.prepare(`SELECT id,preset_key,display_name,config_json,sort_order FROM pinoria_character_presets WHERE status='ACTIVE' ORDER BY sort_order`).all<PresetRow>()).results;return rows.map(preset);}
+
+  async checkIn(context:RequestContext,input:ReplayEvidence&{studentProfileId:CanonicalId<"student_profile">;centerId:CanonicalId<"center">;presetId?:CanonicalId<"pinoria_character_preset">|null;checkedInAt:string;actorUserId:CanonicalId<"access_user">}){
+    validateReplay(input);const prior=await replay<{visitId:string;characterId:string}>(this.db,"pinoria.house.check-in",input);if(prior)return this.result(prior.visitId,prior.characterId);
+    const student=await new StudentProfileService(this.db).get(input.studentProfileId);if(!student||student.status!=="ACTIVE")notFound("Active learner not found");
+    let character=await this.characterFor(input.studentProfileId),newCharacter:{id:CanonicalId<"pinoria_character">;preset:PresetRow}|null=null;
+    if(!character){if(!input.presetId)presetRequired();const presetRow=await this.db.prepare(`SELECT id,preset_key,display_name,config_json,sort_order FROM pinoria_character_presets WHERE id=? AND status='ACTIVE'`).bind(input.presetId).first<PresetRow>();if(!presetRow)presetInvalid();newCharacter={id:createCanonicalId<"pinoria_character">(),preset:presetRow};character={id:newCharacter.id,student_profile_id:input.studentProfileId,source_preset_id:presetRow.id,config_json:presetRow.config_json,version:1};}
+    const eventId=createCanonicalId<"pinoria_house_event">(),visits=new StudentVisitService(this.db,this.clock),visit=await visits.checkInStudent(context,{studentProfileId:input.studentProfileId,centerId:input.centerId,checkedInAt:input.checkedInAt,recordedByUserId:input.actorUserId,reason:"PINO Arrival Desk",additionalStatements:({visitId,checkedInAt,committedAt})=>[
+      ...(newCharacter?[this.db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(newCharacter.id,input.studentProfileId,newCharacter.preset.id,newCharacter.preset.config_json,committedAt,committedAt),new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_CHARACTER_PROVISIONED","pinoria_character",newCharacter.id,{studentProfileId:input.studentProfileId,presetId:newCharacter.preset.id},{type:"user",id:input.actorUserId},committedAt))]:[]),
+      this.db.prepare(`INSERT INTO pinoria_house_events(id,center_id,event_type,student_profile_id,visit_id,character_id,occurred_at,payload_json,created_at) VALUES(?,?,'ARRIVAL',?,?,?,?,?,?)`).bind(eventId,input.centerId,input.studentProfileId,visitId,character.id,checkedInAt,JSON.stringify({displayName:student.displayName,character:parseConfig(character.config_json)}),committedAt),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_HOUSE_CHECKED_IN","student_visit",visitId,{studentProfileId:input.studentProfileId,centerId:input.centerId,characterId:character.id},{type:"user",id:input.actorUserId},committedAt)),
+      receipt(this.db,"pinoria.house.check-in",input,visitId,{visitId,characterId:character.id},committedAt),
+    ]});
+    return{visit,character:{id:character.id,config:JSON.parse(character.config_json) as CharacterConfig}};
+  }
+
+  async checkOut(context:RequestContext,input:ReplayEvidence&{studentProfileId:CanonicalId<"student_profile">;centerId:CanonicalId<"center">;expectedVersion:number;checkedOutAt:string;actorUserId:CanonicalId<"access_user">;reason:string}){
+    validateReplay(input);const prior=await replay<{visitId:string;characterId:string}>(this.db,"pinoria.house.check-out",input);if(prior)return this.result(prior.visitId,prior.characterId);
+    const character=await this.characterFor(input.studentProfileId);if(!character)presetRequired();const student=await new StudentProfileService(this.db).get(input.studentProfileId);if(!student)notFound("Learner not found");const eventId=createCanonicalId<"pinoria_house_event">(),visits=new StudentVisitService(this.db,this.clock),visit=await visits.checkOutStudent(context,{studentProfileId:input.studentProfileId,centerId:input.centerId,checkedOutAt:input.checkedOutAt,checkedOutByUserId:input.actorUserId,reason:input.reason,expectedVersion:input.expectedVersion,additionalStatements:({visit,checkedOutAt,committedAt})=>[
+      this.db.prepare(`INSERT INTO pinoria_house_events(id,center_id,event_type,student_profile_id,visit_id,character_id,occurred_at,payload_json,created_at) VALUES(?,?,'DEPARTURE',?,?,?,?,?,?)`).bind(eventId,input.centerId,input.studentProfileId,visit.id,character.id,checkedOutAt,JSON.stringify({displayName:student.displayName,character:parseConfig(character.config_json)}),committedAt),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_HOUSE_CHECKED_OUT","student_visit",visit.id,{studentProfileId:input.studentProfileId,centerId:input.centerId,characterId:character.id},{type:"user",id:input.actorUserId},committedAt)),
+      receipt(this.db,"pinoria.house.check-out",input,visit.id,{visitId:visit.id,characterId:character.id},committedAt),
+    ]});return{visit,character:{id:character.id,config:JSON.parse(character.config_json) as CharacterConfig}};
+  }
+
+  async snapshot(centerId:CanonicalId<"center">){const rows=(await this.db.prepare(`SELECT v.student_profile_id,s.display_name,v.id visit_id,v.checked_in_at,v.version visit_version,c.id character_id,c.config_json FROM student_visits v JOIN student_profiles s ON s.id=v.student_profile_id JOIN pinoria_characters c ON c.student_profile_id=v.student_profile_id WHERE v.center_id=? AND v.checked_out_at IS NULL ORDER BY v.checked_in_at,v.id`).bind(centerId).all<PresenceRow>()).results,cursor=Number((await this.db.prepare(`SELECT COALESCE(MAX(sequence),0) cursor FROM pinoria_house_events WHERE center_id=?`).bind(centerId).first<{cursor:number}>())?.cursor??0);return{centerId,cursor,learners:rows.map(row=>({studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),displayName:row.display_name,visit:{id:parseCanonicalId<"student_visit">(row.visit_id),checkedInAt:row.checked_in_at,version:row.visit_version},character:{id:parseCanonicalId<"pinoria_character">(row.character_id),config:JSON.parse(row.config_json) as CharacterConfig}}))};}
+  async events(centerId:CanonicalId<"center">,after:number,limit=100){if(!Number.isSafeInteger(after)||after<0)invalid("Event cursor is invalid");const bounded=Math.min(Math.max(limit,1),200),rows=(await this.db.prepare(`SELECT sequence,id,center_id,event_type,student_profile_id,visit_id,character_id,occurred_at,payload_json FROM pinoria_house_events WHERE center_id=? AND sequence>? ORDER BY sequence LIMIT ?`).bind(centerId,after,bounded).all<EventRow>()).results;return{centerId,after,cursor:rows.at(-1)?.sequence??after,events:rows.map(row=>({sequence:row.sequence,id:parseCanonicalId<"pinoria_house_event">(row.id),type:row.event_type,studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),visitId:parseCanonicalId<"student_visit">(row.visit_id),characterId:parseCanonicalId<"pinoria_character">(row.character_id),occurredAt:row.occurred_at,payload:parseJson(row.payload_json)}))};}
+  private characterFor(studentId:CanonicalId<"student_profile">){return this.db.prepare(`SELECT id,student_profile_id,source_preset_id,config_json,version FROM pinoria_characters WHERE student_profile_id=?`).bind(studentId).first<CharacterRow>();}
+  private async result(visitId:string,characterId:string){const visit=await new StudentVisitService(this.db,this.clock).get(parseCanonicalId<"student_visit">(visitId)),character=await this.db.prepare(`SELECT id,student_profile_id,source_preset_id,config_json,version FROM pinoria_characters WHERE id=?`).bind(characterId).first<CharacterRow>();if(!visit||!character)conflict("Pinoria replay result is unavailable");return{visit,character:{id:parseCanonicalId<"pinoria_character">(character.id),config:JSON.parse(character.config_json) as CharacterConfig}};}
+}
+
+function preset(row:PresetRow){return{id:parseCanonicalId<"pinoria_character_preset">(row.id),key:row.preset_key,displayName:row.display_name,sortOrder:row.sort_order,config:JSON.parse(row.config_json) as CharacterConfig};}
+function parseJson(value:string):unknown{return JSON.parse(value) as unknown;}
+function parseConfig(value:string):CharacterConfig{return parseJson(value) as CharacterConfig;}
+function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
+function notFound(message:string):never{throw new DomainError({code:ErrorCode.NotFound,message,category:"not_found",httpStatus:404});}
+function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}
+function presetRequired():never{throw new DomainError({code:ErrorCode.Conflict,message:"A canonical Pinoria preset is required before first Check-in",category:"conflict",httpStatus:409,details:{reason:"PINORIA_PRESET_REQUIRED"}});}
+function presetInvalid():never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Pinoria preset is invalid or inactive",category:"validation",httpStatus:400});}

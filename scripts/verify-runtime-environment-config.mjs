@@ -31,8 +31,8 @@ if (Object.hasOwn(production?.vars ?? {}, "ZALO_APP_ID")) errors.push("productio
 equal(production?.vars?.ZALO_PARENT_OTP_TEMPLATE_ID, "627390", "production approved Zalo OTP template");
 
 const requiredSecrets = staging?.secrets?.required;
-equal(JSON.stringify(requiredSecrets), JSON.stringify(["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY", "SPEEDSMS_ACCESS_TOKEN", "PARENT_PIN_PEPPER"]), "staging required secrets");
-equal(JSON.stringify(production?.secrets?.required), JSON.stringify(["PARENT_PIN_PEPPER"]), "production required secrets");
+equal(JSON.stringify(requiredSecrets), JSON.stringify(["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY", "SPEEDSMS_ACCESS_TOKEN", "PARENT_PIN_PEPPER", "STAFF_PIN_PEPPER"]), "staging required secrets");
+equal(JSON.stringify(production?.secrets?.required), JSON.stringify(["PARENT_PIN_PEPPER", "STAFF_PIN_PEPPER"]), "production required secrets");
 for (const environment of [config, staging, production]) {
   for (const secret of ["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY"]) {
     if (Object.hasOwn(environment?.vars ?? {}, secret)) errors.push(`${secret} must not be a plaintext var`);
@@ -40,6 +40,7 @@ for (const environment of [config, staging, production]) {
 }
 for (const environment of [config, staging, production]) {
   if (Object.hasOwn(environment?.vars ?? {}, "PARENT_PIN_PEPPER")) errors.push("PARENT_PIN_PEPPER must not be a plaintext var");
+  if (Object.hasOwn(environment?.vars ?? {}, "STAFF_PIN_PEPPER")) errors.push("STAFF_PIN_PEPPER must not be a plaintext var");
 }
 for (const environment of [config, staging, production]) {
   if (Object.hasOwn(environment?.vars ?? {}, "SPEEDSMS_ACCESS_TOKEN")) errors.push("SPEEDSMS_ACCESS_TOKEN must not be a plaintext var");

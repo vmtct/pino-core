@@ -16,16 +16,25 @@ import { WorkforceTimekeepingService } from "../../modules/workforce/application
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { staffPinService } from "../tos/staff-pin-transport";
 
 export interface WorkforceRequest { method: string; path: string; body?: unknown }
 export interface WorkforceResponse { status: number; body: unknown; requestId: string }
 
 export async function executeWorkforceRequest(env: Env, request: WorkforceRequest, identity: VerifiedAccessIdentity): Promise<WorkforceResponse> {
+  return executeWorkforceWithPrincipal(env, request, async access => access.resolvePrincipal(identity));
+}
+
+export async function executeWorkforceStaffPinRequest(env:Env,request:WorkforceRequest,token:string):Promise<WorkforceResponse>{
+  return executeWorkforceWithPrincipal(env,request,async()=>staffPinService(env).resolve(token));
+}
+
+async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>):Promise<WorkforceResponse>{
   const context = createRequestContext(env.APP_ENV);
   try {
     await preflightAccessRuntime(env.DB, context);
     const access = new AccessService(env.DB);
-    const principal = await access.resolvePrincipal(identity);
+    const principal = await resolve(access);
     const proof = principal.staffMemberId ? await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId) : null;
     await access.authorizeSurface(principal, "TOS", principal.staffMemberId ? { targetStaffMemberId: principal.staffMemberId } : {}, proof);
     const body = await dispatch(env, context, access, principal, request);
