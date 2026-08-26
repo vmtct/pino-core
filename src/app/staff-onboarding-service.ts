@@ -99,6 +99,11 @@ export class StaffOnboardingService {
         email: command.email,
         assignments: command.assignments,
       }, ids, at);
+      // This cross-module conditional insert deliberately lives at the app composition
+      // boundary. It re-asserts StaffMember activity at commit time without making the
+      // Access module depend on Workforce persistence. If no active StaffMember exists,
+      // the following Access-owned identity FK write aborts and rolls back the batch.
+      statements.push(prepareGuardedAccessUserCreation(this.db, ids.userId, staffMemberId, at));
       statements.push(...access.statements);
       result = { commandType: command.commandType, staffMemberId, ...ids, accessState: "PROVISIONED_AWAITING_LOGIN" };
     }
@@ -166,6 +171,17 @@ export class StaffOnboardingService {
     if (Number(count?.count ?? 0) !== result.assignmentIds.length) receiptIntegrity();
     return result;
   }
+}
+
+function prepareGuardedAccessUserCreation(
+  db: D1Database,
+  userId: CanonicalId<"access_user">,
+  staffMemberId: CanonicalId<"staff_member">,
+  at: string,
+): D1PreparedStatement {
+  return db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at)
+    SELECT ?,s.id,'active',?,? FROM workforce_staff_members s WHERE s.id=? AND s.status='active'`)
+    .bind(userId, at, at, staffMemberId);
 }
 
 function canonicalFingerprintBody(command: StaffOnboardingCommand): Readonly<Record<string, unknown>> {
