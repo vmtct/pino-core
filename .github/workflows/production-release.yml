@@ -1,0 +1,185 @@
+name: Pino Core Production Release
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: pino-core-production-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.issue.title == '[GPT] pino-core production release' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      CORE_WORKER: pino-core
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      TOS_HOST: tos.pinohouse.art
+      BO_HOST: bo.pinohouse.art
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+
+    steps:
+      - name: Resolve and authorize exact main SHA
+        id: release
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+
+          comment() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$1"
+          }
+
+          fail() {
+            comment "PINO_CORE_RELEASE: **FAIL_SAFE**\n\n$1\n\nNo Cloudflare, D1, route, domain, or application-data mutation was attempted."
+            exit 1
+          }
+
+          body="$(gh issue view "$ISSUE_NUMBER" --repo "$repo" --json body --jq '.body // ""')"
+          requested_sha="$(printf '%s\n' "$body" | sed -nE 's/^[[:space:]]*sha:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | head -1)"
+          sha_lines="$(printf '%s\n' "$body" | sed -nE 's/^[[:space:]]*sha:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' | wc -l | tr -d ' ')"
+
+          [ "$sha_lines" = "1" ] || fail "Issue body must contain exactly one line in the form: sha: <40 lowercase hex commit SHA>."
+          [ -n "$requested_sha" ] || fail "No valid release SHA was supplied."
+
+          main_sha="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot resolve current main SHA."
+          [ "$requested_sha" = "$main_sha" ] || fail "Requested SHA ${requested_sha} is not current main ${main_sha}."
+
+          ci_run="$(gh api "repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${requested_sha}&branch=main&status=completed&per_page=20" --jq '[.workflow_runs[] | select(.event == "push" and .conclusion == "success")][0].id // empty')" || fail "Cannot inspect CI runs for requested SHA."
+          [ -n "$ci_run" ] || fail "Current main SHA has no successful completed CI push run."
+
+          echo "sha=$requested_sha" >> "$GITHUB_OUTPUT"
+          echo "ci_run=$ci_run" >> "$GITHUB_OUTPUT"
+          comment "PINO_CORE_RELEASE: **AUTHORIZED**\n\n- SHA: ${requested_sha}\n- current main: exact match\n- CI push run: ${ci_run} (success)\n\nRelease is proceeding through the production perimeter checks."
+
+      - name: Check out exact approved main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.release.outputs.sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Re-run repository validation
+        shell: bash
+        env:
+          CORE_SHA: ${{ steps.release.outputs.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci
+          npm run migrate:local
+          npm run verify
+          test -z "$(git status --porcelain)"
+
+      - name: Upload and deploy exact Core version
+        env:
+          CORE_SHA: ${{ steps.release.outputs.sha }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN:-}" -H "Content-Type: application/json")
+          repo="$GITHUB_REPOSITORY"
+          old_version=""
+          serving_changed=0
+          short_sha="${CORE_SHA:0:12}"
+          version_tag="prod-${short_sha}"
+          version_message="pino-core production ${CORE_SHA}"
+
+          comment() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$1"
+          }
+
+          rollback() {
+            if [ "$serving_changed" -eq 1 ] && [ -n "$old_version" ]; then
+              WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/rollback.ndjson" \
+                npx wrangler versions deploy "${old_version}@100%" --env production -y >/dev/null 2>&1 || true
+            fi
+          }
+
+          fail() {
+            rollback
+            comment "PINO_CORE_RELEASE: **FAIL_SAFE**\n\n$1\n\nRollback was attempted if serving traffic had changed. No D1 migration, route/domain mutation, or application-data mutation was authorized by this release operator."
+            exit 1
+          }
+
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "CLOUDFLARE_API_TOKEN is unavailable. No Cloudflare mutation was attempted."
+
+          # Current production perimeter contract. This operator may upload/promote
+          # one Worker version only; it must not create ingress or mutate D1.
+          deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot inspect current Core deployment."
+          old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          [ -n "$old_version" ] || fail "Cannot resolve one active 100% Core version before rollout."
+
+          settings="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/settings" "${auth[@]}")" || fail "Cannot inspect current Core settings."
+          jq -e '[.result.bindings[]?.name] | index("PARENT_PIN_PEPPER") != null' <<<"$settings" >/dev/null || fail "Required PARENT_PIN_PEPPER binding is absent before rollout."
+          jq -e '[.result.bindings[]?.name] | index("ZALO_APP_ID") != null' <<<"$settings" >/dev/null || fail "Runtime-managed ZALO_APP_ID binding is absent before rollout."
+
+          domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")" || fail "Cannot inspect Worker custom domains."
+          jq -e --arg s "$CORE_WORKER" '[.result[]? | select(.service==$s)] | length == 0' <<<"$domains" >/dev/null || fail "pino-core has a custom domain before rollout."
+          jq -e --arg h "$TOS_HOST" '[.result[]? | select(.hostname==$h)] | length == 0' <<<"$domains" >/dev/null || fail "TOS is unexpectedly attached before rollout."
+          jq -e --arg h "$BO_HOST" '[.result[]? | select(.hostname==$h)] | length == 0' <<<"$domains" >/dev/null || fail "BO is unexpectedly attached before rollout."
+
+          subdomain="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/subdomain" "${auth[@]}")" || fail "Cannot inspect Core workers.dev state."
+          jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null || fail "Core workers.dev or preview URLs are enabled before rollout."
+
+          upload_output="$RUNNER_TEMP/version-upload.ndjson"
+          rm -f "$upload_output"
+          WRANGLER_OUTPUT_FILE_PATH="$upload_output" \
+            npx wrangler versions upload --env production --tag "$version_tag" --message "$version_message" >/dev/null \
+            || fail "Wrangler version upload failed before serving traffic changed."
+
+          version_id="$(jq -r 'select(.type=="version-upload") | .version_id // empty' "$upload_output" | tail -1)"
+          [ -n "$version_id" ] || fail "Version upload succeeded but no structured version ID was returned."
+
+          versions_json="$(npx wrangler versions list --env production --json)" || fail "Cannot list uploaded Core versions through Wrangler."
+          jq -e --arg id "$version_id" --arg t "$version_tag" '.[] | select(.id==$id) | .annotations["workers/tag"] == $t' <<<"$versions_json" >/dev/null || fail "Uploaded version tag does not match approved SHA."
+          jq -e --arg id "$version_id" --arg m "$version_message" '.[] | select(.id==$id) | .annotations["workers/message"] == $m' <<<"$versions_json" >/dev/null || fail "Uploaded version message does not match approved SHA."
+
+          detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/versions/${version_id}" "${auth[@]}")" || fail "Cannot inspect uploaded Core version resources."
+          jq -e '[.result.resources.bindings[]?.name] | index("PARENT_PIN_PEPPER") != null' <<<"$detail" >/dev/null || fail "Uploaded version lost PARENT_PIN_PEPPER binding."
+          jq -e '[.result.resources.bindings[]?.name] | index("ZALO_APP_ID") != null' <<<"$detail" >/dev/null || fail "Uploaded version lost runtime-managed ZALO_APP_ID binding."
+
+          # Re-authorize immediately before the only serving mutation.
+          main_sha="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-resolve current main before promote."
+          [ "$main_sha" = "$CORE_SHA" ] || fail "main advanced to ${main_sha} after authorization; refusing to promote stale SHA ${CORE_SHA}."
+          ci_run="$(gh api "repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${CORE_SHA}&branch=main&status=completed&per_page=20" --jq '[.workflow_runs[] | select(.event == "push" and .conclusion == "success")][0].id // empty')" || fail "Cannot re-check CI before promote."
+          [ -n "$ci_run" ] || fail "Successful main CI is no longer resolvable before promote."
+
+          deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
+          rm -f "$deploy_output"
+          WRANGLER_OUTPUT_FILE_PATH="$deploy_output" \
+            npx wrangler versions deploy "${version_id}@100%" --env production -y >/dev/null \
+            || fail "Wrangler version deploy failed; previous 100% version will be restored if needed."
+          serving_changed=1
+
+          current="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot verify post-deploy Core traffic."
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
+          [ "$active" = "$version_id" ] || fail "Exact uploaded version is not the active 100% Core deployment."
+
+          domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")" || fail "Cannot verify post-deploy custom domains."
+          jq -e --arg s "$CORE_WORKER" '[.result[]? | select(.service==$s)] | length == 0' <<<"$domains" >/dev/null || fail "Core gained a custom domain after version deploy."
+          jq -e --arg h "$TOS_HOST" '[.result[]? | select(.hostname==$h)] | length == 0' <<<"$domains" >/dev/null || fail "TOS attached unexpectedly during Core rollout."
+          jq -e --arg h "$BO_HOST" '[.result[]? | select(.hostname==$h)] | length == 0' <<<"$domains" >/dev/null || fail "BO attached unexpectedly during Core rollout."
+
+          subdomain="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/subdomain" "${auth[@]}")" || fail "Cannot verify post-deploy workers.dev state."
+          jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null || fail "Core workers.dev or preview URLs changed after rollout."
+
+          serving_changed=0
+          comment "PINO_CORE_RELEASE: **PASS**\n\n- source SHA: ${CORE_SHA}\n- CI: successful main push run ${ci_run}\n- Worker version: ${version_id}\n- traffic: 100%\n- workers.dev + preview: disabled\n- Core custom domains: none\n- TOS: detached\n- BO: detached\n- runtime-managed bindings preserved\n\nNo D1 migration, route/domain mutation, or application-data mutation was performed."
