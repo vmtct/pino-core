@@ -1,3 +1,12 @@
+---
+title: Workforce Staff Onboarding Discovery Evidence
+document_type: REVIEW_EVIDENCE
+feature_id: workforce-staff-onboarding
+spec_status: APPROVED
+canonical_repo: pino-core
+authority: Review evidence; subordinate to approved Workforce Staff Onboarding spec
+---
+
 # Workforce Staff Onboarding discovery — 2026-08-26
 
 This note records pre-implementation discovery and Founder decision evidence. The approved feature spec remains canonical implementation authority.
