@@ -1,4 +1,4 @@
----
+﻿---
 title: Workforce Staff Onboarding v1 Implementation Evidence
 document_type: IMPLEMENTATION_EVIDENCE
 feature_id: workforce-staff-onboarding
@@ -6,7 +6,7 @@ spec_status: APPROVED
 implementation_status: PARTIAL
 readiness_status: IMPLEMENTING
 canonical_repo: pino-core
-base_sha: 53e875a5ff6fff84c8528940d34dd92fcca57c61
+base_sha: 8e4f67c0525e0066fa9e11e16cf0b11e5bda816b
 ---
 
 # Workforce Staff Onboarding v1 Implementation Evidence
@@ -35,8 +35,12 @@ Validation performed on the implementation branch:
 - `npm ci` — passed; 164 packages installed, 0 vulnerabilities.
 - `npm run types` — passed.
 - `npm run migrate:local` — passed for the complete 0001..0040 chain after preserving the workspace's stale pre-existing local D1 state under `.wrangler/state/v3/d1-stale-before-workforce-onboarding-20260826`.
-- `npm run verify` — passed: 61 test files and 541 tests, plus lint, typecheck, feature governance, migration portability, fresh/representative migration-chain verification, module boundaries, and runtime configuration.
-- focused onboarding suite — 19 tests passed.
+- `npm run verify` / equivalent post-rebase validation — passed: 63 test files and 552 tests, plus lint/typecheck, feature governance, 40-migration portability, fresh/representative 0001..0040 migration-chain verification, module boundaries, and runtime configuration.
+- focused onboarding suite — 19 tests passed; commit-race regression suite — 3 tests passed.
+
+## Independent pre-main review
+
+Independent review found one P1 TOCTOU gap: Staff/role validity could change after preflight and before commit. The repair keeps ownership intact: Workforce owns the commit-time Staff active/missing guard, Access owns AccessUser/identity/role persistence, and the coordinator composes them into the same atomic D1 batch. Regression coverage now proves role archive, Staff deactivation, and Staff deletion cannot commit a partial or ghost Access graph. No unresolved P0/P1 finding remains in the reviewed Core slice.
 
 ## Self-audit
 
@@ -52,7 +56,6 @@ The approved spec/handoff were compared against the coordinator, module helpers,
 
 ## Remaining gates
 
-- independent pre-main spec/code/migration/test review;
 - the separately bounded PINO Team BO consuming UI/contract integration and its repository validation;
 - staging/private service-binding verification and production read-only aggregate readiness evidence;
 - explicit `PROD_READY` review, Founder release authorization, production migration/deploy, and live verification.
