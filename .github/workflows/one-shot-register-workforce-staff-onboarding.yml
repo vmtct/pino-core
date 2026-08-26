@@ -1,0 +1,75 @@
+name: One-shot register workforce staff onboarding proposal
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    if: github.actor == 'vmtct' && github.head_ref == 'spec/workforce-staff-onboarding'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout proposal branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.head_ref }}
+          fetch-depth: 0
+
+      - name: Register proposal
+        shell: bash
+        run: |
+          set -euo pipefail
+          node <<'NODE'
+          const fs = require('node:fs');
+          const path = 'docs/features/feature-registry.json';
+          const registry = JSON.parse(fs.readFileSync(path, 'utf8'));
+          const featureId = 'workforce-staff-onboarding';
+          if (!registry.features.some((feature) => feature.featureId === featureId)) {
+            registry.features.push({
+              featureId,
+              title: 'Workforce Staff Onboarding',
+              specPath: 'docs/features/proposals/workforce-staff-onboarding.md',
+              supplementalPaths: [
+                'docs/founder-greenfield-workforce-rebaseline-2026-08-20.md',
+                'docs/founder-workforce-cutover-amendment-2026-08-20.md',
+                'docs/adr/0025-greenfield-workforce-identity-and-staff-records.md'
+              ],
+              specStatus: 'PROPOSED',
+              implementationStatus: 'NOT_STARTED',
+              governanceMode: 'STANDARD_V1_IN_PROGRESS',
+              foundationReviewStatus: 'IN_PROGRESS',
+              foundationReviewEvidence: ['docs/features/proposals/workforce-staff-onboarding.md'],
+              readinessStatus: 'PROPOSAL_ONLY',
+              handoffPath: null,
+              handoffStatus: 'NOT_READY',
+              dependencies: [
+                { featureId: 'workforce-identity-foundation', requiredRuntimeState: 'LOCAL_INTEGRATED' },
+                { featureId: 'workforce-staff-records', requiredRuntimeState: 'DOMAIN_CONTRACT_AVAILABLE' },
+                { featureId: 'tos-access-control', requiredRuntimeState: 'DOMAIN_CONTRACT_AVAILABLE' },
+                { featureId: 'bo-operational-read-plane', requiredRuntimeState: 'LOCAL_INTEGRATED' }
+              ],
+              surfaces: ['pino-core', 'pino-team-os']
+            });
+          }
+          fs.writeFileSync(path, JSON.stringify(registry, null, 2) + '\n');
+          NODE
+
+      - name: Regenerate canonical feature index
+        run: npm run features:index
+
+      - name: Remove one-shot workflow and commit generated governance evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -f .github/workflows/one-shot-register-workforce-staff-onboarding.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/features/feature-registry.json docs/features/INDEX.md .github/workflows/one-shot-register-workforce-staff-onboarding.yml
+          if git diff --cached --quiet; then
+            exit 0
+          fi
+          git commit -m 'chore(governance): register workforce staff onboarding proposal'
+          git push origin "HEAD:${{ github.head_ref }}"
