@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0039_student_birth_year_only_precision.sql");
+assert.equal(migrationNames.at(-1), "0040_canonical_path_catalog_seed.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -20,7 +20,7 @@ verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
-console.log("Verified fresh 0001..0039 and representative upgrade paths through Student YEAR_ONLY precision.");
+console.log("Verified fresh 0001..0040 and representative upgrade paths through Student YEAR_ONLY precision + canonical Path seed.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
