@@ -5,7 +5,6 @@ import { StaffOnboardingService } from "../src/app/staff-onboarding-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
-import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import type { AtomicWriter } from "../src/platform/persistence/atomic-writer";
 
 const db = env.DB;
