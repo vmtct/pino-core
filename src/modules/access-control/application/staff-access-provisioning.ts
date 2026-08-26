@@ -26,11 +26,7 @@ export interface PreparedStaffAccessProvisioning extends StaffAccessIds {
   statements: D1PreparedStatement[];
 }
 
-/**
- * Access-owned validation and statement preparation for the composed onboarding transaction.
- * The cross-module StaffMember-active commit guard and AccessUser creation are owned by the
- * app coordinator so this module never reaches into Workforce persistence.
- */
+/** Access-owned validation and persistence/audit preparation for composed onboarding. */
 export async function prepareStaffAccessProvisioning(
   db: D1Database,
   context: RequestContext,
@@ -70,6 +66,8 @@ export async function prepareStaffAccessProvisioning(
 
   const audit = new AuditRepository(db);
   const statements: D1PreparedStatement[] = [
+    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`)
+      .bind(ids.userId, input.staffMemberId, at, at),
     db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',NULL,?,?,NULL)`)
       .bind(ids.externalIdentityId, ids.userId, normalizedEmail, at),
     audit.prepareAppend(createAuditEvent(context, "ACCESS_USER_CREATED", "access_user", ids.userId, {}, { type: "user", id: principal.userId }, at)),
