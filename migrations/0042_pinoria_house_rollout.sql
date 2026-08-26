@@ -68,6 +68,7 @@ CREATE TABLE pinoria_house_events (
   payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
   created_at TEXT NOT NULL
 );
+CREATE UNIQUE INDEX idx_pinoria_house_events_visit_type ON pinoria_house_events(visit_id,event_type);
 CREATE INDEX idx_pinoria_house_events_center_cursor ON pinoria_house_events(center_id,sequence);
 CREATE TRIGGER pinoria_house_event_immutable BEFORE UPDATE ON pinoria_house_events BEGIN SELECT RAISE(ABORT,'PINORIA_HOUSE_EVENT_IMMUTABLE'); END;
 CREATE TRIGGER pinoria_house_event_delete_guard BEFORE DELETE ON pinoria_house_events BEGIN SELECT RAISE(ABORT,'PINORIA_HOUSE_EVENT_IMMUTABLE'); END;
