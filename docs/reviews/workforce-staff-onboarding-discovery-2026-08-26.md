@@ -30,4 +30,8 @@ The BO surface is the administration entry point. TOS remains the staff work/sel
 
 This governance approval does not prove production Staff/User/role row state. Production aggregate verification remains blocked until a read-only D1 credential is available to the governed readiness probe. That credential gap does not block canonical runtime implementation, but it remains a production-readiness prerequisite.
 
+## Governance handoff state
+
+Founder decisions are fully resolved. The approved spec and `workforce-staff-onboarding-runtime-handoff-v1.md` are intended to become `READY_FOR_CODEX` implementation authority after registry/index synchronization and green repository CI.
+
 No production mutation, deployment, BO attach, staff provisioning, or Codex implementation was performed by this discovery/governance work.
