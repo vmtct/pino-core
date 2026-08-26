@@ -20,7 +20,7 @@ function source(): NotionWave1ASource {
       { pageId: lead, name: "Lead only", mobile: "0901234567", phoneNormalized: null, identityStatus: "Lead", studentPageIds: [], billPageIds: [], contractPageIds: [], createdTime: "2026-08-01T00:00:00.000Z", updatedTime: null },
     ],
     students: [
-      { pageId: student, name: "Thảo My", birthDate: "2014-01-01", parentPageIds: [parent], subscriptionPageIds: [subscription], createdTime: "2026-06-18T08:20:41.059Z", updatedTime: null },
+      { pageId: student, name: "Thảo My", birthDate: "2014-01-01", birthPrecision: "YEAR_ONLY", parentPageIds: [parent], subscriptionPageIds: [subscription], createdTime: "2026-06-18T08:20:41.059Z", updatedTime: null },
       { pageId: missingDob, name: "No DOB", birthDate: null, parentPageIds: [], subscriptionPageIds: [], createdTime: "2026-08-12T00:00:00.000Z", updatedTime: null },
     ],
     pathPrograms: [
@@ -83,6 +83,19 @@ describe("Notion Wave 1A dry-run plan", () => {
     expect(byKey(plan, `path-variant:${notionId(5)}`)).toMatchObject({ action: "DEFER", entityKind: "catalog_source_variant" });
     expect(byKey(plan, `parent:${notionId(1)}`)).toMatchObject({ action: "CREATE", payload: { normalizedPhone: "+84939980039" } });
     expect(byKey(plan, `parent:${notionId(2)}`)).toMatchObject({ action: "DEFER" });
+    expect(byKey(plan, `student:${notionId(3)}`)).toMatchObject({
+      payload: { birthYear: 2014, birthMonth: null, birthDay: null, birthPrecision: "YEAR_ONLY" },
+    });
+  });
+
+  it("treats Notion phone 0.0 as missing without blocking a canonical Parent", async () => {
+    const input = source();
+    input.parents = [{ ...input.parents[0]!, mobile: "0.0" }, input.parents[1]!];
+    const plan = planNotionWave1A(await inventory(input), { legacyMappings: [] });
+    const parent = byKey(plan, `parent:${notionId(1)}`);
+    expect(parent.action).toBe("CREATE");
+    expect(parent.issues.map((value) => value.code)).toContain("PARENT_PHONE_MISSING");
+    expect(parent.issues.map((value) => value.code)).not.toContain("PARENT_PHONE_INVALID");
   });
 
   it("blocks an unclassified Path Program without aborting the full inventory", async () => {
@@ -97,10 +110,10 @@ describe("Notion Wave 1A dry-run plan", () => {
     expect(byKey(plan, `subscription:${notionId(11)}`).issues.map((value) => value.code)).toContain("SUBSCRIPTION_PATH_ROOT_REQUIRED");
   });
 
-  it("blocks missing DOB, Learning Space capacity provenance, and Running Class capacity semantics", async () => {
+  it("allows unknown DOB while blocking Learning Space capacity provenance and Running Class capacity semantics", async () => {
     const plan = planNotionWave1A(await inventory(), { legacyMappings: [] });
-    expect(byKey(plan, `student:${notionId(4)}`)).toMatchObject({ action: "BLOCKED" });
-    expect(byKey(plan, `student:${notionId(4)}`).issues.map((value) => value.code)).toContain("STUDENT_BIRTH_DATE_REQUIRED");
+    expect(byKey(plan, `student:${notionId(4)}`)).toMatchObject({ action: "CREATE", payload: { birthYear: null, birthPrecision: "UNKNOWN" } });
+    expect(byKey(plan, `student:${notionId(4)}`).issues.map((value) => value.code)).toContain("STUDENT_BIRTH_YEAR_RECONCILIATION_REQUIRED");
     expect(byKey(plan, `learning-space:${notionId(7)}`)).toMatchObject({ action: "BLOCKED" });
     const monday = byKey(plan, `running-class:${notionId(8)}#weekday:1`);
     const wednesday = byKey(plan, `running-class:${notionId(8)}#weekday:3`);

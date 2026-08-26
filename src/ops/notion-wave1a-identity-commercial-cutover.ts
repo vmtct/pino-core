@@ -39,7 +39,7 @@ const DISCARD_SUBSCRIPTION_ISSUES = new Set([
  * - each mapped legacy Path must resolve to an already-canonical target Path;
  * - Running Class / Location / Studio / Enrollment topology is discarded;
  * - Notion schedule labels are not commercial cadence authority;
- * - Product Plan cadence and explicit cutover Service Units remain required.
+ * - Product Plan/reviewed cadence and date-derived cutover Service Units remain required.
  */
 export function planNotionWave1AIdentityCommercialCutover(
   inventory: NotionWave1AInventory,
@@ -207,7 +207,7 @@ function canonicalPathIndex(
 
 function pathCodeFromPlanKey(value: string): CanonicalPathCode {
   const code = value.replace(/^path-root:/, "");
-  if (code === "little-piner" || code === "artchitect" || code === "pianohouse") return code;
+  if (code === "little-piner-art" || code === "little-piner-piano" || code === "artchitect" || code === "pianohouse") return code;
   throw new Error("NOTION_WAVE1A_CANONICAL_PATH_CODE_INVALID");
 }
 

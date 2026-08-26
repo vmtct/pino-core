@@ -2,7 +2,7 @@ import { normalizeParentContact } from "../modules/identity/domain/parent-user";
 
 export type Wave1AAction = "CREATE" | "REUSE" | "DEFER" | "BLOCKED" | "CONFLICT";
 export type Wave1AIssueSeverity = "INFO" | "WARNING" | "BLOCKER";
-export type NotionRootPath = "Little Piner" | "Architect" | "PianoHouse";
+export type NotionRootPath = "Little Piner Art" | "Little Piner Piano" | "Architect" | "PianoHouse";
 
 export interface Wave1AIssue {
   code: string;
@@ -53,6 +53,7 @@ export interface NotionParentSourceRecord extends NotionSourceBase {
 export interface NotionStudentSourceRecord extends NotionSourceBase {
   name: string;
   birthDate: string | null;
+  birthPrecision?: "YEAR_ONLY" | "FULL_DATE" | undefined;
   parentPageIds: readonly string[];
   subscriptionPageIds: readonly string[];
 }
@@ -120,6 +121,7 @@ export interface NotionSubscriptionSourceRecord extends NotionSourceBase {
   endDate: string | null;
   actionLabel: string | null;
   remainingUnits: number | null;
+  weeklySessionCommitmentOverride?: number | null | undefined;
 }
 
 export interface NotionWave1ASource {
@@ -156,7 +158,8 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const UUID_COMPACT = /^[0-9a-f]{32}$/;
 const ROOTS: Readonly<Record<NotionRootPath, { code: string; displayName: string }>> = {
-  "Little Piner": { code: "little-piner", displayName: "Little Piner" },
+  "Little Piner Art": { code: "little-piner-art", displayName: "Little Piner Art" },
+  "Little Piner Piano": { code: "little-piner-piano", displayName: "Little Piner Piano" },
   Architect: { code: "artchitect", displayName: "Artchitect" },
   PianoHouse: { code: "pianohouse", displayName: "PianoHouse" },
 };
@@ -303,7 +306,7 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
       action = "DEFER";
       issues.push(issue("MERGED_PARENT_DEFERRED", "WARNING", "Merged source identity needs explicit survivor resolution."));
     }
-    const rawPhone = row.phoneNormalized ?? row.mobile;
+    const rawPhone = notionPhoneOrNull(row.phoneNormalized ?? row.mobile);
     if (candidate && rawPhone) {
       try {
         normalizedPhone = normalizeParentContact("PHONE", rawPhone);
@@ -328,12 +331,12 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
 
   for (const row of source.students) {
     const mapping = mappings.find(row.pageId, "student_profile");
-    const birth = row.birthDate ? parseBirthDate(row.birthDate, inventory.asOfLocalDate) : null;
-    const issues = birth ? [] : [issue("STUDENT_BIRTH_DATE_REQUIRED", "BLOCKER", "Core Student Profile requires birth year and month; age is never used to fabricate DOB.")];
-    const action: Wave1AAction = birth ? (mapping ? "REUSE" : "CREATE") : "BLOCKED";
+    const birth = row.birthDate ? parseBirthDate(row.birthDate, row.birthPrecision ?? "FULL_DATE", inventory.asOfLocalDate) : null;
+    const issues = birth ? [] : [issue("STUDENT_BIRTH_YEAR_RECONCILIATION_REQUIRED", "WARNING", "Student remains canonical with UNKNOWN birth precision; no year is fabricated.")];
+    const action: Wave1AAction = mapping ? "REUSE" : "CREATE";
     const item = planItem(
       `student:${row.pageId}`, "student_profile", row.pageId, action, mapping?.canonicalId ?? null, row.pageId, [], issues,
-      { displayName: row.name, ...(birth ?? {}), status: "ACTIVE" },
+      { displayName: row.name, ...(birth ?? { birthYear: null, birthMonth: null, birthDay: null, birthPrecision: "UNKNOWN" }), status: "ACTIVE" },
     );
     items.push(item);
     studentPlans.set(row.pageId, item);
@@ -458,7 +461,7 @@ export function planNotionWave1A(inventory: NotionWave1AInventory, target: Wave1
     const productPlanId = bill ? single(bill.productPlanPageIds) : null;
     const productPlan = productPlanId ? productPlans.get(productPlanId) : undefined;
     const scheduleWeekdays = row.scheduleLabels.map((label) => DAY[label] ?? 0);
-    const commercialCadence = productPlan?.sessionPerWeek ?? null;
+    const commercialCadence = row.weeklySessionCommitmentOverride ?? productPlan?.sessionPerWeek ?? null;
     if (!historical && scheduleWeekdays.some((weekday) => weekday === 0)) {
       action = "BLOCKED";
       issues.push(issue("SUBSCRIPTION_WEEKDAY_INVALID", "BLOCKER", "Subscription schedule contains an unsupported weekday label."));
@@ -615,7 +618,8 @@ function normalizeParent(row: NotionParentSourceRecord): NotionParentSourceRecor
   return { ...normalizeBase(row), name: requiredText(row.name, "PARENT_NAME"), mobile: nullableText(row.mobile), phoneNormalized: nullableText(row.phoneNormalized), identityStatus: nullableText(row.identityStatus), studentPageIds: relationIds(row.studentPageIds), billPageIds: relationIds(row.billPageIds), contractPageIds: relationIds(row.contractPageIds) };
 }
 function normalizeStudent(row: NotionStudentSourceRecord): NotionStudentSourceRecord {
-  return { ...normalizeBase(row), name: requiredText(row.name, "STUDENT_NAME"), birthDate: nullableDate(row.birthDate), parentPageIds: relationIds(row.parentPageIds), subscriptionPageIds: relationIds(row.subscriptionPageIds) };
+  if (row.birthPrecision !== undefined && row.birthPrecision !== "YEAR_ONLY" && row.birthPrecision !== "FULL_DATE") throw new Error("NOTION_WAVE1A_STUDENT_BIRTH_PRECISION_INVALID");
+  return { ...normalizeBase(row), name: requiredText(row.name, "STUDENT_NAME"), birthDate: nullableDate(row.birthDate), birthPrecision: row.birthPrecision, parentPageIds: relationIds(row.parentPageIds), subscriptionPageIds: relationIds(row.subscriptionPageIds) };
 }
 function normalizePathProgram(row: NotionPathProgramSourceRecord): NotionPathProgramSourceRecord {
   if (row.rootPath !== null && !(row.rootPath in ROOTS)) throw new Error("NOTION_WAVE1A_PATH_ROOT_INVALID");
@@ -637,7 +641,7 @@ function normalizeBill(row: NotionBillSourceRecord): NotionBillSourceRecord {
   return { ...normalizeBase(row), detail: requiredText(row.detail, "BILL_DETAIL"), parentPageIds: relationIds(row.parentPageIds), studentPageIds: relationIds(row.studentPageIds), subscriptionPageIds: relationIds(row.subscriptionPageIds), productPlanPageIds: relationIds(row.productPlanPageIds), revenue: nullableNumber(row.revenue), paymentDate: nullableDate(row.paymentDate), paymentMethod: nullableText(row.paymentMethod) };
 }
 function normalizeSubscription(row: NotionSubscriptionSourceRecord): NotionSubscriptionSourceRecord {
-  return { ...normalizeBase(row), name: requiredText(row.name, "SUBSCRIPTION_NAME"), studentPageIds: relationIds(row.studentPageIds), learningPathPageIds: relationIds(row.learningPathPageIds), billPageIds: relationIds(row.billPageIds), scheduleLabels: distinct(row.scheduleLabels.map((label) => requiredText(label, "SUBSCRIPTION_SCHEDULE"))), startDate: nullableDate(row.startDate), endDate: nullableDate(row.endDate), actionLabel: nullableText(row.actionLabel), remainingUnits: nullableNumber(row.remainingUnits), startTime: row.startTime, endTime: row.endTime };
+  return { ...normalizeBase(row), name: requiredText(row.name, "SUBSCRIPTION_NAME"), studentPageIds: relationIds(row.studentPageIds), learningPathPageIds: relationIds(row.learningPathPageIds), billPageIds: relationIds(row.billPageIds), scheduleLabels: distinct(row.scheduleLabels.map((label) => requiredText(label, "SUBSCRIPTION_SCHEDULE"))), startDate: nullableDate(row.startDate), endDate: nullableDate(row.endDate), actionLabel: nullableText(row.actionLabel), remainingUnits: nullableNumber(row.remainingUnits), weeklySessionCommitmentOverride: nullableNumber(row.weeklySessionCommitmentOverride ?? null), startTime: row.startTime, endTime: row.endTime };
 }
 
 function assertCrossDatasetRelations(source: NotionWave1ASource): void {
@@ -675,7 +679,7 @@ function duplicateParentPhones(rows: readonly NotionParentSourceRecord[]): Set<s
   const counts = new Map<string, number>();
   for (const row of rows) {
     if (!isCanonicalParentCandidate(row) || row.identityStatus === "Merged") continue;
-    const rawPhone = row.phoneNormalized ?? row.mobile;
+    const rawPhone = notionPhoneOrNull(row.phoneNormalized ?? row.mobile);
     if (!rawPhone) continue;
     try {
       const normalized = normalizeParentContact("PHONE", rawPhone);
@@ -691,11 +695,19 @@ function isHistoricalSubscription(row: NotionSubscriptionSourceRecord, asOfLocal
   return row.actionLabel === "Attrition" || row.actionLabel === "Success" || (row.endDate !== null && row.endDate < asOfLocalDate);
 }
 
-function parseBirthDate(value: string, asOfLocalDate: string): Readonly<Record<string, unknown>> | null {
+function parseBirthDate(value: string, precision: "YEAR_ONLY" | "FULL_DATE", asOfLocalDate: string): Readonly<Record<string, unknown>> | null {
   if (!validDate(value) || value > asOfLocalDate) return null;
   const [year, month, day] = value.split("-").map(Number);
   if (!year || !month || !day) return null;
-  return { birthYear: year, birthMonth: month, birthDay: day, birthPrecision: "FULL_DATE" };
+  return precision === "YEAR_ONLY"
+    ? { birthYear: year, birthMonth: null, birthDay: null, birthPrecision: "YEAR_ONLY" }
+    : { birthYear: year, birthMonth: month, birthDay: day, birthPrecision: "FULL_DATE" };
+}
+
+function notionPhoneOrNull(value: string | null): string | null {
+  if (value === null) return null;
+  const normalized = value.trim();
+  return normalized === "" || /^0(?:\.0+)?$/.test(normalized) ? null : normalized;
 }
 
 function relationIds(values: readonly string[]): string[] {

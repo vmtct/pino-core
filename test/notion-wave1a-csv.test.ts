@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { buildNotionWave1ASourceFromCsv, parseCsv, type NotionWave1ACanonicalCrosswalk } from "../src/ops/notion-wave1a-csv";
+import { buildNotionWave1ASourceFromCsv, deriveRemainingUnits, parseCsv, type NotionWave1ACanonicalCrosswalk, type NotionWave1ACsvBundle } from "../src/ops/notion-wave1a-csv";
 
 const studentId = "11111111111141118111111111111111";
 const parentId = "22222222222242228222222222222222";
@@ -32,12 +32,16 @@ function bundle() {
       "Name,Path,Active,Legacy page id",
       `Legacy Path,Architect,Yes,${pathId}`,
     ].join("\n"),
+    productPlansCsv: [
+      "Name,Session/Week,Length (Week),Price,Legacy page id",
+      `12 weeks,,12,"5,600,000",${productPlanId}`,
+    ].join("\n"),
   };
 }
 
 function mappedCrosswalk(): NotionWave1ACanonicalCrosswalk {
   return {
-    pathPrograms: { [pathId]: "artchitect" as const },
+    asOfLocalDate: "2026-08-26",
     productPlans: {
       [productPlanId]: {
         displayName: "12 weeks",
@@ -45,7 +49,6 @@ function mappedCrosswalk(): NotionWave1ACanonicalCrosswalk {
         originalPurchasedUnits: 24,
       },
     },
-    subscriptionCutoverUnits: { [subscriptionId]: 9 },
   };
 }
 
@@ -58,16 +61,16 @@ describe("Notion Wave 1A CSV adapter", () => {
     expect(result.source.runningClasses).toEqual([]);
     expect(result.source.pathPrograms[0]).toMatchObject({ rootPath: "Architect" });
     expect(result.source.productPlans[0]).toMatchObject({ sessionPerWeek: 2, sessionUnits: 24 });
-    expect(result.source.subscriptions[0]).toMatchObject({ remainingUnits: 9 });
-    expect(result.source.students[0]).toMatchObject({ birthDate: null });
-    expect(result.audit.suspiciousStudentBirthDatePageIds).toHaveLength(1);
+    expect(result.source.subscriptions[0]).toMatchObject({ remainingUnits: 5 });
+    expect(result.source.students[0]).toMatchObject({ birthDate: "2018-01-01", birthPrecision: "YEAR_ONLY" });
+    expect(result.audit.studentYearOnlyBirthPageIds).toHaveLength(1);
     expect(result.audit.discardedLeadOnlyParentPageIds).toHaveLength(1);
   });
 
-  it("never treats Notion Path label as canonical without an explicit mapping", () => {
-    const crosswalk = mappedCrosswalk();
-    crosswalk.pathPrograms = {};
-    const result = buildNotionWave1ASourceFromCsv(bundle(), crosswalk);
+  it("uses property Path as family authority and blocks an unclassified family", () => {
+    const input = bundle();
+    input.pathProgramsCsv = input.pathProgramsCsv.replace(",Architect,", ",,");
+    const result = buildNotionWave1ASourceFromCsv(input, mappedCrosswalk());
 
     expect(result.source.pathPrograms[0]?.rootPath).toBeNull();
     expect(result.audit.unresolvedPathProgramPageIds).toEqual([
@@ -75,21 +78,36 @@ describe("Notion Wave 1A CSV adapter", () => {
     ]);
   });
 
-  it("ignores Notion Remaining formula unless cutover units are explicitly supplied", () => {
-    const crosswalk = mappedCrosswalk();
-    delete crosswalk.subscriptionCutoverUnits;
-    const result = buildNotionWave1ASourceFromCsv(bundle(), crosswalk);
+  it("splits Little Piner by the reviewed source row name", () => {
+    const input = bundle();
+    input.pathProgramsCsv = [
+      "Name,Path,Active,Legacy page id",
+      `Mầm Non - Hội Họa,Little Piner,Yes,${pathId}`,
+    ].join("\n");
+    const result = buildNotionWave1ASourceFromCsv(input, mappedCrosswalk());
+    expect(result.source.pathPrograms[0]?.rootPath).toBe("Little Piner Art");
+  });
 
-    expect(result.source.subscriptions[0]?.remainingUnits).toBeNull();
-    expect(result.audit.subscriptionsMissingCutoverUnits).toEqual([
-      "44444444-4444-4444-8444-444444444444",
-    ]);
+  it("treats Parent phone 0.0 as missing", () => {
+    const input = bundle();
+    input.parentsCsv = input.parentsCsv.replace("0939980039", "0.0");
+    const result = buildNotionWave1ASourceFromCsv(input, mappedCrosswalk());
+    expect(result.source.parents[0]).toMatchObject({ mobile: null, phoneNormalized: null });
+  });
+
+  it("ignores Notion Remaining and derives inclusive units from as-of, End Date, schedule, and cadence", () => {
+    const result = buildNotionWave1ASourceFromCsv(bundle(), mappedCrosswalk());
+    expect(result.source.subscriptions[0]?.remainingUnits).toBe(5);
+    expect(deriveRemainingUnits("2026-08-26", "2026-09-10", ["Monday", "Wednesday"], 2)).toBe(5);
+    expect(deriveRemainingUnits("2026-08-26", "2026-09-10", ["Monday", "Wednesday", "Friday"], 2)).toBeNull();
   });
 
   it("keeps unresolved Product Plan as source evidence with null commercial facts", () => {
     const crosswalk = mappedCrosswalk();
     crosswalk.productPlans = {};
-    const result = buildNotionWave1ASourceFromCsv(bundle(), crosswalk);
+    const input: NotionWave1ACsvBundle = bundle();
+    delete input.productPlansCsv;
+    const result = buildNotionWave1ASourceFromCsv(input, crosswalk);
 
     expect(result.source.productPlans).toEqual([expect.objectContaining({
       pageId: "66666666-6666-4666-8666-666666666666",

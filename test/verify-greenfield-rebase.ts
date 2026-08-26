@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0038_parent_pin_authentication.sql");
+assert.equal(migrationNames.at(-1), "0039_student_birth_year_only_precision.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -20,7 +20,7 @@ verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
-console.log("Verified fresh 0001..0038 and representative upgrade paths through Parent PIN authentication.");
+console.log("Verified fresh 0001..0039 and representative upgrade paths through Student YEAR_ONLY precision.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");
@@ -28,6 +28,7 @@ function verifyFreshChain() {
   assertE0Boundary(db);
   assertF1C2Z0Boundary(db);
   assertF1C3B1Boundary(db);
+  assertStudentYearOnlyBoundary(db);
   db.close();
 }
 
@@ -91,7 +92,9 @@ function verifyRepresentativeUpgrade() {
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
+  db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
   assertF1C3B1Boundary(db, 1);
+  assertStudentYearOnlyBoundary(db);
   const oldScope = db.prepare("SELECT scope_id FROM access_role_assignments WHERE scope_type='PATH'").get() as { scope_id: string };
   const newPath = "00000000-0000-7000-8000-000000000099";
   db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'new-path','New Path','ACTIVE','2026-08-20T02:00:00.000Z','2026-08-20T02:00:00.000Z',1)").run(newPath);
@@ -140,7 +143,9 @@ function verifyPostA0Upgrade() {
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
+  db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
   assertF1C3B1Boundary(db);
+  assertStudentYearOnlyBoundary(db);
   db.close();
 }
 
@@ -194,7 +199,9 @@ function verifyPopulatedA2Upgrade() {
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
+  db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
   assertF1C3B1Boundary(db);
+  assertStudentYearOnlyBoundary(db);
   db.close();
 }
 
@@ -234,7 +241,9 @@ function verifyPostA3Upgrade() {
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
+  db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
   assertF1C3B1Boundary(db);
+  assertStudentYearOnlyBoundary(db);
   db.close();
 }
 
@@ -292,7 +301,9 @@ function verifyPopulatedC0Upgrade(){
   db.exec(requiredMigration("0036_protected_member_media_delivery.sql"));
   db.exec(requiredMigration("0037_parent_auth_pbkdf2_runtime_compatibility.sql"));
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
+  db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
   assertF1C3B1Boundary(db);
+  assertStudentYearOnlyBoundary(db);
   assert.equal(scalar(db,"SELECT count(*) FROM parent_users") + scalar(db,"SELECT count(*) FROM parent_contact_identifiers") + scalar(db,"SELECT count(*) FROM guardian_relationships"),identityBeforeAuth);
   assert.equal(scalar(db,"SELECT count(*) FROM student_profiles WHERE id IN (?, ?, ?)",id(611),id(612),id(613)),3);
   assert.equal(scalar(db,"SELECT count(*) FROM classroom_diaries WHERE id=?",id(623)),1);
@@ -376,11 +387,13 @@ function verifyPopulatedParentAuthCompatibilityUpgrade() {
     assert.throws(() => insertCancelledChallenge(challengeNumber, iterations), /CHECK constraint failed/);
   }
   db.exec(requiredMigration("0038_parent_pin_authentication.sql"));
+  db.exec(requiredMigration("0039_student_birth_year_only_precision.sql"));
   assert.deepEqual({ ...db.prepare("SELECT auth_method,source_auth_challenge_id,source_pin_credential_version,token_hash FROM parent_auth_sessions WHERE id=?").get(sessionId) }, {
     auth_method: "OTP", source_auth_challenge_id: challengeId, source_pin_credential_version: null, token_hash: "a".repeat(64),
   });
   for (const table of ["parent_pin_credentials", "parent_pin_change_sessions"]) assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table), 1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  assertStudentYearOnlyBoundary(db);
   db.close();
 }
 
@@ -636,6 +649,10 @@ function assertF1C3B1Boundary(db: DatabaseSync, expectedLegacyPublic = 0) {
   assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name IN ('practice_page_media_class_insert','practice_page_media_class_update','piano_repertoire_public_media_insert','piano_repertoire_public_media_update','syllabus_public_media_insert','syllabus_public_media_update','media_asset_practice_reference_update','media_asset_public_reference_update')"), 8);
   assert.ok(scalar(db, "SELECT count(*) FROM media_assets WHERE delivery_class='PUBLIC'") >= expectedLegacyPublic);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+}
+
+function assertStudentYearOnlyBoundary(db: DatabaseSync) {
+  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='student_profiles' AND sql LIKE '%YEAR_ONLY%'"), 1);
 }
 
 function scalar(db: DatabaseSync, sql: string, ...params: SQLInputValue[]): number {

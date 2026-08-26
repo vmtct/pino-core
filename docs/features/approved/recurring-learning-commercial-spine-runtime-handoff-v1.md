@@ -36,7 +36,7 @@ Identity/membership owns Student, Guardian relationship, and House Membership. C
 
 Required persistence follows the shared matrix and includes:
 
-- Student DOB tuple with CHECK constraints for valid month/day/precision; `YEAR_MONTH` requires null day, `FULL_DATE` requires valid day;
+- Student DOB tuple with CHECK constraints for valid month/day/precision; `UNKNOWN` requires a null year/month/day, `YEAR_ONLY` requires a known year and null month/day, `YEAR_MONTH` requires a valid month and null day, and `FULL_DATE` requires a valid month/day;
 - `house_memberships(id, student_id UNIQUE, joined_at, source_attendance_id UNIQUE, source_registration_id nullable, created_at)`;
 - Subscription lifecycle `DRAFT | ACTIVE | COMPLETED | SUPERSEDED | CANCELLED`, optimistic `version`, Path/Student, weekly commitment, service start, lineage/transition kind, actual completion, commercial reference, and no authoritative service end;
 - append-only movement `PURCHASED | CARRY_IN | SERVICE_GRANT | CONSUME`, signed quantity/source/provenance, unique source constraints;
@@ -63,7 +63,7 @@ Caller IDs never prove ownership. Product depth is not a User/Student status.
 
 ## Lifecycle and time
 
-Only approved Subscription states are stored. Pause and derived placement remain separate. Enrollment uses `[effective_from, effective_until_exclusive)` in Center-local recurrence context; record timestamps are UTC instants. Early renewal does not supersede early. Upgrade/downgrade does. DOB may enrich only `YEAR_MONTH -> FULL_DATE` with provenance.
+Only approved Subscription states are stored. Pause and derived placement remain separate. Enrollment uses `[effective_from, effective_until_exclusive)` in Center-local recurrence context; record timestamps are UTC instants. Early renewal does not supersede early. Upgrade/downgrade does. Student DOB may enrich `UNKNOWN -> YEAR_ONLY | YEAR_MONTH | FULL_DATE`, `YEAR_ONLY -> YEAR_MONTH | FULL_DATE`, or `YEAR_MONTH -> FULL_DATE` with provenance; known year/month facts remain immutable and precision never downgrades.
 
 Running Class schedule identity is stable once any Enrollment has referenced it: `center_id`, `path_program_id`, `learning_space_id`, `weekday_iso`, local window, and topology then become immutable, including after Enrollment history ends. Structural change creates a new Running Class and moves each affected placement through Schedule Transfer. Flexible Enrollment stores its resolved entry and duration, so later default-duration changes affect only new placements. Optimal capacities remain mutable warnings. A restrictive Running Class or Learning Space hard-capacity change must be rejected unless all current/future persisted recurring demand remains within the new hard limit using the same interval, shared-room, and renewal-continuity semantics as admission. A Running Class cannot become non-operational while current/future Enrollments reserve it. V1 adds neither Running Class effective dating/version tables nor bulk Enrollment migration.
 

@@ -86,39 +86,41 @@ jobs:
           [ "$found" = "$expected" ] \
             || fail "Canonical target tables are incomplete. Expected \`$expected\`; found \`${found:-none}\`."
 
-          read -r -d '' SNAPSHOT_SQL <<SQL || true
-          SELECT 'PATH' AS row_kind,
-                 code AS key1,
-                 id AS key2,
-                 display_name AS value1,
-                 status AS value2
+          read -r -d '' PATH_SQL <<'SQL' || true
+          SELECT code,
+                 id,
+                 display_name,
+                 status
           FROM path_programs
-          WHERE code IN ('little-piner','artchitect','pianohouse')
-          UNION ALL
-          SELECT 'COUNT','student_profiles',CAST(COUNT(*) AS TEXT),NULL,NULL FROM student_profiles
-          UNION ALL
-          SELECT 'COUNT','parent_users',CAST(COUNT(*) AS TEXT),NULL,NULL FROM parent_users
-          UNION ALL
-          SELECT 'COUNT','subscriptions',CAST(COUNT(*) AS TEXT),NULL,NULL FROM subscriptions
-          UNION ALL
-          SELECT 'COUNT','service_unit_movements',CAST(COUNT(*) AS TEXT),NULL,NULL FROM service_unit_movements
-          UNION ALL
-          SELECT 'MAPPING_COUNT','${SOURCE_SCOPE}',CAST(COUNT(*) AS TEXT),NULL,NULL
-          FROM legacy_id_mappings
-          WHERE source_system='notion'
-            AND (source_scope='${SOURCE_SCOPE}' OR source_scope LIKE '${SOURCE_SCOPE}/%')
-          ORDER BY row_kind,key1;
+          WHERE code IN ('little-piner-art','little-piner-piano','artchitect','pianohouse')
+          ORDER BY code;
           SQL
 
-          snapshot_out="$RUNNER_TEMP/snapshot.json"
-          execute_json "$SNAPSHOT_SQL" "$snapshot_out"
-          rows="$(jq -c '[.result[].results[]?]' "$snapshot_out")"
-          path_count="$(jq '[.[] | select(.row_kind=="PATH")] | length' <<<"$rows")"
-          [ "$path_count" -eq 3 ] \
-            || fail "Expected exactly three canonical Path targets (little-piner, artchitect, pianohouse); found ${path_count}."
+          path_out="$RUNNER_TEMP/paths.json"
+          execute_json "$PATH_SQL" "$path_out"
+          path_rows="$(jq -c '[.result[].results[]?]' "$path_out")"
+          path_count="$(jq 'length' <<<"$path_rows")"
+          [ "$path_count" -eq 4 ] \
+            || fail "Expected exactly four canonical Path targets (little-piner-art, little-piner-piano, artchitect, pianohouse); found ${path_count}."
 
-          path_summary="$(jq -r '[.[] | select(.row_kind=="PATH")] | sort_by(.key1) | map("- `" + .key1 + "` → `" + .key2 + "` — " + .value1 + " — " + .value2) | join("\n")' <<<"$rows")"
-          count_summary="$(jq -r '[.[] | select(.row_kind=="COUNT")] | sort_by(.key1) | map("- `" + .key1 + "`: " + .key2) | join("\n")' <<<"$rows")"
-          mapping_count="$(jq -r '[.[] | select(.row_kind=="MAPPING_COUNT")][0].key2 // "0"' <<<"$rows")"
+          read -r -d '' COUNTS_SQL <<SQL || true
+          SELECT (SELECT COUNT(*) FROM student_profiles) AS student_profiles,
+                 (SELECT COUNT(*) FROM parent_users) AS parent_users,
+                 (SELECT COUNT(*) FROM subscriptions) AS subscriptions,
+                 (SELECT COUNT(*) FROM service_unit_movements) AS service_unit_movements,
+                 (SELECT COUNT(*)
+                    FROM legacy_id_mappings
+                   WHERE source_system='notion'
+                     AND (source_scope='${SOURCE_SCOPE}' OR source_scope LIKE '${SOURCE_SCOPE}/%')) AS mapping_count;
+          SQL
+
+          counts_out="$RUNNER_TEMP/counts.json"
+          execute_json "$COUNTS_SQL" "$counts_out"
+          counts="$(jq -c '[.result[].results[]?][0]' "$counts_out")"
+          [ "$counts" != "null" ] || fail "Production D1 count snapshot returned no row."
+
+          path_summary="$(jq -r 'sort_by(.code) | map("- `" + .code + "` → `" + .id + "` — " + .display_name + " — " + .status) | join("\n")' <<<"$path_rows")"
+          count_summary="$(jq -r --argjson counts "$counts" '["student_profiles", "parent_users", "subscriptions", "service_unit_movements"] | map("- `" + . + "`: " + ($counts[.] | tostring)) | join("\n")' <<<"{}")"
+          mapping_count="$(jq -r '.mapping_count // 0' <<<"$counts")"
 
           gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_TARGET: **PASS**\n\nProduction D1 canonical target snapshot (SELECT-only).\n\n**Canonical Paths**\n${path_summary}\n\n**Current canonical row counts**\n${count_summary}\n\n**Existing Notion mappings in scope** \`${SOURCE_SCOPE}\`: ${mapping_count}\n\nCredential: dedicated D1 Read token. API metadata verified zero rows written/changed. No contact/guardian graph or learner PII was read. No production data mutation was attempted."
