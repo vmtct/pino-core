@@ -1,0 +1,68 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
+import type { CanonicalId } from "../../../platform/ids/canonical-id";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
+import type { AccessPrincipal } from "../../access-control/domain/types";
+import type { StaffProfileInput } from "./staff-records-service";
+
+export interface PreparedStaffRecordCreation {
+  staffMemberId: CanonicalId<"staff_member">;
+  statements: D1PreparedStatement[];
+}
+
+/** Workforce-owned validation, normalization, persistence, and audit preparation. */
+export function prepareStaffRecordCreation(
+  db: D1Database,
+  context: RequestContext,
+  principal: AccessPrincipal,
+  input: { displayLabel: string } & StaffProfileInput,
+  staffMemberId: CanonicalId<"staff_member">,
+  at: string,
+): PreparedStaffRecordCreation {
+  const values = normalizeProfile(input);
+  return {
+    staffMemberId,
+    statements: [
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+        .bind(staffMemberId, required(input.displayLabel), ...values, at, at),
+      new AuditRepository(db).prepareAppend(createAuditEvent(
+        context,
+        "WORKFORCE_STAFF_CREATED",
+        "staff_member",
+        staffMemberId,
+        {},
+        { type: "user", id: principal.userId },
+        at,
+      )),
+    ],
+  };
+}
+
+export async function requireActiveStaffMember(db: D1Database, staffMemberId: CanonicalId<"staff_member">): Promise<void> {
+  const row = await db.prepare(`SELECT status FROM workforce_staff_members WHERE id=?`).bind(staffMemberId).first<{ status: string }>();
+  if (!row) throw new Error("WORKFORCE_STAFF_MEMBER_NOT_FOUND");
+  if (row.status !== "active") throw new Error("WORKFORCE_STAFF_MEMBER_INACTIVE");
+}
+
+function normalizeProfile(input: StaffProfileInput): unknown[] {
+  return [optional(input.email), optional(input.mobile), optional(input.employmentType), optional(input.department), optional(input.roleLabel), optional(input.dateOfBirth), optional(input.gender), optional(input.governmentId), optional(input.governmentIdIssueDate), optional(input.governmentIdIssuePlace), optional(input.legalAddress), optional(input.startDate)];
+}
+
+function required(value: unknown): string {
+  if (typeof value !== "string") invalid();
+  const result = value.trim();
+  if (!result || result.length > 160) invalid();
+  return result;
+}
+
+function optional(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") invalid();
+  return value.trim() || null;
+}
+
+function invalid(): never {
+  throw new DomainError({ code: ErrorCode.WorkforceStaffInvalidInput, message: "Staff input is invalid", category: "validation", httpStatus: 400 });
+}

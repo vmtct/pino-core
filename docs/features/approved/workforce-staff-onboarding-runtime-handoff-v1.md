@@ -4,7 +4,7 @@ document_type: IMPLEMENTATION_HANDOFF
 feature_id: workforce-staff-onboarding
 spec_status: APPROVED
 handoff_status: READY_FOR_CODEX
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 readiness_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Subordinate to Founder-approved Workforce Staff Onboarding spec
@@ -13,6 +13,10 @@ surfaces: pino-core, pino-team-os
 ---
 
 # Workforce Staff Onboarding Runtime Handoff v1
+
+## Implementation checkpoint — 2026-08-26
+
+The Core coordinator, owning-module prepare helpers, migration `0039_workforce_staff_onboarding_receipts.sql`, private BO command transport, and focused integration tests are implemented. Current evidence is recorded in `docs/reviews/workforce-staff-onboarding-implementation-2026-08-26.md`. Readiness remains `IMPLEMENTING`: independent pre-main review and the PINO Team BO consuming workflow are not claimed by this Core PR.
 
 ## Purpose
 

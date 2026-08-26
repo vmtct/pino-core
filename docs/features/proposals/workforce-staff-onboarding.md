@@ -3,7 +3,7 @@ title: Workforce Staff Onboarding
 document_type: FEATURE_SPEC
 feature_id: workforce-staff-onboarding
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
 readiness_status: READY_FOR_CODEX
 canonical_repo: pino-core
@@ -14,6 +14,10 @@ code_modules: workforce, access-control, BO administration
 ---
 
 # Workforce Staff Onboarding
+
+## Implementation checkpoint — 2026-08-26
+
+The Core runtime slice is implemented on the focused implementation branch: all three commands, private BO transport, one-batch composed persistence, durable replay receipts, stable failures, and automated authorization/atomicity/idempotency coverage. The feature remains `PARTIAL` / `IMPLEMENTING` until independent pre-main review and the separately bounded PINO Team BO consumer are complete. No staging or production readiness is claimed.
 
 ## Intent
 
