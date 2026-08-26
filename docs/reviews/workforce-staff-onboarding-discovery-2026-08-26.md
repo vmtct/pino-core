@@ -1,6 +1,6 @@
 # Workforce Staff Onboarding discovery — 2026-08-26
 
-This note records pre-implementation discovery only. It is not product or implementation authority.
+This note records pre-implementation discovery and Founder decision evidence. The approved feature spec remains canonical implementation authority.
 
 ## Confirmed current state
 
@@ -10,9 +10,24 @@ This note records pre-implementation discovery only. It is not product or implem
 - Current BO/Workforce transports do not expose one complete StaffMember + Access User + role + link onboarding composition.
 - Founder Access remains valid without a StaffMember under the approved greenfield bootstrap contract.
 - Workforce identity is greenfield-only. Notion Staff/User data must not be used as a programmatic import, mapping, provenance, or runtime authority.
+- `commandReplayEvidence` currently hashes the idempotency key and request fingerprint, but repository discovery found no general durable command-receipt store for this cross-module onboarding command.
 
-## Consequence
+## Founder decisions — 2026-08-26
 
-The next material gap is an approved greenfield staff-onboarding administration contract, not a Notion Staff migration and not another public Core endpoint. `docs/features/proposals/workforce-staff-onboarding.md` is the proposal authority candidate for Founder review.
+Founder approved all remaining product decisions for v1:
 
-No production mutation, deployment, BO attach, staff provisioning, or Codex implementation is authorized by this discovery note.
+1. **V1 full:** support both `STAFF_RECORD_ONLY` and `STAFF_WITH_ACCESS`, including later explicit access provisioning for an existing StaffMember-only record.
+2. **Role mandatory:** every access-enabled onboarding/provisioning confirmation must include at least one explicit non-Founder role assignment; no roleless active Access User may be committed by this capability.
+3. **Direct rollout:** no pilot/allowlist product gate. After independent audit, `PROD_READY`, and explicit production promotion, onboarding may be used for the full intended staff population.
+
+## Technical consequence
+
+The implementation boundary is a Core application coordinator that preserves Workforce and Access module ownership while committing access-enabled onboarding atomically. Existing high-level mutators must not simply be called sequentially because they currently own separate commits. Durable idempotency receipt/result evidence is required; a technical-only migration is authorized if no equivalent durable facility exists when implementation begins.
+
+The BO surface is the administration entry point. TOS remains the staff work/self-service surface. No public Core endpoint, Notion importer, temporary bootstrap bypass, or Founder StaffMember is part of v1.
+
+## Remaining operational evidence gap
+
+This governance approval does not prove production Staff/User/role row state. Production aggregate verification remains blocked until a read-only D1 credential is available to the governed readiness probe. That credential gap does not block canonical runtime implementation, but it remains a production-readiness prerequisite.
+
+No production mutation, deployment, BO attach, staff provisioning, or Codex implementation was performed by this discovery/governance work.
