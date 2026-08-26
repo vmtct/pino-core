@@ -39,13 +39,14 @@ describe("BO staff onboarding support reads", () => {
     const response = await executeBoAccessRequest(env, { method: "GET", path: "access/users" }, user.identity);
     expect(response.status).toBe(200);
     const users = (response.body as { data: Array<Record<string, unknown>> }).data;
-    expect(users.find((entry) => entry.id === user.userId)).toMatchObject({
+    const target = users.find((entry) => entry.id === user.userId);
+    expect(target).toMatchObject({
       id: user.userId,
       staffMemberId: null,
       status: "active",
       email: user.email,
-      assignments: expect.any(Array),
     });
+    expect(Array.isArray(target?.assignments)).toBe(true);
   });
 
   it("lets an unlinked BO admin list only broad Staff fields", async () => {
