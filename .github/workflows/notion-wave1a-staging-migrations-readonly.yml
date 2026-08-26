@@ -1,0 +1,95 @@
+name: Notion Wave1A Staging Migrations Readonly
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] Notion Wave1A staging migration snapshot' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      D1_DATABASE_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+
+    steps:
+      - name: Check out migration catalog
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Compare staging D1 migration state with repo
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4"
+
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_STAGING_MIGRATIONS: **FAIL_SAFE**\n\n$1\n\nStaging D1 SELECT-only migration probe; no data mutation was attempted."
+            exit 1
+          }
+
+          [ -n "${D1_READ_TOKEN:-}" ] || fail "Dedicated CLOUDFLARE_D1_STAGING_READ_TOKEN is unavailable."
+
+          readonly_guard() {
+            local sql="$1"
+            if grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$sql"; then
+              fail "Probe SQL failed the SELECT-only guard."
+            fi
+          }
+
+          execute_json() {
+            local sql="$1"
+            local output="$2"
+            readonly_guard "$sql"
+            payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
+            http_code="$(curl -sS -o "$output" -w '%{http_code}' \
+              -X POST "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" \
+              -H "Authorization: Bearer ${D1_READ_TOKEN}" \
+              -H 'Content-Type: application/json' \
+              --data "$payload")" \
+              || fail "Staging D1 query transport failed."
+            [ "$http_code" = "200" ] \
+              || fail "Staging D1 query returned HTTP ${http_code}."
+            jq -e '.success == true and (.result | type == "array") and all(.result[]; .success == true)' "$output" >/dev/null \
+              || fail "Staging D1 returned a non-success query result."
+            jq -e 'all(.result[]; ((.meta.rows_written // 0) == 0 and (.meta.changes // 0) == 0))' "$output" >/dev/null \
+              || fail "Staging D1 reported a write/change from a SELECT-only probe."
+          }
+
+          schema_out="$RUNNER_TEMP/schema.json"
+          execute_json "SELECT name FROM sqlite_master WHERE type='table' AND name='d1_migrations';" "$schema_out"
+          migration_table_count="$(jq '[.result[].results[]?] | length' "$schema_out")"
+          [ "$migration_table_count" -eq 1 ] || fail "d1_migrations table is not present on staging."
+
+          migrations_out="$RUNNER_TEMP/migrations.json"
+          execute_json "SELECT id,name,applied_at FROM d1_migrations ORDER BY id;" "$migrations_out"
+          jq -r '.result[].results[]?.name' "$migrations_out" | sort > "$RUNNER_TEMP/applied.txt"
+          find migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort > "$RUNNER_TEMP/repo.txt"
+
+          applied_count="$(wc -l < "$RUNNER_TEMP/applied.txt" | tr -d ' ')"
+          repo_count="$(wc -l < "$RUNNER_TEMP/repo.txt" | tr -d ' ')"
+          latest_applied="$(tail -n 1 "$RUNNER_TEMP/applied.txt" || true)"
+          latest_repo="$(tail -n 1 "$RUNNER_TEMP/repo.txt" || true)"
+          pending="$(comm -23 "$RUNNER_TEMP/repo.txt" "$RUNNER_TEMP/applied.txt" || true)"
+          unexpected="$(comm -13 "$RUNNER_TEMP/repo.txt" "$RUNNER_TEMP/applied.txt" || true)"
+          pending_count="$(printf '%s\n' "$pending" | sed '/^$/d' | wc -l | tr -d ' ')"
+
+          [ -z "$unexpected" ] || fail "Staging contains applied migration names not present in the current repo migration catalog."
+
+          if [ -n "$pending" ]; then
+            pending_summary="$(printf '%s\n' "$pending" | sed 's/^/- `/' | sed 's/$/`/' )"
+          else
+            pending_summary="- none"
+          fi
+
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_STAGING_MIGRATIONS: **PASS**\n\nStaging D1 migration snapshot (SELECT-only).\n\n- Applied migrations: ${applied_count}\n- Latest applied: \`${latest_applied:-none}\`\n- Repo migrations: ${repo_count}\n- Repo head: \`${latest_repo:-none}\`\n- Pending migrations: ${pending_count}\n\n**Pending**\n${pending_summary}\n\nD1 metadata verified zero rows written/changed. No schema or application-data mutation was attempted."
