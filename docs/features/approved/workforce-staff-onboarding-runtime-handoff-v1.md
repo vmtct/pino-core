@@ -16,7 +16,7 @@ surfaces: pino-core, pino-team-os
 
 ## Implementation checkpoint — 2026-08-26
 
-The Core coordinator, owning-module prepare helpers, migration `0039_workforce_staff_onboarding_receipts.sql`, private BO command transport, and focused integration tests are implemented. Current evidence is recorded in `docs/reviews/workforce-staff-onboarding-implementation-2026-08-26.md`. Readiness remains `IMPLEMENTING`: independent pre-main review and the PINO Team BO consuming workflow are not claimed by this Core PR.
+The Core coordinator, owning-module prepare helpers, migration `0040_workforce_staff_onboarding_receipts.sql`, private BO command transport, and focused integration tests are implemented. Current evidence is recorded in `docs/reviews/workforce-staff-onboarding-implementation-2026-08-26.md`. Readiness remains `IMPLEMENTING`: independent pre-main review and the PINO Team BO consuming workflow are not claimed by this Core PR.
 
 ## Purpose
 

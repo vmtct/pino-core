@@ -22,7 +22,7 @@ base_sha: 53e875a5ff6fff84c8528940d34dd92fcca57c61
 
 ## Schema and replay
 
-Migration `0039_workforce_staff_onboarding_receipts.sql` adds the technical-only `workforce_staff_onboarding_commands` receipt table with a unique hashed idempotency key, request fingerprint, command type, successful result JSON, actor/request linkage, and creation time.
+Migration `0040_workforce_staff_onboarding_receipts.sql` adds the technical-only `workforce_staff_onboarding_commands` receipt table with a unique hashed idempotency key, request fingerprint, command type, successful result JSON, actor/request linkage, and creation time.
 
 The success receipt commits in the same D1 batch as canonical Staff/Access state, owning-domain audits, and aggregate audit. Same-key/same-fingerprint replay returns the stored canonical result without duplicate state or audit; fingerprint mismatch conflicts; malformed or impossible receipts fail closed. The raw idempotency key is never persisted.
 
@@ -34,7 +34,7 @@ Validation performed on the implementation branch:
 
 - `npm ci` — passed; 164 packages installed, 0 vulnerabilities.
 - `npm run types` — passed.
-- `npm run migrate:local` — passed for the complete 0001..0039 chain after preserving the workspace's stale pre-existing local D1 state under `.wrangler/state/v3/d1-stale-before-workforce-onboarding-20260826`.
+- `npm run migrate:local` — passed for the complete 0001..0040 chain after preserving the workspace's stale pre-existing local D1 state under `.wrangler/state/v3/d1-stale-before-workforce-onboarding-20260826`.
 - `npm run verify` — passed: 61 test files and 541 tests, plus lint, typecheck, feature governance, migration portability, fresh/representative migration-chain verification, module boundaries, and runtime configuration.
 - focused onboarding suite — 19 tests passed.
 
