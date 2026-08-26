@@ -1,7 +1,8 @@
 import type { RequestContext } from "../../app/request-context";
 import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/staff-onboarding-service";
+import { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
-import type { StaffProfileInput } from "../../modules/workforce/application/staff-records-service";
+import { StaffRecordsService, type StaffProfileInput } from "../../modules/workforce/application/staff-records-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -14,8 +15,21 @@ export async function dispatchStaffOnboardingTransport(
   request: BoAccessRequest,
 ): Promise<{ status: number; body: { data: unknown } } | null> {
   const path = request.path.replace(/^\/+|\/+$/g, "");
+  const method = request.method.toUpperCase();
+  if (path === "access/roles" || path === "access/users" || path === "workforce/staff-records") {
+    if (method !== "GET") invalid("Staff onboarding support reads require GET");
+    const access = new AccessService(env.DB);
+    await access.authorizeSurface(principal, "BO", {});
+    if (path === "access/roles") return { status: 200, body: { data: await access.listRoles(principal, {}) } };
+    if (path === "access/users") return { status: 200, body: { data: await access.listUsers(principal, {}) } };
+    const staff = new StaffRecordsService(env.DB, {
+      authorize: access.authorize.bind(access),
+      authorizeInternalDirectoryRead: async () => Promise.reject(new Error("BO_SUPPORT_READ_ONLY")),
+    });
+    return { status: 200, body: { data: await staff.listAdminBroad(principal) } };
+  }
   if (path !== "workforce/staff-onboarding") return null;
-  if (request.method.toUpperCase() !== "POST") invalid("Staff onboarding requires POST");
+  if (method !== "POST") invalid("Staff onboarding requires POST");
   const body = object(request.body);
   const commandType = string(body.commandType) as StaffOnboardingCommand["commandType"];
   const idempotencyKey = request.idempotencyKey?.trim();
