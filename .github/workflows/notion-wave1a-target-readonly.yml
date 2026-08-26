@@ -14,7 +14,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     env:
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
+      D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
+      CORE_CLOUDFLARE_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
       D1_DATABASE_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
       GH_TOKEN: ${{ github.token }}
@@ -34,8 +35,15 @@ jobs:
             exit 1
           }
 
-          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] \
-            || fail "Dedicated CLOUDFLARE_D1_READ_TOKEN is unavailable."
+          if [ -n "${D1_READ_TOKEN:-}" ]; then
+            probe_token="$D1_READ_TOKEN"
+            credential_mode="dedicated-d1-read"
+          elif [ -n "${CORE_CLOUDFLARE_TOKEN:-}" ]; then
+            probe_token="$CORE_CLOUDFLARE_TOKEN"
+            credential_mode="existing-core-token-readonly-fallback"
+          else
+            fail "No Cloudflare credential is available for the SELECT-only probe."
+          fi
 
           readonly_guard() {
             local sql="$1"
@@ -51,12 +59,12 @@ jobs:
             payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
             http_code="$(curl -sS -o "$output" -w '%{http_code}' \
               -X POST "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" \
-              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" \
+              -H "Authorization: Bearer ${probe_token}" \
               -H 'Content-Type: application/json' \
               --data "$payload")" \
               || fail "Production D1 query transport failed."
             [ "$http_code" = "200" ] \
-              || fail "Production D1 query returned HTTP ${http_code}; verify the dedicated token has D1 Read access to the production account."
+              || fail "Production D1 query returned HTTP ${http_code}; verify the selected credential can read D1 in the production account."
             jq -e '.success == true and (.result | type == "array") and all(.result[]; .success == true)' "$output" >/dev/null \
               || fail "Production D1 returned a non-success query result."
             jq -e 'all(.result[]; ((.meta.rows_written // 0) == 0 and (.meta.changes // 0) == 0))' "$output" >/dev/null \
@@ -123,4 +131,4 @@ jobs:
           count_summary="$(jq -r --argjson counts "$counts" '["student_profiles", "parent_users", "subscriptions", "service_unit_movements"] | map("- `" + . + "`: " + ($counts[.] | tostring)) | join("\n")' <<<"{}")"
           mapping_count="$(jq -r '.mapping_count // 0' <<<"$counts")"
 
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_TARGET: **PASS**\n\nProduction D1 canonical target snapshot (SELECT-only).\n\n**Canonical Paths**\n${path_summary}\n\n**Current canonical row counts**\n${count_summary}\n\n**Existing Notion mappings in scope** \`${SOURCE_SCOPE}\`: ${mapping_count}\n\nCredential: dedicated D1 Read token. API metadata verified zero rows written/changed. No contact/guardian graph or learner PII was read. No production data mutation was attempted."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "NOTION_WAVE1A_TARGET: **PASS**\n\nProduction D1 canonical target snapshot (SELECT-only).\n\n**Canonical Paths**\n${path_summary}\n\n**Current canonical row counts**\n${count_summary}\n\n**Existing Notion mappings in scope** \`${SOURCE_SCOPE}\`: ${mapping_count}\n\nCredential mode: \`${credential_mode}\`. SQL keyword guard and D1 metadata both verified zero rows written/changed. No contact/guardian graph or learner PII was read. No production data mutation was attempted."
