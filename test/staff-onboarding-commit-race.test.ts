@@ -82,6 +82,40 @@ describe("Workforce Staff Onboarding commit-time state guards", () => {
     const linked = await db.prepare(`SELECT id FROM access_users WHERE staff_member_id=?`).bind(staffOnly.staffMemberId).first();
     expect(linked).toBeNull();
   });
+
+  it("does not create a ghost Access link when the StaffMember disappears after preflight", async () => {
+    const roleId = await access.createRole(context(), founder, {
+      roleKey: `race-missing-staff-role-${suffix()}`,
+      displayName: "Race Missing Staff Role",
+      permissionKeys: ["workforce.availability.submit"],
+    });
+    const staffOnly = await new StaffOnboardingService(db).execute(context(), founder, {
+      commandType: "ONBOARD_STAFF_RECORD_ONLY",
+      idempotencyKey: key(),
+      staff: { displayLabel: "Missing Staff Race" },
+    });
+    const before = await graphCounts();
+    const writer: AtomicWriter = {
+      commit: async (statements) => {
+        await db.prepare(`DELETE FROM workforce_staff_members WHERE id=?`).bind(staffOnly.staffMemberId).run();
+        return db.batch(statements);
+      },
+    };
+
+    await expect(new StaffOnboardingService(db, writer).execute(context(), founder, {
+      commandType: "PROVISION_ACCESS_FOR_STAFF",
+      idempotencyKey: key(),
+      staffMemberId: staffOnly.staffMemberId,
+      email: uniqueEmail("missing-staff-race"),
+      assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+    })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
+
+    expect(await graphCounts()).toEqual({ ...before, staff: before.staff - 1 });
+    const staff = await db.prepare(`SELECT id FROM workforce_staff_members WHERE id=?`).bind(staffOnly.staffMemberId).first();
+    expect(staff).toBeNull();
+    const linked = await db.prepare(`SELECT id FROM access_users WHERE staff_member_id=?`).bind(staffOnly.staffMemberId).first();
+    expect(linked).toBeNull();
+  });
 });
 
 function context(): RequestContext {
