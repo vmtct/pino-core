@@ -29,7 +29,7 @@ jobs:
       TARGET_SOURCE_SHA: fa12eb40e2ae967463427f17b99882022a580b7e
       STAGING_VERIFY_ISSUE: '134'
       STAGING_VERSION: 4d74c219-4025-4e58-8e23-d8f7431b127a
-      BASELINE_MIGRATION: 0041_workforce_staff_onboarding_receipts.sql
+      PRODUCTION_BASELINE_MIGRATION: 0040_canonical_path_catalog_seed.sql`r`n      REQUIRED_MIGRATION: 0041_workforce_staff_onboarding_receipts.sql
       TARGET_MIGRATION: 0042_pinoria_house_rollout.sql
 
     steps:
@@ -85,7 +85,7 @@ jobs:
           npm run migrate:local
           npm run verify
           test "$(basename "$(find migrations -maxdepth 1 -type f -name '*.sql' | sort | tail -1)")" = "$TARGET_MIGRATION"
-          test "$(basename "$(find migrations -maxdepth 1 -type f -name '*.sql' | sort | tail -2 | head -1)")" = "$BASELINE_MIGRATION"
+          test "$(basename "$(find migrations -maxdepth 1 -type f -name '*.sql' | sort | tail -2 | head -1)")" = "$REQUIRED_MIGRATION"`r`n          test "$(basename "$(find migrations -maxdepth 1 -type f -name '*.sql' | sort | tail -3 | head -1)")" = "$PRODUCTION_BASELINE_MIGRATION"
 
       - name: Prepare additive production prerequisites
         id: prereq
@@ -99,7 +99,7 @@ jobs:
           api="https://api.cloudflare.com/client/v4"
           auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN:-}" -H "Content-Type: application/json")
           fail() {
-            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "A_D_CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\n$1\n\nProduction runtime was not promoted. Migration 0042 and STAFF_PIN_PEPPER, if already completed, are additive and may remain inert with the previous Core runtime."
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "A_D_CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\n$1\n\nProduction runtime was not promoted. Migrations 0041/0042 and STAFF_PIN_PEPPER, if already completed, are additive and may remain inert with the previous Core runtime."
             exit 1
           }
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "CLOUDFLARE_API_TOKEN unavailable."
@@ -126,9 +126,9 @@ jobs:
           }
           migration_json="$(query_d1 'SELECT name FROM d1_migrations ORDER BY name DESC LIMIT 1;')"
           remote_last="$(jq -r '[.result[].results[]?][0].name // empty' <<<"$migration_json")"
-          [ "$remote_last" = "$BASELINE_MIGRATION" ] || [ "$remote_last" = "$TARGET_MIGRATION" ] || fail "Unexpected production migration head: ${remote_last:-unknown}. Expected 0041 or 0042 only."
+          [ "$remote_last" = "$PRODUCTION_BASELINE_MIGRATION" ] || [ "$remote_last" = "$REQUIRED_MIGRATION" ] || [ "$remote_last" = "$TARGET_MIGRATION" ] || fail "Unexpected production migration head: ${remote_last:-unknown}. Expected 0040, 0041, or 0042 only."
 
-          if [ "$remote_last" = "$BASELINE_MIGRATION" ]; then
+          if [ "$remote_last" != "$TARGET_MIGRATION" ]; then
             npx wrangler d1 migrations apply "$PROD_DB_NAME" --env production --remote || fail "Production D1 migration apply failed. D1 rolls back a failed migration transaction."
           fi
           migration_json="$(query_d1 'SELECT name FROM d1_migrations ORDER BY name DESC LIMIT 1;')"
@@ -172,7 +172,7 @@ jobs:
           }
           fail() {
             rollback
-            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "A_D_CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\n$1\n\nPrevious Core runtime rollback was attempted if traffic changed. Additive migration 0042 and STAFF_PIN_PEPPER may remain; no legacy learner/parent/subscription data was rewritten."
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "A_D_CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\n$1\n\nPrevious Core runtime rollback was attempted if traffic changed. Additive migrations 0041/0042 and STAFF_PIN_PEPPER may remain; no legacy learner/parent/subscription data was rewritten."
             exit 1
           }
           short="${TARGET_SOURCE_SHA:0:12}"
@@ -200,4 +200,4 @@ jobs:
           jq -e '.result.enabled==false and .result.previews_enabled==false' <<<"$subdomain" >/dev/null || fail "Core workers.dev/previews changed."
 
           serving_changed=0
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "A_D_CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${TARGET_SOURCE_SHA}\n- Staging evidence: issue #${STAGING_VERIFY_ISSUE}, version ${STAGING_VERSION}\n- Production migration head: ${TARGET_MIGRATION}\n- Pinoria presets: 10\n- STAFF_PIN_PEPPER: present\n- Core Worker version: ${version_id} at 100%\n- workers.dev / previews: disabled\n- Core custom domains: none\n\nOnly additive migration 0042, one secret bootstrap if missing, and the governed Core runtime promotion were authorized. Team OS was not promoted by this workflow."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "A_D_CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${TARGET_SOURCE_SHA}\n- Staging evidence: issue #${STAGING_VERIFY_ISSUE}, version ${STAGING_VERSION}\n- Production migration head: ${TARGET_MIGRATION}\n- Pinoria presets: 10\n- STAFF_PIN_PEPPER: present\n- Core Worker version: ${version_id} at 100%\n- workers.dev / previews: disabled\n- Core custom domains: none\n\nOnly additive migrations 0041-0042, one secret bootstrap if missing, and the governed Core runtime promotion were authorized. Team OS was not promoted by this workflow."
