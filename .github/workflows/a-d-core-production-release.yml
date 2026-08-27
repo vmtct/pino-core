@@ -29,7 +29,8 @@ jobs:
       TARGET_SOURCE_SHA: fa12eb40e2ae967463427f17b99882022a580b7e
       STAGING_VERIFY_ISSUE: '134'
       STAGING_VERSION: 4d74c219-4025-4e58-8e23-d8f7431b127a
-      PRODUCTION_BASELINE_MIGRATION: 0040_canonical_path_catalog_seed.sql`r`n      REQUIRED_MIGRATION: 0041_workforce_staff_onboarding_receipts.sql
+      PRODUCTION_BASELINE_MIGRATION: 0040_canonical_path_catalog_seed.sql
+      REQUIRED_MIGRATION: 0041_workforce_staff_onboarding_receipts.sql
       TARGET_MIGRATION: 0042_pinoria_house_rollout.sql
 
     steps:
@@ -85,7 +86,8 @@ jobs:
           npm run migrate:local
           npm run verify
           test "$(basename "$(find migrations -maxdepth 1 -type f -name '*.sql' | sort | tail -1)")" = "$TARGET_MIGRATION"
-          test "$(basename "$(find migrations -maxdepth 1 -type f -name '*.sql' | sort | tail -2 | head -1)")" = "$REQUIRED_MIGRATION"`r`n          test "$(basename "$(find migrations -maxdepth 1 -type f -name '*.sql' | sort | tail -3 | head -1)")" = "$PRODUCTION_BASELINE_MIGRATION"
+          test "$(basename "$(find migrations -maxdepth 1 -type f -name '*.sql' | sort | tail -2 | head -1)")" = "$REQUIRED_MIGRATION"
+          test "$(basename "$(find migrations -maxdepth 1 -type f -name '*.sql' | sort | tail -3 | head -1)")" = "$PRODUCTION_BASELINE_MIGRATION"
 
       - name: Prepare additive production prerequisites
         id: prereq
