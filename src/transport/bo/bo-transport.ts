@@ -6,6 +6,7 @@ import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
+import { dispatchPrivateAccessAdmin } from "./private-access-admin";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 
 export interface BoAccessRequest {
@@ -55,6 +56,8 @@ export async function executeBoAccessRequest(
     }
 
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    const accessAdmin=await dispatchPrivateAccessAdmin(actorContext,access,principal,request);
+    if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};
     const onboarding=await dispatchStaffOnboardingTransport(env,actorContext,principal,request);
     if(onboarding)return{status:onboarding.status,body:onboarding.body,requestId:context.requestId};
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
