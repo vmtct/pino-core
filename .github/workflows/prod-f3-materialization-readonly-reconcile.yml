@@ -1,0 +1,71 @@
+name: F3 Materialization Readonly Reconciliation
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-f3-materialization-readonly-reconcile
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.event.issue.title == '[GPT] F3 materialization readonly reconciliation' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+      CENTER_ID: 01a02354-6be1-7c77-a2dd-513052a18b98
+
+    steps:
+      - name: Reconcile materialization horizon
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F3_MATERIALIZATION_RECONCILE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+          read -r -d '' SQL <<SQL || true
+          WITH session_counts AS (
+            SELECT running_class_id,COUNT(*) n
+            FROM sessions
+            WHERE center_id='${CENTER_ID}' AND status='SCHEDULED'
+              AND local_date>=date('now','+7 hours')
+              AND local_date<date('now','+7 hours','+14 days')
+            GROUP BY running_class_id
+          )
+          SELECT
+            (SELECT COUNT(*) FROM policy_streams ps JOIN policy_versions pv ON pv.stream_id=ps.id
+              WHERE ps.domain='delivery' AND ps.policy_key='materialization.v1'
+                AND ps.target_type='CENTER' AND ps.target_id='${CENTER_ID}'
+                AND pv.stored_state='PUBLISHED'
+                AND unixepoch(pv.effective_from)<=unixepoch('now')
+                AND (pv.effective_until IS NULL OR unixepoch(pv.effective_until)>unixepoch('now'))
+                AND json_extract(pv.payload_json,'$.horizonDays')=14) effective_policy_14,
+            (SELECT COUNT(*) FROM sessions WHERE center_id='${CENTER_ID}' AND status='SCHEDULED'
+              AND local_date>=date('now','+7 hours') AND local_date<date('now','+7 hours','+14 days')) sessions_14d,
+            (SELECT COUNT(*) FROM session_counts) classes_with_sessions,
+            (SELECT COALESCE(MIN(n),0) FROM session_counts) min_sessions_per_class,
+            (SELECT COALESCE(MAX(n),0) FROM session_counts) max_sessions_per_class,
+            (SELECT COUNT(*) FROM running_classes WHERE center_id='${CENTER_ID}' AND status='ACTIVE') active_classes;
+          SQL
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          jq -e '.success==true and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Probe was not uniquely read-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          exact=false
+          jq -e '.effective_policy_14==1 and .sessions_14d==56 and .classes_with_sessions==28 and .min_sessions_per_class==2 and .max_sessions_per_class==2 and .active_classes==28' <<<"$row" >/dev/null && exact=true
+          status=FAIL_MISMATCH; $exact && status=PASS
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F3_MATERIALIZATION_RECONCILE: **${status}**\n\n- exact metrics: \`${row}\`\n- expected: one effective CENTER policy at 14 days; 28 active classes; 56 scheduled Sessions in the current 14-day local horizon; exactly 2 Sessions per class.\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo business-data or schema mutation was performed by this reconciliation."
+          $exact || exit 1
