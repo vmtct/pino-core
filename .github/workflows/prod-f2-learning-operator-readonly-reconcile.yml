@@ -1,0 +1,141 @@
+name: F2 Learning Operator Readonly Reconciliation
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-f2-learning-operator-readonly-reconcile
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.event.issue.title == '[GPT] F2 Learning Operator readonly reconciliation' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Reconcile F2 role and CENTER assignment
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F2_LEARNING_OPERATOR_RECONCILE: **FAIL_STATE**\n\n$1\n\nProduction query was SELECT-only; no mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+
+          read -r -d '' SQL <<'SQL' || true
+          WITH expected(permission_key) AS (
+            VALUES
+              ('session.roster.view'),
+              ('student.profile.view'),
+              ('student.arrival.manage'),
+              ('session.participation.manage'),
+              ('session.attendance.submit'),
+              ('session.evidence.submit')
+          ), target_role AS (
+            SELECT id FROM access_roles
+            WHERE role_key='tos-learning-operator' AND status='active'
+          )
+          SELECT
+            (SELECT COUNT(*) FROM target_role) AS role_count,
+            (SELECT id FROM target_role LIMIT 1) AS role_id,
+            (SELECT COUNT(*)
+             FROM access_role_permissions rp
+             JOIN target_role r ON r.id=rp.role_id) AS permission_count,
+            (SELECT COUNT(*)
+             FROM expected e
+             WHERE NOT EXISTS (
+               SELECT 1 FROM access_role_permissions rp
+               JOIN access_permissions p ON p.id=rp.permission_id
+               JOIN target_role r ON r.id=rp.role_id
+               WHERE p.permission_key=e.permission_key
+             )) AS missing_permission_count,
+            (SELECT COUNT(*)
+             FROM access_role_permissions rp
+             JOIN access_permissions p ON p.id=rp.permission_id
+             JOIN target_role r ON r.id=rp.role_id
+             WHERE NOT EXISTS (SELECT 1 FROM expected e WHERE e.permission_key=p.permission_key)) AS unexpected_permission_count,
+            (SELECT COUNT(*)
+             FROM access_users u
+             WHERE u.id='01a04173-1a99-7292-8718-bb970c7126e5'
+               AND u.staff_member_id='01a04173-1a99-78a6-8887-1ad1ee8821a9'
+               AND u.status='active') AS target_user_count,
+            (SELECT COUNT(*)
+             FROM access_role_assignments a
+             JOIN target_role r ON r.id=a.role_id
+             WHERE a.user_id='01a04173-1a99-7292-8718-bb970c7126e5'
+               AND a.scope_type='CENTER'
+               AND a.scope_id='01a02354-6be1-7c77-a2dd-513052a18b98'
+               AND a.status='active'
+               AND unixepoch(a.effective_from) <= unixepoch('now')
+               AND (a.effective_until IS NULL OR unixepoch('now') < unixepoch(a.effective_until))) AS exact_assignment_count,
+            (SELECT a.id
+             FROM access_role_assignments a
+             JOIN target_role r ON r.id=a.role_id
+             WHERE a.user_id='01a04173-1a99-7292-8718-bb970c7126e5'
+               AND a.scope_type='CENTER'
+               AND a.scope_id='01a02354-6be1-7c77-a2dd-513052a18b98'
+               AND a.status='active'
+               AND unixepoch(a.effective_from) <= unixepoch('now')
+               AND (a.effective_until IS NULL OR unixepoch('now') < unixepoch(a.effective_until))
+             LIMIT 1) AS assignment_id,
+            (SELECT COUNT(*)
+             FROM access_role_assignments a
+             JOIN target_role r ON r.id=a.role_id
+             WHERE a.status='active'
+               AND unixepoch(a.effective_from) <= unixepoch('now')
+               AND (a.effective_until IS NULL OR unixepoch('now') < unixepoch(a.effective_until))
+               AND NOT (
+                 a.user_id='01a04173-1a99-7292-8718-bb970c7126e5'
+                 AND a.scope_type='CENTER'
+                 AND a.scope_id='01a02354-6be1-7c77-a2dd-513052a18b98'
+               )) AS other_learning_role_assignment_count,
+            (SELECT COUNT(*)
+             FROM access_role_assignments a
+             JOIN access_roles r ON r.id=a.role_id
+             WHERE a.user_id='01a04173-1a99-7292-8718-bb970c7126e5'
+               AND r.role_key='tos-staff-self-service'
+               AND a.scope_type='GLOBAL'
+               AND a.scope_id IS NULL
+               AND a.status='active'
+               AND unixepoch(a.effective_from) <= unixepoch('now')
+               AND (a.effective_until IS NULL OR unixepoch('now') < unixepoch(a.effective_until))) AS self_service_assignment_count;
+          SQL
+
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Reconciliation query was not uniquely read-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+
+          jq -e '
+            .role_count==1
+            and .permission_count==6
+            and .missing_permission_count==0
+            and .unexpected_permission_count==0
+            and .target_user_count==1
+            and .exact_assignment_count==1
+            and .other_learning_role_assignment_count==0
+            and .self_service_assignment_count==1
+            and (.role_id|type=="string")
+            and (.assignment_id|type=="string")
+          ' <<<"$row" >/dev/null || fail "F2 role/permission/assignment invariants are not exact: ${row}"
+
+          role_id="$(jq -r '.role_id' <<<"$row")"
+          assignment_id="$(jq -r '.assignment_id' <<<"$row")"
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F2_LEARNING_OPERATOR_RECONCILE: **PASS**\n\n- role: \`${role_id}\`\n- exact permission count: 6\n- missing permissions: 0\n- unexpected permissions: 0\n- exact Cần Thơ CENTER assignment: \`${assignment_id}\`\n- other assignments for this learning role: 0\n- existing TOS self-service GLOBAL assignment preserved: 1\n- target Access user remains linked to the reviewed Staff ID and active\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo Staff PII or production mutation was emitted by this reconciliation."
