@@ -43,7 +43,7 @@
         "ZALO_PARENT_OTP_TEMPLATE_ID": "627390"
       },
       "secrets": {
-        "required": ["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY", "SPEEDSMS_ACCESS_TOKEN", "PARENT_PIN_PEPPER"]
+        "required": ["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY", "SPEEDSMS_ACCESS_TOKEN", "PARENT_PIN_PEPPER", "STAFF_PIN_PEPPER"]
       },
       "observability": {
         "enabled": true,
@@ -82,7 +82,7 @@
         "ZALO_PARENT_OTP_TEMPLATE_ID": "627390"
       },
       "secrets": {
-        "required": ["PARENT_PIN_PEPPER"]
+        "required": ["PARENT_PIN_PEPPER", "STAFF_PIN_PEPPER"]
       },
       "observability": {
         "enabled": true,

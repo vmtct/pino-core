@@ -2,10 +2,13 @@ import { handleRequest } from "./app/create-app";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import type { FounderActorContext } from "./app/request-context";
-import { executeWorkforceRequest, type WorkforceRequest, type WorkforceResponse } from "./transport/workforce/workforce-transport";
+import { executeWorkforceRequest,executeWorkforceStaffPinRequest, type WorkforceRequest, type WorkforceResponse } from "./transport/workforce/workforce-transport";
 import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
 import { executeBoAccessRequest, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
-import {executeTosLearningRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
+import {executeTosLearningRequest,executeTosLearningStaffPinRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
+import {configureStaffPin,loginStaffPin,logoutStaffPin,type StaffPinResponse} from "./transport/tos/staff-pin-transport";
+import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
+import {parseCanonicalId} from "./platform/ids/canonical-id";
 import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOperatorResponse } from "./transport/operations/zalo-oa-operations";
 import { executeParentMemberHttpRequest } from "./transport/member/member-http-transport";
 
@@ -25,6 +28,7 @@ export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
   async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity): Promise<WorkforceResponse> {
     return executeWorkforceRequest(this.env, request, identity);
   }
+  async executeWithStaffPin(request:WorkforceRequest,token:string):Promise<WorkforceResponse>{return executeWorkforceStaffPinRequest(this.env,request,token);}
 }
 
 export class BoAccessControlPlane extends WorkerEntrypoint<Env> {
@@ -35,6 +39,18 @@ export class BoAccessControlPlane extends WorkerEntrypoint<Env> {
 
 export class TosLearningControlPlane extends WorkerEntrypoint<Env>{
   async execute(request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{return executeTosLearningRequest(this.env,request,identity);}
+  async executeWithStaffPin(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningStaffPinRequest(this.env,request,token);}
+}
+
+export class StaffPinControlPlane extends WorkerEntrypoint<Env>{
+  async login(input:{loginIdentifier:string;pin:string}):Promise<StaffPinResponse>{return loginStaffPin(this.env,input);}
+  async configure(identity:VerifiedAccessIdentity,input:{userId:string;pin:string}):Promise<StaffPinResponse>{return configureStaffPin(this.env,identity,input);}
+  async logout(token:string):Promise<StaffPinResponse>{return logoutStaffPin(this.env,token);}
+}
+
+export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
+  async snapshot(centerId:string){return new PinoriaHouseService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
+  async events(centerId:string,after:number,limit?:number){return new PinoriaHouseService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
 }
 
 export class ZaloOaOperationsControlPlane extends WorkerEntrypoint<Env> {

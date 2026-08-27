@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0041_workforce_staff_onboarding_receipts.sql");
+assert.equal(migrationNames.at(-1), "0042_pinoria_house_rollout.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -20,7 +20,7 @@ verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
-console.log("Verified fresh 0001..0041 and representative upgrade paths through Student YEAR_ONLY precision + canonical Path seed + Workforce Staff Onboarding receipts.");
+console.log("Verified fresh 0001..0042 and representative upgrade paths through Workforce Staff Onboarding + PINO House rollout.");
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");

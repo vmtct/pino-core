@@ -7,6 +7,7 @@ import {
   type StaffAccessAssignmentInput,
 } from "../modules/access-control/application/staff-access-provisioning";
 import type { AccessPrincipal } from "../modules/access-control/domain/types";
+import { prepareNewStaffPinCredential } from "../modules/access-control/application/staff-pin-service";
 import {
   prepareActiveStaffMemberCommitGuard,
   prepareStaffRecordCreation,
@@ -24,7 +25,7 @@ import { commandReplayEvidence } from "../transport/command-replay-evidence";
 
 export type StaffOnboardingCommand =
   | { commandType: "ONBOARD_STAFF_RECORD_ONLY"; idempotencyKey: string; staff: { displayLabel: string } & StaffProfileInput }
-  | { commandType: "ONBOARD_STAFF_WITH_ACCESS"; idempotencyKey: string; staff: { displayLabel: string } & StaffProfileInput; email: string; assignments: StaffAccessAssignmentInput[] }
+  | { commandType: "ONBOARD_STAFF_WITH_ACCESS"; idempotencyKey: string; staff: { displayLabel: string } & StaffProfileInput; email: string; assignments: StaffAccessAssignmentInput[]; pin?: string }
   | { commandType: "PROVISION_ACCESS_FOR_STAFF"; idempotencyKey: string; staffMemberId: CanonicalId<"staff_member">; email: string; assignments: StaffAccessAssignmentInput[] };
 
 export interface StaffOnboardingResult {
@@ -48,7 +49,7 @@ interface ReceiptRow {
 export class StaffOnboardingService {
   private readonly access: AccessService;
 
-  constructor(private readonly db: D1Database, private readonly writer: AtomicWriter = new D1AtomicWriter(db)) {
+  constructor(private readonly db: D1Database, private readonly writer: AtomicWriter = new D1AtomicWriter(db), private readonly staffPinPepper?: string) {
     this.access = new AccessService(db);
   }
 
@@ -107,6 +108,11 @@ export class StaffOnboardingService {
       // assignment persistence. Both are composed here into the same final atomic batch.
       statements.push(prepareActiveStaffMemberCommitGuard(this.db, staffMemberId));
       statements.push(...access.statements);
+      if (command.commandType === "ONBOARD_STAFF_WITH_ACCESS" && command.pin !== undefined) {
+        const credential = await prepareNewStaffPinCredential(this.db, ids.userId, access.normalizedEmail, command.pin, this.staffPinPepper ?? "", at);
+        statements.push(credential.statement);
+        statements.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "ACCESS_STAFF_PIN_CONFIGURED", "access_user", ids.userId, { loginIdentifierHash: credential.loginIdentifierHash, credentialVersion: 1 }, { type: "user", id: principal.userId }, at)));
+      }
       result = { commandType: command.commandType, staffMemberId, ...ids, accessState: "PROVISIONED_AWAITING_LOGIN" };
     }
 
@@ -178,7 +184,7 @@ export class StaffOnboardingService {
 function canonicalFingerprintBody(command: StaffOnboardingCommand): Readonly<Record<string, unknown>> {
   if (command.commandType === "ONBOARD_STAFF_RECORD_ONLY") return { commandType: command.commandType, staff: command.staff };
   if (command.commandType === "PROVISION_ACCESS_FOR_STAFF") return { commandType: command.commandType, staffMemberId: command.staffMemberId, email: normalizeStaffAccessEmail(command.email), assignments: command.assignments };
-  return { commandType: command.commandType, staff: command.staff, email: normalizeStaffAccessEmail(command.email), assignments: command.assignments };
+  return { commandType: command.commandType, staff: command.staff, email: normalizeStaffAccessEmail(command.email), assignments: command.assignments, ...(command.pin === undefined ? {} : { pin: command.pin }) };
 }
 
 function validateCommandShape(command: StaffOnboardingCommand): void {

@@ -4,12 +4,14 @@ import { createRequestContext, type RequestContext } from "../src/app/request-co
 import { StaffOnboardingService, type StaffOnboardingCommand, type StaffOnboardingResult } from "../src/app/staff-onboarding-service";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { StaffPinService } from "../src/modules/access-control/application/staff-pin-service";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
 import type { AtomicWriter } from "../src/platform/persistence/atomic-writer";
 import { executeBoAccessRequest } from "../src/transport/bo/bo-transport";
 
 const db = env.DB;
+const TEST_STAFF_PIN_PEPPER = "test-staff-pin-pepper-that-is-at-least-thirty-two-characters";
 let access: AccessService;
 let founder: AccessPrincipal;
 let founderIdentity: VerifiedAccessIdentity;
@@ -49,6 +51,16 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
     const resolved = await access.resolvePrincipal(identity(`first-login-${suffix()}`, email));
     expect(resolved.userId).toBe(result.userId);
     expect(resolved.staffMemberId).toBe(result.staffMemberId);
+  });
+
+  it("atomically onboards Staff plus Access plus a usable PIN", async () => {
+    const email = uniqueEmail("atomic-pin");
+    const command = { ...withAccess(key(), email, [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]), pin: "246810" } as Extract<StaffOnboardingCommand, { commandType: "ONBOARD_STAFF_WITH_ACCESS" }>;
+    const result = await new StaffOnboardingService(db, undefined, TEST_STAFF_PIN_PEPPER).execute(context(), founder, command);
+    const credential = await db.prepare(`SELECT login_identifier loginIdentifier FROM access_staff_pin_credentials WHERE user_id=?`).bind(result.userId).first<{ loginIdentifier: string }>();
+    expect(credential?.loginIdentifier).toBe(email);
+    const login = await new StaffPinService(db, TEST_STAFF_PIN_PEPPER).login(context(), { loginIdentifier: email, pin: "246810" });
+    expect(login.principal).toMatchObject({ userId: result.userId, staffMemberId: result.staffMemberId, externalProvider: "staff_pin" });
   });
 
   it("supports multiple explicit roles and scopes", async () => {
@@ -180,6 +192,15 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
       await expect(new StaffOnboardingService(db, writer).execute(context(), founder, withAccess(key(), email, [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]))).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
       expect(await graphCounts()).toEqual(before);
     }
+  });
+
+  it("rolls back Staff, Access, and PIN together when the atomic batch fails", async () => {
+    const before = await graphCounts(), beforePins = Number((await db.prepare(`SELECT count(*) count FROM access_staff_pin_credentials`).first<{ count: number }>())?.count ?? 0);
+    const writer: AtomicWriter = { commit: async (statements) => { const failure = db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES('invalid',NULL,'active','x','x')`); const index = Math.max(1, statements.length - 1); return db.batch([...statements.slice(0, index), failure, ...statements.slice(index)]); } };
+    const command = { ...withAccess(key(), uniqueEmail("atomic-pin-rollback"), [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]), pin: "135790" } as Extract<StaffOnboardingCommand, { commandType: "ONBOARD_STAFF_WITH_ACCESS" }>;
+    await expect(new StaffOnboardingService(db, writer, TEST_STAFF_PIN_PEPPER).execute(context(), founder, command)).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
+    expect(await graphCounts()).toEqual(before);
+    expect(Number((await db.prepare(`SELECT count(*) count FROM access_staff_pin_credentials`).first<{ count: number }>())?.count ?? 0)).toBe(beforePins);
   });
 
   it("returns a stable private dependency failure without claiming success", async () => {
