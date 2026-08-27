@@ -27,7 +27,7 @@ beforeAll(async () => {
 });
 
 describe("F3 BO delivery bootstrap read projection", () => {
-  it("returns canonical non-PII delivery state and effective materialization policy", async () => {
+  it("returns canonical non-PII delivery state and retry-safe materialization policy state", async () => {
     const centerId = createCanonicalId<"center">();
     const pathId = createCanonicalId<"path_program">();
     const spaceId = createCanonicalId<"learning_space">();
@@ -62,7 +62,7 @@ describe("F3 BO delivery bootstrap read projection", () => {
       terms: Array<{ id: string; weekCount: number }>;
       termWeeks: Array<{ id: string }>;
       upcomingSessions: Array<{ id: string }>;
-      materializationPolicies: Array<{ targetId: string; value: { horizonDays: number } }>;
+      materializationPolicyStreams: Array<{ streamId: string; targetId: string; revision: number; publishedVersionId: string; publishedValue: { horizonDays: number }; draftVersionId: string | null }>;
     };
     expect(state.centers.some((row) => row.id === centerId)).toBe(true);
     expect(state.paths.some((row) => row.id === pathId)).toBe(true);
@@ -71,7 +71,14 @@ describe("F3 BO delivery bootstrap read projection", () => {
     expect(state.terms.find((row) => row.id === termId)?.weekCount).toBe(1);
     expect(state.termWeeks.some((row) => row.id === weekId)).toBe(true);
     expect(state.upcomingSessions.some((row) => row.id === sessionId)).toBe(true);
-    expect(state.materializationPolicies).toContainEqual(expect.objectContaining({ targetId: centerId, value: { horizonDays: 14 } }));
+    expect(state.materializationPolicyStreams).toContainEqual(expect.objectContaining({
+      streamId,
+      targetId: centerId,
+      revision: 1,
+      publishedVersionId: versionId,
+      publishedValue: { horizonDays: 14 },
+      draftVersionId: null,
+    }));
   });
 
   it("denies a BO principal without bo.operations.view", async () => {
