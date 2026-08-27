@@ -1,0 +1,82 @@
+name: Production Delivery Prerequisite Readiness Probe
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-delivery-prerequisite-readiness-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] F1b Delivery prerequisite readiness probe' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Reconcile materialization prerequisites
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1B_DELIVERY_PREREQUISITES: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+
+          read -r -d '' SQL <<'SQL' || true
+          SELECT
+            (SELECT COUNT(*) FROM centers) AS centers,
+            (SELECT COUNT(*) FROM learning_spaces) AS learning_spaces,
+            (SELECT COUNT(*) FROM path_programs) AS path_programs,
+            (SELECT COUNT(*) FROM syllabi) AS syllabi,
+            (SELECT COUNT(*) FROM running_classes) AS running_classes,
+            (SELECT COUNT(*) FROM student_profiles) AS student_profiles,
+            (SELECT COUNT(*) FROM subscriptions) AS subscriptions,
+            (SELECT COUNT(*) FROM enrollments) AS enrollments,
+            (SELECT COUNT(*) FROM workforce_staff_members WHERE status='active') AS active_staff,
+            (SELECT COUNT(*) FROM sessions) AS sessions,
+            (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('centers','learning_spaces','path_programs','syllabi','running_classes','student_profiles','subscriptions','enrollments','sessions')) AS required_tables_present;
+          SQL
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Prerequisite query was not uniquely read-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+
+          structural=true
+          [ "$(jq -r '.required_tables_present' <<<"$row")" = "9" ] || structural=false
+          catalog=true
+          [ "$(jq -r '.centers' <<<"$row")" -gt 0 ] || catalog=false
+          [ "$(jq -r '.learning_spaces' <<<"$row")" -gt 0 ] || catalog=false
+          [ "$(jq -r '.path_programs' <<<"$row")" -gt 0 ] || catalog=false
+          [ "$(jq -r '.syllabi' <<<"$row")" -gt 0 ] || catalog=false
+          [ "$(jq -r '.running_classes' <<<"$row")" -gt 0 ] || catalog=false
+          learner_spine=true
+          [ "$(jq -r '.student_profiles' <<<"$row")" -gt 0 ] || learner_spine=false
+          [ "$(jq -r '.subscriptions' <<<"$row")" -gt 0 ] || learner_spine=false
+          [ "$(jq -r '.enrollments' <<<"$row")" -gt 0 ] || learner_spine=false
+
+          next_blocker=NONE
+          if ! $structural; then next_blocker=SCHEMA_DRIFT;
+          elif ! $catalog; then next_blocker=CATALOG_DELIVERY_DATA;
+          elif ! $learner_spine; then next_blocker=LEARNER_COMMERCIAL_DATA;
+          elif [ "$(jq -r '.sessions' <<<"$row")" = "0" ]; then next_blocker=SESSION_MATERIALIZATION;
+          fi
+
+          metrics="$(jq -c '{centers,learningSpaces:.learning_spaces,pathPrograms:.path_programs,syllabi,runningClasses:.running_classes,studentProfiles:.student_profiles,subscriptions,enrollments,activeStaff:.active_staff,sessions,requiredTablesPresent:.required_tables_present}' <<<"$row")"
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1B_DELIVERY_PREREQUISITES: **PASS_PROBE**\n\n- structural schema ready: ${structural}\n- catalog/delivery spine present: ${catalog}\n- learner/commercial spine present: ${learner_spine}\n- next blocker: **${next_blocker}**\n- aggregate metrics: ${metrics}\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo PII, Session, learner, commercial, Staff, or schema mutation was performed."
