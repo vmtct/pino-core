@@ -1,0 +1,60 @@
+name: Production Workforce Role Resolver
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-workforce-role-resolver
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    if: github.event.issue.title == '[GPT] Production Workforce role resolver' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Resolve active non-Founder roles and effective scope patterns
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${D1_TOKEN:-}" ] || exit 1
+          read -r -d '' SQL <<'SQL' || true
+          SELECT r.id, r.role_key, r.display_name, r.role_type,
+                 COALESCE((
+                   SELECT json_group_array(json_object('scopeType',x.scope_type,'scopeId',x.scope_id,'assignmentCount',x.assignment_count))
+                   FROM (
+                     SELECT a.scope_type, a.scope_id, COUNT(*) assignment_count
+                     FROM access_role_assignments a
+                     JOIN access_users u ON u.id=a.user_id AND u.status='active'
+                     WHERE a.role_id=r.id AND a.status='active'
+                       AND unixepoch(a.effective_from) <= unixepoch('now')
+                       AND (a.effective_until IS NULL OR unixepoch('now') < unixepoch(a.effective_until))
+                     GROUP BY a.scope_type, a.scope_id
+                     ORDER BY assignment_count DESC, a.scope_type, a.scope_id
+                   ) x
+                 ), '[]') AS effective_scope_patterns
+          FROM access_roles r
+          WHERE r.status='active' AND r.role_key<>'founder'
+          ORDER BY r.role_key, r.id;
+          SQL
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && exit 1
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")"
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ]
+          jq -e '.success==true and all(.result[]?; .success==true and (.meta.changed_db==false) and (.meta.changes==0))' <<<"$body" >/dev/null
+          roles="$(jq -c '[.result[0].results[]? | {id,roleKey:.role_key,displayName:.display_name,roleType:.role_type,effectiveScopePatterns:(.effective_scope_patterns|fromjson)}]' <<<"$body")"
+          count="$(jq 'length' <<<"$roles")"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PROD_WORKFORCE_ROLE_RESOLVER: PASS\n\n- active non-Founder role count: ${count}\n- roles: ${roles}\n- changed_db: false\n- changes: 0\n\nSELECT-only production D1 role/scope reconciliation; no Staff PII and no mutation."
