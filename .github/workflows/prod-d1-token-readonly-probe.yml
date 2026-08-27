@@ -1,0 +1,46 @@
+name: Production D1 Token Readonly Probe
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-d1-token-readonly-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] Production D1 token readonly probe' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Validate request and credential presence
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${D1_TOKEN:-}" ] || { gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PROD_D1_TOKEN_READONLY_PROBE: FAIL_SAFE\n\nDedicated production D1 token secret is unavailable.\n\nNo production mutation was attempted."; exit 1; }
+
+      - name: Run read-only production D1 query
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          payload="$(jq -nc --arg sql 'SELECT name FROM d1_migrations ORDER BY name DESC LIMIT 1;' '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")"
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || { gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PROD_D1_TOKEN_READONLY_PROBE: FAIL_SAFE\n\nD1 query returned HTTP ${code}.\n\nNo production mutation was attempted."; exit 1; }
+          jq -e '.success==true and all(.result[]?; .success==true and (.meta.changed_db==false) and (.meta.changes==0))' <<<"$body" >/dev/null
+          head="$(jq -r '[.result[].results[]?][0].name // empty' <<<"$body")"
+          [ -n "$head" ]
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PROD_D1_TOKEN_READONLY_PROBE: PASS\n\n- Secret present: yes\n- Production D1 authentication: PASS\n- Read-only SQL: PASS\n- changed_db: false\n- changes: 0\n- Current migration head: ${head}\n\nNo production mutation was attempted."
