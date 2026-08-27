@@ -16,11 +16,10 @@ export async function dispatchStaffOnboardingTransport(
 ): Promise<{ status: number; body: { data: unknown } } | null> {
   const path = request.path.replace(/^\/+|\/+$/g, "");
   const method = request.method.toUpperCase();
-  if (path === "access/roles" || path === "access/users" || path === "workforce/staff-records") {
+  if (path === "access/users" || path === "workforce/staff-records") {
     if (method !== "GET") invalid("Staff onboarding support reads require GET");
     const access = new AccessService(env.DB);
     await access.authorizeSurface(principal, "BO", {});
-    if (path === "access/roles") return { status: 200, body: { data: await access.listRoles(principal, {}) } };
     if (path === "access/users") return { status: 200, body: { data: await access.listUsers(principal, {}) } };
     const staff = new StaffRecordsService(env.DB, {
       authorize: access.authorize.bind(access),
