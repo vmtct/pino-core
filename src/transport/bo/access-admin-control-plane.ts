@@ -1,5 +1,5 @@
 import type { RequestContext } from "../../app/request-context";
-import { AccessService } from "../../modules/access-control/application/access-service";
+import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
