@@ -1,0 +1,111 @@
+name: F3 Reviewed Seed Readonly Reconciliation
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-f3-reviewed-seed-readonly-reconcile
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.event.issue.title == '[GPT] F3 reviewed seed readonly reconciliation' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+      CENTER_ID: 01a02354-6be1-7c77-a2dd-513052a18b98
+
+    steps:
+      - name: Reconcile exact reviewed F3 seed
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F3_REVIEWED_SEED_RECONCILE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+
+          read -r -d '' SQL <<SQL || true
+          WITH
+          expected_spaces(code,display_name,optimal,hard) AS (VALUES
+            ('pianohouse','PianoHouse',8,9),('artchitect','Artchitect',8,10),('little-piner','Little Piner',8,10)
+          ),
+          expected_classes(path_name,space_code,weekday_iso,starts_local,ends_local,topology,participation,optimal,hard) AS (VALUES
+            ('Artchitect','artchitect',1,'18:00','19:30','FLEXIBLE_STUDIO',90,8,10),
+            ('Artchitect','artchitect',2,'18:00','21:00','FLEXIBLE_STUDIO',90,8,10),
+            ('Artchitect','artchitect',3,'18:00','21:00','FLEXIBLE_STUDIO',90,8,10),
+            ('Artchitect','artchitect',4,'18:00','21:00','FLEXIBLE_STUDIO',90,8,10),
+            ('Artchitect','artchitect',5,'18:00','21:00','FLEXIBLE_STUDIO',90,8,10),
+            ('Artchitect','artchitect',6,'18:00','20:00','FLEXIBLE_STUDIO',90,8,10),
+            ('Artchitect','artchitect',7,'18:00','19:30','FLEXIBLE_STUDIO',90,8,10),
+            ('PianoHouse','pianohouse',1,'18:00','19:30','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',2,'18:00','19:30','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',2,'19:30','21:00','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',3,'18:00','19:30','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',3,'19:00','20:30','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',3,'19:30','21:00','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',4,'18:00','19:30','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',4,'19:30','21:00','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',5,'18:00','19:30','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',5,'19:00','20:30','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',5,'19:30','21:00','FIXED_COHORT',90,8,9),
+            ('PianoHouse','pianohouse',7,'18:00','19:30','FIXED_COHORT',90,8,9),
+            ('Little Piner Art','little-piner',1,'18:00','19:30','OVERLAPPING_COHORT',90,8,10),
+            ('Little Piner Art','little-piner',2,'18:00','19:30','OVERLAPPING_COHORT',90,8,10),
+            ('Little Piner Art','little-piner',2,'19:00','20:30','OVERLAPPING_COHORT',90,8,10),
+            ('Little Piner Art','little-piner',2,'19:30','21:00','OVERLAPPING_COHORT',90,8,10),
+            ('Little Piner Art','little-piner',3,'18:00','19:30','OVERLAPPING_COHORT',90,8,10),
+            ('Little Piner Art','little-piner',4,'18:00','19:30','OVERLAPPING_COHORT',90,8,10),
+            ('Little Piner Art','little-piner',4,'19:00','20:30','OVERLAPPING_COHORT',90,8,10),
+            ('Little Piner Art','little-piner',4,'19:30','21:00','OVERLAPPING_COHORT',90,8,10),
+            ('Little Piner Piano','little-piner',5,'18:00','19:30','OVERLAPPING_COHORT',90,8,10)
+          ),
+          matched AS (
+            SELECT rc.id, ec.topology
+            FROM expected_classes ec
+            JOIN path_programs p ON p.display_name=ec.path_name AND p.status='ACTIVE'
+            JOIN learning_spaces ls ON ls.center_id='${CENTER_ID}' AND ls.code=ec.space_code AND ls.status='ACTIVE'
+            JOIN running_classes rc ON rc.center_id='${CENTER_ID}' AND rc.path_program_id=p.id AND rc.learning_space_id=ls.id
+              AND rc.weekday_iso=ec.weekday_iso AND rc.window_starts_local=ec.starts_local AND rc.window_ends_local=ec.ends_local
+              AND rc.delivery_topology=ec.topology AND rc.default_participation_minutes=ec.participation
+              AND rc.optimal_concurrent_capacity=ec.optimal AND rc.hard_concurrent_capacity=ec.hard AND rc.status='ACTIVE'
+          )
+          SELECT
+            (SELECT COUNT(*) FROM learning_spaces WHERE center_id='${CENTER_ID}') spaces_total,
+            (SELECT COUNT(*) FROM expected_spaces es JOIN learning_spaces ls ON ls.center_id='${CENTER_ID}' AND ls.code=es.code AND ls.display_name=es.display_name AND ls.optimal_concurrent_capacity=es.optimal AND ls.hard_concurrent_capacity=es.hard AND ls.status='ACTIVE') spaces_exact,
+            (SELECT COUNT(*) FROM running_classes WHERE center_id='${CENTER_ID}' AND status='ACTIVE') active_classes_total,
+            (SELECT COUNT(*) FROM matched) matched_classes,
+            (SELECT COUNT(*) FROM running_classes WHERE center_id='${CENTER_ID}' AND status='ACTIVE')-(SELECT COUNT(*) FROM matched) unexpected_classes,
+            (SELECT COUNT(*) FROM matched WHERE topology='FLEXIBLE_STUDIO') flexible_classes,
+            (SELECT COUNT(*) FROM matched WHERE topology='FIXED_COHORT') fixed_classes,
+            (SELECT COUNT(*) FROM matched WHERE topology='OVERLAPPING_COHORT') overlapping_classes,
+            (SELECT COUNT(*) FROM running_class_blocks b JOIN running_classes rc ON rc.id=b.running_class_id WHERE rc.center_id='${CENTER_ID}' AND rc.status='ACTIVE') blocks_total,
+            (SELECT COUNT(*) FROM matched m WHERE m.topology<>'FLEXIBLE_STUDIO' AND ((SELECT COUNT(*) FROM running_class_blocks b WHERE b.running_class_id=m.id)<>4 OR (SELECT COUNT(*) FROM running_class_blocks b WHERE b.running_class_id=m.id AND ((b.block_kind='LEARNING' AND b.starts_offset_minutes=0 AND b.ends_offset_minutes=30 AND b.label IS NULL) OR (b.block_kind='TRANSITION' AND b.starts_offset_minutes=30 AND b.ends_offset_minutes=45 AND b.label='Break') OR (b.block_kind='LEARNING' AND b.starts_offset_minutes=45 AND b.ends_offset_minutes=75 AND b.label IS NULL) OR (b.block_kind='TRANSITION' AND b.starts_offset_minutes=75 AND b.ends_offset_minutes=90 AND b.label='Break')))<>4)) bad_block_classes,
+            (SELECT COUNT(*) FROM running_class_blocks b JOIN matched m ON m.id=b.running_class_id WHERE m.topology='FLEXIBLE_STUDIO') flexible_blocks,
+            (SELECT COUNT(*) FROM policy_streams ps JOIN policy_versions pv ON pv.stream_id=ps.id WHERE ps.domain='delivery' AND ps.policy_key='materialization.v1' AND ps.target_type='CENTER' AND ps.target_id='${CENTER_ID}' AND pv.stored_state='PUBLISHED' AND pv.effective_from<=datetime('now') AND (pv.effective_until IS NULL OR pv.effective_until>datetime('now')) AND json_extract(pv.payload_json,'$.horizonDays')=14) effective_policy_14,
+            (SELECT COUNT(*) FROM policy_streams ps JOIN policy_versions pv ON pv.stream_id=ps.id WHERE ps.domain='delivery' AND ps.policy_key='materialization.v1' AND ps.target_type='CENTER' AND ps.target_id='${CENTER_ID}' AND pv.stored_state='PUBLISHED' AND pv.effective_from<=datetime('now') AND (pv.effective_until IS NULL OR pv.effective_until>datetime('now')) AND json_extract(pv.payload_json,'$.horizonDays')<>14) wrong_effective_policy,
+            (SELECT COUNT(*) FROM sessions WHERE center_id='${CENTER_ID}' AND status='SCHEDULED' AND local_date>=date('now','+7 hours') AND local_date<date('now','+7 hours','+14 days')) sessions_14d,
+            (SELECT COUNT(*) FROM sessions s JOIN matched m ON m.id=s.running_class_id WHERE s.status='SCHEDULED' AND s.local_date>=date('now','+7 hours') AND s.local_date<date('now','+7 hours','+14 days')) reviewed_sessions_14d;
+          SQL
+
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Reconciliation query was not uniquely read-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          exact=false
+          jq -e '.spaces_total==3 and .spaces_exact==3 and .active_classes_total==28 and .matched_classes==28 and .unexpected_classes==0 and .flexible_classes==7 and .fixed_classes==12 and .overlapping_classes==9 and .blocks_total==84 and .bad_block_classes==0 and .flexible_blocks==0 and .effective_policy_14==1 and .wrong_effective_policy==0 and .sessions_14d==56 and .reviewed_sessions_14d==56' <<<"$row" >/dev/null && exact=true
+          status=FAIL_MISMATCH; $exact && status=PASS
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F3_REVIEWED_SEED_RECONCILE: **${status}**\n\n- exact metrics: \`${row}\`\n- expected: spaces 3 exact 3; active/matched classes 28/28; topology 7 flexible + 12 fixed + 9 overlapping; blocks 84 with zero bad/flexible blocks; one effective CENTER policy at 14 days; 56 scheduled reviewed Sessions in the current 14-day local horizon.\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo PII, Delivery, Session, Attendance, Enrollment, Staff, role, or schema mutation was performed by this reconciliation."
+          $exact || exit 1
