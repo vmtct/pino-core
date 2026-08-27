@@ -13,6 +13,12 @@ const ITERATIONS=100_000,MAX_FAILURES=5,LOCKOUT_MS=15*60*1000,SESSION_MS=12*60*6
 interface CredentialRow{user_id:string;login_identifier:string;pin_hash:string;pin_salt:string;pepper_version:number;failed_attempt_count:number;locked_until:string|null;version:number;user_status:string;staff_member_id:string|null}
 interface SessionRow{id:string;user_id:string;token_hash:string;expires_at:string;revoked_at:string|null;login_identifier:string;user_status:string;staff_member_id:string|null}
 
+export async function prepareNewStaffPinCredential(db:D1Database,userId:CanonicalId<"access_user">,loginIdentifier:string,pin:string,pepper:string,at:string){
+  if(pepper.length<32)configurationUnavailable();
+  const normalized=loginIdentifier.trim().toLowerCase(),normalizedPin=validPin(pin),salt=crypto.getRandomValues(new Uint8Array(16)),hash=await derive(userId,normalizedPin,pepper,salt);
+  return{statement:db.prepare(`INSERT INTO access_staff_pin_credentials(user_id,login_identifier,pin_hash,pin_salt,pepper_version,failed_attempt_count,locked_until,configured_at,updated_at,version) VALUES(?,?,?,?,1,0,NULL,?,?,1)`).bind(userId,normalized,base64url(hash),base64url(salt),at,at),loginIdentifierHash:await sha256(normalized)};
+}
+
 export class StaffPinService{
   constructor(private readonly db:D1Database,private readonly pepper:string,private readonly clock:()=>Date=()=>new Date()){
     if(pepper.length<32)configurationUnavailable();

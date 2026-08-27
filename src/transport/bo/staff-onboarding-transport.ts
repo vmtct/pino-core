@@ -38,13 +38,13 @@ export async function dispatchStaffOnboardingTransport(
   if (commandType === "ONBOARD_STAFF_RECORD_ONLY") {
     command = { commandType, idempotencyKey, staff: staffInput(body.staff) };
   } else if (commandType === "ONBOARD_STAFF_WITH_ACCESS") {
-    command = { commandType, idempotencyKey, staff: staffInput(body.staff), email: string(body.email), assignments: assignments(body.assignments) };
+    command = { commandType, idempotencyKey, staff: staffInput(body.staff), email: string(body.email), assignments: assignments(body.assignments), ...(body.pin === undefined ? {} : { pin: string(body.pin) }) };
   } else if (commandType === "PROVISION_ACCESS_FOR_STAFF") {
     command = { commandType, idempotencyKey, staffMemberId: parseId<"staff_member">(body.staffMemberId), email: string(body.email), assignments: assignments(body.assignments) };
   } else {
     invalid("Unsupported staff onboarding command");
   }
-  const result = await new StaffOnboardingService(env.DB).execute(context, principal, command);
+  const result = await new StaffOnboardingService(env.DB, undefined, env.STAFF_PIN_PEPPER).execute(context, principal, command);
   return { status: 201, body: { data: result } };
 }
 
