@@ -47,7 +47,7 @@ jobs:
               ('session.evidence.submit')
           ), target_role AS (
             SELECT id FROM access_roles
-            WHERE role_key='tos-staff-self-service' AND status='active'
+            WHERE role_key='tos-learning-operator' AND status='active'
           ), granted AS (
             SELECT p.permission_key
             FROM target_role r
@@ -84,13 +84,14 @@ jobs:
             )) AS participation_without_session,
             (SELECT COUNT(*) FROM target_role) AS target_role_count,
             (SELECT COUNT(*) FROM required_permissions) AS required_permission_count,
+            (SELECT COUNT(*) FROM access_role_permissions rp JOIN target_role r ON r.id=rp.role_id) AS target_role_permission_count,
             (SELECT COUNT(*) FROM granted) AS granted_required_permission_count,
             COALESCE((SELECT json_group_array(permission_key) FROM required_permissions q WHERE NOT EXISTS (
               SELECT 1 FROM granted g WHERE g.permission_key=q.permission_key
             )), '[]') AS missing_permissions,
             (SELECT COUNT(*) FROM access_role_assignments a JOIN target_role r ON r.id=a.role_id JOIN access_users u ON u.id=a.user_id
               WHERE a.status='active' AND u.status='active' AND unixepoch(a.effective_from)<=unixepoch('now')
-                AND (a.effective_until IS NULL OR unixepoch('now')<unixepoch(a.effective_until))) AS effective_staff_assignments;
+                AND (a.effective_until IS NULL OR unixepoch('now')<unixepoch(a.effective_until))) AS effective_learning_assignments;
           SQL
 
           grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
@@ -105,13 +106,13 @@ jobs:
           data_ready=false; [ "$integrity_breaches" = "0" ] && data_ready=true
           materialization_ready=false; [ "$(jq -r '.sessions_upcoming_14d' <<<"$row")" -gt 0 ] && materialization_ready=true
           role_ready=false
-          if [ "$(jq -r '.target_role_count' <<<"$row")" = "1" ] && [ "$(jq -r '.granted_required_permission_count' <<<"$row")" = "$(jq -r '.required_permission_count' <<<"$row")" ]; then role_ready=true; fi
+          if [ "$(jq -r '.target_role_count' <<<"$row")" = "1" ] && [ "$(jq -r '.target_role_permission_count' <<<"$row")" = "6" ] && [ "$(jq -r '.granted_required_permission_count' <<<"$row")" = "$(jq -r '.required_permission_count' <<<"$row")" ] && [ "$(jq -r '.effective_learning_assignments' <<<"$row")" = "1" ]; then role_ready=true; fi
           overall=BLOCKED
           if $data_ready && $materialization_ready && $role_ready; then overall=READY; fi
 
           metrics="$(jq -c '{sessionsTotal:.sessions_total,sessionsScheduled:.sessions_scheduled,sessionsUpcoming14d:.sessions_upcoming_14d,participations:.session_participations,attendanceTotal:.attendance_records,present:.attendance_present,absent:.attendance_absent,visits:.student_visits,openVisits:.open_student_visits,activeDiaries:.active_diaries,voidedDiaries:.voided_diaries,confirmedRegistrations:.confirmed_registrations,confirmedBookings:.confirmed_bookings}' <<<"$row")"
           integrity="$(jq -c '{capacityBreaches:.capacity_breaches,activeDiaryWithoutPresent:.active_diary_without_present,presentWithoutActiveDiary:.present_without_active_diary,attendanceWithoutParticipation:.attendance_without_participation,participationWithoutSession:.participation_without_session}' <<<"$row")"
           missing="$(jq -c '.missing_permissions | fromjson' <<<"$row")"
-          assignments="$(jq -r '.effective_staff_assignments' <<<"$row")"
+          assignments="$(jq -r '.effective_learning_assignments' <<<"$row")"
 
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **PASS_PROBE**\n\n- overall: **${overall}**\n- canonical data integrity ready: ${data_ready}\n- upcoming Session materialization ready: ${materialization_ready}\n- Staff TOS role ready: ${role_ready}\n- operational metrics: ${metrics}\n- integrity breaches: ${integrity}\n- missing Staff TOS permissions: ${missing}\n- effective tos-staff-self-service assignments: ${assignments}\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo PII, Attendance, Visit, Session, role, permission, or business-data mutation was performed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **PASS_PROBE**\n\n- overall: **${overall}**\n- canonical data integrity ready: ${data_ready}\n- upcoming Session materialization ready: ${materialization_ready}\n- dedicated learning-operator role ready: ${role_ready}\n- operational metrics: ${metrics}\n- integrity breaches: ${integrity}\n- missing learning-operator permissions: ${missing}\n- effective tos-learning-operator assignments: ${assignments}\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo PII, Attendance, Visit, Session, role, permission, or business-data mutation was performed."
