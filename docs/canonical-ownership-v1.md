@@ -1,6 +1,6 @@
 # PINO Canonical Ownership Agreement v1
 
-Status: **PROPOSED**  
+Status: **ACCEPTED**  
 Canonical repository: `vmtct/pino-core`  
 Architecture authority: ADR 0037
 
