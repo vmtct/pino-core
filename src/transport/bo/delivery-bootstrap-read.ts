@@ -61,7 +61,7 @@ export async function dispatchDeliveryBootstrapRead(
         terms: terms.results,
         termWeeks: weeks.results,
         upcomingSessions: sessions.results,
-        materializationPolicyStreams: policyStreams.results.map((row) => normalizePolicyStream(row as Record<string, unknown>)),
+        materializationPolicyStreams: policyStreams.results.map((row) => normalizePolicyStream(row)),
       },
     },
   };
@@ -70,11 +70,13 @@ export async function dispatchDeliveryBootstrapRead(
 function normalizePolicyStream(row: Record<string, unknown>) {
   const draftValue = parseJson(row.draftPayloadJson);
   const publishedValue = parseJson(row.publishedPayloadJson);
-  const { draftPayloadJson: _draftPayloadJson, publishedPayloadJson: _publishedPayloadJson, ...rest } = row;
+  const rest = Object.fromEntries(
+    Object.entries(row).filter(([key]) => key !== "draftPayloadJson" && key !== "publishedPayloadJson"),
+  );
   return { ...rest, draftValue, publishedValue };
 }
 
 function parseJson(value: unknown): unknown {
-  if (value === null || value === undefined) return null;
-  try { return JSON.parse(String(value)); } catch { return null; }
+  if (typeof value !== "string") return null;
+  try { return JSON.parse(value) as unknown; } catch { return null; }
 }
