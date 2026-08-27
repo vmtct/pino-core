@@ -1,0 +1,68 @@
+name: Production Delivery Seed Context Readonly Probe
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-delivery-seed-context-readonly-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] F1c Delivery seed context probe' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Resolve deterministic delivery seed context
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1C_DELIVERY_SEED_CONTEXT: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+
+          read -r -d '' SQL <<'SQL' || true
+          SELECT
+            (SELECT json_group_array(json_object('id',id,'code',center_key,'displayName',display_name,'timeZone',time_zone,'status',status)) FROM (SELECT * FROM centers ORDER BY center_key)) AS centers_json,
+            (SELECT json_group_array(json_object('id',id,'code',code,'displayName',display_name,'status',status)) FROM (SELECT * FROM path_programs ORDER BY code)) AS paths_json,
+            (SELECT json_group_array(json_object('id',id,'centerId',center_id,'code',code,'displayName',display_name,'startDate',start_date,'endDate',end_date)) FROM (SELECT * FROM terms WHERE end_date >= date('now','-90 day') ORDER BY start_date,code)) AS terms_json,
+            (SELECT json_group_array(json_object('termId',term_id,'weekCount',week_count,'minWeek',min_week,'maxWeek',max_week)) FROM (SELECT term_id,COUNT(*) week_count,MIN(start_date) min_week,MAX(end_date) max_week FROM term_weeks GROUP BY term_id ORDER BY min_week)) AS term_weeks_json,
+            (SELECT json_group_array(json_object('pathCode',path_code,'lifecycle',lifecycle,'subscriptionCount',subscription_count,'weeklyCommitments',weekly_commitments,'minStart',min_start,'maxStart',max_start)) FROM (SELECT p.code path_code,s.lifecycle,COUNT(*) subscription_count,SUM(s.weekly_session_commitment) weekly_commitments,MIN(s.service_starts_on) min_start,MAX(s.service_starts_on) max_start FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id GROUP BY p.code,s.lifecycle ORDER BY p.code,s.lifecycle)) AS subscriptions_json,
+            (SELECT COUNT(*) FROM subscriptions WHERE lifecycle='ACTIVE') AS active_subscriptions,
+            (SELECT COUNT(DISTINCT path_program_id) FROM subscriptions WHERE lifecycle='ACTIVE') AS active_subscription_paths,
+            (SELECT COUNT(*) FROM terms WHERE date('now') BETWEEN start_date AND end_date) AS current_terms,
+            (SELECT COUNT(*) FROM learning_spaces) AS learning_spaces,
+            (SELECT COUNT(*) FROM syllabi) AS syllabi,
+            (SELECT COUNT(*) FROM running_classes) AS running_classes,
+            (SELECT COUNT(*) FROM enrollments) AS enrollments,
+            (SELECT COUNT(*) FROM sessions) AS sessions;
+          SQL
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Seed-context query was not uniquely read-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          centers="$(jq -c '.centers_json|fromjson' <<<"$row")"
+          paths="$(jq -c '.paths_json|fromjson' <<<"$row")"
+          terms="$(jq -c '.terms_json|fromjson' <<<"$row")"
+          term_weeks="$(jq -c '.term_weeks_json|fromjson' <<<"$row")"
+          subscriptions="$(jq -c '.subscriptions_json|fromjson' <<<"$row")"
+          metrics="$(jq -c '{activeSubscriptions:.active_subscriptions,activeSubscriptionPaths:.active_subscription_paths,currentTerms:.current_terms,learningSpaces:.learning_spaces,syllabi,runningClasses:.running_classes,enrollments,sessions}' <<<"$row")"
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1C_DELIVERY_SEED_CONTEXT: **PASS**\n\n- centers: \`${centers}\`\n- paths: \`${paths}\`\n- relevant terms: \`${terms}\`\n- term-week aggregates: \`${term_weeks}\`\n- subscription distribution: \`${subscriptions}\`\n- metrics: \`${metrics}\`\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo Student identity, Staff PII, Session, Enrollment, Catalog, Delivery, Access, or schema mutation was performed."
