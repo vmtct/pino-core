@@ -1,0 +1,62 @@
+name: F4 Future Reservation Readonly Probe
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-f4-future-reservation-readonly-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] F4 future reservation readonly probe' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Inspect CENTER future-reservation policy
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F4_FUTURE_RESERVATION_PROBE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+          read -r -d '' SQL <<'SQL' || true
+          SELECT
+            COUNT(DISTINCT s.id) AS streams,
+            COUNT(v.id) AS versions,
+            SUM(CASE WHEN v.stored_state='DRAFT' THEN 1 ELSE 0 END) AS drafts,
+            SUM(CASE WHEN v.stored_state='PUBLISHED' THEN 1 ELSE 0 END) AS published,
+            SUM(CASE WHEN v.stored_state='PUBLISHED' AND v.effective_until IS NULL THEN 1 ELSE 0 END) AS active_published,
+            SUM(CASE WHEN v.stored_state='PUBLISHED' AND v.effective_until IS NULL AND json_extract(v.payload_json,'$.maxDaysAhead')=0 THEN 1 ELSE 0 END) AS active_zero_day,
+            MIN(CASE WHEN v.stored_state='PUBLISHED' AND v.effective_until IS NULL THEN v.effective_from END) AS active_effective_from,
+            MAX(s.revision) AS stream_revision
+          FROM policy_streams s
+          LEFT JOIN policy_versions v ON v.stream_id=s.id
+          WHERE s.domain='delivery'
+            AND s.policy_key='future_reservation.v1'
+            AND s.target_type='CENTER'
+            AND s.target_id='01a02354-6be1-7c77-a2dd-513052a18b98';
+          SQL
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Policy query was not uniquely read-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F4_FUTURE_RESERVATION_PROBE: **PASS_READONLY**\n\n- metrics: \`${row}\`\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo production mutation was performed by this probe."
