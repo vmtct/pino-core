@@ -1,0 +1,117 @@
+name: Production Session Attendance Readiness Probe
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-session-attendance-readiness-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] F1 Session Attendance readiness probe' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Reconcile canonical Session and Attendance readiness
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+
+          read -r -d '' SQL <<'SQL' || true
+          WITH required_permissions(permission_key) AS (
+            VALUES
+              ('session.roster.view'),
+              ('student.profile.view'),
+              ('student.arrival.manage'),
+              ('session.participation.manage'),
+              ('session.attendance.submit'),
+              ('session.evidence.submit')
+          ), target_role AS (
+            SELECT id FROM access_roles
+            WHERE role_key='tos-staff-self-service' AND status='active'
+          ), granted AS (
+            SELECT p.permission_key
+            FROM target_role r
+            JOIN access_role_permissions rp ON rp.role_id=r.id
+            JOIN access_permissions p ON p.id=rp.permission_id
+            JOIN required_permissions q ON q.permission_key=p.permission_key
+          )
+          SELECT
+            (SELECT COUNT(*) FROM sessions) AS sessions_total,
+            (SELECT COUNT(*) FROM sessions WHERE status='SCHEDULED') AS sessions_scheduled,
+            (SELECT COUNT(*) FROM sessions WHERE status='SCHEDULED' AND local_date>=date('now','+7 hours') AND local_date<date('now','+7 hours','+14 days')) AS sessions_upcoming_14d,
+            (SELECT COUNT(*) FROM session_participations) AS session_participations,
+            (SELECT COUNT(*) FROM attendance_records) AS attendance_records,
+            (SELECT COUNT(*) FROM attendance_records WHERE status='PRESENT') AS attendance_present,
+            (SELECT COUNT(*) FROM attendance_records WHERE status='ABSENT') AS attendance_absent,
+            (SELECT COUNT(*) FROM student_visits) AS student_visits,
+            (SELECT COUNT(*) FROM student_visits WHERE checked_out_at IS NULL) AS open_student_visits,
+            (SELECT COUNT(*) FROM classroom_diaries WHERE record_state='ACTIVE') AS active_diaries,
+            (SELECT COUNT(*) FROM classroom_diaries WHERE record_state='VOIDED') AS voided_diaries,
+            (SELECT COUNT(*) FROM registrations WHERE status='CONFIRMED') AS confirmed_registrations,
+            (SELECT COUNT(*) FROM bookings WHERE status='CONFIRMED') AS confirmed_bookings,
+            (SELECT COUNT(*) FROM dated_capacity_breaches) AS capacity_breaches,
+            (SELECT COUNT(*) FROM classroom_diaries d WHERE d.record_state='ACTIVE' AND NOT EXISTS (
+              SELECT 1 FROM attendance_records a WHERE a.session_participation_id=d.session_participation_id AND a.status='PRESENT'
+            )) AS active_diary_without_present,
+            (SELECT COUNT(*) FROM attendance_records a WHERE a.status='PRESENT' AND NOT EXISTS (
+              SELECT 1 FROM classroom_diaries d WHERE d.session_participation_id=a.session_participation_id AND d.record_state='ACTIVE'
+            )) AS present_without_active_diary,
+            (SELECT COUNT(*) FROM attendance_records a WHERE NOT EXISTS (
+              SELECT 1 FROM session_participations p WHERE p.id=a.session_participation_id
+            )) AS attendance_without_participation,
+            (SELECT COUNT(*) FROM session_participations p WHERE NOT EXISTS (
+              SELECT 1 FROM sessions s WHERE s.id=p.session_id
+            )) AS participation_without_session,
+            (SELECT COUNT(*) FROM target_role) AS target_role_count,
+            (SELECT COUNT(*) FROM required_permissions) AS required_permission_count,
+            (SELECT COUNT(*) FROM granted) AS granted_required_permission_count,
+            COALESCE((SELECT json_group_array(permission_key) FROM required_permissions q WHERE NOT EXISTS (
+              SELECT 1 FROM granted g WHERE g.permission_key=q.permission_key
+            )), '[]') AS missing_permissions,
+            (SELECT COUNT(*) FROM access_role_assignments a JOIN target_role r ON r.id=a.role_id JOIN access_users u ON u.id=a.user_id
+              WHERE a.status='active' AND u.status='active' AND unixepoch(a.effective_from)<=unixepoch('now')
+                AND (a.effective_until IS NULL OR unixepoch('now')<unixepoch(a.effective_until))) AS effective_staff_assignments;
+          SQL
+
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Readiness query was not uniquely read-only."
+
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          integrity_breaches="$(jq '[.capacity_breaches,.active_diary_without_present,.present_without_active_diary,.attendance_without_participation,.participation_without_session] | add' <<<"$row")"
+          data_ready=false; [ "$integrity_breaches" = "0" ] && data_ready=true
+          materialization_ready=false; [ "$(jq -r '.sessions_upcoming_14d' <<<"$row")" -gt 0 ] && materialization_ready=true
+          role_ready=false
+          if [ "$(jq -r '.target_role_count' <<<"$row")" = "1" ] && [ "$(jq -r '.granted_required_permission_count' <<<"$row")" = "$(jq -r '.required_permission_count' <<<"$row")" ]; then role_ready=true; fi
+          overall=BLOCKED
+          if $data_ready && $materialization_ready && $role_ready; then overall=READY; fi
+
+          metrics="$(jq -c '{sessionsTotal:.sessions_total,sessionsScheduled:.sessions_scheduled,sessionsUpcoming14d:.sessions_upcoming_14d,participations:.session_participations,attendanceTotal:.attendance_records,present:.attendance_present,absent:.attendance_absent,visits:.student_visits,openVisits:.open_student_visits,activeDiaries:.active_diaries,voidedDiaries:.voided_diaries,confirmedRegistrations:.confirmed_registrations,confirmedBookings:.confirmed_bookings}' <<<"$row")"
+          integrity="$(jq -c '{capacityBreaches:.capacity_breaches,activeDiaryWithoutPresent:.active_diary_without_present,presentWithoutActiveDiary:.present_without_active_diary,attendanceWithoutParticipation:.attendance_without_participation,participationWithoutSession:.participation_without_session}' <<<"$row")"
+          missing="$(jq -c '.missing_permissions | fromjson' <<<"$row")"
+          assignments="$(jq -r '.effective_staff_assignments' <<<"$row")"
+
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **PASS_PROBE**\n\n- overall: **${overall}**\n- canonical data integrity ready: ${data_ready}\n- upcoming Session materialization ready: ${materialization_ready}\n- Staff TOS role ready: ${role_ready}\n- operational metrics: ${metrics}\n- integrity breaches: ${integrity}\n- missing Staff TOS permissions: ${missing}\n- effective tos-staff-self-service assignments: ${assignments}\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo PII, Attendance, Visit, Session, role, permission, or business-data mutation was performed."
