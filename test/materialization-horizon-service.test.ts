@@ -13,18 +13,25 @@ describe("MaterializationHorizonService", () => {
     const db = {
       prepare: () => ({
         bind: () => ({
-          all: async () => ({ results: [
-            { id: mondayClass, weekday_iso: 1 },
-            { id: wednesdayClass, weekday_iso: 3 },
-          ] }),
+          all: async () => {
+            await Promise.resolve();
+            return { results: [
+              { id: mondayClass, weekday_iso: 1 },
+              { id: wednesdayClass, weekday_iso: 3 },
+            ] };
+          },
         }),
       }),
     } as unknown as D1Database;
     const policies = {
-      resolve: async () => ({ value: { horizonDays: 14 } }),
+      resolve: async () => {
+        await Promise.resolve();
+        return { value: { horizonDays: 14 } };
+      },
     } as unknown as PolicyResolver;
     const sessions = {
       materializeRecurring: async (_context: unknown, input: { runningClassId: string; localDate: string }) => {
+        await Promise.resolve();
         calls.push({ runningClassId: input.runningClassId, localDate: input.localDate });
         return { outcome: "NO_OCCURRENCE", session: null } as const;
       },
