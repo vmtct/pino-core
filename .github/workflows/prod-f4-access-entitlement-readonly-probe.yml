@@ -1,0 +1,84 @@
+name: F4 Access Entitlement Readonly Probe
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-f4-access-entitlement-readonly-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] F4 access entitlement readonly probe' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Inspect aggregate BO entitlement state
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F4_ACCESS_ENTITLEMENT_PROBE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+          read -r -d '' SQL <<'SQL' || true
+          WITH effective_assignments AS (
+            SELECT a.user_id, r.role_key,
+              MAX(CASE WHEN p.permission_key='team.bo.access' THEN 1 ELSE 0 END) has_bo,
+              MAX(CASE WHEN p.permission_key='bo.operations.view' THEN 1 ELSE 0 END) has_ops,
+              MAX(CASE WHEN p.permission_key='membership.subscription.view' THEN 1 ELSE 0 END) has_membership_view,
+              MAX(CASE WHEN p.permission_key='membership.subscription.manage' THEN 1 ELSE 0 END) has_membership_manage
+            FROM access_role_assignments a
+            JOIN access_roles r ON r.id=a.role_id AND r.status='active'
+            JOIN access_users u ON u.id=a.user_id AND u.status='active'
+            LEFT JOIN access_role_permissions rp ON rp.role_id=r.id
+            LEFT JOIN access_permissions p ON p.id=rp.permission_id
+            WHERE a.status='active'
+              AND a.effective_from <= strftime('%Y-%m-%dT%H:%M:%fZ','now')
+              AND (a.effective_until IS NULL OR a.effective_until > strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+            GROUP BY a.id, a.user_id, r.role_key
+          ), per_user AS (
+            SELECT user_id,
+              MAX(CASE WHEN role_key='founder' THEN 1 ELSE has_bo END) bo,
+              MAX(CASE WHEN role_key='founder' THEN 1 ELSE has_ops END) ops,
+              MAX(CASE WHEN role_key='founder' THEN 1 ELSE has_membership_view END) membership_view,
+              MAX(CASE WHEN role_key='founder' THEN 1 ELSE has_membership_manage END) membership_manage,
+              MAX(CASE WHEN role_key='founder' THEN 1 ELSE 0 END) founder
+            FROM effective_assignments GROUP BY user_id
+          )
+          SELECT
+            (SELECT COUNT(*) FROM access_bootstrap_state WHERE bootstrap_key='founder-v1') founder_bootstrap_rows,
+            (SELECT COUNT(*) FROM access_bootstrap_state b JOIN access_users u ON u.id=b.founder_user_id AND u.status='active' JOIN access_roles r ON r.id=b.founder_role_id AND r.role_key='founder' AND r.role_type='system' AND r.status='active' WHERE b.bootstrap_key='founder-v1') founder_identity_role_healthy,
+            (SELECT COUNT(*) FROM access_bootstrap_state b JOIN access_role_assignments a ON a.user_id=b.founder_user_id AND a.role_id=b.founder_role_id AND a.status='active' AND a.scope_type='GLOBAL' AND a.scope_id IS NULL AND a.effective_until IS NULL WHERE b.bootstrap_key='founder-v1') founder_global_assignments,
+            (SELECT COUNT(*) FROM access_bootstrap_state b JOIN access_user_external_identities i ON i.user_id=b.founder_user_id AND i.provider='cloudflare_access' AND i.provider_subject IS NOT NULL WHERE b.bootstrap_key='founder-v1') founder_bound_cf_identities,
+            (SELECT COUNT(*) FROM per_user WHERE bo=1) bo_users,
+            (SELECT COUNT(*) FROM per_user WHERE bo=1 AND ops=1) bo_ops_users,
+            (SELECT COUNT(*) FROM per_user WHERE bo=1 AND membership_view=1) bo_users_with_membership_view,
+            (SELECT COUNT(*) FROM per_user WHERE bo=1 AND membership_manage=1) bo_users_with_membership_manage,
+            (SELECT COUNT(*) FROM per_user WHERE bo=1 AND membership_view=1 AND membership_manage=1) bo_users_with_both_membership_permissions,
+            (SELECT COUNT(*) FROM per_user WHERE bo=1 AND founder=1) founder_bo_users,
+            (SELECT COUNT(*) FROM per_user WHERE bo=1 AND founder=0) nonfounder_bo_users,
+            (SELECT COUNT(*) FROM per_user WHERE bo=1 AND founder=0 AND membership_view=1 AND membership_manage=1) nonfounder_bo_users_with_both_membership_permissions;
+          SQL
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Entitlement query was not uniquely read-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F4_ACCESS_ENTITLEMENT_PROBE: **PASS_READONLY**\n\n- metrics: \`${row}\`\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo identifiers, emails, subjects, or production mutations were emitted by this probe."
