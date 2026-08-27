@@ -28,7 +28,7 @@ jobs:
       BO_HOST: bo.pinohouse.art
       TOS_AUD: 9cc2708f62a198982d0597f520529a457e2b055c1835f77119a35286ac8de051
       D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
-      CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CF_TOKEN: ${{ secrets.CLOUDFLARE_ACCESS_WRITE_TOKEN }}
 
     steps:
       - name: Add exact Staff Allow policy through zone-scoped Access API
@@ -55,7 +55,7 @@ jobs:
           }
 
           [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
-          [ -n "${CF_TOKEN:-}" ] || fail "Cloudflare control-plane credential unavailable."
+          [ -n "${CF_TOKEN:-}" ] || fail "Dedicated Cloudflare Access-write credential unavailable."
           mapfile -t staff_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^STAFF_ID:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p')
           [ "${#staff_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one STAFF_ID."
           staff_id="${staff_lines[0]}"
