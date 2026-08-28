@@ -1,0 +1,83 @@
+name: F3 Production Calendar Readiness Probe
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-f3-calendar-readiness-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] F3 calendar readiness probe' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Reconcile current local-week delivery calendar
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F3_CALENDAR_READINESS: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+
+          read -r -d '' SQL <<'SQL' || true
+          WITH local_clock AS (
+            SELECT
+              date('now','+7 hours') AS today,
+              date('now','+7 hours', printf('-%d days', (CAST(strftime('%w','now','+7 hours') AS INTEGER)+6)%7)) AS week_start
+          ), bounds AS (
+            SELECT today,week_start,date(week_start,'+7 days') AS week_end FROM local_clock
+          )
+          SELECT
+            (SELECT today FROM bounds) AS local_today,
+            (SELECT week_start FROM bounds) AS week_start,
+            (SELECT week_end FROM bounds) AS week_end_before,
+            (SELECT COUNT(*) FROM sessions s,bounds b WHERE s.status='SCHEDULED' AND s.local_date>=b.week_start AND s.local_date<b.week_end) AS scheduled_current_week,
+            (SELECT COUNT(*) FROM sessions s,bounds b WHERE s.status='SCHEDULED' AND s.local_date>=b.week_end AND s.local_date<date(b.week_end,'+7 days')) AS scheduled_next_week,
+            (SELECT COUNT(*) FROM calendar_exclusions e,bounds b WHERE e.status='ACTIVE' AND e.starts_on_local_date<b.week_end AND e.ends_before_local_date>b.week_start) AS active_exclusions_current_week,
+            (SELECT COUNT(*) FROM calendar_exclusions e,bounds b WHERE e.status='ACTIVE' AND e.scope_type='HOUSE' AND e.starts_on_local_date<b.week_end AND e.ends_before_local_date>b.week_start) AS active_house_exclusions_current_week,
+            (SELECT COUNT(*) FROM sessions s,bounds b WHERE s.status='SCHEDULED' AND s.local_date>=b.week_start AND s.local_date<b.week_end AND EXISTS (
+              SELECT 1 FROM calendar_exclusions e WHERE e.status='ACTIVE' AND s.local_date>=e.starts_on_local_date AND s.local_date<e.ends_before_local_date
+                AND ((e.scope_type='HOUSE' AND e.center_id=s.center_id) OR (e.scope_type='PATH' AND e.center_id=s.center_id AND e.path_program_id=s.path_program_id) OR (e.scope_type='RUNNING_CLASS' AND e.center_id=s.center_id AND e.running_class_id=s.running_class_id))
+            )) AS scheduled_sessions_on_excluded_dates,
+            COALESCE((SELECT json_group_array(json_object('date',local_date,'sessions',n)) FROM (
+              SELECT s.local_date,COUNT(*) AS n FROM sessions s,bounds b WHERE s.status='SCHEDULED' AND s.local_date>=b.week_start AND s.local_date<date(b.week_end,'+7 days') GROUP BY s.local_date ORDER BY s.local_date
+            )),'[]') AS sessions_by_date_json,
+            COALESCE((SELECT json_group_array(json_object('scope',scope_type,'pathProgramId',path_program_id,'runningClassId',running_class_id,'startsOn',starts_on_local_date,'endsBefore',ends_before_local_date,'reason',reason)) FROM (
+              SELECT e.* FROM calendar_exclusions e,bounds b WHERE e.status='ACTIVE' AND e.starts_on_local_date<b.week_end AND e.ends_before_local_date>b.week_start ORDER BY e.starts_on_local_date,e.scope_type,e.id
+            )),'[]') AS exclusions_current_week_json;
+          SQL
+
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          if [ "$code" != "200" ]; then
+            detail="$(jq -r '.errors[0].message // .messages[0].message // "unknown D1 error"' <<<"$body" 2>/dev/null || echo "unknown D1 error")"
+            fail "Production D1 query returned HTTP ${code}: ${detail}"
+          fi
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Calendar query was not uniquely read-only."
+
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          by_date="$(jq -c '.sessions_by_date_json|fromjson' <<<"$row")"
+          exclusions="$(jq -c '.exclusions_current_week_json|fromjson' <<<"$row")"
+          overlap_clean=false
+          [ "$(jq -r '.scheduled_sessions_on_excluded_dates' <<<"$row")" = "0" ] && overlap_clean=true
+
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F3_CALENDAR_READINESS: **PASS_PROBE**\n\n- local today: $(jq -r '.local_today' <<<"$row")\n- current local week: [$(jq -r '.week_start' <<<"$row"), $(jq -r '.week_end_before' <<<"$row"))\n- scheduled Sessions current week: $(jq -r '.scheduled_current_week' <<<"$row")\n- scheduled Sessions next week: $(jq -r '.scheduled_next_week' <<<"$row")\n- active exclusions overlapping current week: $(jq -r '.active_exclusions_current_week' <<<"$row")\n- active HOUSE exclusions overlapping current week: $(jq -r '.active_house_exclusions_current_week' <<<"$row")\n- scheduled Sessions on excluded dates: $(jq -r '.scheduled_sessions_on_excluded_dates' <<<"$row")\n- exclusion overlap integrity clean: ${overlap_clean}\n- Sessions by local date: \`${by_date}\`\n- current-week exclusions: \`${exclusions}\`\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo Session, Calendar Exclusion, Attendance, Visit, Learning Owner, Syllabus, Staff, learner, commercial, role, or schema mutation was performed."
