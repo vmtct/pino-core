@@ -54,11 +54,12 @@ export function evaluateSurfaceEntitlement(
       return { allowed: false, reason: "TOS_STAFF_INACTIVE" };
     }
 
+    const entryGate = resource.centerId === undefined && resource.pathId === undefined && resource.runningClassId === undefined;
     for (const grant of grants) {
       const definition = getPermissionDefinition(grant.permissionKey);
       if (!definition || !isPermissionApplicableToSurface(definition, "TOS")) continue;
       if (!definition.allowedScopes.includes(grant.scopeType)) continue;
-      if (!scopeMatches(grant.scopeType, grant.scopeId, resource)) continue;
+      if (!entryGate && !scopeMatches(grant.scopeType, grant.scopeId, resource)) continue;
       return { allowed: true, grant };
     }
     return { allowed: false, reason: "TOS_PERMISSION_REQUIRED" };
