@@ -87,23 +87,23 @@ This slice consumes approved eligibility/settlement policy snapshots from owning
 surface: DUAL
 primary_device: MOBILE
 tos:
-  app_family: LOP_HOC
-  entry_context: authorized materialized Session and learner context
+  app_family: PINORIA
+  entry_context: authorized Reception / center-wide operational context with materialized Session and learner roster
   footer_items: []
-  theme: inherited LOP_HOC
-  primary_action: attendance, arrival, diary capture
-  capture_requirements: [offline-safe draft UX may not become canonical until server commit]
+  theme: inherited PINORIA
+  primary_action: Visit check-in/out and Session Attendance submission as separate explicit actions
+  capture_requirements: [Visit never implies Attendance, PRESENT requires canonical Session Learning Owner and Syllabus-backed Diary obligation, offline-safe draft UX may not become canonical until server commit]
 bo:
   sidebar_group: Learning
   subnavigation: Participation and Learners
   primary_layout: QUEUE
 shared:
   permission_context: exact session/student keys plus canonical scope/context
-  cross_domain_links: Student, Session, Enrollment, Subscription, StaffMember
-founder_layout_review: PENDING
+  cross_domain_links: Student, Session, Enrollment, Subscription, StaffMember, LOP_HOC pedagogy
+founder_layout_review: APPROVED
 ```
 
-Only Core runtime is authorized; UI/navigation waits for separate authority.
+The Founder-approved Team Surface Doctrine now supplies UI authority for this split: Reception/center-wide operational Attendance and Visit actions inherit the `PINORIA` TOS family, while mentor-facing `LOP_HOC` remains pedagogy-only. `LOP_HOC` may display Attendance as a read-only fact and may own Journal/Evidence/Classroom Diary pedagogy; it must not expose learner Visit check-in/out or Attendance mutation controls. This presentation amendment does not move canonical Attendance, Visit, Diary, Learning Owner, permission, settlement, or audit authority out of Core.
 
 ## Errors and observability
 
