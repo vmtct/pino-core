@@ -89,24 +89,19 @@ describe("TOS Access Control runtime", () => {
     await expect(service.authorizeSurface(staff.principal, "BO", {})).resolves.toBeUndefined();
   });
 
-  it("derives TOS entry from active StaffMember proof plus a TOS-applicable grant", async () => {
+  it("derives TOS entry from active StaffMember proof plus a scoped TOS-applicable grant", async () => {
     const staff = await createStaffUser("tos-gate@pino.invalid");
-    const role = await service.createRole(context(), founder, {
-      roleKey: "tos-self-service-test",
-      displayName: "TOS self service",
-      permissionKeys: ["workforce.availability.submit"],
-    });
-    const assignmentId = await service.assignRole(context(), founder, { userId: staff.userId, roleId: role, scopeType: "GLOBAL", scopeId: null });
+    const centerA = createCanonicalId<"center">(), centerB = createCanonicalId<"center">();
+    const role = await service.createRole(context(), founder, { roleKey: "tos-self-service-test", displayName: "TOS self service", permissionKeys: ["workforce.availability.submit"] });
+    const assignmentId = await service.assignRole(context(), founder, { userId: staff.userId, roleId: role, scopeType: "CENTER", scopeId: centerA });
 
     await expect(service.authorizeSurface(staff.principal, "TOS", {}, { staffMemberId: staff.staffMemberId, active: true })).resolves.toBeUndefined();
-    await expect(service.authorizeSurface(staff.principal, "TOS", {}, { staffMemberId: staff.staffMemberId, active: false })).rejects.toMatchObject({
-      details: { reason: "TOS_STAFF_INACTIVE" },
-    });
+    await expect(service.authorizeSurface(staff.principal, "TOS", { centerId: centerA }, { staffMemberId: staff.staffMemberId, active: true })).resolves.toBeUndefined();
+    await expect(service.authorizeSurface(staff.principal, "TOS", { centerId: centerB }, { staffMemberId: staff.staffMemberId, active: true })).rejects.toMatchObject({ details: { reason: "TOS_PERMISSION_REQUIRED" } });
+    await expect(service.authorizeSurface(staff.principal, "TOS", {}, { staffMemberId: staff.staffMemberId, active: false })).rejects.toMatchObject({ details: { reason: "TOS_STAFF_INACTIVE" } });
 
     await service.removeRoleAssignment(context(), founder, assignmentId);
-    await expect(service.authorizeSurface(staff.principal, "TOS", {}, { staffMemberId: staff.staffMemberId, active: true })).rejects.toMatchObject({
-      details: { reason: "TOS_PERMISSION_REQUIRED" },
-    });
+    await expect(service.authorizeSurface(staff.principal, "TOS", {}, { staffMemberId: staff.staffMemberId, active: true })).rejects.toMatchObject({ details: { reason: "TOS_PERMISSION_REQUIRED" } });
   });
 
   it("enforces exact scopes and GLOBAL-only permission constraints", () => {
