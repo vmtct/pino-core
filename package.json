@@ -28,13 +28,14 @@
     "ops:notion-wave1a:import-plan": "node ops/notion-wave1a-import-plan.ts",
     "ops:notion-wave1a:dob-reconciliation": "node ops/notion-wave1a-dob-reconciliation.ts",
     "test:ops:zalo-oa-staging": "node --test ops/zalo-oa-staging-operator.node-test.mjs",
-    "verify": "npm run lint && npm run typecheck && npm run verify:feature-contracts && npm run verify:migrations:portable && npm run verify:greenfield-rebase && npm run verify:module-boundaries && npm run verify:runtime-config && node --test ops/week36-off-reconciliation.node-test.mjs && npm test"
+    "verify": "npm run lint && npm run typecheck && npm run verify:feature-contracts && npm run verify:migrations:portable && npm run verify:greenfield-rebase && npm run verify:module-boundaries && npm run verify:runtime-config && node --test ops/week36-off-reconciliation.node-test.mjs ops/notion-syllabus-26c-prod-reconciliation.node-test.mjs && npm test"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
     "@eslint/js": "10.0.1",
     "@types/node": "26.2.0",
     "eslint": "10.8.1",
+    "tsx": "4.23.12",
     "typescript": "6.0.3",
     "typescript-eslint": "8.67.0",
     "vitest": "4.1.10",

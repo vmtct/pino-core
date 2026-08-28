@@ -1,0 +1,120 @@
+name: Syllabus 26C Production Reconciliation
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: prod-syllabus-26c-reconciliation
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.event.issue.title == '[GPT] Syllabus 26C production reconciliation' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Validate Founder request and exact main provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "SYLLABUS26C_RECONCILIATION: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted by this run."; exit 1; }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one CORE_SHA."
+          core_sha="${sha_lines[0]}"
+          grep -Eq '^CONFIRM:[[:space:]]*RECONCILE_SYLLABUS_26C[[:space:]]*$' <<<"$ISSUE_BODY" || fail "Missing explicit Syllabus 26C reconciliation confirmation."
+          main_sha="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$main_sha" = "$core_sha" ] || fail "Requested SHA is not current Core main."
+          ci_ok="$(gh run list --repo "$repo" --workflow CI --commit "$core_sha" --event push --limit 20 --json headSha,status,conclusion | jq -r --arg sha "$core_sha" '[.[] | select(.headSha==$sha and .status=="completed" and .conclusion=="success")] | length')"
+          [ "$ci_ok" -ge 1 ] || fail "Current Core main has no successful push CI run."
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check out exact approved main SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach "$CORE_SHA"
+          [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
+
+      - name: Re-run exact operator validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npx vitest run test/notion-syllabus-26c-import-plan.test.ts test/notion-syllabus-26c-prod-reconciliation.test.ts
+          node --test ops/notion-syllabus-26c-prod-reconciliation.node-test.mjs
+
+      - name: Reconcile reviewed Syllabus 26C identity rows
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          comment() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$1"; }
+          fail_before() { comment "SYLLABUS26C_RECONCILIATION: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted by this run."; exit 1; }
+          fail_after() { comment "SYLLABUS26C_RECONCILIATION: **FAIL_REVIEW**\n\n$1\n\nA production batch was attempted. The operator's first-write precondition and final invariant guard are designed to make drift fail the batch; inspect D1/audit evidence before retrying."; exit 1; }
+          [ -n "${D1_TOKEN:-}" ] || fail_before "Production D1 credential unavailable."
+
+          live_main="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || fail_before "Core main advanced after validation; refusing stale operator execution."
+
+          preflight_payload="$(npx tsx ops/notion-syllabus-26c-prod-reconciliation.ts --emit-preflight-payload)" || fail_before "Cannot construct reviewed preflight."
+          preflight_response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$preflight_payload")" || fail_before "Cannot query production D1 preflight."
+          preflight_code="${preflight_response##*$'\n'}"; preflight_body="${preflight_response%$'\n'*}"
+          [ "$preflight_code" = "200" ] || fail_before "Production D1 preflight returned HTTP ${preflight_code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0' <<<"$preflight_body" >/dev/null || fail_before "Preflight was not uniquely SELECT-only."
+          rows="$(jq -c '.result[0].results' <<<"$preflight_body")"
+          [ "$(jq 'length' <<<"$rows")" -eq 36 ] || fail_before "Preflight did not return the reviewed 36-row fingerprint."
+          export SYLLABUS26C_ROWS_JSON="$rows"
+          state="$(npx tsx ops/notion-syllabus-26c-prod-reconciliation.ts --classify)"
+
+          if [ "$state" = "ALREADY_APPLIED" ]; then
+            comment "SYLLABUS26C_RECONCILIATION: **PASS_IDEMPOTENT**\n\n- Core SHA: ${CORE_SHA}\n- source scope: pino-syllabus-26c-2026-08-28\n- exact reviewed state: 36 DRAFT Syllabi + 36 immutable Notion mappings\n- PianoHouse: still blocked; no normalized 26C rows\n- D1 preflight: SELECT-only, changed_db=false, changes=0\n\nNo mutation was necessary."
+            exit 0
+          fi
+          [ "$state" = "READY" ] || fail_before "Production state is partial, conflicting, aliased, or otherwise different from fully-absent/exactly-applied reviewed states."
+
+          live_main="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || fail_before "Core main advanced after preflight; refusing stale mutation."
+          export SYLLABUS26C_OCCURRED_AT="$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')"
+          export SYLLABUS26C_CORE_SHA="$CORE_SHA"
+          mutation_payload="$(npx tsx ops/notion-syllabus-26c-prod-reconciliation.ts --emit-mutation-payload)" || fail_before "Cannot construct exact guarded mutation payload."
+
+          mutation_response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$mutation_payload")" || fail_after "Production D1 mutation request could not be completed."
+          mutation_code="${mutation_response##*$'\n'}"; mutation_body="${mutation_response%$'\n'*}"
+          [ "$mutation_code" = "200" ] || fail_after "Production D1 mutation returned HTTP ${mutation_code}."
+          jq -e '.success==true and (.result|length)>=73 and all(.result[]; .success==true)' <<<"$mutation_body" >/dev/null || fail_after "D1 batch reported a failed statement or incomplete guarded batch."
+
+          postflight_payload="$(npx tsx ops/notion-syllabus-26c-prod-reconciliation.ts --emit-preflight-payload)"
+          postflight_response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$postflight_payload")" || fail_after "Cannot query production D1 postflight."
+          postflight_code="${postflight_response##*$'\n'}"; postflight_body="${postflight_response%$'\n'*}"
+          [ "$postflight_code" = "200" ] || fail_after "Production D1 postflight returned HTTP ${postflight_code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0' <<<"$postflight_body" >/dev/null || fail_after "Postflight was not uniquely SELECT-only."
+          after_rows="$(jq -c '.result[0].results' <<<"$postflight_body")"
+          export SYLLABUS26C_ROWS_JSON="$after_rows"
+          after_state="$(npx tsx ops/notion-syllabus-26c-prod-reconciliation.ts --classify)"
+          [ "$after_state" = "ALREADY_APPLIED" ] || fail_after "Postflight does not match the exact reviewed 36+36 state."
+
+          comment "SYLLABUS26C_RECONCILIATION: **PASS**\n\n- Core SHA: ${CORE_SHA}\n- source scope: pino-syllabus-26c-2026-08-28\n- imported: 36 DRAFT Syllabi + 36 immutable Notion provenance mappings\n- eligible Paths: Artchitect, Little Piner Art, Little Piner Piano\n- PianoHouse: unchanged and blocked pending normalized reviewed 26C source\n- Session primary Syllabus linkage: unchanged\n- Learning Owner / Attendance / Diary / Visit: unchanged\n- audit: catalog.syllabus_26c_identity_reconciled\n- postflight: exact 36+36 state, SELECT-only\n\nThis gate imports identity only; Session linkage is a separate governed mutation."
