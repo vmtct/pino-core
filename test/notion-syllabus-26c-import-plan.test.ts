@@ -1,12 +1,28 @@
-import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import sourceSnapshot from "../docs/migrations/notion-syllabus-26c-source.json";
 import { buildSyllabus26cImportPlan, deterministicId } from "../ops/notion-syllabus-26c-import-plan";
 
-const sourcePath = fileURLToPath(new URL("../docs/migrations/notion-syllabus-26c-source.json", import.meta.url));
 const uuidV7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const roots: string[] = [];
+
+async function sourceFixture() {
+  const root = await mkdtemp(join(tmpdir(), "notion-syllabus-26c-"));
+  roots.push(root);
+  const sourcePath = join(root, "source.json");
+  await writeFile(sourcePath, JSON.stringify(sourceSnapshot), "utf8");
+  return sourcePath;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
 
 describe("Notion 26C Syllabus deterministic import plan", () => {
   it("plans only the 36 normalized rows and keeps PianoHouse fail-closed", async () => {
+    const sourcePath = await sourceFixture();
     const plan = await buildSyllabus26cImportPlan(sourcePath);
 
     expect(plan.manifest.schemaVersion).toBe("notion-syllabus-26c-d1-import-plan/v1");
