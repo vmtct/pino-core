@@ -94,8 +94,8 @@ describe("Notion Syllabus 26C production reconciliation", () => {
 
     const partial = ready.map((row) => ({ ...row, scope_all_mapping_count: 1, scope_syllabus_mapping_count: 1 }));
     partial[0] = appliedRow(expected[0]!);
-    partial[0]!.scope_all_mapping_count = 1;
-    partial[0]!.scope_syllabus_mapping_count = 1;
+    partial[0].scope_all_mapping_count = 1;
+    partial[0].scope_syllabus_mapping_count = 1;
     expect(classifySyllabus26c(partial)).toBe("BLOCKED");
 
     const drifted = applied.map((row) => ({ ...row }));
