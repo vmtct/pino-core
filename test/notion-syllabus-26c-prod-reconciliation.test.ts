@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import sourceSnapshot from "../docs/migrations/notion-syllabus-26c-source.json";
 import {
   buildMutationSql,
   buildPreflightSql,
@@ -7,6 +11,20 @@ import {
   type Syllabus26cExpected,
   type Syllabus26cPreflightRow,
 } from "../ops/notion-syllabus-26c-prod-reconciliation";
+
+const roots: string[] = [];
+
+async function sourceFixture(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "notion-syllabus-26c-prod-"));
+  roots.push(root);
+  const sourcePath = join(root, "source.json");
+  await writeFile(sourcePath, JSON.stringify(sourceSnapshot), "utf8");
+  return sourcePath;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
 
 function readyRow(row: Syllabus26cExpected): Syllabus26cPreflightRow {
   return {
@@ -72,7 +90,8 @@ function appliedRow(row: Syllabus26cExpected): Syllabus26cPreflightRow {
 
 describe("Notion Syllabus 26C production reconciliation", () => {
   it("builds a SELECT-only preflight from the reviewed 36-row identity plan", async () => {
-    const expected = await loadExpectedSyllabus26c();
+    const sourcePath = await sourceFixture();
+    const expected = await loadExpectedSyllabus26c(sourcePath);
     const sql = buildPreflightSql(expected);
 
     expect(expected).toHaveLength(36);
@@ -85,7 +104,8 @@ describe("Notion Syllabus 26C production reconciliation", () => {
   });
 
   it("classifies only fully absent or exact fully applied states", async () => {
-    const expected = await loadExpectedSyllabus26c();
+    const sourcePath = await sourceFixture();
+    const expected = await loadExpectedSyllabus26c(sourcePath);
     const ready = expected.map(readyRow);
     const applied = expected.map(appliedRow);
 
@@ -112,7 +132,8 @@ describe("Notion Syllabus 26C production reconciliation", () => {
   });
 
   it("emits exactly the reviewed 72 identity inserts plus one guarded audit completion", async () => {
-    const sql = await buildMutationSql("2026-08-28T14:00:00.000Z", "a79e32d0379a460c893679b93eaafdb8aadf78bd");
+    const sourcePath = await sourceFixture();
+    const sql = await buildMutationSql("2026-08-28T14:00:00.000Z", "a79e32d0379a460c893679b93eaafdb8aadf78bd", sourcePath);
     const statements = sql.split("\n").filter(Boolean);
 
     expect(statements).toHaveLength(73);
