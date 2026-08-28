@@ -146,7 +146,7 @@ describe("Parent PIN issuance, authentication, and change", () => {
 
   it("uses the provider-free default staging composition without Zalo or SpeedSMS credentials", async () => {
     const f = await fixture("default-staging");
-    const issued = await f.pin.issueInitialParentPin(staffContext(), f.parentId, BASE_AT);
+    const issued = await f.pin.issueInitialParentPin(staffContext(), f.parentId, new Date().toISOString());
     const context = createRequestContext("staging");
     const response = await parentMemberAuth(
       new Request("https://core.test/v1/parent-auth/pin/login", post({ identifierType: "PHONE", identifierValue: f.phone, pin: issued.temporaryPin })),
@@ -160,7 +160,7 @@ describe("Parent PIN issuance, authentication, and change", () => {
 
   it("uses the provider-free default production composition without Zalo or SpeedSMS credentials", async () => {
     const f = await fixture("default-production");
-    const issued = await f.pin.issueInitialParentPin(staffContext(), f.parentId, BASE_AT);
+    const issued = await f.pin.issueInitialParentPin(staffContext(), f.parentId, new Date().toISOString());
     const context = createRequestContext("production");
     const response = await parentMemberAuth(
       new Request("https://core.test/v1/parent-auth/pin/login", post({ identifierType: "PHONE", identifierValue: f.phone, pin: issued.temporaryPin })),
