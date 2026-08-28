@@ -1,5 +1,9 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, it } from "vitest";
+import sourceSnapshot from "../docs/migrations/notion-syllabus-26c-source.json";
 import {
   buildPreflightSql,
   classifySyllabus26c,
@@ -13,11 +17,25 @@ import {
 
 const occurredAt = "2026-08-28T14:00:00.000Z";
 const coreSha = "000000f5a863cb2c92d84f606c11e84b95574861";
+const roots: string[] = [];
+
+async function sourceFixture(): Promise<string> {
+  const root = await mkdtemp(join(tmpdir(), "notion-syllabus-26c-prod-v2-"));
+  roots.push(root);
+  const sourcePath = join(root, "source.json");
+  await writeFile(sourcePath, JSON.stringify(sourceSnapshot), "utf8");
+  return sourcePath;
+}
+
+afterEach(async () => {
+  await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true })));
+});
 
 describe("Notion Syllabus 26C production reconciliation v2", () => {
   it("uses an aggregate CTE final guard instead of a deeply nested expression tree", async () => {
-    const statements = await buildMutationStatements(occurredAt, coreSha);
-    const sql = await buildMutationSql(occurredAt, coreSha);
+    const sourcePath = await sourceFixture();
+    const statements = await buildMutationStatements(occurredAt, coreSha, sourcePath);
+    const sql = await buildMutationSql(occurredAt, coreSha, sourcePath);
     const audit = statements.at(-1)!;
 
     expect(statements).toHaveLength(73);
@@ -33,11 +51,12 @@ describe("Notion Syllabus 26C production reconciliation v2", () => {
   });
 
   it("executes all 73 statements as a D1 batch and converges to the exact reviewed state", async () => {
-    const expected = await loadExpectedSyllabus26c();
+    const sourcePath = await sourceFixture();
+    const expected = await loadExpectedSyllabus26c(sourcePath);
     const before = await env.DB.prepare(buildPreflightSql(expected)).all<Syllabus26cPreflightRow>();
     expect(classifySyllabus26c(before.results)).toBe("READY");
 
-    const statements = await buildMutationStatements(occurredAt, coreSha);
+    const statements = await buildMutationStatements(occurredAt, coreSha, sourcePath);
     const results = await env.DB.batch(statements.map((statement) => env.DB.prepare(statement)));
     expect(results).toHaveLength(73);
     expect(results.every((result) => result.success)).toBe(true);
