@@ -1,0 +1,84 @@
+name: Syllabus 26C Production Readonly Probe
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: prod-syllabus-26c-readonly-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] Syllabus 26C production readonly probe' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Validate exact main provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "SYLLABUS26C_READONLY_PROBE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one CORE_SHA."
+          core_sha="${sha_lines[0]}"
+          grep -Eq '^CONFIRM:[[:space:]]*PROBE_SYLLABUS_26C_READONLY[[:space:]]*$' <<<"$ISSUE_BODY" || fail "Missing explicit read-only probe confirmation."
+          main_sha="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$main_sha" = "$core_sha" ] || fail "Requested SHA is not current Core main."
+          ci_ok="$(gh run list --repo "$repo" --workflow CI --commit "$core_sha" --event push --limit 20 --json headSha,status,conclusion | jq -r --arg sha "$core_sha" '[.[] | select(.headSha==$sha and .status=="completed" and .conclusion=="success")] | length')"
+          [ "$ci_ok" -ge 1 ] || fail "Current Core main has no successful push CI run."
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check out exact approved main SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach "$CORE_SHA"
+          [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
+
+      - name: Probe exact reviewed production state
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "SYLLABUS26C_READONLY_PROBE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+          npm ci
+
+          live_main="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || fail "Core main advanced after validation; refusing stale probe."
+
+          payload="$(npx tsx ops/notion-syllabus-26c-prod-reconciliation-v2.ts --emit-preflight-payload)" || fail "Cannot construct reviewed preflight."
+          response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 preflight returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0' <<<"$body" >/dev/null || fail "Probe was not uniquely SELECT-only."
+          rows="$(jq -c '.result[0].results' <<<"$body")"
+          [ "$(jq 'length' <<<"$rows")" -eq 36 ] || fail "Probe did not return the reviewed 36-row fingerprint."
+          export SYLLABUS26C_ROWS_JSON="$rows"
+          state="$(npx tsx ops/notion-syllabus-26c-prod-reconciliation-v2.ts --classify)"
+
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "SYLLABUS26C_READONLY_PROBE: **PASS**\n\n- Core SHA: ${CORE_SHA}\n- state: **${state}**\n- source scope: pino-syllabus-26c-2026-08-28\n- fingerprint rows: 36\n- changed_db: false\n- changes: 0\n\nNo production mutation was attempted."
