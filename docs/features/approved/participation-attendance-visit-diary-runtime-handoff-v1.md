@@ -63,6 +63,7 @@ Slice C creates the target tables after retiring `lead_public_registrations` and
 - Public Registration is bounded/rate-protected and cannot read private roster or promote identity.
 - Parent/member requires authenticated Parent + Guardian for existing Student; sibling/guest remains Registration.
 - Staff operations require exact keys: `session.participation.manage`, `session.attendance.submit`, `student.arrival.manage`, `session.evidence.submit`, `session.roster.view`, and where needed `student.profile.view`, each with canonical scope/context.
+- Learning Owner assignment/change is exclusively a BO management action under `session.learning_owner.manage`; TOS may read the canonical owner as a readiness fact but cannot mutate it.
 - Learning Owner status and TOS visibility do not substitute for authorization.
 
 ## Lifecycle and time
@@ -97,13 +98,14 @@ bo:
   sidebar_group: Learning
   subnavigation: Participation and Learners
   primary_layout: QUEUE
+  primary_action: assign or change canonical Session Learning Owner with optimistic version and reason
 shared:
   permission_context: exact session/student keys plus canonical scope/context
   cross_domain_links: Student, Session, Enrollment, Subscription, StaffMember, LOP_HOC pedagogy
 founder_layout_review: APPROVED
 ```
 
-The Founder-approved Team Surface Doctrine now supplies UI authority for this split: Reception/center-wide operational Attendance and Visit actions inherit the `PINORIA` TOS family, while mentor-facing `LOP_HOC` remains pedagogy-only. `LOP_HOC` may display Attendance as a read-only fact and may own Journal/Evidence/Classroom Diary pedagogy; it must not expose learner Visit check-in/out or Attendance mutation controls. This presentation amendment does not move canonical Attendance, Visit, Diary, Learning Owner, permission, settlement, or audit authority out of Core.
+The Founder-approved Team Surface Doctrine now supplies UI authority for this split: Reception/center-wide operational Attendance and Visit actions inherit the `PINORIA` TOS family, while mentor-facing `LOP_HOC` remains pedagogy-only. Canonical Session Learning Owner assignment/change is a BO management queue action and is never a Reception or mentor mutation. `LOP_HOC` may display Attendance as a read-only fact and may own Journal/Evidence/Classroom Diary pedagogy; it must not expose learner Visit check-in/out or Attendance mutation controls. This presentation amendment does not move canonical Attendance, Visit, Diary, Learning Owner, permission, settlement, or audit authority out of Core.
 
 ## Errors and observability
 
