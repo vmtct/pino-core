@@ -67,7 +67,8 @@ jobs:
             SELECT DISTINCT a.user_id
             FROM access_role_assignments a
             JOIN access_users u ON u.id=a.user_id
-            JOIN access_role_permissions rp ON rp.role_id=a.role_id
+            JOIN access_roles ar ON ar.id=a.role_id AND ar.status='active'
+            JOIN access_role_permissions rp ON rp.role_id=ar.id
             JOIN owner_permission p ON p.id=rp.permission_id
             WHERE a.status='active' AND u.status='active'
               AND unixepoch(a.effective_from)<=unixepoch('now')
@@ -105,7 +106,8 @@ jobs:
             (SELECT COUNT(*) FROM upcoming_sessions u WHERE NOT EXISTS (
               SELECT 1 FROM session_learning_owners o WHERE o.session_id=u.id
             )) AS upcoming_missing_learning_owner,
-            (SELECT COUNT(*) FROM session_learning_owners o JOIN workforce_staff_members w ON w.id=o.staff_member_id WHERE w.status<>'active') AS inactive_learning_owners,
+            (SELECT COUNT(*) FROM session_learning_owners o JOIN workforce_staff_members w ON w.id=o.staff_member_id WHERE w.status<>'active') AS inactive_learning_owners_all,
+            (SELECT COUNT(*) FROM upcoming_sessions u JOIN session_learning_owners o ON o.session_id=u.id JOIN workforce_staff_members w ON w.id=o.staff_member_id WHERE w.status<>'active') AS upcoming_inactive_learning_owners,
             (SELECT COUNT(*) FROM session_learning_owners o WHERE NOT EXISTS (
               SELECT 1 FROM sessions s WHERE s.id=o.session_id
             )) AS learning_owner_without_session,
@@ -137,23 +139,23 @@ jobs:
           jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Readiness query was not uniquely read-only."
 
           row="$(jq -c '.result[0].results[0]' <<<"$body")"
-          integrity_breaches="$(jq '[.capacity_breaches,.active_diary_without_present,.present_without_active_diary,.attendance_without_participation,.participation_without_session,.inactive_learning_owners,.learning_owner_without_session,.upcoming_syllabus_missing_record] | add' <<<"$row")"
+          integrity_breaches="$(jq '[.capacity_breaches,.active_diary_without_present,.present_without_active_diary,.attendance_without_participation,.participation_without_session,.learning_owner_without_session,.upcoming_syllabus_missing_record] | add' <<<"$row")"
           data_ready=false; [ "$integrity_breaches" = "0" ] && data_ready=true
           materialization_ready=false; [ "$(jq -r '.sessions_upcoming_14d' <<<"$row")" -gt 0 ] && materialization_ready=true
           role_ready=false
           if [ "$(jq -r '.target_role_count' <<<"$row")" = "1" ] && [ "$(jq -r '.target_role_permission_count' <<<"$row")" = "6" ] && [ "$(jq -r '.granted_required_permission_count' <<<"$row")" = "$(jq -r '.required_permission_count' <<<"$row")" ] && [ "$(jq -r '.effective_learning_assignments' <<<"$row")" = "1" ]; then role_ready=true; fi
           learning_owner_ready=false
-          if [ "$(jq -r '.owner_permission_count' <<<"$row")" = "1" ] && [ "$(jq -r '.effective_owner_manager_users' <<<"$row")" -gt 0 ] && [ "$(jq -r '.upcoming_missing_learning_owner' <<<"$row")" = "0" ] && [ "$(jq -r '.inactive_learning_owners' <<<"$row")" = "0" ]; then learning_owner_ready=true; fi
+          if [ "$(jq -r '.owner_permission_count' <<<"$row")" = "1" ] && [ "$(jq -r '.effective_owner_manager_users' <<<"$row")" -gt 0 ] && [ "$(jq -r '.upcoming_missing_learning_owner' <<<"$row")" = "0" ] && [ "$(jq -r '.upcoming_inactive_learning_owners' <<<"$row")" = "0" ]; then learning_owner_ready=true; fi
           syllabus_ready=false
           if [ "$(jq -r '.upcoming_missing_syllabus' <<<"$row")" = "0" ] && [ "$(jq -r '.upcoming_syllabus_missing_record' <<<"$row")" = "0" ]; then syllabus_ready=true; fi
           overall=BLOCKED
           if $data_ready && $materialization_ready && $role_ready && $learning_owner_ready && $syllabus_ready; then overall=READY; fi
 
           metrics="$(jq -c '{sessionsTotal:.sessions_total,sessionsScheduled:.sessions_scheduled,sessionsUpcoming14d:.sessions_upcoming_14d,participations:.session_participations,attendanceTotal:.attendance_records,present:.attendance_present,absent:.attendance_absent,visits:.student_visits,openVisits:.open_student_visits,activeDiaries:.active_diaries,voidedDiaries:.voided_diaries,confirmedRegistrations:.confirmed_registrations,confirmedBookings:.confirmed_bookings}' <<<"$row")"
-          integrity="$(jq -c '{capacityBreaches:.capacity_breaches,activeDiaryWithoutPresent:.active_diary_without_present,presentWithoutActiveDiary:.present_without_active_diary,attendanceWithoutParticipation:.attendance_without_participation,participationWithoutSession:.participation_without_session,inactiveLearningOwners:.inactive_learning_owners,learningOwnerWithoutSession:.learning_owner_without_session,upcomingSyllabusMissingRecord:.upcoming_syllabus_missing_record}' <<<"$row")"
-          owner_metrics="$(jq -c '{total:.learning_owners_total,upcomingWithOwner:.upcoming_with_learning_owner,upcomingMissingOwner:.upcoming_missing_learning_owner,inactiveOwners:.inactive_learning_owners,permissionRegistryCount:.owner_permission_count,effectiveManagerUsers:.effective_owner_manager_users}' <<<"$row")"
+          integrity="$(jq -c '{capacityBreaches:.capacity_breaches,activeDiaryWithoutPresent:.active_diary_without_present,presentWithoutActiveDiary:.present_without_active_diary,attendanceWithoutParticipation:.attendance_without_participation,participationWithoutSession:.participation_without_session,learningOwnerWithoutSession:.learning_owner_without_session,upcomingSyllabusMissingRecord:.upcoming_syllabus_missing_record}' <<<"$row")"
+          owner_metrics="$(jq -c '{total:.learning_owners_total,upcomingWithOwner:.upcoming_with_learning_owner,upcomingMissingOwner:.upcoming_missing_learning_owner,inactiveOwnersAll:.inactive_learning_owners_all,upcomingInactiveOwners:.upcoming_inactive_learning_owners,permissionRegistryCount:.owner_permission_count,effectiveManagerUsers:.effective_owner_manager_users}' <<<"$row")"
           syllabus_metrics="$(jq -c '{upcomingWithSyllabus:.upcoming_with_syllabus,upcomingMissingSyllabus:.upcoming_missing_syllabus,missingRecord:.upcoming_syllabus_missing_record,unpublishedInformational:.upcoming_syllabus_unpublished}' <<<"$row")"
           missing="$(jq -c '.missing_permissions | fromjson' <<<"$row")"
           assignments="$(jq -r '.effective_learning_assignments' <<<"$row")"
 
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **PASS_PROBE**\n\n- overall: **${overall}**\n- canonical data integrity ready: ${data_ready}\n- upcoming Session materialization ready: ${materialization_ready}\n- dedicated learning-operator role ready: ${role_ready}\n- Learning Owner authority ready: ${learning_owner_ready}\n- Syllabus linkage ready: ${syllabus_ready}\n- operational metrics: ${metrics}\n- Learning Owner metrics: ${owner_metrics}\n- Syllabus metrics: ${syllabus_metrics}\n- integrity breaches: ${integrity}\n- missing learning-operator permissions: ${missing}\n- effective tos-learning-operator assignments: ${assignments}\n- D1: SELECT-only, changed_db=false, changes=0\n\nSyllabus publication state is informational only in this probe. No PII, Attendance, Visit, Session, Learning Owner, role, permission, Syllabus, or business-data mutation was performed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **PASS_PROBE**\n\n- overall: **${overall}**\n- canonical data integrity ready: ${data_ready}\n- upcoming Session materialization ready: ${materialization_ready}\n- dedicated learning-operator role ready: ${role_ready}\n- Learning Owner authority ready: ${learning_owner_ready}\n- Syllabus linkage ready: ${syllabus_ready}\n- operational metrics: ${metrics}\n- Learning Owner metrics: ${owner_metrics}\n- Syllabus metrics: ${syllabus_metrics}\n- integrity breaches: ${integrity}\n- missing learning-operator permissions: ${missing}\n- effective tos-learning-operator assignments: ${assignments}\n- D1: SELECT-only, changed_db=false, changes=0\n\nHistorical inactive Learning Owners and Syllabus publication state are informational only. No PII, Attendance, Visit, Session, Learning Owner, role, permission, Syllabus, or business-data mutation was performed."
