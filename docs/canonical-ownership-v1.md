@@ -2,12 +2,13 @@
 
 Status: **ACCEPTED**  
 Canonical repository: `vmtct/pino-core`  
-Architecture authority: ADR 0037
+Architecture authority: ADR 0037 + ADR 0038
 
 This document is the business ownership map for the PINO umbrella. It defines which bounded context owns each canonical fact and how TOS, BO, public web, and Pinoria consume those facts.
 
 It is intentionally a business/canonical agreement only. It does not authorize runtime code, schema migration, data mutation, or production deployment.
 
+> **ADR 0038 amendment (2026-08-28):** for child learner and Toppi design, `StudentProfile` is the shared child learner identity across PINO House and Toppi; Toppi does not require a separate `ToppiLearner` identity. Confident Communication and Language Foundation are separate Toppi Programs with independent Levels 1–10. One Level is a deterministic 12-Service-Unit cycle and normal advancement is not competency-gated. Where sections below still contain the superseded ADR 0037 Toppi assumptions, ADR 0038 takes precedence until this map is fully consolidated.
 ## 1. Umbrella model
 
 ```text
