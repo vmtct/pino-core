@@ -64,6 +64,7 @@ jobs:
           set -euo pipefail
           npm ci
           npx vitest run test/week36-off-reconciliation.test.ts
+          node --test ops/week36-off-reconciliation.node-test.mjs
 
       - name: Apply exact Week 36 OFF reconciliation
         shell: bash
