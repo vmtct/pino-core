@@ -54,11 +54,30 @@ jobs:
             JOIN access_role_permissions rp ON rp.role_id=r.id
             JOIN access_permissions p ON p.id=rp.permission_id
             JOIN required_permissions q ON q.permission_key=p.permission_key
+          ), upcoming_sessions AS (
+            SELECT id, syllabus_id
+            FROM sessions
+            WHERE status='SCHEDULED'
+              AND local_date>=date('now','+7 hours')
+              AND local_date<date('now','+7 hours','+14 days')
+          ), owner_permission AS (
+            SELECT id FROM access_permissions
+            WHERE permission_key='session.learning_owner.manage'
+          ), effective_owner_managers AS (
+            SELECT DISTINCT a.user_id
+            FROM access_role_assignments a
+            JOIN access_users u ON u.id=a.user_id
+            JOIN access_roles ar ON ar.id=a.role_id AND ar.status='active'
+            JOIN access_role_permissions rp ON rp.role_id=ar.id
+            JOIN owner_permission p ON p.id=rp.permission_id
+            WHERE a.status='active' AND u.status='active'
+              AND unixepoch(a.effective_from)<=unixepoch('now')
+              AND (a.effective_until IS NULL OR unixepoch('now')<unixepoch(a.effective_until))
           )
           SELECT
             (SELECT COUNT(*) FROM sessions) AS sessions_total,
             (SELECT COUNT(*) FROM sessions WHERE status='SCHEDULED') AS sessions_scheduled,
-            (SELECT COUNT(*) FROM sessions WHERE status='SCHEDULED' AND local_date>=date('now','+7 hours') AND local_date<date('now','+7 hours','+14 days')) AS sessions_upcoming_14d,
+            (SELECT COUNT(*) FROM upcoming_sessions) AS sessions_upcoming_14d,
             (SELECT COUNT(*) FROM session_participations) AS session_participations,
             (SELECT COUNT(*) FROM attendance_records) AS attendance_records,
             (SELECT COUNT(*) FROM attendance_records WHERE status='PRESENT') AS attendance_present,
@@ -82,6 +101,24 @@ jobs:
             (SELECT COUNT(*) FROM session_participations p WHERE NOT EXISTS (
               SELECT 1 FROM sessions s WHERE s.id=p.session_id
             )) AS participation_without_session,
+            (SELECT COUNT(*) FROM session_learning_owners) AS learning_owners_total,
+            (SELECT COUNT(*) FROM upcoming_sessions u JOIN session_learning_owners o ON o.session_id=u.id) AS upcoming_with_learning_owner,
+            (SELECT COUNT(*) FROM upcoming_sessions u WHERE NOT EXISTS (
+              SELECT 1 FROM session_learning_owners o WHERE o.session_id=u.id
+            )) AS upcoming_missing_learning_owner,
+            (SELECT COUNT(*) FROM session_learning_owners o JOIN workforce_staff_members w ON w.id=o.staff_member_id WHERE w.status<>'active') AS inactive_learning_owners_all,
+            (SELECT COUNT(*) FROM upcoming_sessions u JOIN session_learning_owners o ON o.session_id=u.id JOIN workforce_staff_members w ON w.id=o.staff_member_id WHERE w.status<>'active') AS upcoming_inactive_learning_owners,
+            (SELECT COUNT(*) FROM session_learning_owners o WHERE NOT EXISTS (
+              SELECT 1 FROM sessions s WHERE s.id=o.session_id
+            )) AS learning_owner_without_session,
+            (SELECT COUNT(*) FROM upcoming_sessions WHERE syllabus_id IS NOT NULL) AS upcoming_with_syllabus,
+            (SELECT COUNT(*) FROM upcoming_sessions WHERE syllabus_id IS NULL) AS upcoming_missing_syllabus,
+            (SELECT COUNT(*) FROM upcoming_sessions u WHERE u.syllabus_id IS NOT NULL AND NOT EXISTS (
+              SELECT 1 FROM syllabi sy WHERE sy.id=u.syllabus_id
+            )) AS upcoming_syllabus_missing_record,
+            (SELECT COUNT(*) FROM upcoming_sessions u JOIN syllabi sy ON sy.id=u.syllabus_id WHERE sy.publication_status<>'published') AS upcoming_syllabus_unpublished,
+            (SELECT COUNT(*) FROM owner_permission) AS owner_permission_count,
+            (SELECT COUNT(*) FROM effective_owner_managers) AS effective_owner_manager_users,
             (SELECT COUNT(*) FROM target_role) AS target_role_count,
             (SELECT COUNT(*) FROM required_permissions) AS required_permission_count,
             (SELECT COUNT(*) FROM access_role_permissions rp JOIN target_role r ON r.id=rp.role_id) AS target_role_permission_count,
@@ -102,17 +139,23 @@ jobs:
           jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Readiness query was not uniquely read-only."
 
           row="$(jq -c '.result[0].results[0]' <<<"$body")"
-          integrity_breaches="$(jq '[.capacity_breaches,.active_diary_without_present,.present_without_active_diary,.attendance_without_participation,.participation_without_session] | add' <<<"$row")"
+          integrity_breaches="$(jq '[.capacity_breaches,.active_diary_without_present,.present_without_active_diary,.attendance_without_participation,.participation_without_session,.learning_owner_without_session,.upcoming_syllabus_missing_record] | add' <<<"$row")"
           data_ready=false; [ "$integrity_breaches" = "0" ] && data_ready=true
           materialization_ready=false; [ "$(jq -r '.sessions_upcoming_14d' <<<"$row")" -gt 0 ] && materialization_ready=true
           role_ready=false
           if [ "$(jq -r '.target_role_count' <<<"$row")" = "1" ] && [ "$(jq -r '.target_role_permission_count' <<<"$row")" = "6" ] && [ "$(jq -r '.granted_required_permission_count' <<<"$row")" = "$(jq -r '.required_permission_count' <<<"$row")" ] && [ "$(jq -r '.effective_learning_assignments' <<<"$row")" = "1" ]; then role_ready=true; fi
+          learning_owner_ready=false
+          if [ "$(jq -r '.owner_permission_count' <<<"$row")" = "1" ] && [ "$(jq -r '.effective_owner_manager_users' <<<"$row")" -gt 0 ] && [ "$(jq -r '.upcoming_missing_learning_owner' <<<"$row")" = "0" ] && [ "$(jq -r '.upcoming_inactive_learning_owners' <<<"$row")" = "0" ]; then learning_owner_ready=true; fi
+          syllabus_ready=false
+          if [ "$(jq -r '.upcoming_missing_syllabus' <<<"$row")" = "0" ] && [ "$(jq -r '.upcoming_syllabus_missing_record' <<<"$row")" = "0" ]; then syllabus_ready=true; fi
           overall=BLOCKED
-          if $data_ready && $materialization_ready && $role_ready; then overall=READY; fi
+          if $data_ready && $materialization_ready && $role_ready && $learning_owner_ready && $syllabus_ready; then overall=READY; fi
 
           metrics="$(jq -c '{sessionsTotal:.sessions_total,sessionsScheduled:.sessions_scheduled,sessionsUpcoming14d:.sessions_upcoming_14d,participations:.session_participations,attendanceTotal:.attendance_records,present:.attendance_present,absent:.attendance_absent,visits:.student_visits,openVisits:.open_student_visits,activeDiaries:.active_diaries,voidedDiaries:.voided_diaries,confirmedRegistrations:.confirmed_registrations,confirmedBookings:.confirmed_bookings}' <<<"$row")"
-          integrity="$(jq -c '{capacityBreaches:.capacity_breaches,activeDiaryWithoutPresent:.active_diary_without_present,presentWithoutActiveDiary:.present_without_active_diary,attendanceWithoutParticipation:.attendance_without_participation,participationWithoutSession:.participation_without_session}' <<<"$row")"
+          integrity="$(jq -c '{capacityBreaches:.capacity_breaches,activeDiaryWithoutPresent:.active_diary_without_present,presentWithoutActiveDiary:.present_without_active_diary,attendanceWithoutParticipation:.attendance_without_participation,participationWithoutSession:.participation_without_session,learningOwnerWithoutSession:.learning_owner_without_session,upcomingSyllabusMissingRecord:.upcoming_syllabus_missing_record}' <<<"$row")"
+          owner_metrics="$(jq -c '{total:.learning_owners_total,upcomingWithOwner:.upcoming_with_learning_owner,upcomingMissingOwner:.upcoming_missing_learning_owner,inactiveOwnersAll:.inactive_learning_owners_all,upcomingInactiveOwners:.upcoming_inactive_learning_owners,permissionRegistryCount:.owner_permission_count,effectiveManagerUsers:.effective_owner_manager_users}' <<<"$row")"
+          syllabus_metrics="$(jq -c '{upcomingWithSyllabus:.upcoming_with_syllabus,upcomingMissingSyllabus:.upcoming_missing_syllabus,missingRecord:.upcoming_syllabus_missing_record,unpublishedInformational:.upcoming_syllabus_unpublished}' <<<"$row")"
           missing="$(jq -c '.missing_permissions | fromjson' <<<"$row")"
           assignments="$(jq -r '.effective_learning_assignments' <<<"$row")"
 
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **PASS_PROBE**\n\n- overall: **${overall}**\n- canonical data integrity ready: ${data_ready}\n- upcoming Session materialization ready: ${materialization_ready}\n- dedicated learning-operator role ready: ${role_ready}\n- operational metrics: ${metrics}\n- integrity breaches: ${integrity}\n- missing learning-operator permissions: ${missing}\n- effective tos-learning-operator assignments: ${assignments}\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo PII, Attendance, Visit, Session, role, permission, or business-data mutation was performed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **PASS_PROBE**\n\n- overall: **${overall}**\n- canonical data integrity ready: ${data_ready}\n- upcoming Session materialization ready: ${materialization_ready}\n- dedicated learning-operator role ready: ${role_ready}\n- Learning Owner authority ready: ${learning_owner_ready}\n- Syllabus linkage ready: ${syllabus_ready}\n- operational metrics: ${metrics}\n- Learning Owner metrics: ${owner_metrics}\n- Syllabus metrics: ${syllabus_metrics}\n- integrity breaches: ${integrity}\n- missing learning-operator permissions: ${missing}\n- effective tos-learning-operator assignments: ${assignments}\n- D1: SELECT-only, changed_db=false, changes=0\n\nHistorical inactive Learning Owners and Syllabus publication state are informational only. No PII, Attendance, Visit, Session, Learning Owner, role, permission, Syllabus, or business-data mutation was performed."
