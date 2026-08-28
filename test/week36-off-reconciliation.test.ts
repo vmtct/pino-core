@@ -40,12 +40,12 @@ describe("Week 36 OFF production reconciliation operator",()=>{
   });
 });
 
-async function preflight():Promise<{metrics:ReadinessMetrics;sessions:SessionVersion[]}>{
+async function preflight():Promise<{metrics:ReadinessMetrics;sessions:SessionVersion[]} >{
   const payload=preflightPayload();
   const statements=payload.batch.map(query=>db.prepare(query.sql).bind(...(query.params??[])));
   const results=await db.batch(statements);
   return{
-    metrics:results[0]!.results[0] as unknown as ReadinessMetrics,
+    metrics:results[0]!.results[0] as ReadinessMetrics,
     sessions:results[1]!.results as unknown as SessionVersion[],
   };
 }
