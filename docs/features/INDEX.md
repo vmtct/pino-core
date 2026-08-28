@@ -38,7 +38,7 @@ Governance version: **2026-08-17**
 | `session-management-current` — Session Management Current State | [SUPERSEDED](./current/session-management.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `syllabus-current` — Syllabus Current State | [SUPERSEDED](./current/syllabus.md) | IMPLEMENTED | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `team-os-workforce-core-cutover` — Team OS Workforce Core Cutover | [APPROVED](./approved/team-os-workforce-core-cutover.md) | PARTIAL | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/team-os-workforce-core-cutover-runtime-handoff-v1.md) |
-| `toppi-enrollment-management` — Toppi Enrollment Management | [APPROVED](./approved/toppi-enrollment-management.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/toppi-enrollment-management-runtime-handoff-v1.md) |
+| `toppi-enrollment-management` — Toppi Enrollment Management | [APPROVED](./approved/toppi-enrollment-management.md) | PARTIAL | COMPLETE | **IMPLEMENTING** | [READY_FOR_CODEX](./approved/toppi-enrollment-management-runtime-handoff-v1.md) |
 | `tos-access-control` — TOS Access Control | [APPROVED](./approved/tos-access-control.md) | PARTIAL | INHERITED_COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/tos-access-control-runtime-handoff-v2.md) |
 | `workforce-identity-foundation` — Workforce Identity Foundation | [APPROVED](./approved/workforce-identity-foundation.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/workforce-identity-foundation-runtime-handoff-v1.md) |
 | `workforce-scheduling` — Workforce Scheduling | [PROPOSED](./proposals/workforce-scheduling.md) | NOT_STARTED | IN_PROGRESS | **PROPOSAL_ONLY** | NOT_READY |

@@ -11,6 +11,13 @@ const roots = [
     "notion",
     "Notion",
   ]],
+  ["src/modules/toppi", [
+    "modules/identity/infrastructure",
+    "modules/membership",
+    "FROM student_profiles",
+    "guardian_relationships",
+    "subscriptions",
+  ]],
 ];
 
 const failures = [];
@@ -40,7 +47,7 @@ if (failures.length) {
   console.error(failures.join("\n"));
   process.exitCode = 1;
 } else {
-  console.log("Access/Workforce/Operating Cycle persistence boundaries verified.");
+  console.log("Access/Workforce/Operating Cycle/Toppi persistence boundaries verified.");
 }
 
 async function files(root) {
