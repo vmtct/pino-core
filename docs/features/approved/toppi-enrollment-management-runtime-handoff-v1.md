@@ -4,7 +4,7 @@ document_type: CODEX_HANDOFF
 feature_id: toppi-enrollment-management
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: IMPLEMENTED_BOUNDED
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Toppi Enrollment Management spec
 parent_spec: docs/features/approved/toppi-enrollment-management.md
@@ -12,7 +12,7 @@ parent_spec: docs/features/approved/toppi-enrollment-management.md
 
 # Toppi Enrollment Management — Runtime Handoff v1
 
-Status: **PARTIAL — BOUNDED CORE RUNTIME LOCALLY INTEGRATED**
+Status: **IMPLEMENTED BOUNDED V1 — MERGED AND STAGING VALIDATED**
 Feature: `toppi-enrollment-management`
 Authority: `docs/features/approved/toppi-enrollment-management.md` + ADR 0038
 

@@ -17,9 +17,9 @@ code_modules: src/modules/toppi, src/transport/bo
 
 ## Bounded runtime implementation status
 
-Migration `0044` and the first private BO runtime slice are locally integrated: Identity-owned learner eligibility, the dedicated Toppi domain/application/persistence boundary, Delivery Slots and physical capacity, DRAFT Enrollment/LevelPackage/Placement creation, exact `+12 PURCHASED` ledger state, activation of initial cycles, atomic placement transfer, deterministic DRAFT successor preparation, command receipts, audit, and Center-scoped BO authorization. Successor activation remains fail-closed until the deferred qualifying-operating-week calculation is implemented.
+Runtime v1 is merged and staging-validated: migration `0044`, Identity-owned learner eligibility, the dedicated Toppi module, Delivery Slots/capacity, DRAFT Enrollment/LevelPackage/Placement creation, exact `+12 PURCHASED` ledger state, initial activation, atomic placement transfer, deterministic DRAFT successor preparation, command receipts/audit, Center-scoped BO authorization, and canonical Team OS staging wiring are proven. Successor activation remains fail-closed.
 
-The feature remains `PARTIAL / IMPLEMENTING`: Attendance-driven settlement and completion, CalendarExclusion consequences, mandatory-break occurrence resolution and successor activation, Pause/cancel/correction commands, renewal-grace policy, classroom execution, Assessment, Specialty, parent projections, Team OS consumer wiring, staging validation, and production promotion remain outside this bounded local slice.
+The feature remains `PARTIAL / IMPLEMENTING`. Runtime handoff v2 now governs the next slice: Toppi-native Session/Attendance/LearnerUnit settlement, shared Center closure interpretation, PRESENT/ABSENT consumption, and deterministic Unit-12 Level completion. Mandatory-break successor activation, Pause, makeup execution, renewal grace, WeeklyUnit/TOS teaching execution, Assessment, Specialty, parent projections, and production promotion remain deferred.
 
 ## Intent
 
@@ -203,7 +203,7 @@ Logs and audit redact unnecessary child/guardian PII. Correlation/request IDs jo
 - production migration or activation as part of the governance change.
 ## Technical Readiness
 
-`PARTIAL / IMPLEMENTING` for the bounded enrollment-management slice. The initial Core/BO runtime is integrated locally and verified; deferred lifecycle and delivery slices remain required before the feature can be considered complete.
+`PARTIAL / IMPLEMENTING`. Runtime v1 is merged and isolated-staging validated. Runtime handoff v2 is READY_FOR_CODEX for Toppi-native Session/Attendance/LearnerUnit settlement and deterministic Unit-12 completion. Deferred lifecycle/delivery slices remain required before the feature can be considered complete.
 
 Implementation must be additive from current `main`, use a dedicated Toppi module, reference existing shared StudentProfile/Guardian identity through owning contracts, and preserve current PINO House tables/behavior.
 

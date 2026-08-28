@@ -1415,7 +1415,9 @@
       "featureId": "toppi-enrollment-management",
       "title": "Toppi Enrollment Management",
       "specPath": "docs/features/approved/toppi-enrollment-management.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/toppi-enrollment-management-runtime-handoff-v1.md"
+      ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
@@ -1425,7 +1427,7 @@
         "docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/toppi-enrollment-management-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/toppi-enrollment-management-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [
         {
