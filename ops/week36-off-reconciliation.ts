@@ -243,7 +243,6 @@ function runCli(): void {
   throw new Error("Unknown Week 36 reconciliation CLI mode");
 }
 
-if (process.argv[1]?.replaceAll("\\", "/").endsWith("/ops/week36-off-reconciliation.ts")) runCli();
 
 const UUID_V7_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 function isCanonicalId(value: string): boolean { return UUID_V7_PATTERN.test(value); }
@@ -260,3 +259,5 @@ function createCanonicalId(now = Date.now()): string {
   const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
+
+if (process.argv[1]?.replaceAll("\\", "/").endsWith("/ops/week36-off-reconciliation.ts")) runCli();
