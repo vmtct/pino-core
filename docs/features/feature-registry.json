@@ -1410,6 +1410,50 @@
         "pino-core",
         "pino-team-os"
       ]
+    },
+    {
+      "featureId": "toppi-enrollment-management",
+      "title": "Toppi Enrollment Management",
+      "specPath": "docs/features/approved/toppi-enrollment-management.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/toppi-enrollment-management.md",
+        "docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md"
+      ],
+      "readinessStatus": "READY_FOR_CODEX",
+      "handoffPath": "docs/features/approved/toppi-enrollment-management-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [
+        {
+          "featureId": "member-authentication",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "operating-cycle-foundation",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "delivery-occurrence-capacity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os",
+        "piner"
+      ]
     }
   ]
 }
