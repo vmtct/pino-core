@@ -3,9 +3,9 @@ title: Toppi Enrollment Management
 document_type: FEATURE_SPEC
 feature_id: toppi-enrollment-management
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved Toppi enrollment, level-package, placement, and renewal contract
 surfaces: pino-core, pino-team-os, piner
@@ -14,6 +14,12 @@ code_modules: src/modules/toppi, src/transport/bo
 ---
 
 # Toppi Enrollment Management
+
+## Bounded runtime implementation status
+
+Migration `0044` and the first private BO runtime slice are locally integrated: Identity-owned learner eligibility, the dedicated Toppi domain/application/persistence boundary, Delivery Slots and physical capacity, DRAFT Enrollment/LevelPackage/Placement creation, exact `+12 PURCHASED` ledger state, activation of initial cycles, atomic placement transfer, deterministic DRAFT successor preparation, command receipts, audit, and Center-scoped BO authorization. Successor activation remains fail-closed until the deferred qualifying-operating-week calculation is implemented.
+
+The feature remains `PARTIAL / IMPLEMENTING`: Attendance-driven settlement and completion, CalendarExclusion consequences, mandatory-break occurrence resolution and successor activation, Pause/cancel/correction commands, renewal-grace policy, classroom execution, Assessment, Specialty, parent projections, Team OS consumer wiring, staging validation, and production promotion remain outside this bounded local slice.
 
 ## Intent
 
@@ -197,7 +203,7 @@ Logs and audit redact unnecessary child/guardian PII. Correlation/request IDs jo
 - production migration or activation as part of the governance change.
 ## Technical Readiness
 
-`READY_FOR_CODEX` for the bounded enrollment-management slice described by the registered runtime handoff.
+`PARTIAL / IMPLEMENTING` for the bounded enrollment-management slice. The initial Core/BO runtime is integrated locally and verified; deferred lifecycle and delivery slices remain required before the feature can be considered complete.
 
 Implementation must be additive from current `main`, use a dedicated Toppi module, reference existing shared StudentProfile/Guardian identity through owning contracts, and preserve current PINO House tables/behavior.
 

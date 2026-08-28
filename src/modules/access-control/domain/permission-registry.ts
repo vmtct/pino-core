@@ -3,10 +3,13 @@ import type { PermissionDefinition } from "./types";
 const ALL_SCOPES = ["GLOBAL", "CENTER", "PATH", "RUNNING_CLASS"] as const;
 const GLOBAL_ONLY = ["GLOBAL"] as const;
 const CATALOG_SCOPES = ["GLOBAL", "CENTER", "PATH"] as const;
+const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
   permission("team.bo.access", "team", "Back Office access", "Enter the PINO Team Back Office surface. Feature actions still require their own permission.", "read", "BO", ALL_SCOPES),
   permission("bo.operations.view", "bo", "View BO operations", "View the Founder operational read plane across canonical Catalog and Delivery data.", "read", "BO", GLOBAL_ONLY),
+  permission("toppi.enrollment.view", "toppi", "View Toppi enrollments", "View eligible learners, Toppi enrollments, Level packages, placements, Delivery Slots, and renewal projections within Center scope.", "read", "BO", CENTER_SCOPES),
+  permission("toppi.enrollment.manage", "toppi", "Manage Toppi enrollments", "Create and activate Toppi enrollments, manage placements, and prepare deterministic successor renewals within Center scope.", "mutation", "BO", CENTER_SCOPES),
 
   permission("access.user.view", "access", "View users", "View canonical access users and their assignments.", "read", "BO", ALL_SCOPES),
   permission("access.user.manage", "access", "Manage users", "Activate or suspend canonical access users.", "mutation", "BO", GLOBAL_ONLY),

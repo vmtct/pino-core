@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0043_session_learning_owner_authority.sql");
+assert.equal(migrationNames.at(-1), "0044_toppi_enrollment_management.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -21,7 +21,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0043 and representative upgrade paths through Session Learning Owner authority.");
+console.log("Verified fresh 0001..0044 and representative upgrade paths through Toppi Enrollment Management.");
 
 function verifyPopulatedLearningOwnerUpgrade() {
   const db = new DatabaseSync(":memory:");

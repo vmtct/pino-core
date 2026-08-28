@@ -9,6 +9,7 @@ import { dispatchBoAccessAdminControlPlane } from "./access-admin-control-plane"
 import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
 import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
+import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 
 export interface BoAccessRequest {
   method: string;
@@ -63,6 +64,8 @@ export async function executeBoAccessRequest(
     if(onboarding)return{status:onboarding.status,body:onboarding.body,requestId:context.requestId};
     const accessAdmin=await dispatchBoAccessAdminControlPlane(actorContext,access,principal,request);
     if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};
+    const toppi=await dispatchToppiEnrollmentTransport(env,actorContext,access,principal,request);
+    if(toppi)return{status:toppi.status,body:toppi.body,requestId:context.requestId};
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
     return{status:result.status,body:result.body,requestId:context.requestId};
   } catch (error) {

@@ -160,6 +160,18 @@ export const ErrorCode = {
   PolicyPublishedImmutable: "POLICY_PUBLISHED_IMMUTABLE",
   PolicyVersionNotFound: "POLICY_VERSION_NOT_FOUND",
   PolicyResolutionUnavailable: "POLICY_RESOLUTION_UNAVAILABLE",
+  ToppiStudentIneligible: "TOPPI_STUDENT_INELIGIBLE",
+  ToppiGuardianRequired: "TOPPI_GUARDIAN_REQUIRED",
+  ToppiProgramInvalid: "TOPPI_PROGRAM_INVALID",
+  ToppiLevelInvalid: "TOPPI_LEVEL_INVALID",
+  ToppiActiveCycleExists: "TOPPI_ACTIVE_CYCLE_EXISTS",
+  ToppiSlotCapacityBlocked: "TOPPI_SLOT_CAPACITY_BLOCKED",
+  ToppiPackageTransitionInvalid: "TOPPI_PACKAGE_TRANSITION_INVALID",
+  ToppiPlacementIntervalInvalid: "TOPPI_PLACEMENT_INTERVAL_INVALID",
+  ToppiSuccessorInvalid: "TOPPI_SUCCESSOR_INVALID",
+  ToppiMandatoryBreakRequired: "TOPPI_MANDATORY_BREAK_REQUIRED",
+  ToppiStaleRevision: "TOPPI_STALE_REVISION",
+  ToppiForbidden: "TOPPI_FORBIDDEN",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
