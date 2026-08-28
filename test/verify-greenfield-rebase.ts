@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0042_pinoria_house_rollout.sql");
+assert.equal(migrationNames.at(-1), "0043_session_learning_owner_authority.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -20,7 +20,33 @@ verifyPostA3Upgrade();
 verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
-console.log("Verified fresh 0001..0042 and representative upgrade paths through Workforce Staff Onboarding + PINO House rollout.");
+verifyPopulatedLearningOwnerUpgrade();
+console.log("Verified fresh 0001..0043 and representative upgrade paths through Session Learning Owner authority.");
+
+function verifyPopulatedLearningOwnerUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0042_pinoria_house_rollout.sql")) db.exec(requiredMigration(name));
+  const id = (n: number) => `00000000-0000-7000-8000-${String(n).padStart(12, "0")}`;
+  const at="2026-08-28T00:00:00.000Z",center=id(901),user=id(902),staff=id(903),replacement=id(904),path=id(905),student=id(906),session=id(907),syllabus=id(908),participation=id(909),attendance=id(910),diary=id(911);
+  db.exec(`
+    INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES('${center}','owner-upgrade','Owner Upgrade','Asia/Ho_Chi_Minh','active','${at}','${at}');
+    INSERT INTO access_users(id,status,created_at,updated_at) VALUES('${user}','active','${at}','${at}');
+    INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES('${staff}','Historical Owner','active','${at}','${at}');
+    INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES('${replacement}','Replacement Owner','active','${at}','${at}');
+    INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES('${path}','owner-path','Owner Path','ACTIVE','${at}','${at}',1);
+    INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES('${student}','Owner Learner',2018,6,'YEAR_MONTH','ACTIVE','${at}','${at}',1);
+    INSERT INTO syllabi(id,path_program_id,title,publication_status,sort_order,version,created_at,updated_at) VALUES('${syllabus}','${path}','Owner Syllabus','PUBLISHED',0,1,'${at}','${at}');
+    INSERT INTO sessions(id,center_id,path_program_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,calendar_provenance_json,status,version,created_by_user_id,created_at,updated_at) VALUES('${session}','${center}','${path}','2026-09-02','2026-09-02T09:00','2026-09-02T11:00','2026-09-02T02:00:00.000Z','2026-09-02T04:00:00.000Z','Asia/Ho_Chi_Minh','{}','SCHEDULED',1,'${user}','${at}','${at}');
+    INSERT INTO session_participations(id,student_profile_id,session_id,participation_basis,commercial_consequence,authorized_by_user_id,authorization_reason,settled_at,created_at) VALUES('${participation}','${student}','${session}','AUTHORIZED_EXCEPTION','NO_SERVICE_UNIT','${user}','Historical authority','2026-09-02T04:00:00.000Z','${at}');
+    INSERT INTO attendance_records(id,session_participation_id,status,recorded_at,recorded_by_user_id,created_at,updated_at,version) VALUES('${attendance}','${participation}','PRESENT','2026-09-02T04:00:00.000Z','${user}','${at}','${at}',1);
+    INSERT INTO classroom_diaries(id,session_participation_id,syllabus_id,learning_owner_staff_id,created_at,updated_at,version) VALUES('${diary}','${participation}','${syllabus}','${staff}','${at}','${at}',1);
+  `);
+  db.exec(requiredMigration("0043_session_learning_owner_authority.sql"));
+  const owner=db.prepare("SELECT staff_member_id,assigned_by_user_id,assignment_source,change_reason,version FROM session_learning_owners WHERE session_id=?").get(session) as {staff_member_id:string;assigned_by_user_id:string|null;assignment_source:string;change_reason:string|null;version:number};
+  assert.deepEqual({...owner},{staff_member_id:staff,assigned_by_user_id:null,assignment_source:"MIGRATION",change_reason:"Backfilled from pre-authority Classroom Diary",version:1});
+  assert.throws(()=>db.prepare("UPDATE classroom_diaries SET learning_owner_staff_id=? WHERE id=?").run(replacement,diary),/DIARY_LEARNING_OWNER_MISMATCH/);
+  db.close();
+}
 
 function verifyFreshChain() {
   const db = new DatabaseSync(":memory:");

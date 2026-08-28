@@ -261,7 +261,7 @@ Current learner/delivery rows are disposable in the later approved rebase. Audit
 - `SessionParticipation` basis is `RECURRING | EXPLORE | MAKE_UP | PAID_EXTRA | CAMPAIGN_EVENT | AUTHORIZED_EXCEPTION | OCCURRENCE_SWAP | ADVANCE_UNIT | RENEWAL_GRACE`. Expected recurring rosters derive from Enrollment and are not pre-materialized.
 - Attendance is exactly `PRESENT | ABSENT` with optional late/left-early/note and uniqueness by Student/Session.
 - At most one Visit is open per Student/Center; one Visit may span multiple Sessions and check-in creates no Attendance.
-- Every PRESENT qualifying learning participation creates one Diary obligation/record; ABSENT creates no fabricated narrative. One accountable Learning Owner exists per qualifying Session.
+- Every PRESENT qualifying learning participation creates one Diary obligation/record; ABSENT creates no fabricated narrative. One accountable Learning Owner exists per qualifying Session. Core now materializes that authority in `session_learning_owners`; Diary writes derive the canonical owner from Session, while caller-supplied `learningOwnerStaffId` is compatibility evidence only and cannot choose ownership.
 - First qualifying Registration Attendance atomically resolves identity, Student, Guardian, Participation, Attendance, Membership, Visit, and Diary obligation with source Registration provenance.
 
 ## Related implementation authority

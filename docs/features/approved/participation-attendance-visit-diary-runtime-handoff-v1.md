@@ -56,7 +56,7 @@ Commands: submit/confirm/reject/cancel Registration; request/confirm/reject/canc
 
 ## Persistence and migration
 
-Slice C creates the target tables after retiring `lead_public_registrations` and replacing its receipt trigger in Slice A. Constraints protect DOB precision, lifecycle enums, Student/Session Attendance uniqueness, open Visit uniqueness, Diary obligation uniqueness, and source/reference shapes. Corrections preserve version/history or explicit correction rows; no hard deletion of learning truth.
+Slice C creates the target tables after retiring `lead_public_registrations` and replacing its receipt trigger in Slice A. Migration `0043_session_learning_owner_authority.sql` materializes one `session_learning_owners` row per governed Session, links it to canonical Workforce StaffMember, blocks deletion, and makes Diary owner equality a database invariant. A pre-0043 Diary is backfilled only from its exact stored Session/Staff owner with `assignment_source=MIGRATION` and no fabricated actor; if one historical Session contains multiple distinct owners, the Session primary key makes migration fail instead of choosing one silently. Operator assignment/change uses authenticated Access actor provenance and an internal command marker so competing optimistic writes cannot leave ghost receipt/audit state. Constraints also protect DOB precision, lifecycle enums, Student/Session Attendance uniqueness, open Visit uniqueness, Diary obligation uniqueness, and source/reference shapes. Corrections preserve version/history or explicit correction rows; no hard deletion of learning truth.
 
 ## Access and trust boundary
 
@@ -107,7 +107,7 @@ Only Core runtime is authorized; UI/navigation waits for separate authority.
 
 ## Errors and observability
 
-Use `PARTICIPATION_INVALID_BASIS`, `PARTICIPATION_DUPLICATE`, `ATTENDANCE_DUPLICATE`, and `VISIT_ALREADY_OPEN`, plus shared hard-capacity/commercial and existing validation/forbidden/stale/idempotency/dependency errors. Trace source-to-settlement without leaking child/contact/diary content.
+Use `PARTICIPATION_INVALID_BASIS`, `PARTICIPATION_DUPLICATE`, `ATTENDANCE_DUPLICATE`, `VISIT_ALREADY_OPEN`, `LEARNING_OWNER_NOT_ASSIGNED`, `LEARNING_OWNER_CONFLICT`, and `LEARNING_OWNER_STALE_VERSION`, plus shared hard-capacity/commercial and existing validation/forbidden/stale/idempotency/dependency errors. Trace source-to-settlement without leaking child/contact/diary content.
 
 ## Required tests
 
