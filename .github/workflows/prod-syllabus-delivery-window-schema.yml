@@ -1,0 +1,116 @@
+name: Syllabus Delivery Window Production Schema
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: prod-syllabus-delivery-window-schema
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: github.event.issue.title == '[GPT] Syllabus delivery window production schema' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      PROD_DB_NAME: pino-core-prod
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+      TARGET_MIGRATION: 0045_syllabus_delivery_window_authority.sql
+      REQUIRED_PREVIOUS: 0044_toppi_enrollment_management.sql
+
+    steps:
+      - name: Validate Founder request and exact main provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "SYLLABUS_DELIVERY_SCHEMA: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one CORE_SHA."
+          core_sha="${sha_lines[0]}"
+          grep -Eq '^CONFIRM:[[:space:]]*APPLY_SYLLABUS_DELIVERY_WINDOW_SCHEMA[[:space:]]*$' <<<"$ISSUE_BODY" || fail "Missing explicit schema confirmation."
+          main_sha="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$main_sha" = "$core_sha" ] || fail "Requested SHA is not current Core main."
+          ci_ok="$(gh run list --repo "$repo" --workflow CI --commit "$core_sha" --event push --limit 20 --json headSha,status,conclusion | jq -r --arg sha "$core_sha" '[.[] | select(.headSha==$sha and .status=="completed" and .conclusion=="success")] | length')"
+          [ "$ci_ok" -ge 1 ] || fail "Current Core main has no successful push CI run."
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check out exact approved main SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach "$CORE_SHA"
+          [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
+          latest="$(find migrations -maxdepth 1 -type f -name '[0-9][0-9][0-9][0-9]_*.sql' -printf '%f\n' | sort | tail -1)"
+          [ "$latest" = "$TARGET_MIGRATION" ] || { echo "Latest migration is $latest, not $TARGET_MIGRATION"; exit 1; }
+
+      - name: Validate production migration head
+        id: preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "SYLLABUS_DELIVERY_SCHEMA: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+          payload="$(jq -nc --arg sql 'SELECT name FROM d1_migrations ORDER BY name DESC LIMIT 1;' '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot inspect production migration head."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production migration-head query returned HTTP ${code}."
+          head="$(jq -r '[.result[].results[]?][0].name // empty' <<<"$body")"
+          if [ "$head" = "$TARGET_MIGRATION" ]; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$head" = "$REQUIRED_PREVIOUS" ] || fail "PREREQUISITE_BLOCKED: production head is ${head:-unknown}; expected $REQUIRED_PREVIOUS before applying $TARGET_MIGRATION."
+          echo "already=false" >> "$GITHUB_OUTPUT"
+      - name: Apply exact pending schema migration
+        if: steps.preflight.outputs.already != 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "SYLLABUS_DELIVERY_SCHEMA: **FAIL_REVIEW**\n\n$1\n\nProduction schema mutation was attempted; inspect D1 migration state before retrying."; exit 1; }
+          npm ci
+          live_main="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || fail "Core main advanced before schema mutation."
+          npx wrangler d1 migrations apply "$PROD_DB_NAME" --env production --remote || fail "D1 migration apply failed."
+
+      - name: Verify exact production schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "SYLLABUS_DELIVERY_SCHEMA: **FAIL_REVIEW**\n\n$1"; exit 1; }
+          sql="SELECT (SELECT name FROM d1_migrations ORDER BY name DESC LIMIT 1) AS head,(SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='syllabus_delivery_windows') AS table_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND tbl_name='syllabus_delivery_windows') AS trigger_n;"
+          payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot verify production schema."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Schema verification returned HTTP ${code}."
+          row="$(jq -c '[.result[].results[]?][0]' <<<"$body")"
+          [ "$(jq -r '.head' <<<"$row")" = "$TARGET_MIGRATION" ] || fail "Production migration head is not $TARGET_MIGRATION."
+          [ "$(jq -r '.table_n' <<<"$row")" -eq 1 ] || fail "syllabus_delivery_windows table is absent."
+          [ "$(jq -r '.trigger_n' <<<"$row")" -eq 6 ] || fail "Expected 6 syllabus delivery-window triggers."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "SYLLABUS_DELIVERY_SCHEMA: **PASS**\n\n- Core SHA: ${CORE_SHA}\n- migration: ${TARGET_MIGRATION}\n- table: syllabus_delivery_windows\n- triggers: 6\n- application data changed: no\n\nRuntime deploy and 26C window/session reconciliation remain separate gates."
