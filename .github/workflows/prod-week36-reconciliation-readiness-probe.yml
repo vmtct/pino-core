@@ -1,0 +1,93 @@
+name: Week 36 Reconciliation Readiness Probe
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-week36-reconciliation-readiness-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    if: github.event.issue.title == '[GPT] Week 36 reconciliation readiness probe' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Probe Week 36 dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "WEEK36_RECONCILIATION_READINESS: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+
+          read -r -d '' SQL <<'SQL' || true
+          WITH target_sessions AS (
+            SELECT id
+            FROM sessions
+            WHERE status='SCHEDULED'
+              AND local_date>='2026-08-31'
+              AND local_date<'2026-09-07'
+          )
+          SELECT
+            (SELECT COUNT(*) FROM target_sessions) AS target_sessions,
+            (SELECT COUNT(*) FROM calendar_exclusions e
+              WHERE e.status='ACTIVE'
+                AND e.starts_on_local_date<'2026-09-07'
+                AND e.ends_before_local_date>'2026-08-31') AS overlapping_exclusions,
+            (SELECT COUNT(*) FROM calendar_exclusions e
+              WHERE e.status='ACTIVE' AND e.scope_type='HOUSE'
+                AND e.starts_on_local_date<='2026-08-31'
+                AND e.ends_before_local_date>='2026-09-07') AS covering_house_exclusions,
+            (SELECT COUNT(*) FROM session_learning_owners o JOIN target_sessions t ON t.id=o.session_id) AS learning_owners,
+            (SELECT COUNT(*) FROM session_participations p JOIN target_sessions t ON t.id=p.session_id) AS participations,
+            (SELECT COUNT(*) FROM attendance_records a
+              JOIN session_participations p ON p.id=a.session_participation_id
+              JOIN target_sessions t ON t.id=p.session_id) AS attendance_records,
+            (SELECT COUNT(*) FROM classroom_diaries d
+              JOIN session_participations p ON p.id=d.session_participation_id
+              JOIN target_sessions t ON t.id=p.session_id) AS classroom_diaries,
+            (SELECT COUNT(*) FROM registrations r JOIN target_sessions t ON t.id=r.session_id) AS registrations_total,
+            (SELECT COUNT(*) FROM registrations r JOIN target_sessions t ON t.id=r.session_id
+              WHERE r.status IN ('SUBMITTED','CONFIRMED')) AS registrations_active,
+            (SELECT COUNT(*) FROM bookings b JOIN target_sessions t ON t.id=b.session_id) AS bookings_total,
+            (SELECT COUNT(*) FROM bookings b JOIN target_sessions t ON t.id=b.session_id
+              WHERE b.status IN ('REQUESTED','CONFIRMED')) AS bookings_active,
+            (SELECT COUNT(*) FROM open_studio_listings l JOIN target_sessions t ON t.id=l.session_id) AS listings_total,
+            (SELECT COUNT(*) FROM open_studio_listings l JOIN target_sessions t ON t.id=l.session_id
+              WHERE l.status IN ('DRAFT','PUBLISHED')) AS listings_live,
+            (SELECT COUNT(*) FROM open_studio_pass_claims c
+              JOIN open_studio_listings l ON l.id=c.open_studio_listing_id
+              JOIN target_sessions t ON t.id=l.session_id
+              WHERE c.status IN ('RESERVED','CONSUMED')) AS claims_live,
+            (SELECT COUNT(*) FROM service_unit_movements m JOIN target_sessions t ON t.id=m.session_id) AS service_unit_movements;
+          SQL
+
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" \
+            -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Dependency query was not uniquely read-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+
+          status=BLOCKED
+          jq -e '.target_sessions==28 and .overlapping_exclusions==0 and .learning_owners==0 and .participations==0 and .attendance_records==0 and .classroom_diaries==0 and .registrations_total==0 and .bookings_total==0 and .listings_total==0 and .claims_live==0 and .service_unit_movements==0' <<<"$row" >/dev/null && status=READY
+
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "WEEK36_RECONCILIATION_READINESS: **${status}**\n\n- target local dates: [2026-08-31, 2026-09-07)\n- metrics: \`${row}\`\n- READY requires exactly 28 scheduled target Sessions, no existing overlapping exclusion, and zero persisted learner/Open Studio/commercial dependencies.\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo Session, Calendar Exclusion, Attendance, Visit, Learning Owner, Syllabus, Staff, learner, commercial, role, or schema mutation was performed."
