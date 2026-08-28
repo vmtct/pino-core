@@ -1,0 +1,118 @@
+name: Week 36 OFF Production Reconciliation
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: prod-week36-off-reconciliation
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.event.issue.title == '[GPT] Week 36 OFF production reconciliation' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - name: Validate Founder request and exact main provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "WEEK36_OFF_RECONCILIATION: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted by this run."; exit 1; }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one CORE_SHA."
+          core_sha="${sha_lines[0]}"
+          grep -Eq '^CONFIRM:[[:space:]]*RECONCILE_WEEK36_OFF[[:space:]]*$' <<<"$ISSUE_BODY" || fail "Missing explicit Week 36 reconciliation confirmation."
+          main_sha="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$main_sha" = "$core_sha" ] || fail "Requested SHA is not current Core main."
+          ci_ok="$(gh run list --repo "$repo" --workflow CI --commit "$core_sha" --event push --limit 20 --json headSha,status,conclusion | jq -r --arg sha "$core_sha" '[.[] | select(.headSha==$sha and .status=="completed" and .conclusion=="success")] | length')"
+          [ "$ci_ok" -ge 1 ] || fail "Current Core main has no successful push CI run."
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Check out exact approved main SHA
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach "$CORE_SHA"
+          [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
+
+      - name: Re-run exact operator validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npx vitest run test/week36-off-reconciliation.test.ts
+
+      - name: Apply exact Week 36 OFF reconciliation
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          comment() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$1"; }
+          fail_before() { comment "WEEK36_OFF_RECONCILIATION: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted by this run."; exit 1; }
+          fail_after() { comment "WEEK36_OFF_RECONCILIATION: **FAIL_REVIEW**\n\n$1\n\nA production batch was attempted. The operator's in-transaction final guard is designed to roll back on any invariant failure; inspect D1/audit evidence before retrying."; exit 1; }
+          [ -n "${D1_TOKEN:-}" ] || fail_before "Production D1 credential unavailable."
+
+          live_main="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || fail_before "Core main advanced after validation; refusing stale operator execution."
+
+          preflight_payload="$(node ops/week36-off-reconciliation.ts --emit-preflight-payload)"
+          preflight_response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$preflight_payload")" || fail_before "Cannot query production D1 preflight."
+          preflight_code="${preflight_response##*$'\n'}"; preflight_body="${preflight_response%$'\n'*}"
+          [ "$preflight_code" = "200" ] || fail_before "Production D1 preflight returned HTTP ${preflight_code}."
+          jq -e '.success==true and (.result|length)==2 and all(.result[]; .success==true and .meta.changed_db==false and .meta.changes==0)' <<<"$preflight_body" >/dev/null || fail_before "Preflight was not a uniquely read-only two-query batch."
+          metrics="$(jq -c '.result[0].results[0]' <<<"$preflight_body")"
+          sessions="$(jq -c '.result[1].results' <<<"$preflight_body")"
+          export WEEK36_METRICS_JSON="$metrics" WEEK36_SESSIONS_JSON="$sessions"
+          state="$(node ops/week36-off-reconciliation.ts --classify)"
+          if [ "$state" = "ALREADY_APPLIED" ]; then
+            comment "WEEK36_OFF_RECONCILIATION: **PASS_IDEMPOTENT**\n\n- range: 2026-08-31 to 2026-09-07 exclusive\n- state: already reconciled exactly\n- metrics: \`${metrics}\`\n- D1 preflight: SELECT-only, changed_db=false, changes=0\n\nNo mutation was necessary."
+            exit 0
+          fi
+          [ "$state" = "READY" ] || fail_before "Week 36 production state no longer matches the approved 28-Session dependency-free fingerprint. Metrics: ${metrics}"
+
+          founder_user_id="$(jq -r '.founder_user_id // empty' <<<"$metrics")"
+          [ -n "$founder_user_id" ] || fail_before "Founder access user could not be resolved uniquely."
+          export WEEK36_FOUNDER_USER_ID="$founder_user_id"
+          export WEEK36_OCCURRED_AT="$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')"
+          mutation_payload="$(node ops/week36-off-reconciliation.ts --emit-mutation-payload)" || fail_before "Cannot construct exact mutation payload."
+
+          mutation_response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$mutation_payload")" || fail_after "Production D1 mutation request could not be completed."
+          mutation_code="${mutation_response##*$'\n'}"; mutation_body="${mutation_response%$'\n'*}"
+          [ "$mutation_code" = "200" ] || fail_after "Production D1 mutation returned HTTP ${mutation_code}."
+          jq -e '.success==true and (.result|length)>=5 and all(.result[]; .success==true)' <<<"$mutation_body" >/dev/null || fail_after "D1 batch reported a failed statement."
+
+          postflight_payload="$(node ops/week36-off-reconciliation.ts --emit-preflight-payload)"
+          postflight_response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$postflight_payload")" || fail_after "Cannot query production D1 postflight."
+          postflight_code="${postflight_response##*$'\n'}"; postflight_body="${postflight_response%$'\n'*}"
+          [ "$postflight_code" = "200" ] || fail_after "Production D1 postflight returned HTTP ${postflight_code}."
+          jq -e '.success==true and (.result|length)==2 and all(.result[]; .success==true and .meta.changed_db==false and .meta.changes==0)' <<<"$postflight_body" >/dev/null || fail_after "Postflight was not uniquely read-only."
+          after_metrics="$(jq -c '.result[0].results[0]' <<<"$postflight_body")"
+          after_sessions="$(jq -c '.result[1].results' <<<"$postflight_body")"
+          export WEEK36_METRICS_JSON="$after_metrics" WEEK36_SESSIONS_JSON="$after_sessions"
+          after_state="$(node ops/week36-off-reconciliation.ts --classify)"
+          [ "$after_state" = "ALREADY_APPLIED" ] || fail_after "Postflight does not match exact reconciled state. Metrics: ${after_metrics}"
+
+          comment "WEEK36_OFF_RECONCILIATION: **PASS**\n\n- Core SHA: ${CORE_SHA}\n- range: 2026-08-31 to 2026-09-07 exclusive\n- HOUSE Calendar Exclusion: ACADEMIC_BREAK\n- Session reconciliation: 28 SCHEDULED → CANCELLED\n- learner/Open Studio/commercial dependencies: 0 before mutation\n- final metrics: \`${after_metrics}\`\n- audit: exclusion + 28 Session cancellations + completion guard\n- D1 mutation: one multi-statement batch with precondition and final invariant guards\n- postflight: SELECT-only, changed_db=false, changes=0\n\nWeek 35 (2026-08-24 to 2026-08-31) was not mutated."
