@@ -55,7 +55,7 @@ jobs:
             JOIN access_permissions p ON p.id=rp.permission_id
             JOIN required_permissions q ON q.permission_key=p.permission_key
           ), upcoming_sessions AS (
-            SELECT id, syllabus_id
+            SELECT id, primary_syllabus_id
             FROM sessions
             WHERE status='SCHEDULED'
               AND local_date>=date('now','+7 hours')
@@ -111,12 +111,12 @@ jobs:
             (SELECT COUNT(*) FROM session_learning_owners o WHERE NOT EXISTS (
               SELECT 1 FROM sessions s WHERE s.id=o.session_id
             )) AS learning_owner_without_session,
-            (SELECT COUNT(*) FROM upcoming_sessions WHERE syllabus_id IS NOT NULL) AS upcoming_with_syllabus,
-            (SELECT COUNT(*) FROM upcoming_sessions WHERE syllabus_id IS NULL) AS upcoming_missing_syllabus,
-            (SELECT COUNT(*) FROM upcoming_sessions u WHERE u.syllabus_id IS NOT NULL AND NOT EXISTS (
-              SELECT 1 FROM syllabi sy WHERE sy.id=u.syllabus_id
+            (SELECT COUNT(*) FROM upcoming_sessions WHERE primary_syllabus_id IS NOT NULL) AS upcoming_with_syllabus,
+            (SELECT COUNT(*) FROM upcoming_sessions WHERE primary_syllabus_id IS NULL) AS upcoming_missing_syllabus,
+            (SELECT COUNT(*) FROM upcoming_sessions u WHERE u.primary_syllabus_id IS NOT NULL AND NOT EXISTS (
+              SELECT 1 FROM syllabi sy WHERE sy.id=u.primary_syllabus_id
             )) AS upcoming_syllabus_missing_record,
-            (SELECT COUNT(*) FROM upcoming_sessions u JOIN syllabi sy ON sy.id=u.syllabus_id WHERE sy.publication_status<>'published') AS upcoming_syllabus_unpublished,
+            (SELECT COUNT(*) FROM upcoming_sessions u JOIN syllabi sy ON sy.id=u.primary_syllabus_id WHERE sy.publication_status<>'published') AS upcoming_syllabus_unpublished,
             (SELECT COUNT(*) FROM owner_permission) AS owner_permission_count,
             (SELECT COUNT(*) FROM effective_owner_managers) AS effective_owner_manager_users,
             (SELECT COUNT(*) FROM target_role) AS target_role_count,
@@ -135,7 +135,10 @@ jobs:
           payload="$(jq -nc --arg sql "$SQL" '{sql:$sql}')"
           response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
           code="${response##*$'\n'}"; body="${response%$'\n'*}"
-          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
+          if [ "$code" != "200" ]; then
+            detail="$(jq -r '.errors[0].message // .messages[0].message // "unknown D1 error"' <<<"$body" 2>/dev/null || echo "unknown D1 error")"
+            fail "Production D1 query returned HTTP ${code}: ${detail}"
+          fi
           jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Readiness query was not uniquely read-only."
 
           row="$(jq -c '.result[0].results[0]' <<<"$body")"
