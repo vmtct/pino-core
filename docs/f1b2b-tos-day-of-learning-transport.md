@@ -14,8 +14,9 @@
 | BOTH | `POST open-studio/claims/:claimId/cancel` | `open_studio.manage` | `OpenStudioClaimSettlementService.cancelReservation` |
 | TOS | `GET sessions/day` | `session.roster.view` | bounded materialized Session discovery for Center/local date |
 | TOS | `GET sessions/:sessionId/learning-options` | `session.evidence.submit` | Path-bounded non-archived Syllabus options |
-| TOS | `GET sessions/:sessionId/learning-owner` | `session.evidence.submit` | `SessionLearningOwnerService.get` |
-| TOS | `POST sessions/:sessionId/learning-owner` | `session.evidence.submit` | `SessionLearningOwnerService.assign` with optimistic version, reasoned handoff, audit, and replay |
+| TOS | `GET sessions/:sessionId/learning-owner` | `session.evidence.submit` | readiness-only `SessionLearningOwnerService.get` |
+| BO | `GET sessions/:sessionId/learning-owner` | `session.learning_owner.manage` | management projection from `SessionLearningOwnerService.get` |
+| BO | `POST sessions/:sessionId/learning-owner` | `session.learning_owner.manage` | `SessionLearningOwnerService.assign` with optimistic version, reasoned handoff, audit, and replay |
 | TOS | `GET/POST students/:studentId/visits/open` | `student.arrival.manage` | `StudentVisitService.getOpen/checkInStudent` |
 | TOS | `POST visits/:visitId/check-out` | `student.arrival.manage` | `StudentVisitService.checkOutStudent` |
 | TOS | `POST visits/:visitId/correct` | `student.arrival.manage` | `StudentVisitService.correctVisit` |
@@ -35,7 +36,7 @@
 
 Session scope is resolved from the stored Session (`Center`, `Path`, and optional Running Class). Registration and Attendance routes resolve their Session before authorization. Open Studio routes resolve Claim → reservation/listing → Session. Piano routes resolve the persisted progress/repertoire Path. Existing Visit routes use the persisted Visit Center; check-in establishes the requested Student + Center context as the Visit resource.
 
-The authenticated Access User is always the mutation actor. Body actor fields are ignored. Session Learning Owner is a canonical Participation-owned relation to one active Workforce StaffMember. Operator assignment/change is receipt-backed and versioned; change requires a reason and atomically synchronizes any existing Session Diaries. Diary payloads no longer choose ownership: Core loads the Session owner, injects it when the caller omits `learningOwnerStaffId`, and accepts a supplied value only as compatibility evidence when it exactly matches canonical authority. Missing, conflicting, and stale owner state fail as `LEARNING_OWNER_NOT_ASSIGNED`, `LEARNING_OWNER_CONFLICT`, and `LEARNING_OWNER_STALE_VERSION`. Piano assessor/operational StaffMember identity remains separate.
+The authenticated Access User is always the mutation actor. Body actor fields are ignored. Session Learning Owner is a canonical Participation-owned relation to one active Workforce StaffMember. Learning Owner assignment/change is BO-only under `session.learning_owner.manage`, receipt-backed, and versioned; change requires a reason and atomically synchronizes any existing Session Diaries. TOS can read the canonical owner only as a readiness fact and cannot assign or change it. Diary payloads no longer choose ownership: Core loads the Session owner, injects it when the caller omits `learningOwnerStaffId`, and accepts a supplied value only as compatibility evidence when it exactly matches canonical authority. Missing, conflicting, and stale owner state fail as `LEARNING_OWNER_NOT_ASSIGNED`, `LEARNING_OWNER_CONFLICT`, and `LEARNING_OWNER_STALE_VERSION`. Piano assessor/operational StaffMember identity remains separate.
 
 Non-Pass Registration no-show, no-show void, and same-status Attendance metadata correction are receipt-backed and replay-safe at their application-command authorities. Exact replays converge without another version change or audit; a reused key with a different command fingerprint conflicts. Outcome-changing Attendance correction remains exclusively under the F1B2B0 coordinated Attendance/Diary authority.
 
