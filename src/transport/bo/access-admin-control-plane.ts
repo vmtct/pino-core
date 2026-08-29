@@ -64,6 +64,27 @@ export async function dispatchBoAccessAdminControlPlane(
     return { status: 201, body: { data: { id } } };
   }
 
+  if (request.method === "POST" && path === "access/assignments/remove") {
+    const body = objectBody(request.body);
+    const assignmentId = parseCanonicalId<"access_role_assignment">(stringField(body.assignmentId));
+    await access.removeRoleAssignment(context, principal, assignmentId);
+    return { status: 200, body: { data: { assignmentId, status: "removed" } } };
+  }
+
+  if (request.method === "POST" && path === "access/users/status") {
+    const body = objectBody(request.body);
+    const status = stringField(body.status);
+    if (status !== "active" && status !== "suspended") invalid("Access user status must be active or suspended");
+    await access.setUserStatus(
+      context,
+      principal,
+      parseCanonicalId<"access_user">(stringField(body.userId)),
+      status,
+      body.reason === undefined ? undefined : stringField(body.reason),
+    );
+    return { status: 200, body: { data: { status } } };
+  }
+
   throw new DomainError({
     code: ErrorCode.NotFound,
     message: "BO Access administration operation not found",

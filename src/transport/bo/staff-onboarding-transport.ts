@@ -16,16 +16,41 @@ export async function dispatchStaffOnboardingTransport(
 ): Promise<{ status: number; body: { data: unknown } } | null> {
   const path = request.path.replace(/^\/+|\/+$/g, "");
   const method = request.method.toUpperCase();
+  const access = new AccessService(env.DB);
+  const staff = new StaffRecordsService(env.DB, {
+    authorize: access.authorize.bind(access),
+    authorizeInternalDirectoryRead: async () => Promise.reject(new Error("BO_SUPPORT_READ_ONLY")),
+  });
   if (path === "access/users" || path === "workforce/staff-records") {
     if (method !== "GET") invalid("Staff onboarding support reads require GET");
-    const access = new AccessService(env.DB);
     await access.authorizeSurface(principal, "BO", {});
     if (path === "access/users") return { status: 200, body: { data: await access.listUsers(principal, {}) } };
-    const staff = new StaffRecordsService(env.DB, {
-      authorize: access.authorize.bind(access),
-      authorizeInternalDirectoryRead: async () => Promise.reject(new Error("BO_SUPPORT_READ_ONLY")),
-    });
     return { status: 200, body: { data: await staff.listAdminBroad(principal) } };
+  }
+  const statusMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/status$/);
+  if (statusMatch) {
+    if (method !== "POST") invalid("Staff status management requires POST");
+    await access.authorizeSurface(principal, "BO", {});
+    const body = object(request.body);
+    const status = string(body.status);
+    if (status !== "active" && status !== "inactive") invalid("Staff status must be active or inactive");
+    await staff.setStatus(context, principal, parseCanonicalId<"staff_member">(statusMatch[1]!), status);
+    return { status: 200, body: { data: { status } } };
+  }
+  const recordMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})$/);
+  if (recordMatch) {
+    await access.authorizeSurface(principal, "BO", {});
+    const staffMemberId = parseCanonicalId<"staff_member">(recordMatch[1]!);
+    if (method === "GET") {
+      const profile = await staff.get(principal, staffMemberId);
+      return { status: 200, body: { data: operationalProfile(profile) } };
+    }
+    if (method === "POST") {
+      await staff.update(context, principal, staffMemberId, staffPatch(request.body));
+      const profile = await staff.get(principal, staffMemberId);
+      return { status: 200, body: { data: operationalProfile(profile) } };
+    }
+    invalid("Staff record management requires GET or POST");
   }
   if (path !== "workforce/staff-onboarding") return null;
   if (method !== "POST") invalid("Staff onboarding requires POST");
@@ -57,6 +82,27 @@ function staffInput(value: unknown): { displayLabel: string } & StaffProfileInpu
     else result[field] = string(source[field]);
   }
   return result as unknown as { displayLabel: string } & StaffProfileInput;
+}
+
+function staffPatch(value: unknown): StaffProfileInput {
+  const source = object(value);
+  const allowed = ["displayLabel", "email", "mobile", "employmentType", "department", "roleLabel", "startDate"] as const;
+  const result: Record<string, string | null> = {};
+  for (const field of allowed) {
+    if (source[field] === undefined) continue;
+    if (source[field] === null) result[field] = null;
+    else result[field] = string(source[field]);
+  }
+  if (!Object.keys(result).length) invalid("At least one staff field is required");
+  return result;
+}
+
+function operationalProfile(profile: Awaited<ReturnType<StaffRecordsService["get"]>>) {
+  return {
+    id: profile.id, displayLabel: profile.displayLabel, status: profile.status,
+    email: profile.email, mobile: profile.mobile, employmentType: profile.employmentType,
+    department: profile.department, roleLabel: profile.roleLabel, startDate: profile.startDate,
+  };
 }
 
 function assignments(value: unknown) {
