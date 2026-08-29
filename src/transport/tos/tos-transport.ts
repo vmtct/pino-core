@@ -73,11 +73,11 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
       await access.authorize(principal,"pinoria.wish.draw",{centerId});
       const studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
-      await requireWishLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      const visitId=await requireWishLearnerCenterContext(env.DB,studentProfileId,centerId,true);
       const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
       const result=await new PinoriaWishService(env.DB).draw(operatorContext,{
         ...evidence,
-        studentProfileId,
+        studentProfileId,centerId,visitId,
         bannerId:parseCanonicalId<"pinoria_wish_banner">(requiredString(body.bannerId)),
         count:wishDrawCount(body.count),
       });
@@ -100,7 +100,7 @@ async function requireWishLearnerCenterContext(
   studentProfileId:ReturnType<typeof parseCanonicalId<"student_profile">>,
   centerId:ReturnType<typeof parseCanonicalId<"center">>,
   requireOpen:boolean,
-):Promise<void>{
+):Promise<ReturnType<typeof parseCanonicalId<"student_visit">>>{
   const row=await db.prepare(`
     SELECT v.id FROM student_visits v
     JOIN student_profiles s ON s.id=v.student_profile_id
@@ -109,6 +109,7 @@ async function requireWishLearnerCenterContext(
     ORDER BY v.checked_in_at DESC,v.id DESC LIMIT 1
   `).bind(studentProfileId,centerId,requireOpen?1:0).first<{id:string}>();
   if(!row)throw new DomainError({code:ErrorCode.NotFound,message:"Learner is unavailable in the requested Center context",category:"not_found",httpStatus:404});
+  return parseCanonicalId<"student_visit">(row.id);
 }function objectBody(value:unknown):Record<string,unknown>{if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function requiredString(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
 function requiredInteger(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<1)invalid("Required integer is invalid");return Number(value);}

@@ -8,6 +8,7 @@ import { executeBoAccessRequest, type BoAccessRequest, type BoAccessResponse } f
 import {executeTosLearningRequest,executeTosLearningStaffPinRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
 import {configureStaffPin,loginStaffPin,logoutStaffPin,type StaffPinResponse} from "./transport/tos/staff-pin-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
+import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wish-tv-reveal-service";
 import {parseCanonicalId} from "./platform/ids/canonical-id";
 import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOperatorResponse } from "./transport/operations/zalo-oa-operations";
 import { executeParentMemberHttpRequest } from "./transport/member/member-http-transport";
@@ -51,6 +52,8 @@ export class StaffPinControlPlane extends WorkerEntrypoint<Env>{
 export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
   async snapshot(centerId:string){return new PinoriaHouseService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
   async events(centerId:string,after:number,limit?:number){return new PinoriaHouseService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
+  async claimWishReveal(centerId:string){return new PinoriaWishTvRevealService(this.env.DB).claim(parseCanonicalId<"center">(centerId));}
+  async completeWishReveal(centerId:string,revealId:string){return new PinoriaWishTvRevealService(this.env.DB).complete(parseCanonicalId<"center">(centerId),parseCanonicalId<"pinoria_wish_outbox_event">(revealId));}
 }
 
 export class ZaloOaOperationsControlPlane extends WorkerEntrypoint<Env> {

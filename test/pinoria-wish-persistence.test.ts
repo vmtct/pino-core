@@ -13,6 +13,9 @@ const context = createRequestContext("development");
 const bearerId = createCanonicalId<"pinoria_wish_bearer">();
 const setId = createCanonicalId<"pinoria_wearable_set">();
 const bannerId = createCanonicalId<"pinoria_wish_banner">();
+const centerId = createCanonicalId<"center">();
+const visitByStudent = new Map<string,CanonicalId<"student_visit">>();
+const presetId = "019c0000-0001-7000-8000-000000000001";
 const signature = {
   headwear: createCanonicalId<"pinoria_wearable_item">(),
   wings: createCanonicalId<"pinoria_wearable_item">(),
@@ -37,6 +40,7 @@ class SequenceEntropy implements WishEntropy {
 
 beforeAll(async () => {
   await db.batch([
+    db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'wish-test-center','Wish Test Center','Asia/Ho_Chi_Minh','active',?,?)`).bind(centerId,at,at),
     db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version)
       VALUES(?,'aerin-test','Aerin','Skykeeper','ACTIVE',?,?,1)`).bind(bearerId,at,at),
     db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version)
@@ -84,6 +88,12 @@ async function student(label:string): Promise<CanonicalId<"student_profile">> {
   await db.prepare(`INSERT INTO student_profiles(
     id,display_name,birth_year,birth_precision,status,created_at,updated_at,version
   ) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,label,at,at).run();
+  const characterId=createCanonicalId<"pinoria_character">(),visitId=createCanonicalId<"student_visit">();
+  await db.batch([
+    db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(characterId,id,presetId,JSON.stringify({hair:"hair",face:"face",outfit:"outfit"}),at,at),
+    db.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(visitId,id,centerId,at,at,at),
+  ]);
+  visitByStudent.set(id,visitId);
   return id;
 }
 
@@ -98,7 +108,8 @@ async function grant(studentProfileId:CanonicalId<"student_profile">,amount:numb
 }
 
 function input(studentProfileId:CanonicalId<"student_profile">,key:string,fingerprint:string,count:1|5=1) {
-  return {studentProfileId,bannerId,count,idempotencyKeyHash:key.repeat(64),requestFingerprint:fingerprint.repeat(64)};
+  const visitId=visitByStudent.get(studentProfileId);if(!visitId)throw new Error("missing Wish test Visit");
+  return {studentProfileId,centerId,visitId,bannerId,count,idempotencyKeyHash:key.repeat(64),requestFingerprint:fingerprint.repeat(64)};
 }
 
 describe("Pinoria Wish persistence",()=>{

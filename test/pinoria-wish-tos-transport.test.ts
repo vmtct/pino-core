@@ -26,6 +26,7 @@ beforeAll(async()=>{
   await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version)
     VALUES(?,'Wish TOS Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learner,at,at).run();
   await seedBanner();
+  await seedCharacter(learner);
   await seedVisit(learner,center,null);
 });
 describe("Pinoria Wish private TOS transport",()=>{
@@ -123,6 +124,11 @@ function wearable(id:string,key:string,name:string,slot:string,rarity:string,set
   return db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,1)`).bind(id,key,name,slot,rarity,set,at,at);
 }
 function poolEntry(wearableId:string,kind:string){return db.prepare(`INSERT INTO pinoria_wish_banner_pool_entries(id,banner_id,wearable_id,pool_kind,weight) VALUES(?,?,?,?,1)`).bind(createCanonicalId<"pinoria_wish_pool_entry">(),bannerId,wearableId,kind);}
+async function seedCharacter(studentProfileId:CanonicalId<"student_profile">){
+  const id=createCanonicalId<"pinoria_character">();
+  await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,'019c0000-0001-7000-8000-000000000001',?,?,?,1)`).bind(id,studentProfileId,JSON.stringify({hair:"hair",face:"face",outfit:"outfit"}),at,at).run();
+  return id;
+}
 async function seedVisit(studentProfileId:CanonicalId<"student_profile">,centerId:CanonicalId<"center">,checkedOutAt:string|null){
   const id=createCanonicalId<"student_visit">(),checkedInAt=checkedOutAt?"2026-08-28T01:00:00.000Z":"2026-08-29T00:10:00.000Z";
   if(checkedOutAt){

@@ -6,6 +6,7 @@ export interface WishBannerSnapshotItem {
   id:string;key:string;displayName:string;
   slot:"HEADWEAR"|"WINGS"|"OUTFIT";
   rarity:"COMMON"|"RARE"|"MYTHIC";
+  layerAssetKey:string|null;
 }
 export interface WishBannerSnapshot {
   schemaVersion:1;
