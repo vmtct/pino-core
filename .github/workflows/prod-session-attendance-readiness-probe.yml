@@ -68,11 +68,18 @@ jobs:
             FROM access_role_assignments a
             JOIN access_users u ON u.id=a.user_id
             JOIN access_roles ar ON ar.id=a.role_id AND ar.status='active'
-            JOIN access_role_permissions rp ON rp.role_id=ar.id
-            JOIN owner_permission p ON p.id=rp.permission_id
             WHERE a.status='active' AND u.status='active'
               AND unixepoch(a.effective_from)<=unixepoch('now')
               AND (a.effective_until IS NULL OR unixepoch('now')<unixepoch(a.effective_until))
+              AND (
+                (ar.role_type='system' AND ar.role_key='founder')
+                OR EXISTS (
+                  SELECT 1
+                  FROM access_role_permissions rp
+                  JOIN owner_permission p ON p.id=rp.permission_id
+                  WHERE rp.role_id=ar.id
+                )
+              )
           )
           SELECT
             (SELECT COUNT(*) FROM sessions) AS sessions_total,
