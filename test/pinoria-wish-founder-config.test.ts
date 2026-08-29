@@ -1,4 +1,4 @@
-﻿import {env,SELF} from "cloudflare:test";
+import {env,SELF} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import type {FounderActorContext} from "../src/app/request-context";
 import {PinoriaWishQueryService} from "../src/modules/wish/application/pinoria-wish-query-service";
@@ -77,6 +77,21 @@ describe("Founder Pinoria Wish banner publishing",()=>{
     expect(audits.results.map((row)=>row.action)).toEqual(expect.arrayContaining(["PINORIA_WISH_BANNER_DRAFT_CREATED","PINORIA_WISH_BANNER_DRAFT_EDITED","PINORIA_WISH_BANNER_SCHEDULED","PINORIA_WISH_BANNER_ACTIVATED","PINORIA_WISH_BANNER_RETIRED"]));
   });
 
+  it("configures generic Pinoria activities with immutable published snapshots",async()=>{
+    const body={key:"wish-activity-founder",handlerKey:"WISH_DRAW",staffName:"Gieo Hạt Năng Lượng",learnerName:"Dư Âm của Aerin",iconAssetKey:null,centerId:null,presentationProfileKey:"wish-reveal-v1",config:{familyKey:"LIMITED_WARDROBE"},startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z"};
+    const created=await call({method:"POST",path:"pinoria/activities",body});expect(created.status).toBe(201);
+    const draft=data<{id:CanonicalId<"pinoria_activity_definition">;status:string;version:number}>(created);expect(draft).toMatchObject({status:"DRAFT",version:1});
+    const edited=await call({method:"PATCH",path:`pinoria/activities/${draft.id}`,body:{...body,expectedVersion:1,staffName:"Gieo Hạt"}});expect(data<Record<string,unknown>>(edited)).toMatchObject({status:"DRAFT",version:2,staffName:"Gieo Hạt"});
+    const validation=await call({method:"GET",path:`pinoria/activities/${draft.id}/validation`});expect(data<Record<string,unknown>>(validation)).toMatchObject({valid:true,snapshot:{config:{familyKey:"LIMITED_WARDROBE"}}});
+    const scheduled=await call({method:"POST",path:`pinoria/activities/${draft.id}/schedule`,body:{expectedVersion:2}});
+    const scheduledData=data<{status:string;version:number;definitionHash:string;snapshot:{activity:{presentationProfileKey:string}}}>(scheduled);
+    expect(scheduledData).toMatchObject({status:"SCHEDULED",version:3,snapshot:{activity:{presentationProfileKey:"wish-reveal-v1"}}});expect(scheduledData.definitionHash).toMatch(/^[0-9a-f]{64}$/);
+    await expect(db.prepare(`UPDATE pinoria_activity_definitions SET staff_name='MUTATED',version=version+1 WHERE id=?`).bind(draft.id).run()).rejects.toThrow("PINORIA_ACTIVITY_SCHEDULED_IMMUTABLE");
+    const activated=await call({method:"POST",path:`pinoria/activities/${draft.id}/activate`,body:{expectedVersion:3}});expect(data<Record<string,unknown>>(activated)).toMatchObject({status:"ACTIVE",version:4});
+    const retired=await call({method:"POST",path:`pinoria/activities/${draft.id}/retire`,body:{expectedVersion:4}});expect(data<Record<string,unknown>>(retired)).toMatchObject({status:"RETIRED",version:5});
+    const lifecycle=await db.prepare(`SELECT action FROM pinoria_activity_lifecycle_events WHERE activity_id=? ORDER BY created_at,id`).bind(draft.id).all<{action:string}>();expect(lifecycle.results.map(row=>row.action)).toEqual(["EDIT","SCHEDULE","ACTIVATE","RETIRE"]);
+    const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? AND action LIKE 'PINORIA_ACTIVITY_%' ORDER BY occurred_at,id`).bind(draft.id).all<{action:string}>();expect(audits.results.map(row=>row.action)).toEqual(expect.arrayContaining(["PINORIA_ACTIVITY_DRAFT_CREATED","PINORIA_ACTIVITY_DRAFT_EDITED","PINORIA_ACTIVITY_SCHEDULED","PINORIA_ACTIVITY_ACTIVATED","PINORIA_ACTIVITY_RETIRED"]));
+  });
   it("rejects stale lifecycle commands and overlapping published windows",async()=>{
     const first=data<{id:CanonicalId<"pinoria_wish_banner">}>(await call({method:"POST",path:"pinoria/wish/banners",body:draftBody("aerin-founder-overlap-a","OVERLAP_TEST")}));
     expect((await call({method:"POST",path:`pinoria/wish/banners/${first.id}/schedule`,body:{expectedVersion:1}})).status).toBe(200);
