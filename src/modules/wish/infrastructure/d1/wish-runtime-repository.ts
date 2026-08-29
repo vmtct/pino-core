@@ -1,6 +1,6 @@
 import type { CanonicalId } from "../../../../platform/ids/canonical-id";
 import { initialWishState } from "../../domain/wish-engine";
-import { hashWishBannerSnapshot, parseWishBannerSnapshot } from "../../domain/wish-banner-snapshot";
+import { hashWishBannerSnapshot, parseWishBannerSnapshot, type WishBannerSnapshot } from "../../domain/wish-banner-snapshot";
 import type {
   BearerResonanceLevel,
   WishBannerDefinition,
@@ -59,7 +59,7 @@ export class WishRuntimeRepository {
   async loadBanner(
     bannerId: CanonicalId<"pinoria_wish_banner">,
     at: string,
-  ): Promise<{ definition: WishBannerDefinition; rulesVersion: string } | null> {
+  ): Promise<{ definition: WishBannerDefinition; rulesVersion: string; snapshot: WishBannerSnapshot } | null> {
     const banner=await this.db.prepare(`
       SELECT rules_version,definition_snapshot_json,definition_hash FROM pinoria_wish_banners
       WHERE id=? AND status='ACTIVE' AND starts_at<=? AND ?<ends_at
@@ -70,7 +70,7 @@ export class WishRuntimeRepository {
     if(snapshot.definition.id!==bannerId)throw new Error("PINORIA_WISH_SNAPSHOT_BANNER_MISMATCH");
     if(snapshot.rulesVersion!==banner.rules_version)throw new Error("PINORIA_WISH_SNAPSHOT_RULES_MISMATCH");
     if(await hashWishBannerSnapshot(snapshot)!==banner.definition_hash)throw new Error("PINORIA_WISH_SNAPSHOT_HASH_MISMATCH");
-    return {definition:snapshot.definition,rulesVersion:banner.rules_version};
+    return {definition:snapshot.definition,rulesVersion:banner.rules_version,snapshot};
   }
 
   async loadRuntime(

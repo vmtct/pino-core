@@ -13,7 +13,7 @@ interface BannerRow {
 }
 interface ItemRow {
   id:string; wearable_key:string; display_name:string; slot:WishBannerSnapshotItem["slot"];
-  rarity:WishBannerSnapshotItem["rarity"]; set_id:string|null; status:string;
+  rarity:WishBannerSnapshotItem["rarity"]; set_id:string|null; status:string; metadata_json:string;
 }
 interface PoolRow extends ItemRow {
   pool_kind:"OFF_BANNER"|"RARE_POOL"|"COMMON_POOL";
@@ -32,7 +32,7 @@ export async function buildWishBannerSnapshot(
   if(row.set_status!=="ACTIVE")invalid("Wish signature set must be ACTIVE before publishing");
 
   const pieces=(await db.prepare(`
-    SELECT id,wearable_key,display_name,slot,rarity,set_id,status
+    SELECT id,wearable_key,display_name,slot,rarity,set_id,status,metadata_json
     FROM pinoria_wearable_items WHERE set_id=? ORDER BY slot,id
   `).bind(row.signature_set_id).all<ItemRow>()).results.filter((item)=>item.status==="ACTIVE");
   const headwear=pieces.find((item)=>item.slot==="HEADWEAR");
@@ -43,7 +43,7 @@ export async function buildWishBannerSnapshot(
   }
 
   const pools=(await db.prepare(`
-    SELECT w.id,w.wearable_key,w.display_name,w.slot,w.rarity,w.set_id,w.status,p.pool_kind,p.weight
+    SELECT w.id,w.wearable_key,w.display_name,w.slot,w.rarity,w.set_id,w.status,w.metadata_json,p.pool_kind,p.weight
     FROM pinoria_wish_banner_pool_entries p JOIN pinoria_wearable_items w ON w.id=p.wearable_id
     WHERE p.banner_id=? ORDER BY p.pool_kind,p.id
   `).bind(row.id).all<PoolRow>()).results;
@@ -73,6 +73,7 @@ export async function buildWishBannerSnapshot(
   };
   const presentationItem=(item:ItemRow):WishBannerSnapshotItem=>({
     id:item.id,key:item.wearable_key,displayName:item.display_name,slot:item.slot,rarity:item.rarity,
+    layerAssetKey:readLayerAssetKey(item.metadata_json),
   });
   const presentPool=(kind:PoolRow["pool_kind"])=>pools.filter((item)=>item.pool_kind===kind).map(presentationItem);
   return {
@@ -121,6 +122,13 @@ function validatePools(row:BannerRow,pools:PoolRow[],pieces:ItemRow[]):void {
     if(item.pool_kind==="RARE_POOL"&&item.rarity!=="RARE")invalid("Rare pool must contain RARE wearables");
     if(item.pool_kind==="COMMON_POOL"&&item.rarity!=="COMMON")invalid("Common pool must contain COMMON wearables");
   }
+}
+
+function readLayerAssetKey(value:string):string|null{
+  const parsed=JSON.parse(value) as unknown;
+  if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))return null;
+  const candidate=(parsed as Record<string,unknown>).layerAssetKey;
+  return typeof candidate==="string"&&candidate.trim()?candidate.trim():null;
 }
 
 function invalid(message:string):never {

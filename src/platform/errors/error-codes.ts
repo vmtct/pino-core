@@ -68,6 +68,7 @@ export const ErrorCode = {
   PinoriaWishInsufficientEnergySeeds: "PINORIA_WISH_INSUFFICIENT_ENERGY_SEEDS",
   PinoriaWishIdempotencyConflict: "PINORIA_WISH_IDEMPOTENCY_CONFLICT",
   PinoriaWishStateConflict: "PINORIA_WISH_STATE_CONFLICT",
+  PinoriaWishVisitContextInvalid: "PINORIA_WISH_VISIT_CONTEXT_INVALID",
   PinoriaWishRulesUnsupported: "PINORIA_WISH_RULES_UNSUPPORTED",
   PinoriaWishBannerInvalidState: "PINORIA_WISH_BANNER_INVALID_STATE",
   PinoriaWishBannerStaleVersion: "PINORIA_WISH_BANNER_STALE_VERSION",

@@ -5,8 +5,11 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { WishEngine } from "../domain/wish-engine";
+import { buildWishRevealProjection, type WishRevealSubjectSnapshot } from "../domain/wish-reveal";
 import type { WishDrawResult, WishEchoDelta, WishEntropy } from "../domain/wish-types";
 import { CryptoWishEntropy } from "../infrastructure/crypto-wish-entropy";
+import { WishRevealContextRepository } from "../infrastructure/d1/wish-reveal-context-repository";
+import type { WishBannerSnapshot } from "../domain/wish-banner-snapshot";
 import { resolveWishRules } from "./wish-rules-registry";
 import {
   WishRuntimeRepository,
@@ -22,6 +25,8 @@ type EntropyFactory = () => WishEntropy;
 
 export interface DrawPinoriaWishInput {
   studentProfileId: CanonicalId<"student_profile">;
+  centerId: CanonicalId<"center">;
+  visitId: CanonicalId<"student_visit">;
   bannerId: CanonicalId<"pinoria_wish_banner">;
   count: DrawCount;
   idempotencyKeyHash: string;
@@ -30,6 +35,7 @@ export interface DrawPinoriaWishInput {
 
 export class PinoriaWishService {
   readonly #runtime: WishRuntimeRepository;
+  readonly #revealContext: WishRevealContextRepository;
 
   constructor(
     private readonly db: D1Database,
@@ -37,6 +43,7 @@ export class PinoriaWishService {
     private readonly clock: () => Date = () => new Date(),
   ) {
     this.#runtime = new WishRuntimeRepository(db);
+    this.#revealContext = new WishRevealContextRepository(db);
   }
 
   async draw(context: RequestContext, input: DrawPinoriaWishInput): Promise<PersistedWishDrawResult> {
@@ -50,6 +57,8 @@ export class PinoriaWishService {
     const at = this.clock().toISOString();
     const loadedBanner = await this.#runtime.loadBanner(input.bannerId, at);
     if (!loadedBanner) bannerUnavailable();
+    const subject=await this.#revealContext.loadOpen({studentProfileId:input.studentProfileId,centerId:input.centerId,visitId:input.visitId});
+    if(!subject)visitContextInvalid();
     const rules = resolveWishRules(loadedBanner.rulesVersion);
     const runtime = await this.#runtime.loadRuntime(input.studentProfileId, loadedBanner.definition);
     if (!runtime || runtime.walletBalance < input.count) insufficientSeeds();
@@ -78,6 +87,8 @@ export class PinoriaWishService {
       balanceAfter,
       draw,
       persisted,
+      loadedBanner.snapshot,
+      subject,
       at,
     );
 
@@ -102,6 +113,8 @@ export class PinoriaWishService {
     balanceAfter: number,
     draw: WishDrawResult,
     persisted: PersistedWishDrawResult,
+    snapshot: WishBannerSnapshot,
+    subject: WishRevealSubjectSnapshot,
     at: string,
   ): D1PreparedStatement[] {
     const statements: D1PreparedStatement[] = [];
@@ -109,12 +122,12 @@ export class PinoriaWishService {
       INSERT INTO pinoria_wish_draws(
         id,student_profile_id,banner_id,pull_count,seed_spent,rules_version,
         wallet_version_before,pity_version_before,resonance_version_before,
-        wardrobe_version_before,result_json,created_at
-      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+        wardrobe_version_before,result_json,created_at,center_id,visit_id
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     `).bind(
       drawId,input.studentProfileId,input.bannerId,input.count,input.count,draw.rulesVersion,
       runtime.versions.wallet,runtime.versions.pity,runtime.versions.resonance,
-      runtime.versions.wardrobe,JSON.stringify(persisted),at,
+      runtime.versions.wardrobe,JSON.stringify(persisted),at,input.centerId,input.visitId,
     ));
 
     statements.push(this.db.prepare(`
@@ -246,14 +259,16 @@ export class PinoriaWishService {
       ));
     }
 
-    const reveal = revealProjection(drawId,input.bannerId,draw);
+    const revealId=createCanonicalId<"pinoria_wish_outbox_event">();
+    const reveal=buildWishRevealProjection({revealId,drawId,centerId:input.centerId,visitId:input.visitId,subject,snapshot,draw});
     statements.push(this.db.prepare(`
-      INSERT INTO pinoria_wish_outbox_events(id,draw_id,event_type,payload_json,created_at)
-      VALUES(?,?,'WISH_REVEAL_READY',?,?)
-    `).bind(createCanonicalId<"pinoria_wish_outbox_event">(),drawId,JSON.stringify(reveal),at));
+      INSERT INTO pinoria_wish_outbox_events(
+        id,draw_id,event_type,payload_json,created_at,center_id,student_profile_id,visit_id
+      ) VALUES(?,?,'WISH_REVEAL_READY',?,?,?,?,?)
+    `).bind(revealId,drawId,JSON.stringify(reveal),at,input.centerId,input.studentProfileId,input.visitId));
 
     const audit = createAuditEvent(context,"PINORIA_WISH_DRAW_COMMITTED","pinoria_wish_draw",drawId,{
-      studentProfileId:input.studentProfileId,bannerId:input.bannerId,pullCount:input.count,
+      studentProfileId:input.studentProfileId,centerId:input.centerId,visitId:input.visitId,bannerId:input.bannerId,pullCount:input.count,
       seedSpent:input.count,rulesVersion:draw.rulesVersion,
       mythicCount:draw.pulls.filter((pull)=>pull.rarity==="MYTHIC").length,
       featuredCount:draw.pulls.filter((pull)=>pull.featured).length,
@@ -288,27 +303,12 @@ function totalEcho(draw: WishDrawResult): WishEchoDelta {
     mythic:total.mythic+pull.grants.echo.mythic,
   }),{common:0,rare:0,mythic:0});
 }
-function revealProjection(
-  drawId: CanonicalId<"pinoria_wish_draw">,
-  bannerId: CanonicalId<"pinoria_wish_banner">,
-  draw: WishDrawResult,
-) {
-  return {
-    drawId,bannerId,rulesVersion:draw.rulesVersion,
-    pulls:draw.pulls.map((pull)=>({
-      pullIndex:pull.pullIndex,rarity:pull.rarity,source:pull.source,
-      featured:pull.featured,perfectMemory:pull.perfectMemory,
-      resonanceBefore:pull.resonanceBefore,resonanceAfter:pull.resonanceAfter,
-      setProgressAfter:pull.setProgressAfter,
-      wearableIds:pull.grants.wearableIds,
-      variantIds:pull.grants.variantIds,
-      entitlementIds:pull.grants.entitlementIds,
-    })),
-  };
-}
-
 function bannerUnavailable(): never {
   throw new DomainError({code:ErrorCode.PinoriaWishBannerUnavailable,message:"Wish banner is not active",category:"not_found",httpStatus:404});
+}
+
+function visitContextInvalid():never{
+  throw new DomainError({code:ErrorCode.PinoriaWishVisitContextInvalid,message:"Wish draw requires the learner's open Center Visit and canonical character",category:"conflict",httpStatus:409});
 }
 
 function insufficientSeeds(): never {
@@ -335,6 +335,7 @@ function stateConflict(message = "Wish state changed before the draw could commi
 
 function mapCommitError(error: unknown): never {
   const text = String(error);
+  if (text.includes("PINORIA_WISH_VISIT_CONTEXT_INVALID")) visitContextInvalid();
   if (text.includes("PINORIA_WISH_WALLET_CONFLICT") || text.includes("PINORIA_WISH_PITY_CONFLICT")
     || text.includes("PINORIA_WISH_RESONANCE_CONFLICT") || text.includes("PINORIA_WISH_WARDROBE_CONFLICT")
     || text.includes("UNIQUE constraint failed: pinoria_student_wearables")
