@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "environment": "staging",
+  "studentProfileId": "019d2000-0001-7000-8000-000000000001",
+  "parentUserId": "019d2000-0002-7000-8000-000000000001",
+  "guardianRelationshipId": "019d2000-0003-7000-8000-000000000001",
+  "staffMemberId": "019d2000-0006-7000-8000-000000000001",
+  "pianoRepertoireItemId": "019d2000-0007-7000-8000-000000000001",
+  "subscriptionId": "019d2000-0008-7000-8000-000000000001",
+  "repertoireProgressId": "019d2000-0010-7000-8000-000000000001",
+  "studentDisplayName": "Mori Cross-App",
+  "parentDisplayName": "Mori Parent · Cross-App",
+  "pianoItemTitle": "Always With Me · Staging",
+  "achievedMilestoneCount": 3,
+  "totalMilestoneCount": 10
+}
