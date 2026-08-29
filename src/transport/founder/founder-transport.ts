@@ -13,6 +13,7 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
     const wish=new FounderWishBannerService(env.DB);
+    if(method==="GET"&&path==="pinoria/wish/catalog")return ok(await wish.catalog(),context.requestId);
     if(method==="GET"&&path==="pinoria/wish/banners")return ok(await wish.list(),context.requestId);
     if(method==="POST"&&path==="pinoria/wish/banners")return created(await wish.createDraft(context,createDraftInput(body)),context.requestId);
     const validation=/^pinoria\/wish\/banners\/([0-9a-f-]{36})\/validation$/.exec(path);

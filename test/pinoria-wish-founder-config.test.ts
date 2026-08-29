@@ -23,6 +23,15 @@ describe("Founder Pinoria Wish banner publishing",()=>{
     expect((await SELF.fetch("https://core.test/internal/founder/pinoria/wish/banners")).status).toBe(404);
   });
 
+  it("projects the BO Wish catalog without requiring hard-coded IDs",async()=>{
+    const response=await call({method:"GET",path:"pinoria/wish/catalog"});
+    expect(response.status).toBe(200);
+    const catalog=data<{bearers:Array<{id:string;key:string}>;sets:Array<{id:string;bearerId:string}>;wearables:Array<{id:string;rarity:string;metadata:unknown}>}>(response);
+    expect(catalog.bearers).toContainEqual(expect.objectContaining({id:bearerId,key:"aerin-founder"}));
+    expect(catalog.sets).toContainEqual(expect.objectContaining({id:setId,bearerId}));
+    expect(catalog.wearables.map((item)=>item.id)).toEqual(expect.arrayContaining([...signature,off,rare,common]));
+  });
+
   it("creates, validates, snapshots, activates, and retires a banner",async()=>{
     const created=await call({method:"POST",path:"pinoria/wish/banners",body:draftBody("aerin-founder-main","LIMITED_WARDROBE")});
     expect(created.status).toBe(201);
