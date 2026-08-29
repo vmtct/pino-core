@@ -4,7 +4,7 @@ document_type: CODEX_HANDOFF
 feature_id: piner-home-scene
 spec_status: APPROVED
 implementation_status: NOT_STARTED
-handoff_status: BLOCKED_BY_PREREQUISITES
+handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: F0 read-only implementation handoff subordinate to Piner Home Scene and ADR 0029
 authority_note: This handoff specifies deterministic composition only; source domains retain business truth.
@@ -21,16 +21,18 @@ Define the smallest deterministic Core-owned Home projection needed for the firs
 
 Home remains a read composition layer. It never creates Membership, Booking, Attendance, Journey, Collection, entitlement, or learner progress truth.
 
-This handoff is technically specified but remains **blocked by prerequisites**. It does not authorize runtime implementation until the required source-domain contracts are locally integrated on current main.
+Founder approved the F0 scope reduction on **2026-08-29**: Priority 2 `FRESH_LEARNER_OUTCOME` is explicitly deferred until a canonical learner-visible outcome owner is implemented. The canonical full Home priority model remains unchanged, but F0 may implement Priorities 0, 1, 3, 4, and 5 now.
+
+Current-main prerequisite audit is complete for that reduced F0 scope, so this handoff is **READY_FOR_CODEX** for the bounded read-only implementation described below.
 
 ## Scope
 
-Once prerequisites are satisfied, Codex may implement:
+Under the Founder-approved reduced F0 scope, Codex may implement:
 
 1. a typed Home resolver for one authorized Student;
 2. a private Parent/member transport route on `ParentMemberControlPlane`;
 3. server-side Parent -> Student authorization per request;
-4. bounded candidate adapters for recovery, confirmed physical touchpoint, fresh learner-visible outcome, Path continuation, Explore/return, and retained value;
+4. bounded candidate adapters for recovery, confirmed physical touchpoint, Path continuation, Explore/return, and retained value;
 5. deterministic priority and tie-break behavior;
 6. explicit source-completeness/degraded handling;
 7. one-primary-action output plus bounded secondary context;
@@ -63,7 +65,7 @@ This handoff does not authorize:
 
 ## Dependencies and prerequisites
 
-Implementation is blocked until current main proves:
+The reduced F0 scope requires current main to prove:
 
 1. `member-authentication` provides the canonical full Parent session and Guardian-based Student authorization path;
 2. `recurring-learning-commercial-spine` exposes the canonical current commercial/access read needed by Home;
@@ -72,7 +74,9 @@ Implementation is blocked until current main proves:
 5. learner-visible outcome ownership/curation semantics are available if Priority 2 is included in the implementation slice;
 6. Piner member-experience transport/composition boundary remains private and fail-closed.
 
-This handoff must be re-audited against exact current main immediately before promotion to `READY_FOR_CODEX`.
+Founder decision for F0: prerequisite 5 is intentionally removed from this implementation slice. Priority 2 is not treated as an unavailable source and therefore does not force F0 Home into `DEGRADED`. It is absent from the F0 resolver source set until a separately governed learner-visible outcome owner becomes available.
+
+Fresh current-main audit on 2026-08-29 confirmed prerequisites 1-4 and 6 for the reduced slice: canonical Parent/Student authorization, recurring-learning commercial spine, PianoHouse-first Journey member read, Delivery/Participation/Open Studio foundations, and the private member control-plane boundary are locally available.
 
 ## Module and ownership boundary
 
@@ -125,7 +129,7 @@ Canonical v1 order from the parent spec:
 
 0. `RECOVERY`
 1. `CONFIRMED_PHYSICAL_TOUCHPOINT`
-2. `FRESH_LEARNER_OUTCOME`
+2. `FRESH_LEARNER_OUTCOME` — **reserved/deferred in F0; no candidate adapter is registered**
 3. `PATH_CONTINUATION`
 4. `EXPLORE_RETURN`
 5. `RETAINED_VALUE`
@@ -134,7 +138,9 @@ The resolver returns at most one primary action.
 
 ### Safety rule for incomplete sources
 
-The resolver may select a candidate at priority `P` only when every source capable of producing a candidate with priority **higher than P**, plus the source producing the selected candidate, is `COMPLETE` for the same authorized Student/evaluation context.
+The resolver may select a candidate at priority `P` only when every **registered source in the active resolver version** capable of producing a candidate with priority higher than `P`, plus the source producing the selected candidate, is `COMPLETE` for the same authorized Student/evaluation context.
+
+For F0, Priority 2 is intentionally not registered. Its absence is an approved scope reduction, not source failure, so it does not block Priority 3+ resolution and must not be represented as `UNAVAILABLE`. When Priority 2 is later introduced, it becomes subject to the same completeness rule without changing the surrounding priority order.
 
 If an unavailable source could legally outrank the proposed action, Home must not silently fall through to the lower-priority action. It returns a bounded neutral/degraded scene instead.
 
@@ -162,7 +168,7 @@ interface MemberHomeSceneProjection {
   primaryAction: HomePrimaryAction | null;
   nextTouchpoint: HomeTouchpointSummary | null;
   journey: HomeJourneySummary | null;
-  recentOutcome: HomeOutcomeSummary | null;
+  recentOutcome: HomeOutcomeSummary | null; // always null in F0 while Priority 2 is deferred
   asOf: string;
   resolverVersion: string;
 }
@@ -193,7 +199,7 @@ Priority eligibility follows the approved parent-spec policy:
 
 - confirmed/committed physical touchpoint may become primary only within 4 hours of canonical start time;
 - `PENDING` is never promoted as confirmed;
-- learner-visible outcome is fresh for 24 hours from owner publication/curation time, not raw Evidence upload time;
+- Priority 2 learner-visible outcome freshness remains reserved at 24 hours from owner publication/curation time, but no Priority 2 adapter is active in F0;
 - active Path continuation remains Path-native;
 - Explore/return must come from canonical owner eligibility/access state;
 - retained value never implies current paid access.
@@ -234,10 +240,12 @@ Resolver input includes a Core-generated evaluation instant `now`.
 
 All comparisons use canonical timestamps from owning domains. UI-formatted dates are never parsed back into business time.
 
-Approved v1 windows:
+Approved full-model windows:
 
 - physical touchpoint promotion: `4 hours` before canonical start;
 - fresh learner-visible outcome: `24 hours` after canonical learner-visible publication/curation.
+
+The F0 resolver applies the 4-hour rule. It preserves the 24-hour policy in contract/versioning but does not evaluate it until Priority 2 is introduced.
 
 Home itself stores no lifecycle state. Pause/end/re-entry semantics come from the commercial owner; Journey/history access comes from their owners.
 
@@ -261,11 +269,13 @@ Future policy edits, if materialized through Policy Center, use that owner's aud
 
 The following are approved presentation policy from the parent spec:
 
-- priority order 0 through 5;
+- canonical priority order 0 through 5;
 - 4-hour physical promotion window;
 - 24-hour fresh-outcome window;
 - at most one primary action;
 - pending commitment never masquerades as confirmed.
+
+Founder-approved F0 resolver scope is `0 -> 1 -> 3 -> 4 -> 5`, with Priority 2 reserved but inactive. This is a versioned scope choice, not a renumbering or policy inversion.
 
 This handoff does not introduce a new Policy Center implementation. Until separately governed, these values may be versioned resolver constants tied to `resolverVersion`.
 
@@ -321,22 +331,23 @@ At minimum:
 2. at most one primary action exists;
 3. unauthorized sibling/Student fails before source reads;
 4. sibling switching never reuses another learner's candidates;
-5. confirmed physical touchpoint inside 4h outranks fresh outcome/Journey;
+5. confirmed physical touchpoint inside 4h outranks Journey/Explore/retained-value candidates;
 6. touchpoint outside 4h remains secondary and does not outrank a valid higher eligible class;
 7. `PENDING` touchpoint never resolves as confirmed primary;
-8. fresh learner-visible outcome inside 24h outranks Path continuation;
-9. raw Evidence upload without learner-visible publication cannot create Priority 2;
-10. expired fresh outcome no longer outranks Journey;
-11. Path continuation remains Path-native and Home does not fabricate generic mastery;
-12. Explore candidate cannot invent passes/capacity/eligibility;
-13. one unavailable source capable of outranking the proposed candidate forces `DEGRADED`, not lower-priority fallback;
-14. `COMPLETE + []` is distinguishable from `UNAVAILABLE`;
-15. all complete + no candidates returns `NEUTRAL`;
-16. tie-breaks are deterministic and never browser/order/random based;
-17. Home read creates no business mutation/audit row;
-18. member DTO/logging exposes no staff-only Evidence/Assessment or auth token;
-19. private control plane still fails closed for unrelated Core routes;
-20. full feature-contract/module-boundary verification passes.
+8. F0 does not query raw Evidence/Collection/outcome sources and always returns `recentOutcome: null`;
+9. the intentionally deferred Priority 2 source is absent, not `UNAVAILABLE`, so valid Path continuation may still resolve;
+10. Path continuation remains Path-native and Home does not fabricate generic mastery;
+11. Explore candidate cannot invent passes/capacity/eligibility;
+12. one unavailable **registered** source capable of outranking the proposed candidate forces `DEGRADED`, not lower-priority fallback;
+13. `COMPLETE + []` is distinguishable from `UNAVAILABLE`;
+14. all registered sources complete + no candidates returns `NEUTRAL`;
+15. tie-breaks are deterministic and never browser/order/random based;
+16. Home read creates no business mutation/audit row;
+17. member DTO/logging exposes no staff-only Evidence/Assessment or auth token;
+18. private control plane still fails closed for unrelated Core routes;
+19. full feature-contract/module-boundary verification passes.
+
+Priority 2 freshness/publication tests are deferred to the later learner-visible outcome adapter slice.
 
 ## Validation commands
 
@@ -382,13 +393,14 @@ Stop rather than invent behavior when:
 
 ## Definition of Done
 
-After prerequisites are explicitly satisfied, F0 Home is implementation-complete only when:
+For the Founder-approved reduced scope, F0 Home is implementation-complete only when:
 
 - one typed deterministic Core Home resolver exists;
 - one private member Student Home endpoint exists;
 - Parent -> Student authorization is server-enforced per read;
 - source completeness is explicit;
-- priority order and 4h/24h rules are tested;
+- active F0 priority order `0 -> 1 -> 3 -> 4 -> 5` and the 4h physical rule are tested;
+- Priority 2 remains explicitly reserved/inactive and `recentOutcome` remains null without querying raw Evidence;
 - at most one primary action is returned;
 - unknown higher-priority truth causes degraded/neutral behavior rather than fabricated fallback;
 - no Home-owned business persistence exists;
@@ -399,17 +411,17 @@ After prerequisites are explicitly satisfied, F0 Home is implementation-complete
 
 ## Independent audit
 
-Before promotion from `BLOCKED_BY_PREREQUISITES` to `READY_FOR_CODEX`, independently audit:
+Promotion audit completed on 2026-08-29 for the reduced F0 scope. The implementation/audit must continue to verify:
 
 - current-main member auth and Guardian authorization;
 - recurring-learning commercial read contract;
 - current Journey member projection;
 - delivery/Open Studio commitment semantics;
-- learner-visible outcome publication ownership;
+- learner-visible outcome publication ownership remains intentionally deferred and is not queried by F0;
 - candidate source-completeness semantics;
 - deterministic tie-breaks and resolver policy version;
 - module boundaries and no cross-module SQL;
 - sibling-isolation, degraded mode, redaction, and no-store behavior;
 - active migration stream status.
 
-Promotion requires a fresh registry change on current main. This document alone does not authorize code while blocked.
+The registry is promoted with this handoff to `READY_FOR_CODEX`. Priority 2 remains outside implementation authority until a later explicit handoff adds its owner adapter.
