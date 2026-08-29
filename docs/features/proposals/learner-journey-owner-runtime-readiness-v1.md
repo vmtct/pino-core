@@ -128,14 +128,18 @@ The private member transport remains responsible for full Parent-session resolut
 
 The DTO continues to follow the approved F0 handoff: `READY | NO_ACTIVE_JOURNEY`, `journeys[]`, Path identity, definition id/version, grammar, focus, grammar-native progress, last recognized time and server `asOf`.
 
-## Required Path coverage decision
+## Founder Path coverage decision — 2026-08-29
 
-Before promotion, Founder/curriculum review must explicitly choose one of these rollout rules:
+Founder approved **PATH_BY_PATH_WITH_EXPLICIT_SUPPORT** for Piner F0.
 
-- **ALL_LIVE_PATHS_FOR_F0** — F0 does not integrate until every currently live PINO Path has an approved definition/progress adapter; or
-- **PATH_BY_PATH_WITH_EXPLICIT_SUPPORT** — Core may return a bounded supported/unsupported canonical state per Path while adapters roll out, without inventing Journey state for unsupported Paths.
+Runtime consequences are mandatory:
 
-This proposal does not choose that product rollout rule on behalf of the Founder.
+- Core may ship a Path adapter independently when its owner definition/progress contract is exact;
+- every Student-relevant current Path must return an explicit `SUPPORTED` or `UNSUPPORTED` support state;
+- an unsupported Path must never be collapsed into `NO_ACTIVE_JOURNEY`;
+- Piner must not fill unsupported state from fixtures, Notion, Attendance inference, sibling data or another Path's grammar;
+- unsupported Paths remain visible as bounded canonical state while their adapters are implemented;
+- the first implementation may therefore support PianoHouse without inventing Little Piner Piano levels that are still unsettled.
 
 ## Required implementation-readiness evidence
 

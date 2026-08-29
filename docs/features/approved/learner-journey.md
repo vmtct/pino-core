@@ -89,6 +89,14 @@ Approved current directions include:
 
 Current settled numeric/content baselines may seed the first versioned definitions during technical readiness. Values explicitly still under curriculum design remain unset and must not be invented. In particular, Little Piner Piano exact level count remains open until the corresponding definition is confirmed.
 
+## Piner F0 Path rollout decision — 2026-08-29
+
+Founder approved **PATH_BY_PATH_WITH_EXPLICIT_SUPPORT**. Piner F0 does not wait for every live Path to have an adapter. A Path may become member-readable when its own definition/progress authority is exact.
+
+For every Student-relevant current Path, Core must explicitly report whether Journey projection is `SUPPORTED` or `UNSUPPORTED`. Unsupported is canonical state, not an error and not `NO_ACTIVE_JOURNEY`. No consumer may substitute prototype fixtures, Notion, Attendance inference, sibling state, or another Path's progression grammar.
+
+The first adapter may be PianoHouse because its repertoire/milestone owner runtime already exists. Other Paths remain explicitly unsupported until their own adapter contract is approved and implemented.
+
 ## Versioned Journey definitions
 
 Journey definitions are versioned curriculum definitions.
