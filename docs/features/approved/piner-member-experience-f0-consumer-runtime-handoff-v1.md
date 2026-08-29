@@ -4,7 +4,7 @@ document_type: CODEX_HANDOFF
 feature_id: piner-member-experience
 spec_status: APPROVED
 implementation_status: NOT_STARTED
-handoff_status: BLOCKED_BY_PREREQUISITES
+handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Piner Member Experience spec and Piner Slice F0 readiness plan
 parent_spec: docs/features/approved/piner-member-experience.md
@@ -20,7 +20,7 @@ The target loop remains:
 
 `Parent PIN -> authorized Parent/Student -> Piner Home -> Journey -> canonical next action -> owning action surface -> refresh from Core`
 
-This handoff is intentionally `BLOCKED_BY_PREREQUISITES`. It freezes the consumer contract and migration path for the existing branch-only Piner work, but does not authorize merging `pino-web` Piner source into the auto-deploying production `main` branch.
+This handoff is `READY_FOR_CODEX` after the 2026-08-29 prerequisite re-check recorded in `piner-member-experience-f0-readiness-audit-2026-08-29.md`. It authorizes F0 implementation only and does not authorize merging Piner source into the auto-deploying production `pino-web/main` branch.
 
 ## Scope
 
@@ -55,7 +55,7 @@ This F0 handoff does not authorize:
 
 ## Dependencies and prerequisites
 
-Promotion from `BLOCKED_BY_PREREQUISITES` to `READY_FOR_CODEX` requires all of the following to be re-checked on then-current main branches:
+The 2026-08-29 readiness audit re-checked all of the following against then-current main branches and the isolated non-production topology:
 
 1. `member-authentication` exposes the canonical Parent PIN/session + Guardian-authorized Student contracts required by F0.
 2. `recurring-learning-commercial-spine` is locally integrated for the commercial/access facts consumed by Home/action projections.

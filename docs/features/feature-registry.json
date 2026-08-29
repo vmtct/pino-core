@@ -441,7 +441,8 @@
       "specPath": "docs/features/approved/piner-member-experience.md",
       "supplementalPaths": [
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md",
-        "docs/features/approved/piner-cluster-technical-readiness-plan-v1.md"
+        "docs/features/approved/piner-cluster-technical-readiness-plan-v1.md",
+        "docs/features/approved/piner-member-experience-f0-readiness-audit-2026-08-29.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "NOT_STARTED",
@@ -453,9 +454,9 @@
         "docs/adr/0029-learner-delivery-greenfield-ontology.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "READY_WITH_PREREQUISITES",
+      "readinessStatus": "READY_FOR_CODEX",
       "handoffPath": "docs/features/approved/piner-member-experience-f0-consumer-runtime-handoff-v1.md",
-      "handoffStatus": "BLOCKED_BY_PREREQUISITES",
+      "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [
         {
           "featureId": "member-authentication",
