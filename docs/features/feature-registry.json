@@ -570,9 +570,9 @@
         "docs/adr/0029-learner-delivery-greenfield-ontology.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "READY_WITH_PREREQUISITES",
+      "readinessStatus": "READY_FOR_CODEX",
       "handoffPath": "docs/features/approved/piner-home-scene-f0-read-runtime-handoff-v1.md",
-      "handoffStatus": "BLOCKED_BY_PREREQUISITES",
+      "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [
         {
           "featureId": "member-authentication",

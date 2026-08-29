@@ -5,7 +5,7 @@ document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: Founder-approved future Piner Home projection and prioritization contract
 surfaces: piner, pino-core, pino-team-os
@@ -94,6 +94,17 @@ Rules:
 - freshness starts from the owning-domain learner-visible publication/curation time, not raw Evidence upload time or client render time;
 - Home never auto-curates Evidence merely to create freshness;
 - after the 24-hour freshness window, ordinary Path continuation regains priority unless a stronger condition exists.
+
+### Founder-approved F0 scope reduction — 2026-08-29
+
+To unblock the first production-shaped Piner loop without fabricating learner outcomes, Founder approved deferring Priority 2 from the F0 resolver implementation.
+
+- The canonical full priority order remains `0 -> 1 -> 2 -> 3 -> 4 -> 5`.
+- F0 registers only Priorities `0, 1, 3, 4, 5`.
+- Priority 2 has no F0 source adapter and is not treated as an unavailable dependency.
+- F0 must not read raw Evidence/Classroom Diary/Attendance and reinterpret it as a fresh learner outcome.
+- `recentOutcome` remains null in the F0 Home DTO.
+- A later learner-visible outcome/Collection owner may add Priority 2 under a separate governed adapter handoff without changing the surrounding resolver architecture.
 
 ### Priority 3 — active Path continuation
 
@@ -332,7 +343,7 @@ Requirements:
 
 ## Technical Readiness
 
-Approved behavior is **not yet handoff-ready**.
+The reduced F0 read slice is **handoff-ready** under `piner-home-scene-f0-read-runtime-handoff-v1.md`. The full Home model still retains deferred Priority 2 until its owning learner-visible outcome contract is implemented.
 
 Technical readiness must define:
 
