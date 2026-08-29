@@ -614,7 +614,7 @@
         "docs/features/proposals/learner-journey-owner-runtime-readiness-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -624,9 +624,9 @@
         "docs/features/approved/tos-access-control.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "READY_WITH_PREREQUISITES",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/learner-journey-f0-read-runtime-handoff-v1.md",
-      "handoffStatus": "BLOCKED_BY_PREREQUISITES",
+      "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [
         {
           "featureId": "tos-access-control",

@@ -3,8 +3,8 @@ title: Learner Journey F0 Member Read Runtime Handoff v1
 document_type: CODEX_HANDOFF
 feature_id: learner-journey
 spec_status: APPROVED
-implementation_status: NOT_STARTED
-handoff_status: BLOCKED_BY_PREREQUISITES
+implementation_status: PARTIAL
+handoff_status: READY_FOR_CODEX
 canonical_repo: pino-core
 authority: F0 read-only implementation handoff subordinate to Learner Journey, ADR 0029, and the learner-delivery greenfield readiness plan
 parent_spec: docs/features/approved/learner-journey.md
@@ -16,7 +16,7 @@ parent_spec: docs/features/approved/learner-journey.md
 
 Define the smallest canonical Journey read contract required by Piner Slice F0 without creating a parallel learner-progress store or competing with the active learner-delivery migration stream.
 
-This handoff is technically bounded but **blocked by prerequisites**. It does not authorize runtime implementation until the canonical learner-delivery foundations named below are locally integrated and the Journey persistence owner contract is resolved from current main.
+The prerequisite audit is complete for the first Path adapter. This handoff now authorizes the bounded **PianoHouse F0 member-read implementation** under the Founder-approved `PATH_BY_PATH_WITH_EXPLICIT_SUPPORT` rollout rule. Other Path adapters remain unsupported until their own definition/progress contracts are exact.
 
 The F0 goal is:
 
@@ -26,7 +26,7 @@ The projection must be sufficient for Piner to show the learner's current Journe
 
 ## Scope
 
-Once prerequisites are satisfied, Codex may implement only this read slice:
+Codex may implement only this read slice:
 
 1. a typed Core application read service for one authorized Student's current Journey projection;
 2. a Parent/member transport route on the private `ParentMemberControlPlane`;
@@ -63,25 +63,32 @@ This handoff does not authorize:
 
 ## Dependencies and prerequisites
 
-Implementation remains blocked until all of the following are true on the implementation branch's current-main lineage:
+The current-main prerequisite audit is satisfied for the PianoHouse-first F0 read:
 
-1. `member-authentication` Parent session + Guardian-based Student authorization remains at least `DOMAIN_CONTRACT_AVAILABLE` and the private member control-plane boundary remains intact;
-2. `tos-access-control` is locally integrated for later privileged Journey mutations, even though this F0 slice is Parent-read-only;
-3. the ADR-0029 learner-delivery greenfield runtime foundations needed to resolve Student, Path, Syllabus/definition context, Session/Participation/Attendance provenance, and recurring-learning identity are locally integrated from their owning slices;
-4. the Journey owning persistence/definition contract has been approved against the post-greenfield schema rather than inferred from legacy tables;
-5. current-main module boundaries expose typed owning-module contracts instead of requiring Journey to query another module's D1 adapter directly.
+1. `member-authentication` provides full Parent session validation plus Guardian-based Student re-authorization;
+2. `tos-access-control` remains locally integrated for future privileged Journey mutations, although this slice is read-only;
+3. ADR-0029 learner-delivery commercial, Path, Session, Participation/Attendance and Piano content/progression foundations are locally integrated;
+4. `recurring-learning-commercial-spine` is reconciled to `IMPLEMENTED / LOCAL_INTEGRATED`;
+5. PianoHouse definition/progress authority is exact on current main: Catalog owns immutable/versioned Piano progression profiles and repertoire items, while Learning Progress owns Student repertoire progress and recognized milestone achievements;
+6. typed owner-module application ports are available, so `learner-journey` does not query another module's tables or import another module's persistence adapter.
 
-The active Notion/greenfield migration stream may advance independently. This handoff must be rebased and re-audited against the exact resulting schema before implementation begins.
+Founder approved `PATH_BY_PATH_WITH_EXPLICIT_SUPPORT` on 2026-08-29. PianoHouse is the first supported adapter. ArtChitect, Little Piner Art and Little Piner Piano remain explicit unsupported current-Path states until their own adapters are approved and implemented.
 
 ## Module and ownership boundary
 
-`learner-journey` owns Journey definitions, durable Journey/progress facts, Path-native interpretation, and the member Journey projection.
+`learner-journey` owns the member Journey projection contract and Path-adapter composition. It does **not** create a second Piano progress ledger.
 
-Identity owns Parent, Guardian relationship, and Student identity. Catalog/delivery/participation own their respective canonical facts. Journey may consume those facts through typed application contracts; it must not import another module's D1 adapter or issue convenience SQL against another module's tables.
+For the first adapter:
 
-Piner owns presentation only. It may select an active Student locally for navigation, but every protected Journey request must re-authorize that Student in Core.
+- Identity owns Parent, Guardian relationship and Student identity;
+- Membership owns current commercial Path context and exposes current active Path ids through a typed application port;
+- Catalog owns Path identity, Piano repertoire items and immutable/versioned Piano progression profiles;
+- Learning Progress owns `student_repertoire_progress` and `piano_milestone_achievements`;
+- Journey adapts those owner facts into the member-safe `REPERTOIRE_PIECE` projection.
 
-The private `ParentMemberControlPlane` may expose the Journey read route. It must not broaden into the default Core HTTP router or grant Piner access to unrelated Core surfaces.
+Journey must not import another module's D1 adapter or issue convenience SQL against another module's tables. The source-native Piano progress id is the PianoHouse F0 `journeyId`; the Piano progression profile id/version is its definition provenance.
+
+Piner owns presentation only. It may select an active Student locally for navigation, but every protected Journey request re-authorizes that Student in Core. The private `ParentMemberControlPlane` exposes the Journey read and must not broaden into the default Core HTTP router for this Piner service-binding use case.
 
 ## Canonical model and contracts
 
@@ -99,98 +106,70 @@ Caller-supplied Parent ids, Journey ids, Path ids, levels, definition versions, 
 
 ### F0 member Journey projection
 
-The F0 DTO is intentionally read-oriented and presentation-safe:
+The F0 DTO is read-oriented and presentation-safe. It includes explicit current-Path support state so unsupported adapters cannot masquerade as an empty supported Journey:
 
 ```ts
-type MemberJourneyState = "READY" | "NO_ACTIVE_JOURNEY";
-
-type JourneyGrammar =
-  | "ATTENDANCE_CHECKPOINT"
-  | "SKILL_TOPOLOGY"
-  | "REPERTOIRE_PIECE"
-  | "PATH_NATIVE";
+type MemberJourneyState = "READY" | "NO_ACTIVE_JOURNEY" | "NO_SUPPORTED_PATH";
+type JourneySupportState = "SUPPORTED" | "UNSUPPORTED";
+type JourneyUnsupportedReason = "ADAPTER_NOT_IMPLEMENTED";
 
 interface MemberJourneyProjection {
   state: MemberJourneyState;
-  student: {
-    id: StudentProfileId;
-    displayName: string;
-  };
+  student: { id: StudentProfileId; displayName: string };
+  paths: MemberJourneyPathProjection[];
   journeys: MemberJourneySummary[];
-  asOf: string; // server-generated canonical instant
+  asOf: string;
 }
 
-interface MemberJourneySummary {
-  journeyId: JourneyId;
-  path: {
-    id: PathProgramId;
-    key: string;
-    displayName: string;
-  };
-  definition: {
-    id: JourneyDefinitionId;
-    version: number;
-  };
-  track: null | {
-    id: string;
-    displayName: string;
-  };
-  grammar: JourneyGrammar;
-  focus: {
-    id: string;
-    label: string;
-    note: string | null;
-  };
-  progress: JourneyProgressProjection;
+interface MemberJourneyPathProjection {
+  path: { id: PathProgramId; key: string; displayName: string };
+  support: JourneySupportState;
+  unsupportedReason: JourneyUnsupportedReason | null;
+  journeys: MemberJourneySummary[];
+}
+
+interface PianoHouseJourneySummary {
+  journeyId: StudentRepertoireProgressId;
+  path: { id: PathProgramId; key: string; displayName: string };
+  definition: { owner: "PIANO_PROGRESSION_PROFILE"; id: PianoProgressionProfileId; version: number };
+  track: null;
+  grammar: "REPERTOIRE_PIECE";
+  focus: { id: PianoRepertoireItemId; label: string; note: null };
+  progress: RepertoirePieceProgressProjection;
   lastRecognizedAt: string | null;
 }
 ```
 
-`JourneyProgressProjection` must be a discriminated union owned by Journey. It may expose only facts meaningful for the Path grammar. Examples:
+For PianoHouse, only `ACTIVE` per-piece `StudentRepertoireProgress` is a current Journey. `COMPLETED` and `STOPPED` progress remain vested source history but do not appear as current Journey summaries. No global Piano Student level or cross-Path percentage exists.
 
-- `ATTENDANCE_CHECKPOINT`: current checkpoint and an attended-session counter only where the versioned Path definition actually uses that counter;
-- `SKILL_TOPOLOGY`: active/recognized topology nodes, not a fabricated percentage unless the definition explicitly owns such a metric;
-- `REPERTOIRE_PIECE`: current repertoire item plus the recognized per-piece level/checkpoint; never a global Piano Student level;
-- `PATH_NATIVE`: a versioned Path adapter projection when none of the first three grammars is semantically correct.
+Member projection also respects Catalog member visibility: only `PUBLISHED` Piano repertoire items may appear in the current Journey DTO. Active progress tied to a non-member-visible catalog item is not exposed as learner-facing Journey state.
 
-The implementation must define the exact TypeScript union from the approved post-greenfield Journey definition model. It must not invent unsettled curriculum values. In particular, Little Piner Piano's exact level count remains unset until its owning definition is approved.
+Current Path relevance comes from active Subscription truth through Membership's typed current-Path read. An active current Path whose adapter is not implemented appears as `UNSUPPORTED / ADAPTER_NOT_IMPLEMENTED`.
 
-### Empty state
+### Empty and unsupported states
 
-For an authenticated Parent who is authorized for the Student but has no active/current Journey fact:
+For an authorized Student with no current active Journey on a supported current Path, return `NO_ACTIVE_JOURNEY`. For a Student whose current Paths are all unsupported by the current rollout, return `NO_SUPPORTED_PATH`; do not collapse this into empty Journey. If the Student has no current commercial Paths, `NO_ACTIVE_JOURNEY` with empty `paths` and `journeys` is canonical.
 
-```json
-{
-  "data": {
-    "state": "NO_ACTIVE_JOURNEY",
-    "student": { "id": "<canonical-id>", "displayName": "..." },
-    "journeys": [],
-    "asOf": "<server-instant>"
-  }
-}
-```
-
-This is a successful canonical empty state. Piner must not fill it from fixtures, historical prototype state, Attendance, Notion, or sibling data.
+Piner must not fill any of these states from fixtures, historical prototype state, Attendance, Notion, sibling data or another Path grammar.
 
 ### Multiple Paths
 
-A Student may have multiple current Journeys. The response therefore returns `journeys[]`; the server does not collapse them into one cross-program level. Ordering must be deterministic from canonical Path/Journey metadata defined during implementation readiness, not browser insertion order.
+A Student may have multiple current Paths. `paths[]` reports each current Path independently and `journeys[]` flattens only supported current Journey summaries. Ordering is deterministic from canonical Path code/id and Piano repertoire sort/start/id metadata, never browser insertion order.
 
 ## Persistence and migration
 
-**No persistence or migration is authorized by this F0 read handoff.**
+**No new Journey persistence or migration is required or authorized for the PianoHouse F0 adapter.**
 
-The projection must read canonical Journey persistence created by the eventual Journey owner implementation after the ADR-0029 learner-delivery greenfield schema is locally integrated.
+The adapter uses source-native canonical owner persistence already locally integrated:
 
-Before code starts, the implementation PR must identify:
+- definition provenance: `piano_progression_profiles.id/version`;
+- repertoire focus: `piano_repertoire_items`;
+- learner Journey identity/current state: `student_repertoire_progress.id/status`;
+- recognized progress/provenance: active `piano_milestone_achievements`.
 
-- exact Journey definition/progress tables or owning repository interfaces;
-- stable canonical ids and definition-version provenance;
-- indexes required for bounded Student reads;
-- how current Journey state is distinguished from vested history;
-- how Session/Participation/Attendance source provenance is consumed without re-owning those tables.
+The application-level Journey envelope is a read projection, not a persisted competing source of truth. Future Path adapters may require their own approved owner persistence; such work is outside this PianoHouse-first handoff and must not be inferred from this DTO.
 
-If satisfying the DTO would require creating Journey tables, copying a legacy migration, or querying disposable/pre-greenfield learner tables, stop and produce the owning persistence handoff first.
+If a future adapter would require copying legacy tables, querying Notion as authority, inventing curriculum values, or duplicating owner progress truth, stop and produce that Path's owner handoff first.
 
 ## Access and trust boundary
 
@@ -284,7 +263,8 @@ Stable member-facing outcomes:
 - `401` — invalid/expired/revoked Parent session;
 - `403` — Parent is not currently authorized for the requested Student;
 - `400` — malformed/non-canonical Student id;
-- `200 + NO_ACTIVE_JOURNEY` — authorized Student has no active/current Journey projection;
+- `200 + NO_ACTIVE_JOURNEY` — authorized Student has no active/current Journey on a supported current Path (or no current commercial Path);
+- `200 + NO_SUPPORTED_PATH` — the Student has current commercial Path state, but all current Path adapters are explicitly unsupported in this rollout;
 - `503` — required canonical Journey/definition/owning-module dependency is unavailable;
 - `500` with private diagnostics — invariant violation such as incompatible persisted definition/progress provenance. Do not downgrade integrity failures into fabricated empty state.
 
@@ -296,20 +276,18 @@ Every response carries a request/correlation id and `Cache-Control: no-store`. O
 
 At minimum:
 
-1. valid Parent + authorized Student + one canonical Journey returns `READY`;
-2. authorized Student with no active Journey returns `NO_ACTIVE_JOURNEY` and `journeys: []`;
-3. Parent A cannot read Parent B's Student even if the Student id is known;
-4. sibling switching re-authorizes each Student independently and never leaks the prior sibling projection;
-5. invalid/expired/revoked session fails before Journey lookup;
-6. malformed Student id fails closed;
-7. multiple Path Journeys stay separate and deterministically ordered;
-8. PianoHouse repertoire progress remains per-piece and cannot produce a global learner Piano level;
-9. Attendance alone cannot manufacture recognized mastery for grammars that require another recognition rule;
-10. definition-version provenance is preserved in the DTO;
-11. dependency failure returns stable degraded error and never fixture/Notion/prototype data;
-12. private member control-plane route cannot reach unrelated Core routes;
-13. response/cache/logging tests prove no session token, PIN, raw Evidence, or staff-only Assessment note leakage;
-14. full repository module-boundary and feature-contract verification remains green.
+1. valid Parent + authorized Student + active PianoHouse per-piece progress returns `READY`;
+2. PianoHouse definition provenance is the canonical progression profile id/version and `journeyId` is the source `student_repertoire_progress.id`;
+3. supported PianoHouse with no active progress returns `NO_ACTIVE_JOURNEY`;
+4. unsupported-only current Path returns `NO_SUPPORTED_PATH` plus explicit `UNSUPPORTED / ADAPTER_NOT_IMPLEMENTED`;
+5. mixed supported/unsupported Paths remain separate and deterministically ordered;
+6. completed/stopped Piano progress, progress without a current active Subscription, and non-`PUBLISHED` repertoire items are not current member Journeys;
+7. Parent A cannot read Parent B's Student, and sibling switching re-authorizes each Student independently;
+8. invalid/expired/revoked session fails before Journey lookup and malformed Student id fails closed;
+9. PianoHouse remains per-piece with no global learner Piano level or fabricated percentage;
+10. member DTO omits staff-only assessment notes, assessor ids, PINs and session tokens;
+11. private member control-plane dispatch stays allowlisted and responses remain `no-store` with request id propagation;
+12. full repository typecheck, feature governance, module-boundary and test verification stays green.
 
 ## Validation commands
 
@@ -329,9 +307,9 @@ No remote D1 command is part of this handoff's validation.
 
 ## Rollout and rollback safety
 
-This handoff is read-only and blocked before implementation. A future implementation PR must be source-validated locally before any integration deployment.
+This handoff is read-only. The PianoHouse implementation PR must be source-validated locally before any integration deployment.
 
-Rollout order after prerequisites become satisfied:
+Rollout order:
 
 1. implement Core application read service and tests;
 2. extend the private member control plane with the single Journey route;
@@ -344,10 +322,10 @@ Rollback before production is source revert. No data rollback exists because thi
 
 ## Codex stop conditions
 
-Stop and report instead of implementing if any of these remain true:
+Stop and report instead of expanding this implementation if any of these become true:
 
-- the ADR-0029 learner-delivery target schema/contracts needed by Journey are still being rewritten or are not locally integrated;
-- Journey persistence ownership is unresolved;
+- the ADR-0029 learner-delivery target schema/contracts consumed by the PianoHouse adapter are no longer locally integrated;
+- PianoHouse definition/progress ownership is no longer exact or would require duplicate Journey persistence;
 - implementation would need to copy/query legacy Journey/learner tables or Notion as authority;
 - Path progression values required by the code are not Founder/curriculum-approved;
 - the member read would bypass current Parent -> Student authorization;
@@ -359,13 +337,13 @@ Stop and report instead of implementing if any of these remain true:
 
 ## Definition of Done
 
-This handoff becomes implementation-complete only when, after prerequisites are explicitly satisfied:
+This PianoHouse-first F0 slice becomes implementation-complete when:
 
 - one typed canonical Journey read service exists in Core;
 - one private member Student Journey endpoint exists;
 - Parent -> Student authorization is server-enforced per request;
 - Path-native Journey grammar is preserved;
-- `READY` and `NO_ACTIVE_JOURNEY` are deterministic canonical outcomes;
+- `READY`, `NO_ACTIVE_JOURNEY`, and `NO_SUPPORTED_PATH` are deterministic canonical outcomes;
 - no fixture/Notion/prototype fallback exists;
 - no global learner level is fabricated;
 - no new Journey write/persistence scope slipped into the read slice without its own authority;
@@ -375,15 +353,13 @@ This handoff becomes implementation-complete only when, after prerequisites are 
 
 ## Independent audit
 
-Before promoting this handoff from `BLOCKED_BY_PREREQUISITES` to `READY_FOR_CODEX`, perform a fresh audit of:
+The promotion audit was completed against current main before implementation. It established:
 
-- current Core main and the final learner-delivery post-greenfield schema;
-- Journey persistence/definition ownership;
-- Parent session and Guardian authorization implementation;
-- module-boundary compliance;
-- Path-native DTO semantics against current curriculum definitions;
-- error/redaction/no-store behavior;
-- F0 sibling-isolation and no-fallback acceptance criteria;
-- active migration stream status.
+- commercial/learner-delivery owner foundations are locally integrated;
+- Parent session + Guardian authorization is canonical;
+- PianoHouse progression profiles, repertoire progress and milestone achievements are existing source-native owner truth;
+- no new Journey persistence is needed for the first adapter;
+- Founder approved `PATH_BY_PATH_WITH_EXPLICIT_SUPPORT`;
+- the implementation can remain behind typed owner-module ports with no convenience cross-domain SQL.
 
-Promotion requires a registry change on current main. This document alone never authorizes implementation while the handoff remains blocked.
+Implementation completion still requires fresh full repository verification and an independent source/tests review with no unresolved P0/P1 findings. Production deploy, remote D1 mutation and Piner consumer release remain separate Founder gates.

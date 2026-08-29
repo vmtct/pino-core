@@ -3,9 +3,9 @@ title: Learner Journey
 feature_id: learner-journey
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved learner progression, Journey-definition, and assessment boundary
 surfaces: piner, pino-core, pino-team-os
@@ -96,6 +96,8 @@ Founder approved **PATH_BY_PATH_WITH_EXPLICIT_SUPPORT**. Piner F0 does not wait 
 For every Student-relevant current Path, Core must explicitly report whether Journey projection is `SUPPORTED` or `UNSUPPORTED`. Unsupported is canonical state, not an error and not `NO_ACTIVE_JOURNEY`. No consumer may substitute prototype fixtures, Notion, Attendance inference, sibling state, or another Path's progression grammar.
 
 The first adapter may be PianoHouse because its repertoire/milestone owner runtime already exists. Other Paths remain explicitly unsupported until their own adapter contract is approved and implemented.
+
+The PianoHouse F0 implementation uses the existing source-native owner facts rather than a duplicate Journey ledger: Piano progression profile id/version is definition provenance; `student_repertoire_progress.id` is the source-native per-piece Journey identity; recognized milestone achievements provide current recognized progress. The shared Journey envelope is a projection contract only.
 
 ## Versioned Journey definitions
 
