@@ -14,6 +14,7 @@ import type {BirthPrecision} from "../../modules/identity/domain/student-profile
 import {CommercialOverlayService} from "../../modules/membership/application/commercial-overlay-service";
 import {EnrollmentService} from "../../modules/membership/application/enrollment-service";
 import {HouseMembershipService} from "../../modules/membership/application/house-membership-service";
+import {LearnerLifecycleReadService} from "../../modules/membership/application/learner-lifecycle-read-service";
 import {OpenStudioEligibilityMembershipReader,OpenStudioMembershipReader} from "../../modules/membership/application/open-studio-membership-reader";
 import {SubscriptionProjectedCompletionService} from "../../modules/membership/application/subscription-projected-completion-service";
 import {SubscriptionService} from "../../modules/membership/application/subscription-service";
@@ -38,6 +39,18 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=objectBody(request.body),db=env.DB;
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
+  const lifecycleReads=new LearnerLifecycleReadService(db);
+  if(method==="GET"&&path==="learners"){
+    await authorize(access,principal,"student.profile.view",{});
+    await authorize(access,principal,"membership.subscription.view",{});
+    return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)})}));
+  }
+  const lifecycleMatch=/^students\/([0-9a-f-]{36})\/lifecycle$/.exec(path);
+  if(method==="GET"&&lifecycleMatch){
+    await authorize(access,principal,"student.profile.view",{});
+    await authorize(access,principal,"membership.subscription.view",{});
+    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[1]!)));
+  }
   const studentMatch=/^students\/([0-9a-f-]{36})$/.exec(path);
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
 
