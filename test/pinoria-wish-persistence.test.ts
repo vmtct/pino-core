@@ -51,9 +51,11 @@ beforeAll(async () => {
     db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at)
       VALUES(?,?,'wish-test-common-v1','Common Variant','ACTIVE',?,?)`).bind(pool.commonVariant,pool.common,at,at),
     db.prepare(`INSERT INTO pinoria_wish_banners(
-      id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,created_at,updated_at,version
-    ) VALUES(?,'aerin-test-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','ACTIVE',?,?,?,?,1)`)
-      .bind(bannerId,bearerId,setId,"2026-08-01T00:00:00.000Z","2026-10-01T00:00:00.000Z",at,at),
+      id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,
+      created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key
+    ) VALUES(?,'aerin-test-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','ACTIVE',?,?,?,?,1,?,?,?,?)`)
+      .bind(bannerId,bearerId,setId,"2026-08-01T00:00:00.000Z","2026-10-01T00:00:00.000Z",at,at,
+        "Dư Âm của Aerin","Aerin vẫn nhớ lối về.","pinoria/wish/aerin/hero/v001","sky-garden"),
     poolEntry(pool.mythic,"OFF_BANNER"),
     poolEntry(pool.rare,"RARE_POOL"),
     poolEntry(pool.common,"COMMON_POOL"),

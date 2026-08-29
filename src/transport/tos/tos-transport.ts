@@ -4,6 +4,8 @@ import {preflightAccessRuntime} from "../../modules/access-control/application/a
 import type {VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {ArrivalDeskService} from "../../modules/participation/application/arrival-desk-service";
 import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-house-service";
+import {PinoriaWishQueryService,projectWishDrawForStaff} from "../../modules/wish/application/pinoria-wish-query-service";
+import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-service";
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -31,6 +33,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const access=new AccessService(env.DB),principal=await resolve(access);
     const proof=principal.staffMemberId?await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId):null;
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
+    const operatorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
     const path=request.path.replace(/^\/+|\/+$/g,"");
     if(request.method.toUpperCase()==="GET"&&path==="arrival-desk"){
       const body=objectBody(request.body),centerId=parseCanonicalId<"center">(requiredString(body.centerId));
@@ -38,11 +41,53 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       return{status:200,body:{data:await new ArrivalDeskService(env.DB).project(centerId,requiredString(body.localDate))},requestId:context.requestId};
     }
     const pinoria=new PinoriaHouseService(env.DB),body=request.body===undefined?{}:objectBody(request.body),method=request.method.toUpperCase();
+    const wishQuery=new PinoriaWishQueryService(env.DB);
+    if(method==="GET"&&path==="pinoria/wish/banners/active"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.wish.view",{centerId});
+      const familyKey=optionalString(body.familyKey)??"LIMITED_WARDROBE";
+      return{status:200,body:{data:await wishQuery.listActiveBanners(familyKey)},requestId:context.requestId};
+    }
+    const wishBanner=/^pinoria\/wish\/banners\/([0-9a-f-]{36})$/.exec(path);
+    if(method==="GET"&&wishBanner){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.wish.view",{centerId});
+      return{status:200,body:{data:await wishQuery.getActiveBanner(parseCanonicalId<"pinoria_wish_banner">(wishBanner[1]!))},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/wish/state"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.wish.view",{centerId});
+      const studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      const bannerId=parseCanonicalId<"pinoria_wish_banner">(requiredString(body.bannerId));
+      await requireWishLearnerCenterContext(env.DB,studentProfileId,centerId,false);
+      return{status:200,body:{data:await wishQuery.getState(studentProfileId,bannerId)},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/wish/history"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.wish.view",{centerId});
+      const studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await requireWishLearnerCenterContext(env.DB,studentProfileId,centerId,false);
+      return{status:200,body:{data:await wishQuery.getHistory(studentProfileId,optionalInteger(body.limit)??20)},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/wish/draw"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.wish.draw",{centerId});
+      const studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await requireWishLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      const result=await new PinoriaWishService(env.DB).draw(operatorContext,{
+        ...evidence,
+        studentProfileId,
+        bannerId:parseCanonicalId<"pinoria_wish_banner">(requiredString(body.bannerId)),
+        count:wishDrawCount(body.count),
+      });
+      return{status:201,body:{data:projectWishDrawForStaff(result)},requestId:context.requestId};
+    }
     if(method==="GET"&&path==="pinoria/presets"){await access.authorize(principal,"student.arrival.manage",{});return{status:200,body:{data:await pinoria.listPresets()},requestId:context.requestId};}
     if(method==="GET"&&path==="pinoria/learners/search"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.search(centerId,requiredString(body.query),optionalInteger(body.limit)??30)},requestId:context.requestId};}
     if(method==="POST"&&path==="pinoria/house/check-in"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});return{status:201,body:{data:await pinoria.checkIn(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,presetId:body.presetId==null?null:parseCanonicalId<"pinoria_character_preset">(requiredString(body.presetId)),checkedInAt:requiredString(body.checkedInAt),actorUserId:principal.userId})},requestId:context.requestId};}
     if(method==="POST"&&path==="pinoria/house/check-out"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});return{status:200,body:{data:await pinoria.checkOut(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,expectedVersion:requiredInteger(body.expectedVersion),checkedOutAt:requiredString(body.checkedOutAt),actorUserId:principal.userId,reason:requiredString(body.reason)})},requestId:context.requestId};}
-    const result=await dispatchDayOfLearningTransport(env,{...context,actor:{actorType:"user",actorId:principal.userId,subject:principal.externalSubject,email:principal.email}},access,principal,request,"TOS");
+    const result=await dispatchDayOfLearningTransport(env,operatorContext,access,principal,request,"TOS");
     if(!result)notFound();
     return{status:result.status,body:result.body,requestId:context.requestId};
   }catch(error){
@@ -50,9 +95,25 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     return{status:failure.httpStatus,body:{error:{code:failure.code,message:failure.message,details:failure.details,requestId:context.requestId}},requestId:context.requestId};
   }
 }
-function objectBody(value:unknown):Record<string,unknown>{if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
+async function requireWishLearnerCenterContext(
+  db:D1Database,
+  studentProfileId:ReturnType<typeof parseCanonicalId<"student_profile">>,
+  centerId:ReturnType<typeof parseCanonicalId<"center">>,
+  requireOpen:boolean,
+):Promise<void>{
+  const row=await db.prepare(`
+    SELECT v.id FROM student_visits v
+    JOIN student_profiles s ON s.id=v.student_profile_id
+    WHERE v.student_profile_id=? AND v.center_id=? AND s.status='ACTIVE'
+      AND (?=0 OR v.checked_out_at IS NULL)
+    ORDER BY v.checked_in_at DESC,v.id DESC LIMIT 1
+  `).bind(studentProfileId,centerId,requireOpen?1:0).first<{id:string}>();
+  if(!row)throw new DomainError({code:ErrorCode.NotFound,message:"Learner is unavailable in the requested Center context",category:"not_found",httpStatus:404});
+}function objectBody(value:unknown):Record<string,unknown>{if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function requiredString(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
 function requiredInteger(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<1)invalid("Required integer is invalid");return Number(value);}
 function optionalInteger(value:unknown):number|null{return value===undefined||value===null?null:requiredInteger(value);}
+function optionalString(value:unknown):string|null{return value===undefined||value===null?null:requiredString(value);}
+function wishDrawCount(value:unknown):1|5{const count=requiredInteger(value);if(count!==1&&count!==5)invalid("Wish draw count must be 1 or 5");return count;}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function notFound():never{throw new DomainError({code:ErrorCode.NotFound,message:"TOS day-of learning operation not found",category:"not_found",httpStatus:404});}
