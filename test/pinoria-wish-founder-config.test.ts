@@ -1,0 +1,107 @@
+﻿import {env,SELF} from "cloudflare:test";
+import {beforeAll,describe,expect,it} from "vitest";
+import type {FounderActorContext} from "../src/app/request-context";
+import {PinoriaWishQueryService} from "../src/modules/wish/application/pinoria-wish-query-service";
+import {WishRuntimeRepository} from "../src/modules/wish/infrastructure/d1/wish-runtime-repository";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {executeFounderRequest,type FounderRequest} from "../src/transport/founder/founder-transport";
+
+const db=env.DB,actor:FounderActorContext={actorType:"founder",subject:"wish-founder-test",email:"founder@pino.invalid"};
+const at="2026-08-29T02:30:00.000Z";
+let bearerId:CanonicalId<"pinoria_wish_bearer">,setId:CanonicalId<"pinoria_wearable_set">;
+let signature:CanonicalId<"pinoria_wearable_item">[],off:CanonicalId<"pinoria_wearable_item">;
+let rare:CanonicalId<"pinoria_wearable_item">,common:CanonicalId<"pinoria_wearable_item">;
+
+beforeAll(async()=>{
+  bearerId=createCanonicalId<"pinoria_wish_bearer">();setId=createCanonicalId<"pinoria_wearable_set">();
+  signature=[createCanonicalId<"pinoria_wearable_item">(),createCanonicalId<"pinoria_wearable_item">(),createCanonicalId<"pinoria_wearable_item">()];
+  off=createCanonicalId<"pinoria_wearable_item">();rare=createCanonicalId<"pinoria_wearable_item">();common=createCanonicalId<"pinoria_wearable_item">();
+  await seedCatalog();
+});
+describe("Founder Pinoria Wish banner publishing",()=>{
+  it("keeps Founder Wish config off public fetch",async()=>{
+    expect((await SELF.fetch("https://core.test/internal/founder/pinoria/wish/banners")).status).toBe(404);
+  });
+
+  it("creates, validates, snapshots, activates, and retires a banner",async()=>{
+    const created=await call({method:"POST",path:"pinoria/wish/banners",body:draftBody("aerin-founder-main","LIMITED_WARDROBE")});
+    expect(created.status).toBe(201);
+    const draft=data<{id:CanonicalId<"pinoria_wish_banner">;status:string;version:number}>(created);
+    expect(draft).toMatchObject({status:"DRAFT",version:1});
+    const {bannerKey:ignoredBannerKey,...editable}=draftBody("ignored","LIMITED_WARDROBE");
+    void ignoredBannerKey;
+    const edited=await call({method:"PATCH",path:`pinoria/wish/banners/${draft.id}`,body:{...editable,expectedVersion:1,storyHook:"Aerin remembers the way home."}});
+    expect(data<Record<string,unknown>>(edited)).toMatchObject({key:"aerin-founder-main",status:"DRAFT",version:2,storyHook:"Aerin remembers the way home."});
+
+    const validation=await call({method:"GET",path:`pinoria/wish/banners/${draft.id}/validation`});
+    expect(validation.status).toBe(200);
+    expect(data<Record<string,unknown>>(validation)).toMatchObject({valid:true,rules:{rareHardPity:5,mythicSoftPity:12,mythicHardPity:16,featuredMythicRate:0.5,perfectMemoryRate:0.15}});
+
+    const scheduled=await call({method:"POST",path:`pinoria/wish/banners/${draft.id}/schedule`,body:{expectedVersion:2}});
+    expect(data<Record<string,unknown>>(scheduled)).toMatchObject({status:"SCHEDULED",version:3});
+    const scheduledDetail=data<{definitionHash:string;snapshot:{presentation:{pools:{common:Array<{displayName:string}>}}}}>(await call({method:"GET",path:`pinoria/wish/banners/${draft.id}`}));
+    expect(scheduledDetail.definitionHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(scheduledDetail.snapshot.presentation.pools.common[0]?.displayName).toBe("Cloud Pin");
+    await expect(db.prepare(`INSERT INTO pinoria_wish_banner_pool_entries(id,banner_id,wearable_id,pool_kind,weight) VALUES(?,?,?,?,1)`)
+      .bind(createCanonicalId<"pinoria_wish_pool_entry">(),draft.id,common,"COMMON_POOL").run()).rejects.toThrow(/PUBLISHED_POOL_IMMUTABLE/);
+
+    const lateVariant=createCanonicalId<"pinoria_wearable_variant">();
+    await db.batch([
+      db.prepare(`UPDATE pinoria_wearable_items SET display_name='MUTATED LIVE NAME',updated_at=?,version=version+1 WHERE id=?`).bind(at,common),
+      db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at) VALUES(?,?,'late-variant','Late Variant','ACTIVE',?,?)`).bind(lateVariant,common,at,at),
+    ]);
+
+    const activated=await call({method:"POST",path:`pinoria/wish/banners/${draft.id}/activate`,body:{expectedVersion:3}});
+    expect(data<Record<string,unknown>>(activated)).toMatchObject({status:"ACTIVE",version:4,definitionHash:scheduledDetail.definitionHash});
+    const learnerBanner=(await new PinoriaWishQueryService(db).listActiveBanners())[0];
+    expect(learnerBanner?.pool.common[0]?.displayName).toBe("Cloud Pin");
+    const runtime=await new WishRuntimeRepository(db).loadBanner(draft.id,at);
+    expect(runtime?.definition.commonPool[0]?.variantIds).toEqual([]);
+
+    const retired=await call({method:"POST",path:`pinoria/wish/banners/${draft.id}/retire`,body:{expectedVersion:4}});
+    expect(data<Record<string,unknown>>(retired)).toMatchObject({status:"RETIRED",version:5});
+    expect(await new PinoriaWishQueryService(db).listActiveBanners()).toEqual([]);
+    const lifecycle=await db.prepare(`SELECT action,expected_version FROM pinoria_wish_banner_lifecycle_events WHERE banner_id=? ORDER BY created_at,id`).bind(draft.id).all<{action:string;expected_version:number}>();
+    expect(lifecycle.results.map((row)=>row.action)).toEqual(["EDIT","SCHEDULE","ACTIVATE","RETIRE"]);
+    const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? AND action LIKE 'PINORIA_WISH_BANNER_%' ORDER BY occurred_at,id`).bind(draft.id).all<{action:string}>();
+    expect(audits.results.map((row)=>row.action)).toEqual(expect.arrayContaining(["PINORIA_WISH_BANNER_DRAFT_CREATED","PINORIA_WISH_BANNER_DRAFT_EDITED","PINORIA_WISH_BANNER_SCHEDULED","PINORIA_WISH_BANNER_ACTIVATED","PINORIA_WISH_BANNER_RETIRED"]));
+  });
+
+  it("rejects stale lifecycle commands and overlapping published windows",async()=>{
+    const first=data<{id:CanonicalId<"pinoria_wish_banner">}>(await call({method:"POST",path:"pinoria/wish/banners",body:draftBody("aerin-founder-overlap-a","OVERLAP_TEST")}));
+    expect((await call({method:"POST",path:`pinoria/wish/banners/${first.id}/schedule`,body:{expectedVersion:1}})).status).toBe(200);
+    const stale=await call({method:"POST",path:`pinoria/wish/banners/${first.id}/activate`,body:{expectedVersion:1}});
+    expect(stale).toMatchObject({status:409,body:{error:{code:"PINORIA_WISH_BANNER_STALE_VERSION"}}});
+
+    const second=data<{id:CanonicalId<"pinoria_wish_banner">}>(await call({method:"POST",path:"pinoria/wish/banners",body:draftBody("aerin-founder-overlap-b","OVERLAP_TEST")}));
+    const overlap=await call({method:"POST",path:`pinoria/wish/banners/${second.id}/schedule`,body:{expectedVersion:1}});
+    expect(overlap).toMatchObject({status:409,body:{error:{code:"PINORIA_WISH_BANNER_WINDOW_OVERLAP"}}});
+  });
+});
+function draftBody(bannerKey:string,familyKey:string){
+  return {
+    bannerKey,familyKey,bearerId,signatureSetId:setId,rulesVersion:"pinoria-wish-v1-draft",
+    startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z",
+    displayName:"Dư Âm của Aerin",storyHook:"Aerin vẫn nhớ lối về.",heroAssetKey:"pinoria/wish/aerin/hero/v001",regionKey:"sky-garden",
+    pools:{offBannerMythic:[{wearableId:off}],rare:[{wearableId:rare}],common:[{wearableId:common}]},
+  };
+}
+
+async function seedCatalog(){
+  await db.batch([
+    db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version) VALUES(?,'aerin-founder','Aerin','Skykeeper','ACTIVE',?,?,1)`).bind(bearerId,at,at),
+    db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version) VALUES(?,'aerin-founder-set',?,'Aerin Founder Set','ACTIVE',?,?,1)`).bind(setId,bearerId,at,at),
+    wearable(signature[0]!,"aerin-founder-head","Crown of Mist","HEADWEAR","MYTHIC",setId),
+    wearable(signature[1]!,"aerin-founder-wings","Skyveil Wings","WINGS","MYTHIC",setId),
+    wearable(signature[2]!,"aerin-founder-outfit","Keeper Robe","OUTFIT","MYTHIC",setId),
+    wearable(off,"founder-off","Windglass Wings","WINGS","MYTHIC",null),
+    wearable(rare,"founder-rare","Dewdrop Mantle","OUTFIT","RARE",null),
+    wearable(common,"founder-common","Cloud Pin","HEADWEAR","COMMON",null),
+  ]);
+  await db.prepare(`INSERT INTO pinoria_bearer_resonance_unlocks(bearer_id,resonance_level,entitlement_key) VALUES(?,0,'codex:aerin:fragment-01')`).bind(bearerId).run();
+}
+function wearable(id:string,key:string,name:string,slot:string,rarity:string,set:string|null){
+  return db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,1)`).bind(id,key,name,slot,rarity,set,at,at);
+}
+async function call(request:FounderRequest){return executeFounderRequest(env,request,actor);}
+function data<T>(response:Awaited<ReturnType<typeof executeFounderRequest>>):T{return(response.body as{data:T}).data;}
