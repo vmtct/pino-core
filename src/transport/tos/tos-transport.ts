@@ -5,6 +5,7 @@ import type {VerifiedAccessIdentity} from "../../modules/access-control/domain/t
 import {ArrivalDeskService} from "../../modules/participation/application/arrival-desk-service";
 import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-house-service";
 import {PinoriaActivityRuntimeService} from "../../modules/pinoria/application/pinoria-activity-runtime-service";
+import {PinoriaCompanionHatchService} from "../../modules/pinoria/application/pinoria-companion-hatch-service";
 import {PinoriaWishQueryService,projectWishDrawForStaff} from "../../modules/wish/application/pinoria-wish-query-service";
 import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-service";
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
@@ -46,16 +47,26 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const activities=new PinoriaActivityRuntimeService(env.DB);
     if(method==="GET"&&path==="pinoria/activities/available"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
-      await access.authorize(principal,"pinoria.wish.view",{centerId});
+      await access.authorize(principal,"pinoria.activity.view",{centerId});
       return{status:200,body:{data:await activities.available(centerId,studentProfileId)},requestId:context.requestId};
     }
     if(method==="POST"&&path==="pinoria/activities/execute"){
-      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
-      await access.authorize(principal,"pinoria.wish.draw",{centerId});
-      const execution=await activities.resolveExecution(parseCanonicalId<"pinoria_activity_definition">(requiredString(body.activityId)),centerId,studentProfileId,activityAction(body.actionKey));
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),activityId=parseCanonicalId<"pinoria_activity_definition">(requiredString(body.activityId)),actionKey=activityAction(body.actionKey);
+      const handler=await activities.handler(activityId,centerId);
+      await access.authorize(principal,handler==="WISH_DRAW"?"pinoria.wish.draw":"pinoria.companion.hatch",{centerId});
       const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
-      const result=await new PinoriaWishService(env.DB).draw(operatorContext,{...evidence,studentProfileId,centerId,visitId:execution.visitId,bannerId:execution.bannerId,count:execution.count});
-      return{status:201,body:{data:{activityId:execution.activityId,actionKey:body.actionKey,...projectWishDrawForStaff(result)}},requestId:context.requestId};
+      if(handler==="WISH_DRAW"){
+        const wishService=new PinoriaWishService(env.DB),prior=await wishService.replay(evidence);
+        if(prior)return{status:201,body:{data:{activityId,actionKey,...projectWishDrawForStaff(prior)}},requestId:context.requestId};
+        const execution=await activities.resolveExecution(activityId,centerId,studentProfileId,actionKey);if(execution.handlerKey!=="WISH_DRAW")invalid("Pinoria activity handler changed");
+        const result=await wishService.draw(operatorContext,{...evidence,studentProfileId,centerId,visitId:execution.visitId,bannerId:execution.bannerId,count:execution.count});
+        return{status:201,body:{data:{activityId:execution.activityId,actionKey,...projectWishDrawForStaff(result)}},requestId:context.requestId};
+      }
+      const hatchService=new PinoriaCompanionHatchService(env.DB),prior=await hatchService.replayHatch(evidence);
+      if(prior)return{status:201,body:{data:{activityId,actionKey,...prior}},requestId:context.requestId};
+      const execution=await activities.resolveExecution(activityId,centerId,studentProfileId,actionKey);if(execution.handlerKey!=="EGG_HATCH")invalid("Pinoria activity handler changed");
+      const result=await hatchService.hatch(operatorContext,{...evidence,studentProfileId,centerId,speciesId:execution.speciesId});
+      return{status:201,body:{data:{activityId:execution.activityId,actionKey,...result}},requestId:context.requestId};
     }
     if(method==="GET"&&path==="pinoria/wish/banners/active"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
@@ -130,7 +141,7 @@ function requiredString(value:unknown):string{if(typeof value!=="string"||!value
 function requiredInteger(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<1)invalid("Required integer is invalid");return Number(value);}
 function optionalInteger(value:unknown):number|null{return value===undefined||value===null?null:requiredInteger(value);}
 function optionalString(value:unknown):string|null{return value===undefined||value===null?null:requiredString(value);}
-function activityAction(value:unknown):"DRAW_ONE"|"DRAW_FIVE"{const action=requiredString(value);if(action!=="DRAW_ONE"&&action!=="DRAW_FIVE")invalid("Unsupported Pinoria activity action");return action;}
+function activityAction(value:unknown):"DRAW_ONE"|"DRAW_FIVE"|"HATCH"{const action=requiredString(value);if(action!=="DRAW_ONE"&&action!=="DRAW_FIVE"&&action!=="HATCH")invalid("Unsupported Pinoria activity action");return action;}
 function wishDrawCount(value:unknown):1|5{const count=requiredInteger(value);if(count!==1&&count!==5)invalid("Wish draw count must be 1 or 5");return count;}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function notFound():never{throw new DomainError({code:ErrorCode.NotFound,message:"TOS day-of learning operation not found",category:"not_found",httpStatus:404});}
