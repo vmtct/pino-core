@@ -30,6 +30,12 @@ beforeAll(async()=>{
   await seedVisit(learner,center,null);
 });
 describe("Pinoria Wish private TOS transport",()=>{
+  it("lists character presets for Center-scoped arrival staff",async()=>{
+    const operator=await staffUser("preset-center",["student.arrival.manage"],center);
+    const response=await call(operator,{method:"GET",path:"pinoria/presets",body:{centerId:center}});
+    expect(response.status).toBe(200);expect(data<unknown[]>(response)).toHaveLength(10);
+    expect(await call(operator,{method:"GET",path:"pinoria/presets",body:{centerId:otherCenter}})).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
+  });
   it("keeps Wish off public fetch and scopes banner reads to the assigned Center",async()=>{
     expect((await SELF.fetch("https://core.test/v1/pinoria/wish/banners/active")).status).toBe(404);
     const operator=await staffUser("wish-view",["pinoria.wish.view"],center);
