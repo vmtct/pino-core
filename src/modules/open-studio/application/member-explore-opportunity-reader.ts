@@ -58,7 +58,9 @@ export class MemberExploreOpportunityReader {
       this.passes.forHouseMembership(membership.id, effectiveAt),
       this.listings.listPublishedOpenStudioListings(effectiveAt),
     ]);
-    const effectivePasses = passes.filter((pass) => pass.passClass === "MONTHLY_PATH" && pass.status === "EFFECTIVE" && pass.pathProgramId);
+    const effectivePasses = passes.filter(
+      (pass) => pass.passClass === "MONTHLY_PATH" && pass.status === "EFFECTIVE" && pass.pathProgramId,
+    );
     const candidates: MemberExploreOpportunity[] = [];
     for (const pass of effectivePasses) {
       for (const listing of listings) {
