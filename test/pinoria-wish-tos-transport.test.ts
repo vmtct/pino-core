@@ -109,7 +109,7 @@ describe("Pinoria Wish private TOS transport",()=>{
   });
 
   it("projects generic available activities from Core with OPEN Visit eligibility",async()=>{
-    const operator=await staffUser("activity-view",["pinoria.wish.view","pinoria.wish.draw"],center);
+    const operator=await staffUser("activity-view",["pinoria.activity.view","pinoria.wish.draw"],center);
     const response=await call(operator,{method:"GET",path:"pinoria/activities/available",body:{centerId:center,studentProfileId:activityLearner}});
     expect(response.status).toBe(200);
     const activities=data<Array<{activityId:string;eligible:boolean;presentationProfileKey:string;actions:Array<{key:string;enabled:boolean}>;context:{energySeedBalance:number}}>>(response);
@@ -120,7 +120,7 @@ describe("Pinoria Wish private TOS transport",()=>{
   });
 
   it("executes Wish through the generic activity dispatcher idempotently",async()=>{
-    const operator=await staffUser("activity-execute",["pinoria.wish.view","pinoria.wish.draw"],center);
+    const operator=await staffUser("activity-execute",["pinoria.activity.view","pinoria.wish.draw"],center);
     const request={method:"POST",path:"pinoria/activities/execute",idempotencyKey:"activity-draw-1",body:{centerId:center,studentProfileId:activityLearner,activityId,actionKey:"DRAW_ONE"}} satisfies TosLearningRequest;
     const first=await call(operator,request),replay=await call(operator,request);
     expect(first.status).toBe(201);expect(replay.body).toEqual(first.body);

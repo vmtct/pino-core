@@ -3,6 +3,7 @@ import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
 import { FounderWishCatalogService } from "../../modules/wish/application/founder-wish-catalog-service";
 import { FounderPinoriaActivityService, type PinoriaActivityDraftInput } from "../../modules/pinoria/application/founder-pinoria-activity-service";
+import { FounderPinoriaCompanionService, type CompanionSpeciesInput } from "../../modules/pinoria/application/founder-pinoria-companion-service";
 import { normalizeWishBannerExperience } from "../../modules/wish/domain/wish-presentation-config";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -15,7 +16,13 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
-    const wish=new FounderWishBannerService(env.DB),catalog=new FounderWishCatalogService(env.DB),activities=new FounderPinoriaActivityService(env.DB);
+    const wish=new FounderWishBannerService(env.DB),catalog=new FounderWishCatalogService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB);
+    if(method==="GET"&&path==="pinoria/companions/species")return ok(await companions.listSpecies(),context.requestId);
+    if(method==="POST"&&path==="pinoria/companions/species")return created(await companions.createSpecies(context,companionSpeciesInput(body)),context.requestId);
+    const companionSpecies=/^pinoria\/companions\/species\/([0-9a-f-]{36})(?:\/(activate|archive))?$/.exec(path);
+    if(method==="PATCH"&&companionSpecies&&!companionSpecies[2])return ok(await companions.updateSpecies(context,parseCanonicalId<"pinoria_companion_species">(companionSpecies[1]!),requiredInteger(body.expectedVersion),companionSpeciesInput(body)),context.requestId);
+    if(method==="POST"&&companionSpecies?.[2])return ok(await companions.setSpeciesStatus(context,parseCanonicalId<"pinoria_companion_species">(companionSpecies[1]!),requiredInteger(body.expectedVersion),companionSpecies[2]==="activate"?"ACTIVE":"ARCHIVED"),context.requestId);
+    if(method==="POST"&&path==="pinoria/companions/eggs")return created(await companions.grantEgg(context,{studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),speciesId:parseCanonicalId<"pinoria_companion_species">(requiredString(body.speciesId)),readyAt:requiredString(body.readyAt),sourceKey:requiredString(body.sourceKey)}),context.requestId);
     if(method==="GET"&&path==="pinoria/activities/centers")return ok(await activities.listCenters(),context.requestId);
     if(method==="GET"&&path==="pinoria/activities")return ok(await activities.list(),context.requestId);
     if(method==="POST"&&path==="pinoria/activities")return created(await activities.createDraft(context,activityDraftInput(body)),context.requestId);
@@ -60,10 +67,13 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   }
 }
 
+function companionSpeciesInput(body:Record<string,unknown>):CompanionSpeciesInput{
+  return{key:requiredString(body.key),displayName:requiredString(body.displayName),eggAssetKey:requiredString(body.eggAssetKey),companionAssetKey:requiredString(body.companionAssetKey),sigilAssetKey:nullableString(body.sigilAssetKey),presentationProfileKey:requiredString(body.presentationProfileKey),metadata:optionalObject(body.metadata)??{}};
+}
 function activityDraftInput(body:Record<string,unknown>):PinoriaActivityDraftInput{
   return{key:requiredString(body.key),handlerKey:activityHandler(body.handlerKey),staffName:requiredString(body.staffName),learnerName:requiredString(body.learnerName),iconAssetKey:nullableString(body.iconAssetKey),centerId:body.centerId==null?null:parseCanonicalId<"center">(requiredString(body.centerId)),presentationProfileKey:requiredString(body.presentationProfileKey),config:objectBody(body.config),startsAt:requiredString(body.startsAt),endsAt:requiredString(body.endsAt)};
 }
-function activityHandler(value:unknown):"WISH_DRAW"{if(requiredString(value)!=="WISH_DRAW")invalid("Unsupported Pinoria activity handler");return"WISH_DRAW";}
+function activityHandler(value:unknown):"WISH_DRAW"|"EGG_HATCH"{const handler=requiredString(value);if(handler!=="WISH_DRAW"&&handler!=="EGG_HATCH")invalid("Unsupported Pinoria activity handler");return handler;}
 function nullableString(value:unknown):string|null{if(value===undefined||value===null||value==="")return null;return requiredString(value);}function bearerDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),displayName:requiredString(body.displayName),title:requiredString(body.title),loreText:stringField(body.loreText),regionKey:stringField(body.regionKey),heroAssetKey:stringField(body.heroAssetKey),metadata:optionalObject(body.metadata)}}
 function bearerEditInput(body:Record<string,unknown>){return{displayName:requiredString(body.displayName),title:requiredString(body.title),loreText:stringField(body.loreText),regionKey:stringField(body.regionKey),heroAssetKey:stringField(body.heroAssetKey),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}
 function setDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),displayName:requiredString(body.displayName),descriptionText:stringField(body.descriptionText),metadata:optionalObject(body.metadata)}}

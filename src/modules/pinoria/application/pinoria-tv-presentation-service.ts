@@ -1,0 +1,52 @@
+import {DomainError} from "../../../platform/errors/domain-error";
+import {ErrorCode} from "../../../platform/errors/error-codes";
+import type {CanonicalId} from "../../../platform/ids/canonical-id";
+
+export type PinoriaPresentationKind="WISH_REVEAL"|"EGG_HATCH";
+interface Row{id:string;center_id:string;event_kind:PinoriaPresentationKind;payload_json:string;claimed_at:string|null;completed_at:string|null;}
+export interface ClaimedPinoriaPresentation{id:string;kind:PinoriaPresentationKind;projection:Record<string,unknown>;claimedAt:string;}
+
+export class PinoriaTvPresentationService{
+  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
+  async claim(centerId:CanonicalId<"center">,expectedKind?:PinoriaPresentationKind):Promise<ClaimedPinoriaPresentation|null>{
+    const current=await this.active(centerId);
+    if(current)return expectedKind&&current.event_kind!==expectedKind?null:project(current);
+    const next=await this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId).first<Row>();
+    if(!next||expectedKind&&next.event_kind!==expectedKind)return null;
+    const claimedAt=this.clock().toISOString();
+    const updates=[this.db.prepare(`UPDATE pinoria_tv_presentation_events SET claimed_at=? WHERE id=? AND center_id=? AND claimed_at IS NULL AND completed_at IS NULL`).bind(claimedAt,next.id,centerId)];
+    if(next.event_kind==="WISH_REVEAL")updates.push(this.db.prepare(`UPDATE pinoria_wish_outbox_events SET published_at=? WHERE id=? AND center_id=? AND published_at IS NULL AND completed_at IS NULL`).bind(claimedAt,next.id,centerId));
+    try{
+      const results=await this.db.batch(updates);
+      if(Number(results[0]?.meta.changes??0)!==1)return this.claim(centerId,expectedKind);
+    }catch(error){if(String(error).includes("UNIQUE constraint failed"))return this.claim(centerId,expectedKind);throw error;}
+    const claimed=await this.active(centerId);
+    if(!claimed)conflict("Claimed Pinoria presentation is unavailable");
+    if(expectedKind&&claimed.event_kind!==expectedKind)return null;
+    return project(claimed);
+  }
+  async complete(centerId:CanonicalId<"center">,presentationId:string,expectedKind?:PinoriaPresentationKind){
+    const row=await this.db.prepare(`${selectSql()} WHERE id=? AND center_id=?`).bind(presentationId,centerId).first<Row>();
+    if(!row)conflict("Pinoria presentation was not found");
+    if(expectedKind&&row.event_kind!==expectedKind)conflict("Pinoria presentation kind does not match the requested completion");
+    if(row.completed_at)return{presentationId,completedAt:row.completed_at};
+    if(!row.claimed_at)conflict("Pinoria presentation is not active for this Center");
+    const completedAt=this.clock().toISOString();
+    const updates=[this.db.prepare(`UPDATE pinoria_tv_presentation_events SET completed_at=? WHERE id=? AND center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL`).bind(completedAt,presentationId,centerId)];
+    if(row.event_kind==="WISH_REVEAL")updates.push(this.db.prepare(`UPDATE pinoria_wish_outbox_events SET completed_at=? WHERE id=? AND center_id=? AND published_at IS NOT NULL AND completed_at IS NULL`).bind(completedAt,presentationId,centerId));
+    const results=await this.db.batch(updates);
+    if(Number(results[0]?.meta.changes??0)!==1)conflict("Pinoria presentation completion conflicted");
+    return{presentationId,completedAt};
+  }
+  private active(centerId:CanonicalId<"center">){return this.db.prepare(`${selectSql()} WHERE center_id=? AND claimed_at IS NOT NULL AND completed_at IS NULL ORDER BY sequence LIMIT 1`).bind(centerId).first<Row>();}
+}
+function selectSql(){return`SELECT id,center_id,event_kind,payload_json,claimed_at,completed_at FROM pinoria_tv_presentation_events`;}
+function project(row:Row):ClaimedPinoriaPresentation{
+  if(!row.claimed_at)conflict("Pinoria presentation was not claimed");let raw:unknown;
+  try{raw=JSON.parse(row.payload_json);}catch{conflict("Pinoria presentation payload is invalid");}
+  if(!raw||typeof raw!=="object"||Array.isArray(raw))conflict("Pinoria presentation payload is invalid");
+  const envelope=raw as {kind?:unknown;projection?:unknown};
+  if(envelope.kind!==row.event_kind||!envelope.projection||typeof envelope.projection!=="object"||Array.isArray(envelope.projection))conflict("Pinoria presentation envelope is invalid");
+  return{id:row.id,kind:row.event_kind,projection:envelope.projection as Record<string,unknown>,claimedAt:row.claimed_at};
+}
+function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}

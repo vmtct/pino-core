@@ -46,13 +46,18 @@ export class PinoriaWishService {
     this.#revealContext = new WishRevealContextRepository(db);
   }
 
+  async replay(input: Pick<DrawPinoriaWishInput,"idempotencyKeyHash"|"requestFingerprint">): Promise<PersistedWishDrawResult|null> {
+    validateReplayHashes(input);
+    const replayed=await this.#runtime.replay(DRAW_SCOPE,input.idempotencyKeyHash);
+    if(!replayed)return null;
+    if(replayed.requestFingerprint!==input.requestFingerprint)idempotencyConflict();
+    return replayed.result;
+  }
+
   async draw(context: RequestContext, input: DrawPinoriaWishInput): Promise<PersistedWishDrawResult> {
     validateReplay(input);
-    const replayed = await this.#runtime.replay(DRAW_SCOPE, input.idempotencyKeyHash);
-    if (replayed) {
-      if (replayed.requestFingerprint !== input.requestFingerprint) idempotencyConflict();
-      return replayed.result;
-    }
+    const replayed=await this.replay(input);
+    if(replayed)return replayed;
 
     const at = this.clock().toISOString();
     const loadedBanner = await this.#runtime.loadBanner(input.bannerId, at);
@@ -287,13 +292,14 @@ export class PinoriaWishService {
   }
 }
 
-function validateReplay(input: DrawPinoriaWishInput): void {
+function validateReplayHashes(input: Pick<DrawPinoriaWishInput,"idempotencyKeyHash"|"requestFingerprint">):void{
   if (!HASH.test(input.idempotencyKeyHash) || !HASH.test(input.requestFingerprint)) {
     throw new DomainError({code:ErrorCode.InvalidInput,message:"Wish idempotency values must be lowercase SHA-256 hashes",category:"validation",httpStatus:400});
   }
-  if (input.count !== 1 && input.count !== 5) {
-    throw new DomainError({code:ErrorCode.InvalidInput,message:"Wish draw count must be 1 or 5",category:"validation",httpStatus:400});
-  }
+}
+function validateReplay(input:DrawPinoriaWishInput):void{
+  validateReplayHashes(input);
+  if(input.count!==1&&input.count!==5)throw new DomainError({code:ErrorCode.InvalidInput,message:"Wish draw count must be 1 or 5",category:"validation",httpStatus:400});
 }
 
 function totalEcho(draw: WishDrawResult): WishEchoDelta {
