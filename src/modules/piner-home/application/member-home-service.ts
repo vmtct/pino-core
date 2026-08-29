@@ -26,7 +26,11 @@ export interface MemberHomeDependencies {
 }
 
 export class AuthorizedMemberRecoveryReader {
-  async forStudent(_student: AccessibleStudentSummary, _asOf: string): Promise<HomeRecoveryCandidate[]> { return []; }
+  forStudent(student: AccessibleStudentSummary, asOf: string): Promise<HomeRecoveryCandidate[]> {
+    void student;
+    void asOf;
+    return Promise.resolve([]);
+  }
 }
 
 export class MemberHomeService {

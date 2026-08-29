@@ -23,9 +23,9 @@ function home(overrides: Partial<{
   explore: HomeExploreCandidate[] | Error;
   retained: HomeRetainedValueCandidate[] | Error;
 }> = {}) {
-  const read = <T>(value: T | Error | undefined, fallback: T) => async () => {
-    if (value instanceof Error) throw value;
-    return value ?? fallback;
+  const read = <T>(value: T | Error | undefined, fallback: T) => () => {
+    if (value instanceof Error) return Promise.reject(value);
+    return Promise.resolve(value ?? fallback);
   };
   return new MemberHomeService({
     recovery: { forStudent: read(overrides.recovery, []) },
