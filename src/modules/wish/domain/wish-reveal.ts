@@ -1,4 +1,4 @@
-import type { WishBannerSnapshot, WishBannerSnapshotItem } from "./wish-banner-snapshot";
+import type { WishBannerExperience, WishBannerSnapshot, WishBannerSnapshotItem } from "./wish-banner-snapshot";
 import type { WishDrawResult } from "./wish-types";
 
 export interface WishRevealSubjectSnapshot {
@@ -33,6 +33,7 @@ export interface WishRevealProjection {
     storyHook:string;
     heroAssetKey:string;
     regionKey:string;
+    experience?:WishBannerExperience;
     bearer:{id:string;key:string;displayName:string;title:string};
     signatureSet:{id:string;key:string;displayName:string;pieces:WishBannerSnapshotItem[]};
   };
@@ -50,7 +51,7 @@ export function buildWishRevealProjection(input:{
     subject:input.subject,
     banner:{
       id:input.snapshot.definition.id,key:p.banner.key,displayName:p.banner.displayName,storyHook:p.banner.storyHook,
-      heroAssetKey:p.banner.heroAssetKey,regionKey:p.banner.regionKey,
+      heroAssetKey:p.banner.heroAssetKey,regionKey:p.banner.regionKey,...(p.experience?{experience:p.experience}:{}),
       bearer:{id:input.snapshot.definition.bearerId,...p.bearer},
       signatureSet:p.signatureSet,
     },

@@ -2,6 +2,9 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { WishBannerDefinition } from "./wish-types";
 
+export interface WishBannerExperience {
+  profileKey:string;themeKey:string;backgroundAssetKey:string|null;vfxProfileKey:string|null;musicAssetKey:string|null;
+}
 export interface WishBannerSnapshotItem {
   id:string;key:string;displayName:string;
   slot:"HEADWEAR"|"WINGS"|"OUTFIT";
@@ -13,6 +16,7 @@ export interface WishBannerSnapshot {
   rulesVersion:string;
   definition:WishBannerDefinition;
   presentation:{
+    experience?:WishBannerExperience;
     banner:{key:string;displayName:string;storyHook:string;heroAssetKey:string;regionKey:string;startsAt:string;endsAt:string};
     bearer:{key:string;displayName:string;title:string};
     signatureSet:{id:string;key:string;displayName:string;pieces:WishBannerSnapshotItem[]};

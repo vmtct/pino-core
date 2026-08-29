@@ -48,9 +48,10 @@ describe("Founder Pinoria Wish banner publishing",()=>{
 
     const scheduled=await call({method:"POST",path:`pinoria/wish/banners/${draft.id}/schedule`,body:{expectedVersion:2}});
     expect(data<Record<string,unknown>>(scheduled)).toMatchObject({status:"SCHEDULED",version:3});
-    const scheduledDetail=data<{definitionHash:string;snapshot:{presentation:{pools:{common:Array<{displayName:string}>}}}}>(await call({method:"GET",path:`pinoria/wish/banners/${draft.id}`}));
+    const scheduledDetail=data<{definitionHash:string;snapshot:{presentation:{experience:{profileKey:string;themeKey:string;backgroundAssetKey:string|null;vfxProfileKey:string|null;musicAssetKey:string|null};pools:{common:Array<{displayName:string}>}}}}>(await call({method:"GET",path:`pinoria/wish/banners/${draft.id}`}));
     expect(scheduledDetail.definitionHash).toMatch(/^[0-9a-f]{64}$/);
     expect(scheduledDetail.snapshot.presentation.pools.common[0]?.displayName).toBe("Cloud Pin");
+    expect(scheduledDetail.snapshot.presentation.experience).toMatchObject({profileKey:"wish-reveal-v1",themeKey:"aerin-sky",vfxProfileKey:"sky-memory-v1"});
     await expect(db.prepare(`INSERT INTO pinoria_wish_banner_pool_entries(id,banner_id,wearable_id,pool_kind,weight) VALUES(?,?,?,?,1)`)
       .bind(createCanonicalId<"pinoria_wish_pool_entry">(),draft.id,common,"COMMON_POOL").run()).rejects.toThrow(/PUBLISHED_POOL_IMMUTABLE/);
 
@@ -92,6 +93,7 @@ function draftBody(bannerKey:string,familyKey:string){
     bannerKey,familyKey,bearerId,signatureSetId:setId,rulesVersion:"pinoria-wish-v1-draft",
     startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z",
     displayName:"Dư Âm của Aerin",storyHook:"Aerin vẫn nhớ lối về.",heroAssetKey:"pinoria/wish/aerin/hero/v001",regionKey:"sky-garden",
+    presentation:{profileKey:"wish-reveal-v1",themeKey:"aerin-sky",backgroundAssetKey:"pinoria/wish/aerin/background/v001",vfxProfileKey:"sky-memory-v1",musicAssetKey:"pinoria/wish/aerin/music/v001"},
     pools:{offBannerMythic:[{wearableId:off}],rare:[{wearableId:rare}],common:[{wearableId:common}]},
   };
 }

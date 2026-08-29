@@ -6,7 +6,8 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { resolveWishRules } from "./wish-rules-registry";
 import { buildWishBannerSnapshot } from "./wish-banner-snapshot";
-import { hashWishBannerSnapshot, parseWishBannerSnapshot, serializeWishBannerSnapshot } from "../domain/wish-banner-snapshot";
+import { hashWishBannerSnapshot, parseWishBannerSnapshot, serializeWishBannerSnapshot, type WishBannerExperience } from "../domain/wish-banner-snapshot";
+import { parseWishBannerExperienceJson, serializeWishBannerExperience } from "../domain/wish-presentation-config";
 
 export interface WishBannerPoolDraftItem {
   wearableId: CanonicalId<"pinoria_wearable_item">;
@@ -15,7 +16,7 @@ export interface WishBannerPoolDraftItem {
 export interface CreateWishBannerDraftInput {
   bannerKey:string; familyKey:string; bearerId:CanonicalId<"pinoria_wish_bearer">;
   signatureSetId:CanonicalId<"pinoria_wearable_set">; rulesVersion:string;
-  startsAt:string; endsAt:string; displayName:string; storyHook:string; heroAssetKey:string; regionKey:string;
+  startsAt:string; endsAt:string; displayName:string; storyHook:string; heroAssetKey:string; regionKey:string; presentation?:WishBannerExperience|undefined;
   pools:{offBannerMythic:readonly WishBannerPoolDraftItem[];rare:readonly WishBannerPoolDraftItem[];common:readonly WishBannerPoolDraftItem[]};
 }
 export type UpdateWishBannerDraftInput=Omit<CreateWishBannerDraftInput,"bannerKey">;
@@ -23,7 +24,7 @@ export type UpdateWishBannerDraftInput=Omit<CreateWishBannerDraftInput,"bannerKe
 interface BannerAdminRow {
   id:string;banner_key:string;family_key:string;bearer_id:string;signature_set_id:string;rules_version:string;
   status:"DRAFT"|"SCHEDULED"|"ACTIVE"|"RETIRED";starts_at:string;ends_at:string;display_name:string|null;
-  story_hook:string|null;hero_asset_key:string|null;region_key:string|null;definition_snapshot_json:string|null;
+  story_hook:string|null;hero_asset_key:string|null;region_key:string|null;presentation_json:string;definition_snapshot_json:string|null;
   definition_hash:string|null;created_at:string;updated_at:string;version:number;
 }
 
@@ -36,7 +37,7 @@ export class FounderWishBannerService {
 
   async list(){
     const rows=(await this.db.prepare(`SELECT id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,
-      starts_at,ends_at,display_name,story_hook,hero_asset_key,region_key,definition_snapshot_json,definition_hash,
+      starts_at,ends_at,display_name,story_hook,hero_asset_key,region_key,presentation_json,definition_snapshot_json,definition_hash,
       created_at,updated_at,version FROM pinoria_wish_banners ORDER BY starts_at DESC,id DESC LIMIT 200`)
       .all<BannerAdminRow>()).results;
     return rows.map(projectAdminRow);
@@ -61,10 +62,10 @@ export class FounderWishBannerService {
     const bannerId=createCanonicalId<"pinoria_wish_banner">(),at=this.clock().toISOString();
     const statements:D1PreparedStatement[]=[this.db.prepare(`INSERT INTO pinoria_wish_banners(
       id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,
-      created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key
-    ) VALUES(?,?,?,?,?,?,'DRAFT',?,?,?,?,1,?,?,?,?)`).bind(
+      created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key,presentation_json
+    ) VALUES(?,?,?,?,?,?,'DRAFT',?,?,?,?,1,?,?,?,?,?)`).bind(
       bannerId,input.bannerKey,input.familyKey,input.bearerId,input.signatureSetId,input.rulesVersion,
-      input.startsAt,input.endsAt,at,at,input.displayName,input.storyHook,input.heroAssetKey,input.regionKey,
+      input.startsAt,input.endsAt,at,at,input.displayName,input.storyHook,input.heroAssetKey,input.regionKey,serializeWishBannerExperience(input.presentation),
     )];
     for(const [kind,items] of poolGroups(input))for(const item of items)statements.push(this.db.prepare(`
       INSERT INTO pinoria_wish_banner_pool_entries(id,banner_id,wearable_id,pool_kind,weight) VALUES(?,?,?,?,?)
@@ -83,7 +84,7 @@ export class FounderWishBannerService {
     const at=this.clock().toISOString(),statements:D1PreparedStatement[]=[
       this.lifecycleGuard(bannerId,"EDIT",expectedVersion,null,at),
       this.db.prepare(`DELETE FROM pinoria_wish_banner_pool_entries WHERE banner_id=?`).bind(bannerId),
-      this.db.prepare(`UPDATE pinoria_wish_banners SET family_key=?,bearer_id=?,signature_set_id=?,rules_version=?,starts_at=?,ends_at=?,display_name=?,story_hook=?,hero_asset_key=?,region_key=?,updated_at=?,version=version+1 WHERE id=? AND status='DRAFT' AND version=?`).bind(input.familyKey,input.bearerId,input.signatureSetId,input.rulesVersion,input.startsAt,input.endsAt,input.displayName,input.storyHook,input.heroAssetKey,input.regionKey,at,bannerId,expectedVersion),
+      this.db.prepare(`UPDATE pinoria_wish_banners SET family_key=?,bearer_id=?,signature_set_id=?,rules_version=?,starts_at=?,ends_at=?,display_name=?,story_hook=?,hero_asset_key=?,region_key=?,presentation_json=?,updated_at=?,version=version+1 WHERE id=? AND status='DRAFT' AND version=?`).bind(input.familyKey,input.bearerId,input.signatureSetId,input.rulesVersion,input.startsAt,input.endsAt,input.displayName,input.storyHook,input.heroAssetKey,input.regionKey,serializeWishBannerExperience(input.presentation),at,bannerId,expectedVersion),
     ];
     for(const [kind,items] of poolGroups(input))for(const item of items)statements.push(this.db.prepare(`INSERT INTO pinoria_wish_banner_pool_entries(id,banner_id,wearable_id,pool_kind,weight) VALUES(?,?,?,?,?)`).bind(createCanonicalId<"pinoria_wish_pool_entry">(),bannerId,item.wearableId,kind,item.weight??1));
     statements.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_WISH_BANNER_DRAFT_EDITED","pinoria_wish_banner",bannerId,{expectedVersion,nextVersion:expectedVersion+1},undefined,at)));
@@ -169,7 +170,7 @@ export class FounderWishBannerService {
   }
   private row(bannerId:CanonicalId<"pinoria_wish_banner">):Promise<BannerAdminRow|null>{
     return this.db.prepare(`SELECT id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,
-      starts_at,ends_at,display_name,story_hook,hero_asset_key,region_key,definition_snapshot_json,definition_hash,
+      starts_at,ends_at,display_name,story_hook,hero_asset_key,region_key,presentation_json,definition_snapshot_json,definition_hash,
       created_at,updated_at,version FROM pinoria_wish_banners WHERE id=?`).bind(bannerId).first<BannerAdminRow>();
   }
 }
@@ -179,7 +180,7 @@ function projectAdminRow(row:BannerAdminRow){
     id:row.id,key:row.banner_key,familyKey:row.family_key,bearerId:row.bearer_id,signatureSetId:row.signature_set_id,
     rulesVersion:row.rules_version,status:row.status,startsAt:row.starts_at,endsAt:row.ends_at,
     displayName:row.display_name,storyHook:row.story_hook,heroAssetKey:row.hero_asset_key,regionKey:row.region_key,
-    definitionHash:row.definition_hash,version:row.version,createdAt:row.created_at,updatedAt:row.updated_at,
+    presentation:parseWishBannerExperienceJson(row.presentation_json),definitionHash:row.definition_hash,version:row.version,createdAt:row.created_at,updatedAt:row.updated_at,
   };
 }
 
