@@ -2,6 +2,7 @@
 title: Learner Journey Owner Runtime Readiness v1
 feature_id: learner-journey
 document_type: TECHNICAL_READINESS_PROPOSAL
+spec_status: PROPOSED
 parent_spec: docs/features/approved/learner-journey.md
 related_handoff: docs/features/approved/learner-journey-f0-read-runtime-handoff-v1.md
 proposal_status: PROPOSED_FOR_REVIEW
