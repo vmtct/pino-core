@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "canonical": {
+    "worker": "pino-core-staging",
+    "d1": "pino-core-staging",
+    "status": "active"
+  },
+  "feature_resources": [
+    {
+      "name": "pino-core-pinoria-wish-staging",
+      "worker": true,
+      "d1": true,
+      "owner": "pinoria-wish",
+      "status": "temporary-active",
+      "created_on": "2026-08-29",
+      "retirement_condition": "Retire after the active Pinoria Wish staging stream no longer needs its destructive fixture isolation."
+    },
+    {
+      "name": "pino-core-toppi-staging",
+      "worker": true,
+      "d1": true,
+      "owner": "toppi-integration",
+      "status": "retired-2026-08-29",
+      "retirement_reason": "No live source/workflow references; schema stopped at migration 0044 while canonical staging reached 0049."
+    },
+    {
+      "name": "pino-core-piner-e2e",
+      "worker": false,
+      "d1": true,
+      "owner": "piner-e2e",
+      "status": "retired-2026-08-29",
+      "retirement_reason": "No live source/workflow references; no Worker existed; schema stopped at migration 0045."
+    }
+  ],
+  "canonical_fixtures": {
+    "toppi": {
+      "center_id": "00000000-0000-7000-8000-000000000001",
+      "operator_subject": "toppi-staging-operator",
+      "operator_email": "toppi.staging@pino.invalid",
+      "scope": "CENTER",
+      "permissions": [
+        "team.bo.access",
+        "toppi.enrollment.view",
+        "toppi.enrollment.manage"
+      ]
+    }
+  }
+}
