@@ -27,6 +27,8 @@ interface BannerAdminRow {
   definition_hash:string|null;created_at:string;updated_at:string;version:number;
 }
 
+interface WearableCatalogRow { id:string;key:string;displayName:string;slot:string;rarity:string;setId:string|null;metadataJson:string;status:string;version:number }
+
 type LifecycleAction="EDIT"|"SCHEDULE"|"ACTIVATE"|"RETIRE";
 
 export class FounderWishBannerService {
@@ -38,6 +40,16 @@ export class FounderWishBannerService {
       created_at,updated_at,version FROM pinoria_wish_banners ORDER BY starts_at DESC,id DESC LIMIT 200`)
       .all<BannerAdminRow>()).results;
     return rows.map(projectAdminRow);
+  }
+
+  async catalog(){
+    const [bearers,sets,wearables,variants]=await Promise.all([
+      this.db.prepare(`SELECT id,bearer_key key,display_name displayName,title,status,version FROM pinoria_wish_bearers ORDER BY display_name,id`).all(),
+      this.db.prepare(`SELECT id,set_key key,bearer_id bearerId,display_name displayName,status,version FROM pinoria_wearable_sets ORDER BY display_name,id`).all(),
+      this.db.prepare(`SELECT id,wearable_key key,display_name displayName,slot,rarity,set_id setId,metadata_json metadataJson,status,version FROM pinoria_wearable_items ORDER BY rarity DESC,display_name,id`).all<WearableCatalogRow>(),
+      this.db.prepare(`SELECT id,wearable_id wearableId,variant_key key,display_name displayName,status FROM pinoria_wearable_variants ORDER BY wearable_id,variant_key,id`).all(),
+    ]);
+    return {bearers:bearers.results,sets:sets.results,wearables:wearables.results.map((row)=>{const {metadataJson,...item}=row;return {...item,metadata:JSON.parse(metadataJson) as unknown};}),variants:variants.results};
   }
 
   async get(bannerId:CanonicalId<"pinoria_wish_banner">){
