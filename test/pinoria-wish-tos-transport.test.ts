@@ -6,6 +6,7 @@ import {ensureFounderBootstrap} from "../src/modules/access-control/application/
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../src/modules/access-control/domain/types";
 import {EnergySeedLedgerService} from "../src/modules/wish/application/energy-seed-ledger-service";
+import {FounderWishBannerService} from "../src/modules/wish/application/founder-wish-banner-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import {executeTosLearningRequest,type TosLearningRequest} from "../src/transport/tos/tos-transport";
 
@@ -110,10 +111,13 @@ async function seedBanner(){
     wearable(...off,null),wearable(...rare,null),wearable(...common,null),
   ]);
   await db.batch([
-    db.prepare(`INSERT INTO pinoria_wish_banners(id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key) VALUES(?,'aerin-tos-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','ACTIVE','2026-08-01T00:00:00.000Z','2026-10-01T00:00:00.000Z',?,?,1,'Dư Âm của Aerin','Aerin vẫn nhớ lối về.','pinoria/wish/aerin/hero/v001','sky-garden')`).bind(bannerId,bearerId,setId,at,at),
+    db.prepare(`INSERT INTO pinoria_wish_banners(id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key) VALUES(?,'aerin-tos-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','DRAFT','2026-08-01T00:00:00.000Z','2026-10-01T00:00:00.000Z',?,?,1,'Dư Âm của Aerin','Aerin vẫn nhớ lối về.','pinoria/wish/aerin/hero/v001','sky-garden')`).bind(bannerId,bearerId,setId,at,at),
     poolEntry(off[0],"OFF_BANNER"),poolEntry(rare[0],"RARE_POOL"),poolEntry(common[0],"COMMON_POOL"),
     db.prepare(`INSERT INTO pinoria_bearer_resonance_unlocks(bearer_id,resonance_level,entitlement_key) VALUES(?,0,'codex:aerin:fragment-01')`).bind(bearerId),
   ]);
+  const founderWish=new FounderWishBannerService(db,()=>new Date(at));
+  await founderWish.schedule(createRequestContext("development"),bannerId,1);
+  await founderWish.activate(createRequestContext("development"),bannerId,2);
 }
 function wearable(id:string,key:string,name:string,slot:string,rarity:string,set:string|null){
   return db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,1)`).bind(id,key,name,slot,rarity,set,at,at);

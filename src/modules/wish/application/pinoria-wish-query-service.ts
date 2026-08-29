@@ -2,6 +2,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { initialWishState } from "../domain/wish-engine";
+import { hashWishBannerSnapshot, parseWishBannerSnapshot } from "../domain/wish-banner-snapshot";
 import type { WishPullResult, WishState } from "../domain/wish-types";
 import {
   WishRuntimeRepository,
@@ -10,38 +11,13 @@ import {
 import { resolveWishRules } from "./wish-rules-registry";
 
 interface BannerPresentationRow {
-  id: string;
-  banner_key: string;
-  family_key: string;
-  rules_version: string;
-  starts_at: string;
-  ends_at: string;
-  display_name: string;
-  story_hook: string;
-  hero_asset_key: string;
-  region_key: string;
-  bearer_id: string;
-  bearer_key: string;
-  bearer_name: string;
-  bearer_title: string;
-  signature_set_id: string;
-  set_key: string;
-  set_name: string;
+  id:string;rules_version:string;definition_snapshot_json:string;definition_hash:string;
 }
-interface WearablePresentationRow {
-  id: string;
-  wearable_key: string;
-  display_name: string;
-  slot: "HEADWEAR" | "WINGS" | "OUTFIT";
-  rarity: "COMMON" | "RARE" | "MYTHIC";
-  pool_kind: "OFF_BANNER" | "RARE_POOL" | "COMMON_POOL" | null;
-}
-
 interface HistoryRow {
   id: string;
   banner_id: string;
   banner_name: string | null;
-  bearer_name: string;
+  definition_snapshot_json:string;
   pull_count: number;
   seed_spent: number;
   result_json: string;
@@ -108,11 +84,10 @@ export class PinoriaWishQueryService {
     await this.requireStudent(studentProfileId);
     const bounded=Math.min(Math.max(limit,1),50);
     const rows=(await this.db.prepare(`
-      SELECT d.id,d.banner_id,b.display_name banner_name,br.display_name bearer_name,
+      SELECT d.id,d.banner_id,b.display_name banner_name,b.definition_snapshot_json,
         d.pull_count,d.seed_spent,d.result_json,d.created_at
       FROM pinoria_wish_draws d
       JOIN pinoria_wish_banners b ON b.id=d.banner_id
-      JOIN pinoria_wish_bearers br ON br.id=b.bearer_id
       WHERE d.student_profile_id=?
       ORDER BY d.created_at DESC,d.id DESC LIMIT ?
     `).bind(studentProfileId,bounded).all<HistoryRow>()).results;
@@ -122,7 +97,7 @@ export class PinoriaWishQueryService {
         drawId:parseCanonicalId<"pinoria_wish_draw">(row.id),
         bannerId:parseCanonicalId<"pinoria_wish_banner">(row.banner_id),
         bannerName:row.banner_name,
-        bearerName:row.bearer_name,
+        bearerName:parseWishBannerSnapshot(row.definition_snapshot_json).presentation.bearer.displayName,
         pullCount:row.pull_count,
         seedSpent:row.seed_spent,
         createdAt:row.created_at,
@@ -137,51 +112,19 @@ export class PinoriaWishQueryService {
   }
 
   private async projectBanner(row:BannerPresentationRow) {
-    const rules=resolveWishRules(row.rules_version);
-    const wearables=(await this.db.prepare(`
-      SELECT w.id,w.wearable_key,w.display_name,w.slot,w.rarity,p.pool_kind
-      FROM pinoria_wearable_items w
-      LEFT JOIN pinoria_wish_banner_pool_entries p
-        ON p.wearable_id=w.id AND p.banner_id=?
-      WHERE w.status='ACTIVE' AND (w.set_id=? OR p.banner_id=?)
-      ORDER BY CASE WHEN w.set_id=? THEN 0 ELSE 1 END,w.slot,w.display_name,w.id
-    `).bind(row.id,row.signature_set_id,row.id,row.signature_set_id)
-      .all<WearablePresentationRow>()).results;
-    const item=(wearable:WearablePresentationRow)=>({
-      id:parseCanonicalId<"pinoria_wearable_item">(wearable.id),
-      key:wearable.wearable_key,
-      displayName:wearable.display_name,
-      slot:wearable.slot,
-      rarity:wearable.rarity,
-    });
-    const signature=wearables.filter((wearable)=>wearable.pool_kind===null).map(item);
-    const pool=(kind:Exclude<WearablePresentationRow["pool_kind"],null>)=>
-      wearables.filter((wearable)=>wearable.pool_kind===kind).map(item);
-
+    const snapshot=parseWishBannerSnapshot(row.definition_snapshot_json),rules=resolveWishRules(row.rules_version);
+    if(await hashWishBannerSnapshot(snapshot)!==row.definition_hash)throw new DomainError({code:ErrorCode.PinoriaWishStateConflict,message:"Published Wish banner snapshot hash mismatch",category:"conflict",httpStatus:409});
+    const p=snapshot.presentation;
     return {
       id:parseCanonicalId<"pinoria_wish_banner">(row.id),
-      key:row.banner_key,
-      displayName:row.display_name,
-      familyKey:row.family_key,
-      startsAt:row.starts_at,endsAt:row.ends_at,
-      storyHook:row.story_hook,heroAssetKey:row.hero_asset_key,regionKey:row.region_key,
-      bearer:{
-        id:parseCanonicalId<"pinoria_wish_bearer">(row.bearer_id),
-        key:row.bearer_key,displayName:row.bearer_name,title:row.bearer_title,
-      },
-      signatureSet:{
-        id:parseCanonicalId<"pinoria_wearable_set">(row.signature_set_id),
-        key:row.set_key,displayName:row.set_name,pieces:signature,
-      },
-      pool:{offBannerMythic:pool("OFF_BANNER"),rare:pool("RARE_POOL"),common:pool("COMMON_POOL")},
-      guarantees:{
-        rareWithin:rules.rareHardPity,
-        mythicSoftPityStartsAt:rules.mythicSoftPity,
-        mythicWithin:rules.mythicHardPity,
-        featuredMythicRate:rules.featuredMythicRate,
-        perfectMemoryRate:rules.perfectMemoryRate,
-      },
-      rulesVersion:rules.version,
+      key:p.banner.key,displayName:p.banner.displayName,familyKey:snapshot.definition.familyId,
+      startsAt:p.banner.startsAt,endsAt:p.banner.endsAt,storyHook:p.banner.storyHook,
+      heroAssetKey:p.banner.heroAssetKey,regionKey:p.banner.regionKey,
+      bearer:{id:parseCanonicalId<"pinoria_wish_bearer">(snapshot.definition.bearerId),...p.bearer},
+      signatureSet:{id:parseCanonicalId<"pinoria_wearable_set">(p.signatureSet.id),key:p.signatureSet.key,displayName:p.signatureSet.displayName,pieces:p.signatureSet.pieces},
+      pool:{offBannerMythic:p.pools.offBannerMythic,rare:p.pools.rare,common:p.pools.common},
+      guarantees:{rareWithin:rules.rareHardPity,mythicSoftPityStartsAt:rules.mythicSoftPity,mythicWithin:rules.mythicHardPity,featuredMythicRate:rules.featuredMythicRate,perfectMemoryRate:rules.perfectMemoryRate},
+      rulesVersion:rules.version,definitionHash:row.definition_hash,
     };
   }
 }
@@ -228,15 +171,8 @@ function pityProjection(state:WishState,rules:ReturnType<typeof resolveWishRules
     featuredGuarantee:state.pity.featuredGuarantee,
   };
 }
-function bannerSelect() {
-  return `SELECT
-    b.id,b.banner_key,b.family_key,b.rules_version,b.starts_at,b.ends_at,
-    b.display_name,b.story_hook,b.hero_asset_key,b.region_key,
-    br.id bearer_id,br.bearer_key,br.display_name bearer_name,br.title bearer_title,
-    s.id signature_set_id,s.set_key,s.display_name set_name
-    FROM pinoria_wish_banners b
-    JOIN pinoria_wish_bearers br ON br.id=b.bearer_id
-    JOIN pinoria_wearable_sets s ON s.id=b.signature_set_id`;
+function bannerSelect(){
+  return `SELECT b.id,b.rules_version,b.definition_snapshot_json,b.definition_hash FROM pinoria_wish_banners b`;
 }
 
 function signaturePieceIds(set:{headwearId:string;wingsId:string;outfitId:string}) {

@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { EnergySeedLedgerService } from "../src/modules/wish/application/energy-seed-ledger-service";
+import { FounderWishBannerService } from "../src/modules/wish/application/founder-wish-banner-service";
 import { PinoriaWishService } from "../src/modules/wish/application/pinoria-wish-service";
 import type { WishEntropy } from "../src/modules/wish/domain/wish-types";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -53,7 +54,7 @@ beforeAll(async () => {
     db.prepare(`INSERT INTO pinoria_wish_banners(
       id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,
       created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key
-    ) VALUES(?,'aerin-test-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','ACTIVE',?,?,?,?,1,?,?,?,?)`)
+    ) VALUES(?,'aerin-test-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','DRAFT',?,?,?,?,1,?,?,?,?)`)
       .bind(bannerId,bearerId,setId,"2026-08-01T00:00:00.000Z","2026-10-01T00:00:00.000Z",at,at,
         "Dư Âm của Aerin","Aerin vẫn nhớ lối về.","pinoria/wish/aerin/hero/v001","sky-garden"),
     poolEntry(pool.mythic,"OFF_BANNER"),
@@ -62,6 +63,9 @@ beforeAll(async () => {
     db.prepare(`INSERT INTO pinoria_bearer_resonance_unlocks(bearer_id,resonance_level,entitlement_key)
       VALUES(?,0,'codex:aerin-test:fragment-01')`).bind(bearerId),
   ]);
+  const founderWish=new FounderWishBannerService(db,()=>new Date(at));
+  await founderWish.schedule(context,bannerId,1);
+  await founderWish.activate(context,bannerId,2);
 });
 
 function wearable(id:string,key:string,slot:string,rarity:string,set:string|null) {
