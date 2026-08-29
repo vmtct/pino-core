@@ -5,9 +5,9 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { WishEngine } from "../domain/wish-engine";
-import { PINORIA_WISH_RULES_V1 } from "../domain/wish-rules-v1";
-import type { WishDrawResult, WishEchoDelta, WishEntropy, WishRules } from "../domain/wish-types";
+import type { WishDrawResult, WishEchoDelta, WishEntropy } from "../domain/wish-types";
 import { CryptoWishEntropy } from "../infrastructure/crypto-wish-entropy";
+import { resolveWishRules } from "./wish-rules-registry";
 import {
   WishRuntimeRepository,
   type LoadedWishRuntime,
@@ -50,7 +50,7 @@ export class PinoriaWishService {
     const at = this.clock().toISOString();
     const loadedBanner = await this.#runtime.loadBanner(input.bannerId, at);
     if (!loadedBanner) bannerUnavailable();
-    const rules = rulesFor(loadedBanner.rulesVersion);
+    const rules = resolveWishRules(loadedBanner.rulesVersion);
     const runtime = await this.#runtime.loadRuntime(input.studentProfileId, loadedBanner.definition);
     if (!runtime || runtime.walletBalance < input.count) insufficientSeeds();
 
@@ -272,16 +272,6 @@ export class PinoriaWishService {
   }
 }
 
-function rulesFor(version: string): WishRules {
-  if (version === PINORIA_WISH_RULES_V1.version) return PINORIA_WISH_RULES_V1;
-  throw new DomainError({
-    code:ErrorCode.PinoriaWishRulesUnsupported,
-    message:"Wish banner rules are not supported by this runtime",
-    category:"conflict",
-    httpStatus:409,
-  });
-}
-
 function validateReplay(input: DrawPinoriaWishInput): void {
   if (!HASH.test(input.idempotencyKeyHash) || !HASH.test(input.requestFingerprint)) {
     throw new DomainError({code:ErrorCode.InvalidInput,message:"Wish idempotency values must be lowercase SHA-256 hashes",category:"validation",httpStatus:400});
@@ -298,7 +288,6 @@ function totalEcho(draw: WishDrawResult): WishEchoDelta {
     mythic:total.mythic+pull.grants.echo.mythic,
   }),{common:0,rare:0,mythic:0});
 }
-
 function revealProjection(
   drawId: CanonicalId<"pinoria_wish_draw">,
   bannerId: CanonicalId<"pinoria_wish_banner">,
