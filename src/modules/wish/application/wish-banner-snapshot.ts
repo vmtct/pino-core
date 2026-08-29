@@ -3,11 +3,12 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
 import type { WearablePoolEntry, WishBannerDefinition } from "../domain/wish-types";
 import type { WishBannerSnapshot, WishBannerSnapshotItem } from "../domain/wish-banner-snapshot";
+import { parseWishBannerExperienceJson } from "../domain/wish-presentation-config";
 import { resolveWishRules } from "./wish-rules-registry";
 
 interface BannerRow {
   id:string; banner_key:string; family_key:string; bearer_id:string; signature_set_id:string; rules_version:string;
-  starts_at:string; ends_at:string; display_name:string|null; story_hook:string|null; hero_asset_key:string|null; region_key:string|null;
+  starts_at:string; ends_at:string; display_name:string|null; story_hook:string|null; hero_asset_key:string|null; region_key:string|null; presentation_json:string;
   bearer_key:string; bearer_name:string; bearer_title:string; bearer_status:string;
   set_key:string; set_name:string; set_status:string;
 }
@@ -76,11 +77,13 @@ export async function buildWishBannerSnapshot(
     layerAssetKey:readLayerAssetKey(item.metadata_json),
   });
   const presentPool=(kind:PoolRow["pool_kind"])=>pools.filter((item)=>item.pool_kind===kind).map(presentationItem);
+  const experience=parseWishBannerExperienceJson(row.presentation_json);
   return {
     schemaVersion:1,
     rulesVersion:row.rules_version,
     definition,
     presentation:{
+      ...(experience?{experience}:{}),
       banner:{
         key:row.banner_key,displayName:row.display_name!,storyHook:row.story_hook!,heroAssetKey:row.hero_asset_key!,
         regionKey:row.region_key!,startsAt:row.starts_at,endsAt:row.ends_at,
@@ -95,7 +98,7 @@ export async function buildWishBannerSnapshot(
 
 async function loadBannerRow(db:D1Database,bannerId:CanonicalId<"pinoria_wish_banner">):Promise<BannerRow|null>{
   return db.prepare(`SELECT b.id,b.banner_key,b.family_key,b.bearer_id,b.signature_set_id,b.rules_version,
-    b.starts_at,b.ends_at,b.display_name,b.story_hook,b.hero_asset_key,b.region_key,
+    b.starts_at,b.ends_at,b.display_name,b.story_hook,b.hero_asset_key,b.region_key,b.presentation_json,
     br.bearer_key,br.display_name bearer_name,br.title bearer_title,br.status bearer_status,
     s.set_key,s.display_name set_name,s.status set_status
     FROM pinoria_wish_banners b JOIN pinoria_wish_bearers br ON br.id=b.bearer_id

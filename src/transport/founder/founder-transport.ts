@@ -1,6 +1,8 @@
 import type { FounderActorContext } from "../../app/request-context";
 import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
+import { FounderWishCatalogService } from "../../modules/wish/application/founder-wish-catalog-service";
+import { normalizeWishBannerExperience } from "../../modules/wish/domain/wish-presentation-config";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -12,8 +14,20 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
-    const wish=new FounderWishBannerService(env.DB);
-    if(method==="GET"&&path==="pinoria/wish/catalog")return ok(await wish.catalog(),context.requestId);
+    const wish=new FounderWishBannerService(env.DB),catalog=new FounderWishCatalogService(env.DB);
+    if(method==="GET"&&path==="pinoria/wish/catalog")return ok(await catalog.catalog(),context.requestId);
+    const bearer=/^pinoria\/wish\/catalog\/bearers(?:\/([0-9a-f-]{36}))?$/.exec(path);
+    if(method==="POST"&&bearer&&!bearer[1])return created(await catalog.createBearer(context,bearerDraftInput(body)),context.requestId);
+    if(method==="PATCH"&&bearer?.[1])return ok(await catalog.updateBearer(context,parseCanonicalId<"pinoria_wish_bearer">(bearer[1]),requiredInteger(body.expectedVersion),bearerEditInput(body)),context.requestId);
+    const set=/^pinoria\/wish\/catalog\/sets(?:\/([0-9a-f-]{36}))?$/.exec(path);
+    if(method==="POST"&&set&&!set[1])return created(await catalog.createSet(context,setDraftInput(body)),context.requestId);
+    if(method==="PATCH"&&set?.[1])return ok(await catalog.updateSet(context,parseCanonicalId<"pinoria_wearable_set">(set[1]),requiredInteger(body.expectedVersion),setEditInput(body)),context.requestId);
+    const wearable=/^pinoria\/wish\/catalog\/wearables(?:\/([0-9a-f-]{36}))?$/.exec(path);
+    if(method==="POST"&&wearable&&!wearable[1])return created(await catalog.createWearable(context,wearableDraftInput(body)),context.requestId);
+    if(method==="PATCH"&&wearable?.[1])return ok(await catalog.updateWearable(context,parseCanonicalId<"pinoria_wearable_item">(wearable[1]),requiredInteger(body.expectedVersion),wearableEditInput(body)),context.requestId);
+    const variant=/^pinoria\/wish\/catalog\/variants(?:\/([0-9a-f-]{36}))?$/.exec(path);
+    if(method==="POST"&&variant&&!variant[1])return created(await catalog.createVariant(context,variantDraftInput(body)),context.requestId);
+    if(method==="PATCH"&&variant?.[1])return ok(await catalog.updateVariant(context,parseCanonicalId<"pinoria_wearable_variant">(variant[1]),requiredInteger(body.expectedVersion),variantEditInput(body)),context.requestId);
     if(method==="GET"&&path==="pinoria/wish/banners")return ok(await wish.list(),context.requestId);
     if(method==="POST"&&path==="pinoria/wish/banners")return created(await wish.createDraft(context,createDraftInput(body)),context.requestId);
     const validation=/^pinoria\/wish\/banners\/([0-9a-f-]{36})\/validation$/.exec(path);
@@ -36,6 +50,14 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   }
 }
 
+function bearerDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),displayName:requiredString(body.displayName),title:requiredString(body.title),loreText:stringField(body.loreText),regionKey:stringField(body.regionKey),heroAssetKey:stringField(body.heroAssetKey),metadata:optionalObject(body.metadata)}}
+function bearerEditInput(body:Record<string,unknown>){return{displayName:requiredString(body.displayName),title:requiredString(body.title),loreText:stringField(body.loreText),regionKey:stringField(body.regionKey),heroAssetKey:stringField(body.heroAssetKey),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}
+function setDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),displayName:requiredString(body.displayName),descriptionText:stringField(body.descriptionText),metadata:optionalObject(body.metadata)}}
+function setEditInput(body:Record<string,unknown>){return{bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),displayName:requiredString(body.displayName),descriptionText:stringField(body.descriptionText),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}
+function wearableDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),displayName:requiredString(body.displayName),slot:wearableSlot(body.slot),rarity:wearableRarity(body.rarity),setId:body.setId==null?null:parseCanonicalId<"pinoria_wearable_set">(requiredString(body.setId)),metadata:optionalObject(body.metadata)}}
+function wearableEditInput(body:Record<string,unknown>){return{displayName:requiredString(body.displayName),slot:wearableSlot(body.slot),rarity:wearableRarity(body.rarity),setId:body.setId==null?null:parseCanonicalId<"pinoria_wearable_set">(requiredString(body.setId)),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}
+function variantDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),wearableId:parseCanonicalId<"pinoria_wearable_item">(requiredString(body.wearableId)),displayName:requiredString(body.displayName),metadata:optionalObject(body.metadata)}}
+function variantEditInput(body:Record<string,unknown>){return{displayName:requiredString(body.displayName),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}
 function createDraftInput(body:Record<string,unknown>){
   const pools=objectBody(body.pools);
   return {
@@ -43,7 +65,7 @@ function createDraftInput(body:Record<string,unknown>){
     bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),
     signatureSetId:parseCanonicalId<"pinoria_wearable_set">(requiredString(body.signatureSetId)),rulesVersion:requiredString(body.rulesVersion),
     startsAt:requiredString(body.startsAt),endsAt:requiredString(body.endsAt),displayName:requiredString(body.displayName),
-    storyHook:requiredString(body.storyHook),heroAssetKey:requiredString(body.heroAssetKey),regionKey:requiredString(body.regionKey),
+    storyHook:requiredString(body.storyHook),heroAssetKey:requiredString(body.heroAssetKey),regionKey:requiredString(body.regionKey),presentation:presentationInput(body.presentation),
     pools:{
       offBannerMythic:poolItems(pools.offBannerMythic),
       rare:poolItems(pools.rare),
@@ -53,7 +75,7 @@ function createDraftInput(body:Record<string,unknown>){
 }
 function updateDraftInput(body:Record<string,unknown>){
   const pools=objectBody(body.pools);
-  return {familyKey:requiredString(body.familyKey),bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),signatureSetId:parseCanonicalId<"pinoria_wearable_set">(requiredString(body.signatureSetId)),rulesVersion:requiredString(body.rulesVersion),startsAt:requiredString(body.startsAt),endsAt:requiredString(body.endsAt),displayName:requiredString(body.displayName),storyHook:requiredString(body.storyHook),heroAssetKey:requiredString(body.heroAssetKey),regionKey:requiredString(body.regionKey),pools:{offBannerMythic:poolItems(pools.offBannerMythic),rare:poolItems(pools.rare),common:poolItems(pools.common)}};
+  return {familyKey:requiredString(body.familyKey),bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),signatureSetId:parseCanonicalId<"pinoria_wearable_set">(requiredString(body.signatureSetId)),rulesVersion:requiredString(body.rulesVersion),startsAt:requiredString(body.startsAt),endsAt:requiredString(body.endsAt),displayName:requiredString(body.displayName),storyHook:requiredString(body.storyHook),heroAssetKey:requiredString(body.heroAssetKey),regionKey:requiredString(body.regionKey),presentation:presentationInput(body.presentation),pools:{offBannerMythic:poolItems(pools.offBannerMythic),rare:poolItems(pools.rare),common:poolItems(pools.common)}};
 }
 function poolItems(value:unknown):WishBannerPoolDraftItem[]{
   if(!Array.isArray(value)||value.length===0)invalid("Wish pool must be a non-empty array");
@@ -62,6 +84,12 @@ function poolItems(value:unknown):WishBannerPoolDraftItem[]{
     return {wearableId:parseCanonicalId<"pinoria_wearable_item">(requiredString(item.wearableId)),...(weight===undefined?{}:{weight})};
   });
 }
+function presentationInput(value:unknown){return normalizeWishBannerExperience(value)??undefined;}
+function stringField(value:unknown):string{if(typeof value!=="string")invalid("Required string field is invalid");return value;}
+function optionalObject(value:unknown):Record<string,unknown>|undefined{return value===undefined?undefined:objectBody(value);}
+function catalogStatus(value:unknown):"DRAFT"|"ACTIVE"|"ARCHIVED"{const status=requiredString(value);if(status!=="DRAFT"&&status!=="ACTIVE"&&status!=="ARCHIVED")invalid("Catalog status is invalid");return status;}
+function wearableSlot(value:unknown):"HEADWEAR"|"WINGS"|"OUTFIT"{const slot=requiredString(value);if(slot!=="HEADWEAR"&&slot!=="WINGS"&&slot!=="OUTFIT")invalid("Wearable slot is invalid");return slot;}
+function wearableRarity(value:unknown):"COMMON"|"RARE"|"MYTHIC"{const rarity=requiredString(value);if(rarity!=="COMMON"&&rarity!=="RARE"&&rarity!=="MYTHIC")invalid("Wearable rarity is invalid");return rarity;}
 function objectBody(value:unknown):Record<string,unknown>{if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function requiredString(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
 function requiredInteger(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<1)invalid("Required integer is invalid");return Number(value);}

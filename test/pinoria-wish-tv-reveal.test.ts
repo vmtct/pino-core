@@ -42,7 +42,7 @@ beforeAll(async()=>{
     wearable(commonId,"tv-common","Cloud Pin Frozen","HEADWEAR","COMMON",null,{layerAssetKey:"pinoria/wish/cloud-pin/v001"}),
   ]);
   await db.batch([
-    db.prepare(`INSERT INTO pinoria_wish_banners(id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key) VALUES(?,'aerin-tv-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','DRAFT','2026-08-01T00:00:00.000Z','2026-10-01T00:00:00.000Z',?,?,1,'Dư Âm của Aerin','Aerin vẫn nhớ lối về.','pinoria/wish/aerin/hero/v001','sky-garden')`).bind(bannerId,bearerId,setId,at,at),
+    db.prepare(`INSERT INTO pinoria_wish_banners(id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key,presentation_json) VALUES(?,'aerin-tv-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','DRAFT','2026-08-01T00:00:00.000Z','2026-10-01T00:00:00.000Z',?,?,1,'Dư Âm của Aerin','Aerin vẫn nhớ lối về.','pinoria/wish/aerin/hero/v001','sky-garden',?)`).bind(bannerId,bearerId,setId,at,at,JSON.stringify({profileKey:"wish-reveal-v1",themeKey:"aerin-sky",backgroundAssetKey:"pinoria/wish/aerin/background/v001",vfxProfileKey:"sky-memory-v1",musicAssetKey:"pinoria/wish/aerin/music/v001"})),
     poolEntry(off,"OFF_BANNER"),poolEntry(rare,"RARE_POOL"),poolEntry(commonId,"COMMON_POOL"),
     db.prepare(`INSERT INTO pinoria_bearer_resonance_unlocks(bearer_id,resonance_level,entitlement_key) VALUES(?,0,'codex:aerin-tv:fragment-01')`).bind(bearerId),
   ]);
@@ -89,7 +89,7 @@ describe("Pinoria Wish TV reveal relay",()=>{
     const relay=new PinoriaWishTvRevealService(db,()=>new Date(claimAt));
     const first=await relay.claim(centerId),reconnect=await relay.claim(centerId);
     expect(first).not.toBeNull();expect(reconnect).toEqual(first);
-    expect(first?.reveal).toMatchObject({centerId,visitId:drawn.visitId,subject:{studentProfileId:drawn.studentProfileId,displayName:"Frozen Learner",character:{id:drawn.characterId,config:{hair:"frozen-hair"}}},banner:{displayName:"Dư Âm của Aerin",bearer:{displayName:"Aerin"}}});
+    expect(first?.reveal).toMatchObject({centerId,visitId:drawn.visitId,subject:{studentProfileId:drawn.studentProfileId,displayName:"Frozen Learner",character:{id:drawn.characterId,config:{hair:"frozen-hair"}}},banner:{displayName:"Dư Âm của Aerin",experience:{profileKey:"wish-reveal-v1",themeKey:"aerin-sky",vfxProfileKey:"sky-memory-v1"},bearer:{displayName:"Aerin"}}});
     expect(first?.reveal.pulls).toHaveLength(1);
     expect(first?.reveal.pulls[0]).toMatchObject({rarity:"COMMON",revealKind:"WEARABLE",wearables:[{id:commonId,displayName:"Cloud Pin Frozen",layerAssetKey:"pinoria/wish/cloud-pin/v001"}]});
     const serialized=JSON.stringify(first?.reveal);
