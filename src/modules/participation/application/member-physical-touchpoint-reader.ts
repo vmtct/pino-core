@@ -95,7 +95,11 @@ export class MemberPhysicalTouchpointReader {
   }
 }
 
-function candidate(row: BookingRow | CommittedRow, sourceKind: MemberTouchpointSourceKind, commitment: MemberTouchpointCommitment): MemberPhysicalTouchpoint {
+function candidate(
+  row: BookingRow | CommittedRow,
+  sourceKind: MemberTouchpointSourceKind,
+  commitment: MemberTouchpointCommitment,
+): MemberPhysicalTouchpoint {
   return {
     sessionId: parseCanonicalId<"session">(row.session_id),
     sourceKind,
