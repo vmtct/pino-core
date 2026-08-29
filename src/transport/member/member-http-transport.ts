@@ -6,6 +6,7 @@ import { toErrorResponse } from "../../platform/errors/error-response";
 import { parentMemberAuth } from "../http/routes/parent-member-auth";
 import { memberHome } from "../http/routes/member-home";
 import { memberJourney } from "../http/routes/member-journey";
+import { memberOpenStudioCommands } from "../http/routes/member-open-studio-commands";
 
 /**
  * Narrow private HTTP boundary for the member-facing application.
@@ -20,7 +21,8 @@ export async function executeParentMemberHttpRequest(env: Env, request: Request)
   try {
     const response = await parentMemberAuth(request, env, context)
       ?? await memberJourney(request, env, context)
-      ?? await memberHome(request, env, context);
+      ?? await memberHome(request, env, context)
+      ?? await memberOpenStudioCommands(request, env, context);
     if (!response) {
       throw new DomainError({
         code: ErrorCode.NotFound,
