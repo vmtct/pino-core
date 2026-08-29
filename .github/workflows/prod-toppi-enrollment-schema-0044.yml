@@ -1,0 +1,136 @@
+name: Toppi Enrollment Production Schema 0044
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: prod-toppi-enrollment-schema-0044
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: github.event.issue.title == '[GPT] Toppi enrollment production schema 0044' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+      TARGET_MIGRATION: 0044_toppi_enrollment_management.sql
+      TARGET_FILE: migrations/0044_toppi_enrollment_management.sql
+    steps:
+      - name: Validate Founder request and exact main provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "TOPPI_SCHEMA_0044: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one CORE_SHA."
+          core_sha="${sha_lines[0]}"
+          grep -Eq '^CONFIRM:[[:space:]]*APPLY_TOPPI_ENROLLMENT_SCHEMA_0044[[:space:]]*$' <<<"$ISSUE_BODY" || fail "Missing explicit 0044 schema confirmation."
+          main_sha="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$main_sha" = "$core_sha" ] || fail "Requested SHA is not current Core main."
+          ci_ok="$(gh run list --repo "$repo" --workflow CI --commit "$core_sha" --event push --limit 20 --json headSha,status,conclusion | jq -r --arg sha "$core_sha" '[.[] | select(.headSha==$sha and .status=="completed" and .conclusion=="success")] | length')"
+          [ "$ci_ok" -ge 1 ] || fail "Current Core main has no successful push CI run."
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Check out and validate exact 0044 migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          git checkout --detach "$CORE_SHA"
+          [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
+          [ -f "$TARGET_FILE" ]
+          [ "$(grep -Ec '^CREATE TABLE toppi_' "$TARGET_FILE")" -eq 5 ]
+          [ "$(grep -Ec '^CREATE (UNIQUE )?INDEX idx_toppi_' "$TARGET_FILE")" -eq 11 ]
+          [ "$(grep -Ec '^CREATE TRIGGER toppi_' "$TARGET_FILE")" -eq 28 ]
+          npm ci
+          npm run verify:migrations:portable
+
+      - name: Validate production 0043 prerequisite
+        id: preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "TOPPI_SCHEMA_0044: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+          sql="SELECT (SELECT id FROM d1_migrations ORDER BY id DESC LIMIT 1) AS head_id,(SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1) AS head_name,(SELECT COUNT(*) FROM d1_migrations WHERE id=44 AND name='0044_toppi_enrollment_management.sql') AS migration44_n,(SELECT COUNT(*) FROM d1_migrations WHERE id>=45) AS later_migration_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name GLOB 'toppi_*') AS table_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name GLOB 'idx_toppi_*') AS index_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name GLOB 'toppi_*') AS trigger_n;"
+          payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot inspect production schema prerequisite."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production prerequisite query returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0' <<<"$body" >/dev/null || fail "Prerequisite query was not uniquely SELECT-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          head_id="$(jq -r '.head_id // 0' <<<"$row")"; head_name="$(jq -r '.head_name // empty' <<<"$row")"
+          m44="$(jq -r '.migration44_n' <<<"$row")"; later="$(jq -r '.later_migration_n' <<<"$row")"
+          tables="$(jq -r '.table_n' <<<"$row")"; indexes="$(jq -r '.index_n' <<<"$row")"; triggers="$(jq -r '.trigger_n' <<<"$row")"
+
+          if [ "$head_id" -eq 44 ] && [ "$head_name" = "$TARGET_MIGRATION" ] && [ "$m44" -eq 1 ] && [ "$later" -eq 0 ] && [ "$tables" -eq 5 ] && [ "$indexes" -eq 11 ] && [ "$triggers" -eq 28 ]; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$head_id" -eq 43 ] && [ "$head_name" = '0043_session_learning_owner_authority.sql' ] && [ "$m44" -eq 0 ] && [ "$later" -eq 0 ] && [ "$tables" -eq 0 ] && [ "$indexes" -eq 0 ] && [ "$triggers" -eq 0 ] || fail "PREREQUISITE_BLOCKED: expected exact 0043 state with no Toppi 0044 objects."
+          echo "already=false" >> "$GITHUB_OUTPUT"
+
+      - name: Apply exact 0044-only schema batch
+        if: steps.preflight.outputs.already != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          comment() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$1"; }
+          fail_after() { comment "TOPPI_SCHEMA_0044: **FAIL_REVIEW**\n\n$1\n\nProduction schema batch was attempted; inspect D1 state before retrying."; exit 1; }
+          live_main="$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { comment "TOPPI_SCHEMA_0044: **FAIL_SAFE**\n\nCore main advanced before mutation.\n\nNo production mutation was attempted."; exit 1; }
+          sql="$(cat "$TARGET_FILE")"$'\n'"INSERT INTO d1_migrations(id,name) VALUES(44,'0044_toppi_enrollment_management.sql');"
+          mutation_payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$mutation_payload")" || fail_after "Production D1 request could not be completed."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          if [ "$code" != "200" ]; then
+            d1_error="$(jq -r '[.errors[]?.message] | join("; ")' <<<"$body" 2>/dev/null || true)"
+            fail_after "Production D1 returned HTTP ${code}${d1_error:+: ${d1_error}}."
+          fi
+          jq -e '.success==true and (.result|length)>1 and all(.result[]; .success==true)' <<<"$body" >/dev/null || fail_after "D1 reported a failed or incomplete 0044-only batch."
+
+      - name: Verify exact production 0044 schema
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "TOPPI_SCHEMA_0044: **FAIL_REVIEW**\n\n$1"; exit 1; }
+          sql="SELECT (SELECT id FROM d1_migrations ORDER BY id DESC LIMIT 1) AS head_id,(SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1) AS head_name,(SELECT COUNT(*) FROM d1_migrations WHERE id=44 AND name='0044_toppi_enrollment_management.sql') AS migration44_n,(SELECT COUNT(*) FROM d1_migrations WHERE id>=45) AS later_migration_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name GLOB 'toppi_*') AS table_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name GLOB 'idx_toppi_*') AS index_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name GLOB 'toppi_*') AS trigger_n;"
+          payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot verify production schema."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Schema verification returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0' <<<"$body" >/dev/null || fail "Postflight was not uniquely SELECT-only."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          [ "$(jq -r '.head_id' <<<"$row")" -eq 44 ] || fail "Production migration head id is not 44."
+          [ "$(jq -r '.head_name' <<<"$row")" = "$TARGET_MIGRATION" ] || fail "Production migration head name is not $TARGET_MIGRATION."
+          [ "$(jq -r '.migration44_n' <<<"$row")" -eq 1 ] || fail "0044 migration tracking row is not exact."
+          [ "$(jq -r '.later_migration_n' <<<"$row")" -eq 0 ] || fail "A migration beyond 0044 is already present."
+          [ "$(jq -r '.table_n' <<<"$row")" -eq 5 ] || fail "Expected 5 Toppi tables."
+          [ "$(jq -r '.index_n' <<<"$row")" -eq 11 ] || fail "Expected 11 Toppi indexes."
+          [ "$(jq -r '.trigger_n' <<<"$row")" -eq 28 ] || fail "Expected 28 Toppi triggers."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "TOPPI_SCHEMA_0044: **PASS**\n\n- Core SHA: ${CORE_SHA}\n- migration: ${TARGET_MIGRATION}\n- Toppi tables: 5\n- explicit indexes: 11\n- triggers: 28\n- later migrations: 0\n- application business rows changed: no\n\n0045 remains a separate governed schema gate."
