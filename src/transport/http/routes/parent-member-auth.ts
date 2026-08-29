@@ -126,7 +126,7 @@ export async function parentMemberAuth(
   }
 
   if (url.pathname === LOGOUT_PATH && request.method === "POST") {
-    if (request.body) exactKeys(await boundedObjectBody(request, MAX_AUTH_BODY_BYTES), []);
+    await assertEmptyRequestBody(request);
     const replay = await commandReplayEvidence({
       method: request.method,
       path: url.pathname,
@@ -164,6 +164,21 @@ function defaultDependencies(env: ParentMemberAuthEnv): ParentMemberAuthDependen
     students: new ParentStudentAccessService(env.DB),
     clock,
   };
+}
+
+async function assertEmptyRequestBody(request: Request): Promise<void> {
+  const declaredLength = Number(request.headers.get("content-length") ?? "0");
+  if (Number.isFinite(declaredLength) && declaredLength > 0) invalid("Logout request body must be empty");
+  if (!request.body) return;
+  const reader = request.body.getReader();
+  while (true) {
+    const chunk = await reader.read();
+    if (chunk.done) return;
+    if (chunk.value.byteLength > 0) {
+      await reader.cancel();
+      invalid("Logout request body must be empty");
+    }
+  }
 }
 
 function mapChallengeFailure(error: unknown): never {
