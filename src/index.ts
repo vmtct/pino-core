@@ -12,6 +12,8 @@ import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wis
 import {parseCanonicalId} from "./platform/ids/canonical-id";
 import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOperatorResponse } from "./transport/operations/zalo-oa-operations";
 import { executeParentMemberHttpRequest } from "./transport/member/member-http-transport";
+import { executeFamilyProgramSummaryRead, type FamilyProgramSummaryReadRequest } from "./transport/integrations/family-program-summary-transport";
+import type { FamilyProgramSummaryProjection } from "./modules/family-program-summary/domain/family-program-summary";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -65,5 +67,11 @@ export class ZaloOaOperationsControlPlane extends WorkerEntrypoint<Env> {
 export class ParentMemberControlPlane extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
     return executeParentMemberHttpRequest(this.env, request);
+  }
+}
+
+export class FamilyProgramSummaryControlPlane extends WorkerEntrypoint<Env> {
+  async readStudentProgramSummary(request: FamilyProgramSummaryReadRequest): Promise<FamilyProgramSummaryProjection> {
+    return executeFamilyProgramSummaryRead(this.env, request);
   }
 }

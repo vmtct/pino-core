@@ -554,6 +554,37 @@
       ]
     },
     {
+      "featureId": "family-program-summary",
+      "title": "Family Program Summary",
+      "specPath": "docs/features/approved/family-program-summary.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/family-program-summary.md"
+      ],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": "docs/features/approved/family-program-summary-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [
+        {
+          "featureId": "learner-journey",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "recurring-learning-commercial-spine",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "toppi",
+        "piner"
+      ]
+    },
+    {
       "featureId": "piner-home-scene",
       "title": "Piner Home Scene",
       "specPath": "docs/features/approved/piner-home-scene.md",

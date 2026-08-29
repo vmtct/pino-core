@@ -12,6 +12,7 @@ Governance version: **2026-08-17**
 | `center-identity` — Canonical Center Identity | [APPROVED](./approved/center-identity.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/center-identity-runtime-handoff-v1.md) |
 | `d1-first-observation` — D1 First Observation | [PROPOSED](./proposals/d1-observation.md) | NOT_STARTED | NOT_STARTED | **PROPOSAL_ONLY** | NOT_READY |
 | `delivery-occurrence-capacity` — Delivery Calendar Occurrence and Capacity | [APPROVED](./approved/delivery-occurrence-capacity.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/delivery-occurrence-capacity-runtime-handoff-v1.md) |
+| `family-program-summary` — Family Program Summary | [APPROVED](./approved/family-program-summary.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/family-program-summary-runtime-handoff-v1.md) |
 | `identity-trial-current` — Parent Student Identity and Trial Current State | [SUPERSEDED](./current/identity-trial.md) | PARTIAL | LEGACY_NOT_REVIEWED | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `learner-collection` — Learner Collection | [APPROVED](./approved/learner-collection.md) | NOT_STARTED | COMPLETE | **APPROVED_NOT_HANDOFF_READY** | NOT_READY |
 | `learner-journey` — Learner Journey | [APPROVED](./approved/learner-journey.md) | PARTIAL | COMPLETE | **IMPLEMENTING** | [READY_FOR_CODEX](./approved/learner-journey-f0-read-runtime-handoff-v1.md) |
