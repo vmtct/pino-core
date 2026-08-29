@@ -1,8 +1,8 @@
 import type { CanonicalId } from "../../../../platform/ids/canonical-id";
 import { initialWishState } from "../../domain/wish-engine";
+import { hashWishBannerSnapshot, parseWishBannerSnapshot } from "../../domain/wish-banner-snapshot";
 import type {
   BearerResonanceLevel,
-  WearablePoolEntry,
   WishBannerDefinition,
   WishDrawResult,
   WishState,
@@ -30,18 +30,9 @@ export interface PersistedWishDrawResult {
 }
 
 interface BannerRow {
-  id: string;
-  family_key: string;
-  bearer_id: string;
-  signature_set_id: string;
-  rules_version: string;
-}
-
-interface PoolRow {
-  wearable_id: string;
-  slot: "HEADWEAR" | "WINGS" | "OUTFIT";
-  pool_kind: "OFF_BANNER" | "RARE_POOL" | "COMMON_POOL";
-  weight: number;
+  rules_version:string;
+  definition_snapshot_json:string;
+  definition_hash:string;
 }
 
 interface StateVersionRow {
@@ -69,80 +60,17 @@ export class WishRuntimeRepository {
     bannerId: CanonicalId<"pinoria_wish_banner">,
     at: string,
   ): Promise<{ definition: WishBannerDefinition; rulesVersion: string } | null> {
-    const banner = await this.db.prepare(`
-      SELECT id,family_key,bearer_id,signature_set_id,rules_version
-      FROM pinoria_wish_banners
+    const banner=await this.db.prepare(`
+      SELECT rules_version,definition_snapshot_json,definition_hash FROM pinoria_wish_banners
       WHERE id=? AND status='ACTIVE' AND starts_at<=? AND ?<ends_at
-    `).bind(bannerId, at, at).first<BannerRow>();
-    if (!banner) return null;
-
-    const pieces = (await this.db.prepare(`
-      SELECT id,slot FROM pinoria_wearable_items
-      WHERE set_id=? AND status='ACTIVE'
-      ORDER BY slot,id
-    `).bind(banner.signature_set_id).all<{ id: string; slot: "HEADWEAR" | "WINGS" | "OUTFIT" }>()).results;
-    const headwear = pieces.find((item) => item.slot === "HEADWEAR");
-    const wings = pieces.find((item) => item.slot === "WINGS");
-    const outfit = pieces.find((item) => item.slot === "OUTFIT");
-    if (!headwear || !wings || !outfit || pieces.length !== 3) {
-      throw new Error("PINORIA_WISH_SIGNATURE_SET_INVALID");
-    }
-
-    const poolRows = (await this.db.prepare(`
-      SELECT p.wearable_id,w.slot,p.pool_kind,p.weight
-      FROM pinoria_wish_banner_pool_entries p
-      JOIN pinoria_wearable_items w ON w.id=p.wearable_id
-      WHERE p.banner_id=? AND w.status='ACTIVE'
-      ORDER BY p.pool_kind,p.id
-    `).bind(banner.id).all<PoolRow>()).results;
-
-    const entries = await Promise.all(poolRows.map(async (row): Promise<[PoolRow, WearablePoolEntry]> => {
-      const variants = (await this.db.prepare(`
-        SELECT id FROM pinoria_wearable_variants
-        WHERE wearable_id=? AND status='ACTIVE' ORDER BY id
-      `).bind(row.wearable_id).all<{ id: string }>()).results;
-      return [row, {
-        wearableId: row.wearable_id,
-        slot: row.slot,
-        variantIds: variants.map((variant) => variant.id),
-        weight: row.weight,
-      }];
-    }));
-
-    const unlockRows = (await this.db.prepare(`
-      SELECT resonance_level,entitlement_key
-      FROM pinoria_bearer_resonance_unlocks
-      WHERE bearer_id=? ORDER BY resonance_level,entitlement_key
-    `).bind(banner.bearer_id).all<{ resonance_level: number; entitlement_key: string }>()).results;
-
-    const resonanceUnlockIds: WishBannerDefinition["resonanceUnlockIds"] = {};
-    for (const row of unlockRows) {
-      const level = persistedResonanceLevel(row.resonance_level);
-      if (level === -1) throw new Error("PINORIA_WISH_RESONANCE_UNLOCK_INVALID");
-      const current = resonanceUnlockIds[level] ?? [];
-      resonanceUnlockIds[level] = [...current, row.entitlement_key];
-    }
-
-    const byPool = (kind: PoolRow["pool_kind"]) => entries
-      .filter(([row]) => row.pool_kind === kind)
-      .map(([, entry]) => entry);
-    return {
-      rulesVersion: banner.rules_version,
-      definition: {
-        id: banner.id,
-        familyId: banner.family_key,
-        bearerId: banner.bearer_id,
-        signatureSet: {
-          headwearId: headwear.id,
-          wingsId: wings.id,
-          outfitId: outfit.id,
-        },
-        offBannerMythicPool: byPool("OFF_BANNER"),
-        rarePool: byPool("RARE_POOL"),
-        commonPool: byPool("COMMON_POOL"),
-        resonanceUnlockIds,
-      },
-    };
+        AND definition_snapshot_json IS NOT NULL AND definition_hash IS NOT NULL
+    `).bind(bannerId,at,at).first<BannerRow>();
+    if(!banner)return null;
+    const snapshot=parseWishBannerSnapshot(banner.definition_snapshot_json);
+    if(snapshot.definition.id!==bannerId)throw new Error("PINORIA_WISH_SNAPSHOT_BANNER_MISMATCH");
+    if(snapshot.rulesVersion!==banner.rules_version)throw new Error("PINORIA_WISH_SNAPSHOT_RULES_MISMATCH");
+    if(await hashWishBannerSnapshot(snapshot)!==banner.definition_hash)throw new Error("PINORIA_WISH_SNAPSHOT_HASH_MISMATCH");
+    return {definition:snapshot.definition,rulesVersion:banner.rules_version};
   }
 
   async loadRuntime(
@@ -209,11 +137,4 @@ export class WishRuntimeRepository {
     if (!row) return null;
     return { requestFingerprint: row.request_fingerprint, result: JSON.parse(row.result_json) as PersistedWishDrawResult };
   }
-}
-
-function persistedResonanceLevel(value: number): BearerResonanceLevel {
-  if (value === -1 || value === 0 || value === 1 || value === 2 || value === 3 || value === 4 || value === 5 || value === 6) {
-    return value;
-  }
-  throw new Error("PINORIA_WISH_RESONANCE_LEVEL_INVALID");
 }
