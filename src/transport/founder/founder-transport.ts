@@ -2,6 +2,7 @@ import type { FounderActorContext } from "../../app/request-context";
 import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
 import { FounderWishCatalogService } from "../../modules/wish/application/founder-wish-catalog-service";
+import { FounderPinoriaActivityService, type PinoriaActivityDraftInput } from "../../modules/pinoria/application/founder-pinoria-activity-service";
 import { normalizeWishBannerExperience } from "../../modules/wish/domain/wish-presentation-config";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -14,8 +15,17 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
-    const wish=new FounderWishBannerService(env.DB),catalog=new FounderWishCatalogService(env.DB);
-    if(method==="GET"&&path==="pinoria/wish/catalog")return ok(await catalog.catalog(),context.requestId);
+    const wish=new FounderWishBannerService(env.DB),catalog=new FounderWishCatalogService(env.DB),activities=new FounderPinoriaActivityService(env.DB);
+    if(method==="GET"&&path==="pinoria/activities/centers")return ok(await activities.listCenters(),context.requestId);
+    if(method==="GET"&&path==="pinoria/activities")return ok(await activities.list(),context.requestId);
+    if(method==="POST"&&path==="pinoria/activities")return created(await activities.createDraft(context,activityDraftInput(body)),context.requestId);
+    const activityValidation=/^pinoria\/activities\/([0-9a-f-]{36})\/validation$/.exec(path);
+    if(method==="GET"&&activityValidation)return ok(await activities.validateDraft(parseCanonicalId<"pinoria_activity_definition">(activityValidation[1]!)),context.requestId);
+    const activityLifecycle=/^pinoria\/activities\/([0-9a-f-]{36})\/(schedule|activate|retire)$/.exec(path);
+    if(method==="POST"&&activityLifecycle){const id=parseCanonicalId<"pinoria_activity_definition">(activityLifecycle[1]!),version=requiredInteger(body.expectedVersion);const data=activityLifecycle[2]==="schedule"?await activities.schedule(context,id,version):activityLifecycle[2]==="activate"?await activities.activate(context,id,version):await activities.retire(context,id,version);return ok(data,context.requestId);}
+    const activityDetail=/^pinoria\/activities\/([0-9a-f-]{36})$/.exec(path);
+    if(method==="PATCH"&&activityDetail)return ok(await activities.updateDraft(context,parseCanonicalId<"pinoria_activity_definition">(activityDetail[1]!),requiredInteger(body.expectedVersion),activityDraftInput(body)),context.requestId);
+    if(method==="GET"&&activityDetail)return ok(await activities.get(parseCanonicalId<"pinoria_activity_definition">(activityDetail[1]!)),context.requestId);    if(method==="GET"&&path==="pinoria/wish/catalog")return ok(await catalog.catalog(),context.requestId);
     const bearer=/^pinoria\/wish\/catalog\/bearers(?:\/([0-9a-f-]{36}))?$/.exec(path);
     if(method==="POST"&&bearer&&!bearer[1])return created(await catalog.createBearer(context,bearerDraftInput(body)),context.requestId);
     if(method==="PATCH"&&bearer?.[1])return ok(await catalog.updateBearer(context,parseCanonicalId<"pinoria_wish_bearer">(bearer[1]),requiredInteger(body.expectedVersion),bearerEditInput(body)),context.requestId);
@@ -50,7 +60,11 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   }
 }
 
-function bearerDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),displayName:requiredString(body.displayName),title:requiredString(body.title),loreText:stringField(body.loreText),regionKey:stringField(body.regionKey),heroAssetKey:stringField(body.heroAssetKey),metadata:optionalObject(body.metadata)}}
+function activityDraftInput(body:Record<string,unknown>):PinoriaActivityDraftInput{
+  return{key:requiredString(body.key),handlerKey:activityHandler(body.handlerKey),staffName:requiredString(body.staffName),learnerName:requiredString(body.learnerName),iconAssetKey:nullableString(body.iconAssetKey),centerId:body.centerId==null?null:parseCanonicalId<"center">(requiredString(body.centerId)),presentationProfileKey:requiredString(body.presentationProfileKey),config:objectBody(body.config),startsAt:requiredString(body.startsAt),endsAt:requiredString(body.endsAt)};
+}
+function activityHandler(value:unknown):"WISH_DRAW"{if(requiredString(value)!=="WISH_DRAW")invalid("Unsupported Pinoria activity handler");return"WISH_DRAW";}
+function nullableString(value:unknown):string|null{if(value===undefined||value===null||value==="")return null;return requiredString(value);}function bearerDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),displayName:requiredString(body.displayName),title:requiredString(body.title),loreText:stringField(body.loreText),regionKey:stringField(body.regionKey),heroAssetKey:stringField(body.heroAssetKey),metadata:optionalObject(body.metadata)}}
 function bearerEditInput(body:Record<string,unknown>){return{displayName:requiredString(body.displayName),title:requiredString(body.title),loreText:stringField(body.loreText),regionKey:stringField(body.regionKey),heroAssetKey:stringField(body.heroAssetKey),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}
 function setDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),displayName:requiredString(body.displayName),descriptionText:stringField(body.descriptionText),metadata:optionalObject(body.metadata)}}
 function setEditInput(body:Record<string,unknown>){return{bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),displayName:requiredString(body.displayName),descriptionText:stringField(body.descriptionText),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}

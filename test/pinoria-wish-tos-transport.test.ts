@@ -5,6 +5,7 @@ import {AccessService} from "../src/modules/access-control/application/access-se
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../src/modules/access-control/domain/types";
+import {FounderPinoriaActivityService} from "../src/modules/pinoria/application/founder-pinoria-activity-service";
 import {EnergySeedLedgerService} from "../src/modules/wish/application/energy-seed-ledger-service";
 import {FounderWishBannerService} from "../src/modules/wish/application/founder-wish-banner-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
@@ -15,6 +16,7 @@ let access:AccessService,founder:AccessPrincipal;
 let center:CanonicalId<"center">,otherCenter:CanonicalId<"center">;
 let learner:CanonicalId<"student_profile">,bannerId:CanonicalId<"pinoria_wish_banner">;
 let bearerId:CanonicalId<"pinoria_wish_bearer">,setId:CanonicalId<"pinoria_wearable_set">;
+let activityId:CanonicalId<"pinoria_activity_definition">,activityLearner:CanonicalId<"student_profile">,closedActivityLearner:CanonicalId<"student_profile">;
 
 beforeAll(async()=>{
   const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"wish-tos-founder@pino.invalid");
@@ -28,6 +30,11 @@ beforeAll(async()=>{
   await seedBanner();
   await seedCharacter(learner);
   await seedVisit(learner,center,null);
+  const activityService=new FounderPinoriaActivityService(db,()=>new Date(at));
+  const activity=await activityService.createDraft(createRequestContext("development"),{key:"wish-activity-tos",handlerKey:"WISH_DRAW",staffName:"Gieo Hạt Năng Lượng",learnerName:"Dư Âm của Aerin",iconAssetKey:null,centerId:center,presentationProfileKey:"wish-reveal-v1",config:{familyKey:"LIMITED_WARDROBE"},startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z"});
+  activityId=activity.id;await activityService.schedule(createRequestContext("development"),activityId,1);await activityService.activate(createRequestContext("development"),activityId,2);
+  activityLearner=await seedActivityLearner("Activity Learner",true);closedActivityLearner=await seedActivityLearner("Closed Activity Learner",false);
+  await new EnergySeedLedgerService(db,()=>new Date(at)).grant(createRequestContext("development"),{studentProfileId:activityLearner,amount:6,reason:"ATTENDANCE",referenceType:"TEST_ATTENDANCE",referenceId:"activity-seeds"});
 });
 describe("Pinoria Wish private TOS transport",()=>{
   it("lists character presets for Center-scoped arrival staff",async()=>{
@@ -100,6 +107,27 @@ describe("Pinoria Wish private TOS transport",()=>{
     const invalid=await call(operator,{method:"POST",path:"pinoria/wish/draw",idempotencyKey:"wish-invalid-count",body:{centerId:center,studentProfileId:learner,bannerId,count:2}});
     expect(invalid).toMatchObject({status:400,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
   });
+
+  it("projects generic available activities from Core with OPEN Visit eligibility",async()=>{
+    const operator=await staffUser("activity-view",["pinoria.wish.view","pinoria.wish.draw"],center);
+    const response=await call(operator,{method:"GET",path:"pinoria/activities/available",body:{centerId:center,studentProfileId:activityLearner}});
+    expect(response.status).toBe(200);
+    const activities=data<Array<{activityId:string;eligible:boolean;presentationProfileKey:string;actions:Array<{key:string;enabled:boolean}>;context:{energySeedBalance:number}}>>(response);
+    expect(activities).toHaveLength(1);expect(activities[0]).toMatchObject({activityId,eligible:true,presentationProfileKey:"wish-reveal-v1",context:{energySeedBalance:6}});
+    expect(activities[0]!.actions).toEqual(expect.arrayContaining([expect.objectContaining({key:"DRAW_ONE",enabled:true}),expect.objectContaining({key:"DRAW_FIVE",enabled:true})]));
+    const closed=await call(operator,{method:"GET",path:"pinoria/activities/available",body:{centerId:center,studentProfileId:closedActivityLearner}});
+    expect(data<Array<{eligible:boolean;reason:{code:string}}>>(closed)[0]).toMatchObject({eligible:false,reason:{code:"OPEN_VISIT_REQUIRED"}});
+  });
+
+  it("executes Wish through the generic activity dispatcher idempotently",async()=>{
+    const operator=await staffUser("activity-execute",["pinoria.wish.view","pinoria.wish.draw"],center);
+    const request={method:"POST",path:"pinoria/activities/execute",idempotencyKey:"activity-draw-1",body:{centerId:center,studentProfileId:activityLearner,activityId,actionKey:"DRAW_ONE"}} satisfies TosLearningRequest;
+    const first=await call(operator,request),replay=await call(operator,request);
+    expect(first.status).toBe(201);expect(replay.body).toEqual(first.body);
+    expect(data<{activityId:string;actionKey:string;energySeedBalanceAfter:number}>(first)).toMatchObject({activityId,actionKey:"DRAW_ONE",energySeedBalanceAfter:5});
+    const count=await db.prepare(`SELECT count(*) total FROM pinoria_wish_draws WHERE student_profile_id=?`).bind(activityLearner).first<{total:number}>();expect(count?.total).toBe(1);
+    await expect(db.prepare(`UPDATE pinoria_activity_definitions SET staff_name='MUTATED',version=version+1 WHERE id=?`).bind(activityId).run()).rejects.toThrow("PINORIA_ACTIVITY_ACTIVE_IMMUTABLE");
+  });
 });
 async function seedBanner(){
   bearerId=createCanonicalId<"pinoria_wish_bearer">();setId=createCanonicalId<"pinoria_wearable_set">();bannerId=createCanonicalId<"pinoria_wish_banner">();
@@ -146,7 +174,11 @@ async function seedVisit(studentProfileId:CanonicalId<"student_profile">,centerI
 }
 async function seedCenter(key:string){const id=createCanonicalId<"center">();await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(id,`${key}-${id.slice(-6)}`,key,at,at).run();return id;}
 
-async function staffUser(prefix:string,permissionKeys:string[],scopeId:CanonicalId<"center">){
+async function seedActivityLearner(name:string,open:boolean){
+  const id=createCanonicalId<"student_profile">();
+  await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,name,at,at).run();
+  await seedCharacter(id);if(open)await seedVisit(id,center,null);return id;
+}async function staffUser(prefix:string,permissionKeys:string[],scopeId:CanonicalId<"center">){
   const staffId=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">(),identityId=createCanonicalId<"access_external_identity">();
   const subject=`${prefix}-${userId}`,email=`${prefix}-${userId.slice(-8)}@pino.invalid`;
   await db.batch([
