@@ -60,6 +60,28 @@ jobs:
             WHERE status='SCHEDULED'
               AND local_date>=date('now','+7 hours')
               AND local_date<date('now','+7 hours','+14 days')
+          ), recurring_roster AS (
+            SELECT s.id AS session_id, sub.student_profile_id,
+                   COUNT(DISTINCT COALESCE(e.seat_continuity_key, '')) AS source_count
+            FROM upcoming_sessions u
+            JOIN sessions s ON s.id=u.id
+            JOIN enrollments e ON e.running_class_id=s.running_class_id
+            JOIN subscriptions sub ON sub.id=e.subscription_id
+            WHERE sub.lifecycle='ACTIVE'
+              AND e.effective_from_local_date<=s.local_date
+              AND (e.effective_until_exclusive_local_date IS NULL OR s.local_date<e.effective_until_exclusive_local_date)
+              AND NOT EXISTS (
+                SELECT 1 FROM subscription_pauses p
+                WHERE p.subscription_id=e.subscription_id AND p.cancelled_at IS NULL
+                  AND p.starts_on_local_date<=s.local_date
+                  AND (p.ends_before_local_date IS NULL OR s.local_date<p.ends_before_local_date)
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM bookings b
+                WHERE b.student_profile_id=sub.student_profile_id
+                  AND b.booking_basis='OCCURRENCE_SWAP' AND b.status='CONFIRMED' AND b.source_session_id=s.id
+              )
+            GROUP BY s.id,sub.student_profile_id
           ), owner_permission AS (
             SELECT id FROM access_permissions
             WHERE permission_key='session.learning_owner.manage'
@@ -85,6 +107,10 @@ jobs:
             (SELECT COUNT(*) FROM sessions) AS sessions_total,
             (SELECT COUNT(*) FROM sessions WHERE status='SCHEDULED') AS sessions_scheduled,
             (SELECT COUNT(*) FROM upcoming_sessions) AS sessions_upcoming_14d,
+            (SELECT COUNT(*) FROM recurring_roster) AS upcoming_recurring_roster_entries,
+            (SELECT COUNT(DISTINCT session_id) FROM recurring_roster) AS upcoming_sessions_with_recurring_roster,
+            (SELECT COUNT(*) FROM upcoming_sessions u WHERE NOT EXISTS (SELECT 1 FROM recurring_roster r WHERE r.session_id=u.id)) AS upcoming_sessions_without_recurring_roster,
+            (SELECT COUNT(*) FROM recurring_roster WHERE source_count>1) AS upcoming_recurring_roster_conflicts,
             (SELECT COUNT(*) FROM session_participations) AS session_participations,
             (SELECT COUNT(*) FROM attendance_records) AS attendance_records,
             (SELECT COUNT(*) FROM attendance_records WHERE status='PRESENT') AS attendance_present,
@@ -169,7 +195,8 @@ jobs:
           owner_metrics="$(jq -c '{total:.learning_owners_total,upcomingWithOwner:.upcoming_with_learning_owner,upcomingMissingOwner:.upcoming_missing_learning_owner,inactiveOwnersAll:.inactive_learning_owners_all,upcomingInactiveOwners:.upcoming_inactive_learning_owners,permissionRegistryCount:.owner_permission_count,effectiveManagerUsers:.effective_owner_manager_users}' <<<"$row")"
           syllabus_metrics="$(jq -c '{upcomingWithSyllabus:.upcoming_with_syllabus,upcomingMissingSyllabus:.upcoming_missing_syllabus,missingRecord:.upcoming_syllabus_missing_record,unpublishedInformational:.upcoming_syllabus_unpublished}' <<<"$row")"
           product_metrics="$(jq -c '{presentReady:.upcoming_present_ready,needsOwnerOnly:.upcoming_needs_owner_only,needsSyllabus:.upcoming_needs_syllabus}' <<<"$row")"
+          roster_metrics="$(jq -c '{entries:.upcoming_recurring_roster_entries,sessionsWithRoster:.upcoming_sessions_with_recurring_roster,sessionsWithoutRoster:.upcoming_sessions_without_recurring_roster,sourceConflicts:.upcoming_recurring_roster_conflicts}' <<<"$row")"
           missing="$(jq -c '.missing_permissions | fromjson' <<<"$row")"
           assignments="$(jq -r '.effective_learning_assignments' <<<"$row")"
 
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **PASS_PROBE**\n\n- overall: **${overall}**\n- canonical data integrity ready: ${data_ready}\n- upcoming Session materialization ready: ${materialization_ready}\n- dedicated learning-operator role ready: ${role_ready}\n- Learning Owner authority ready: ${learning_owner_ready}\n- Syllabus linkage ready: ${syllabus_ready}\n- operational metrics: ${metrics}\n- Learning Owner metrics: ${owner_metrics}\n- Syllabus metrics: ${syllabus_metrics}\n- Attendance product readiness: ${product_metrics}\n- integrity breaches: ${integrity}\n- missing learning-operator permissions: ${missing}\n- effective tos-learning-operator assignments: ${assignments}\n- D1: SELECT-only, changed_db=false, changes=0\n\nHistorical inactive Learning Owners and Syllabus publication state are informational only. No PII, Attendance, Visit, Session, Learning Owner, role, permission, Syllabus, or business-data mutation was performed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "F1_SESSION_ATTENDANCE_READINESS: **PASS_PROBE**\n\n- overall: **${overall}**\n- canonical data integrity ready: ${data_ready}\n- upcoming Session materialization ready: ${materialization_ready}\n- dedicated learning-operator role ready: ${role_ready}\n- Learning Owner authority ready: ${learning_owner_ready}\n- Syllabus linkage ready: ${syllabus_ready}\n- operational metrics: ${metrics}\n- Learning Owner metrics: ${owner_metrics}\n- Syllabus metrics: ${syllabus_metrics}\n- Attendance product readiness: ${product_metrics}\n- Recurring roster readiness: ${roster_metrics}\n- integrity breaches: ${integrity}\n- missing learning-operator permissions: ${missing}\n- effective tos-learning-operator assignments: ${assignments}\n- D1: SELECT-only, changed_db=false, changes=0\n\nHistorical inactive Learning Owners and Syllabus publication state are informational only. No PII, Attendance, Visit, Session, Learning Owner, role, permission, Syllabus, or business-data mutation was performed."
