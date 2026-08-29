@@ -29,7 +29,8 @@
     "ops:notion-wave1a:dob-reconciliation": "node ops/notion-wave1a-dob-reconciliation.ts",
     "test:ops:zalo-oa-staging": "node --test ops/zalo-oa-staging-operator.node-test.mjs",
     "verify": "npm run lint && npm run typecheck && npm run verify:feature-contracts && npm run verify:migrations:portable && npm run verify:greenfield-rebase && npm run verify:module-boundaries && npm run verify:runtime-config && node --test ops/week36-off-reconciliation.node-test.mjs ops/notion-syllabus-26c-prod-reconciliation.node-test.mjs && npm test",
-    "simulate:wish": "tsx scripts/wish-simulate.ts"
+    "simulate:wish": "tsx scripts/wish-simulate.ts",
+    "ops:staging:cross-app-fixtures": "node ops/staging-cross-app-fixtures.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
