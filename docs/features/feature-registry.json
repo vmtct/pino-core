@@ -610,7 +610,8 @@
       "title": "Learner Journey",
       "specPath": "docs/features/approved/learner-journey.md",
       "supplementalPaths": [
-        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md",
+        "docs/features/proposals/learner-journey-owner-runtime-readiness-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "NOT_STARTED",
@@ -936,10 +937,11 @@
       "specPath": "docs/features/approved/recurring-learning-commercial-spine.md",
       "supplementalPaths": [
         "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
-        "docs/founder-notion-wave1a-cutover-amendment-2026-08-26.md"
+        "docs/founder-notion-wave1a-cutover-amendment-2026-08-26.md",
+        "docs/features/audits/recurring-learning-commercial-spine-current-main-audit-2026-08-29.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -949,7 +951,7 @@
         "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
         "docs/platform-foundations.md"
       ],
-      "readinessStatus": "READY_FOR_CODEX",
+      "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/recurring-learning-commercial-spine-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [

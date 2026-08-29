@@ -3,9 +3,9 @@ title: Recurring Learning Commercial Spine
 feature_id: recurring-learning-commercial-spine
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved greenfield Student, House Membership, Subscription, Service Unit, Enrollment, and continuity contract
 surfaces: pino-core, piner, pino-team-os
