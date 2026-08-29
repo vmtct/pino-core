@@ -1,0 +1,215 @@
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { EnergySeedLedgerService } from "../src/modules/wish/application/energy-seed-ledger-service";
+import { PinoriaWishService } from "../src/modules/wish/application/pinoria-wish-service";
+import type { WishEntropy } from "../src/modules/wish/domain/wish-types";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+
+const db = env.DB;
+const at = "2026-08-29T00:00:00.000Z";
+const context = createRequestContext("development");
+const bearerId = createCanonicalId<"pinoria_wish_bearer">();
+const setId = createCanonicalId<"pinoria_wearable_set">();
+const bannerId = createCanonicalId<"pinoria_wish_banner">();
+const signature = {
+  headwear: createCanonicalId<"pinoria_wearable_item">(),
+  wings: createCanonicalId<"pinoria_wearable_item">(),
+  outfit: createCanonicalId<"pinoria_wearable_item">(),
+};
+const pool = {
+  mythic: createCanonicalId<"pinoria_wearable_item">(),
+  rare: createCanonicalId<"pinoria_wearable_item">(),
+  common: createCanonicalId<"pinoria_wearable_item">(),
+  commonVariant: createCanonicalId<"pinoria_wearable_variant">(),
+};
+
+class SequenceEntropy implements WishEntropy {
+  #index = 0;
+  constructor(private readonly values: readonly number[]) {}
+  next(): number {
+    const value = this.values[this.#index] ?? 0.99;
+    this.#index += 1;
+    return value;
+  }
+}
+
+beforeAll(async () => {
+  await db.batch([
+    db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version)
+      VALUES(?,'aerin-test','Aerin','Skykeeper','ACTIVE',?,?,1)`).bind(bearerId,at,at),
+    db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version)
+      VALUES(?,'aerin-test-set',?,'Aerin Test Set','ACTIVE',?,?,1)`).bind(setId,bearerId,at,at),
+    wearable(signature.headwear,"aerin-test-headwear","HEADWEAR","MYTHIC",setId),
+    wearable(signature.wings,"aerin-test-wings","WINGS","MYTHIC",setId),
+    wearable(signature.outfit,"aerin-test-outfit","OUTFIT","MYTHIC",setId),
+    wearable(pool.mythic,"wish-test-mythic","WINGS","MYTHIC",null),
+    wearable(pool.rare,"wish-test-rare","OUTFIT","RARE",null),
+    wearable(pool.common,"wish-test-common","HEADWEAR","COMMON",null),
+  ]);
+  await db.batch([
+    db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at)
+      VALUES(?,?,'wish-test-common-v1','Common Variant','ACTIVE',?,?)`).bind(pool.commonVariant,pool.common,at,at),
+    db.prepare(`INSERT INTO pinoria_wish_banners(
+      id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,created_at,updated_at,version
+    ) VALUES(?,'aerin-test-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','ACTIVE',?,?,?,?,1)`)
+      .bind(bannerId,bearerId,setId,"2026-08-01T00:00:00.000Z","2026-10-01T00:00:00.000Z",at,at),
+    poolEntry(pool.mythic,"OFF_BANNER"),
+    poolEntry(pool.rare,"RARE_POOL"),
+    poolEntry(pool.common,"COMMON_POOL"),
+    db.prepare(`INSERT INTO pinoria_bearer_resonance_unlocks(bearer_id,resonance_level,entitlement_key)
+      VALUES(?,0,'codex:aerin-test:fragment-01')`).bind(bearerId),
+  ]);
+});
+
+function wearable(id:string,key:string,slot:string,rarity:string,set:string|null) {
+  return db.prepare(`INSERT INTO pinoria_wearable_items(
+    id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version
+  ) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,1)`).bind(id,key,key,slot,rarity,set,at,at);
+}
+
+function poolEntry(wearableId:string,kind:string) {
+  return db.prepare(`INSERT INTO pinoria_wish_banner_pool_entries(id,banner_id,wearable_id,pool_kind,weight)
+    VALUES(?,?,?,?,1)`).bind(createCanonicalId<"pinoria_wish_pool_entry">(),bannerId,wearableId,kind);
+}
+
+async function student(label:string): Promise<CanonicalId<"student_profile">> {
+  const id=createCanonicalId<"student_profile">();
+  await db.prepare(`INSERT INTO student_profiles(
+    id,display_name,birth_year,birth_precision,status,created_at,updated_at,version
+  ) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,label,at,at).run();
+  return id;
+}
+
+function wish(values:readonly number[]) {
+  return new PinoriaWishService(db,()=>new SequenceEntropy(values),()=>new Date(at));
+}
+
+async function grant(studentProfileId:CanonicalId<"student_profile">,amount:number,referenceId:string) {
+  return new EnergySeedLedgerService(db,()=>new Date(at)).grant(context,{
+    studentProfileId,amount,reason:"ATTENDANCE",referenceType:"TEST_ATTENDANCE",referenceId,
+  });
+}
+
+function input(studentProfileId:CanonicalId<"student_profile">,key:string,fingerprint:string,count:1|5=1) {
+  return {studentProfileId,bannerId,count,idempotencyKeyHash:key.repeat(64),requestFingerprint:fingerprint.repeat(64)};
+}
+
+describe("Pinoria Wish persistence",()=>{
+  it("grants earned Energy Seeds idempotently by source reference",async()=>{
+    const learner=await student("Wish Earn Learner");
+    const seeds=new EnergySeedLedgerService(db,()=>new Date(at));
+    const request={studentProfileId:learner,amount:3,reason:"ATTENDANCE" as const,referenceType:"ATTENDANCE",referenceId:"visit-1"};
+    const first=await seeds.grant(context,request),replay=await seeds.grant(context,request);
+    expect(replay).toEqual(first);
+    expect(first.balanceAfter).toBe(3);
+    const wallet=await db.prepare(`SELECT balance FROM pinoria_resource_wallets
+      WHERE student_profile_id=? AND resource_type='ENERGY_SEED'`).bind(learner).first<{balance:number}>();
+    const count=await db.prepare(`SELECT count(*) total FROM pinoria_resource_ledger
+      WHERE student_profile_id=? AND reason='ATTENDANCE'`).bind(learner).first<{total:number}>();
+    expect(wallet?.balance).toBe(3);expect(count?.total).toBe(1);
+    await expect(seeds.grant(context,{...request,amount:4})).rejects.toMatchObject({code:"PINORIA_WISH_IDEMPOTENCY_CONFLICT"});
+  });
+
+  it("commits a draw atomically and replays without spending twice",async()=>{
+    const learner=await student("Wish Replay Learner");
+    await grant(learner,5,"replay-seeds");
+    const command=input(learner,"a","b");
+    const service=wish([0.99,0.99,0]);
+    const first=await service.draw(context,command),replay=await service.draw(context,command);
+    expect(replay.drawId).toBe(first.drawId);
+    expect(first.balanceAfter).toBe(4);
+    expect(first.draw.pulls[0]).toMatchObject({rarity:"COMMON",source:"COMMON_POOL"});
+
+    const wallet=await db.prepare(`SELECT balance FROM pinoria_resource_wallets
+      WHERE student_profile_id=? AND resource_type='ENERGY_SEED'`).bind(learner).first<{balance:number}>();
+    const draws=await db.prepare(`SELECT count(*) total FROM pinoria_wish_draws WHERE student_profile_id=?`)
+      .bind(learner).first<{total:number}>();
+    const debits=await db.prepare(`SELECT count(*) total FROM pinoria_resource_ledger
+      WHERE student_profile_id=? AND reason='WISH_DRAW'`).bind(learner).first<{total:number}>();
+    expect(wallet?.balance).toBe(4);expect(draws?.total).toBe(1);expect(debits?.total).toBe(1);
+  });
+
+  it("rejects idempotency-key reuse with a different fingerprint",async()=>{
+    const learner=await student("Wish Fingerprint Learner");
+    await grant(learner,2,"fingerprint-seeds");
+    const service=wish([0.99,0.99,0]);
+    await service.draw(context,input(learner,"c","d"));
+    await expect(service.draw(context,input(learner,"c","e")))
+      .rejects.toMatchObject({code:"PINORIA_WISH_IDEMPOTENCY_CONFLICT"});
+    const wallet=await db.prepare(`SELECT balance FROM pinoria_resource_wallets
+      WHERE student_profile_id=? AND resource_type='ENERGY_SEED'`).bind(learner).first<{balance:number}>();
+    expect(wallet?.balance).toBe(1);
+  });
+
+  it("persists featured C0 ownership and bearer entitlement",async()=>{
+    const learner=await student("Wish Featured Learner");
+    await grant(learner,1,"featured-seeds");
+    const result=await wish([0,0,0.99,0]).draw(context,input(learner,"f","1"));
+    expect(result.draw.pulls[0]).toMatchObject({rarity:"MYTHIC",source:"FEATURED",resonanceAfter:0});
+    const resonance=await db.prepare(`SELECT resonance_level FROM pinoria_bearer_resonance
+      WHERE student_profile_id=? AND bearer_id=?`).bind(learner,bearerId).first<{resonance_level:number}>();
+    const owned=await db.prepare(`SELECT count(*) total FROM pinoria_student_wearables WHERE student_profile_id=?`)
+      .bind(learner).first<{total:number}>();
+    const entitlements=await db.prepare(`SELECT count(*) total FROM pinoria_student_bearer_entitlements WHERE student_profile_id=?`)
+      .bind(learner).first<{total:number}>();
+    expect(resonance?.resonance_level).toBe(0);expect(owned?.total).toBe(1);expect(entitlements?.total).toBe(1);
+  });
+
+  it("persists duplicate progression from wearable to variant to Echo",async()=>{
+    const learner=await student("Wish Echo Learner");
+    await grant(learner,3,"echo-seeds");
+    await wish([0.99,0.99,0]).draw(context,input(learner,"2","3"));
+    await wish([0.99,0.99,0]).draw(context,input(learner,"4","5"));
+    const third=await wish([0.99,0.99,0]).draw(context,input(learner,"6","7"));
+    expect(third.draw.pulls[0]?.grants.echo.common).toBe(1);
+
+    const owned=await db.prepare(`SELECT count(*) total FROM pinoria_student_wearables
+      WHERE student_profile_id=? AND wearable_id=?`).bind(learner,pool.common).first<{total:number}>();
+    const variant=await db.prepare(`SELECT count(*) total FROM pinoria_student_wearable_variants
+      WHERE student_profile_id=? AND variant_id=?`).bind(learner,pool.commonVariant).first<{total:number}>();
+    const echo=await db.prepare(`SELECT balance FROM pinoria_resource_wallets
+      WHERE student_profile_id=? AND resource_type='ECHO_COMMON'`).bind(learner).first<{balance:number}>();
+    const echoLedger=await db.prepare(`SELECT count(*) total FROM pinoria_resource_ledger
+      WHERE student_profile_id=? AND resource_type='ECHO_COMMON' AND reason='WISH_DUPLICATE'`)
+      .bind(learner).first<{total:number}>();
+    expect(owned?.total).toBe(1);expect(variant?.total).toBe(1);expect(echo?.balance).toBe(1);expect(echoLedger?.total).toBe(1);
+  });
+
+  it("writes a reveal outbox projection without pity, RNG audit, or balances",async()=>{
+    const learner=await student("Wish Outbox Learner");
+    await grant(learner,1,"outbox-seeds");
+    const result=await wish([0.99,0.99,0]).draw(context,input(learner,"8","9"));
+    const outbox=await db.prepare(`SELECT payload_json FROM pinoria_wish_outbox_events WHERE draw_id=?`)
+      .bind(result.drawId).first<{payload_json:string}>();
+    expect(outbox?.payload_json).toContain('"rarity":"COMMON"');
+    expect(outbox?.payload_json).not.toMatch(/pity|audit|balance|echo/i);
+  });
+
+  it("serializes concurrent draws against one Energy Seed",async()=>{
+    const learner=await student("Wish Race Learner");
+    await grant(learner,1,"race-seeds");
+    const first=wish([0.99,0.99,0]).draw(context,input(learner,"a","0"));
+    const second=wish([0.99,0.99,0]).draw(context,input(learner,"b","1"));
+    const settled=await Promise.allSettled([first,second]);
+    expect(settled.filter((item)=>item.status==="fulfilled")).toHaveLength(1);
+    expect(settled.filter((item)=>item.status==="rejected")).toHaveLength(1);
+    const wallet=await db.prepare(`SELECT balance FROM pinoria_resource_wallets
+      WHERE student_profile_id=? AND resource_type='ENERGY_SEED'`).bind(learner).first<{balance:number}>();
+    const draws=await db.prepare(`SELECT count(*) total FROM pinoria_wish_draws WHERE student_profile_id=?`)
+      .bind(learner).first<{total:number}>();
+    expect(wallet?.balance).toBe(0);expect(draws?.total).toBe(1);
+  });
+
+  it("persists Gieo x5 as five sequential pull results in one draw",async()=>{
+    const learner=await student("Wish Five Learner");
+    await grant(learner,5,"five-seeds");
+    const result=await wish(new Array(20).fill(0.99)).draw(context,input(learner,"d","3",5));
+    expect(result.draw.pulls).toHaveLength(5);expect(result.balanceAfter).toBe(0);
+    const pulls=await db.prepare(`SELECT count(*) total FROM pinoria_wish_pull_results WHERE draw_id=?`)
+      .bind(result.drawId).first<{total:number}>();
+    const draws=await db.prepare(`SELECT count(*) total FROM pinoria_wish_draws WHERE id=?`)
+      .bind(result.drawId).first<{total:number}>();
+    expect(pulls?.total).toBe(5);expect(draws?.total).toBe(1);
+  });
+});
