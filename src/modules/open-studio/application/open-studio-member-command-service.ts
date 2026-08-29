@@ -52,7 +52,7 @@ export class OpenStudioMemberCommandService{
     const membership=await this.memberships.get(pass.houseMembershipId);
     if(!membership)denied();
     await this.students.requireParentCanAccessStudent(input.parentUserId,membership.studentId,input.effectiveAt);
-    const requestFingerprint=await fingerprint({operation:"CANCEL",parentUserId:input.parentUserId,sponsorStudentId:membership.studentId,passId:summary.claim.passId,listingId:summary.claim.listingId,claimId:input.claimId,effectiveAt:input.effectiveAt,reason:input.reason});
+    const requestFingerprint=await fingerprint({operation:"CANCEL",parentUserId:input.parentUserId,sponsorStudentId:membership.studentId,passId:summary.claim.passId,listingId:summary.claim.listingId,claimId:input.claimId,reason:input.reason});
     const result=await this.settlements.cancelReservation(context,input.claimId,{idempotencyKeyHash:input.idempotencyKeyHash,requestFingerprint,actor:{type:"PARENT_USER",id:input.parentUserId},reason:input.reason,effectiveAt:input.effectiveAt});
     return bounded(result);
   }
@@ -60,7 +60,7 @@ export class OpenStudioMemberCommandService{
   private async admit(context:RequestContext,input:MemberCommand,participantMode:OpenStudioParticipantMode,studentProfileId:StudentProfileId|null,registrationDetails?:RegistrationDetails){
     this.requireParentActor(context,input.parentUserId);
     await this.authorizeTarget(input);
-    const requestFingerprint=await fingerprint({operation:"RESERVE",parentUserId:input.parentUserId,sponsorStudentId:input.sponsorStudentId,passId:input.passId,listingId:input.listingId,participantMode,participantStudentId:studentProfileId,registrationDetails:registrationDetails??null,effectiveAt:input.effectiveAt});
+    const requestFingerprint=await fingerprint({operation:"RESERVE",parentUserId:input.parentUserId,sponsorStudentId:input.sponsorStudentId,passId:input.passId,listingId:input.listingId,participantMode,participantStudentId:studentProfileId,registrationDetails:registrationDetails??null});
     const result=await this.admissions.admitWithPass(context,{idempotencyKeyHash:input.idempotencyKeyHash,requestFingerprint,passId:input.passId,listingId:input.listingId,participantMode,effectiveAt:input.effectiveAt,actor:{type:"PARENT_USER",id:input.parentUserId},studentProfileId,...(registrationDetails?{registrationDetails}:{})});
     return{claimId:result.claim.id,reservation:{id:result.reservationId,type:result.reservationType,status:"CONFIRMED" as const},status:result.claim.status,listingId:result.claim.listingId,sessionId:(await this.settlements.getClaimSettlementSummary(result.claim.id)).reservation.sessionId,participantMode};
   }

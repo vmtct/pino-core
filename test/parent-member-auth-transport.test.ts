@@ -211,7 +211,7 @@ describe("F1C2B protected MEMBER transport", () => {
     const first = await login(f);
     f.setAt("2026-08-24T08:03:00.000Z");
     const second = await login(f);
-    const logout = await f.request("/v1/member/session/logout", { method: "POST", headers: { authorization: `Bearer ${first}`, "idempotency-key": "logout-current" } });
+    const logout = await f.request("/v1/member/session/logout", { method: "POST", headers: { authorization: `Bearer ${first}`, "idempotency-key": "logout-current" }, body: "" });
     expect(logout.status).toBe(200);
     expect(await data(logout)).toEqual({ revoked: true });
     expect((await f.request("/v1/member/session", bearer(first))).status).toBe(401);
