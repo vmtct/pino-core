@@ -30,6 +30,7 @@ Governance version: **2026-08-17**
 | `piner-explore` — Piner Explore | [SUPERSEDED](./approved/piner-explore.md) | NOT_STARTED | COMPLETE | **RECONSTRUCTED_ONLY** | NOT_READY |
 | `piner-home-scene` — Piner Home Scene | [APPROVED](./approved/piner-home-scene.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/piner-home-scene-f0-read-runtime-handoff-v1.md) |
 | `piner-member-experience` — Piner Member Experience | [APPROVED](./approved/piner-member-experience.md) | NOT_STARTED | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/piner-member-experience-f0-consumer-runtime-handoff-v1.md) |
+| `pinoria-companion-materialization-readiness` — Pinoria Companion Materialization Readiness | [APPROVED](./approved/pinoria-companion-materialization-readiness.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/pinoria-companion-materialization-readiness-runtime-handoff-v1.md) |
 | `pinoria-house-rollout` — Pinoria House Rollout A-D | [APPROVED](./approved/pinoria-house-rollout.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/pinoria-house-rollout-runtime-handoff-v1.md) |
 | `policy-center` — Founder Policy Center | [APPROVED](./approved/policy-center.md) | PARTIAL | COMPLETE | **IMPLEMENTING** | [READY_FOR_CODEX](./approved/policy-center-runtime-handoff-v1.md) |
 | `public-open-studio-acquisition` — Public Open Studio Acquisition | [SUPERSEDED](./approved/public-open-studio-acquisition.md) | NOT_STARTED | COMPLETE | **RECONSTRUCTED_ONLY** | NOT_READY |

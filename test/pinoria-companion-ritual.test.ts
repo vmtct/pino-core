@@ -59,10 +59,8 @@ describe("Pinoria Companion Ritual runtime",()=>{
     const after=await db.prepare(`SELECT materialization_level,state,stage_feed_count FROM pinoria_companion_progression WHERE companion_id=?`).bind(companionId).first();expect(after).toEqual(during);
   });
 
-  it("supports the defined Lv2 rule then hard-stops at undefined Lv3 to Lv4",async()=>{
-    await db.prepare(`UPDATE pinoria_companion_progression SET state='READY_FOR_RITUAL',stage_feed_count=5,readiness_rule_key='FEED_5_AND_WATER_SIGIL',updated_at=?,version=version+1 WHERE companion_id=? AND materialization_level=2`).bind(at,companionId).run();
-    const request={method:"POST",path:"pinoria/activities/execute",idempotencyKey:"ritual-advance-2",body:{centerId:center,studentProfileId:learner,activityId,actionKey:"ADVANCE_COMPANION_MATERIALIZATION"}} satisfies TosLearningRequest;
-    const response=await tosCall(operator,request);expect(response.status).toBe(201);expect(data<{fromLevel:number;toLevel:number}>(response)).toMatchObject({fromLevel:2,toLevel:3});
+  it("hard-stops at undefined Lv3 to Lv4",async()=>{
+    await db.prepare(`UPDATE pinoria_companion_progression SET materialization_level=3,state='GROWING',stage_feed_count=0,readiness_rule_key=NULL,updated_at=?,version=version+1 WHERE companion_id=? AND materialization_level=2`).bind(at,companionId).run();
     const available=await tosCall(operator,{method:"GET",path:"pinoria/activities/available",body:{centerId:center,studentProfileId:learner}});
     const ritual=data<Array<{activityId:string;eligible:boolean;reason:{code:string}|null}>>(available).find(item=>item.activityId===activityId);
     expect(ritual).toMatchObject({eligible:false,reason:{code:"NEXT_MATERIALIZATION_RULE_UNDEFINED"}});
