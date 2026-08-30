@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0056_pinoria_ritual_permission_registry_reconcile.sql");
+assert.equal(migrationNames.at(-1), "0057_pinoria_companion_readiness.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -14,6 +14,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 
 verifyFreshChain();
 verifyRitualPermissionRegistryReconcile();
+verifyCompanionReadinessResourceUpgrade();
 verifyRepresentativeUpgrade();
 verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
@@ -22,7 +23,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0056 and representative upgrade paths through Pinoria ritual permission reconciliation and Wish economy control.");
+console.log("Verified fresh 0001..0057 and representative upgrade paths through Pinoria Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifyPopulatedLearningOwnerUpgrade() {
   const db = new DatabaseSync(":memory:");
@@ -70,6 +71,27 @@ function verifyRitualPermissionRegistryReconcile() {
   db.exec(requiredMigration("0056_pinoria_ritual_permission_registry_reconcile.sql"));
   const row=db.prepare(`SELECT domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key='pinoria.companion.ritual'`).get();
   assert.deepEqual({...row},{domain:"pinoria",display_label:"Advance Pinoria Companion materialization",description:"Commit a ready Companion materialization ritual for an authorized learner within Center scope.",access_kind:"mutation",surface_applicability:"TOS",allowed_scopes_json:"[\"GLOBAL\",\"CENTER\"]",contextual_policy:null});
+  db.close();
+}
+
+function verifyCompanionReadinessResourceUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0056_pinoria_ritual_permission_registry_reconcile.sql")) db.exec(requiredMigration(name));
+  const student = "00000000-0000-7000-8000-000000009957";
+  const ledger = "00000000-0000-7000-8000-000000009958";
+  const at = "2026-08-30T00:00:00.000Z";
+  db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).run(student,"Readiness Upgrade Learner",at,at);
+  db.prepare(`INSERT INTO pinoria_resource_wallets(student_profile_id,resource_type,balance,version,created_at,updated_at) VALUES(?,'ENERGY_SEED',7,3,?,?)`).run(student,at,at);
+  db.prepare(`INSERT INTO pinoria_resource_ledger(id,student_profile_id,resource_type,delta,reason,reference_type,reference_id,balance_after,created_at) VALUES(?,?,'ENERGY_SEED',7,'ADMIN_COMPENSATION','MIGRATION_TEST','readiness-upgrade',7,?)`).run(ledger,student,at);
+  db.exec(requiredMigration("0057_pinoria_companion_readiness.sql"));
+  const wishWalletGuard = db.prepare(`SELECT sql FROM sqlite_master WHERE type='trigger' AND name='pinoria_wish_draw_wallet_guard'`).get() as { sql: string };
+  assert.match(wishWalletGuard.sql,/NEW\.seed_spent/);
+  assert.doesNotMatch(wishWalletGuard.sql,/NEW\.seed_spend\b/);
+  assert.deepEqual({...db.prepare(`SELECT resource_type,balance,version,last_mutation_id FROM pinoria_resource_wallets WHERE student_profile_id=?`).get(student)},{resource_type:"ENERGY_SEED",balance:7,version:3,last_mutation_id:null});
+  assert.deepEqual({...db.prepare(`SELECT id,resource_type,delta,reason,balance_after FROM pinoria_resource_ledger WHERE id=?`).get(ledger)},{id:ledger,resource_type:"ENERGY_SEED",delta:7,reason:"ADMIN_COMPENSATION",balance_after:7});
+  db.prepare(`INSERT INTO pinoria_resource_wallets(student_profile_id,resource_type,balance,version,last_mutation_id,created_at,updated_at) VALUES(?,'FRUIT',0,1,NULL,?,?)`).run(student,at,at);
+  for (const table of ["pinoria_fruit_grant_events","pinoria_competency_credentials","pinoria_companion_feed_events"]) assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,`${table} missing`);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   db.close();
 }
 
