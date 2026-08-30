@@ -26,7 +26,7 @@ interface BannerAdminRow {
   id:string;banner_key:string;family_key:string;bearer_id:string;signature_set_id:string;rules_version:string;
   status:"DRAFT"|"SCHEDULED"|"ACTIVE"|"RETIRED";starts_at:string;ends_at:string;display_name:string|null;
   story_hook:string|null;hero_asset_key:string|null;region_key:string|null;presentation_json:string;definition_snapshot_json:string|null;
-  definition_hash:string|null;created_at:string;updated_at:string;version:number;
+  definition_hash:string|null;release_phase_id:string|null;featured_slot:number|null;release_role:"NEW"|"RERUN"|"SEASONAL"|null;created_at:string;updated_at:string;version:number;
 }
 
 interface WearableCatalogRow { id:string;key:string;displayName:string;slot:string;rarity:string;setId:string|null;metadataJson:string;status:string;version:number }
@@ -38,7 +38,7 @@ export class FounderWishBannerService {
 
   async list(){
     const rows=(await this.db.prepare(`SELECT id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,
-      starts_at,ends_at,display_name,story_hook,hero_asset_key,region_key,presentation_json,definition_snapshot_json,definition_hash,
+      starts_at,ends_at,display_name,story_hook,hero_asset_key,region_key,presentation_json,definition_snapshot_json,definition_hash,release_phase_id,featured_slot,release_role,
       created_at,updated_at,version FROM pinoria_wish_banners ORDER BY starts_at DESC,id DESC LIMIT 200`)
       .all<BannerAdminRow>()).results;
     return rows.map(projectAdminRow);
@@ -80,7 +80,7 @@ export class FounderWishBannerService {
   }
 
   async updateDraft(context:RequestContext,bannerId:CanonicalId<"pinoria_wish_banner">,expectedVersion:number,input:UpdateWishBannerDraftInput){
-    const row=await this.requireVersion(bannerId,expectedVersion,"DRAFT"),full={bannerKey:row.banner_key,...input};
+    const row=await this.requireVersion(bannerId,expectedVersion,"DRAFT");if(row.release_phase_id)invalidState("Release-phase assigned Wish banner must be replaced, not edited");const full={bannerKey:row.banner_key,...input};
     validateDraftInput(full);await loadWishRules(this.db,input.rulesVersion);
     const at=this.clock().toISOString(),statements:D1PreparedStatement[]=[
       this.lifecycleGuard(bannerId,"EDIT",expectedVersion,null,at),
@@ -171,7 +171,7 @@ export class FounderWishBannerService {
   }
   private row(bannerId:CanonicalId<"pinoria_wish_banner">):Promise<BannerAdminRow|null>{
     return this.db.prepare(`SELECT id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,
-      starts_at,ends_at,display_name,story_hook,hero_asset_key,region_key,presentation_json,definition_snapshot_json,definition_hash,
+      starts_at,ends_at,display_name,story_hook,hero_asset_key,region_key,presentation_json,definition_snapshot_json,definition_hash,release_phase_id,featured_slot,release_role,
       created_at,updated_at,version FROM pinoria_wish_banners WHERE id=?`).bind(bannerId).first<BannerAdminRow>();
   }
 }
@@ -181,7 +181,7 @@ function projectAdminRow(row:BannerAdminRow){
     id:row.id,key:row.banner_key,familyKey:row.family_key,bearerId:row.bearer_id,signatureSetId:row.signature_set_id,
     rulesVersion:row.rules_version,status:row.status,startsAt:row.starts_at,endsAt:row.ends_at,
     displayName:row.display_name,storyHook:row.story_hook,heroAssetKey:row.hero_asset_key,regionKey:row.region_key,
-    presentation:parseWishBannerExperienceJson(row.presentation_json),definitionHash:row.definition_hash,version:row.version,createdAt:row.created_at,updatedAt:row.updated_at,
+    presentation:parseWishBannerExperienceJson(row.presentation_json),definitionHash:row.definition_hash,releasePhaseId:row.release_phase_id,featuredSlot:row.featured_slot,releaseRole:row.release_role,version:row.version,createdAt:row.created_at,updatedAt:row.updated_at,
   };
 }
 
@@ -248,7 +248,7 @@ function mapEditError(error:unknown):never{
 }
 function mapLifecycleError(error:unknown):never{
   const text=String(error);
-  if(text.includes("PINORIA_WISH_BANNER_WINDOW_OVERLAP"))overlap();
+  if(text.includes("PINORIA_WISH_BANNER_WINDOW_OVERLAP"))overlap();if(text.includes("PINORIA_WISH_BANNER_PHASE_MISMATCH"))invalidState("Wish banner does not match its release phase");if(text.includes("PINORIA_WISH_BANNER_PHASE_SLOT_OCCUPIED"))throw new DomainError({code:ErrorCode.PinoriaWishReleasePhaseSlotOccupied,message:"Wish release phase featured slot is already occupied",category:"conflict",httpStatus:409});
   if(text.includes("PINORIA_WISH_BANNER_STALE_OR_INVALID_STATE"))stale();
   if(text.includes("PINORIA_WISH_BANNER_INVALID_TRANSITION")||text.includes("PINORIA_WISH_SCHEDULED_BANNER_IMMUTABLE")||text.includes("PINORIA_WISH_ACTIVE_BANNER_IMMUTABLE"))invalidState("Wish banner lifecycle transition is invalid");
   throw error;

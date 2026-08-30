@@ -64,6 +64,8 @@ export class FounderWishRuleService {
     const row=await this.require(id,expectedVersion,"PUBLISHED");
     const referenced=await this.db.prepare(`SELECT id FROM pinoria_wish_banners WHERE rules_version=? AND status IN ('DRAFT','SCHEDULED','ACTIVE') LIMIT 1`).bind(row.rules_key).first<{id:string}>();
     if(referenced)inUse();
+    const phaseReference=await this.db.prepare(`SELECT id FROM pinoria_wish_release_phases WHERE rules_version=? AND status='PUBLISHED' LIMIT 1`).bind(row.rules_key).first<{id:string}>();
+    if(phaseReference)inUse();
     const at=this.clock().toISOString(),hash=requiredHash(row);
     const lifecycle=this.lifecycle(id,"RETIRE",expectedVersion,hash,at);
     const update=this.db.prepare(`UPDATE pinoria_wish_rule_versions SET status='RETIRED',retired_at=?,updated_at=?,version=version+1 WHERE id=? AND status='PUBLISHED' AND version=?`).bind(at,at,id,expectedVersion);

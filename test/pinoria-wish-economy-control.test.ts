@@ -41,6 +41,17 @@ describe("Pinoria Wish economy control",()=>{
     await expect(db.prepare(`UPDATE pinoria_wish_rule_versions SET definition_json='{}',version=version+1 WHERE id=?`).bind(draft.id).run()).rejects.toThrow(/PINORIA_WISH_RULE_IMMUTABLE/);
   });
 
+  it("blocks rule retirement while a published release phase references it",async()=>{
+    const draft=data<{id:CanonicalId<"pinoria_wish_rule">}>(await call({method:"POST",path:"pinoria/wish/rules",body:{key:"pinoria-wish-economy-phase-guard",displayName:"Economy Phase Guard",definition}}));
+    const published=data<{version:number}>(await call({method:"POST",path:`pinoria/wish/rules/${draft.id}/publish`,body:{expectedVersion:1}}));
+    expect(published.version).toBe(2);
+    const phase=data<{id:CanonicalId<"pinoria_wish_release_phase">;version:number}>(await call({method:"POST",path:"pinoria/wish/release-phases",body:{phaseKey:"economy-phase-guard",familyKey:"PHASE_GUARD_TEST",startsAt:"2026-09-01T00:00:00.000Z",endsAt:"2026-09-15T00:00:00.000Z",rulesVersion:"pinoria-wish-economy-phase-guard",maxFeaturedSlots:1}}));
+    expect(phase.version).toBe(1);
+    const phasePublished=await call({method:"POST",path:`pinoria/wish/release-phases/${phase.id}/publish`,body:{expectedVersion:1}});
+    expect(data<Record<string,unknown>>(phasePublished)).toMatchObject({status:"PUBLISHED",version:2});
+    const retire=await call({method:"POST",path:`pinoria/wish/rules/${draft.id}/retire`,body:{expectedVersion:2}});
+    expect(retire).toMatchObject({status:409,body:{error:{code:"PINORIA_WISH_RULE_IN_USE"}}});
+  });
   it("allows banners to bind only published rules and blocks retirement while referenced",async()=>{
     const draft=data<{id:CanonicalId<"pinoria_wish_rule">}>(await call({method:"POST",path:"pinoria/wish/rules",body:{key:"pinoria-wish-economy-test-b",displayName:"Economy Test B",definition}}));
     await seedCatalog("economy-b");
