@@ -4,12 +4,14 @@ import {parseCanonicalId,type CanonicalId} from "../../../platform/ids/canonical
 import {PinoriaWishQueryService} from "../../wish/application/pinoria-wish-query-service";
 import {hashPinoriaActivitySnapshot,parsePinoriaActivitySnapshot,type PinoriaActivityHandlerKey,type PinoriaActivitySnapshot} from "./founder-pinoria-activity-service";
 import {PinoriaCompanionHatchService} from "./pinoria-companion-hatch-service";
+import {PinoriaCompanionRitualService} from "./pinoria-companion-ritual-service";
 
 interface RuntimeRow{id:string;definition_snapshot_json:string;definition_hash:string;}
-type ActionKey="DRAW_ONE"|"DRAW_FIVE"|"HATCH";
+type ActionKey="DRAW_ONE"|"DRAW_FIVE"|"HATCH"|"ADVANCE_COMPANION_MATERIALIZATION";
 export type PinoriaActivityExecution=
   |{handlerKey:"WISH_DRAW";activityId:CanonicalId<"pinoria_activity_definition">;visitId:CanonicalId<"student_visit">;bannerId:CanonicalId<"pinoria_wish_banner">;count:1|5}
-  |{handlerKey:"EGG_HATCH";activityId:CanonicalId<"pinoria_activity_definition">;visitId:CanonicalId<"student_visit">;speciesId:CanonicalId<"pinoria_companion_species">};
+  |{handlerKey:"EGG_HATCH";activityId:CanonicalId<"pinoria_activity_definition">;visitId:CanonicalId<"student_visit">;speciesId:CanonicalId<"pinoria_companion_species">}
+  |{handlerKey:"COMPANION_RITUAL";activityId:CanonicalId<"pinoria_activity_definition">;visitId:CanonicalId<"student_visit">;speciesId:CanonicalId<"pinoria_companion_species">;presentationProfileKey:string};
 
 export class PinoriaActivityRuntimeService{
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
@@ -27,9 +29,15 @@ export class PinoriaActivityRuntimeService{
       const state=await new PinoriaWishQueryService(this.db,this.clock).getState(studentProfileId,banner.id);if(count===1&&!state.canDrawOne)insufficientSeeds();if(count===5&&!state.canDrawFive)insufficientSeeds();
       return{handlerKey:"WISH_DRAW",activityId,visitId,bannerId:banner.id,count};
     }
-    if(actionKey!=="HATCH")invalidAction();const speciesId=parseCanonicalId<"pinoria_companion_species">(snapshot.config.speciesId??"");
-    const availability=await new PinoriaCompanionHatchService(this.db,this.clock).availability(studentProfileId,centerId,speciesId);if(!availability.eligible)throw new DomainError({code:ErrorCode.Conflict,message:availability.reason?.message??"Companion hatch is unavailable",category:"conflict",httpStatus:409});
-    return{handlerKey:"EGG_HATCH",activityId,visitId,speciesId};
+    const speciesId=parseCanonicalId<"pinoria_companion_species">(snapshot.config.speciesId??"");
+    if(snapshot.activity.handlerKey==="EGG_HATCH"){
+      if(actionKey!=="HATCH")invalidAction();
+      const availability=await new PinoriaCompanionHatchService(this.db,this.clock).availability(studentProfileId,centerId,speciesId);if(!availability.eligible)throw new DomainError({code:ErrorCode.Conflict,message:availability.reason?.message??"Companion hatch is unavailable",category:"conflict",httpStatus:409});
+      return{handlerKey:"EGG_HATCH",activityId,visitId,speciesId};
+    }
+    if(actionKey!=="ADVANCE_COMPANION_MATERIALIZATION")invalidAction();
+    const availability=await new PinoriaCompanionRitualService(this.db,this.clock).availability(studentProfileId,centerId,speciesId);if(!availability.eligible)throw new DomainError({code:ErrorCode.Conflict,message:availability.reason?.message??"Companion ritual is unavailable",category:"conflict",httpStatus:409});
+    return{handlerKey:"COMPANION_RITUAL",activityId,visitId,speciesId,presentationProfileKey:snapshot.activity.presentationProfileKey};
   }
   private async project(row:RuntimeRow,centerId:CanonicalId<"center">,studentProfileId:CanonicalId<"student_profile">,visitId:CanonicalId<"student_visit">|null){
     const snapshot=await verified(row),base={activityId:parseCanonicalId<"pinoria_activity_definition">(row.id),key:snapshot.activity.key,handlerKey:snapshot.activity.handlerKey,staffName:snapshot.activity.staffName,learnerName:snapshot.activity.learnerName,iconAssetKey:snapshot.activity.iconAssetKey,presentationProfileKey:snapshot.activity.presentationProfileKey};
@@ -37,6 +45,10 @@ export class PinoriaActivityRuntimeService{
     if(snapshot.activity.handlerKey==="EGG_HATCH"){
       const speciesId=parseCanonicalId<"pinoria_companion_species">(snapshot.config.speciesId??""),availability=await new PinoriaCompanionHatchService(this.db,this.clock).availability(studentProfileId,centerId,speciesId);
       return{...base,eligible:availability.eligible,reason:availability.reason,actions:[{key:"HATCH",label:"Ấp nở",enabled:availability.eligible,cost:0,reason:availability.reason}],context:{egg:availability.egg,species:availability.species}};
+    }
+    if(snapshot.activity.handlerKey==="COMPANION_RITUAL"){
+      const speciesId=parseCanonicalId<"pinoria_companion_species">(snapshot.config.speciesId??""),availability=await new PinoriaCompanionRitualService(this.db,this.clock).availability(studentProfileId,centerId,speciesId);
+      return{...base,eligible:availability.eligible,reason:availability.reason,actions:[{key:"ADVANCE_COMPANION_MATERIALIZATION",label:"Tiến hóa Companion",enabled:availability.eligible,cost:0,reason:availability.reason}],context:{companion:availability.companion,progression:availability.progression,species:availability.species}};
     }
     const banner=await this.activeBanner(snapshot);if(!banner)return{...base,eligible:false,reason:{code:"NO_ACTIVE_BANNER",message:"Không có banner Wish đang hoạt động."},actions:[],context:null};
     const state=await new PinoriaWishQueryService(this.db,this.clock).getState(studentProfileId,banner.id);
