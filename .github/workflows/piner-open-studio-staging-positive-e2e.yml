@@ -1,0 +1,105 @@
+name: Piner Open Studio Staging Positive E2E
+
+on:
+  push:
+    branches:
+      - ops/piner-open-studio-staging-positive-e2e-20260830
+
+permissions:
+  contents: read
+
+concurrency:
+  group: piner-open-studio-staging-positive-e2e-20260830
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CORE_SOURCE: a5abc92713e52540ad32dcc0135bf5be277ac1c3
+      EXPECTED_CORE_VERSION: d2d21397-e0df-4350-b83e-7135d491cb33
+      PINER_PREVIEW: https://staging-piner-open-studio-e2e-20260830-pino-web.minhtri-van42.workers.dev
+      EXPECTED_WEB_SOURCE: ea0b5ec74f1101c2cbef6c64847bd63321f50883
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate one-shot probe source boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          git merge-base --is-ancestor "$CORE_SOURCE" HEAD
+          mapfile -t changed < <(git diff --name-only "$CORE_SOURCE..HEAD" | sort)
+          expected=(
+            ".github/workflows/piner-open-studio-staging-positive-e2e.yml"
+            "ops/piner-open-studio-positive-staging-e2e.ts"
+            "ops/piner-open-studio-positive-staging-e2e.vitest.ts"
+            "ops/vitest.piner-open-studio-positive-staging-e2e.config.ts"
+          )
+          mapfile -t expected_sorted < <(printf '%s\n' "${expected[@]}" | sort)
+          [ "${#changed[@]}" -eq "${#expected_sorted[@]}" ]
+          diff -u <(printf '%s\n' "${expected_sorted[@]}") <(printf '%s\n' "${changed[@]}")
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Generate Worker types
+        run: npm run types
+
+      - name: Validate positive probe compile surface
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx eslint ops/piner-open-studio-positive-staging-e2e.ts \
+            ops/piner-open-studio-positive-staging-e2e.vitest.ts \
+            ops/vitest.piner-open-studio-positive-staging-e2e.config.ts
+          npx tsc --noEmit
+
+      - name: Assert exact Piner staging harness before mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          build="$(curl -fsS "${PINER_PREVIEW}/build-info.json")"
+          source="$(jq -r '.commit // empty' <<<"$build")"
+          [ "$source" = "$EXPECTED_WEB_SOURCE" ] || { echo "PINER_PREVIEW_SOURCE_DRIFT=$source"; exit 1; }
+          echo "PINER_PREVIEW_SOURCE=$source"
+
+      - name: Assert exact Core staging version before mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ]
+          api="https://api.cloudflare.com/client/v4"
+          payload="$(curl -fsS "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/pino-core-staging/deployments" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$payload" | head -1)"
+          [ "$active" = "$EXPECTED_CORE_VERSION" ] || { echo "CORE_STAGING_VERSION_DRIFT=$active"; exit 1; }
+          echo "CORE_STAGING_VERSION_BEFORE=$active"
+
+      - name: Run positive Piner Open Studio staging acceptance
+        shell: bash
+        run: npx vitest run --config ops/vitest.piner-open-studio-positive-staging-e2e.config.ts
+
+      - name: Assert Core staging version after probe
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ]
+          api="https://api.cloudflare.com/client/v4"
+          payload="$(curl -fsS "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/pino-core-staging/deployments" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$payload" | head -1)"
+          [ "$active" = "$EXPECTED_CORE_VERSION" ] || { echo "CORE_STAGING_VERSION_DRIFT_AFTER=$active"; exit 1; }
+          echo "CORE_STAGING_VERSION_UNCHANGED=$active"
+          echo "PRODUCTION_MUTATION=NONE"
