@@ -41,7 +41,8 @@ jobs:
           grep -Fq 'pinoria_pls_ledger' migrations/0058_pinoria_pls_economy_bridge.sql
           grep -Fq 'ToppiRewardControlPlane' src/index.ts
           grep -Fq 'source_system' src/modules/pinoria/application/pinoria-pls-ledger-service.ts
-          ! grep -Fq "ENERGY_SEED" migrations/0058_pinoria_pls_economy_bridge.sql
+          ! grep -Fq 'pinoria_resource_wallets' migrations/0058_pinoria_pls_economy_bridge.sql
+          ! grep -Fq 'pinoria_resource_wallets' src/modules/pinoria/application/pinoria-pls-ledger-service.ts
       - name: Capture current staging version
         id: preflight
         env:
