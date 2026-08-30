@@ -60,6 +60,8 @@ describe("staging Parent PIN fixture", () => {
     expect(login.authState).toBe("PIN_CHANGE_REQUIRED");
     const relation = await env.DB.prepare(`SELECT status FROM guardian_relationships WHERE id='019d2000-0016-7000-8000-000000000001' AND student_id='019d2000-0001-7000-8000-000000000001' AND parent_user_id='019d2000-0003-7000-8000-000000000001'`).first<{ status: string }>();
     expect(relation?.status).toBe("ACTIVE");
+    await expect(ensureStagingParentPinTestAccount(stagingEnv, { phone: "0912345678" }))
+      .rejects.toThrow("STAGING_PARENT_PIN_FIXTURE_CREDENTIAL_STATE");
   });
 
   it("adopts an existing active staging Parent instead of duplicating the phone identity", async () => {

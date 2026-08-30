@@ -86,6 +86,7 @@ export async function ensureStagingParentPinTestAccount(
   const phone = normalizeStagingTestPhone(input.phone);
   if (!phone) fixtureUnavailable();
   const parentUserId = await fixtureStage("manual_parent", () => ensureManualParentData(env.DB, phone));
+  await fixtureStage("credential_state", () => ensurePinBootstrapAllowed(env.DB, parentUserId));
   await fixtureStage("permissions", () => ensureFixturePermissions(env.DB));
   await fixtureStage("access_seed", () => ensureFixtureAccess(env.DB));
   const access = new AccessService(env.DB);
@@ -179,6 +180,12 @@ async function ensureManualParentData(db: D1Database, phone: string): Promise<st
     await db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(relationshipId,MORI_STUDENT_ID,parentUserId,at,at,at).run();
   }
   return parentUserId;
+}
+
+async function ensurePinBootstrapAllowed(db: D1Database, parentUserId: string): Promise<void> {
+  const credential = await db.prepare(`SELECT status FROM parent_pin_credentials WHERE parent_user_id=? LIMIT 1`)
+    .bind(parentUserId).first<{ status: string }>();
+  if (credential?.status === "ACTIVE") throw new Error("staging Parent already has an active PIN credential");
 }
 
 async function fixtureStage<T>(stage: string, operation: () => Promise<T>): Promise<T> {
