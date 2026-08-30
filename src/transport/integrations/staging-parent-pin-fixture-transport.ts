@@ -85,7 +85,8 @@ export async function ensureStagingParentPinTestAccount(
   if (!env.PARENT_PIN_PEPPER) configurationUnavailable();
   const phone = normalizeStagingTestPhone(input.phone);
   if (!phone) fixtureUnavailable();
-  await fixtureStage("manual_parent", () => ensureManualParentData(env.DB, phone));
+  const parentUserId = await fixtureStage("manual_parent", () => ensureManualParentData(env.DB, phone));
+  await fixtureStage("credential_state", () => ensurePinBootstrapAllowed(env.DB, parentUserId));
   await fixtureStage("permissions", () => ensureFixturePermissions(env.DB));
   await fixtureStage("access_seed", () => ensureFixtureAccess(env.DB));
   const access = new AccessService(env.DB);
@@ -95,8 +96,8 @@ export async function ensureStagingParentPinTestAccount(
     await access.authorize(principal, "identity.parent_pin.manage", {});
   });
   const context = { ...createRequestContext(env.APP_ENV), actor: { actorType: "user" as const, actorId: principal.userId, subject: principal.externalSubject, email: principal.email } };
-  const result = await fixtureStage("pin_reset", () => new ParentPinService(env.DB, env.PARENT_PIN_PEPPER!).resetParentPin(context, parseCanonicalId<"parent_user">(MANUAL_PARENT_USER_ID)));
-  return { parentUserId: MANUAL_PARENT_USER_ID, phone, temporaryPin: result.temporaryPin, expiresAt: result.expiresAt, credentialVersion: result.credentialVersion };
+  const result = await fixtureStage("pin_reset", () => new ParentPinService(env.DB, env.PARENT_PIN_PEPPER!).resetParentPin(context, parseCanonicalId<"parent_user">(parentUserId)));
+  return { parentUserId, phone, temporaryPin: result.temporaryPin, expiresAt: result.expiresAt, credentialVersion: result.credentialVersion };
 }
 
 function fixtureIdentity(): VerifiedAccessIdentity {
@@ -162,15 +163,29 @@ function normalizeStagingTestPhone(value: string): string | null {
   return `+${digits}`;
 }
 
-async function ensureManualParentData(db: D1Database, phone: string): Promise<void> {
-  const existing = await db.prepare(`SELECT parent_user_id FROM parent_contact_identifiers WHERE identifier_type='PHONE' AND normalized_value=? AND retired_at IS NULL LIMIT 1`).bind(phone).first<{ parent_user_id: string }>();
-  if (existing && existing.parent_user_id !== MANUAL_PARENT_USER_ID) throw new Error("manual staging phone conflict");
+async function ensureManualParentData(db: D1Database, phone: string): Promise<string> {
+  const existing = await db.prepare(`SELECT c.parent_user_id,p.status FROM parent_contact_identifiers c JOIN parent_users p ON p.id=c.parent_user_id WHERE c.identifier_type='PHONE' AND c.normalized_value=? AND c.retired_at IS NULL LIMIT 1`).bind(phone).first<{ parent_user_id: string; status: string }>();
+  if (existing && existing.status !== "ACTIVE") throw new Error("manual staging parent inactive");
+  const parentUserId = existing?.parent_user_id ?? MANUAL_PARENT_USER_ID;
   const at = new Date().toISOString();
-  await db.batch([
-    db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'PINO Test Parent','ACTIVE',?,?,1) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,status='ACTIVE',updated_at=excluded.updated_at,version=parent_users.version+1`).bind(MANUAL_PARENT_USER_ID, at, at),
-    db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,'PHONE',?,1,?,?,NULL) ON CONFLICT(id) DO UPDATE SET normalized_value=excluded.normalized_value,is_primary=1,verified_at=excluded.verified_at,retired_at=NULL`).bind(MANUAL_PARENT_CONTACT_ID, MANUAL_PARENT_USER_ID, phone, at, at),
-    db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,NULL,NULL,?,?,1) ON CONFLICT(id) DO UPDATE SET status='ACTIVE',effective_until_exclusive=NULL,updated_at=excluded.updated_at,version=guardian_relationships.version+1`).bind(MANUAL_GUARDIAN_RELATIONSHIP_ID, MORI_STUDENT_ID, MANUAL_PARENT_USER_ID, at, at, at),
-  ]);
+  if (!existing) {
+    await db.batch([
+      db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'PINO Test Parent','ACTIVE',?,?,1) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,status='ACTIVE',updated_at=excluded.updated_at,version=parent_users.version+1`).bind(parentUserId, at, at),
+      db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,'PHONE',?,1,?,?,NULL) ON CONFLICT(id) DO UPDATE SET normalized_value=excluded.normalized_value,is_primary=1,verified_at=excluded.verified_at,retired_at=NULL`).bind(MANUAL_PARENT_CONTACT_ID, parentUserId, phone, at, at),
+    ]);
+  }
+  const activeRelationship = await db.prepare(`SELECT id FROM guardian_relationships WHERE student_id=? AND parent_user_id=? AND status='ACTIVE' LIMIT 1`).bind(MORI_STUDENT_ID,parentUserId).first<{ id: string }>();
+  if (!activeRelationship) {
+    const relationshipId = existing ? createCanonicalId<"guardian_relationship">() : MANUAL_GUARDIAN_RELATIONSHIP_ID;
+    await db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(relationshipId,MORI_STUDENT_ID,parentUserId,at,at,at).run();
+  }
+  return parentUserId;
+}
+
+async function ensurePinBootstrapAllowed(db: D1Database, parentUserId: string): Promise<void> {
+  const credential = await db.prepare(`SELECT status FROM parent_pin_credentials WHERE parent_user_id=? LIMIT 1`)
+    .bind(parentUserId).first<{ status: string }>();
+  if (credential?.status === "ACTIVE") throw new Error("staging Parent already has an active PIN credential");
 }
 
 async function fixtureStage<T>(stage: string, operation: () => Promise<T>): Promise<T> {
