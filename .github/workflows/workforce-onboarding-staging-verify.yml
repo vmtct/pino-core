@@ -141,6 +141,29 @@ jobs:
           set -euo pipefail
           CORE_SHA="$CORE_SHA" npx vitest run --config ops/vitest.workforce-onboarding-staging.config.ts
 
+      - name: Reconcile TOS self-service staging Access
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          npx vitest run --config ops/vitest.workforce-tos-staging-access.config.ts
+
+      - name: Verify Team staging Workforce self-service reads
+        id: tos_e2e
+        shell: bash
+        run: |
+          set -euo pipefail
+          team="https://pino-team-os-staging.minhtri-van42.workers.dev"
+          context="$(curl -fsS "${team}/api/workforce/context")"
+          profile="$(curl -fsS "${team}/api/workforce/profile")"
+          current="$(curl -fsS "${team}/api/workforce/timekeeping/current")"
+          jq -e '.data.userId and .data.staffMemberId' <<<"$context" >/dev/null
+          jq -e '.data.id and (.data.status == "active")' <<<"$profile" >/dev/null
+          jq -e 'has("data")' <<<"$current" >/dev/null
+          echo "staff_member_id=$(jq -r '.data.staffMemberId' <<<"$context")" >> "$GITHUB_OUTPUT"
+
       - name: Verify staging perimeter after probe
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -159,7 +182,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          body="WORKFORCE_ONBOARDING_STAGING_VERIFY: PASS\n\nCore source: ${CORE_SHA}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nPending D1 migrations checked/applied to staging only.\nPrivate BO RPC: PASS.\nSupport reads: PASS.\nRecord-only + exact replay: PASS.\nStaff + Access + exact replay: PASS.\nProvision existing Staff + exact replay: PASS.\nZero-role denied before Staff write: PASS.\nBroad Staff projection PII check: PASS.\nworkers.dev / previews: disabled.\nCustom domains: none.\n\nNo production Worker, production D1, production route/domain, production Access policy, or real production Staff was changed."
+          body="WORKFORCE_ONBOARDING_STAGING_VERIFY: PASS\n\nCore source: ${CORE_SHA}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nPending D1 migrations checked/applied to staging only.\nPrivate BO RPC: PASS.\nSupport reads: PASS.\nRecord-only + exact replay: PASS.\nStaff + Access + exact replay: PASS.\nProvision existing Staff + exact replay: PASS.\nZero-role denied before Staff write: PASS.\nBroad Staff projection PII check: PASS.\nTOS self-service Access reconcile: PASS (exact SELF_STAFF_ONLY permission set; GLOBAL assignment).\nTeam staging Workforce reads: context/profile/timekeeping-current PASS for Staff ${{ steps.tos_e2e.outputs.staff_member_id }}.\nworkers.dev / previews: disabled.\nCustom domains: none.\n\nNo production Worker, production D1, production route/domain, production Access policy, or real production Staff was changed."
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
 
       - name: Roll back staging runtime on failure
