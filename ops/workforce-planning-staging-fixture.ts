@@ -1,0 +1,156 @@
+import { getPlatformProxy } from "wrangler";
+import { createRequestContext } from "../src/app/request-context";
+import { AccessService } from "../src/modules/access-control/application/access-service";
+import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import { StaffRecordsService } from "../src/modules/workforce/application/staff-records-service";
+import { WorkforceShiftOperationsService } from "../src/modules/workforce/application/shift-operations-service";
+import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import type { WorkforcePlanningRequest, WorkforcePlanningResponse } from "../src/transport/workforce/workforce-planning-transport";
+
+interface ProbeEnv {
+  DB: D1Database;
+  PLANNING: { executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity): Promise<WorkforcePlanningResponse> };
+}
+interface BootstrapRow { founder_user_id: string; normalized_email: string }
+interface RoleRow { id: string; updated_at: string }
+interface UserRow { user_id: string; provider_subject: string | null; status: string }
+interface WeekRow { id: string; center_id: string; start_date: string; end_date: string }
+interface StaffRow { id: string; status: "active" | "inactive" }
+interface TemplateRow { id: string; status: "ACTIVE" | "INACTIVE" }
+
+export const PLANNER_PROBE_EMAIL = "workforce-planning-staging-probe@pino.invalid";
+export const PLANNER_PROBE_SUBJECT = "workforce-planning-staging-probe-v1";
+const ROLE_KEY = "workforce-planning-staging-probe";
+const STAFF_LABEL = "Staging Workforce Planner Probe";
+const TEMPLATE_CODE = "staging-workforce-planner";
+const PERMISSIONS = ["bo.operations.view", "team.bo.access", "workforce.assignment.assign", "workforce.plan.view"];
+const context = createRequestContext("staging");
+const platform = await getPlatformProxy<ProbeEnv>({
+  configPath: "ops/wrangler.workforce-planning-staging.jsonc",
+  remoteBindings: true,
+  persist: false,
+  envFiles: [],
+});
+
+try {
+  const db = platform.env.DB;
+  const planning = platform.env.PLANNING;
+  assert(db && planning && typeof planning.executePlanning === "function", "STAGING_BINDING_UNAVAILABLE");
+  await ensurePermissionRegistry(db, context);
+  const access = new AccessService(db);
+
+  const bootstrap = await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
+  assert(bootstrap, "STAGING_FOUNDER_BOOTSTRAP_MISSING");
+  const founder: AccessPrincipal = {
+    userId: parseCanonicalId<"access_user">(bootstrap.founder_user_id), staffMemberId: null,
+    externalProvider: "cloudflare_access", externalSubject: "staging-workforce-planning-fixture-operator",
+    email: bootstrap.normalized_email,
+  };
+
+  const roleId = await ensurePlannerRole(db, access, founder);
+  const identity = await ensurePlannerUser(db, access, founder, roleId);
+  const week = await canonicalWeek(db);
+  const staffId = await ensureProbeStaff(db, access, founder);
+  const templateId = await ensureProbeTemplate(db, access, founder, week.center_id);
+  const response = await planning.executePlanning({
+    method: "GET", path: "weekly", body: { centerId: week.center_id, termWeekId: week.id },
+  }, identity);
+  assert(response.status === 200, `PLANNER_PROJECTION_FAILED_${response.status}`);
+  const projection = record(record(response.body).data);
+  const staff = array(projection.staff);
+  const templates = array(projection.templates);
+  assert(staff.some((item) => record(item).id === staffId && record(item).displayLabel === STAFF_LABEL), "PROBE_STAFF_NOT_PROJECTED");
+  assert(templates.some((item) => record(item).id === templateId && record(item).code === TEMPLATE_CODE), "PROBE_TEMPLATE_NOT_PROJECTED");
+
+  console.log(JSON.stringify({
+    status: "PASS", email: PLANNER_PROBE_EMAIL, subject: PLANNER_PROBE_SUBJECT,
+    centerId: week.center_id, termWeekId: week.id, workDate: week.start_date,
+    staffMemberId: staffId, shiftTemplateId: templateId,
+  }));
+} finally {
+  await platform.dispose();
+}
+
+async function ensurePlannerRole(db: D1Database, access: AccessService, founder: AccessPrincipal): Promise<CanonicalId<"access_role">> {
+  const existing = await db.prepare(`SELECT id,updated_at FROM access_roles WHERE role_key=?`).bind(ROLE_KEY).first<RoleRow>();
+  if (!existing) return access.createRole(context, founder, {
+    roleKey: ROLE_KEY, displayName: "Workforce Planning Staging Probe",
+    description: "Synthetic staging-only role for weekly Workforce planning verification", permissionKeys: PERMISSIONS,
+  });
+  const roleId = parseCanonicalId<"access_role">(existing.id);
+  const rows = await db.prepare(`SELECT p.permission_key FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE rp.role_id=? ORDER BY p.permission_key`).bind(roleId).all<{ permission_key: string }>();
+  const current = rows.results.map((row) => row.permission_key).sort();
+  if (JSON.stringify(current) !== JSON.stringify([...PERMISSIONS].sort())) {
+    await access.updateRole(context, founder, roleId, { permissionKeys: PERMISSIONS, expectedUpdatedAt: existing.updated_at });
+  }
+  return roleId;
+}
+
+async function ensurePlannerUser(db: D1Database, access: AccessService, founder: AccessPrincipal, roleId: CanonicalId<"access_role">): Promise<VerifiedAccessIdentity> {
+  let row = await db.prepare(`SELECT i.user_id,i.provider_subject,u.status FROM access_user_external_identities i JOIN access_users u ON u.id=i.user_id WHERE i.provider='cloudflare_access' AND i.normalized_email=?`).bind(PLANNER_PROBE_EMAIL).first<UserRow>();
+  const userId = row ? parseCanonicalId<"access_user">(row.user_id) : await access.createUser(context, founder, { email: PLANNER_PROBE_EMAIL });
+  if (!row) row = { user_id: userId, provider_subject: null, status: "active" };
+  assert(row.status === "active", "PLANNER_PROBE_USER_INACTIVE");
+  assert(row.provider_subject === null || row.provider_subject === PLANNER_PROBE_SUBJECT, "PLANNER_PROBE_SUBJECT_CONFLICT");
+  const identity: VerifiedAccessIdentity = {
+    provider: "cloudflare_access", subject: PLANNER_PROBE_SUBJECT, email: PLANNER_PROBE_EMAIL,
+    issuer: "https://staging-probe.pino.invalid", audience: ["workforce-planning-staging-probe"], expiresAt: 4_102_444_800,
+  };
+  await access.resolvePrincipal(identity);
+  const assigned = await db.prepare(`SELECT id FROM access_role_assignments WHERE user_id=? AND role_id=? AND scope_type='GLOBAL' AND scope_id IS NULL AND status='active' LIMIT 1`).bind(userId, roleId).first<{ id: string }>();
+  if (!assigned) await access.assignRole(context, founder, { userId, roleId, scopeType: "GLOBAL", scopeId: null });
+  return identity;
+}
+async function canonicalWeek(db: D1Database): Promise<WeekRow> {
+  const row = await db.prepare(`
+    SELECT tw.id,t.center_id,tw.start_date,tw.end_date
+    FROM term_weeks tw JOIN terms t ON t.id=tw.term_id JOIN centers c ON c.id=t.center_id
+    WHERE c.status='active'
+    ORDER BY CASE WHEN tw.start_date<=date('now') AND tw.end_date>=date('now') THEN 0 ELSE 1 END,
+             abs(julianday(tw.start_date)-julianday('now')),tw.start_date DESC,tw.id
+    LIMIT 1
+  `).first<WeekRow>();
+  assert(row, "STAGING_TERM_WEEK_MISSING");
+  return row;
+}
+
+async function ensureProbeStaff(db: D1Database, access: AccessService, founder: AccessPrincipal): Promise<CanonicalId<"staff_member">> {
+  const existing = await db.prepare(`SELECT id,status FROM workforce_staff_members WHERE display_label=? ORDER BY id LIMIT 1`).bind(STAFF_LABEL).first<StaffRow>();
+  if (existing) {
+    const id = parseCanonicalId<"staff_member">(existing.id);
+    if (existing.status !== "active") await new StaffRecordsService(db, staffAuthorizer(access)).setStatus(context, founder, id, "active");
+    return id;
+  }
+  return new StaffRecordsService(db, staffAuthorizer(access)).create(context, founder, { displayLabel: STAFF_LABEL, department: "Staging", roleLabel: "Planner Probe" });
+}
+
+function staffAuthorizer(access: AccessService) {
+  return { authorize: access.authorize.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("NOT_USED")) };
+}
+async function ensureProbeTemplate(db: D1Database, access: AccessService, founder: AccessPrincipal, centerId: string): Promise<CanonicalId<"shift_template">> {
+  const existing = await db.prepare(`SELECT id,status FROM workforce_shift_templates WHERE center_id=? AND code=?`).bind(centerId, TEMPLATE_CODE).first<TemplateRow>();
+  const shifts = new WorkforceShiftOperationsService(
+    db, access,
+    { getTermWeekContext: () => Promise.resolve(null) },
+    { decide: () => Promise.resolve({ allowed: true }) },
+    { getAccessProof: (id) => Promise.resolve({ staffMemberId: id, active: true }) },
+  );
+  if (existing) {
+    const id = parseCanonicalId<"shift_template">(existing.id);
+    if (existing.status !== "ACTIVE") await shifts.setShiftTemplateStatus(founder, parseCanonicalId<"center">(centerId), id, "ACTIVE");
+    return id;
+  }
+  const created = await shifts.createShiftTemplate(founder, {
+    centerId: parseCanonicalId<"center">(centerId), code: TEMPLATE_CODE,
+    displayLabel: "Staging Planner 17:30-21:00", startLocalTime: "17:30", endLocalTime: "21:00",
+  });
+  return created.id;
+}
+
+function record(value: unknown): Record<string, unknown> {
+  assert(value !== null && typeof value === "object" && !Array.isArray(value), "EXPECTED_OBJECT");
+  return value as Record<string, unknown>;
+}
+function array(value: unknown): unknown[] { assert(Array.isArray(value), "EXPECTED_ARRAY"); return value; }
+function assert(condition: unknown, message: string): asserts condition { if (!condition) throw new Error(message); }
