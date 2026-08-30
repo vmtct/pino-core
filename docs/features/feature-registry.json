@@ -332,6 +332,48 @@
       ]
     },
     {
+      "featureId": "workforce-weekly-shift-planning",
+      "title": "Workforce Weekly Shift Planning",
+      "specPath": "docs/features/approved/workforce-weekly-shift-planning.md",
+      "supplementalPaths": [
+        "docs/features/proposals/workforce-scheduling.md",
+        "docs/features/proposals/workforce-foundations-review.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/workforce-weekly-shift-planning.md",
+        "docs/features/proposals/workforce-foundations-review.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/workforce-weekly-shift-planning-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-staff-records",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-shift-operations",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "operating-cycle-foundation",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
       "featureId": "workforce-shift-operations",
       "title": "Workforce Shift Operations",
       "specPath": "docs/features/approved/workforce-shift-operations.md",
