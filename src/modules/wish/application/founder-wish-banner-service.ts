@@ -4,10 +4,11 @@ import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
-import { resolveWishRules } from "./wish-rules-registry";
+import { loadWishRules } from "./wish-rules-registry";
 import { buildWishBannerSnapshot } from "./wish-banner-snapshot";
 import { hashWishBannerSnapshot, parseWishBannerSnapshot, serializeWishBannerSnapshot, type WishBannerExperience } from "../domain/wish-banner-snapshot";
 import { parseWishBannerExperienceJson, serializeWishBannerExperience } from "../domain/wish-presentation-config";
+import type { WishRules } from "../domain/wish-types";
 
 export interface WishBannerPoolDraftItem {
   wearableId: CanonicalId<"pinoria_wearable_item">;
@@ -58,7 +59,7 @@ export class FounderWishBannerService {
     return {...projectAdminRow(row),snapshot:row.definition_snapshot_json?parseWishBannerSnapshot(row.definition_snapshot_json):null};
   }
   async createDraft(context:RequestContext,input:CreateWishBannerDraftInput){
-    validateDraftInput(input);resolveWishRules(input.rulesVersion);
+    validateDraftInput(input);await loadWishRules(this.db,input.rulesVersion);
     const bannerId=createCanonicalId<"pinoria_wish_banner">(),at=this.clock().toISOString();
     const statements:D1PreparedStatement[]=[this.db.prepare(`INSERT INTO pinoria_wish_banners(
       id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,
@@ -80,7 +81,7 @@ export class FounderWishBannerService {
 
   async updateDraft(context:RequestContext,bannerId:CanonicalId<"pinoria_wish_banner">,expectedVersion:number,input:UpdateWishBannerDraftInput){
     const row=await this.requireVersion(bannerId,expectedVersion,"DRAFT"),full={bannerKey:row.banner_key,...input};
-    validateDraftInput(full);resolveWishRules(input.rulesVersion);
+    validateDraftInput(full);await loadWishRules(this.db,input.rulesVersion);
     const at=this.clock().toISOString(),statements:D1PreparedStatement[]=[
       this.lifecycleGuard(bannerId,"EDIT",expectedVersion,null,at),
       this.db.prepare(`DELETE FROM pinoria_wish_banner_pool_entries WHERE banner_id=?`).bind(bannerId),
@@ -97,7 +98,7 @@ export class FounderWishBannerService {
     if(row.status!=="DRAFT")invalidState("Only DRAFT banners can be validated against live catalog state");
     try{
       const snapshot=await buildWishBannerSnapshot(this.db,bannerId),hash=await hashWishBannerSnapshot(snapshot);
-      const rules=resolveWishRules(row.rules_version);
+      const rules=await loadWishRules(this.db,row.rules_version);
       return {valid:true,definitionHash:hash,snapshot,rules:rulesPreview(rules),issues:[] as string[]};
     }catch(error){
       if(error instanceof DomainError)return {valid:false,definitionHash:null,snapshot:null,rules:null,issues:[error.message]};
@@ -204,7 +205,7 @@ function validateDraftInput(input:CreateWishBannerDraftInput):void{
   if(all.some((item)=>item.weight!==undefined&&(!Number.isFinite(item.weight)||item.weight<=0)))invalid("Wish pool weight must be positive");
 }
 
-function rulesPreview(rules:ReturnType<typeof resolveWishRules>){
+function rulesPreview(rules:WishRules){
   return {
     version:rules.version,rareBaseRate:rules.rareBaseRate,rareHardPity:rules.rareHardPity,
     mythicBaseRate:rules.mythicBaseRate,mythicSoftPity:rules.mythicSoftPity,mythicHardPity:rules.mythicHardPity,

@@ -4,7 +4,7 @@ import type { CanonicalId } from "../../../platform/ids/canonical-id";
 import type { WearablePoolEntry, WishBannerDefinition } from "../domain/wish-types";
 import type { WishBannerSnapshot, WishBannerSnapshotItem } from "../domain/wish-banner-snapshot";
 import { parseWishBannerExperienceJson } from "../domain/wish-presentation-config";
-import { resolveWishRules } from "./wish-rules-registry";
+import { loadWishRules } from "./wish-rules-registry";
 
 interface BannerRow {
   id:string; banner_key:string; family_key:string; bearer_id:string; signature_set_id:string; rules_version:string;
@@ -27,7 +27,7 @@ export async function buildWishBannerSnapshot(
 ):Promise<WishBannerSnapshot> {
   const row=await loadBannerRow(db,bannerId);
   if(!row) invalid("Wish banner draft was not found");
-  resolveWishRules(row.rules_version);
+  await loadWishRules(db,row.rules_version);
   validatePresentation(row);
   if(row.bearer_status!=="ACTIVE")invalid("Wish bearer must be ACTIVE before publishing");
   if(row.set_status!=="ACTIVE")invalid("Wish signature set must be ACTIVE before publishing");
