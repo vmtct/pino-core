@@ -78,13 +78,14 @@ jobs:
         run: |
           set -euo pipefail
           ids=()
-          for d in 2026-08-30 2026-08-31; do
+          for spec in "2026-08-30|14:10|14:40" "2026-08-30|15:10|15:40"; do
+            IFS='|' read -r d starts ends <<<"$spec"
             day="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/sessions/day?centerId=${CENTER_ID}&localDate=${d}")"
-            row="$(jq -c --arg d "$d" '.data.sessions[] | select(.scheduledStartsLocal==($d+"T14:10") and .scheduledEndsLocal==($d+"T14:40"))' <<<"$day" | head -n1)"
-            [ -n "$row" ] || { echo "Fixture Session missing for $d" >&2; exit 1; }
+            row="$(jq -c --arg d "$d" --arg starts "$starts" --arg ends "$ends" '.data.sessions[] | select(.scheduledStartsLocal==($d+"T"+$starts) and .scheduledEndsLocal==($d+"T"+$ends))' <<<"$day" | head -n1)"
+            [ -n "$row" ] || { echo "Fixture Session missing for $d $starts-$ends" >&2; exit 1; }
             session_id="$(jq -r '.id' <<<"$row")"
             syllabus_id="$(jq -r '.primarySyllabusId' <<<"$row")"
-            [ "$syllabus_id" != "null" ] || { echo "Primary Syllabus missing for $d" >&2; exit 1; }
+            [ "$syllabus_id" != "null" ] || { echo "Primary Syllabus missing for $d $starts-$ends" >&2; exit 1; }
             options="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/sessions/${session_id}/learning-options")"
             jq -e --arg sid "$syllabus_id" '.data.primarySyllabusId==$sid and any(.data.syllabi[]; .id==$sid)' <<<"$options" >/dev/null
             owner="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/sessions/${session_id}/learning-owner")"
@@ -98,7 +99,7 @@ jobs:
         if: success()
         shell: bash
         run: |
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_READINESS_STAGING_FIXTURE: PASS\n\n- Core source: ${{ steps.gate.outputs.core_sha }}\n- Session 1: ${{ steps.verify.outputs.session_one }} (2026-08-30 14:10-14:40)\n- Session 2: ${{ steps.verify.outputs.session_two }} (2026-08-31 14:10-14:40)\n- Both Sessions have a PUBLISHED primary Syllabus and canonical active Learning Owner\n- Team staging projection verified through TOS read contracts\n\nNo Attendance, Classroom Diary, Fruit, Water Sigil, feed, Ritual, TV presentation, production Worker, production D1, or production Access policy was created or changed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_READINESS_STAGING_FIXTURE: PASS\n\n- Core source: ${{ steps.gate.outputs.core_sha }}\n- Session 1: ${{ steps.verify.outputs.session_one }} (2026-08-30 14:10-14:40)\n- Session 2: ${{ steps.verify.outputs.session_two }} (2026-08-30 15:10-15:40)\n- Both Sessions have a PUBLISHED primary Syllabus and canonical active Learning Owner\n- Team staging projection verified through TOS read contracts\n\nNo Attendance, Classroom Diary, Fruit, Water Sigil, feed, Ritual, TV presentation, production Worker, production D1, or production Access policy was created or changed."
 
       - name: Report failure
         if: failure()
