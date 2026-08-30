@@ -1,11 +1,11 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
-import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
+import { getPermissionDefinition } from "../../modules/access-control/domain/permission-registry";
 import type { VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { ParentPinService } from "../../modules/identity/application/parent-pin-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
-import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
 
 const FIXTURE_PARENT_USER_ID = "019d2000-0002-7000-8000-000000000001";
 const FIXTURE_PHONE = "0900000123";
@@ -36,7 +36,7 @@ export async function resetStagingParentPinFixture(
   if (!env.PARENT_PIN_PEPPER) configurationUnavailable();
 
   const baseContext = createRequestContext(env.APP_ENV);
-  await fixtureStage("preflight", () => preflightAccessRuntime(env.DB, baseContext));
+  await fixtureStage("permissions", () => ensureFixturePermissions(env.DB));
   await fixtureStage("access_seed", () => ensureFixtureAccess(env.DB));
 
   const access = new AccessService(env.DB);
@@ -77,6 +77,21 @@ function fixtureIdentity(): VerifiedAccessIdentity {
     audience: ["pino-core-staging"],
     expiresAt: Math.floor(Date.now() / 1000) + 300,
   };
+}
+
+async function ensureFixturePermissions(db: D1Database): Promise<void> {
+  const at = new Date().toISOString();
+  for (const key of ["team.bo.access", "identity.parent_pin.manage"] as const) {
+    const definition = getPermissionDefinition(key);
+    if (!definition) throw new Error(`missing canonical permission ${key}`);
+    const id = createCanonicalId<"access_permission">();
+    await db.prepare(`INSERT INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(permission_key) DO NOTHING`)
+      .bind(id, definition.key, definition.domain, definition.displayLabel, definition.description, definition.accessKind, definition.surfaceApplicability, JSON.stringify(definition.allowedScopes), definition.contextualPolicy, at, at).run();
+    const row = await db.prepare(`SELECT domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key=?`)
+      .bind(key).first<Record<string, string | null>>();
+    if (!row || row.domain !== definition.domain || row.display_label !== definition.displayLabel || row.description !== definition.description || row.access_kind !== definition.accessKind || row.surface_applicability !== definition.surfaceApplicability || row.allowed_scopes_json !== JSON.stringify(definition.allowedScopes) || row.contextual_policy !== definition.contextualPolicy) throw new Error(`canonical permission drift ${key}`);
+  }
 }
 
 async function ensureFixtureAccess(db: D1Database): Promise<void> {

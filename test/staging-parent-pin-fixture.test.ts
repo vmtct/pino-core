@@ -31,6 +31,20 @@ describe("staging Parent PIN fixture", () => {
     expect(second.credentialVersion).toBe(first.credentialVersion + 1);
   });
 
+  it("ignores unrelated global registry drift while preserving canonical fixture permissions", async () => {
+    await env.DB.prepare(`INSERT OR IGNORE INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy,created_at,updated_at)
+      VALUES('019d2000-0030-7000-8000-000000000001','unrelated.staging.drift','test','Unrelated drift','Synthetic unrelated drift','read','BO','["GLOBAL"]',NULL,'2026-08-29T12:00:00.000Z','2026-08-29T12:00:00.000Z')`).run();
+    await expect(resetStagingParentPinFixture(stagingEnv, { parentUserId })).resolves.toMatchObject({ phone: "0900000123" });
+  });
+
+  it("fails closed when a required fixture permission drifts", async () => {
+    await env.DB.prepare(`INSERT INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy,created_at,updated_at)
+      VALUES('019d2000-0031-7000-8000-000000000001','team.bo.access','team','Drifted label','Enter the PINO Team Back Office surface. Feature actions still require their own permission.','read','BO','["GLOBAL","CENTER","PATH","RUNNING_CLASS"]',NULL,'2026-08-29T12:00:00.000Z','2026-08-29T12:00:00.000Z')
+      ON CONFLICT(permission_key) DO UPDATE SET display_label='Drifted label'`).run();
+    await expect(resetStagingParentPinFixture(stagingEnv, { parentUserId }))
+      .rejects.toThrow("STAGING_PARENT_PIN_FIXTURE_PERMISSIONS");
+  });
+
   it("fails closed outside staging", async () => {
     await expect(resetStagingParentPinFixture(
       { ...stagingEnv, APP_ENV: "production" } as Env,
