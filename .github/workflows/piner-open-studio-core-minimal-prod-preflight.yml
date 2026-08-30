@@ -7,6 +7,7 @@ on:
 
 permissions:
   contents: read
+  issues: write
 
 concurrency:
   group: piner-open-studio-core-minimal-prod-preflight
@@ -18,8 +19,10 @@ jobs:
     env:
       PROD_BASE_SHA: e896d8f5bc159091dd41120610a9f48097734330
       EXPECTED_ACTIVE_CORE_VERSION: 011ad79c-3fee-48eb-84cc-50f8052a013b
+      EXPECTED_PROD_MIGRATION_HEAD: 0045_syllabus_delivery_window_authority.sql
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
       PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      DIAGNOSTIC_ISSUE: '346'
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
     steps:
@@ -63,28 +66,93 @@ jobs:
           npm run verify
           node scripts/verify-runtime-environment-config.mjs
 
+      - name: Capture current production Core and schema read-only
+        shell: bash
+        run: |
+          set -u
+          status=0
+          active=''
+          head=''
+          cf_token_state='PRESENT'
+          d1_token_state='PRESENT'
+          worker_query_state='NOT_ATTEMPTED'
+          d1_query_state='NOT_ATTEMPTED'
+          api='https://api.cloudflare.com/client/v4'
+
+          if [[ -z "${CLOUDFLARE_API_TOKEN:-}" ]]; then
+            cf_token_state='MISSING'
+            status=1
+          else
+            if deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/pino-core/deployments" -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}")"; then
+              worker_query_state='PASS'
+              active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+              if [[ -z "$active" ]]; then
+                worker_query_state='EMPTY_ACTIVE_VERSION'
+                status=1
+              fi
+            else
+              worker_query_state='HTTP_ERROR'
+              status=1
+            fi
+          fi
+
+          if [[ -z "${D1_TOKEN:-}" ]]; then
+            d1_token_state='MISSING'
+            status=1
+          else
+            d1_api="${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+            sql='SELECT name AS head FROM d1_migrations ORDER BY id DESC LIMIT 1;'
+            payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+            if response="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")"; then
+              d1_query_state='PASS'
+              head="$(jq -r '[.result[].results[]?][0].head // empty' <<<"$response")"
+              if [[ -z "$head" ]]; then
+                d1_query_state='EMPTY_MIGRATION_HEAD'
+                status=1
+              fi
+            else
+              d1_query_state='HTTP_ERROR'
+              status=1
+            fi
+          fi
+
+          {
+            echo '## Piner Open Studio Core production preflight diagnostic'
+            echo
+            echo "- run: https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+            echo "- candidate_sha: ${GITHUB_SHA}"
+            echo "- cloudflare_worker_token: ${cf_token_state}"
+            echo "- d1_token: ${d1_token_state}"
+            echo "- worker_query: ${worker_query_state}"
+            echo "- core_production_version_actual: ${active:-EMPTY}"
+            echo "- core_production_version_expected: ${EXPECTED_ACTIVE_CORE_VERSION}"
+            echo "- d1_query: ${d1_query_state}"
+            echo "- core_production_migration_head_actual: ${head:-EMPTY}"
+            echo "- core_production_migration_head_expected: ${EXPECTED_PROD_MIGRATION_HEAD}"
+            echo "- diagnostic_status: ${status}"
+            echo '- production_mutation: NONE'
+          } | tee production-preflight-diagnostic.md
+
+          {
+            echo "PROD_DIAG_STATUS=$status"
+            echo "PROD_ACTIVE_CORE_VERSION=$active"
+            echo "PROD_MIGRATION_HEAD=$head"
+          } >> "$GITHUB_ENV"
+
+      - name: Persist read-only diagnostic evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh issue comment "$DIAGNOSTIC_ISSUE" --repo "$GITHUB_REPOSITORY" --body-file production-preflight-diagnostic.md
+
       - name: Assert current production Core and schema read-only
         shell: bash
         run: |
           set -euo pipefail
-          test -n "${CLOUDFLARE_API_TOKEN:-}"
-          test -n "${D1_TOKEN:-}"
-          api="https://api.cloudflare.com/client/v4"
-          deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/pino-core/deployments" -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}")"
-          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
-          echo "CORE_PRODUCTION_VERSION_ACTUAL=$active"
-          echo "CORE_PRODUCTION_VERSION_EXPECTED=$EXPECTED_ACTIVE_CORE_VERSION"
-          test "$active" = "$EXPECTED_ACTIVE_CORE_VERSION"
-          echo "CORE_PRODUCTION_VERSION=$active"
-          d1_api="${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
-          sql="SELECT name AS head FROM d1_migrations ORDER BY id DESC LIMIT 1;"
-          payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
-          response="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")"
-          head="$(jq -r '[.result[].results[]?][0].head // empty' <<<"$response")"
-          echo "CORE_PRODUCTION_MIGRATION_HEAD_ACTUAL=$head"
-          echo "CORE_PRODUCTION_MIGRATION_HEAD_EXPECTED=0045_syllabus_delivery_window_authority.sql"
-          test "$head" = "0045_syllabus_delivery_window_authority.sql"
-          echo "CORE_PRODUCTION_MIGRATION_HEAD=$head"
+          test "$PROD_DIAG_STATUS" = '0'
+          test "$PROD_ACTIVE_CORE_VERSION" = "$EXPECTED_ACTIVE_CORE_VERSION"
+          test "$PROD_MIGRATION_HEAD" = "$EXPECTED_PROD_MIGRATION_HEAD"
+          echo "CORE_PRODUCTION_VERSION=$PROD_ACTIVE_CORE_VERSION"
+          echo "CORE_PRODUCTION_MIGRATION_HEAD=$PROD_MIGRATION_HEAD"
 
       - name: Validate production package without upload
         run: npx wrangler deploy --env production --dry-run --outdir .piner-core-prod-preflight
