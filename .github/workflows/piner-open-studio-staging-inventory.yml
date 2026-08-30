@@ -18,7 +18,9 @@ jobs:
     timeout-minutes: 8
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      D1_DATABASE_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
       STAGING_SOURCE: a5abc92713e52540ad32dcc0135bf5be277ac1c3
       EXPECTED_VERSION: d2d21397-e0df-4350-b83e-7135d491cb33
       STUDENT_ID: 019d2000-0001-7000-8000-000000000001
@@ -28,9 +30,6 @@ jobs:
         with:
           ref: ${{ env.STAGING_SOURCE }}
           persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
 
       - name: Assert exact active staging version
         shell: bash
@@ -47,11 +46,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          sql="SELECT 'HOUSE' kind,id,student_id ref1,joined_at ref2,source_attendance_id ref3 FROM house_memberships WHERE student_id='${STUDENT_ID}';
+          [ -n "${D1_READ_TOKEN:-}" ] || { echo "D1_READ_TOKEN_UNAVAILABLE"; exit 1; }
+          read -r -d '' sql <<SQL || true
+          SELECT 'HOUSE' kind,id,student_id ref1,joined_at ref2,source_attendance_id ref3 FROM house_memberships WHERE student_id='${STUDENT_ID}';
           SELECT 'PASS' kind,id,pass_class ref1,path_program_id ref2,valid_from ref3,valid_until_exclusive ref4,revoked_at ref5 FROM open_studio_passes WHERE owner_student_profile_id='${STUDENT_ID}' ORDER BY issued_at DESC;
-          SELECT 'LISTING' kind,l.id,s.path_program_id ref1,l.status ref2,l.experience_type ref3,s.status ref4,s.scheduled_starts_at ref5,s.scheduled_ends_at ref6,l.booking_opens_at ref7,l.booking_closes_at ref8 FROM open_studio_listings l JOIN sessions s ON s.id=l.session_id WHERE l.status='PUBLISHED' ORDER BY s.scheduled_starts_at;"
-          npx --yes wrangler@4.122.0 d1 execute DB --config ops/wrangler.workforce-onboarding-staging.jsonc --remote --json --command "$sql" > "$RUNNER_TEMP/inventory.json"
-          rows="$(jq -c '[.[]?.results[]?]' "$RUNNER_TEMP/inventory.json")"
+          SELECT 'LISTING' kind,l.id,s.path_program_id ref1,l.status ref2,l.experience_type ref3,s.status ref4,s.scheduled_starts_at ref5,s.scheduled_ends_at ref6,l.booking_opens_at ref7,l.booking_closes_at ref8 FROM open_studio_listings l JOIN sessions s ON s.id=l.session_id WHERE l.status='PUBLISHED' ORDER BY s.scheduled_starts_at;
+          SQL
+          if grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$sql"; then
+            echo "SELECT_ONLY_GUARD_FAILED"
+            exit 1
+          fi
+          payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
+          code="$(curl -sS -o "$RUNNER_TEMP/inventory.json" -w '%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$payload")"
+          [ "$code" = "200" ] || { echo "D1_READ_HTTP=$code"; exit 1; }
+          jq -e '.success==true and all(.result[]?; .success==true and ((.meta.rows_written // 0)==0) and ((.meta.changes // 0)==0))' "$RUNNER_TEMP/inventory.json" >/dev/null
+          rows="$(jq -c '[.result[]?.results[]?]' "$RUNNER_TEMP/inventory.json")"
           now="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
           house_count="$(jq '[.[] | select(.kind=="HOUSE")] | length' <<<"$rows")"
           pass_count="$(jq --arg now "$now" '[.[] | select(.kind=="PASS" and .ref1=="MONTHLY_PATH" and .ref5==null and .ref3 <= $now and .ref4 > $now)] | length' <<<"$rows")"
@@ -63,4 +72,3 @@ jobs:
           echo "AUTHORITY_ROWS=$rows"
           echo "D1_MUTATION=NONE"
           echo "PRODUCTION_MUTATION=NONE"
-
