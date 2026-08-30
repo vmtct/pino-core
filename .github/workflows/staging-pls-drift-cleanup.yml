@@ -1,0 +1,158 @@
+name: Staging PLS Drift Cleanup
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: write
+
+concurrency:
+  group: staging-pls-drift-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    if: github.event.issue.title == '[GPT] Staging PLS drift cleanup' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      STAGING_DB_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+      STRAY_MIGRATION: 0058_pinoria_pls_economy_bridge.sql
+      EXPECTED_PREVIOUS: 0057_pinoria_companion_readiness.sql
+      EXPECTED_PENDING_1: 0058_pinoria_wish_release_phase.sql
+      EXPECTED_PENDING_2: 0059_workforce_staff_pin_rotation.sql
+
+    steps:
+      - name: Validate governed cleanup request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "STAGING_PLS_DRIFT_CLEANUP: **REJECTED**\n\n$1\n\nNo staging or production mutation was attempted."
+            exit 1
+          }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one CORE_SHA."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          grep -Eq '^CONFIRM:[[:space:]]*CLEANUP_STAGING_PLS_DRIFT[[:space:]]*$' <<<"$ISSUE_BODY" || fail "Missing explicit cleanup confirmation."
+          main_sha="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot resolve Core main."
+          [ "$core_sha" = "$main_sha" ] || fail "Requested SHA is not current Core main."
+          prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${GITHUB_REPOSITORY}/commits/${core_sha}/pulls")" || fail "Cannot resolve merge provenance."
+          jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref=="main" and .merge_commit_sha==$sha)] | length>=1' <<<"$prs" >/dev/null || fail "Current main is not a merged PR commit."
+          ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || fail "Cannot read main CI."
+          jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha and .conclusion=="success")] | length>=1' <<<"$ci" >/dev/null || fail "Current main has no successful CI."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - name: Check out exact current main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Preflight exact stray migration state
+        env:
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "STAGING_PLS_DRIFT_CLEANUP: **FAIL_SAFE**\n\n$1\n\nNo staging or production mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_READ_TOKEN:-}" ] || fail "Staging D1 read credential unavailable."
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${STAGING_DB_ID}/query"
+          query() {
+            local sql="$1" out="$2"
+            payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+            code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' -d "$payload")"
+            [ "$code" = "200" ] || fail "Staging D1 SELECT returned HTTP ${code}."
+            jq -e '.success==true and all(.result[]; .success==true and (.meta.changed_db==false) and ((.meta.changes // 0)==0))' "$out" >/dev/null || fail "Preflight was not strictly read-only."
+          }
+          ledger_out="$RUNNER_TEMP/migration-ledger.json"
+          query "SELECT id,name FROM d1_migrations ORDER BY id;" "$ledger_out"
+          jq -r '.result[].results[]?.name' "$ledger_out" | sort > "$RUNNER_TEMP/applied.txt"
+          find migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort > "$RUNNER_TEMP/repo.txt"
+          unexpected="$(comm -13 "$RUNNER_TEMP/repo.txt" "$RUNNER_TEMP/applied.txt" || true)"
+          [ "$unexpected" = "$STRAY_MIGRATION" ] || fail "Unexpected migration set is not exactly ${STRAY_MIGRATION}: ${unexpected:-none}."
+          pending="$(comm -23 "$RUNNER_TEMP/repo.txt" "$RUNNER_TEMP/applied.txt" || true)"
+          expected_pending="$(printf '%s\n%s\n' "$EXPECTED_PENDING_1" "$EXPECTED_PENDING_2")"
+          [ "$pending" = "$expected_pending" ] || fail "Canonical pending migration set is not exactly 0058 Wish + 0059 Workforce."
+
+          state_out="$RUNNER_TEMP/pls-state.json"
+          sql="SELECT (SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1) AS head,(SELECT COUNT(*) FROM d1_migrations WHERE name='$STRAY_MIGRATION') AS stray_n,(SELECT COUNT(*) FROM d1_migrations WHERE name='$EXPECTED_PENDING_1') AS wish58_n,(SELECT COUNT(*) FROM d1_migrations WHERE name='$EXPECTED_PENDING_2') AS workforce59_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pinoria_pls_wallets','pinoria_pls_ledger')) AS table_n,(SELECT COUNT(*) FROM pragma_table_info('pinoria_pls_wallets')) AS wallet_cols,(SELECT COUNT(*) FROM pragma_table_info('pinoria_pls_wallets') WHERE name IN ('student_profile_id','balance','version','created_at','updated_at')) AS wallet_expected_cols,(SELECT COUNT(*) FROM pragma_table_info('pinoria_pls_ledger')) AS ledger_cols,(SELECT COUNT(*) FROM pragma_table_info('pinoria_pls_ledger') WHERE name IN ('id','student_profile_id','delta','reason','source_system','source_receipt_id','source_learner_ref','balance_after','earned_at','created_at')) AS ledger_expected_cols;"
+          query "$sql" "$state_out"
+          row="$(jq -c '[.result[].results[]?][0]' "$state_out")"
+          [ "$(jq -r '.head' <<<"$row")" = "$STRAY_MIGRATION" ] || fail "Stray migration is not the staging ledger head."
+          [ "$(jq -r '.stray_n' <<<"$row")" -eq 1 ] && [ "$(jq -r '.wish58_n' <<<"$row")" -eq 0 ] && [ "$(jq -r '.workforce59_n' <<<"$row")" -eq 0 ] || fail "Migration ledger cardinality is unsafe."
+          [ "$(jq -r '.table_n' <<<"$row")" -eq 2 ] || fail "Expected exactly two PLS tables."
+          [ "$(jq -r '.wallet_cols' <<<"$row")" -eq 5 ] && [ "$(jq -r '.wallet_expected_cols' <<<"$row")" -eq 5 ] || fail "PLS wallet columns drifted."
+          [ "$(jq -r '.ledger_cols' <<<"$row")" -eq 10 ] && [ "$(jq -r '.ledger_expected_cols' <<<"$row")" -eq 10 ] || fail "PLS ledger columns drifted."
+          object_out="$RUNNER_TEMP/pls-objects.json"
+          sql="SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='pinoria_pls_ledger_student_time_idx') AS index_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('pinoria_pls_wallets_no_delete','pinoria_pls_ledger_no_update','pinoria_pls_ledger_no_delete')) AS trigger_n,(SELECT COUNT(*) FROM pinoria_pls_wallets) AS wallet_rows,(SELECT COUNT(*) FROM pinoria_pls_ledger) AS ledger_rows,(SELECT COUNT(*) FROM pragma_foreign_key_list('pinoria_pls_wallets') WHERE [table]='student_profiles') AS wallet_fk,(SELECT COUNT(*) FROM pragma_foreign_key_list('pinoria_pls_ledger') WHERE [table]='student_profiles') AS ledger_fk,(SELECT COUNT(*) FROM sqlite_master WHERE sql IS NOT NULL AND name NOT IN ('pinoria_pls_wallets','pinoria_pls_ledger','pinoria_pls_ledger_student_time_idx','pinoria_pls_wallets_no_delete','pinoria_pls_ledger_no_update','pinoria_pls_ledger_no_delete') AND (instr(lower(sql),'pinoria_pls_wallets')>0 OR instr(lower(sql),'pinoria_pls_ledger')>0)) AS external_ref_n;"
+          query "$sql" "$object_out"
+          objects="$(jq -c '[.result[].results[]?][0]' "$object_out")"
+          [ "$(jq -r '.index_n' <<<"$objects")" -eq 1 ] || fail "PLS index fingerprint drifted."
+          [ "$(jq -r '.trigger_n' <<<"$objects")" -eq 3 ] || fail "PLS trigger fingerprint drifted."
+          [ "$(jq -r '.wallet_fk' <<<"$objects")" -eq 1 ] && [ "$(jq -r '.ledger_fk' <<<"$objects")" -eq 1 ] || fail "PLS foreign-key fingerprint drifted."
+          [ "$(jq -r '.external_ref_n' <<<"$objects")" -eq 0 ] || fail "Another schema object references the stray PLS schema."
+          wallet_rows="$(jq -r '.wallet_rows' <<<"$objects")"
+          ledger_rows="$(jq -r '.ledger_rows' <<<"$objects")"
+          [ "$wallet_rows" -eq 0 ] && [ "$ledger_rows" -eq 0 ] || fail "PLS drift contains data: wallet_rows=${wallet_rows}, ledger_rows=${ledger_rows}. Preservation/reconciliation required."
+
+      - name: Remove exact empty stray PLS schema
+        env:
+          D1_WRITE_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail_after() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "STAGING_PLS_DRIFT_CLEANUP: **FAIL_REVIEW**\n\n$1\n\nStaging cleanup may have been attempted. Inspect D1 before retrying. Production was not accessed."; exit 1; }
+          [ -n "${D1_WRITE_TOKEN:-}" ] || fail_after "Staging D1 write credential unavailable."
+          live_main="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "STAGING_PLS_DRIFT_CLEANUP: **FAIL_SAFE**\n\nCore main advanced before mutation.\n\nNo cleanup mutation was attempted."; exit 1; }
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${STAGING_DB_ID}/query"
+          sql="DROP TABLE pinoria_pls_ledger; DROP TABLE pinoria_pls_wallets; DELETE FROM d1_migrations WHERE name='$STRAY_MIGRATION';"
+          payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_WRITE_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail_after "Staging D1 cleanup request failed."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail_after "Staging D1 cleanup returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==3 and all(.result[]; .success==true) and ([.result[].meta.changes // 0] | add)==1' <<<"$body" >/dev/null || fail_after "Cleanup batch was incomplete or changed more than the exact migration ledger row."
+
+      - name: Verify canonical staging baseline restored
+        env:
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "STAGING_PLS_DRIFT_CLEANUP: **FAIL_REVIEW**\n\n$1\n\nProduction was not accessed."; exit 1; }
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${STAGING_DB_ID}/query"
+          query() { local sql="$1" out="$2"; payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"; code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' -d "$payload")"; [ "$code" = "200" ] || fail "Postflight returned HTTP ${code}."; jq -e '.success==true and all(.result[]; .success==true and (.meta.changed_db==false) and ((.meta.changes // 0)==0))' "$out" >/dev/null || fail "Postflight was not strictly read-only."; }
+          state="$RUNNER_TEMP/post-state.json"
+          sql="SELECT (SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1) AS head,(SELECT COUNT(*) FROM d1_migrations WHERE name='$STRAY_MIGRATION') AS stray_n,(SELECT COUNT(*) FROM sqlite_master WHERE name IN ('pinoria_pls_wallets','pinoria_pls_ledger','pinoria_pls_ledger_student_time_idx','pinoria_pls_wallets_no_delete','pinoria_pls_ledger_no_update','pinoria_pls_ledger_no_delete')) AS object_n;"
+          query "$sql" "$state"
+          row="$(jq -c '[.result[].results[]?][0]' "$state")"
+          [ "$(jq -r '.head' <<<"$row")" = "$EXPECTED_PREVIOUS" ] || fail "Staging migration head did not return to 0057."
+          [ "$(jq -r '.stray_n' <<<"$row")" -eq 0 ] && [ "$(jq -r '.object_n' <<<"$row")" -eq 0 ] || fail "Stray PLS ledger/schema objects remain."
+          fk="$RUNNER_TEMP/fk.json"
+          query "PRAGMA foreign_key_check;" "$fk"
+          [ "$(jq '[.result[].results[]?] | length' "$fk")" -eq 0 ] || fail "Foreign-key check failed after cleanup."
+          ledger="$RUNNER_TEMP/post-ledger.json"
+          query "SELECT name FROM d1_migrations ORDER BY id;" "$ledger"
+          jq -r '.result[].results[]?.name' "$ledger" | sort > "$RUNNER_TEMP/applied.txt"
+          find migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort > "$RUNNER_TEMP/repo.txt"
+          [ -z "$(comm -13 "$RUNNER_TEMP/repo.txt" "$RUNNER_TEMP/applied.txt" || true)" ] || fail "Unexpected staging migration names remain after cleanup."
+          pending="$(comm -23 "$RUNNER_TEMP/repo.txt" "$RUNNER_TEMP/applied.txt" || true)"
+          expected_pending="$(printf '%s\n%s\n' "$EXPECTED_PENDING_1" "$EXPECTED_PENDING_2")"
+          [ "$pending" = "$expected_pending" ] || fail "Post-cleanup pending set is not exactly canonical 0058 + 0059."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "STAGING_PLS_DRIFT_CLEANUP: **PASS**\n\n- Core SHA: \`${CORE_SHA}\`\n- removed migration: \`${STRAY_MIGRATION}\`\n- PLS wallet rows before cleanup: 0\n- PLS ledger rows before cleanup: 0\n- restored staging head: \`${EXPECTED_PREVIOUS}\`\n- canonical pending: \`${EXPECTED_PENDING_1}\`, \`${EXPECTED_PENDING_2}\`\n- foreign-key check: PASS\n\nNo production access or mutation occurred."
