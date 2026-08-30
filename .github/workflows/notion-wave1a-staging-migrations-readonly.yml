@@ -84,7 +84,27 @@ jobs:
           unexpected="$(comm -13 "$RUNNER_TEMP/repo.txt" "$RUNNER_TEMP/applied.txt" || true)"
           pending_count="$(printf '%s\n' "$pending" | sed '/^$/d' | wc -l | tr -d ' ')"
 
-          [ -z "$unexpected" ] || fail "Staging contains applied migration names not present in the current repo migration catalog. Unexpected names: ${unexpected}"
+          if [ -n "$unexpected" ]; then
+            if [ "$unexpected" = "0058_pinoria_pls_economy_bridge.sql" ]; then
+              drift_out="$RUNNER_TEMP/pls-drift.json"
+              drift_sql="SELECT (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name IN ('pinoria_pls_wallets','pinoria_pls_ledger')) AS table_n,(SELECT COUNT(*) FROM pragma_table_info('pinoria_pls_wallets')) AS wallet_column_n,(SELECT COUNT(*) FROM pragma_table_info('pinoria_pls_ledger')) AS ledger_column_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='pinoria_pls_ledger_student_time_idx') AS index_n,(SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name IN ('pinoria_pls_wallets_no_delete','pinoria_pls_ledger_no_update','pinoria_pls_ledger_no_delete')) AS trigger_n;"
+              execute_json "$drift_sql" "$drift_out"
+              drift_row="$(jq -c '[.result[].results[]?][0]' "$drift_out")"
+              table_n="$(jq -r '.table_n // -1' <<<"$drift_row")"
+              wallet_column_n="$(jq -r '.wallet_column_n // -1' <<<"$drift_row")"
+              ledger_column_n="$(jq -r '.ledger_column_n // -1' <<<"$drift_row")"
+              index_n="$(jq -r '.index_n // -1' <<<"$drift_row")"
+              trigger_n="$(jq -r '.trigger_n // -1' <<<"$drift_row")"
+              [ "$table_n" -eq 2 ] || fail "Known PLS drift migration is recorded but its two tables are not both present."
+              rows_out="$RUNNER_TEMP/pls-drift-rows.json"
+              execute_json "SELECT (SELECT COUNT(*) FROM pinoria_pls_wallets) AS wallet_rows,(SELECT COUNT(*) FROM pinoria_pls_ledger) AS ledger_rows;" "$rows_out"
+              rows="$(jq -c '[.result[].results[]?][0]' "$rows_out")"
+              wallet_rows="$(jq -r '.wallet_rows // -1' <<<"$rows")"
+              ledger_rows="$(jq -r '.ledger_rows // -1' <<<"$rows")"
+              fail "Staging contains applied migration names not present in the current repo migration catalog. Unexpected names: ${unexpected}. PLS drift fingerprint: tables=${table_n}, wallet_columns=${wallet_column_n}, ledger_columns=${ledger_column_n}, indexes=${index_n}, triggers=${trigger_n}, wallet_rows=${wallet_rows}, ledger_rows=${ledger_rows}."
+            fi
+            fail "Staging contains applied migration names not present in the current repo migration catalog. Unexpected names: ${unexpected}"
+          fi
 
           if [ -n "$pending" ]; then
             pending_summary="$(printf '%s\n' "$pending" | sed 's/^/- `/' | sed 's/$/`/' )"
