@@ -84,7 +84,7 @@ jobs:
           unexpected="$(comm -13 "$RUNNER_TEMP/repo.txt" "$RUNNER_TEMP/applied.txt" || true)"
           pending_count="$(printf '%s\n' "$pending" | sed '/^$/d' | wc -l | tr -d ' ')"
 
-          [ -z "$unexpected" ] || fail "Staging contains applied migration names not present in the current repo migration catalog."
+          [ -z "$unexpected" ] || fail "Staging contains applied migration names not present in the current repo migration catalog. Unexpected names: ${unexpected}"
 
           if [ -n "$pending" ]; then
             pending_summary="$(printf '%s\n' "$pending" | sed 's/^/- `/' | sed 's/$/`/' )"
