@@ -15,6 +15,8 @@ import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOp
 import { executeParentMemberHttpRequest } from "./transport/member/member-http-transport";
 import { executeFamilyProgramSummaryRead, type FamilyProgramSummaryReadRequest } from "./transport/integrations/family-program-summary-transport";
 import type { FamilyProgramSummaryProjection } from "./modules/family-program-summary/domain/family-program-summary";
+import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequest, type PinerHandoffRedeemRequest } from "./transport/integrations/piner-handoff-transport";
+import type { PinerHandoffIssuance, PinerHandoffRedemption } from "./modules/identity/domain/piner-handoff";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -71,6 +73,11 @@ export class ParentMemberControlPlane extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
     return executeParentMemberHttpRequest(this.env, request);
   }
+}
+
+export class PinerHandoffControlPlane extends WorkerEntrypoint<Env> {
+  async issueToppiParentHandoff(request: PinerHandoffIssueRequest): Promise<PinerHandoffIssuance> { return issueToppiParentHandoff(this.env, request); }
+  async redeemPinerHandoff(request: PinerHandoffRedeemRequest): Promise<PinerHandoffRedemption> { return redeemPinerHandoff(this.env, request); }
 }
 
 export class FamilyProgramSummaryControlPlane extends WorkerEntrypoint<Env> {

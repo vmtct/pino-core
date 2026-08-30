@@ -59,6 +59,7 @@ interface SessionRow {
   revocation_reason: string | null;
   version: number;
   parent_status: string;
+  selected_student_id?: string | null;
 }
 
 interface ReplayEvidence { idempotencyKeyHash: string; requestFingerprint: string }
@@ -223,6 +224,7 @@ export class ParentAuthService {
       parentUserId: parseCanonicalId(row.parent_user_id),
       issuedAt: row.issued_at,
       expiresAt: row.expires_at,
+      ...(row.selected_student_id ? { selectedStudentId: parseCanonicalId<"student_profile">(row.selected_student_id) } : {}),
     };
   }
 
@@ -281,7 +283,7 @@ export class ParentAuthService {
   }
 
   private session(id: ParentAuthSessionId): Promise<SessionRow | null> {
-    return this.db.prepare(`SELECT s.*,p.status parent_status FROM parent_auth_sessions s JOIN parent_users p ON p.id=s.parent_user_id WHERE s.id=?`)
+    return this.db.prepare(`SELECT s.*,p.status parent_status,h.student_profile_id selected_student_id FROM parent_auth_sessions s JOIN parent_users p ON p.id=s.parent_user_id LEFT JOIN piner_handoffs h ON h.id=s.source_piner_handoff_id WHERE s.id=?`)
       .bind(id).first<SessionRow>();
   }
 }
