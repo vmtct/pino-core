@@ -1,0 +1,93 @@
+name: Piner Open Studio Core Minimal Production Preflight
+
+on:
+  push:
+    branches:
+      - release/piner-open-studio-core-minimal-preflight-20260830
+
+permissions:
+  contents: read
+
+concurrency:
+  group: piner-open-studio-core-minimal-prod-preflight
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    env:
+      PROD_BASE_SHA: e896d8f5bc159091dd41120610a9f48097734330
+      EXPECTED_ACTIVE_CORE_VERSION: 011ad79c-3fee-48eb-84cc-50f8052a013b
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate exact minimal source boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git merge-base "$PROD_BASE_SHA" HEAD)" = "$PROD_BASE_SHA"
+          mapfile -t changed < <(git diff --name-only "$PROD_BASE_SHA..HEAD" | sort)
+          expected=(
+            ".github/workflows/piner-open-studio-core-minimal-prod-preflight.yml"
+            "src/modules/open-studio/application/member-open-studio-explore-reader.ts"
+            "src/transport/http/routes/member-open-studio.ts"
+            "src/transport/member/member-http-transport.ts"
+            "test/member-open-studio-read-transport.test.ts"
+          )
+          mapfile -t expected_sorted < <(printf '%s\n' "${expected[@]}" | sort)
+          test "${#changed[@]}" -eq "${#expected_sorted[@]}"
+          diff -u <(printf '%s\n' "${expected_sorted[@]}") <(printf '%s\n' "${changed[@]}")
+          test -z "$(git diff --name-only "$PROD_BASE_SHA..HEAD" -- migrations)"
+          test "$(git hash-object src/modules/open-studio/application/member-open-studio-explore-reader.ts)" = "45f145d68f6fe26c555a7f998bc26837f0a35553"
+          test "$(git hash-object src/transport/http/routes/member-open-studio.ts)" = "74cdb7cf70c93a89110725a9f4555a31544c5698"
+          test "$(git hash-object src/transport/member/member-http-transport.ts)" = "8caf4b437f1ffe80d2b68ae688ecb97fa5bafbed"
+          test "$(git hash-object test/member-open-studio-read-transport.test.ts)" = "efbffb8fa07f8b16f64dd7217b45c112cff1be3e"
+
+      - name: Run locked full Core validation
+        run: |
+          npm ci
+          npm run types
+          npm run migrate:local
+          npm run verify
+          node scripts/verify-runtime-environment-config.mjs
+
+      - name: Assert current production Core and schema read-only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${CLOUDFLARE_API_TOKEN:-}"
+          test -n "${D1_TOKEN:-}"
+          api="https://api.cloudflare.com/client/v4"
+          deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/pino-core/deployments" -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          test "$active" = "$EXPECTED_ACTIVE_CORE_VERSION"
+          echo "CORE_PRODUCTION_VERSION=$active"
+          d1_api="${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          sql="SELECT name AS head FROM d1_migrations ORDER BY id DESC LIMIT 1;"
+          payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+          response="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")"
+          head="$(jq -r '[.result[].results[]?][0].head // empty' <<<"$response")"
+          test "$head" = "0045_syllabus_delivery_window_authority.sql"
+          echo "CORE_PRODUCTION_MIGRATION_HEAD=$head"
+
+      - name: Validate production package without upload
+        run: npx wrangler deploy --env production --dry-run --outdir .piner-core-prod-preflight
+
+      - name: Preflight conclusion
+        run: |
+          echo 'PINER_OPEN_STUDIO_CORE_MINIMAL_CANDIDATE=PASS'
+          echo 'MIGRATION_DELTA=NONE'
+          echo 'PRODUCTION_DEPLOYMENT=NOT_ATTEMPTED'
+          echo 'PRODUCTION_MUTATION=NONE'
