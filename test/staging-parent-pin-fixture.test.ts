@@ -78,7 +78,7 @@ describe("staging Parent PIN fixture", () => {
 
   it("fails closed outside staging", async () => {
     await expect(resetStagingParentPinFixture(
-      { ...stagingEnv, APP_ENV: "production" } as Env,
+      { ...stagingEnv, APP_ENV: "production" },
       { parentUserId },
     )).rejects.toMatchObject({ httpStatus: 404 });
   });

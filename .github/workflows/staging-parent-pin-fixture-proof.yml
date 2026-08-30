@@ -18,6 +18,14 @@ jobs:
       CORE_STAGING_WORKER: pino-core-staging
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Require branch to contain current main
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor origin/main HEAD || { echo 'Refusing stale shared-staging deploy: branch does not contain current main.' >&2; exit 1; }
       - uses: actions/setup-node@v4
         with:
           node-version: 22
