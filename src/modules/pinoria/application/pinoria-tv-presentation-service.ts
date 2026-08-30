@@ -2,7 +2,7 @@ import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import type {CanonicalId} from "../../../platform/ids/canonical-id";
 
-export type PinoriaPresentationKind="WISH_REVEAL"|"EGG_HATCH";
+export type PinoriaPresentationKind="WISH_REVEAL"|"EGG_HATCH"|"COMPANION_RITUAL";
 interface Row{id:string;center_id:string;event_kind:PinoriaPresentationKind;payload_json:string;claimed_at:string|null;completed_at:string|null;}
 export interface ClaimedPinoriaPresentation{id:string;kind:PinoriaPresentationKind;projection:Record<string,unknown>;claimedAt:string;}
 
