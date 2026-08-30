@@ -1,7 +1,7 @@
 import { handleRequest } from "./app/create-app";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
-import type { FounderActorContext } from "./app/request-context";
+import { createRequestContext, type FounderActorContext } from "./app/request-context";
 import { executeWorkforceRequest,executeWorkforceStaffPinRequest, type WorkforceRequest, type WorkforceResponse } from "./transport/workforce/workforce-transport";
 import { executeWorkforcePlanningRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
 import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
@@ -19,6 +19,7 @@ import type { FamilyProgramSummaryProjection } from "./modules/family-program-su
 import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequest, type PinerHandoffRedeemRequest } from "./transport/integrations/piner-handoff-transport";
 import type { PinerHandoffIssuance, PinerHandoffRedemption } from "./modules/identity/domain/piner-handoff";
 import { ensureStagingParentPinTestAccount, resetStagingParentPinFixture, type StagingParentPinFixtureRequest, type StagingParentPinFixtureResponse, type StagingParentPinTestAccountRequest, type StagingParentPinTestAccountResponse } from "./transport/integrations/staging-parent-pin-fixture-transport";
+import { PinoriaPlsLedgerService } from "./modules/pinoria/application/pinoria-pls-ledger-service";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -97,5 +98,25 @@ export class PinerHandoffControlPlane extends WorkerEntrypoint<Env> {
 export class FamilyProgramSummaryControlPlane extends WorkerEntrypoint<Env> {
   async readStudentProgramSummary(request: FamilyProgramSummaryReadRequest): Promise<FamilyProgramSummaryProjection> {
     return executeFamilyProgramSummaryRead(this.env, request);
+  }
+}
+
+export class ToppiRewardControlPlane extends WorkerEntrypoint<Env> {
+  async ingestPracticePlsReward(input: {
+    studentProfileId: string;
+    sourceReceiptId: string;
+    sourceLearnerRef: string;
+    rewardCode: "PLS";
+    amount: number;
+    earnedAt: string;
+  }) {
+    return new PinoriaPlsLedgerService(this.env.DB).ingest(createRequestContext(this.env.APP_ENV), {
+      ...input,
+      studentProfileId: parseCanonicalId<"student_profile">(input.studentProfileId),
+    });
+  }
+
+  async readPlsBalance(studentProfileId: string) {
+    return new PinoriaPlsLedgerService(this.env.DB).balance(parseCanonicalId<"student_profile">(studentProfileId));
   }
 }
