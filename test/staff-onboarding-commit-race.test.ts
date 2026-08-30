@@ -8,6 +8,7 @@ import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/acc
 import type { AtomicWriter } from "../src/platform/persistence/atomic-writer";
 
 const db = env.DB;
+const TEST_STAFF_PIN_PEPPER = "test-staff-pin-pepper-that-is-at-least-thirty-two-characters";
 let access: AccessService;
 let founder: AccessPrincipal;
 
@@ -34,7 +35,7 @@ describe("Workforce Staff Onboarding commit-time state guards", () => {
       },
     };
 
-    await expect(new StaffOnboardingService(db, writer).execute(context(), founder, {
+    await expect(new StaffOnboardingService(db, writer, TEST_STAFF_PIN_PEPPER).execute(context(), founder, {
       commandType: "ONBOARD_STAFF_WITH_ACCESS",
       idempotencyKey: key(),
       staff: { displayLabel: "Role Race Staff" },
@@ -68,7 +69,7 @@ describe("Workforce Staff Onboarding commit-time state guards", () => {
       },
     };
 
-    await expect(new StaffOnboardingService(db, writer).execute(context(), founder, {
+    await expect(new StaffOnboardingService(db, writer, TEST_STAFF_PIN_PEPPER).execute(context(), founder, {
       commandType: "PROVISION_ACCESS_FOR_STAFF",
       idempotencyKey: key(),
       staffMemberId: staffOnly.staffMemberId,
@@ -102,7 +103,7 @@ describe("Workforce Staff Onboarding commit-time state guards", () => {
       },
     };
 
-    await expect(new StaffOnboardingService(db, writer).execute(context(), founder, {
+    await expect(new StaffOnboardingService(db, writer, TEST_STAFF_PIN_PEPPER).execute(context(), founder, {
       commandType: "PROVISION_ACCESS_FOR_STAFF",
       idempotencyKey: key(),
       staffMemberId: staffOnly.staffMemberId,

@@ -37,6 +37,8 @@ export const ErrorCode = {
   AccessStaffPinLocked: "ACCESS_STAFF_PIN_LOCKED",
   AccessStaffPinSessionInvalid: "ACCESS_STAFF_PIN_SESSION_INVALID",
   AccessStaffPinConfigurationUnavailable: "ACCESS_STAFF_PIN_CONFIGURATION_UNAVAILABLE",
+  AccessStaffPinRotationRequired: "ACCESS_STAFF_PIN_ROTATION_REQUIRED",
+  AccessStaffPinNotConfigured: "ACCESS_STAFF_PIN_NOT_CONFIGURED",
   CatalogSpecialtyInvalidPrerequisite: "CATALOG_SPECIALTY_INVALID_PREREQUISITE",
   CatalogSpecialtyPrerequisiteCycle: "CATALOG_SPECIALTY_PREREQUISITE_CYCLE",
   CatalogPathMismatch: "CATALOG_PATH_MISMATCH",

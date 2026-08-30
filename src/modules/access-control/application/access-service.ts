@@ -55,6 +55,18 @@ export class AccessService {
     staffMemberProof: StaffMemberAccessProof | null = null,
     at = new Date().toISOString(),
   ): Promise<void> {
+    if (principal.externalProvider === "cloudflare_access" && principal.staffMemberId) {
+      const pin = await this.db.prepare(`SELECT credential_state credentialState FROM access_staff_pin_credentials WHERE user_id=?`)
+        .bind(principal.userId).first<{ credentialState: string }>();
+      if (pin?.credentialState === "ROTATION_REQUIRED") {
+        throw new DomainError({
+          code: ErrorCode.AccessStaffPinRotationRequired,
+          message: "Staff PIN must be changed after Cloudflare Access login",
+          category: "forbidden",
+          httpStatus: 428,
+        });
+      }
+    }
     const grants = await this.repository.listEffectiveGrants(principal.userId, at);
     const decision = evaluateSurfaceEntitlement(principal, surface, resource, grants, staffMemberProof);
     if (!decision.allowed) {

@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0058_pinoria_wish_release_phase.sql");
+assert.equal(migrationNames.at(-1), "0059_workforce_staff_pin_rotation.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -13,6 +13,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 ]));
 
 verifyFreshChain();
+verifyStaffPinRotationUpgrade();
 verifyRitualPermissionRegistryReconcile();
 verifyCompanionReadinessResourceUpgrade();
 verifyWishReleasePhaseUpgrade();
@@ -24,7 +25,22 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0058 and representative upgrade paths through Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0059 and representative upgrade paths through Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+
+function verifyStaffPinRotationUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0058_pinoria_wish_release_phase.sql")) db.exec(requiredMigration(name));
+  const userId = "00000000-0000-7000-8000-000000000059";
+  const at = "2026-08-30T00:00:00.000Z";
+  db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,?,?,?)").run(userId, "active", at, at);
+  db.prepare("INSERT INTO access_staff_pin_credentials(user_id,login_identifier,pin_hash,pin_salt,pepper_version,failed_attempt_count,locked_until,configured_at,updated_at,version) VALUES(?,?,?,?,1,0,NULL,?,?,1)")
+    .run(userId, "existing-staff@pino.invalid", "h".repeat(43), "s".repeat(22), at, at);
+  db.exec(requiredMigration("0059_workforce_staff_pin_rotation.sql"));
+  const row = db.prepare("SELECT credential_state credentialState,bootstrap_issued_at bootstrapIssuedAt,activated_at activatedAt FROM access_staff_pin_credentials WHERE user_id=?")
+    .get(userId) as { credentialState: string; bootstrapIssuedAt: string | null; activatedAt: string | null };
+  assert.deepEqual({ ...row }, { credentialState: "ACTIVE", bootstrapIssuedAt: null, activatedAt: null });
+  db.close();
+}
 
 function verifyPopulatedLearningOwnerUpgrade() {
   const db = new DatabaseSync(":memory:");
