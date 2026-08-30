@@ -1,8 +1,11 @@
 {
-  "version": 1,
+  "version": 2,
   "environment": "staging",
   "studentProfileId": "019d2000-0001-7000-8000-000000000001",
   "parentUserId": "019d2000-0002-7000-8000-000000000001",
+  "parentContactIdentifierId": "019d2000-0014-7000-8000-000000000001",
+  "parentPhone": "0900000123",
+  "parentPhoneNormalized": "+84900000123",
   "guardianRelationshipId": "019d2000-0003-7000-8000-000000000001",
   "staffMemberId": "019d2000-0006-7000-8000-000000000001",
   "pianoRepertoireItemId": "019d2000-0007-7000-8000-000000000001",

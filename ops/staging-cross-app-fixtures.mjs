@@ -20,6 +20,7 @@ if (!apply) {
 const sql = `SELECT
   (SELECT count(*) FROM student_profiles WHERE id='${manifest.studentProfileId}' AND status='ACTIVE') student_count,
   (SELECT count(*) FROM parent_users WHERE id='${manifest.parentUserId}' AND status='ACTIVE') parent_count,
+  (SELECT count(*) FROM parent_contact_identifiers WHERE id='${manifest.parentContactIdentifierId}' AND parent_user_id='${manifest.parentUserId}' AND identifier_type='PHONE' AND normalized_value='${manifest.parentPhoneNormalized}' AND retired_at IS NULL) parent_phone_count,
   (SELECT count(*) FROM guardian_relationships WHERE id='${manifest.guardianRelationshipId}' AND status='ACTIVE') relationship_count,
   (SELECT count(*) FROM subscriptions WHERE id='${manifest.subscriptionId}' AND lifecycle='ACTIVE') subscription_count,
   (SELECT count(*) FROM student_repertoire_progress WHERE id='${manifest.repertoireProgressId}' AND status='ACTIVE') progress_count,
@@ -27,7 +28,7 @@ const sql = `SELECT
 const output = run(["wrangler", "d1", "execute", "pino-core-staging", "--remote", "--command", sql]);
 const row = firstRow(output);
 
-for (const key of ["student_count", "parent_count", "relationship_count", "subscription_count", "progress_count"]) {
+for (const key of ["student_count", "parent_count", "parent_phone_count", "relationship_count", "subscription_count", "progress_count"]) {
   if (Number(row[key]) !== 1) throw new Error(`cross-app staging fixture invalid: ${key}=${row[key]}`);
 }
 if (Number(row.achievement_count) !== manifest.achievedMilestoneCount) {
@@ -39,6 +40,7 @@ console.log(JSON.stringify({
   database: "pino-core-staging",
   studentProfileId: manifest.studentProfileId,
   parentUserId: manifest.parentUserId,
+  parentPhone: manifest.parentPhone,
   piano: {
     currentItem: manifest.pianoItemTitle,
     achievedMilestoneCount: manifest.achievedMilestoneCount,

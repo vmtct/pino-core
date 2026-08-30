@@ -1,0 +1,97 @@
+name: Staging Parent PIN Fixture Proof
+
+on:
+  push:
+    branches:
+      - feat/staging-parent-pin-fixture-20260830
+
+concurrency:
+  group: pino-core-staging-parent-pin-fixture
+  cancel-in-progress: false
+
+jobs:
+  verify-deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CORE_STAGING_WORKER: pino-core-staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run types
+      - run: npx tsc --noEmit
+      - run: npx vitest run test/parent-pin-authentication.test.ts
+      - run: npm run verify:feature-contracts
+      - name: Validate staging-only fixture source
+        shell: bash
+        run: |
+          set -euo pipefail
+          grep -Fq 'env.APP_ENV !== "staging"' src/transport/integrations/staging-parent-pin-fixture-transport.ts
+          grep -Fq 'identity.parent_pin.manage' src/transport/integrations/staging-parent-pin-fixture-transport.ts
+          grep -Fq 'ParentPinService' src/transport/integrations/staging-parent-pin-fixture-transport.ts
+          grep -Fq 'ParentMemberStagingFixtureControlPlane' src/index.ts
+          ! grep -Rq 'temporaryPin:' ops/fixtures
+      - name: Capture current staging version
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          api="https://api.cloudflare.com/client/v4"
+          deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          [ -n "$old_version" ] || { echo "Cannot resolve current staging Core version" >&2; exit 1; }
+          echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
+      - name: Apply pending Core migrations to staging only
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_WRITE_TOKEN unavailable" >&2; exit 1; }
+          npx wrangler d1 migrations apply pino-core-staging --env staging --remote
+      - name: Upload exact Core staging version
+        id: deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          upload="$RUNNER_TEMP/staging-parent-pin-upload.ndjson"
+          WRANGLER_OUTPUT_FILE_PATH="$upload" npx wrangler versions upload --env staging --tag "parent-pin-fixture-${GITHUB_SHA::8}" --message "Parent PIN staging fixture ${GITHUB_SHA}" >/dev/null
+          version_id="$(jq -r 'select(.type == "version-upload") | .version_id // empty' "$upload" | tail -1)"
+          [ -n "$version_id" ] || { echo "No staging version ID returned" >&2; exit 1; }
+          echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
+          npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
+          echo "serving_changed=true" >> "$GITHUB_OUTPUT"
+      - name: Seed canonical cross-app staging fixture
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        run: npm run ops:staging:cross-app-fixtures -- --apply
+      - name: Verify exact staging version active
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
+          [ "$active" = "${{ steps.deploy.outputs.version_id }}" ] || { echo "Exact staging version is not active" >&2; exit 1; }
+      - name: Roll back staging runtime on failure
+        if: failure() && steps.deploy.outputs.serving_changed == 'true' && steps.preflight.outputs.old_version != ''
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        run: npx wrangler versions deploy "${{ steps.preflight.outputs.old_version }}@100%" --env staging -y

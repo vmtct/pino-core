@@ -18,6 +18,7 @@ import { executeFamilyProgramSummaryRead, type FamilyProgramSummaryReadRequest }
 import type { FamilyProgramSummaryProjection } from "./modules/family-program-summary/domain/family-program-summary";
 import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequest, type PinerHandoffRedeemRequest } from "./transport/integrations/piner-handoff-transport";
 import type { PinerHandoffIssuance, PinerHandoffRedemption } from "./modules/identity/domain/piner-handoff";
+import { resetStagingParentPinFixture, type StagingParentPinFixtureRequest, type StagingParentPinFixtureResponse } from "./transport/integrations/staging-parent-pin-fixture-transport";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -76,6 +77,12 @@ export class ZaloOaOperationsControlPlane extends WorkerEntrypoint<Env> {
 export class ParentMemberControlPlane extends WorkerEntrypoint<Env> {
   override async fetch(request: Request): Promise<Response> {
     return executeParentMemberHttpRequest(this.env, request);
+  }
+}
+
+export class ParentMemberStagingFixtureControlPlane extends WorkerEntrypoint<Env> {
+  async resetParentPin(request: StagingParentPinFixtureRequest): Promise<StagingParentPinFixtureResponse> {
+    return resetStagingParentPinFixture(this.env, request);
   }
 }
 
