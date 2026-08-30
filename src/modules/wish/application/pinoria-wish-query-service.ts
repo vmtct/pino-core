@@ -3,12 +3,12 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { initialWishState } from "../domain/wish-engine";
 import { hashWishBannerSnapshot, parseWishBannerSnapshot } from "../domain/wish-banner-snapshot";
-import type { WishPullResult, WishState } from "../domain/wish-types";
+import type { WishPullResult, WishRules, WishState } from "../domain/wish-types";
 import {
   WishRuntimeRepository,
   type PersistedWishDrawResult,
 } from "../infrastructure/d1/wish-runtime-repository";
-import { resolveWishRules } from "./wish-rules-registry";
+import { loadWishRules } from "./wish-rules-registry";
 
 interface BannerPresentationRow {
   id:string;rules_version:string;definition_snapshot_json:string;definition_hash:string;
@@ -59,7 +59,7 @@ export class PinoriaWishQueryService {
     const at = this.clock().toISOString();
     const loaded = await this.#runtime.loadBanner(bannerId,at);
     if (!loaded) bannerUnavailable();
-    const rules = resolveWishRules(loaded.rulesVersion);
+    const rules = await loadWishRules(this.db,loaded.rulesVersion);
     const runtime = await this.#runtime.loadRuntime(studentProfileId,loaded.definition);
     const state = runtime?.state ?? initialWishState(loaded.definition.familyId,loaded.definition.bearerId);
     const balance = runtime?.walletBalance ?? 0;
@@ -112,7 +112,7 @@ export class PinoriaWishQueryService {
   }
 
   private async projectBanner(row:BannerPresentationRow) {
-    const snapshot=parseWishBannerSnapshot(row.definition_snapshot_json),rules=resolveWishRules(row.rules_version);
+    const snapshot=parseWishBannerSnapshot(row.definition_snapshot_json),rules=await loadWishRules(this.db,row.rules_version);
     if(await hashWishBannerSnapshot(snapshot)!==row.definition_hash)throw new DomainError({code:ErrorCode.PinoriaWishStateConflict,message:"Published Wish banner snapshot hash mismatch",category:"conflict",httpStatus:409});
     const p=snapshot.presentation;
     return {
@@ -123,7 +123,7 @@ export class PinoriaWishQueryService {
       bearer:{id:parseCanonicalId<"pinoria_wish_bearer">(snapshot.definition.bearerId),...p.bearer},
       signatureSet:{id:parseCanonicalId<"pinoria_wearable_set">(p.signatureSet.id),key:p.signatureSet.key,displayName:p.signatureSet.displayName,pieces:p.signatureSet.pieces},
       pool:{offBannerMythic:p.pools.offBannerMythic,rare:p.pools.rare,common:p.pools.common},
-      guarantees:{rareWithin:rules.rareHardPity,mythicSoftPityStartsAt:rules.mythicSoftPity,mythicWithin:rules.mythicHardPity,featuredMythicRate:rules.featuredMythicRate,perfectMemoryRate:rules.perfectMemoryRate},
+      guarantees:{rareBaseRate:rules.rareBaseRate,rareWithin:rules.rareHardPity,mythicBaseRate:rules.mythicBaseRate,mythicSoftPityStartsAt:rules.mythicSoftPity,mythicWithin:rules.mythicHardPity,mythicRateByPity:rules.mythicRateByPity,featuredMythicRate:rules.featuredMythicRate,perfectMemoryRate:rules.perfectMemoryRate},
       rulesVersion:rules.version,definitionHash:row.definition_hash,
     };
   }
@@ -159,7 +159,7 @@ function projectPull(pull:WishPullResult) {
   };
 }
 
-function pityProjection(state:WishState,rules:ReturnType<typeof resolveWishRules>) {
+function pityProjection(state:WishState,rules:WishRules) {
   return {
     mythicSinceLastHit:state.pity.mythicSinceLastHit,
     nextMythicPityPosition:state.pity.mythicSinceLastHit+1,

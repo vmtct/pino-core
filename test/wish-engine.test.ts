@@ -186,4 +186,15 @@ describe("Pinoria Wish Engine v1", () => {
     expect(() => engine.draw({banner: AERIN_WISH_BANNER_V1, state, count: 1}))
       .toThrow("different Original Bearer");
   });
+  it("rejects incomplete, decreasing, or non-100% hard pity curves", () => {
+    const entropy = new SequenceEntropy([]);
+    expect(() => new WishEngine({...PINORIA_WISH_RULES_V1,mythicRateByPity:PINORIA_WISH_RULES_V1.mythicRateByPity.slice(0,-1)}, entropy))
+      .toThrow("define every position");
+    const decreasing=PINORIA_WISH_RULES_V1.mythicRateByPity.map(step=>step.pity===13?{...step,rate:0.01}:step);
+    expect(() => new WishEngine({...PINORIA_WISH_RULES_V1,mythicRateByPity:decreasing}, entropy))
+      .toThrow("non-decreasing");
+    const noHard=PINORIA_WISH_RULES_V1.mythicRateByPity.map(step=>step.pity===16?{...step,rate:0.99}:step);
+    expect(() => new WishEngine({...PINORIA_WISH_RULES_V1,mythicRateByPity:noHard}, entropy))
+      .toThrow("hard pity rate must be 1");
+  });
 });

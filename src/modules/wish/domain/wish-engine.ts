@@ -440,12 +440,21 @@ function validateRules(rules: WishRules): void {
     || rules.mythicSoftPity >= rules.mythicHardPity) {
     throw new Error("Wish mythic pity thresholds are invalid");
   }
-  for (const step of rules.mythicRateByPity) {
-    if (!Number.isSafeInteger(step.pity) || step.pity < rules.mythicSoftPity || step.pity > rules.mythicHardPity) {
-      throw new Error("Wish mythic rate step has an invalid pity position");
+  const expectedCurveLength = rules.mythicHardPity - rules.mythicSoftPity + 1;
+  if (rules.mythicRateByPity.length !== expectedCurveLength) {
+    throw new Error("Wish mythic pity curve must define every position from soft to hard pity");
+  }
+  let previousRate = rules.mythicBaseRate;
+  for (const [index, step] of rules.mythicRateByPity.entries()) {
+    const expectedPity = rules.mythicSoftPity + index;
+    if (!Number.isSafeInteger(step.pity) || step.pity !== expectedPity) {
+      throw new Error("Wish mythic pity curve must be contiguous and ordered");
     }
     assertProbability(step.rate, `mythicRateByPity[${step.pity}]`);
+    if (step.rate < previousRate) throw new Error("Wish mythic pity curve must be non-decreasing");
+    previousRate = step.rate;
   }
+  if (rules.mythicRateByPity.at(-1)?.rate !== 1) throw new Error("Wish mythic hard pity rate must be 1");
   for (const rarity of ["COMMON", "RARE", "MYTHIC"] as const) {
     const value = rules.echoByRarity[rarity];
     if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Wish ${rarity} echo value is invalid`);

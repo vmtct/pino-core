@@ -112,8 +112,8 @@ describe("Pinoria Wish private TOS transport",()=>{
     const operator=await staffUser("activity-view",["pinoria.activity.view","pinoria.wish.draw"],center);
     const response=await call(operator,{method:"GET",path:"pinoria/activities/available",body:{centerId:center,studentProfileId:activityLearner}});
     expect(response.status).toBe(200);
-    const activities=data<Array<{activityId:string;eligible:boolean;presentationProfileKey:string;actions:Array<{key:string;enabled:boolean}>;context:{energySeedBalance:number}}>>(response);
-    expect(activities).toHaveLength(1);expect(activities[0]).toMatchObject({activityId,eligible:true,presentationProfileKey:"wish-reveal-v1",context:{energySeedBalance:6}});
+    const activities=data<Array<{activityId:string;eligible:boolean;presentationProfileKey:string;actions:Array<{key:string;enabled:boolean}>;context:{energySeedBalance:number;pity:{nextMythicPityPosition:number;mythicGuaranteedWithin:number;featuredGuarantee:boolean};banner:{rulesVersion:string;guarantees:{mythicBaseRate:number;featuredMythicRate:number}}}}>>(response);
+    expect(activities).toHaveLength(1);expect(activities[0]).toMatchObject({activityId,eligible:true,presentationProfileKey:"wish-reveal-v1",context:{energySeedBalance:6,pity:{nextMythicPityPosition:1,mythicGuaranteedWithin:16,featuredGuarantee:false},banner:{rulesVersion:"pinoria-wish-v1-draft",guarantees:{mythicBaseRate:0.02,featuredMythicRate:0.5}}}});
     expect(activities[0]!.actions).toEqual(expect.arrayContaining([expect.objectContaining({key:"DRAW_ONE",enabled:true}),expect.objectContaining({key:"DRAW_FIVE",enabled:true})]));
     const closed=await call(operator,{method:"GET",path:"pinoria/activities/available",body:{centerId:center,studentProfileId:closedActivityLearner}});
     expect(data<Array<{eligible:boolean;reason:{code:string}}>>(closed)[0]).toMatchObject({eligible:false,reason:{code:"OPEN_VISIT_REQUIRED"}});
