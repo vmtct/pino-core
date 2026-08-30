@@ -54,6 +54,7 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.wish.draw", "pinoria", "Draw Pinoria Wish", "Commit an earned-currency Pinoria Wish draw for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.activity.view", "pinoria", "View Pinoria activities", "View Core-projected Pinoria activities and eligibility for an authorized learner within Center scope.", "read", "TOS", CENTER_SCOPES),
   permission("pinoria.companion.hatch", "pinoria", "Hatch Pinoria Companion", "Commit a ready Egg hatch for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
+  permission("pinoria.companion.ritual", "pinoria", "Advance Pinoria Companion materialization", "Commit a ready Companion materialization ritual for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("student.profile.view", "student", "View student profile", "View the permitted student learning profile context.", "read", "BOTH", ALL_SCOPES),
   permission("membership.subscription.view", "membership", "View subscriptions", "View subscription, service-unit, pause, grace, and specialty entitlement state.", "read", "BO", ALL_SCOPES),
   permission("membership.subscription.manage", "membership", "Manage subscriptions", "Manage subscription commercial state, service units, pauses, grace, and specialty entitlements.", "mutation", "BO", ALL_SCOPES),

@@ -23,7 +23,7 @@ export class FounderPinoriaCompanionService{
     const required=status==="ACTIVE"?"DRAFT":"ACTIVE",row=await this.requireSpecies(id,expectedVersion,required),at=this.clock().toISOString();
     if(status==="ARCHIVED"){
       const openEgg=await this.db.prepare(`SELECT id FROM pinoria_companion_eggs WHERE species_id=? AND status<>'HATCHED' LIMIT 1`).bind(id).first<{id:string}>();if(openEgg)conflict("Companion species has an open Egg");
-      const activeActivity=await this.db.prepare(`SELECT id FROM pinoria_activity_definitions WHERE handler_key='EGG_HATCH' AND status IN ('SCHEDULED','ACTIVE') AND json_extract(definition_snapshot_json,'$.config.speciesId')=? LIMIT 1`).bind(id).first<{id:string}>();if(activeActivity)conflict("Companion species is referenced by a published Egg Hatch activity");
+      const activeActivity=await this.db.prepare(`SELECT id FROM pinoria_activity_definitions WHERE handler_key IN ('EGG_HATCH','COMPANION_RITUAL') AND status IN ('SCHEDULED','ACTIVE') AND json_extract(definition_snapshot_json,'$.config.speciesId')=? LIMIT 1`).bind(id).first<{id:string}>();if(activeActivity)conflict("Companion species is referenced by a published Companion activity");
     }
     const update=this.db.prepare(`UPDATE pinoria_companion_species SET status=?,updated_at=?,version=version+1 WHERE id=? AND status=? AND version=?`).bind(status,at,id,required,expectedVersion);
     const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,status==="ACTIVE"?"PINORIA_COMPANION_SPECIES_ACTIVATED":"PINORIA_COMPANION_SPECIES_ARCHIVED","pinoria_companion_species",id,{speciesKey:row.species_key},undefined,at));

@@ -340,14 +340,14 @@
         "docs/features/proposals/workforce-foundations-review.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/workforce-weekly-shift-planning.md",
         "docs/features/proposals/workforce-foundations-review.md"
       ],
-      "readinessStatus": "IMPLEMENTING",
+      "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/workforce-weekly-shift-planning-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [

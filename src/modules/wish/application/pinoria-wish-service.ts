@@ -10,7 +10,7 @@ import type { WishDrawResult, WishEchoDelta, WishEntropy } from "../domain/wish-
 import { CryptoWishEntropy } from "../infrastructure/crypto-wish-entropy";
 import { WishRevealContextRepository } from "../infrastructure/d1/wish-reveal-context-repository";
 import type { WishBannerSnapshot } from "../domain/wish-banner-snapshot";
-import { resolveWishRules } from "./wish-rules-registry";
+import { loadWishRules } from "./wish-rules-registry";
 import {
   WishRuntimeRepository,
   type LoadedWishRuntime,
@@ -64,7 +64,7 @@ export class PinoriaWishService {
     if (!loadedBanner) bannerUnavailable();
     const subject=await this.#revealContext.loadOpen({studentProfileId:input.studentProfileId,centerId:input.centerId,visitId:input.visitId});
     if(!subject)visitContextInvalid();
-    const rules = resolveWishRules(loadedBanner.rulesVersion);
+    const rules = await loadWishRules(this.db,loadedBanner.rulesVersion);
     const runtime = await this.#runtime.loadRuntime(input.studentProfileId, loadedBanner.definition);
     if (!runtime || runtime.walletBalance < input.count) insufficientSeeds();
 

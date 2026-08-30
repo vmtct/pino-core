@@ -5,7 +5,7 @@ import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import {createCanonicalId,parseCanonicalId,type CanonicalId} from "../../../platform/ids/canonical-id";
 
-export type PinoriaActivityHandlerKey="WISH_DRAW"|"EGG_HATCH";
+export type PinoriaActivityHandlerKey="WISH_DRAW"|"EGG_HATCH"|"COMPANION_RITUAL";
 export type PinoriaActivityStatus="DRAFT"|"SCHEDULED"|"ACTIVE"|"RETIRED";
 export interface PinoriaActivityDraftInput{
   key:string;handlerKey:PinoriaActivityHandlerKey;staffName:string;learnerName:string;
@@ -77,7 +77,10 @@ export class FounderPinoriaActivityService{
   private async snapshot(row:ActivityRow):Promise<PinoriaActivitySnapshot>{
     if(row.center_id){const center=await this.db.prepare(`SELECT id FROM centers WHERE id=? AND status='active'`).bind(row.center_id).first<{id:string}>();if(!center)invalidState("Activity Center is unavailable");}
     const config=normalizeConfig(row.handler_key,JSON.parse(row.config_json) as unknown);
-    if(row.handler_key==="EGG_HATCH"){const species=await this.db.prepare(`SELECT id FROM pinoria_companion_species WHERE id=? AND status='ACTIVE'`).bind(config.speciesId).first<{id:string}>();if(!species)invalidState("Egg Hatch Companion species must be ACTIVE");}
+    if(row.handler_key!=="WISH_DRAW"){
+      const species=await this.db.prepare(`SELECT id FROM pinoria_companion_species WHERE id=? AND status='ACTIVE'`).bind(config.speciesId).first<{id:string}>();
+      if(!species)invalidState("Companion activity species must be ACTIVE");
+    }
     return{schemaVersion:1,activity:{key:row.activity_key,handlerKey:row.handler_key,staffName:row.staff_name,learnerName:row.learner_name,iconAssetKey:row.icon_asset_key,centerId:row.center_id,presentationProfileKey:row.presentation_profile_key,startsAt:row.starts_at,endsAt:row.ends_at},config};
   }
   private row(id:CanonicalId<"pinoria_activity_definition">){return this.db.prepare(selectSql()+` WHERE id=?`).bind(id).first<ActivityRow>();}
@@ -95,9 +98,9 @@ function validateInput(input:PinoriaActivityDraftInput){handlerKey(input.handler
 function normalizeConfig(handler:PinoriaActivityHandlerKey,value:unknown):{familyKey?:string;speciesId?:string}{
   if(!value||typeof value!=="object"||Array.isArray(value))invalid("Activity config is invalid");const record=value as Record<string,unknown>;
   if(handler==="WISH_DRAW"){const familyKey=record.familyKey;if(typeof familyKey!=="string"||!familyKey.trim()||familyKey.trim().length>120)invalid("Wish activity familyKey is invalid");return{familyKey:familyKey.trim()};}
-  const speciesId=record.speciesId;if(typeof speciesId!=="string")invalid("Egg Hatch speciesId is invalid");parseCanonicalId<"pinoria_companion_species">(speciesId);return{speciesId};
+  const speciesId=record.speciesId;if(typeof speciesId!=="string")invalid("Companion activity speciesId is invalid");parseCanonicalId<"pinoria_companion_species">(speciesId);return{speciesId};
 }
-function handlerKey(value:unknown):PinoriaActivityHandlerKey{if(value!=="WISH_DRAW"&&value!=="EGG_HATCH")invalid("Unsupported Pinoria activity handler");return value;}
+function handlerKey(value:unknown):PinoriaActivityHandlerKey{if(value!=="WISH_DRAW"&&value!=="EGG_HATCH"&&value!=="COMPANION_RITUAL")invalid("Unsupported Pinoria activity handler");return value;}
 function required(value:string,label:string){if(!value.trim())invalid(`${label} is required`);}
 function selectSql(){return`SELECT id,activity_key,handler_key,staff_name,learner_name,icon_asset_key,center_id,presentation_profile_key,config_json,status,starts_at,ends_at,definition_snapshot_json,definition_hash,created_at,updated_at,version FROM pinoria_activity_definitions`;}
 export async function hashPinoriaActivitySnapshot(snapshot:PinoriaActivitySnapshot){const bytes=new TextEncoder().encode(JSON.stringify(snapshot)),digest=await crypto.subtle.digest("SHA-256",bytes);return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");}

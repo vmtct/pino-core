@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0053_piner_handoff_session.sql");
+assert.equal(migrationNames.at(-1), "0056_pinoria_ritual_permission_registry_reconcile.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -13,6 +13,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 ]));
 
 verifyFreshChain();
+verifyRitualPermissionRegistryReconcile();
 verifyRepresentativeUpgrade();
 verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
@@ -21,7 +22,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0053 and representative upgrade paths through Pinoria Companion Hatch and Piner handoff session authority.");
+console.log("Verified fresh 0001..0056 and representative upgrade paths through Pinoria ritual permission reconciliation and Wish economy control.");
 
 function verifyPopulatedLearningOwnerUpgrade() {
   const db = new DatabaseSync(":memory:");
@@ -56,6 +57,19 @@ function verifyFreshChain() {
   assertF1C3B1Boundary(db);
   assertStudentYearOnlyBoundary(db);
   assertStaffOnboardingReceiptBoundary(db);
+  db.close();
+}
+
+function verifyRitualPermissionRegistryReconcile() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name < "0056")) db.exec(requiredMigration(name));
+  const id = "00000000-0000-7000-8000-000000009956";
+  db.prepare(`INSERT INTO access_permissions(id,permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).run(
+    id,"pinoria.companion.ritual","pinoria","Companion ritual","Legacy staging metadata","mutation","TOS","[\"GLOBAL\"]",null,"2026-08-29T00:00:00.000Z","2026-08-29T00:00:00.000Z",
+  );
+  db.exec(requiredMigration("0056_pinoria_ritual_permission_registry_reconcile.sql"));
+  const row=db.prepare(`SELECT domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key='pinoria.companion.ritual'`).get();
+  assert.deepEqual({...row},{domain:"pinoria",display_label:"Advance Pinoria Companion materialization",description:"Commit a ready Companion materialization ritual for an authorized learner within Center scope.",access_kind:"mutation",surface_applicability:"TOS",allowed_scopes_json:"[\"GLOBAL\",\"CENTER\"]",contextual_policy:null});
   db.close();
 }
 
