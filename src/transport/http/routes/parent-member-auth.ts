@@ -120,7 +120,7 @@ export async function parentMemberAuth(
       data: {
         principalType: member.principal.principalType,
         parent: { id: parent.id, displayName: parent.displayName },
-        session: { id: session.sessionId, issuedAt: session.issuedAt, expiresAt: session.expiresAt },
+        session: { id: session.sessionId, issuedAt: session.issuedAt, expiresAt: session.expiresAt, ...(session.selectedStudentId ? { selectedStudentId: session.selectedStudentId } : {}) },
       },
     });
   }

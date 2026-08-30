@@ -6,7 +6,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "keep_vars": true,
   "vars": {
-    "APP_ENV": "development"
+    "APP_ENV": "development",
+    "PINER_HANDOFF_BASE_URL": "https://piner.dev.invalid"
   },
   "observability": {
     "enabled": true,
@@ -37,6 +38,7 @@
       "preview_urls": false,
       "vars": {
         "APP_ENV": "staging",
+        "PINER_HANDOFF_BASE_URL": "https://pino-web-piner-f0-preview.minhtri-van42.workers.dev",
         "PARENT_OTP_PROVIDER": "speedsms",
         "MEMBER_MEDIA_BUCKET_IDENTITY": "pino-member-media-staging",
         "ZALO_APP_ID": "2596807513116390609",
@@ -78,6 +80,7 @@
       "preview_urls": false,
       "vars": {
         "APP_ENV": "production",
+        "PINER_HANDOFF_BASE_URL": "https://piner.pinohouse.art",
         "PARENT_OTP_PROVIDER": "zalo",
         "ZALO_PARENT_OTP_TEMPLATE_ID": "627390"
       },

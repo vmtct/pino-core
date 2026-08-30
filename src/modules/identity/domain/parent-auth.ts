@@ -32,6 +32,7 @@ export interface ParentAuthSessionSummary {
   parentUserId: ParentUserId;
   issuedAt: string;
   expiresAt: string;
+  selectedStudentId?: CanonicalId<"student_profile">;
 }
 
 export interface AccessibleStudentSummary {
