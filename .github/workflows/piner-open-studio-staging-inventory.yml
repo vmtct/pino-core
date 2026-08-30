@@ -54,7 +54,7 @@ jobs:
           SELECT 'CREDENTIAL' kind,parent_user_id id,status ref1,CAST(must_change AS TEXT) ref2,CAST(credential_version AS TEXT) ref3 FROM parent_pin_credentials WHERE parent_user_id='019d2000-0002-7000-8000-000000000001';
           SELECT 'CENTER' kind,id,center_key ref1,time_zone ref2,status ref3,NULL ref4,NULL ref5,NULL ref6 FROM centers WHERE status='active'
           UNION ALL SELECT 'CATALOG',p.id,p.code,s.id,s.title,NULL,NULL,NULL FROM path_programs p JOIN syllabi s ON s.path_program_id=p.id AND s.publication_status='PUBLISHED' WHERE p.status='ACTIVE'
-          UNION ALL SELECT 'STAFF',id,status,NULL,NULL,NULL,NULL,NULL FROM staff_members WHERE status='active'
+          UNION ALL SELECT 'STAFF',id,status,NULL,NULL,NULL,NULL,NULL FROM workforce_staff_members WHERE status='active'
           UNION ALL SELECT 'POLICY',v.id,ps.policy_key,ps.target_type,COALESCE(ps.target_id,'GLOBAL'),v.effective_from,v.effective_until,v.payload_json FROM policy_streams ps JOIN policy_versions v ON v.stream_id=ps.id AND v.stored_state='PUBLISHED' WHERE ps.domain='open_studio' AND ps.policy_key IN ('monthly_path_pass.v1','cancellation.v1');
           SELECT 'HOUSE' kind,id,student_id ref1,joined_at ref2,source_attendance_id ref3 FROM house_memberships WHERE student_id='${STUDENT_ID}';
           SELECT 'PASS' kind,id,pass_class ref1,path_program_id ref2,valid_from ref3,valid_until_exclusive ref4,revoked_at ref5 FROM open_studio_passes WHERE owner_student_profile_id='${STUDENT_ID}' ORDER BY issued_at DESC;
