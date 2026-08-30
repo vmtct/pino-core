@@ -7,6 +7,8 @@ import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-hou
 import {PinoriaActivityRuntimeService} from "../../modules/pinoria/application/pinoria-activity-runtime-service";
 import {PinoriaCompanionHatchService} from "../../modules/pinoria/application/pinoria-companion-hatch-service";
 import {PinoriaCompanionRitualService} from "../../modules/pinoria/application/pinoria-companion-ritual-service";
+import {PinoriaCompanionReadinessService} from "../../modules/pinoria/application/pinoria-companion-readiness-service";
+import {PinoriaLearningEvidenceProvider} from "../../modules/participation/application/pinoria-learning-evidence-provider";
 import {PinoriaWishQueryService,projectWishDrawForStaff} from "../../modules/wish/application/pinoria-wish-query-service";
 import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-service";
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
@@ -46,6 +48,34 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const pinoria=new PinoriaHouseService(env.DB),body=request.body===undefined?{}:objectBody(request.body),method=request.method.toUpperCase();
     const wishQuery=new PinoriaWishQueryService(env.DB);
     const activities=new PinoriaActivityRuntimeService(env.DB);
+    const readinessEvidence=new PinoriaLearningEvidenceProvider(env.DB);
+    const readiness=new PinoriaCompanionReadinessService(env.DB,readinessEvidence);
+    if(method==="GET"&&path==="pinoria/companion/readiness"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await access.authorize(principal,"pinoria.activity.view",{centerId});
+      await requireWishLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      return{status:200,body:{data:await readiness.state(studentProfileId)},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/rewards/fruit/grant"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),classroomDiaryId=parseCanonicalId<"classroom_diary">(requiredString(body.classroomDiaryId));
+      await access.authorize(principal,"pinoria.reward.grant",{centerId});
+      await requireReadinessEvidence(readinessEvidence,classroomDiaryId,studentProfileId,centerId);
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      return{status:201,body:{data:await readiness.grantFruit(operatorContext,{...evidence,studentProfileId,classroomDiaryId})},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/competencies/water-sigil/award"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),classroomDiaryId=parseCanonicalId<"classroom_diary">(requiredString(body.classroomDiaryId)),assessedByStaffId=requiredPrincipalStaff(principal);
+      await access.authorize(principal,"pinoria.competency.award",{centerId});
+      await requireReadinessEvidence(readinessEvidence,classroomDiaryId,studentProfileId,centerId);
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      return{status:201,body:{data:await readiness.awardWaterSigil(operatorContext,{...evidence,studentProfileId,classroomDiaryId,assessedByStaffId,assessmentNote:optionalString(body.assessmentNote)})},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/companions/feed"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),companionId=parseCanonicalId<"pinoria_companion">(requiredString(body.companionId));
+      await access.authorize(principal,"pinoria.companion.feed",{centerId});
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      return{status:201,body:{data:await readiness.feedCompanion(operatorContext,{...evidence,studentProfileId,centerId,companionId})},requestId:context.requestId};
+    }
     if(method==="GET"&&path==="pinoria/activities/available"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
       await access.authorize(principal,"pinoria.activity.view",{centerId});
@@ -146,6 +176,8 @@ async function requireWishLearnerCenterContext(
   if(!row)throw new DomainError({code:ErrorCode.NotFound,message:"Learner is unavailable in the requested Center context",category:"not_found",httpStatus:404});
   return parseCanonicalId<"student_visit">(row.id);
 }
+async function requireReadinessEvidence(provider:PinoriaLearningEvidenceProvider,classroomDiaryId:ReturnType<typeof parseCanonicalId<"classroom_diary">>,studentProfileId:ReturnType<typeof parseCanonicalId<"student_profile">>,centerId:ReturnType<typeof parseCanonicalId<"center">>){const fact=await provider.activeDiary(classroomDiaryId);if(!fact||fact.studentProfileId!==studentProfileId||fact.centerId!==centerId)throw new DomainError({code:ErrorCode.PinoriaReadinessEvidenceInvalid,message:"Active learning evidence is unavailable in this learner and Center context",category:"conflict",httpStatus:409});return fact;}
+function requiredPrincipalStaff(principal:AccessPrincipal){if(!principal.staffMemberId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"A canonical StaffMember is required for this action",category:"forbidden",httpStatus:403});return principal.staffMemberId;}
 function objectBody(value:unknown):Record<string,unknown>{if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function requiredString(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
 function requiredInteger(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<1)invalid("Required integer is invalid");return Number(value);}

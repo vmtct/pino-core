@@ -1445,6 +1445,40 @@
       ]
     },
     {
+      "featureId": "pinoria-companion-materialization-readiness",
+      "title": "Pinoria Companion Materialization Readiness",
+      "specPath": "docs/features/approved/pinoria-companion-materialization-readiness.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-companion-materialization-readiness.md"
+      ],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": "docs/features/approved/pinoria-companion-materialization-readiness-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
+      "dependencies": [
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "participation-attendance-visit-diary",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
       "featureId": "workforce-staff-onboarding",
       "title": "Workforce Staff Onboarding",
       "specPath": "docs/features/proposals/workforce-staff-onboarding.md",
