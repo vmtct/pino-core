@@ -1,0 +1,94 @@
+name: Piner Handoff Production Preflight
+
+on:
+  push:
+    branches:
+      - release/piner-handoff-prod-preflight-20260830
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: piner-handoff-prod-preflight
+  cancel-in-progress: true
+
+jobs:
+  preflight:
+    runs-on: ubuntu-latest
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Verify exact source and production config
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "d252e575d3e45d82286d6e1c22c4b3073fb5e398"
+          grep -Fq '"name": "pino-core"' wrangler.jsonc
+          grep -Fq '"database_name": "pino-core-prod"' wrangler.jsonc
+          grep -Fq '"database_id": "2f26900d-ffa0-40aa-9d4e-01b72eb4bd71"' wrangler.jsonc
+          grep -Fq '"PINER_HANDOFF_BASE_URL": "https://piner.pinohouse.art"' wrangler.jsonc
+          grep -Fq 'export class PinerHandoffControlPlane' src/index.ts
+          test -f migrations/0053_piner_handoff_session.sql
+      - name: Validate source without production mutation
+        run: |
+          npm run typecheck
+          npm run verify:runtime-config
+          npx wrangler deploy --env production --dry-run --outdir .prod-preflight
+      - name: Require Cloudflare read credentials
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$CLOUDFLARE_API_TOKEN"
+          test -n "$CLOUDFLARE_ACCOUNT_ID"
+      - name: Audit pending production migrations
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler d1 migrations list pino-core-prod --remote --config wrangler.jsonc --env production | tee /tmp/migrations.txt
+          node <<'NODE'
+          const fs = require('fs');
+          const text = fs.readFileSync('/tmp/migrations.txt', 'utf8');
+          const names = [...new Set(text.match(/\b\d{4}_[A-Za-z0-9_.-]+\.sql\b/g) || [])].sort();
+          console.log('pending migrations:', JSON.stringify(names));
+          const expected = ['0053_piner_handoff_session.sql'];
+          if (JSON.stringify(names) !== JSON.stringify(expected)) {
+            console.error('BLOCKED: production pending migration set is not exactly 0053. Do not release handoff on top of unrelated pending schema.');
+            process.exit(1);
+          }
+          NODE
+      - name: Audit production schema before 0053
+        shell: bash
+        run: |
+          set -euo pipefail
+          raw="$(npx wrangler d1 execute pino-core-prod --remote --config wrangler.jsonc --env production --json --command "SELECT (SELECT count(*) FROM sqlite_master WHERE type='table' AND name='piner_handoffs') AS piner_handoff_table_count, (SELECT count(*) FROM pragma_table_info('parent_auth_sessions') WHERE name='source_piner_handoff_id') AS handoff_lineage_column_count;")"
+          printf '%s\n' "$raw"
+          node -e 'const x=JSON.parse(process.argv[1]); const r=x[0]?.results?.[0]; if (!r || r.piner_handoff_table_count!==0 || r.handoff_lineage_column_count!==0) { console.error("BLOCKED: production already contains partial 0053 schema", r); process.exit(1); }' "$raw"
+          fk="$(npx wrangler d1 execute pino-core-prod --remote --config wrangler.jsonc --env production --json --command "PRAGMA foreign_key_check;")"
+          node -e 'const x=JSON.parse(process.argv[1]); const rows=x[0]?.results || []; console.log("foreign_key_check rows:", rows.length); if (rows.length) process.exit(1);' "$fk"
+      - name: Audit production Worker deployment and secret names
+        shell: bash
+        run: |
+          set -euo pipefail
+          npx wrangler deployments list --name pino-core | tee /tmp/deployments.txt
+          npx wrangler secret list --name pino-core | tee /tmp/secrets.json
+          node <<'NODE'
+          const fs = require('fs');
+          const raw = fs.readFileSync('/tmp/secrets.json', 'utf8');
+          const start = raw.indexOf('[');
+          const parsed = start >= 0 ? JSON.parse(raw.slice(start)) : [];
+          const names = parsed.map(x => x.name).sort();
+          console.log('production secret names:', names.join(', '));
+          for (const required of ['PARENT_PIN_PEPPER', 'STAFF_PIN_PEPPER']) {
+            if (!names.includes(required)) throw new Error(`missing required production secret: ${required}`);
+          }
+          NODE
+      - name: Preflight conclusion
+        run: echo 'READY_FOR_EXPLICIT_PRODUCTION_RELEASE=true'
