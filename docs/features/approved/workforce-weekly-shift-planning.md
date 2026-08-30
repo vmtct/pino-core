@@ -3,9 +3,9 @@ title: Workforce Weekly Shift Planning
 document_type: FEATURE_SPEC
 feature_id: workforce-weekly-shift-planning
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: IMPLEMENTING
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved 2026-08-30 weekly shift-planning slice
 surfaces: pino-core, pino-team-os

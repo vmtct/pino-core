@@ -47,7 +47,7 @@ Governance version: **2026-08-17**
 | `workforce-staff-onboarding` — Workforce Staff Onboarding | [APPROVED](./proposals/workforce-staff-onboarding.md) | PARTIAL | COMPLETE | **IMPLEMENTING** | [READY_FOR_CODEX](./approved/workforce-staff-onboarding-runtime-handoff-v1.md) |
 | `workforce-staff-records` — Workforce Staff Records | [APPROVED](./approved/workforce-staff-records.md) | PARTIAL | COMPLETE | **READY_FOR_CODEX** | [READY_FOR_CODEX](./approved/workforce-staff-records-runtime-handoff-v1.md) |
 | `workforce-timekeeping` — Workforce Timekeeping | [APPROVED](./approved/workforce-timekeeping.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/workforce-timekeeping-runtime-handoff-v1.md) |
-| `workforce-weekly-shift-planning` — Workforce Weekly Shift Planning | [APPROVED](./approved/workforce-weekly-shift-planning.md) | PARTIAL | COMPLETE | **IMPLEMENTING** | [READY_FOR_CODEX](./approved/workforce-weekly-shift-planning-runtime-handoff-v1.md) |
+| `workforce-weekly-shift-planning` — Workforce Weekly Shift Planning | [APPROVED](./approved/workforce-weekly-shift-planning.md) | IMPLEMENTED | COMPLETE | **LOCAL_INTEGRATED** | [READY_FOR_CODEX](./approved/workforce-weekly-shift-planning-runtime-handoff-v1.md) |
 
 ## Delivery rule
 
