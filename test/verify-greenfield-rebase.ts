@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0053_piner_handoff_session.sql");
+assert.equal(migrationNames.at(-1), "0054_pinoria_companion_ritual_runtime.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -21,7 +21,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0053 and representative upgrade paths through Pinoria Companion Hatch and Piner handoff session authority.");
+console.log("Verified fresh 0001..0054 and representative upgrade paths through Piner handoff session authority and Pinoria Companion ritual runtime.");
 
 function verifyPopulatedLearningOwnerUpgrade() {
   const db = new DatabaseSync(":memory:");
