@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0057_pinoria_companion_readiness.sql");
+assert.equal(migrationNames.at(-1), "0058_pinoria_wish_release_phase.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -15,6 +15,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 verifyFreshChain();
 verifyRitualPermissionRegistryReconcile();
 verifyCompanionReadinessResourceUpgrade();
+verifyWishReleasePhaseUpgrade();
 verifyRepresentativeUpgrade();
 verifyPostA0Upgrade();
 verifyPopulatedA2Upgrade();
@@ -23,7 +24,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0057 and representative upgrade paths through Pinoria Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0058 and representative upgrade paths through Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifyPopulatedLearningOwnerUpgrade() {
   const db = new DatabaseSync(":memory:");
@@ -95,6 +96,22 @@ function verifyCompanionReadinessResourceUpgrade() {
   db.close();
 }
 
+function verifyWishReleasePhaseUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0057_pinoria_companion_readiness.sql")) db.exec(requiredMigration(name));
+  const bearer="00000000-0000-7000-8000-000000009961";
+  const set="00000000-0000-7000-8000-000000009962";
+  const banner="00000000-0000-7000-8000-000000009963";
+  const at="2026-08-30T00:00:00.000Z";
+  db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version) VALUES(?,'release-upgrade-bearer','Release Upgrade Bearer','Keeper','ACTIVE',?,?,1)`).run(bearer,at,at);
+  db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version) VALUES(?,'release-upgrade-set',?,'Release Upgrade Set','ACTIVE',?,?,1)`).run(set,bearer,at,at);
+  db.prepare(`INSERT INTO pinoria_wish_banners(id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,created_at,updated_at,version) VALUES(?,'release-upgrade-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','DRAFT','2026-09-01T00:00:00.000Z','2026-09-15T00:00:00.000Z',?,?,1)`).run(banner,bearer,set,at,at);
+  db.exec(requiredMigration("0058_pinoria_wish_release_phase.sql"));
+  assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name='pinoria_wish_release_phases'"),1);
+  assert.deepEqual({...db.prepare(`SELECT release_phase_id,featured_slot,release_role FROM pinoria_wish_banners WHERE id=?`).get(banner)},{release_phase_id:null,featured_slot:null,release_role:null});
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  db.close();
+}
 function verifyRepresentativeUpgrade() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames.filter((name) => name < "0017")) db.exec(requiredMigration(name));

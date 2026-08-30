@@ -1,6 +1,7 @@
 import type { FounderActorContext } from "../../app/request-context";
 import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
+import { FounderWishReleasePhaseService, type WishReleaseRole } from "../../modules/wish/application/founder-wish-release-phase-service";
 import { FounderWishCatalogService } from "../../modules/wish/application/founder-wish-catalog-service";
 import { FounderWishRuleService } from "../../modules/wish/application/founder-wish-rule-service";
 import { FounderPinoriaActivityService, type PinoriaActivityDraftInput } from "../../modules/pinoria/application/founder-pinoria-activity-service";
@@ -17,7 +18,7 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
-    const wish=new FounderWishBannerService(env.DB),catalog=new FounderWishCatalogService(env.DB),rules=new FounderWishRuleService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB);
+    const wish=new FounderWishBannerService(env.DB),releasePhases=new FounderWishReleasePhaseService(env.DB),catalog=new FounderWishCatalogService(env.DB),rules=new FounderWishRuleService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB);
     if(method==="GET"&&path==="pinoria/companions/species")return ok(await companions.listSpecies(),context.requestId);
     if(method==="POST"&&path==="pinoria/companions/species")return created(await companions.createSpecies(context,companionSpeciesInput(body)),context.requestId);
     const companionSpecies=/^pinoria\/companions\/species\/([0-9a-f-]{36})(?:\/(activate|archive))?$/.exec(path);
@@ -54,6 +55,15 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
     if(method==="POST"&&rule?.[2]==="simulate")return ok(await rules.simulate(ruleId(rule[1]!),optionalInteger(body.pullCount,50_000),optionalInteger(body.seed,20260830)),context.requestId);
     if(method==="POST"&&rule?.[2]==="publish")return ok(await rules.publish(context,ruleId(rule[1]!),requiredInteger(body.expectedVersion)),context.requestId);
     if(method==="POST"&&rule?.[2]==="retire")return ok(await rules.retire(context,ruleId(rule[1]!),requiredInteger(body.expectedVersion)),context.requestId);
+    if(method==="GET"&&path==="pinoria/wish/release-phases")return ok(await releasePhases.list(),context.requestId);
+    if(method==="POST"&&path==="pinoria/wish/release-phases")return created(await releasePhases.createDraft(context,releasePhaseDraftInput(body)),context.requestId);
+    const releasePhase=/^pinoria\/wish\/release-phases\/([0-9a-f-]{36})(?:\/(validation|publish|retire|assign))?$/.exec(path);
+    if(method==="GET"&&releasePhase&&!releasePhase[2])return ok(await releasePhases.get(releasePhaseId(releasePhase[1]!)),context.requestId);
+    if(method==="PATCH"&&releasePhase&&!releasePhase[2])return ok(await releasePhases.updateDraft(context,releasePhaseId(releasePhase[1]!),requiredInteger(body.expectedVersion),releasePhaseEditInput(body)),context.requestId);
+    if(method==="GET"&&releasePhase?.[2]==="validation")return ok(await releasePhases.validateDraft(releasePhaseId(releasePhase[1]!)),context.requestId);
+    if(method==="POST"&&releasePhase?.[2]==="publish")return ok(await releasePhases.publish(context,releasePhaseId(releasePhase[1]!),requiredInteger(body.expectedVersion)),context.requestId);
+    if(method==="POST"&&releasePhase?.[2]==="retire")return ok(await releasePhases.retire(context,releasePhaseId(releasePhase[1]!),requiredInteger(body.expectedVersion)),context.requestId);
+    if(method==="POST"&&releasePhase?.[2]==="assign")return ok(await releasePhases.assignBanner(context,releasePhaseId(releasePhase[1]!),{bannerId:bannerId(requiredString(body.bannerId)),expectedBannerVersion:requiredInteger(body.expectedBannerVersion),featuredSlot:requiredInteger(body.featuredSlot),releaseRole:releaseRole(body.releaseRole)}),context.requestId);
     if(method==="GET"&&path==="pinoria/wish/banners")return ok(await wish.list(),context.requestId);
     if(method==="POST"&&path==="pinoria/wish/banners")return created(await wish.createDraft(context,createDraftInput(body)),context.requestId);
     const validation=/^pinoria\/wish\/banners\/([0-9a-f-]{36})\/validation$/.exec(path);
@@ -93,6 +103,9 @@ function variantDraftInput(body:Record<string,unknown>){return{key:requiredStrin
 function variantEditInput(body:Record<string,unknown>){return{displayName:requiredString(body.displayName),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}
 function ruleDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),displayName:requiredString(body.displayName),definition:objectBody(body.definition)}}
 function ruleEditInput(body:Record<string,unknown>){return{displayName:requiredString(body.displayName),definition:objectBody(body.definition)}}
+function releasePhaseDraftInput(body:Record<string,unknown>){return{phaseKey:requiredString(body.phaseKey),familyKey:requiredString(body.familyKey),startsAt:requiredString(body.startsAt),endsAt:requiredString(body.endsAt),rulesVersion:requiredString(body.rulesVersion),...(body.maxFeaturedSlots===undefined?{}:{maxFeaturedSlots:requiredInteger(body.maxFeaturedSlots)})};}
+function releasePhaseEditInput(body:Record<string,unknown>){return{familyKey:requiredString(body.familyKey),startsAt:requiredString(body.startsAt),endsAt:requiredString(body.endsAt),rulesVersion:requiredString(body.rulesVersion),...(body.maxFeaturedSlots===undefined?{}:{maxFeaturedSlots:requiredInteger(body.maxFeaturedSlots)})};}
+function releaseRole(value:unknown):WishReleaseRole{const role=requiredString(value);if(role!=="NEW"&&role!=="RERUN"&&role!=="SEASONAL")invalid("Wish release role is invalid");return role;}
 function createDraftInput(body:Record<string,unknown>){
   const pools=objectBody(body.pools);
   return {
@@ -132,6 +145,7 @@ function positiveNumber(value:unknown):number{if(typeof value!=="number"||!Numbe
 function optionalInteger(value:unknown,fallback:number):number{return value===undefined?fallback:requiredInteger(value);}
 function ruleId(value:string){return parseCanonicalId<"pinoria_wish_rule">(value);}
 function bannerId(value:string){return parseCanonicalId<"pinoria_wish_banner">(value);}
+function releasePhaseId(value:string){return parseCanonicalId<"pinoria_wish_release_phase">(value);}
 function ok(data:unknown,requestId:string):FounderResponse{return{status:200,body:{data},requestId};}
 function created(data:unknown,requestId:string):FounderResponse{return{status:201,body:{data},requestId};}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}

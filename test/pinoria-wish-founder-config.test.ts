@@ -92,6 +92,65 @@ describe("Founder Pinoria Wish banner publishing",()=>{
     const lifecycle=await db.prepare(`SELECT action FROM pinoria_activity_lifecycle_events WHERE activity_id=? ORDER BY created_at,id`).bind(draft.id).all<{action:string}>();expect(lifecycle.results.map(row=>row.action)).toEqual(["EDIT","SCHEDULE","ACTIVATE","RETIRE"]);
     const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? AND action LIKE 'PINORIA_ACTIVITY_%' ORDER BY occurred_at,id`).bind(draft.id).all<{action:string}>();expect(audits.results.map(row=>row.action)).toEqual(expect.arrayContaining(["PINORIA_ACTIVITY_DRAFT_CREATED","PINORIA_ACTIVITY_DRAFT_EDITED","PINORIA_ACTIVITY_SCHEDULED","PINORIA_ACTIVITY_ACTIVATED","PINORIA_ACTIVITY_RETIRED"]));
   });
+  it("publishes two featured banners in one canonical release phase and rejects phase violations",async()=>{
+    const phaseCreated=await call({method:"POST",path:"pinoria/wish/release-phases",body:{phaseKey:"mid-autumn-founder-phase",familyKey:"LIMITED_WARDROBE",startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z",rulesVersion:"pinoria-wish-v1-draft",maxFeaturedSlots:2}});
+    expect(phaseCreated.status).toBe(201);
+    const phase=data<{id:CanonicalId<"pinoria_wish_release_phase">;status:string;version:number;rulesHash:string;maxFeaturedSlots:number}>(phaseCreated);
+    expect(phase).toMatchObject({status:"DRAFT",version:1,maxFeaturedSlots:2});
+    expect(phase.rulesHash).toMatch(/^[0-9a-f]{64}$/);
+    const validation=await call({method:"GET",path:`pinoria/wish/release-phases/${phase.id}/validation`});
+    expect(data<Record<string,unknown>>(validation)).toMatchObject({valid:true,issues:[]});
+    const published=await call({method:"POST",path:`pinoria/wish/release-phases/${phase.id}/publish`,body:{expectedVersion:1}});
+    expect(data<Record<string,unknown>>(published)).toMatchObject({status:"PUBLISHED",version:2});
+
+    const overlapping=data<{id:CanonicalId<"pinoria_wish_release_phase">}>(await call({method:"POST",path:"pinoria/wish/release-phases",body:{phaseKey:"mid-autumn-founder-overlap",familyKey:"LIMITED_WARDROBE",startsAt:"2026-09-01T00:00:00.000Z",endsAt:"2026-10-15T00:00:00.000Z",rulesVersion:"pinoria-wish-v1-draft",maxFeaturedSlots:2}}));
+    const overlapPublish=await call({method:"POST",path:`pinoria/wish/release-phases/${overlapping.id}/publish`,body:{expectedVersion:1}});
+    expect(overlapPublish).toMatchObject({status:409,body:{error:{code:"PINORIA_WISH_RELEASE_PHASE_WINDOW_OVERLAP"}}});
+
+    const mismatched=data<{id:CanonicalId<"pinoria_wish_banner">}>(await call({method:"POST",path:"pinoria/wish/banners",body:draftBody("mid-autumn-mismatched-window","LIMITED_WARDROBE")}));
+    await db.prepare(`UPDATE pinoria_wish_banners SET release_phase_id=?,featured_slot=1,release_role='NEW',ends_at='2026-09-30T00:00:00.000Z' WHERE id=?`).bind(phase.id,mismatched.id).run();
+    const mismatchSchedule=await call({method:"POST",path:`pinoria/wish/banners/${mismatched.id}/schedule`,body:{expectedVersion:1}});
+    expect(mismatchSchedule).toMatchObject({status:409,body:{error:{code:"PINORIA_WISH_BANNER_INVALID_STATE"}}});
+    await db.prepare(`UPDATE pinoria_wish_banners SET release_phase_id=NULL,featured_slot=NULL,release_role=NULL WHERE id=?`).bind(mismatched.id).run();
+
+    const first=data<{id:CanonicalId<"pinoria_wish_banner">}>(await call({method:"POST",path:"pinoria/wish/banners",body:{...draftBody("mid-autumn-slot-1","TEMP_FAMILY_A"),startsAt:"2026-07-01T00:00:00.000Z",endsAt:"2026-07-15T00:00:00.000Z"}}));
+    const second=data<{id:CanonicalId<"pinoria_wish_banner">}>(await call({method:"POST",path:"pinoria/wish/banners",body:{...draftBody("mid-autumn-slot-2","TEMP_FAMILY_B"),startsAt:"2026-07-15T00:00:00.000Z",endsAt:"2026-07-30T00:00:00.000Z"}}));
+    const firstAssigned=await call({method:"POST",path:`pinoria/wish/release-phases/${phase.id}/assign`,body:{bannerId:first.id,expectedBannerVersion:1,featuredSlot:1,releaseRole:"NEW"}});
+    expect(firstAssigned.status).toBe(200);
+    expect(data<{slots:Array<Record<string,unknown>>}>(firstAssigned).slots).toContainEqual(expect.objectContaining({bannerId:first.id,featuredSlot:1,releaseRole:"NEW",status:"DRAFT"}));
+    const secondAssigned=await call({method:"POST",path:`pinoria/wish/release-phases/${phase.id}/assign`,body:{bannerId:second.id,expectedBannerVersion:1,featuredSlot:2,releaseRole:"RERUN"}});
+    expect(data<{slots:Array<Record<string,unknown>>}>(secondAssigned).slots).toEqual(expect.arrayContaining([
+      expect.objectContaining({bannerId:first.id,featuredSlot:1}),
+      expect.objectContaining({bannerId:second.id,featuredSlot:2,releaseRole:"RERUN"}),
+    ]));
+
+    const third=data<{id:CanonicalId<"pinoria_wish_banner">}>(await call({method:"POST",path:"pinoria/wish/banners",body:draftBody("mid-autumn-slot-3","TEMP_FAMILY_C")}));
+    const slotThree=await call({method:"POST",path:`pinoria/wish/release-phases/${phase.id}/assign`,body:{bannerId:third.id,expectedBannerVersion:1,featuredSlot:3,releaseRole:"SEASONAL"}});
+    expect(slotThree).toMatchObject({status:409,body:{error:{code:"PINORIA_WISH_RELEASE_PHASE_SLOT_OCCUPIED"}}});
+    const duplicate=data<{id:CanonicalId<"pinoria_wish_banner">}>(await call({method:"POST",path:"pinoria/wish/banners",body:draftBody("mid-autumn-slot-2-duplicate","TEMP_FAMILY_D")}));
+    const duplicateSlot=await call({method:"POST",path:`pinoria/wish/release-phases/${phase.id}/assign`,body:{bannerId:duplicate.id,expectedBannerVersion:1,featuredSlot:2,releaseRole:"SEASONAL"}});
+    expect(duplicateSlot).toMatchObject({status:409,body:{error:{code:"PINORIA_WISH_RELEASE_PHASE_SLOT_OCCUPIED"}}});
+
+    for(const banner of [first,second]){
+      const scheduled=await call({method:"POST",path:`pinoria/wish/banners/${banner.id}/schedule`,body:{expectedVersion:2}});
+      expect(data<Record<string,unknown>>(scheduled)).toMatchObject({status:"SCHEDULED",version:3,releasePhaseId:phase.id});
+      const activated=await call({method:"POST",path:`pinoria/wish/banners/${banner.id}/activate`,body:{expectedVersion:3}});
+      expect(data<Record<string,unknown>>(activated)).toMatchObject({status:"ACTIVE",version:4,releasePhaseId:phase.id});
+    }
+    const active=await new PinoriaWishQueryService(db).listActiveBanners("LIMITED_WARDROBE");
+    expect(active.map((banner)=>banner.id)).toEqual([first.id,second.id]);
+    expect(active.map((banner)=>banner.releasePhase)).toEqual([
+      {key:"mid-autumn-founder-phase",featuredSlot:1,releaseRole:"NEW"},
+      {key:"mid-autumn-founder-phase",featuredSlot:2,releaseRole:"RERUN"},
+    ]);
+
+    for(const banner of [first,second]){
+      const retired=await call({method:"POST",path:`pinoria/wish/banners/${banner.id}/retire`,body:{expectedVersion:4}});
+      expect(data<Record<string,unknown>>(retired)).toMatchObject({status:"RETIRED",version:5});
+    }
+    const retiredPhase=await call({method:"POST",path:`pinoria/wish/release-phases/${phase.id}/retire`,body:{expectedVersion:2}});
+    expect(data<Record<string,unknown>>(retiredPhase)).toMatchObject({status:"RETIRED",version:3});
+  });
   it("rejects stale lifecycle commands and overlapping published windows",async()=>{
     const first=data<{id:CanonicalId<"pinoria_wish_banner">}>(await call({method:"POST",path:"pinoria/wish/banners",body:draftBody("aerin-founder-overlap-a","OVERLAP_TEST")}));
     expect((await call({method:"POST",path:`pinoria/wish/banners/${first.id}/schedule`,body:{expectedVersion:1}})).status).toBe(200);

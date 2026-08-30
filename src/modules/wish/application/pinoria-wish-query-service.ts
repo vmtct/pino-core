@@ -11,7 +11,7 @@ import {
 import { loadWishRules } from "./wish-rules-registry";
 
 interface BannerPresentationRow {
-  id:string;rules_version:string;definition_snapshot_json:string;definition_hash:string;
+  id:string;rules_version:string;definition_snapshot_json:string;definition_hash:string;phase_key:string|null;featured_slot:number|null;release_role:string|null;
 }
 interface HistoryRow {
   id: string;
@@ -38,7 +38,7 @@ export class PinoriaWishQueryService {
     const at = this.clock().toISOString();
     const rows = (await this.db.prepare(`${bannerSelect()}
       WHERE b.family_key=? AND b.status='ACTIVE' AND b.starts_at<=? AND ?<b.ends_at
-      ORDER BY b.starts_at,b.id
+      ORDER BY COALESCE(b.featured_slot,99),b.starts_at,b.id
     `).bind(familyKey,at,at).all<BannerPresentationRow>()).results;
     return Promise.all(rows.map((row)=>this.projectBanner(row)));
   }
@@ -118,6 +118,7 @@ export class PinoriaWishQueryService {
     return {
       id:parseCanonicalId<"pinoria_wish_banner">(row.id),
       key:p.banner.key,displayName:p.banner.displayName,familyKey:snapshot.definition.familyId,
+      releasePhase:row.phase_key?{key:row.phase_key,featuredSlot:row.featured_slot,releaseRole:row.release_role}:null,
       startsAt:p.banner.startsAt,endsAt:p.banner.endsAt,storyHook:p.banner.storyHook,
       heroAssetKey:p.banner.heroAssetKey,regionKey:p.banner.regionKey,
       bearer:{id:parseCanonicalId<"pinoria_wish_bearer">(snapshot.definition.bearerId),...p.bearer},
@@ -172,7 +173,7 @@ function pityProjection(state:WishState,rules:WishRules) {
   };
 }
 function bannerSelect(){
-  return `SELECT b.id,b.rules_version,b.definition_snapshot_json,b.definition_hash FROM pinoria_wish_banners b`;
+  return `SELECT b.id,b.rules_version,b.definition_snapshot_json,b.definition_hash,p.phase_key,b.featured_slot,b.release_role FROM pinoria_wish_banners b LEFT JOIN pinoria_wish_release_phases p ON p.id=b.release_phase_id`;
 }
 
 function signaturePieceIds(set:{headwearId:string;wingsId:string;outfitId:string}) {
