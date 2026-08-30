@@ -1,0 +1,184 @@
+name: Pinoria Wish 0058 Staging Evidence
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: pinoria-wish-0058-staging-evidence
+  cancel-in-progress: false
+
+jobs:
+  evidence:
+    if: github.event.issue.title == '[GPT] Pinoria Wish 0058 staging evidence' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      D1_DATABASE_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+      D1_DATABASE_NAME: pino-core-staging
+      TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
+      CENTER_ID: 019d1000-0001-7000-8000-000000000001
+    steps:
+      - name: Validate governed staging request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail_request() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_0058_STAGING: **REJECTED**\n\n$1\n\nNo staging mutation was authorized. Production was not accessed."
+            exit 1
+          }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail_request "Issue body must contain exactly one CORE_SHA line."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          grep -Eq '^CONFIRM:[[:space:]]*MATERIALIZE_PINORIA_WISH_0058_STAGING_EVIDENCE[[:space:]]*$' <<<"$ISSUE_BODY" || fail_request "Missing explicit confirmation."
+          main_sha="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || fail_request "Cannot resolve main."
+          [ "$core_sha" = "$main_sha" ] || fail_request "Requested SHA is not current main."
+          ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || fail_request "Cannot read main CI."
+          jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha and .conclusion=="success")] | length >= 1' <<<"$ci" >/dev/null || fail_request "No successful main CI exists for requested SHA."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out exact governed source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install and verify probe source
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run types
+          npx eslint ops/pinoria-wish-release-phase-staging-evidence.ts
+
+      - name: Preflight staging migration head
+        id: migration
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_0058_STAGING: **FAIL_SAFE**\n\n$1\n\nNo staging deploy or Wish fixture mutation was started. This workflow does not apply cross-stream migrations. Production was not accessed."
+            exit 1
+          }
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "CLOUDFLARE_API_TOKEN is unavailable."
+          api="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query"
+          payload="$(jq -n --arg sql "SELECT COALESCE((SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1),'') AS latest_migration, (SELECT COUNT(*) FROM d1_migrations WHERE name='0058_pinoria_wish_release_phase.sql') AS wish_0058_applied;" '{sql:$sql}')"
+          out="$RUNNER_TEMP/wish-0058-preflight.json"
+          code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" \
+            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H 'Content-Type: application/json' --data "$payload")" || fail "Staging D1 preflight transport failed."
+          [ "$code" = "200" ] || fail "Staging D1 preflight returned HTTP ${code}."
+          jq -e '.success == true and all(.result[]; .success == true)' "$out" >/dev/null || fail "Staging D1 preflight returned a non-success result."
+          state="$(jq -c '[.result[].results[]?][0]' "$out")"
+          latest="$(jq -r '.latest_migration // ""' <<<"$state")"
+          [ "$latest" = "0059_workforce_staff_pin_rotation.sql" ] || fail "Canonical staging schema is not yet aligned with current main. Expected 0059, found ${latest:-EMPTY}. Let the Workforce migration owner advance staging before Wish evidence."
+          [ "$(jq -r '.wish_0058_applied // 0' <<<"$state")" = "1" ] || fail "Wish migration 0058 is missing from the canonical staging ledger."
+
+      - name: Verify staging schema post-state
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query"
+          query() {
+            local sql="$1" out="$2"
+            payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
+            code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" \
+              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H 'Content-Type: application/json' --data "$payload")"
+            [ "$code" = "200" ]
+            jq -e '.success == true and all(.result[]; .success == true)' "$out" >/dev/null
+          }
+          state="$RUNNER_TEMP/wish-0058-post-state.json"
+          query "SELECT COALESCE((SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1),'') AS latest_migration, (SELECT COUNT(*) FROM d1_migrations WHERE name='0058_pinoria_wish_release_phase.sql') AS wish_0058_applied, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='pinoria_wish_release_phases') AS release_phase_table;" "$state"
+          row="$(jq -c '[.result[].results[]?][0]' "$state")"
+          [ "$(jq -r '.latest_migration // ""' <<<"$row")" = "0059_workforce_staff_pin_rotation.sql" ]
+          [ "$(jq -r '.wish_0058_applied // 0' <<<"$row")" = "1" ]
+          [ "$(jq -r '.release_phase_table // 0' <<<"$row")" = "1" ]
+          fk="$RUNNER_TEMP/wish-0058-fk.json"
+          query "PRAGMA foreign_key_check;" "$fk"
+          [ "$(jq '[.result[].results[]?] | length' "$fk")" = "0" ]
+
+      - name: Deploy exact Core SHA to canonical staging Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          npm run deploy:staging
+
+      - name: Materialize and verify Core Wish 0058 evidence
+        id: core_evidence
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/wish-0058-core-evidence.log"
+          npx tsx ops/pinoria-wish-release-phase-staging-evidence.ts | tee "$out"
+          result="$(grep -E '^\{.*"status":"PASS".*\}$' "$out" | tail -n1)"
+          [ -n "$result" ]
+          jq -e '.status=="PASS" and (.bannerIds|length)==2 and (.featuredSlots==[1,2])' <<<"$result" >/dev/null
+          echo "phase_id=$(jq -r '.phaseId' <<<"$result")" >> "$GITHUB_OUTPUT"
+          echo "phase_key=$(jq -r '.phaseKey' <<<"$result")" >> "$GITHUB_OUTPUT"
+          echo "banner_one=$(jq -r '.bannerIds[0]' <<<"$result")" >> "$GITHUB_OUTPUT"
+          echo "banner_two=$(jq -r '.bannerIds[1]' <<<"$result")" >> "$GITHUB_OUTPUT"
+          echo "student_id=$(jq -r '.studentProfileId' <<<"$result")" >> "$GITHUB_OUTPUT"
+          echo "core_draw_id=$(jq -r '.drawId' <<<"$result")" >> "$GITHUB_OUTPUT"
+
+      - name: Verify live Team staging TOS projection and draw
+        id: team_evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          one="${{ steps.core_evidence.outputs.banner_one }}"
+          two="${{ steps.core_evidence.outputs.banner_two }}"
+          student="${{ steps.core_evidence.outputs.student_id }}"
+          active="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/banners/active?centerId=${CENTER_ID}&familyKey=LIMITED_WARDROBE")"
+          jq -e --arg phase "${{ steps.core_evidence.outputs.phase_key }}" '
+            (.data|length)==2 and
+            ([.data[].releasePhase.featuredSlot]|sort)==[1,2] and
+            all(.data[]; .releasePhase.key==$phase and .rulesVersion=="pinoria-wish-v1-draft")
+          ' <<<"$active" >/dev/null
+          state_one_before="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${one}")"
+          state_two_before="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${two}")"
+          [ "$(jq -S -c '.data.pity' <<<"$state_one_before")" = "$(jq -S -c '.data.pity' <<<"$state_two_before")" ]
+          request="$(jq -n --arg center "$CENTER_ID" --arg student "$student" --arg banner "$two" '{centerId:$center,studentProfileId:$student,bannerId:$banner,count:1}')"
+          first="$(curl -fsS -X POST "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/draw" \
+            -H 'content-type: application/json' -H 'idempotency-key: wish-0058-team-staging-draw-v1' --data "$request")"
+          replay="$(curl -fsS -X POST "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/draw" \
+            -H 'content-type: application/json' -H 'idempotency-key: wish-0058-team-staging-draw-v1' --data "$request")"
+          [ "$(jq -S -c '.data' <<<"$first")" = "$(jq -S -c '.data' <<<"$replay")" ]
+          team_draw_id="$(jq -r '.data.drawId' <<<"$first")"
+          [ -n "$team_draw_id" ] && [ "$team_draw_id" != "null" ]
+          state_one_after="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${one}")"
+          state_two_after="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${two}")"
+          [ "$(jq -S -c '.data.pity' <<<"$state_one_after")" = "$(jq -S -c '.data.pity' <<<"$state_two_after")" ]
+          echo "team_draw_id=$team_draw_id" >> "$GITHUB_OUTPUT"
+          echo "energy_seed_balance=$(jq -r '.data.energySeedBalanceAfter' <<<"$first")" >> "$GITHUB_OUTPUT"
+
+      - name: Report PASS
+        if: success()
+        shell: bash
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_0058_STAGING: **PASS**\n\n- Core SHA: \`${{ steps.gate.outputs.core_sha }}\`\n- Canonical staging migration head: \`0059_workforce_staff_pin_rotation.sql\`\n- Wish migration \`0058_pinoria_wish_release_phase.sql\`: verified applied before this workflow\n- Release phase: \`${{ steps.core_evidence.outputs.phase_key }}\` (2 featured slots)\n- Slot 1 banner: \`${{ steps.core_evidence.outputs.banner_one }}\`\n- Slot 2 banner: \`${{ steps.core_evidence.outputs.banner_two }}\`\n- Core transport draw: \`${{ steps.core_evidence.outputs.core_draw_id }}\`\n- Team staging TOS draw: \`${{ steps.team_evidence.outputs.team_draw_id }}\`\n- Team draw replay: idempotent\n- Shared family pity: same projection across slot 1 and slot 2 before/after Team draw\n- Energy Seeds after Team draw: ${{ steps.team_evidence.outputs.energy_seed_balance }}\n- This workflow applied no migration and did not access or mutate production."
+
+      - name: Report failure
+        if: failure()
+        shell: bash
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_0058_STAGING: **FAIL_SAFE**\n\nThe governed staging sequence did not fully verify. This workflow never applies migrations; depending on the failed step, an exact-SHA staging deploy or bounded synthetic Wish fixture rows may already exist. Re-runs are designed to be idempotent and drift-guarded. Production was not accessed or mutated." || true
