@@ -48,6 +48,10 @@ jobs:
           set -euo pipefail
           [ -n "${D1_READ_TOKEN:-}" ] || { echo "D1_READ_TOKEN_UNAVAILABLE"; exit 1; }
           read -r -d '' sql <<SQL || true
+          SELECT 'ACTOR' kind,u.id,i.provider_subject ref1,r.role_key ref2,GROUP_CONCAT(p.permission_key, ',') ref3 FROM access_users u JOIN access_user_external_identities i ON i.user_id=u.id JOIN access_role_assignments a ON a.user_id=u.id AND a.status='active' JOIN access_roles r ON r.id=a.role_id AND r.status='active' JOIN access_role_permissions rp ON rp.role_id=r.id JOIN access_permissions p ON p.id=rp.permission_id WHERE u.id='019d2000-0020-7000-8000-000000000001' AND u.status='active' GROUP BY u.id,i.provider_subject,r.role_key;
+          SELECT 'PARENT' kind,p.id,p.status ref1,CASE WHEN EXISTS(SELECT 1 FROM parent_contact_identifiers c WHERE c.parent_user_id=p.id AND c.identifier_type='PHONE' AND c.retired_at IS NULL) THEN 'PHONE_PRESENT' ELSE 'PHONE_MISSING' END ref2 FROM parent_users p WHERE p.id='019d2000-0002-7000-8000-000000000001';
+          SELECT 'GUARDIAN' kind,g.id,g.status ref1,g.student_id ref2 FROM guardian_relationships g WHERE g.parent_user_id='019d2000-0002-7000-8000-000000000001' AND g.student_id='019d2000-0001-7000-8000-000000000001';
+          SELECT 'CREDENTIAL' kind,parent_user_id id,status ref1,CAST(must_change AS TEXT) ref2,CAST(credential_version AS TEXT) ref3 FROM parent_pin_credentials WHERE parent_user_id='019d2000-0002-7000-8000-000000000001';
           SELECT 'HOUSE' kind,id,student_id ref1,joined_at ref2,source_attendance_id ref3 FROM house_memberships WHERE student_id='${STUDENT_ID}';
           SELECT 'PASS' kind,id,pass_class ref1,path_program_id ref2,valid_from ref3,valid_until_exclusive ref4,revoked_at ref5 FROM open_studio_passes WHERE owner_student_profile_id='${STUDENT_ID}' ORDER BY issued_at DESC;
           SELECT 'LISTING' kind,l.id,s.path_program_id ref1,l.status ref2,l.experience_type ref3,s.status ref4,s.scheduled_starts_at ref5,s.scheduled_ends_at ref6,l.booking_opens_at ref7,l.booking_closes_at ref8 FROM open_studio_listings l JOIN sessions s ON s.id=l.session_id WHERE l.status='PUBLISHED' ORDER BY s.scheduled_starts_at;
