@@ -60,6 +60,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CORE_SHA"
           test -z "$(git status --porcelain)"
           npm ci
+          npm run types
+          npm run migrate:local
           npm run verify
 
       - name: Prepare synthetic planner fixture in staging
