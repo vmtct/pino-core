@@ -62,6 +62,18 @@ describe("staging Parent PIN fixture", () => {
     expect(relation?.status).toBe("ACTIVE");
   });
 
+  it("adopts an existing active staging Parent instead of duplicating the phone identity", async () => {
+    const existingParentId = "019d2000-0004-7000-8000-000000000001";
+    await env.DB.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Existing PINO Parent','ACTIVE','2026-08-30T06:00:00.000Z','2026-08-30T06:00:00.000Z',1)`).bind(existingParentId).run();
+    await env.DB.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES('019d2000-0017-7000-8000-000000000001',?,'PHONE','+84987654321',1,NULL,'2026-08-30T06:00:00.000Z',NULL)`).bind(existingParentId).run();
+    const prepared = await ensureStagingParentPinTestAccount(stagingEnv, { phone: "0987654321" });
+    expect(prepared.parentUserId).toBe(existingParentId);
+    const login = await new ParentPinService(env.DB, pepper).login(createRequestContext("staging"), { identifierType: "PHONE", identifierValue: "0987654321", pin: prepared.temporaryPin });
+    expect(login.authState).toBe("PIN_CHANGE_REQUIRED");
+    const relation = await env.DB.prepare(`SELECT status FROM guardian_relationships WHERE student_id='019d2000-0001-7000-8000-000000000001' AND parent_user_id=?`).bind(existingParentId).first<{ status: string }>();
+    expect(relation?.status).toBe("ACTIVE");
+  });
+
   it("fails closed outside staging", async () => {
     await expect(resetStagingParentPinFixture(
       { ...stagingEnv, APP_ENV: "production" } as Env,
