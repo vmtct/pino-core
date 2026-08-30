@@ -36,13 +36,15 @@ export async function resetStagingParentPinFixture(
   if (!env.PARENT_PIN_PEPPER) configurationUnavailable();
 
   const baseContext = createRequestContext(env.APP_ENV);
-  await preflightAccessRuntime(env.DB, baseContext);
-  await ensureFixtureAccess(env.DB);
+  await fixtureStage("preflight", () => preflightAccessRuntime(env.DB, baseContext));
+  await fixtureStage("access_seed", () => ensureFixtureAccess(env.DB));
 
   const access = new AccessService(env.DB);
-  const principal = await access.resolvePrincipal(fixtureIdentity());
-  await access.authorizeSurface(principal, "BO", {});
-  await access.authorize(principal, "identity.parent_pin.manage", {});
+  const principal = await fixtureStage("principal", () => access.resolvePrincipal(fixtureIdentity()));
+  await fixtureStage("authorization", async () => {
+    await access.authorizeSurface(principal, "BO", {});
+    await access.authorize(principal, "identity.parent_pin.manage", {});
+  });
   const context = {
     ...baseContext,
     actor: {
@@ -52,10 +54,10 @@ export async function resetStagingParentPinFixture(
       email: principal.email,
     },
   };
-  const result = await new ParentPinService(env.DB, env.PARENT_PIN_PEPPER).resetParentPin(
+  const result = await fixtureStage("pin_reset", () => new ParentPinService(env.DB, env.PARENT_PIN_PEPPER!).resetParentPin(
     context,
     parseCanonicalId<"parent_user">(FIXTURE_PARENT_USER_ID),
-  );
+  ));
 
   return {
     parentUserId: FIXTURE_PARENT_USER_ID,
@@ -105,6 +107,11 @@ async function ensureFixtureAccess(db: D1Database): Promise<void> {
       ON CONFLICT(id) DO UPDATE SET status='active',effective_until=NULL,removed_at=NULL,removed_by_user_id=NULL`)
       .bind(FIXTURE_ASSIGNMENT_ID, FIXTURE_USER_ID, FIXTURE_ROLE_ID, at, at),
   ]);
+}
+
+async function fixtureStage<T>(stage: string, operation: () => Promise<T>): Promise<T> {
+  try { return await operation(); }
+  catch { throw new Error(`STAGING_PARENT_PIN_FIXTURE_${stage.toUpperCase()}`); }
 }
 
 function fixtureUnavailable(): never {

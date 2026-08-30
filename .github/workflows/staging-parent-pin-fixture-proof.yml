@@ -25,7 +25,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run types
       - run: npx tsc --noEmit
-      - run: npx vitest run test/parent-pin-authentication.test.ts
+      - run: npx vitest run test/parent-pin-authentication.test.ts test/staging-parent-pin-fixture.test.ts
       - run: npm run verify:feature-contracts
       - name: Validate staging-only fixture source
         shell: bash
