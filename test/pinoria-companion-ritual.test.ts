@@ -84,7 +84,7 @@ async function seedCharacter(studentProfileId:CanonicalId<"student_profile">){co
 async function seedReadyCompanion(studentProfileId:CanonicalId<"student_profile">,species:CanonicalId<"pinoria_companion_species">,visit:CanonicalId<"student_visit">){
   const eggId=createCanonicalId<"pinoria_companion_egg">(),id=createCanonicalId<"pinoria_companion">();
   await db.batch([
-    db.prepare(`INSERT INTO pinoria_companion_eggs(id,student_profile_id,species_id,status,granted_at,ready_at,hatched_at,hatch_visit_id,source_key,version) VALUES(?,?,?,'HATCHED',?,?,?,?,?,'TEST_RITUAL_READY',2)`).bind(eggId,studentProfileId,species,at,at,at,visit),
+    db.prepare(`INSERT INTO pinoria_companion_eggs(id,student_profile_id,species_id,status,granted_at,ready_at,hatched_at,hatch_visit_id,source_key,version) VALUES(?,?,?,'HATCHED',?,?,?,?,'TEST_RITUAL_READY',2)`).bind(eggId,studentProfileId,species,at,at,at,visit),
     db.prepare(`INSERT INTO pinoria_companions(id,student_profile_id,species_id,hatched_from_egg_id,acquired_at,status) VALUES(?,?,?,?,?,'ACTIVE')`).bind(id,studentProfileId,species,eggId,at),
     db.prepare(`INSERT INTO pinoria_companion_progression(companion_id,materialization_level,state,stage_feed_count,readiness_rule_key,updated_at,version) VALUES(?,1,'READY_FOR_RITUAL',2,'FEED_2',?,1)`).bind(id,at),
   ]);return id;
