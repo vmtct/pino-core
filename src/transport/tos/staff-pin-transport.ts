@@ -10,7 +10,12 @@ export interface StaffPinResponse{status:number;body:unknown;requestId:string}
 
 export async function loginStaffPin(env:Env,input:{loginIdentifier:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>({status:200,data:await service(env).login(context,input)}));}
 export async function configureStaffPin(env:Env,identity:VerifiedAccessIdentity,input:{userId:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>{const access=new AccessService(env.DB),principal=await access.resolvePrincipal(identity);return{status:200,data:await service(env).configure(context,access,principal,{userId:parseCanonicalId<"access_user">(input.userId),pin:input.pin})};});}
-export async function resolveStaffPin(env:Env,token:string):Promise<StaffPinResponse>{return respond(env,async()=>({status:200,data:await service(env).resolve(token)}));}
+export async function resolveStaffPin(env:Env,token:string):Promise<StaffPinResponse>{
+  return respond(env,async()=>{
+    const principal=await service(env).resolve(token);
+    return{status:200,data:principal};
+  });
+}
 export async function logoutStaffPin(env:Env,token:string):Promise<StaffPinResponse>{return respond(env,async()=>{await service(env).revoke(token);return{status:204,data:null};});}
 
 function service(env:Env){const pepper=env.STAFF_PIN_PEPPER;if(typeof pepper!=="string"||pepper.length<32)throw new DomainError({code:ErrorCode.AccessStaffPinConfigurationUnavailable,message:"Staff PIN authentication is unavailable",category:"infrastructure",httpStatus:503});return new StaffPinService(env.DB,pepper);}
