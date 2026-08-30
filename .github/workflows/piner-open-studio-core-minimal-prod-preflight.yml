@@ -72,6 +72,8 @@ jobs:
           api="https://api.cloudflare.com/client/v4"
           deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/pino-core/deployments" -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}")"
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          echo "CORE_PRODUCTION_VERSION_ACTUAL=$active"
+          echo "CORE_PRODUCTION_VERSION_EXPECTED=$EXPECTED_ACTIVE_CORE_VERSION"
           test "$active" = "$EXPECTED_ACTIVE_CORE_VERSION"
           echo "CORE_PRODUCTION_VERSION=$active"
           d1_api="${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
@@ -79,6 +81,8 @@ jobs:
           payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
           response="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")"
           head="$(jq -r '[.result[].results[]?][0].head // empty' <<<"$response")"
+          echo "CORE_PRODUCTION_MIGRATION_HEAD_ACTUAL=$head"
+          echo "CORE_PRODUCTION_MIGRATION_HEAD_EXPECTED=0045_syllabus_delivery_window_authority.sql"
           test "$head" = "0045_syllabus_delivery_window_authority.sql"
           echo "CORE_PRODUCTION_MIGRATION_HEAD=$head"
 
