@@ -5,7 +5,7 @@ import { ensurePermissionRegistry } from "../src/modules/access-control/applicat
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
 import { StaffRecordsService } from "../src/modules/workforce/application/staff-records-service";
 import { WorkforceShiftOperationsService } from "../src/modules/workforce/application/shift-operations-service";
-import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import type { WorkforcePlanningRequest, WorkforcePlanningResponse } from "../src/transport/workforce/workforce-planning-transport";
 
 interface ProbeEnv {
@@ -16,6 +16,8 @@ interface BootstrapRow { founder_user_id: string; normalized_email: string }
 interface RoleRow { id: string; updated_at: string }
 interface UserRow { user_id: string; provider_subject: string | null; status: string }
 interface WeekRow { id: string; center_id: string; start_date: string; end_date: string }
+interface CenterRow { id: string; status: "active" | "inactive" }
+interface TermRow { id: string; start_date: string; end_date: string }
 interface StaffRow { id: string; status: "active" | "inactive" }
 interface TemplateRow { id: string; status: "ACTIVE" | "INACTIVE" }
 
@@ -24,6 +26,11 @@ export const PLANNER_PROBE_SUBJECT = "workforce-planning-staging-probe-v1";
 const ROLE_KEY = "workforce-planning-staging-probe";
 const STAFF_LABEL = "Staging Workforce Planner Probe";
 const TEMPLATE_CODE = "staging-workforce-planner";
+const CENTER_KEY = "staging-workforce-planning-probe";
+const TERM_CODE = "staging-workforce-planning-probe";
+const WEEK_CODE = "staging-workforce-planning-probe-week";
+const WEEK_START = "2026-08-24";
+const WEEK_END = "2026-08-30";
 const PERMISSIONS = ["bo.operations.view", "team.bo.access", "workforce.assignment.assign", "workforce.plan.view"];
 const context = createRequestContext("staging");
 const platform = await getPlatformProxy<ProbeEnv>({
@@ -50,7 +57,7 @@ try {
 
   const roleId = await ensurePlannerRole(db, access, founder);
   const identity = await ensurePlannerUser(db, access, founder, roleId);
-  const week = await canonicalWeek(db);
+  const week = await ensureSyntheticWeek(db);
   const staffId = await ensureProbeStaff(db, access, founder);
   const templateId = await ensureProbeTemplate(db, access, founder, week.center_id);
   const response = await planning.executePlanning({
@@ -102,17 +109,38 @@ async function ensurePlannerUser(db: D1Database, access: AccessService, founder:
   if (!assigned) await access.assignRole(context, founder, { userId, roleId, scopeType: "GLOBAL", scopeId: null });
   return identity;
 }
-async function canonicalWeek(db: D1Database): Promise<WeekRow> {
-  const row = await db.prepare(`
-    SELECT tw.id,t.center_id,tw.start_date,tw.end_date
-    FROM term_weeks tw JOIN terms t ON t.id=tw.term_id JOIN centers c ON c.id=t.center_id
-    WHERE c.status='active'
-    ORDER BY CASE WHEN tw.start_date<=date('now') AND tw.end_date>=date('now') THEN 0 ELSE 1 END,
-             abs(julianday(tw.start_date)-julianday('now')),tw.start_date DESC,tw.id
-    LIMIT 1
-  `).first<WeekRow>();
-  assert(row, "STAGING_TERM_WEEK_MISSING");
-  return row;
+async function ensureSyntheticWeek(db: D1Database): Promise<WeekRow> {
+  const at = new Date().toISOString();
+  let center = await db.prepare(`SELECT id,status FROM centers WHERE center_key=?`).bind(CENTER_KEY).first<CenterRow>();
+  if (!center) {
+    const id = createCanonicalId<"center">();
+    await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`)
+      .bind(id, CENTER_KEY, "Staging Workforce Planning Probe", at, at).run();
+    center = { id, status: "active" };
+  } else if (center.status !== "active") {
+    await db.prepare(`UPDATE centers SET status='active',updated_at=? WHERE id=?`).bind(at, center.id).run();
+    center.status = "active";
+  }
+
+  let term = await db.prepare(`SELECT id,start_date,end_date FROM terms WHERE center_id=? AND code=?`).bind(center.id, TERM_CODE).first<TermRow>();
+  if (!term) {
+    const id = createCanonicalId<"term">();
+    await db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`)
+      .bind(id, center.id, TERM_CODE, "Staging Workforce Planning Probe", WEEK_START, WEEK_END, at, at).run();
+    term = { id, start_date: WEEK_START, end_date: WEEK_END };
+  }
+  assert(term.start_date === WEEK_START && term.end_date === WEEK_END, "STAGING_SYNTHETIC_TERM_DRIFT");
+
+  let week = await db.prepare(`SELECT tw.id,t.center_id,tw.start_date,tw.end_date FROM term_weeks tw JOIN terms t ON t.id=tw.term_id WHERE tw.term_id=? AND tw.code=?`)
+    .bind(term.id, WEEK_CODE).first<WeekRow>();
+  if (!week) {
+    const id = createCanonicalId<"term-week">();
+    await db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at) VALUES(?,?,?,1,?,?,?,?,?)`)
+      .bind(id, term.id, WEEK_CODE, WEEK_START, WEEK_END, WEEK_CODE, at, at).run();
+    week = { id, center_id: center.id, start_date: WEEK_START, end_date: WEEK_END };
+  }
+  assert(week.center_id === center.id && week.start_date === WEEK_START && week.end_date === WEEK_END, "STAGING_SYNTHETIC_WEEK_DRIFT");
+  return week;
 }
 
 async function ensureProbeStaff(db: D1Database, access: AccessService, founder: AccessPrincipal): Promise<CanonicalId<"staff_member">> {
