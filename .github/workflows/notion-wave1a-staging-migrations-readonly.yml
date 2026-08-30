@@ -101,7 +101,11 @@ jobs:
               rows="$(jq -c '[.result[].results[]?][0]' "$rows_out")"
               wallet_rows="$(jq -r '.wallet_rows // -1' <<<"$rows")"
               ledger_rows="$(jq -r '.ledger_rows // -1' <<<"$rows")"
-              fail "Staging contains applied migration names not present in the current repo migration catalog. Unexpected names: ${unexpected}. PLS drift fingerprint: tables=${table_n}, wallet_columns=${wallet_column_n}, ledger_columns=${ledger_column_n}, indexes=${index_n}, triggers=${trigger_n}, wallet_rows=${wallet_rows}, ledger_rows=${ledger_rows}."
+              [ "$wallet_rows" -le 5 ] && [ "$ledger_rows" -le 5 ] || fail "Known PLS drift contains more than five rows; bounded provenance probe refused."
+              provenance_out="$RUNNER_TEMP/pls-drift-provenance.json"
+              execute_json "SELECT 'wallet' AS row_type,student_profile_id,NULL AS ledger_id,balance,NULL AS delta,NULL AS reason,NULL AS source_system,NULL AS source_receipt_id,NULL AS balance_after,created_at,updated_at AS event_at FROM pinoria_pls_wallets UNION ALL SELECT 'ledger',student_profile_id,id,NULL,delta,reason,source_system,source_receipt_id,balance_after,created_at,earned_at FROM pinoria_pls_ledger ORDER BY row_type,created_at LIMIT 10;" "$provenance_out"
+              provenance="$(jq -c '[.result[].results[]?]' "$provenance_out")"
+              fail "Staging contains applied migration names not present in the current repo migration catalog. Unexpected names: ${unexpected}. PLS drift fingerprint: tables=${table_n}, wallet_columns=${wallet_column_n}, ledger_columns=${ledger_column_n}, indexes=${index_n}, triggers=${trigger_n}, wallet_rows=${wallet_rows}, ledger_rows=${ledger_rows}. Bounded opaque provenance: ${provenance}."
             fi
             fail "Staging contains applied migration names not present in the current repo migration catalog. Unexpected names: ${unexpected}"
           fi
