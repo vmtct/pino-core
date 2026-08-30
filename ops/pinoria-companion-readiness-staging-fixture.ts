@@ -20,7 +20,7 @@ const PATH_NAME="Pinoria Readiness Staging";
 const SYLLABUS_TITLE="Pinoria Readiness Staging Syllabus";
 const FIXTURES=[
   {localDate:"2026-08-30",starts:"14:10",ends:"14:40"},
-  {localDate:"2026-08-31",starts:"14:10",ends:"14:40"},
+  {localDate:"2026-08-30",starts:"15:10",ends:"15:40"},
 ] as const;
 const context=createRequestContext("staging");
 const platform=await getPlatformProxy<ProbeEnv>({configPath:"ops/wrangler.workforce-onboarding-staging.jsonc",remoteBindings:true,persist:false,envFiles:[]});
