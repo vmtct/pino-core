@@ -109,7 +109,8 @@ CREATE TABLE pinoria_companion_progression (
   version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
   CHECK(
     (state='GROWING' AND readiness_rule_key IS NULL)
-    OR (state='READY_FOR_RITUAL' AND readiness_rule_key IN ('FEED_2','FEED_5_AND_WATER_SIGIL'))
+    OR (state='READY_FOR_RITUAL' AND materialization_level=1 AND stage_feed_count>=2 AND readiness_rule_key='FEED_2')
+    OR (state='READY_FOR_RITUAL' AND materialization_level=2 AND stage_feed_count>=5 AND readiness_rule_key='FEED_5_AND_WATER_SIGIL')
   )
 );
 INSERT INTO pinoria_companion_progression(companion_id,materialization_level,state,stage_feed_count,readiness_rule_key,updated_at,version)
