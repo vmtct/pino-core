@@ -13,6 +13,13 @@ INSERT OR IGNORE INTO parent_users(id,display_name,status,created_at,updated_at,
   '2026-08-29T12:00:00.000Z','2026-08-29T12:00:00.000Z',1
 );
 
+INSERT OR IGNORE INTO parent_contact_identifiers(
+  id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at
+) VALUES (
+  '019d2000-0014-7000-8000-000000000001','019d2000-0002-7000-8000-000000000001',
+  'PHONE','+84900000123',1,NULL,'2026-08-29T12:00:00.000Z',NULL
+);
+
 INSERT INTO guardian_relationships(
   id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,
   effective_until_exclusive,source_registration_id,created_at,updated_at,version
