@@ -15,10 +15,20 @@ const FIXTURE_ROLE_ID = "019d2000-0022-7000-8000-000000000001";
 const FIXTURE_ASSIGNMENT_ID = "019d2000-0023-7000-8000-000000000001";
 const FIXTURE_SUBJECT = "toppi-parent-pin-staging-fixture";
 const FIXTURE_EMAIL = "toppi-parent-pin-fixture@staging.pino.invalid";
+const MANUAL_PARENT_USER_ID = "019d2000-0003-7000-8000-000000000001";
+const MANUAL_PARENT_CONTACT_ID = "019d2000-0015-7000-8000-000000000001";
+const MANUAL_GUARDIAN_RELATIONSHIP_ID = "019d2000-0016-7000-8000-000000000001";
+const MORI_STUDENT_ID = "019d2000-0001-7000-8000-000000000001";
 
 export interface StagingParentPinFixtureRequest {
   parentUserId: string;
 }
+export interface StagingParentPinTestAccountRequest { phone: string; }
+
+export interface StagingParentPinTestAccountResponse {
+  parentUserId: string; phone: string; temporaryPin: string; expiresAt: string; credentialVersion: number;
+}
+
 export interface StagingParentPinFixtureResponse {
   parentUserId: string;
   phone: string;
@@ -66,6 +76,27 @@ export async function resetStagingParentPinFixture(
     expiresAt: result.expiresAt,
     credentialVersion: result.credentialVersion,
   };
+}
+
+export async function ensureStagingParentPinTestAccount(
+  env: Env, input: StagingParentPinTestAccountRequest,
+): Promise<StagingParentPinTestAccountResponse> {
+  if (env.APP_ENV !== "staging") fixtureUnavailable();
+  if (!env.PARENT_PIN_PEPPER) configurationUnavailable();
+  const phone = normalizeStagingTestPhone(input.phone);
+  if (!phone) fixtureUnavailable();
+  await fixtureStage("manual_parent", () => ensureManualParentData(env.DB, phone));
+  await fixtureStage("permissions", () => ensureFixturePermissions(env.DB));
+  await fixtureStage("access_seed", () => ensureFixtureAccess(env.DB));
+  const access = new AccessService(env.DB);
+  const principal = await fixtureStage("principal", () => access.resolvePrincipal(fixtureIdentity()));
+  await fixtureStage("authorization", async () => {
+    await access.authorizeSurface(principal, "BO", {});
+    await access.authorize(principal, "identity.parent_pin.manage", {});
+  });
+  const context = { ...createRequestContext(env.APP_ENV), actor: { actorType: "user" as const, actorId: principal.userId, subject: principal.externalSubject, email: principal.email } };
+  const result = await fixtureStage("pin_reset", () => new ParentPinService(env.DB, env.PARENT_PIN_PEPPER!).resetParentPin(context, parseCanonicalId<"parent_user">(MANUAL_PARENT_USER_ID)));
+  return { parentUserId: MANUAL_PARENT_USER_ID, phone, temporaryPin: result.temporaryPin, expiresAt: result.expiresAt, credentialVersion: result.credentialVersion };
 }
 
 function fixtureIdentity(): VerifiedAccessIdentity {
@@ -121,6 +152,24 @@ async function ensureFixtureAccess(db: D1Database): Promise<void> {
       VALUES(?,?,?,'GLOBAL',NULL,?,NULL,'active',?,NULL,NULL,NULL)
       ON CONFLICT(id) DO UPDATE SET status='active',effective_until=NULL,removed_at=NULL,removed_by_user_id=NULL`)
       .bind(FIXTURE_ASSIGNMENT_ID, FIXTURE_USER_ID, FIXTURE_ROLE_ID, at, at),
+  ]);
+}
+
+function normalizeStagingTestPhone(value: string): string | null {
+  let digits = value.trim().replace(/\D/g, "");
+  if (/^0\d{9}$/.test(digits)) digits = `84${digits.slice(1)}`;
+  if (!/^84\d{9}$/.test(digits)) return null;
+  return `+${digits}`;
+}
+
+async function ensureManualParentData(db: D1Database, phone: string): Promise<void> {
+  const existing = await db.prepare(`SELECT parent_user_id FROM parent_contact_identifiers WHERE identifier_type='PHONE' AND normalized_value=? AND retired_at IS NULL LIMIT 1`).bind(phone).first<{ parent_user_id: string }>();
+  if (existing && existing.parent_user_id !== MANUAL_PARENT_USER_ID) throw new Error("manual staging phone conflict");
+  const at = new Date().toISOString();
+  await db.batch([
+    db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'PINO Test Parent','ACTIVE',?,?,1) ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name,status='ACTIVE',updated_at=excluded.updated_at,version=parent_users.version+1`).bind(MANUAL_PARENT_USER_ID, at, at),
+    db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,'PHONE',?,1,?,?,NULL) ON CONFLICT(id) DO UPDATE SET normalized_value=excluded.normalized_value,is_primary=1,verified_at=excluded.verified_at,retired_at=NULL`).bind(MANUAL_PARENT_CONTACT_ID, MANUAL_PARENT_USER_ID, phone, at, at),
+    db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,NULL,NULL,?,?,1) ON CONFLICT(id) DO UPDATE SET status='ACTIVE',effective_until_exclusive=NULL,updated_at=excluded.updated_at,version=guardian_relationships.version+1`).bind(MANUAL_GUARDIAN_RELATIONSHIP_ID, MORI_STUDENT_ID, MANUAL_PARENT_USER_ID, at, at, at),
   ]);
 }
 

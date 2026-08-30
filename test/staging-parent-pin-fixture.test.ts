@@ -1,8 +1,8 @@
 import { env } from "cloudflare:test";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { ParentPinService } from "../src/modules/identity/application/parent-pin-service";
-import { resetStagingParentPinFixture } from "../src/transport/integrations/staging-parent-pin-fixture-transport";
+import { ensureStagingParentPinTestAccount, resetStagingParentPinFixture } from "../src/transport/integrations/staging-parent-pin-fixture-transport";
 
 const parentUserId = "019d2000-0002-7000-8000-000000000001";
 const pepper = "staging-parent-pin-fixture-test-pepper-0001";
@@ -10,11 +10,17 @@ const stagingEnv = { DB: env.DB, APP_ENV: "staging", PARENT_PIN_PEPPER: pepper }
 
 describe("staging Parent PIN fixture", () => {
   beforeEach(async () => {
+    await env.DB.prepare(`INSERT OR IGNORE INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version)
+      VALUES('019d2000-0001-7000-8000-000000000001','Mori Cross-App',2018,6,1,'FULL_DATE','ACTIVE',NULL,'2026-08-29T12:00:00.000Z','2026-08-29T12:00:00.000Z',1)`).run();
     await env.DB.prepare(`INSERT OR IGNORE INTO parent_users(id,display_name,status,created_at,updated_at,version)
       VALUES(?, 'Mori Parent · Cross-App','ACTIVE','2026-08-29T12:00:00.000Z','2026-08-29T12:00:00.000Z',1)`).bind(parentUserId).run();
     await env.DB.prepare(`INSERT OR IGNORE INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at)
       VALUES('019d2000-0014-7000-8000-000000000001',?,'PHONE','+84900000123',1,NULL,'2026-08-29T12:00:00.000Z',NULL)`).bind(parentUserId).run();
   });
+  afterEach(async () => {
+    await env.DB.prepare(`UPDATE access_permissions SET display_label='Back Office access' WHERE permission_key='team.bo.access'`).run();
+  });
+
   it("resets through canonical Access and produces a usable temporary PIN", async () => {
     const first = await resetStagingParentPinFixture(stagingEnv, { parentUserId });
     expect(first.phone).toBe("0900000123");
@@ -43,6 +49,17 @@ describe("staging Parent PIN fixture", () => {
       ON CONFLICT(permission_key) DO UPDATE SET display_label='Drifted label'`).run();
     await expect(resetStagingParentPinFixture(stagingEnv, { parentUserId }))
       .rejects.toThrow("STAGING_PARENT_PIN_FIXTURE_PERMISSIONS");
+  });
+
+  it("creates a manual staging Parent and grants Mori access through a temporary PIN", async () => {
+    const prepared = await ensureStagingParentPinTestAccount(stagingEnv, { phone: "0912345678" });
+    expect(prepared.parentUserId).toBe("019d2000-0003-7000-8000-000000000001");
+    expect(prepared.phone).toBe("+84912345678");
+    expect(prepared.temporaryPin).toMatch(/^\d{6}$/);
+    const login = await new ParentPinService(env.DB, pepper).login(createRequestContext("staging"), { identifierType: "PHONE", identifierValue: "0912345678", pin: prepared.temporaryPin });
+    expect(login.authState).toBe("PIN_CHANGE_REQUIRED");
+    const relation = await env.DB.prepare(`SELECT status FROM guardian_relationships WHERE id='019d2000-0016-7000-8000-000000000001' AND student_id='019d2000-0001-7000-8000-000000000001' AND parent_user_id='019d2000-0003-7000-8000-000000000001'`).first<{ status: string }>();
+    expect(relation?.status).toBe("ACTIVE");
   });
 
   it("fails closed outside staging", async () => {
