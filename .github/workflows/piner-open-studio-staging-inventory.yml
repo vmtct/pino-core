@@ -1,0 +1,66 @@
+name: Piner Open Studio Staging Inventory
+
+on:
+  push:
+    branches:
+      - ops/piner-open-studio-staging-inventory-20260830
+
+permissions:
+  contents: read
+
+concurrency:
+  group: piner-open-studio-staging-inventory-20260830
+  cancel-in-progress: false
+
+jobs:
+  inventory:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      STAGING_SOURCE: 73376accd5daf03c8572d4921654895a83ef4af8
+      EXPECTED_VERSION: 65c236bb-70fa-4d23-a58c-bdf299a6cb63
+      STUDENT_ID: 019d2000-0001-7000-8000-000000000001
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.STAGING_SOURCE }}
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Assert exact active staging version
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ]
+          api="https://api.cloudflare.com/client/v4"
+          payload="$(curl -fsS "${api}/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/pino-core-staging/deployments" -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$payload" | head -1)"
+          [ "$active" = "$EXPECTED_VERSION" ] || { echo "STAGING_VERSION_DRIFT expected=$EXPECTED_VERSION actual=$active"; exit 1; }
+          echo "CORE_STAGING_VERSION=$active"
+
+      - name: Read canonical Open Studio authority only
+        shell: bash
+        run: |
+          set -euo pipefail
+          sql="SELECT 'HOUSE' kind,id,student_id ref1,joined_at ref2,source_attendance_id ref3 FROM house_memberships WHERE student_id='${STUDENT_ID}';
+          SELECT 'PASS' kind,id,pass_class ref1,path_program_id ref2,valid_from ref3,valid_until_exclusive ref4,revoked_at ref5 FROM open_studio_passes WHERE owner_student_profile_id='${STUDENT_ID}' ORDER BY issued_at DESC;
+          SELECT 'LISTING' kind,l.id,s.path_program_id ref1,l.status ref2,l.experience_type ref3,s.status ref4,s.scheduled_starts_at ref5,s.scheduled_ends_at ref6,l.booking_opens_at ref7,l.booking_closes_at ref8 FROM open_studio_listings l JOIN sessions s ON s.id=l.session_id WHERE l.status='PUBLISHED' ORDER BY s.scheduled_starts_at;"
+          npx --yes wrangler@4.122.0 d1 execute DB --config ops/wrangler.workforce-onboarding-staging.jsonc --remote --json --command "$sql" > "$RUNNER_TEMP/inventory.json"
+          rows="$(jq -c '[.[]?.results[]?]' "$RUNNER_TEMP/inventory.json")"
+          now="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+          house_count="$(jq '[.[] | select(.kind=="HOUSE")] | length' <<<"$rows")"
+          pass_count="$(jq --arg now "$now" '[.[] | select(.kind=="PASS" and .ref1=="MONTHLY_PATH" and .ref5==null and .ref3 <= $now and .ref4 > $now)] | length' <<<"$rows")"
+          future_listing_count="$(jq --arg now "$now" '[.[] | select(.kind=="LISTING" and .ref2=="PUBLISHED" and .ref4=="SCHEDULED" and .ref6 > $now and (.ref7==null or .ref7 <= $now) and (.ref8==null or .ref8 > $now))] | length' <<<"$rows")"
+          echo "INVENTORY_AS_OF=$now"
+          echo "HOUSE_MEMBERSHIP_COUNT=$house_count"
+          echo "EFFECTIVE_MONTHLY_PASS_COUNT=$pass_count"
+          echo "FUTURE_BOOKABLE_LISTING_COUNT=$future_listing_count"
+          echo "AUTHORITY_ROWS=$rows"
+          echo "D1_MUTATION=NONE"
+          echo "PRODUCTION_MUTATION=NONE"
+
