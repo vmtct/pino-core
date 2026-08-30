@@ -66,7 +66,7 @@ jobs:
           fi
           payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
           code="$(curl -sS -o "$RUNNER_TEMP/inventory.json" -w '%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$payload")"
-          [ "$code" = "200" ] || { echo "D1_READ_HTTP=$code"; exit 1; }
+          [ "$code" = "200" ] || { echo "D1_READ_HTTP=$code"; jq -c '{success,errors}' "$RUNNER_TEMP/inventory.json"; exit 1; }
           jq -e '.success==true and all(.result[]?; .success==true and ((.meta.rows_written // 0)==0) and ((.meta.changes // 0)==0))' "$RUNNER_TEMP/inventory.json" >/dev/null
           rows="$(jq -c '[.result[]?.results[]?]' "$RUNNER_TEMP/inventory.json")"
           now="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
