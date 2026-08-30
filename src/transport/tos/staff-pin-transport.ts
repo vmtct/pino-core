@@ -9,6 +9,8 @@ import {parseCanonicalId} from "../../platform/ids/canonical-id";
 export interface StaffPinResponse{status:number;body:unknown;requestId:string}
 
 export async function loginStaffPin(env:Env,input:{loginIdentifier:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>({status:200,data:await service(env).login(context,input)}));}
+export async function getStaffPinStatus(env:Env,identity:VerifiedAccessIdentity):Promise<StaffPinResponse>{return respond(env,async()=>{const access=new AccessService(env.DB),principal=await access.resolvePrincipal(identity);return{status:200,data:await service(env).status(principal)};});}
+export async function rotateStaffPin(env:Env,identity:VerifiedAccessIdentity,input:{currentPin:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>{const access=new AccessService(env.DB),principal=await access.resolvePrincipal(identity);return{status:200,data:await service(env).rotateOwn(context,principal,input)};});}
 export async function configureStaffPin(env:Env,identity:VerifiedAccessIdentity,input:{userId:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>{const access=new AccessService(env.DB),principal=await access.resolvePrincipal(identity);return{status:200,data:await service(env).configure(context,access,principal,{userId:parseCanonicalId<"access_user">(input.userId),pin:input.pin})};});}
 export async function logoutStaffPin(env:Env,token:string):Promise<StaffPinResponse>{return respond(env,async()=>{await service(env).revoke(token);return{status:204,data:null};});}
 

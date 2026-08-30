@@ -53,13 +53,27 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
     expect(resolved.staffMemberId).toBe(result.staffMemberId);
   });
 
-  it("atomically onboards Staff plus Access plus a usable PIN", async () => {
-    const email = uniqueEmail("atomic-pin");
-    const command = { ...withAccess(key(), email, [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]), pin: "246810" } as Extract<StaffOnboardingCommand, { commandType: "ONBOARD_STAFF_WITH_ACCESS" }>;
+  it("issues a temporary PIN and forces Cloudflare-authenticated rotation before Staff PIN login", async () => {
+    const email = uniqueEmail("bootstrap-pin");
+    const command = withAccess(key(), email, [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]);
     const result = await new StaffOnboardingService(db, undefined, TEST_STAFF_PIN_PEPPER).execute(context(), founder, command);
-    const credential = await db.prepare(`SELECT login_identifier loginIdentifier FROM access_staff_pin_credentials WHERE user_id=?`).bind(result.userId).first<{ loginIdentifier: string }>();
-    expect(credential?.loginIdentifier).toBe(email);
-    const login = await new StaffPinService(db, TEST_STAFF_PIN_PEPPER).login(context(), { loginIdentifier: email, pin: "246810" });
+    expect(result.initialPin).toMatch(/^\d{6}$/);
+    expect(result.staffPinState).toBe("ROTATION_REQUIRED");
+    const credential = await db.prepare(`SELECT login_identifier loginIdentifier,credential_state credentialState FROM access_staff_pin_credentials WHERE user_id=?`)
+      .bind(result.userId).first<{ loginIdentifier: string; credentialState: string }>();
+    expect(credential).toEqual({ loginIdentifier: email, credentialState: "ROTATION_REQUIRED" });
+
+    const pins = new StaffPinService(db, TEST_STAFF_PIN_PEPPER);
+    await expect(pins.login(context(), { loginIdentifier: email, pin: result.initialPin! })).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_ROTATION_REQUIRED" });
+
+    const cloudflarePrincipal = await access.resolvePrincipal(identity(`first-login-${suffix()}`, email));
+    expect(await pins.status(cloudflarePrincipal)).toMatchObject({ state: "ROTATION_REQUIRED", userId: result.userId, staffMemberId: result.staffMemberId });
+    await expect(access.authorizeSurface(cloudflarePrincipal, "TOS", {})).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_ROTATION_REQUIRED" });
+
+    const officialPin = result.initialPin === "135790" ? "246810" : "135790";
+    expect(await pins.rotateOwn(context(), cloudflarePrincipal, { currentPin: result.initialPin!, pin: officialPin })).toMatchObject({ state: "ACTIVE", userId: result.userId });
+    await expect(pins.login(context(), { loginIdentifier: email, pin: result.initialPin! })).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_INVALID_CREDENTIALS" });
+    const login = await pins.login(context(), { loginIdentifier: email, pin: officialPin });
     expect(login.principal).toMatchObject({ userId: result.userId, staffMemberId: result.staffMemberId, externalProvider: "staff_pin" });
   });
 
@@ -99,7 +113,7 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
     const centerB = createCanonicalId<"center">();
     const actor = await createAdminActor(centerA);
     const command = withAccess(key(), uniqueEmail("unauthorized-scope"), [{ roleId: staffRoleId, scopeType: "CENTER", scopeId: centerB }]);
-    await expect(new StaffOnboardingService(db).execute(actor.context, actor.principal, command)).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    await expect(new StaffOnboardingService(db, undefined, TEST_STAFF_PIN_PEPPER).execute(actor.context, actor.principal, command)).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
   });
 
   it("rejects duplicate normalized email without a partial StaffMember", async () => {
@@ -189,7 +203,7 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
           return db.batch([...statements.slice(0, index), failure, ...statements.slice(index)]);
         },
       };
-      await expect(new StaffOnboardingService(db, writer).execute(context(), founder, withAccess(key(), email, [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]))).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
+      await expect(new StaffOnboardingService(db, writer, TEST_STAFF_PIN_PEPPER).execute(context(), founder, withAccess(key(), email, [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]))).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
       expect(await graphCounts()).toEqual(before);
     }
   });
@@ -197,7 +211,7 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
   it("rolls back Staff, Access, and PIN together when the atomic batch fails", async () => {
     const before = await graphCounts(), beforePins = Number((await db.prepare(`SELECT count(*) count FROM access_staff_pin_credentials`).first<{ count: number }>())?.count ?? 0);
     const writer: AtomicWriter = { commit: async (statements) => { const failure = db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES('invalid',NULL,'active','x','x')`); const index = Math.max(1, statements.length - 1); return db.batch([...statements.slice(0, index), failure, ...statements.slice(index)]); } };
-    const command = { ...withAccess(key(), uniqueEmail("atomic-pin-rollback"), [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]), pin: "135790" } as Extract<StaffOnboardingCommand, { commandType: "ONBOARD_STAFF_WITH_ACCESS" }>;
+    const command = withAccess(key(), uniqueEmail("atomic-pin-rollback"), [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]);
     await expect(new StaffOnboardingService(db, writer, TEST_STAFF_PIN_PEPPER).execute(context(), founder, command)).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
     expect(await graphCounts()).toEqual(before);
     expect(Number((await db.prepare(`SELECT count(*) count FROM access_staff_pin_credentials`).first<{ count: number }>())?.count ?? 0)).toBe(beforePins);
@@ -206,7 +220,7 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
   it("returns a stable private dependency failure without claiming success", async () => {
     const before = await graphCounts();
     const writer: AtomicWriter = { commit: () => Promise.reject(new Error("private database unavailable")) };
-    await expect(new StaffOnboardingService(db, writer).execute(context(), founder, withAccess(key(), uniqueEmail("dependency"), [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]))).rejects.toMatchObject({ code: "PLATFORM_DATABASE_UNAVAILABLE", retryable: false });
+    await expect(new StaffOnboardingService(db, writer, TEST_STAFF_PIN_PEPPER).execute(context(), founder, withAccess(key(), uniqueEmail("dependency"), [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]))).rejects.toMatchObject({ code: "PLATFORM_DATABASE_UNAVAILABLE", retryable: false });
     expect(await graphCounts()).toEqual(before);
   });
 
@@ -237,7 +251,7 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
   });
 });
 
-async function execute(command: StaffOnboardingCommand): Promise<StaffOnboardingResult> { return new StaffOnboardingService(db).execute(context(), founder, command); }
+async function execute(command: StaffOnboardingCommand): Promise<StaffOnboardingResult> { return new StaffOnboardingService(db, undefined, TEST_STAFF_PIN_PEPPER).execute(context(), founder, command); }
 function withAccess(idempotencyKey: string, email: string, assignments: Extract<StaffOnboardingCommand, { commandType: "ONBOARD_STAFF_WITH_ACCESS" }>["assignments"]): StaffOnboardingCommand { return { commandType: "ONBOARD_STAFF_WITH_ACCESS", idempotencyKey, staff: { displayLabel: `Staff ${suffix()}` }, email, assignments }; }
 function context(): RequestContext { return { ...createRequestContext("development"), actor: founder ? { actorType: "user", actorId: founder.userId, subject: founder.externalSubject, email: founder.email } : undefined } as RequestContext; }
 function suffix(): string { return crypto.randomUUID().replaceAll("-", "").slice(0, 12); }

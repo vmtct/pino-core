@@ -7,7 +7,7 @@ import {
   type StaffAccessAssignmentInput,
 } from "../modules/access-control/application/staff-access-provisioning";
 import type { AccessPrincipal } from "../modules/access-control/domain/types";
-import { prepareNewStaffPinCredential } from "../modules/access-control/application/staff-pin-service";
+import { deriveBootstrapStaffPin, prepareNewStaffPinCredential } from "../modules/access-control/application/staff-pin-service";
 import {
   prepareActiveStaffMemberCommitGuard,
   prepareStaffRecordCreation,
@@ -25,7 +25,7 @@ import { commandReplayEvidence } from "../transport/command-replay-evidence";
 
 export type StaffOnboardingCommand =
   | { commandType: "ONBOARD_STAFF_RECORD_ONLY"; idempotencyKey: string; staff: { displayLabel: string } & StaffProfileInput }
-  | { commandType: "ONBOARD_STAFF_WITH_ACCESS"; idempotencyKey: string; staff: { displayLabel: string } & StaffProfileInput; email: string; assignments: StaffAccessAssignmentInput[]; pin?: string }
+  | { commandType: "ONBOARD_STAFF_WITH_ACCESS"; idempotencyKey: string; staff: { displayLabel: string } & StaffProfileInput; email: string; assignments: StaffAccessAssignmentInput[] }
   | { commandType: "PROVISION_ACCESS_FOR_STAFF"; idempotencyKey: string; staffMemberId: CanonicalId<"staff_member">; email: string; assignments: StaffAccessAssignmentInput[] };
 
 export interface StaffOnboardingResult {
@@ -35,6 +35,8 @@ export interface StaffOnboardingResult {
   externalIdentityId?: CanonicalId<"access_external_identity">;
   assignmentIds: CanonicalId<"access_role_assignment">[];
   accessState: "NOT_PROVISIONED" | "PROVISIONED_AWAITING_LOGIN";
+  staffPinState?: "ROTATION_REQUIRED" | "ACTIVE";
+  initialPin?: string;
 }
 
 interface ReceiptRow {
@@ -73,7 +75,7 @@ export class StaffOnboardingService {
       body: { actorUserId: principal.userId, ...fingerprintBody },
     });
     const receipt = await this.findReceipt(evidence.idempotencyKeyHash);
-    if (receipt) return this.replayReceipt(receipt, evidence.requestFingerprint, command.commandType, principal.userId);
+    if (receipt) return this.replayReceipt(receipt, evidence.requestFingerprint, command.commandType, principal.userId, command.idempotencyKey);
 
     const at = new Date().toISOString();
     const staffMemberId = command.commandType === "PROVISION_ACCESS_FOR_STAFF" ? command.staffMemberId : createCanonicalId<"staff_member">();
@@ -108,12 +110,27 @@ export class StaffOnboardingService {
       // assignment persistence. Both are composed here into the same final atomic batch.
       statements.push(prepareActiveStaffMemberCommitGuard(this.db, staffMemberId));
       statements.push(...access.statements);
-      if (command.commandType === "ONBOARD_STAFF_WITH_ACCESS" && command.pin !== undefined) {
-        const credential = await prepareNewStaffPinCredential(this.db, ids.userId, access.normalizedEmail, command.pin, this.staffPinPepper ?? "", at);
-        statements.push(credential.statement);
-        statements.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "ACCESS_STAFF_PIN_CONFIGURED", "access_user", ids.userId, { loginIdentifierHash: credential.loginIdentifierHash, credentialVersion: 1 }, { type: "user", id: principal.userId }, at)));
-      }
-      result = { commandType: command.commandType, staffMemberId, ...ids, accessState: "PROVISIONED_AWAITING_LOGIN" };
+      const pepper = this.staffPinPepper ?? "";
+      const initialPin = await deriveBootstrapStaffPin(ids.userId, command.idempotencyKey, pepper);
+      const credential = await prepareNewStaffPinCredential(this.db, ids.userId, access.normalizedEmail, initialPin, pepper, at, "ROTATION_REQUIRED");
+      statements.push(credential.statement);
+      statements.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(
+        context,
+        "ACCESS_STAFF_PIN_BOOTSTRAP_ISSUED",
+        "access_user",
+        ids.userId,
+        { loginIdentifierHash: credential.loginIdentifierHash, credentialVersion: 1 },
+        { type: "user", id: principal.userId },
+        at,
+      )));
+      result = {
+        commandType: command.commandType,
+        staffMemberId,
+        ...ids,
+        accessState: "PROVISIONED_AWAITING_LOGIN",
+        staffPinState: "ROTATION_REQUIRED",
+        initialPin,
+      };
     }
 
     const aggregateContext: RequestContext = { requestId: context.requestId, environment: context.environment };
@@ -134,14 +151,14 @@ export class StaffOnboardingService {
       at,
     )));
     statements.push(this.db.prepare(`INSERT INTO workforce_staff_onboarding_commands(id,idempotency_key_hash,request_fingerprint,command_type,status,result_json,created_at,created_by_user_id,request_id) VALUES(?,?,?,?,'success',?,?,?,?)`)
-      .bind(createCanonicalId<"workforce_staff_onboarding_command">(), evidence.idempotencyKeyHash, evidence.requestFingerprint, command.commandType, JSON.stringify(result), at, principal.userId, context.requestId));
+      .bind(createCanonicalId<"workforce_staff_onboarding_command">(), evidence.idempotencyKeyHash, evidence.requestFingerprint, command.commandType, JSON.stringify(storedResult(result)), at, principal.userId, context.requestId));
 
     try {
       await this.writer.commit(statements);
       return result;
     } catch (cause) {
       const raced = await this.findReceipt(evidence.idempotencyKeyHash);
-      if (raced) return this.replayReceipt(raced, evidence.requestFingerprint, command.commandType, principal.userId);
+      if (raced) return this.replayReceipt(raced, evidence.requestFingerprint, command.commandType, principal.userId, command.idempotencyKey);
       const message = String(cause).toLowerCase();
       if (message.includes("unique") || message.includes("constraint") || message.includes("foreign key")) {
         fail(ErrorCode.WorkforceStaffOnboardingConflict, "Staff onboarding conflicts with canonical state", 409, "conflict", cause);
@@ -155,7 +172,7 @@ export class StaffOnboardingService {
       .bind(idempotencyKeyHash).first<ReceiptRow>();
   }
 
-  private async replayReceipt(receipt: ReceiptRow, fingerprint: string, commandType: StaffOnboardingCommand["commandType"], actorUserId: CanonicalId<"access_user">): Promise<StaffOnboardingResult> {
+  private async replayReceipt(receipt: ReceiptRow, fingerprint: string, commandType: StaffOnboardingCommand["commandType"], actorUserId: CanonicalId<"access_user">, idempotencyKey: string): Promise<StaffOnboardingResult> {
     if (receipt.request_fingerprint !== fingerprint || receipt.command_type !== commandType || receipt.created_by_user_id !== actorUserId) {
       fail(ErrorCode.WorkforceStaffOnboardingIdempotencyConflict, "Idempotency key was already used for a different command", 409, "conflict");
     }
@@ -177,6 +194,16 @@ export class StaffOnboardingService {
     const count = await this.db.prepare(`SELECT count(*) count FROM access_role_assignments WHERE user_id=? AND id IN (${placeholders})`)
       .bind(result.userId, ...result.assignmentIds).first<{ count: number }>();
     if (Number(count?.count ?? 0) !== result.assignmentIds.length) receiptIntegrity();
+    if (result.staffPinState) {
+      const pin = await this.db.prepare(`SELECT credential_state credentialState FROM access_staff_pin_credentials WHERE user_id=?`)
+        .bind(result.userId).first<{ credentialState: "ROTATION_REQUIRED" | "ACTIVE" }>();
+      if (!pin) receiptIntegrity();
+      if (pin.credentialState === "ROTATION_REQUIRED") {
+        const initialPin = await deriveBootstrapStaffPin(result.userId, idempotencyKey, this.staffPinPepper ?? "");
+        return { ...result, staffPinState: "ROTATION_REQUIRED", initialPin };
+      }
+      return { ...result, staffPinState: "ACTIVE" };
+    }
     return result;
   }
 }
@@ -184,7 +211,7 @@ export class StaffOnboardingService {
 function canonicalFingerprintBody(command: StaffOnboardingCommand): Readonly<Record<string, unknown>> {
   if (command.commandType === "ONBOARD_STAFF_RECORD_ONLY") return { commandType: command.commandType, staff: command.staff };
   if (command.commandType === "PROVISION_ACCESS_FOR_STAFF") return { commandType: command.commandType, staffMemberId: command.staffMemberId, email: normalizeStaffAccessEmail(command.email), assignments: command.assignments };
-  return { commandType: command.commandType, staff: command.staff, email: normalizeStaffAccessEmail(command.email), assignments: command.assignments, ...(command.pin === undefined ? {} : { pin: command.pin }) };
+  return { commandType: command.commandType, staff: command.staff, email: normalizeStaffAccessEmail(command.email), assignments: command.assignments };
 }
 
 function validateCommandShape(command: StaffOnboardingCommand): void {
@@ -204,7 +231,15 @@ function parseStoredResult(value: string): StaffOnboardingResult {
   if (result.userId !== undefined && !isCanonicalId(result.userId)) throw new Error();
   if (result.externalIdentityId !== undefined && !isCanonicalId(result.externalIdentityId)) throw new Error();
   if (result.accessState !== "NOT_PROVISIONED" && result.accessState !== "PROVISIONED_AWAITING_LOGIN") throw new Error();
+  if (result.staffPinState !== undefined && result.staffPinState !== "ROTATION_REQUIRED" && result.staffPinState !== "ACTIVE") throw new Error();
+  if (result.initialPin !== undefined) throw new Error();
   return result as StaffOnboardingResult;
+}
+
+function storedResult(result: StaffOnboardingResult): Omit<StaffOnboardingResult, "initialPin"> {
+  const stored: StaffOnboardingResult = { ...result };
+  delete stored.initialPin;
+  return stored;
 }
 
 function roleRequired(): never { fail(ErrorCode.WorkforceStaffAccessRoleRequired, "At least one explicit role is required", 400, "validation"); }

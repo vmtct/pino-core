@@ -62,7 +62,8 @@ export async function dispatchStaffOnboardingTransport(
   if (commandType === "ONBOARD_STAFF_RECORD_ONLY") {
     command = { commandType, idempotencyKey, staff: staffInput(body.staff) };
   } else if (commandType === "ONBOARD_STAFF_WITH_ACCESS") {
-    command = { commandType, idempotencyKey, staff: staffInput(body.staff), email: string(body.email), assignments: assignments(body.assignments), ...(body.pin === undefined ? {} : { pin: string(body.pin) }) };
+    if (body.pin !== undefined) invalid("Manager-supplied Staff PIN is not accepted");
+    command = { commandType, idempotencyKey, staff: staffInput(body.staff), email: string(body.email), assignments: assignments(body.assignments) };
   } else if (commandType === "PROVISION_ACCESS_FOR_STAFF") {
     command = { commandType, idempotencyKey, staffMemberId: parseId<"staff_member">(body.staffMemberId), email: string(body.email), assignments: assignments(body.assignments) };
   } else {
