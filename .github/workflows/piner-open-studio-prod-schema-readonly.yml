@@ -1,0 +1,69 @@
+name: Piner Open Studio Production Schema Readonly
+
+on:
+  push:
+    branches:
+      - ops/piner-open-studio-prod-schema-readonly-20260830
+
+permissions:
+  contents: read
+
+concurrency:
+  group: piner-open-studio-prod-schema-readonly
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    env:
+      BASE_SHA: b056c09c4882d08b3710f6e024ddd444f63bc140
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Validate one-shot source boundary
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD^)" = "$BASE_SHA"
+          mapfile -t changed < <(git diff --name-only "$BASE_SHA..HEAD")
+          test "${#changed[@]}" -eq 1
+          test "${changed[0]}" = ".github/workflows/piner-open-studio-prod-schema-readonly.yml"
+
+      - name: Read production D1 migration state only
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "${D1_TOKEN:-}"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          sql="SELECT (SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1) AS head,(SELECT COUNT(*) FROM d1_migrations WHERE name IN ('0050_pinoria_wish_content_configuration.sql','0051_pinoria_activity_runtime.sql','0052_pinoria_companion_hatch_runtime.sql','0053_piner_handoff_session.sql','0054_pinoria_companion_ritual_runtime.sql','0055_pinoria_wish_economy_control.sql','0056_pinoria_ritual_permission_registry_reconcile.sql','0057_pinoria_companion_readiness.sql')) AS required_n;"
+          payload="$(jq -nc --arg sql "$sql" '{sql:$sql}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")"
+          code="${response##*$'\n'}"
+          body="${response%$'\n'*}"
+          test "$code" = "200"
+          row="$(jq -c '[.result[].results[]?][0]' <<<"$body")"
+          head="$(jq -r '.head // empty' <<<"$row")"
+          required_n="$(jq -r '.required_n // -1' <<<"$row")"
+          echo "PRODUCTION_MIGRATION_HEAD=$head"
+          echo "REQUIRED_0050_0057_PRESENT=$required_n/8"
+          sql2="SELECT id,name FROM d1_migrations ORDER BY id DESC LIMIT 12;"
+          payload2="$(jq -nc --arg sql "$sql2" '{sql:$sql}')"
+          response2="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload2")"
+          code2="${response2##*$'\n'}"
+          body2="${response2%$'\n'*}"
+          test "$code2" = "200"
+          echo "PRODUCTION_RECENT_MIGRATIONS=$(jq -c '[.result[].results[]?]' <<<"$body2")"
+          if [ "$head" = "0057_pinoria_companion_readiness.sql" ] && [ "$required_n" -eq 8 ]; then
+            echo 'CORE_PRODUCTION_SCHEMA_READY_FOR_CURRENT_MAIN=true'
+            echo 'PRODUCTION_MUTATION=NONE'
+            exit 0
+          fi
+          echo 'CORE_PRODUCTION_SCHEMA_READY_FOR_CURRENT_MAIN=false'
+          echo 'PRODUCTION_MUTATION=NONE'
+          exit 1
