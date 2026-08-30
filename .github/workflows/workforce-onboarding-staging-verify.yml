@@ -98,6 +98,23 @@ jobs:
           jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null || { echo "Staging Core workers.dev or previews are enabled" >&2; exit 1; }
           echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
 
+      - name: Reject staging migration catalog drift
+        env:
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${D1_READ_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_READ_TOKEN unavailable" >&2; exit 1; }
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/a1eb92f1-66b8-4f03-a01b-73dfec1480f4/query"
+          payload="$(jq -n --arg sql 'SELECT name FROM d1_migrations ORDER BY id;' '{sql:$sql}')"
+          out="$RUNNER_TEMP/staging-migration-catalog.json"
+          code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$payload")"
+          [ "$code" = "200" ] || { echo "Staging migration catalog query returned HTTP ${code}" >&2; exit 1; }
+          jq -e '.success == true and all(.result[]; .success == true) and all(.result[]; ((.meta.rows_written // 0) == 0 and (.meta.changes // 0) == 0))' "$out" >/dev/null
+          jq -r '.result[].results[]?.name' "$out" | sort > "$RUNNER_TEMP/applied-migrations.txt"
+          find migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort > "$RUNNER_TEMP/repo-migrations.txt"
+          unexpected="$(comm -13 "$RUNNER_TEMP/repo-migrations.txt" "$RUNNER_TEMP/applied-migrations.txt" || true)"
+          [ -z "$unexpected" ] || { echo "Unexpected applied staging migrations:" >&2; printf '%s\n' "$unexpected" >&2; exit 1; }
       - name: Apply pending Core migrations to staging only
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
