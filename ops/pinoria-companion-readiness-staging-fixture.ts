@@ -1,5 +1,7 @@
-﻿import { getPlatformProxy } from "wrangler";
+import { getPlatformProxy } from "wrangler";
 import { createRequestContext } from "../src/app/request-context";
+import { PathProgramService } from "../src/modules/catalog/application/path-program-service";
+import { SyllabusService } from "../src/modules/catalog/application/syllabus-service";
 import { SessionService } from "../src/modules/delivery/application/session-service";
 import { SessionLearningOwnerService } from "../src/modules/participation/application/session-learning-owner-service";
 import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -7,11 +9,15 @@ import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonica
 interface ProbeEnv { DB: D1Database }
 interface BootstrapRow { founder_user_id:string }
 interface StaffRow { user_id:string; staff_member_id:string|null; user_status:string; staff_status:string|null }
-interface SyllabusRow { syllabus_id:string; path_program_id:string; title:string }
+interface PathRow { id:string; code:string; display_name:string; status:string; version:number }
+interface SyllabusRow { id:string; path_program_id:string; title:string; publication_status:string; version:number }
 interface ExistingSessionRow { id:string; primary_syllabus_id:string|null; status:string }
 
 const CENTER_ID="019d1000-0001-7000-8000-000000000001";
 const TARGET_EMAIL="workforce-with-access-fa12eb40e2ae@pino.invalid";
+const PATH_CODE="pinoria-readiness-staging";
+const PATH_NAME="Pinoria Readiness Staging";
+const SYLLABUS_TITLE="Pinoria Readiness Staging Syllabus";
 const FIXTURES=[
   {localDate:"2026-08-30",starts:"14:10",ends:"14:40"},
   {localDate:"2026-08-31",starts:"14:10",ends:"14:40"},
@@ -35,15 +41,9 @@ try{
   `).bind(TARGET_EMAIL).first<StaffRow>();
   assert(staff&&staff.user_status==='active'&&staff.staff_member_id&&staff.staff_status==='active',"STAGING_TOS_OPERATOR_STAFF_UNAVAILABLE");
   const staffMemberId=parseCanonicalId<"staff_member">(staff.staff_member_id);
-  const syllabus=await db.prepare(`
-    SELECT s.id syllabus_id,s.path_program_id,s.title
-    FROM syllabi s JOIN path_programs p ON p.id=s.path_program_id
-    WHERE s.publication_status='PUBLISHED' AND p.status='ACTIVE'
-    ORDER BY s.sort_order,s.title,s.id LIMIT 1
-  `).first<SyllabusRow>();
-  assert(syllabus,"STAGING_PUBLISHED_SYLLABUS_MISSING");
-  const pathProgramId=parseCanonicalId<"path_program">(syllabus.path_program_id);
-  const syllabusId=parseCanonicalId<"syllabus">(syllabus.syllabus_id);
+  const catalog=await ensureSyntheticCatalog(db);
+  const pathProgramId=catalog.pathProgramId;
+  const syllabusId=catalog.syllabusId;
   const sessions=new SessionService(db);
   const owners=new SessionLearningOwnerService(db);
   const sessionIds:CanonicalId<"session">[]=[];
@@ -75,8 +75,35 @@ try{
     }
     sessionIds.push(sessionId);
   }
-  console.log(JSON.stringify({status:"PASS",centerId:CENTER_ID,pathProgramId,syllabusId,syllabusTitle:syllabus.title,staffMemberId,sessionIds}));
+  console.log(JSON.stringify({status:"PASS",centerId:CENTER_ID,pathProgramId,syllabusId,syllabusTitle:catalog.syllabusTitle,staffMemberId,sessionIds}));
 }finally{await platform.dispose();}
+
+async function ensureSyntheticCatalog(db:D1Database):Promise<{pathProgramId:CanonicalId<"path_program">;syllabusId:CanonicalId<"syllabus">;syllabusTitle:string}>{
+  const paths=new PathProgramService(db);
+  const pathRow=await db.prepare(`SELECT id,code,display_name,status,version FROM path_programs WHERE code=? LIMIT 1`).bind(PATH_CODE).first<PathRow>();
+  let pathProgramId:CanonicalId<"path_program">;
+  if(!pathRow){
+    pathProgramId=(await paths.create(context,{code:PATH_CODE,displayName:PATH_NAME,status:"ACTIVE"})).id;
+  }else{
+    pathProgramId=parseCanonicalId<"path_program">(pathRow.id);
+    if(pathRow.status!=="ACTIVE"||pathRow.display_name!==PATH_NAME){
+      await paths.update(context,pathProgramId,{code:PATH_CODE,displayName:PATH_NAME,status:"ACTIVE",expectedVersion:pathRow.version});
+    }
+  }
+  const syllabi=new SyllabusService(db);
+  const syllabusRow=await db.prepare(`SELECT id,path_program_id,title,publication_status,version FROM syllabi WHERE path_program_id=? AND title=? LIMIT 1`).bind(pathProgramId,SYLLABUS_TITLE).first<SyllabusRow>();
+  let syllabusId:CanonicalId<"syllabus">;
+  if(!syllabusRow){
+    syllabusId=(await syllabi.create(context,{pathProgramId,title:SYLLABUS_TITLE,publicationStatus:"PUBLISHED",sortOrder:0})).id;
+  }else{
+    assert(syllabusRow.path_program_id===pathProgramId,"STAGING_FIXTURE_SYLLABUS_PATH_DRIFT");
+    syllabusId=parseCanonicalId<"syllabus">(syllabusRow.id);
+    if(syllabusRow.publication_status!=="PUBLISHED"){
+      await syllabi.update(context,syllabusId,{pathProgramId,title:SYLLABUS_TITLE,publicationStatus:"PUBLISHED",sortOrder:0,expectedVersion:syllabusRow.version});
+    }
+  }
+  return{pathProgramId,syllabusId,syllabusTitle:SYLLABUS_TITLE};
+}
 
 async function sha256(value:string){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));return Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,"0")).join("");}
 function assert(value:unknown,code:string):asserts value{if(!value)throw new Error(code);}
