@@ -53,6 +53,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
+
       - name: Re-run source validation
         shell: bash
         run: |
@@ -72,7 +73,7 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
-          npx vitest run --config ops/vitest.workforce-planning-staging.config.ts
+          npx vitest run --config ops/vitest.workforce-planning-staging.config.ts 2>&1 | tee "${RUNNER_TEMP}/workforce-planning-staging-fixture.log"
 
       - name: Report staging PASS
         if: success()
@@ -86,4 +87,13 @@ jobs:
         shell: bash
         run: |
           set +e
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PLANNING_STAGING_FIXTURE: FAIL_SAFE\n\nCore source: ${CORE_SHA:-unknown}\nNo production Worker, production D1, production route/domain, production Access policy, or real production Staff was authorized or changed."
+          diagnostic="${RUNNER_TEMP}/workforce-planning-staging-fixture.log"
+          {
+            printf 'WORKFORCE_PLANNING_STAGING_FIXTURE: FAIL_SAFE\n\nCore source: %s\nNo production Worker, production D1, production route/domain, production Access policy, or real production Staff was authorized or changed.\n' "${CORE_SHA:-unknown}"
+            if [ -s "$diagnostic" ]; then
+              printf '\nDiagnostic tail (staging fixture only):\n```text\n'
+              tail -n 60 "$diagnostic" | sed -E $'s/\x1B\[[0-9;]*[mK]//g' | tail -c 7000
+              printf '\n```\n'
+            fi
+          } > "${RUNNER_TEMP}/workforce-planning-staging-failure.md"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "${RUNNER_TEMP}/workforce-planning-staging-failure.md"
