@@ -35,3 +35,21 @@ test("fails closed on an unknown feature", () => {
   assert.equal(result.status, 2);
   assert.match(result.stderr, /Unknown feature/);
 });
+
+
+test("reconstructed legacy feature blocks implementation authority and requires reconcile", () => {
+  const report = run("--feature", "PNR-ACT");
+  assert.equal(report.registry.featureKind, "LEGACY_SNAPSHOT");
+  assert.equal(report.registry.readinessStatus, "RECONSTRUCTED_ONLY");
+  assert.equal(report.allowedMode, "AUDIT_OR_RECONCILE");
+  assert.equal(report.implementationAuthority.status, "BLOCKED");
+  assert.match(report.implementationAuthority.reason, /not implementation authority/i);
+  assert.equal(report.needsReconcile, true);
+});
+
+test("implementation-ready feature keeps explicit implementation authority", () => {
+  const report = run("--feature", "PLT-ACCESS");
+  assert.equal(report.registry.readinessStatus, "READY_FOR_IMPLEMENTATION");
+  assert.equal(report.allowedMode, "IMPLEMENT");
+  assert.equal(report.implementationAuthority.status, "AUTHORIZED");
+});

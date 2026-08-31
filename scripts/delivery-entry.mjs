@@ -129,6 +129,7 @@ const staleEvidence = findStaleEvidence(checkpoint, repoName, headSha);
 const firstUnprovenGate = findFirstUnprovenGate(delivery, staleEvidence);
 const migrationHead = detectMigrationHead(worktree);
 const allowedMode = resolveAllowedMode(feature.readinessStatus);
+const implementationAuthority = resolveImplementationAuthority(feature, allowedMode);
 const report = {
   intent: "CONTINUATION_OR_BUILD_ENTRY",
   featureCode: feature.featureCode,
@@ -136,6 +137,7 @@ const report = {
   domain: feature.domain,
   registry: {
     specStatus: feature.specStatus,
+    featureKind: feature.featureKind ?? null,
     implementationStatus: feature.implementationStatus,
     readinessStatus: feature.readinessStatus,
     handoffStatus: feature.handoffStatus,
@@ -172,8 +174,9 @@ const report = {
   care,
   drift,
   allowedMode,
+  implementationAuthority,
   firstUnprovenGate,
-  needsReconcile: ["AGENT_RECONCILE", "HUMAN_REVIEW"].includes(drift.action) || staleEvidence.length > 0 || care.materialEditGuard !== "PASS",
+  needsReconcile: ["AGENT_RECONCILE", "HUMAN_REVIEW"].includes(drift.action) || staleEvidence.length > 0 || care.materialEditGuard !== "PASS" || implementationAuthority.status === "BLOCKED",
 };
 
 if (args.initCheckpoint && !checkpoint) initializeCheckpoint(feature, report);
@@ -257,6 +260,17 @@ function findStaleEvidence(checkpoint, repoName, currentHead) {
   return stale;
 }
 
+function resolveImplementationAuthority(feature, allowedMode) {
+  if (feature.featureKind === "LEGACY_SNAPSHOT" || feature.readinessStatus === "RECONSTRUCTED_ONLY") {
+    return {
+      status: "BLOCKED",
+      reason: "Historical/reconstructed evidence is not implementation authority; reconcile to a canonical implementation slice before material implementation.",
+    };
+  }
+  if (allowedMode === "IMPLEMENT") return { status: "AUTHORIZED", reason: "Canonical readiness permits implementation." };
+  return { status: "NOT_APPLICABLE", reason: `Current mode is ${allowedMode}; implementation authority is not being granted.` };
+}
+
 function resolveAllowedMode(readiness) {
   if (["PROPOSAL_ONLY", "FOUNDER_REVIEW"].includes(readiness)) return "PROTOTYPE_OR_SPEC_WORK";
   if (["APPROVED_NOT_IMPLEMENTATION_READY", "READY_WITH_PREREQUISITES"].includes(readiness)) return "SPEC_OR_PREREQUISITE_WORK";
@@ -334,6 +348,7 @@ function printReport(report) {
   line("Care relation", report.care.relation);
   line("Care branch / PR", report.care.owner ? `${report.care.owner.branch ?? "n/a"} / ${report.care.owner.prNumber ?? "n/a"}` : "n/a");
   line("Material edit guard", report.care.materialEditGuard);
+  line("Implementation authority", `${report.implementationAuthority.status} — ${report.implementationAuthority.reason}`);
   line("Drift", `${report.drift.level} / ${report.drift.action}`);
   line("Needs reconcile", report.needsReconcile ? "YES" : "NO");
   line("Allowed mode", report.allowedMode);
