@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
+import { fileURLToPath } from "node:url";
 import { dependencySatisfied, derivePlannerRow, normalizeExactEntry, recordedCareRelation } from "./lib/control-plane.mjs";
 
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const policy = {
   dependencyRequirements: {
     DOMAIN_CONTRACT_AVAILABLE: ["READY_FOR_IMPLEMENTATION", "IMPLEMENTING", "LOCAL_INTEGRATED", "STAGING_READY"],
@@ -96,6 +100,26 @@ test("integrated delivery-gate work still requires exact entry", () => {
   assert.equal(row.nextAction, "PROVE_STAGING");
   assert.equal(row.materialCandidate, false);
   assert.equal(row.requiresEntryGate, true);
+});
+
+test("planner CLI stays machine readable and fail-safe without care transport", () => {
+  const output = execFileSync(process.execPath, [
+    join(root, "scripts/control-plane.mjs"),
+    "next",
+    "--project",
+    "PRJ-PLT",
+    "--offline",
+    "--json",
+    "--limit",
+    "3",
+  ], { encoding: "utf8" });
+  const report = JSON.parse(output);
+  assert.equal(report.command, "next");
+  assert.equal(report.project.projectCode, "PRJ-PLT");
+  assert.equal(report.plannerAuthority, "ADVISORY_ONLY");
+  assert.equal(report.careTransport, "OFFLINE");
+  assert.equal(report.rows.length, 3);
+  assert.ok(report.rows.every((row) => row.requiresEntryGate === true));
 });
 
 test("exact entry normalization preserves human and reconcile gates", () => {
