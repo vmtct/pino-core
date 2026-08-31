@@ -97,7 +97,7 @@
     },
     {
       "id": "schema",
-      "epoch": 1,
+      "epoch": 2,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -115,7 +115,7 @@
     },
     {
       "id": "auth",
-      "epoch": 1,
+      "epoch": 2,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -225,7 +225,7 @@
     },
     {
       "id": "toppi",
-      "epoch": 1,
+      "epoch": 2,
       "domains": [
         "TOPPI"
       ],
@@ -249,6 +249,10 @@
         {
           "prefix": "e2e/piner-toppi.spec.ts",
           "repo": "pino-web"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/tos/toppi-attendance-transport.ts"
         }
       ]
     },

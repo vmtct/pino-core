@@ -1,0 +1,134 @@
+import { createAuditEvent } from "../../../../platform/audit/audit-factory";
+import { DomainError } from "../../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../../platform/errors/error-codes";
+import { createCanonicalId, isCanonicalId, parseCanonicalId, type CanonicalId } from "../../../../platform/ids/canonical-id";
+import { D1AtomicWriter, type AtomicWriter } from "../../../../platform/persistence/atomic-writer";
+import type { CorrectToppiAttendanceRecord, MaterializeToppiDayRecord, RecordToppiAttendanceRecord, ToppiRosterRecord, ToppiSessionRepository } from "../../application/toppi-session-repository";
+import type { ToppiLevel, ToppiProgramCode } from "../../domain/toppi-enrollment";
+import type { ToppiAttendance, ToppiAttendanceId, ToppiAttendanceOutcome, ToppiAttendanceSettlement, ToppiSession, ToppiSessionId, ToppiSessionStatus } from "../../domain/toppi-session";
+
+interface SessionRow { id:string;delivery_slot_id:string;center_id:string;local_date:string;scheduled_starts_local:string;scheduled_ends_local:string;scheduled_starts_at:string;scheduled_ends_at:string;time_zone:string;status:ToppiSessionStatus;revision:number;materialized_at:string }
+interface AttendanceRow { id:string;enrollment_id:string;toppi_session_id:string;outcome:ToppiAttendanceOutcome;recorded_by_user_id:string;recorded_at:string;version:number;corrected_by_user_id:string|null;corrected_at:string|null;correction_reason:string|null }
+interface RosterRow { enrollment_id:string;student_profile_id:string;program_code:ToppiProgramCode;level:number;package_id:string;toppi_session_id:string;consumed_units:number;remaining_units:number;attendance_id:string|null;attendance_outcome:ToppiAttendanceOutcome|null;recorded_by_user_id:string|null;recorded_at:string|null;attendance_version:number|null;corrected_by_user_id:string|null;corrected_at:string|null;correction_reason:string|null }
+interface SettlementRow { attendance_id:string;enrollment_id:string;toppi_session_id:string;outcome:ToppiAttendanceOutcome;recorded_by_user_id:string;recorded_at:string;attendance_version:number;corrected_by_user_id:string|null;corrected_at:string|null;correction_reason:string|null;unit_id:string;package_id:string;ordinal:number;settled_at:string;remaining_units:number;package_status:"ACTIVE"|"COMPLETED";enrollment_lifecycle:"ACTIVE"|"COMPLETED";level:number }
+interface AttendanceContextRow { center_id:string;student_profile_id:string;program_code:ToppiProgramCode;level:number;package_id:string;toppi_session_id:string;local_date:string }
+interface ReceiptRow { request_fingerprint:string;result_json:string }
+interface StoredResult { actorUserId:string;centerId?:string;localDate?:string;attendanceId?:string }
+
+const SCOPES = {
+  materialize: "toppi.session.materialize_day",
+  attendance: "toppi.attendance.record",
+  correction: "toppi.attendance.correct",
+} as const;
+
+export class D1ToppiSessionRepository implements ToppiSessionRepository {
+  constructor(private readonly db:D1Database, private readonly writer:AtomicWriter=new D1AtomicWriter(db), private readonly clock:()=>Date=()=>new Date()) {}
+
+  async replayMaterializeDay(input:{idempotencyKeyHash:string;requestFingerprint:string;actorUserId:CanonicalId<"access_user">},centerId:CanonicalId<"center">,localDate:string):Promise<ToppiSession[]|null>{
+    const replay=await this.replay(SCOPES.materialize,input);if(!replay)return null;
+    if(replay.centerId!==centerId||replay.localDate!==localDate)idempotencyConflict();
+    return this.listSessions(centerId,localDate);
+  }
+
+  async getSession(id:ToppiSessionId):Promise<ToppiSession|null>{const row=await this.db.prepare(`SELECT id,delivery_slot_id,center_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,status,revision,materialized_at FROM toppi_sessions WHERE id=?`).bind(id).first<SessionRow>();return row?mapSession(row):null;}
+  async listSessions(centerId:CanonicalId<"center">,localDate:string):Promise<ToppiSession[]>{const rows=await this.db.prepare(`SELECT id,delivery_slot_id,center_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,status,revision,materialized_at FROM toppi_sessions WHERE center_id=? AND local_date=? AND status<>'CANCELLED' ORDER BY scheduled_starts_at,id`).bind(centerId,localDate).all<SessionRow>();return rows.results.map(mapSession);}
+
+  async listRoster(sessionId:ToppiSessionId):Promise<ToppiRosterRecord[]>{
+    const rows=await this.db.prepare(`
+      SELECT e.id enrollment_id,e.student_profile_id,e.program_code,e.level,p.id package_id,s.id toppi_session_id,
+        COALESCE(-(SELECT sum(CASE WHEN m.movement_type='CONSUME' THEN m.quantity_delta ELSE 0 END) FROM toppi_service_unit_movements m WHERE m.level_package_id=p.id),0) consumed_units,
+        COALESCE((SELECT sum(m.quantity_delta) FROM toppi_service_unit_movements m WHERE m.level_package_id=p.id),0) remaining_units,
+        a.id attendance_id,a.outcome attendance_outcome,a.recorded_by_user_id,a.recorded_at,a.version attendance_version,a.corrected_by_user_id,a.corrected_at,a.correction_reason
+      FROM toppi_sessions s
+      JOIN toppi_enrollment_placements ep ON ep.delivery_slot_id=s.delivery_slot_id AND ep.effective_from_local_date<=s.local_date AND (ep.effective_until_exclusive_local_date IS NULL OR s.local_date<ep.effective_until_exclusive_local_date)
+      JOIN toppi_enrollments e ON e.id=ep.enrollment_id AND e.lifecycle='ACTIVE' AND e.center_id=s.center_id AND e.service_starts_on_local_date<=s.local_date
+      JOIN toppi_level_packages p ON p.enrollment_id=e.id AND p.status='ACTIVE'
+      LEFT JOIN toppi_attendance_records a ON a.enrollment_id=e.id AND a.toppi_session_id=s.id
+      WHERE s.id=? AND s.status IN ('SCHEDULED','DELIVERED')
+      ORDER BY e.program_code,e.level,e.id
+    `).bind(sessionId).all<RosterRow>();
+    return rows.results.map(row=>({enrollmentId:parseCanonicalId<"toppi_enrollment">(row.enrollment_id),studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),program:row.program_code,level:Number(row.level) as ToppiLevel,packageId:parseCanonicalId<"toppi_level_package">(row.package_id),consumedUnits:Number(row.consumed_units),remainingUnits:Number(row.remaining_units),attendance:row.attendance_id?mapAttendanceFromRoster(row):null}));
+  }
+
+  async getAttendance(id:ToppiAttendanceId):Promise<ToppiAttendance|null>{const row=await this.db.prepare(`SELECT id,enrollment_id,toppi_session_id,outcome,recorded_by_user_id,recorded_at,version,corrected_by_user_id,corrected_at,correction_reason FROM toppi_attendance_records WHERE id=?`).bind(id).first<AttendanceRow>();return row?mapAttendance(row):null;}
+
+  async materializeDay(input:MaterializeToppiDayRecord):Promise<ToppiSession[]>{
+    const replay=await this.replay(SCOPES.materialize,input);if(replay){const prior=await this.replayMaterializeDay(input,input.centerId,input.localDate);return prior??[];}
+    const at=this.clock().toISOString(),statements:D1PreparedStatement[]=[];
+    if(input.closed){
+      const existing=await this.listSessions(input.centerId,input.localDate);
+      for(const session of existing){
+        statements.push(this.db.prepare(`UPDATE toppi_sessions SET status='CANCELLED',cancelled_at=?,cancelled_by_user_id=?,cancellation_reason='HOUSE_CLOSURE',revision=revision+1,updated_at=? WHERE id=? AND status IN ('SCHEDULED','DELIVERED') AND EXISTS(SELECT 1 FROM calendar_exclusions x WHERE x.center_id=? AND x.scope_type='HOUSE' AND x.status='ACTIVE' AND x.starts_on_local_date<=? AND ?<x.ends_before_local_date)`).bind(at,input.actorUserId,at,session.id,input.centerId,input.localDate,input.localDate));
+        const event=createAuditEvent(input.context,"toppi.session.cancelled","toppi_session",session.id,{centerId:input.centerId,deliverySlotId:session.deliverySlotId,localDate:input.localDate,cancellationReason:"HOUSE_CLOSURE",requestId:input.context.requestId},{type:"user",id:input.actorUserId},at);
+        statements.push(conditionalAudit(this.db,event,`EXISTS(SELECT 1 FROM toppi_sessions WHERE id=? AND status='CANCELLED' AND cancelled_by_user_id=?)`,[session.id,input.actorUserId]));
+      }
+    }else{
+      for(const plan of input.plans){
+        const id=createCanonicalId<"toppi_session">();
+        statements.push(this.db.prepare(`INSERT OR IGNORE INTO toppi_sessions(id,delivery_slot_id,center_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,status,materialization_source,materialized_by_user_id,materialized_at,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'SCHEDULED','DELIVERY_SLOT',?,?,1,?,?)`).bind(id,plan.deliverySlotId,plan.centerId,plan.localDate,plan.scheduledStartsLocal,plan.scheduledEndsLocal,plan.scheduledStartsAt,plan.scheduledEndsAt,plan.timeZone,input.actorUserId,at,at,at));
+        const event=createAuditEvent(input.context,"toppi.session.materialized","toppi_session",id,{centerId:input.centerId,deliverySlotId:plan.deliverySlotId,localDate:input.localDate,scheduledStartsAt:plan.scheduledStartsAt,scheduledEndsAt:plan.scheduledEndsAt,requestId:input.context.requestId},{type:"user",id:input.actorUserId},at);
+        statements.push(conditionalAudit(this.db,event,`EXISTS(SELECT 1 FROM toppi_sessions WHERE id=?)`,[id]));
+      }
+    }
+    statements.push(receipt(this.db,SCOPES.materialize,input,input.centerId,{actorUserId:input.actorUserId,centerId:input.centerId,localDate:input.localDate},at));
+    try{await this.writer.commit(statements);}catch(cause){const raced=await this.replay(SCOPES.materialize,input);if(raced)return this.listSessions(input.centerId,input.localDate);mapToppiSessionPersistenceError(cause);}
+    return this.listSessions(input.centerId,input.localDate);
+  }
+  async recordAttendance(input:RecordToppiAttendanceRecord):Promise<ToppiAttendanceSettlement>{
+    const replay=await this.replay(SCOPES.attendance,input);if(replay?.attendanceId)return this.requiredSettlement(replay.attendanceId);
+    const roster=(await this.listRoster(input.sessionId)).find(row=>row.enrollmentId===input.enrollmentId);if(!roster)attendanceInvalid();
+    const session=await this.getSession(input.sessionId);if(!session)notFound("Toppi Session");
+    const attendanceId=createCanonicalId<"toppi_attendance">(),unitId=createCanonicalId<"toppi_learner_unit">(),movementId=createCanonicalId<"toppi_service_unit_movement">(),at=this.clock().toISOString();
+    const base={centerId:session.centerId,studentProfileId:roster.studentProfileId,program:roster.program,level:roster.level,enrollmentId:roster.enrollmentId,levelPackageId:roster.packageId,toppiSessionId:session.id,attendanceOutcome:input.outcome,effectiveLocalDate:session.localDate,recordedAt:input.recordedAt,requestId:input.context.requestId};
+    const attendanceEvent=createAuditEvent(input.context,"toppi.attendance.recorded","toppi_attendance",attendanceId,base,{type:"user",id:input.actorUserId},at);
+    const unitEvent=createAuditEvent(input.context,"toppi.learner_unit.settled","toppi_learner_unit",unitId,{...base,attendanceId},{type:"user",id:input.actorUserId},at);
+    const packageEvent=createAuditEvent(input.context,"toppi.level_package.completed","toppi_level_package",roster.packageId,{...base,attendanceId,learnerUnitId:unitId},{type:"user",id:input.actorUserId},at);
+    const enrollmentEvent=createAuditEvent(input.context,"toppi.enrollment.completed","toppi_enrollment",roster.enrollmentId,{...base,attendanceId,learnerUnitId:unitId},{type:"user",id:input.actorUserId},at);
+    try{await this.writer.commit([
+      this.db.prepare(`INSERT INTO toppi_attendance_records(id,enrollment_id,toppi_session_id,outcome,recorded_by_user_id,recorded_at,version,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?)`).bind(attendanceId,input.enrollmentId,input.sessionId,input.outcome,input.actorUserId,input.recordedAt,at,at),
+      this.db.prepare(`INSERT INTO toppi_learner_units(id,level_package_id,enrollment_id,toppi_session_id,attendance_id,ordinal,settled_at,created_at) SELECT ?,p.id,e.id,?,?,COALESCE((SELECT max(u.ordinal) FROM toppi_learner_units u WHERE u.level_package_id=p.id),0)+1,?,? FROM toppi_enrollments e JOIN toppi_level_packages p ON p.enrollment_id=e.id WHERE e.id=? AND e.lifecycle='ACTIVE' AND p.status='ACTIVE'`).bind(unitId,input.sessionId,attendanceId,at,at,input.enrollmentId),
+      this.db.prepare(`INSERT INTO toppi_service_unit_movements(id,level_package_id,movement_type,quantity_delta,source_type,source_id,actor_user_id,created_at) SELECT ?,u.level_package_id,'CONSUME',-1,'TOPPI_LEARNER_UNIT',u.id,?,? FROM toppi_learner_units u WHERE u.id=?`).bind(movementId,input.actorUserId,at,unitId),
+      dynamicOrdinalAudit(this.db,attendanceEvent,unitId),dynamicOrdinalAudit(this.db,unitEvent,unitId),
+      conditionalDynamicOrdinalAudit(this.db,packageEvent,unitId,`EXISTS(SELECT 1 FROM toppi_level_packages WHERE id=? AND status='COMPLETED')`,[roster.packageId]),
+      conditionalDynamicOrdinalAudit(this.db,enrollmentEvent,unitId,`EXISTS(SELECT 1 FROM toppi_enrollments WHERE id=? AND lifecycle='COMPLETED')`,[roster.enrollmentId]),
+      receipt(this.db,SCOPES.attendance,input,attendanceId,{actorUserId:input.actorUserId,attendanceId},at),
+    ]);}catch(cause){const raced=await this.replay(SCOPES.attendance,input);if(raced?.attendanceId)return this.requiredSettlement(raced.attendanceId);mapToppiSessionPersistenceError(cause);}
+    return this.requiredSettlement(attendanceId);
+  }
+
+  async correctAttendance(input:CorrectToppiAttendanceRecord):Promise<ToppiAttendance>{
+    const replay=await this.replay(SCOPES.correction,input);if(replay?.attendanceId)return this.requiredAttendance(replay.attendanceId);
+    const current=await this.getAttendance(input.attendanceId);if(!current)notFound("Toppi Attendance");
+    const context=await this.attendanceContext(input.attendanceId);const at=input.correctedAt;
+    const event=createAuditEvent(input.context,"toppi.attendance.corrected","toppi_attendance",input.attendanceId,{centerId:context.centerId,studentProfileId:context.studentProfileId,program:context.programCode,level:context.level,enrollmentId:current.enrollmentId,levelPackageId:context.packageId,toppiSessionId:context.sessionId,effectiveLocalDate:context.localDate,beforeOutcome:current.outcome,afterOutcome:input.outcome,beforeVersion:current.version,reason:input.reason,requestId:input.context.requestId},{type:"user",id:input.actorUserId},at);
+    let results:D1Result[];
+    try{results=await this.writer.commit([
+      this.db.prepare(`UPDATE toppi_attendance_records SET outcome=?,corrected_by_user_id=?,corrected_at=?,correction_reason=?,version=version+1,updated_at=? WHERE id=? AND version=? AND outcome<>?`).bind(input.outcome,input.actorUserId,at,input.reason,at,input.attendanceId,input.expectedVersion,input.outcome),
+      conditionalAudit(this.db,event,`EXISTS(SELECT 1 FROM toppi_attendance_records WHERE id=? AND version=? AND outcome=?)`,[input.attendanceId,input.expectedVersion+1,input.outcome]),
+      conditionalReceipt(this.db,SCOPES.correction,input,input.attendanceId,{actorUserId:input.actorUserId,attendanceId:input.attendanceId},at,`EXISTS(SELECT 1 FROM toppi_attendance_records WHERE id=? AND version=? AND outcome=?)`,[input.attendanceId,input.expectedVersion+1,input.outcome]),
+    ]);}catch(cause){const raced=await this.replay(SCOPES.correction,input);if(raced?.attendanceId)return this.requiredAttendance(raced.attendanceId);mapToppiSessionPersistenceError(cause);}
+    if(Number(results[0]?.meta.changes??0)!==1)stale();
+    return this.requiredAttendance(input.attendanceId);
+  }
+
+  private async requiredAttendance(idValue:string):Promise<ToppiAttendance>{if(!isCanonicalId(idValue))receiptIntegrity();const value=await this.getAttendance(parseCanonicalId<"toppi_attendance">(idValue));if(!value)receiptIntegrity();return value;}
+  private async requiredSettlement(attendanceIdValue:string):Promise<ToppiAttendanceSettlement>{if(!isCanonicalId(attendanceIdValue))receiptIntegrity();const row=await this.db.prepare(`SELECT a.id attendance_id,a.enrollment_id,a.toppi_session_id,a.outcome,a.recorded_by_user_id,a.recorded_at,a.version attendance_version,a.corrected_by_user_id,a.corrected_at,a.correction_reason,u.id unit_id,u.level_package_id package_id,u.ordinal,u.settled_at,COALESCE((SELECT sum(m.quantity_delta) FROM toppi_service_unit_movements m WHERE m.level_package_id=u.level_package_id),0) remaining_units,p.status package_status,e.lifecycle enrollment_lifecycle,e.level FROM toppi_attendance_records a JOIN toppi_learner_units u ON u.attendance_id=a.id JOIN toppi_level_packages p ON p.id=u.level_package_id JOIN toppi_enrollments e ON e.id=a.enrollment_id WHERE a.id=?`).bind(attendanceIdValue).first<SettlementRow>();if(!row)receiptIntegrity();const session=await this.getSession(parseCanonicalId<"toppi_session">(row.toppi_session_id));if(!session)receiptIntegrity();return{session,attendance:mapAttendance({id:row.attendance_id,enrollment_id:row.enrollment_id,toppi_session_id:row.toppi_session_id,outcome:row.outcome,recorded_by_user_id:row.recorded_by_user_id,recorded_at:row.recorded_at,version:row.attendance_version,corrected_by_user_id:row.corrected_by_user_id,corrected_at:row.corrected_at,correction_reason:row.correction_reason}),learnerUnit:{id:parseCanonicalId<"toppi_learner_unit">(row.unit_id),levelPackageId:parseCanonicalId<"toppi_level_package">(row.package_id),enrollmentId:parseCanonicalId<"toppi_enrollment">(row.enrollment_id),sessionId:parseCanonicalId<"toppi_session">(row.toppi_session_id),attendanceId:parseCanonicalId<"toppi_attendance">(row.attendance_id),ordinal:Number(row.ordinal),settledAt:row.settled_at},remainingUnits:Number(row.remaining_units),packageStatus:row.package_status,enrollmentLifecycle:row.enrollment_lifecycle,programComplete:Number(row.level)===10&&row.enrollment_lifecycle==='COMPLETED'};}
+  private async attendanceContext(attendanceId:ToppiAttendanceId):Promise<{centerId:CanonicalId<"center">;studentProfileId:CanonicalId<"student_profile">;programCode:ToppiProgramCode;level:ToppiLevel;packageId:CanonicalId<"toppi_level_package">;sessionId:ToppiSessionId;localDate:string}>{const row=await this.db.prepare(`SELECT s.center_id,e.student_profile_id,e.program_code,e.level,p.id package_id,s.id toppi_session_id,s.local_date FROM toppi_attendance_records a JOIN toppi_enrollments e ON e.id=a.enrollment_id JOIN toppi_level_packages p ON p.enrollment_id=e.id JOIN toppi_sessions s ON s.id=a.toppi_session_id WHERE a.id=?`).bind(attendanceId).first<AttendanceContextRow>();if(!row)notFound("Toppi Attendance");return{centerId:parseCanonicalId<"center">(row.center_id),studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),programCode:row.program_code,level:Number(row.level) as ToppiLevel,packageId:parseCanonicalId<"toppi_level_package">(row.package_id),sessionId:parseCanonicalId<"toppi_session">(row.toppi_session_id),localDate:row.local_date};}
+  private async replay(scope:string,input:{idempotencyKeyHash:string;requestFingerprint:string;actorUserId:CanonicalId<"access_user">}):Promise<StoredResult|null>{const row=await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope,input.idempotencyKeyHash).first<ReceiptRow>();if(!row)return null;if(row.request_fingerprint!==input.requestFingerprint)idempotencyConflict();let value:StoredResult;try{value=JSON.parse(row.result_json) as StoredResult;}catch{receiptIntegrity();}if(value.actorUserId!==input.actorUserId)idempotencyConflict();return value;}
+}
+
+function mapSession(row:SessionRow):ToppiSession{return{id:parseCanonicalId<"toppi_session">(row.id),deliverySlotId:parseCanonicalId<"toppi_delivery_slot">(row.delivery_slot_id),centerId:parseCanonicalId<"center">(row.center_id),localDate:row.local_date,scheduledStartsLocal:row.scheduled_starts_local,scheduledEndsLocal:row.scheduled_ends_local,scheduledStartsAt:row.scheduled_starts_at,scheduledEndsAt:row.scheduled_ends_at,timeZone:row.time_zone,status:row.status,revision:Number(row.revision),materializedAt:row.materialized_at};}
+function mapAttendance(row:AttendanceRow):ToppiAttendance{return{id:parseCanonicalId<"toppi_attendance">(row.id),enrollmentId:parseCanonicalId<"toppi_enrollment">(row.enrollment_id),sessionId:parseCanonicalId<"toppi_session">(row.toppi_session_id),outcome:row.outcome,recordedByUserId:parseCanonicalId<"access_user">(row.recorded_by_user_id),recordedAt:row.recorded_at,version:Number(row.version),correctedByUserId:row.corrected_by_user_id?parseCanonicalId<"access_user">(row.corrected_by_user_id):null,correctedAt:row.corrected_at,correctionReason:row.correction_reason};}
+function mapAttendanceFromRoster(row:RosterRow):ToppiAttendance{return{id:parseCanonicalId<"toppi_attendance">(row.attendance_id!),enrollmentId:parseCanonicalId<"toppi_enrollment">(row.enrollment_id),sessionId:parseCanonicalId<"toppi_session">(row.toppi_session_id),outcome:row.attendance_outcome!,recordedByUserId:parseCanonicalId<"access_user">(row.recorded_by_user_id!),recordedAt:row.recorded_at!,version:Number(row.attendance_version),correctedByUserId:row.corrected_by_user_id?parseCanonicalId<"access_user">(row.corrected_by_user_id):null,correctedAt:row.corrected_at,correctionReason:row.correction_reason};}
+function receipt(db:D1Database,scope:string,input:{idempotencyKeyHash:string;requestFingerprint:string},subjectId:CanonicalId,result:StoredResult,at:string):D1PreparedStatement{return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,subjectId,JSON.stringify(result),at);}
+function conditionalReceipt(db:D1Database,scope:string,input:{idempotencyKeyHash:string;requestFingerprint:string},subjectId:CanonicalId,result:StoredResult,at:string,predicate:string,args:unknown[]):D1PreparedStatement{return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE ${predicate}`).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,subjectId,JSON.stringify(result),at,...args);}
+function conditionalAudit(db:D1Database,event:ReturnType<typeof createAuditEvent>,predicate:string,args:unknown[]):D1PreparedStatement{return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,...args);}
+function dynamicOrdinalAudit(db:D1Database,event:ReturnType<typeof createAuditEvent>,unitId:CanonicalId):D1PreparedStatement{return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,json_set(?,'$.learnerUnitOrdinal',(SELECT ordinal FROM toppi_learner_units WHERE id=?)),?`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),unitId,event.schemaVersion);}
+function conditionalDynamicOrdinalAudit(db:D1Database,event:ReturnType<typeof createAuditEvent>,unitId:CanonicalId,predicate:string,args:unknown[]):D1PreparedStatement{return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,json_set(?,'$.learnerUnitOrdinal',(SELECT ordinal FROM toppi_learner_units WHERE id=?)),? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),unitId,event.schemaVersion,...args);}
+function mapToppiSessionPersistenceError(cause:unknown):never{const message=String(cause);if(message.includes("TOPPI_SESSION_CLOSED"))fail(ErrorCode.ToppiSessionClosed,"Toppi Session is suppressed by a Center-wide closure",409,"conflict",cause);if(message.includes("TOPPI_SESSION_INVALID"))fail(ErrorCode.ToppiSessionInvalid,"Toppi Session is invalid",409,"conflict",cause);if(message.includes("TOPPI_ATTENDANCE_INVALID_STATE"))fail(ErrorCode.ToppiAttendanceInvalidState,"Toppi Attendance cannot be settled in the current state",409,"conflict",cause);if(message.includes("TOPPI_UNIT_EXHAUSTED"))fail(ErrorCode.ToppiUnitExhausted,"Toppi Service Units are exhausted",409,"conflict",cause);if(message.includes("TOPPI_UNIT_COMPLETION_INVALID"))fail(ErrorCode.ToppiUnitCompletionInvalid,"Toppi learner-unit completion is invalid",409,"conflict",cause);if(message.includes("toppi_attendance_records.enrollment_id, toppi_attendance_records.toppi_session_id"))fail(ErrorCode.ToppiAttendanceAlreadyRecorded,"Toppi Attendance is already recorded",409,"conflict",cause);if(message.includes("toppi_learner_units"))fail(ErrorCode.ToppiUnitAlreadySettled,"Toppi learner unit is already settled",409,"conflict",cause);if(message.toLowerCase().includes("foreign key"))fail(ErrorCode.NotFound,"A referenced Toppi resource was not found",404,"not_found",cause);if(message.toLowerCase().includes("unique"))fail(ErrorCode.Conflict,"Toppi command conflicts with canonical state",409,"conflict",cause);fail(ErrorCode.DatabaseUnavailable,"Toppi day-of persistence is unavailable",503,"infrastructure",cause);}
+function attendanceInvalid():never{fail(ErrorCode.ToppiAttendanceInvalidState,"Toppi Attendance cannot be settled in the current state",409,"conflict");}
+function stale():never{fail(ErrorCode.ToppiStaleRevision,"Toppi revision is stale",409,"conflict");}
+function idempotencyConflict():never{fail(ErrorCode.Conflict,"Idempotency key was reused with a different Toppi command",409,"conflict");}
+function receiptIntegrity():never{fail(ErrorCode.Internal,"Stored Toppi command receipt failed integrity validation",500,"internal");}
+function notFound(subject:string):never{fail(ErrorCode.NotFound,`${subject} was not found`,404,"not_found");}
+function fail(code:(typeof ErrorCode)[keyof typeof ErrorCode],message:string,httpStatus:number,category:"validation"|"not_found"|"conflict"|"forbidden"|"infrastructure"|"internal",cause?:unknown):never{throw new DomainError({code,message,httpStatus,category,cause});}

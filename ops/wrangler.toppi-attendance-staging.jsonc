@@ -1,0 +1,20 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "compatibility_date": "2026-08-13",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pino-core-staging",
+      "database_id": "a1eb92f1-66b8-4f03-a01b-73dfec1480f4",
+      "remote": true
+    }
+  ],
+  "services": [
+    {
+      "binding": "TOS",
+      "service": "pino-core-staging",
+      "entrypoint": "TosLearningControlPlane",
+      "remote": true
+    }
+  ]
+}

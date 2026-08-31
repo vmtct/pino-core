@@ -16,6 +16,7 @@ import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of-learning-transport";
+import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
@@ -152,6 +153,8 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     if(method==="GET"&&path==="pinoria/learners/search"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});return{status:200,body:{data:await pinoria.search(centerId,requiredString(body.query),optionalInteger(body.limit)??30)},requestId:context.requestId};}
     if(method==="POST"&&path==="pinoria/house/check-in"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});return{status:201,body:{data:await pinoria.checkIn(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,presetId:body.presetId==null?null:parseCanonicalId<"pinoria_character_preset">(requiredString(body.presetId)),checkedInAt:requiredString(body.checkedInAt),actorUserId:principal.userId})},requestId:context.requestId};}
     if(method==="POST"&&path==="pinoria/house/check-out"){const centerId=parseCanonicalId<"center">(requiredString(body.centerId));await access.authorize(principal,"student.arrival.manage",{centerId});const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});return{status:200,body:{data:await pinoria.checkOut(context,{...evidence,studentProfileId:parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),centerId,expectedVersion:requiredInteger(body.expectedVersion),checkedOutAt:requiredString(body.checkedOutAt),actorUserId:principal.userId,reason:requiredString(body.reason)})},requestId:context.requestId};}
+    const toppiResult=await dispatchToppiAttendanceTransport(env,operatorContext,access,principal,request);
+    if(toppiResult)return{status:toppiResult.status,body:toppiResult.body,requestId:context.requestId};
     const result=await dispatchDayOfLearningTransport(env,operatorContext,access,principal,request,"TOS");
     if(!result)notFound();
     return{status:result.status,body:result.body,requestId:context.requestId};

@@ -31,6 +31,7 @@
     "verify": "npm run lint && npm run typecheck && npm run verify:feature-contracts && npm run verify:migrations:portable && npm run verify:greenfield-rebase && npm run verify:module-boundaries && npm run verify:runtime-config && npm run verify:toppi-pls-prod0045 && node --test ops/week36-off-reconciliation.node-test.mjs ops/notion-syllabus-26c-prod-reconciliation.node-test.mjs && npm test",
     "simulate:wish": "tsx scripts/wish-simulate.ts",
     "ops:staging:cross-app-fixtures": "node ops/staging-cross-app-fixtures.mjs",
+    "ops:toppi-attendance-staging:probe": "vitest run --config ops/vitest.toppi-attendance-staging.config.ts",
     "verify:toppi-pls-prod0045": "tsx test/verify-pinoria-pls-prod0045.ts",
     "delivery:enter": "node scripts/delivery-entry.mjs",
     "verify:delivery-checkpoints": "node scripts/verify-delivery-checkpoints.mjs",

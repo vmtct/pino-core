@@ -204,6 +204,14 @@ export const ErrorCode = {
   ToppiMandatoryBreakRequired: "TOPPI_MANDATORY_BREAK_REQUIRED",
   ToppiStaleRevision: "TOPPI_STALE_REVISION",
   ToppiForbidden: "TOPPI_FORBIDDEN",
+  ToppiSessionInvalid: "TOPPI_SESSION_INVALID",
+  ToppiSessionDuplicate: "TOPPI_SESSION_DUPLICATE",
+  ToppiSessionClosed: "TOPPI_SESSION_CLOSED",
+  ToppiAttendanceAlreadyRecorded: "TOPPI_ATTENDANCE_ALREADY_RECORDED",
+  ToppiAttendanceInvalidState: "TOPPI_ATTENDANCE_INVALID_STATE",
+  ToppiUnitAlreadySettled: "TOPPI_UNIT_ALREADY_SETTLED",
+  ToppiUnitExhausted: "TOPPI_UNIT_EXHAUSTED",
+  ToppiUnitCompletionInvalid: "TOPPI_UNIT_COMPLETION_INVALID",
 } as const;
 
 export type ErrorCode = (typeof ErrorCode)[keyof typeof ErrorCode];
