@@ -3,6 +3,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { resolveImplementationAuthority } from "./lib/delivery-entry-policy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(root, "scripts/delivery-entry.mjs");
@@ -46,11 +47,34 @@ test("reconstructed legacy feature blocks implementation authority and requires 
   assert.equal(report.needsReconcile, true);
 });
 
-test("implementation-ready feature keeps explicit implementation authority", () => {
+test("implementation-ready feature fails closed until care is established", () => {
   const report = run("--feature", "PLT-ACCESS");
   assert.equal(report.registry.readinessStatus, "READY_FOR_IMPLEMENTATION");
   assert.equal(report.allowedMode, "IMPLEMENT");
-  assert.equal(report.implementationAuthority.status, "AUTHORIZED");
+  assert.equal(report.care.materialEditGuard, "PROJECT_ID_REQUIRED");
+  assert.equal(report.implementationAuthority.status, "BLOCKED");
+  assert.deepEqual(report.implementationAuthority.blockers, ["CARE_PROJECT_ID_REQUIRED"]);
+  assert.equal(report.needsReconcile, true);
+});
+
+test("implementation authority is granted only after entry safety clears", () => {
+  const authority = resolveImplementationAuthority(
+    { featureKind: "PRODUCT_CAPABILITY", readinessStatus: "READY_FOR_IMPLEMENTATION" },
+    "IMPLEMENT",
+    { care: { materialEditGuard: "PASS" }, drift: { action: "CONTINUE" }, staleEvidence: [] },
+  );
+  assert.equal(authority.status, "AUTHORIZED");
+  assert.deepEqual(authority.blockers, []);
+});
+
+test("implementation authority blocks unresolved contract drift", () => {
+  const authority = resolveImplementationAuthority(
+    { featureKind: "FOUNDATION", readinessStatus: "IMPLEMENTING" },
+    "IMPLEMENT",
+    { care: { materialEditGuard: "PASS" }, drift: { action: "AGENT_RECONCILE" }, staleEvidence: [] },
+  );
+  assert.equal(authority.status, "BLOCKED");
+  assert.deepEqual(authority.blockers, ["DRIFT_AGENT_RECONCILE"]);
 });
 
 test("fails closed with successor guidance for a retired feature", () => {
