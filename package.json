@@ -44,7 +44,7 @@
     "pino:verify": "npm run verify",
     "pino:control": "node scripts/control-plane.mjs",
     "pino:next": "node scripts/control-plane.mjs next",
-    "test:control-plane": "node scripts/control-plane.node-test.mjs",
+    "test:control-plane": "node --test scripts/control-plane.node-test.mjs",
     "delivery:care": "node scripts/slice-care.mjs",
     "delivery:claim": "node scripts/slice-care.mjs claim",
     "delivery:heartbeat": "node scripts/slice-care.mjs heartbeat",
@@ -55,7 +55,7 @@
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
-    "@eslint/js": "10.0.1",
+    "@eslint/js": "10.8.1",
     "@types/node": "26.2.0",
     "eslint": "10.8.1",
     "tsx": "4.23.12",
