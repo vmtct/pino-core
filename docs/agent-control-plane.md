@@ -19,11 +19,11 @@ npm run pino:next -- --project <Project-Code> --json
 
 The planner composes registry readiness, declared dependencies, persisted checkpoints, and recorded care metadata into advisory candidate rows. A score is only an ordering hint. It is never authorization to mutate a repository or environment.
 
-Planner rows identify blockers such as foreign care, unresolved dependencies, or care records that require a live recheck. Any material candidate is explicitly marked `requiresEntryGate: true`.
+Planner rows identify blockers such as foreign care, unresolved dependencies, or care records that require a live recheck. Every planner row is explicitly marked `requiresEntryGate: true`; selecting a row never authorizes acting on it directly.
 
 ### 2. Exact execution
 
-Before material work on a selected worktree, use:
+Before acting on a selected worktree, use:
 
 ```text
 npm run pino:control -- feature --feature <Feature-Code> --project <Project-Code> --worktree <path> --json
@@ -48,12 +48,13 @@ A fresh worker that has no useful conversation history should be able to:
 1. identify its Project Code;
 2. ask `pino:next` for bounded candidate work;
 3. select a candidate consistent with the Founder's instruction;
-4. resolve or claim PLT-CARE when required;
-5. run the exact feature entry command on the intended worktree;
-6. reconcile `CONTRACT` drift itself;
-7. stop on `DESTRUCTIVE` or genuinely ambiguous state;
-8. resume from the first unproven gate;
-9. persist evidence back to the existing delivery/checkpoint mechanisms.
+4. run the exact feature entry command on the intended worktree;
+5. resolve or claim PLT-CARE when the exact entry result requires it;
+6. rerun exact entry after the care state changes;
+7. reconcile `CONTRACT` drift itself;
+8. stop on `DESTRUCTIVE` or genuinely ambiguous state;
+9. resume from the first unproven gate;
+10. persist evidence back to the existing delivery/checkpoint mechanisms.
 
 No session is expected to preserve authoritative context after it expires.
 
@@ -82,7 +83,7 @@ The planner never merges, rebases, resets, force-pushes, deploys, mutates D1, ch
 
 ## Fail-closed behavior
 
-If the care backend is unavailable, planner rows that could otherwise become material work are blocked with `CARE_LOOKUP_REQUIRED`. If exact PLT-ENTRY cannot run or resolve canonical remote state, the feature command fails closed instead of falling back to planner assumptions.
+If the care backend is unavailable, planner rows that could otherwise become material implementation work are demoted with `CARE_LOOKUP_REQUIRED`; every selected row still requires the exact entry gate. If exact PLT-ENTRY cannot run or resolve canonical remote state, the feature command fails closed instead of falling back to planner assumptions.
 
 ## Why this is not another source of truth
 
