@@ -1487,7 +1487,9 @@
       "domain": "PINORIA",
       "title": "Pinoria Wish Management",
       "specPath": "docs/features/approved/pinoria-wish-management.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/pinoria-wish-management-runtime-handoff-v1.md"
+      ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
@@ -1496,7 +1498,7 @@
         "docs/features/approved/pinoria-wish-management.md"
       ],
       "readinessStatus": "READY_FOR_IMPLEMENTATION",
-      "handoffPath": "docs/features/approved/pinoria-wish-management-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/pinoria-wish-management-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
