@@ -1,0 +1,194 @@
+name: WFM-ONB Core Production Candidate Release
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: wfm-onb-core-production-candidate-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.event.issue.title == '[GPT] WFM-ONB Core production candidate release' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CORE_WORKER: pino-core
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      TARGET_BASE_SHA: e9949c3da0106ad0973fff8fc8ae71d7fd68a135
+      TARGET_FIX_SHA: 384b8168f14a6fdd64e061ea01840dccdc2c7980
+      TARGET_CANDIDATE_SHA: fb7ceb08e3117ec7187a9fd5d3eb60d42f7499da
+      SCHEMA_EVIDENCE_ISSUE: '435'
+      AGGREGATE_EVIDENCE_ISSUE: '432'
+      FIRST_LOGIN_EVIDENCE_ISSUE: '433'
+
+    steps:
+      - name: Validate Founder request and evidence chain
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          reject() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "WFM_ONB_CORE_PRODUCTION_RELEASE: **REJECTED**\n\n$1\n\nNo production mutation was attempted."
+            exit 1
+          }
+
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CANDIDATE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          mapfile -t verify_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^VERIFY_ISSUE:[[:space:]]*([0-9]+)[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CANDIDATE_SHA."
+          [ "${#verify_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one VERIFY_ISSUE."
+          candidate_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          verify_issue="${verify_lines[0]}"
+          [ "$candidate_sha" = "$TARGET_CANDIDATE_SHA" ] || reject "Candidate SHA is not the reviewed WFM-ONB production candidate."
+          grep -Eq '^CONFIRM:[[:space:]]*RELEASE_WFM_ONB_CORE_PRODUCTION[[:space:]]*$' <<<"$ISSUE_BODY" \
+            || reject "Missing explicit production release confirmation."
+
+          verify_meta="$(gh api "/repos/${repo}/issues/${verify_issue}")" || reject "Cannot read candidate verification issue."
+          [ "$(jq -r '.title' <<<"$verify_meta")" = "[GPT] WFM-ONB production candidate verify" ] || reject "Verification issue title mismatch."
+          [ "$(jq -r '.user.login' <<<"$verify_meta")" = "vmtct" ] || reject "Verification issue was not opened by Founder."
+          verify_comments="$(gh api "/repos/${repo}/issues/${verify_issue}/comments?per_page=100")" || reject "Cannot read candidate verification evidence."
+          jq -e --arg sha "$TARGET_CANDIDATE_SHA" '[.[].body | select(contains("WFM_ONB_PRODUCTION_CANDIDATE_VERIFY: **PASS**") and contains($sha))] | length >= 1' <<<"$verify_comments" >/dev/null \
+            || reject "Candidate verification PASS for the exact SHA is absent."
+
+          schema_comments="$(gh api "/repos/${repo}/issues/${SCHEMA_EVIDENCE_ISSUE}/comments?per_page=100")" || reject "Cannot read production schema evidence."
+          jq -e '[.[].body | select(contains("WORKFORCE_PRODUCTION_SCHEMA: PASS") and contains("0059_workforce_staff_pin_rotation.sql"))] | length >= 1' <<<"$schema_comments" >/dev/null \
+            || reject "Canonical production schema 0059 PASS evidence is absent."
+          aggregate_comments="$(gh api "/repos/${repo}/issues/${AGGREGATE_EVIDENCE_ISSUE}/comments?per_page=100")" || reject "Cannot read Workforce aggregate evidence."
+          jq -e '[.[].body | select(contains("PROD_WORKFORCE_AGGREGATE_READONLY_PROBE: PASS") and contains("changed_db: false"))] | length >= 1' <<<"$aggregate_comments" >/dev/null \
+            || reject "Production Workforce aggregate readiness PASS is absent."
+          first_login_comments="$(gh api "/repos/${repo}/issues/${FIRST_LOGIN_EVIDENCE_ISSUE}/comments?per_page=100")" || reject "Cannot read first-login evidence."
+          jq -e '[.[].body | select(contains("E4_STAFF_FIRST_LOGIN_READONLY_PROBE: **PASS**") and contains("changed_db=false"))] | length >= 1' <<<"$first_login_comments" >/dev/null \
+            || reject "Post-0059 first-login reconciliation PASS is absent."
+
+          commit="$(gh api "/repos/${repo}/commits/${candidate_sha}")" || reject "Cannot resolve candidate commit."
+          [ "$(jq -r '.parents | length' <<<"$commit")" -eq 1 ] || reject "Candidate must have exactly one parent."
+          [ "$(jq -r '.parents[0].sha' <<<"$commit")" = "$TARGET_BASE_SHA" ] || reject "Candidate parent is not the reviewed production source."
+          compare="$(gh api "/repos/${repo}/compare/${TARGET_BASE_SHA}...${candidate_sha}")" || reject "Cannot compare candidate with production base."
+          [ "$(jq -r '.status' <<<"$compare")" = "ahead" ] && [ "$(jq -r '.ahead_by' <<<"$compare")" -eq 1 ] \
+            || reject "Candidate is not exactly one commit ahead of production base."
+          actual="$(jq -r '.files[].filename' <<<"$compare" | sort)"
+          expected="$(printf '%s\n' 'src/app/staff-onboarding-service.ts' 'test/staff-onboarding.test.ts' | sort)"
+          [ "$actual" = "$expected" ] || reject "Candidate contains unreviewed files."
+          echo "candidate_sha=$candidate_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out exact immutable candidate
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.candidate_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Re-run locked candidate validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$TARGET_CANDIDATE_SHA"
+          test -z "$(git status --porcelain)"
+          test -f migrations/0059_workforce_staff_pin_rotation.sql
+          npm ci
+          npm run types
+          npm run migrate:local
+          npm run verify
+          node scripts/verify-runtime-environment-config.mjs
+
+      - name: Promote exact isolated Core candidate
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN:-}" -H "Content-Type: application/json")
+          repo="$GITHUB_REPOSITORY"
+          old_version=""
+          serving_changed=0
+          release_message="WFM-ONB Core production ${TARGET_CANDIDATE_SHA} base ${TARGET_BASE_SHA}"
+          version_tag="wfm-onb-prod-${TARGET_CANDIDATE_SHA:0:12}"
+
+          comment() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$1"; }
+          rollback() {
+            if [ "$serving_changed" -eq 1 ] && [ -n "$old_version" ]; then
+              WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/rollback.ndjson" npx wrangler versions deploy "${old_version}@100%" --env production -y >/dev/null 2>&1 || true
+            fi
+          }
+          fail() {
+            rollback
+            comment "WFM_ONB_CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\n$1\n\nRollback was attempted if traffic changed. No D1 migration, route, custom-domain, Team runtime, Staff provisioning, or application-data mutation was authorized."
+            exit 1
+          }
+
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "CLOUDFLARE_API_TOKEN unavailable."
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 read credential unavailable."
+
+          d1_response="$(curl -sS -w '\n%{http_code}' -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -nc --arg sql 'SELECT id,name FROM d1_migrations ORDER BY id DESC LIMIT 1;' '{sql:$sql}')")" || fail "Cannot read production migration head."
+          d1_code="${d1_response##*$'\n'}"; d1_body="${d1_response%$'\n'*}"
+          [ "$d1_code" = "200" ] || fail "Production D1 read returned HTTP ${d1_code}."
+          jq -e '.success==true and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and .result[0].results[0].name=="0059_workforce_staff_pin_rotation.sql"' <<<"$d1_body" >/dev/null \
+            || fail "Production D1 is not cleanly at migration 0059."
+
+          deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot inspect current Core deployment."
+          old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          [ -n "$old_version" ] || fail "Cannot resolve current 100% Core version."
+          old_detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/versions/${old_version}" "${auth[@]}")" || fail "Cannot inspect current Core version."
+          old_message="$(jq -r '.result.annotations["workers/message"] // empty' <<<"$old_detail")"
+          if [ "$old_message" = "$release_message" ]; then
+            for binding in DB PARENT_PIN_PEPPER STAFF_PIN_PEPPER ZALO_APP_ID; do
+              jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$old_detail" >/dev/null || fail "Already-active candidate lost required binding ${binding}."
+            done
+            comment "WFM_ONB_CORE_PRODUCTION_RELEASE: **PASS**\n\n- Candidate already active: ${TARGET_CANDIDATE_SHA}\n- Worker version: ${old_version}\n- Traffic: 100%\n- Production schema: 0059\n- Required bindings: preserved\n\nNo new traffic change was required."
+            exit 0
+          fi
+          [ "$old_message" = "Core production ${TARGET_BASE_SHA}" ] || fail "Active Core is no longer the reviewed production base; observed annotation: ${old_message:-unknown}."
+
+          settings="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/settings" "${auth[@]}")" || fail "Cannot inspect Core settings."
+          for binding in DB PARENT_PIN_PEPPER STAFF_PIN_PEPPER ZALO_APP_ID; do
+            jq -e --arg b "$binding" '[.result.bindings[]?.name] | index($b) != null' <<<"$settings" >/dev/null || fail "Required binding ${binding} is absent before rollout."
+          done
+          domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")" || fail "Cannot inspect custom domains."
+          jq -e --arg s "$CORE_WORKER" '[.result[]? | select(.service == $s)] | length == 0' <<<"$domains" >/dev/null || fail "Core unexpectedly owns a custom domain."
+          subdomain="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/subdomain" "${auth[@]}")" || fail "Cannot inspect workers.dev state."
+          jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null || fail "Core workers.dev or previews are enabled."
+
+          upload_output="$RUNNER_TEMP/version-upload.ndjson"
+          rm -f "$upload_output"
+          WRANGLER_OUTPUT_FILE_PATH="$upload_output" npx wrangler versions upload --env production --tag "$version_tag" --message "$release_message" >/dev/null \
+            || fail "Exact candidate upload failed before traffic changed."
+          version_id="$(jq -r 'select(.type == "version-upload") | .version_id // empty' "$upload_output" | tail -1)"
+          [ -n "$version_id" ] || fail "Candidate upload returned no version ID."
+          detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/versions/${version_id}" "${auth[@]}")" || fail "Cannot inspect uploaded candidate."
+          for binding in DB PARENT_PIN_PEPPER STAFF_PIN_PEPPER ZALO_APP_ID; do
+            jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$detail" >/dev/null || fail "Uploaded candidate lost required binding ${binding}."
+          done
+          [ "$(jq -r '.result.annotations["workers/message"] // empty' <<<"$detail")" = "$release_message" ] || fail "Uploaded version annotation mismatch."
+
+          WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/version-deploy.ndjson" npx wrangler versions deploy "${version_id}@100%" --env production -y >/dev/null \
+            || fail "Candidate traffic promotion failed."
+          serving_changed=1
+          current="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot verify post-deploy traffic."
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
+          [ "$active" = "$version_id" ] || fail "Exact candidate is not active at 100%."
+          domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")" || fail "Cannot verify post-deploy domains."
+          jq -e --arg s "$CORE_WORKER" '[.result[]? | select(.service == $s)] | length == 0' <<<"$domains" >/dev/null || fail "Core gained a custom domain after rollout."
+          subdomain="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/subdomain" "${auth[@]}")" || fail "Cannot verify post-deploy workers.dev state."
+          jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null || fail "Core workers.dev state changed after rollout."
+          serving_changed=0
+
+          comment "WFM_ONB_CORE_PRODUCTION_RELEASE: **PASS**\n\n- Production base: ${TARGET_BASE_SHA}\n- Candidate: ${TARGET_CANDIDATE_SHA}\n- Worker version: ${version_id}\n- Traffic: 100%\n- Production schema: 0059\n- Runtime delta: one-time bootstrap PIN disclosure fix only\n- Required bindings: DB + PARENT_PIN_PEPPER + STAFF_PIN_PEPPER + ZALO_APP_ID preserved\n- Core public ingress: none\n\nNo D1 migration, Team runtime, route, custom-domain, Staff provisioning, or application-data mutation was performed."
