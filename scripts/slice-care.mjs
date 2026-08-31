@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { claimCare, heartbeatCare, inspectCare, listCare, loadCareConfig, releaseCare, resolveProject } from "./slice-care-lib.mjs";
+import { careMutationVisible, claimCare, heartbeatCare, inspectCare, listCare, loadCareConfig, releaseCare, resolveProject, waitForCareMutation } from "./slice-care-lib.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -38,21 +38,33 @@ try {
       transfer: args.transfer, founderApproved: args.founderApproved,
       reason: args.reason, storePath: args.store,
     });
-    output(inspectCare({ root, feature, projectCode, storePath: args.store }));
+    outputConfirmedMutation("claim");
     if (!args.json) console.log(`Care claim persisted${result.issueUrl ? `: ${result.issueUrl}` : "."}`);
   } else if (action === "heartbeat") {
     if (!projectCode) fail("heartbeat requires --project <Project-Code> or PINO_PROJECT_CODE");
     heartbeatCare({ root, feature, projectCode, repo, branch, prNumber: args.pr ? Number(args.pr) : null, storePath: args.store });
-    output(inspectCare({ root, feature, projectCode, storePath: args.store }));
+    outputConfirmedMutation("heartbeat");
   } else if (action === "release") {
     if (!projectCode) fail("release requires --project <Project-Code> or PINO_PROJECT_CODE");
     releaseCare({ root, feature, projectCode, founderApproved: args.founderApproved, reason: args.reason, storePath: args.store });
-    output(inspectCare({ root, feature, projectCode, storePath: args.store }));
+    outputConfirmedMutation("release");
   } else {
     fail(`Unsupported care action ${action}`);
   }
 } catch (error) {
   fail(error.message);
+}
+
+function outputConfirmedMutation(mutationAction) {
+  const result = waitForCareMutation({
+    inspect: () => inspectCare({ root, feature, projectCode, storePath: args.store }),
+    action: mutationAction,
+    projectCode,
+  });
+  if (!careMutationVisible(result, mutationAction, projectCode)) {
+    fail(`${feature.featureCode} ${mutationAction} persisted but read-back did not converge; do not begin material work until care status is visible.`);
+  }
+  output(result);
 }
 
 function resolveFeature(value) {

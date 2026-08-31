@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 4,
+      "epoch": 5,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -52,6 +52,22 @@
         {
           "repo": "pino-core",
           "prefix": "scripts/verify-feature-contracts.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "docs/features/care/project-registry.json"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/slice-care-lib.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/slice-care.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/verify-slice-care.mjs"
         }
       ]
     },
