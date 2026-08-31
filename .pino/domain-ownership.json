@@ -1,0 +1,250 @@
+{
+  "schemaVersion": 1,
+  "rules": [
+    {
+      "repo": "pino-core",
+      "prefix": "src/app/staff-onboarding-service.ts",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/app/staff-member-link-provisioning.ts",
+      "owner": "WORKFORCE"
+    },
+    {
+      "prefix": "lib/bo-workforce",
+      "repo": "pino-team-os",
+      "owner": "WORKFORCE"
+    },
+    {
+      "prefix": "lib/bo-staff",
+      "repo": "pino-team-os",
+      "owner": "WORKFORCE"
+    },
+    {
+      "prefix": "app/bo/staff/",
+      "repo": "pino-team-os",
+      "owner": "WORKFORCE"
+    },
+    {
+      "prefix": "src/transport/workforce/",
+      "repo": "pino-core",
+      "owner": "WORKFORCE"
+    },
+    {
+      "prefix": "src/transport/private/workforce-staff-transport.ts",
+      "repo": "pino-core",
+      "owner": "WORKFORCE"
+    },
+    {
+      "prefix": "src/transport/bo/staff-onboarding-transport.ts",
+      "repo": "pino-core",
+      "owner": "WORKFORCE"
+    },
+    {
+      "prefix": "src/transport/tos/staff-pin-transport.ts",
+      "repo": "pino-core",
+      "owner": "WORKFORCE"
+    },
+    {
+      "prefix": "src/transport/bo/toppi-enrollment-transport.ts",
+      "repo": "pino-core",
+      "owner": "TOPPI"
+    },
+    {
+      "prefix": "src/transport/integrations/piner-handoff-transport.ts",
+      "repo": "pino-core",
+      "owner": "PINER_SPACE"
+    },
+    {
+      "prefix": "src/transport/http/routes/member-home.ts",
+      "repo": "pino-core",
+      "owner": "PINER_SPACE"
+    },
+    {
+      "prefix": "src/transport/http/routes/member-journey.ts",
+      "repo": "pino-core",
+      "owner": "PINER_SPACE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/toppi/",
+      "owner": "TOPPI"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/pinoria/",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/wish/",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/workforce/",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/piner-home/",
+      "owner": "PINER_SPACE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/family-program-summary/",
+      "owner": "PINER_SPACE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/member-content/",
+      "owner": "PINER_SPACE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/access-control/",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/identity/",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/modules/policy-center/",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/platform/",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "src/transport/",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "migrations/",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": ".pino/",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "app/bo/workforce/",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "app/staff-login/",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "app/staff-pin/",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "app/timesheet/",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "lib/workforce",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "lib/staff-pin",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "app/pinoria",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "app/companion/",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "app/bo/pinoria-",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "lib/pinoria",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "lib/companion",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "lib/bo-",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "lib/tos-",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "app/bo/",
+      "owner": "PLATFORM"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": "app/api/",
+      "owner": "PLATFORM"
+    },
+    {
+      "prefix": "app/piner/",
+      "repo": "pino-web",
+      "owner": "PINER_SPACE"
+    },
+    {
+      "prefix": "lib/piner-member",
+      "repo": "pino-web",
+      "owner": "PINER_SPACE"
+    },
+    {
+      "prefix": "lib/piner-toppi",
+      "repo": "pino-web",
+      "owner": "TOPPI"
+    },
+    {
+      "prefix": "e2e/piner-toppi",
+      "repo": "pino-web",
+      "owner": "TOPPI"
+    },
+    {
+      "prefix": "app/api/member/",
+      "repo": "pino-web",
+      "owner": "PLATFORM"
+    },
+    {
+      "prefix": "lib/member.ts",
+      "repo": "pino-web",
+      "owner": "PLATFORM"
+    },
+    {
+      "prefix": "lib/pino-core-public-adapter.ts",
+      "repo": "pino-web",
+      "owner": "PLATFORM"
+    }
+  ]
+}

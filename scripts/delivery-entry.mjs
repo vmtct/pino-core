@@ -2,12 +2,20 @@ import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  classifyDrift,
+  compareContractEpochSnapshot,
+  contractEpochSnapshot,
+  escalateForEpochDrift,
+  loadDriftProtocol,
+} from "./lib/drift-protocol.mjs";
 
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
 const worktree = resolve(args.worktree ?? coreRoot);
 const registry = JSON.parse(readFileSync(join(coreRoot, "docs/features/feature-registry.json"), "utf8"));
 const deliveryDir = join(coreRoot, "docs/features/delivery");
+const driftProtocol = loadDriftProtocol(coreRoot);
 const features = registry.features ?? [];
 const byId = new Map(features.map((feature) => [feature.featureId, feature]));
 const byCode = new Map(features.map((feature) => [feature.featureCode, feature]));
@@ -30,6 +38,10 @@ const repoName = detectRepoName(git(["remote", "get-url", "origin"], { optional:
 const branch = git(["branch", "--show-current"], { optional: true }) || "DETACHED";
 const headSha = git(["rev-parse", "HEAD"]);
 const dirtyEntries = (git(["status", "--porcelain"], { optional: true }) || "").split(/\r?\n/).filter(Boolean);
+const dirtyPaths = [
+  ...splitPaths(git(["diff", "HEAD", "--name-only"], { optional: true })),
+  ...splitPaths(git(["ls-files", "--others", "--exclude-standard"], { optional: true })),
+];
 let fetchState = "SKIPPED";
 if (!args.noFetch && !args.offline) {
   try {
@@ -59,11 +71,55 @@ if (!feature) {
   fail(`Unable to resolve one canonical feature from branch '${branch}'. Use --feature <featureCode|featureId>.${candidates.length ? ` Candidates: ${candidates.join(", ")}` : ""}`);
 }
 
+const dependencyDomains = [...new Set((feature.dependencies ?? [])
+  .map((dependency) => byId.get(dependency.featureId)?.domain)
+  .filter((domain) => domain && (feature.domain === "PLATFORM" || domain !== "PLATFORM")))];
+const mergeBaseSha = remoteMainSha
+  ? git(["merge-base", headSha, remoteMainSha], { optional: true })
+  : null;
+const incomingPaths = mergeBaseSha && remoteMainSha
+  ? splitPaths(git(["diff", "--name-only", `${mergeBaseSha}..${remoteMainSha}`], { optional: true }))
+  : [];
+const localPaths = [
+  ...(mergeBaseSha
+    ? splitPaths(git(["diff", "--name-only", `${mergeBaseSha}..${headSha}`], { optional: true }))
+    : []),
+  ...dirtyPaths,
+];
+
 const checkpoint = checkpoints.get(feature.featureId) ?? null;
 const checkpointRepo = checkpoint?.repositories?.[repoName] ?? null;
 const checkpointMainDrift = Boolean(checkpointRepo?.mainSha && remoteMainSha && checkpointRepo.mainSha !== remoteMainSha);
 const checkpointHeadDrift = Boolean(checkpointRepo?.headSha && checkpointRepo.headSha !== headSha);
+const checkpointHeadDiverged = Boolean(
+  checkpointHeadDrift &&
+  checkpointRepo?.headSha &&
+  git(["cat-file", "-e", `${checkpointRepo.headSha}^{commit}`], { optional: true }) !== null &&
+  git(["merge-base", "--is-ancestor", checkpointRepo.headSha, headSha], { optional: true }) === null
+);
+let drift = !remoteMainSha
+  ? remoteUnavailableDrift()
+  : mergeBaseSha
+    ? classifyDrift({
+        repoName,
+        incomingPaths,
+        localPaths,
+        featureDomain: feature.domain,
+        dependencyDomains,
+        protocol: driftProtocol,
+      })
+    : unrelatedHistoryDrift();
+const epochDrift = compareContractEpochSnapshot(
+  checkpoint?.contractEpochs,
+  driftProtocol.epochs,
+  [feature.domain, ...dependencyDomains],
+);
+drift = escalateForEpochDrift(drift, epochDrift);
 const dependencyDrift = compareDependencySnapshot(checkpoint, feature);
+drift = escalateEntryDrift(drift, {
+  checkpointHeadDiverged,
+  dependencyDrift,
+});
 const delivery = checkpoint?.delivery ?? {};
 const staleEvidence = findStaleEvidence(checkpoint, repoName, headSha);
 const firstUnprovenGate = findFirstUnprovenGate(delivery, staleEvidence);
@@ -86,6 +142,7 @@ const report = {
     branch,
     headSha,
     remoteMainSha,
+    mergeBaseSha,
     fetchState,
     behindMain,
     aheadMain,
@@ -99,16 +156,19 @@ const report = {
     nextGate: checkpoint.nextGate,
     checkpointMainDrift,
     checkpointHeadDrift,
+    checkpointHeadDiverged,
     dependencyDrift,
+    epochDrift,
     staleEvidence,
   } : { present: false },
   dependencies: (feature.dependencies ?? []).map((dependency) => {
     const current = byId.get(dependency.featureId);
     return { featureId: dependency.featureId, featureCode: current?.featureCode ?? null, readinessStatus: current?.readinessStatus ?? "UNKNOWN", requiredRuntimeState: dependency.requiredRuntimeState ?? null };
   }),
+  drift,
   allowedMode,
   firstUnprovenGate,
-  needsReconcile: checkpointMainDrift || checkpointHeadDrift || dependencyDrift.length > 0 || staleEvidence.length > 0 || (behindMain ?? 0) > 0,
+  needsReconcile: ["AGENT_RECONCILE", "HUMAN_REVIEW"].includes(drift.action) || staleEvidence.length > 0,
 };
 
 if (args.initCheckpoint && !checkpoint) initializeCheckpoint(feature, report);
@@ -233,7 +293,15 @@ function initializeCheckpoint(feature, report) {
     featureId: feature.featureId,
     domain: feature.domain,
     stage: "ENTRY_RECONCILE",
-    repositories: { [report.repository.name]: { branch: report.repository.branch, mainSha: report.repository.remoteMainSha } },
+    repositories: {
+      [report.repository.name]: {
+        branch: report.repository.branch,
+        headSha: report.repository.headSha,
+        mainSha: report.repository.remoteMainSha,
+        baseMainSha: report.repository.remoteMainSha,
+      },
+    },
+    contractEpochs: contractEpochSnapshot(driftProtocol.epochs),
     dependencyReadiness,
     delivery: { local: "UNKNOWN", main: "UNKNOWN", staging: "UNKNOWN", stagingE2E: "UNKNOWN", production: "UNKNOWN", productionE2E: "UNKNOWN" },
     evidence: [],
@@ -252,17 +320,82 @@ function printReport(report) {
   line("Branch", report.repository.branch);
   line("HEAD", report.repository.headSha);
   line("Remote main", report.repository.remoteMainSha);
+  line("Merge base", report.repository.mergeBaseSha);
   line("Behind / ahead", `${report.repository.behindMain ?? "?"} / ${report.repository.aheadMain ?? "?"}`);
   line("Dirty", report.repository.dirty ? `YES (${report.repository.dirtyEntryCount})` : "NO");
   line("Migration head", report.repository.migrationHead);
   line("Checkpoint", report.checkpoint.present ? `${report.checkpoint.stage} -> ${report.checkpoint.nextGate}` : "NONE");
+  line("Drift", `${report.drift.level} / ${report.drift.action}`);
   line("Needs reconcile", report.needsReconcile ? "YES" : "NO");
   line("Allowed mode", report.allowedMode);
   line("First unproven gate", `${report.firstUnprovenGate.gate} (${report.firstUnprovenGate.status})`);
-  if (report.checkpoint.present && report.checkpoint.checkpointMainDrift) console.log("DRIFT: checkpoint main SHA differs from current remote main.");
+  for (const reason of report.drift.reasons ?? []) console.log(`DRIFT ${report.drift.level}: ${reason}`);
+  if (report.checkpoint.present && report.checkpoint.checkpointMainDrift) console.log("BASELINE: checkpoint main SHA differs from current remote main.");
   if (report.checkpoint.present && report.checkpoint.checkpointHeadDrift) console.log("DRIFT: checkpoint HEAD differs from current worktree HEAD.");
-  for (const drift of report.checkpoint.dependencyDrift ?? []) console.log(`DRIFT: dependency ${drift.featureId} readiness ${drift.recorded} -> ${drift.current}`);
+  for (const item of report.checkpoint.dependencyDrift ?? []) console.log(`DRIFT: dependency ${item.featureId} readiness ${item.recorded} -> ${item.current}`);
+  for (const item of report.checkpoint.epochDrift ?? []) console.log(`DRIFT: contract ${item.contractId} epoch ${item.recorded} -> ${item.current}`);
   for (const stale of report.checkpoint.staleEvidence ?? []) console.log(`STALE: ${stale.gate} evidence ${stale.sourceSha} (${stale.reason})`);
+}
+
+function escalateEntryDrift(current, { checkpointHeadDiverged, dependencyDrift }) {
+  if (current.level === "DESTRUCTIVE") return current;
+  const reasons = [...(current.reasons ?? [])];
+  let shouldEscalate = false;
+  if (checkpointHeadDiverged) {
+    shouldEscalate = true;
+    reasons.push("persisted checkpoint HEAD is not an ancestor of the current slice HEAD");
+  }
+  if (dependencyDrift?.length) {
+    shouldEscalate = true;
+    reasons.push("canonical dependency readiness changed since the persisted checkpoint");
+  }
+  if (!shouldEscalate || current.level === "CONTRACT") return { ...current, reasons };
+  return {
+    ...current,
+    level: "CONTRACT",
+    action: "AGENT_RECONCILE",
+    reasons,
+  };
+}
+
+function splitPaths(value) {
+  return String(value ?? "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+
+function remoteUnavailableDrift() {
+  return {
+    level: "DESTRUCTIVE",
+    action: "HUMAN_REVIEW",
+    reasons: ["canonical remote main cannot be resolved; drift safety is unknown"],
+    incomingPathCount: 0,
+    localPathCount: 0,
+    incomingContracts: [],
+    localContracts: [],
+    relevantIncomingContracts: [],
+    contractCollisions: [],
+    relevantOwnedPaths: [],
+    sharedIncomingPaths: [],
+    exactFileOverlaps: [],
+    destructiveCollisions: [],
+  };
+}
+
+function unrelatedHistoryDrift() {
+  return {
+    level: "DESTRUCTIVE",
+    action: "HUMAN_REVIEW",
+    reasons: ["canonical main and current slice do not have a resolvable merge base"],
+    incomingPathCount: 0,
+    localPathCount: 0,
+    incomingContracts: [],
+    localContracts: [],
+    relevantIncomingContracts: [],
+    contractCollisions: [],
+    relevantOwnedPaths: [],
+    sharedIncomingPaths: [],
+    exactFileOverlaps: [],
+    destructiveCollisions: [],
+  };
 }
 
 function parseArgs(values) {

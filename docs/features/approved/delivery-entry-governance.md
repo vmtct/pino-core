@@ -10,7 +10,7 @@ foundation_review_status: COMPLETE
 readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved 2026-08-31 persistent delivery-entry standard
-surfaces: pino-core, pino-team-os
+surfaces: pino-core, pino-team-os, pino-web
 ---
 
 # Delivery Entry Governance
@@ -35,7 +35,7 @@ For material repository work, including continuation intent, an agent must:
 3. read the canonical registry, spec, handoff, dependencies, and relevant ADRs;
 4. treat persisted delivery checkpoints as evidence pointers, never authority;
 5. compare checkpoint Git assumptions with current remote state;
-6. flag drift and reconcile it before material edits;
+6. classify drift as `NONE`, `SAFE`, `CONTRACT`, or `DESTRUCTIVE`, reconciling only when the classification requires it;
 7. determine the allowed work mode from canonical readiness;
 8. resume at the first gate that is not independently proven.
 
@@ -46,6 +46,21 @@ If resolution is ambiguous, the tool must fail closed and show candidates rather
 The phrases `continue`, `continue build`, `finish`, `proceed`, `go ahead`, `tiếp tục`, `triển`, `triển tiếp`, `ok triển`, and equivalent terse continuation instructions trigger entry reconciliation automatically.
 
 Conversation history may help discovery but is non-authoritative. A previously reported PASS is stale when its source SHA, artifact, migration pre-state, or relevant dependency changed.
+
+## Drift Protocol v1
+
+Remote-main movement is classified before material continuation:
+
+- `NONE` — no incoming canonical-main movement; continue.
+- `SAFE` — movement is outside the feature, dependency, shared, and contract boundaries; continue without forcing a branch sync.
+- `CONTRACT` — a relevant domain, shared path, contract bundle, dependency snapshot, or contract epoch moved; the coding agent must reconcile in the same work session and rerun the entry gate before material edits.
+- `DESTRUCTIVE` — protected histories collide, the merge base cannot be trusted, or the remote canonical state cannot be resolved; require human review before mutation.
+
+`SAFE` drift is controlled divergence, not a failure. Main being ahead by itself is never sufficient to force reconciliation. Explicit non-PLATFORM path ownership overrides broad shared-directory prefixes, and a PLATFORM dependency label must not make unrelated domain contracts globally relevant.
+
+Machine-readable ownership and epoch authority live under `.pino/`. Contract epochs must increase when their watched contract paths change; CI enforces this on pull requests. A delivery checkpoint may snapshot epochs so a resumed session can detect semantic movement without scanning unrelated commits first.
+
+The entry tool remains read-only. “Automatic reconcile” means the agent owns the reconcile workflow for `CONTRACT` drift without asking the Founder merely because `main` moved; it does not mean silently reset, stash, merge, rebase, or deploy. Only `DESTRUCTIVE` or genuinely ambiguous state requires Founder/human intervention.
 
 ## Delivery checkpoint
 
@@ -93,10 +108,10 @@ Ambiguous feature resolution, missing registry authority, stale checkpoints, mis
 
 - Every registered feature has a unique `featureCode` and valid `domain`.
 - CI validates code/domain prefix consistency.
-- `npm run delivery:enter` resolves explicit feature code or feature ID.
+- `npm run pino:resume` resolves explicit feature code or feature ID; `delivery:enter` remains a compatibility alias.
 - Branch names containing a canonical feature code resolve automatically.
 - Persisted checkpoints are schema-validated and cross-checked against the registry.
-- Stale recorded main SHA is surfaced as drift rather than silently trusted.
+- A stale recorded main SHA is surfaced as baseline movement and classified by semantic impact rather than automatically forcing reconciliation.
 - Ambiguous continuation fails closed with candidate features.
 - Core `AGENTS.md` requires entry reconciliation before material continuation work.
 - Team `AGENTS.md` points application work back to the same Core entry authority.

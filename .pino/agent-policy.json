@@ -1,0 +1,63 @@
+{
+  "schemaVersion": 1,
+  "protocol": "PINO_DRIFT_PROTOCOL_V1",
+  "canonicalBranch": "main",
+  "featureRegistryPath": "docs/features/feature-registry.json",
+  "checkpointDirectory": "docs/features/delivery",
+  "ownershipPath": ".pino/domain-ownership.json",
+  "contractEpochPath": ".pino/contract-epochs.json",
+  "resume": {
+    "fetchRemote": true,
+    "safeDriftMayContinueWithoutSync": true,
+    "contractDriftRequiresAgentReconcile": true,
+    "destructiveOrAmbiguousDriftRequiresHuman": true
+  },
+  "sharedPrefixesByRepository": {
+    "pino-core": [
+      "src/platform/",
+      "src/app/",
+      "src/transport/http/router.ts",
+      "src/transport/http/response.ts",
+      "src/transport/http/bounded-json-body.ts",
+      "migrations/",
+      ".github/",
+      ".pino/",
+      "package.json",
+      "package-lock.json"
+    ],
+    "pino-team-os": [
+      "app/components/tos-shell/",
+      "lib/bo-auth.ts",
+      "lib/bo-core.ts",
+      "lib/bo-model.ts",
+      "lib/bo-shell-gate.ts",
+      "lib/host-boundary.ts",
+      ".github/",
+      "package.json",
+      "package-lock.json"
+    ],
+    "pino-web": [
+      "app/api/member/route.ts",
+      "lib/member.ts",
+      "lib/pino-core-public-adapter.ts",
+      "lib/web-config.ts",
+      ".github/",
+      "package.json"
+    ]
+  },
+  "destructiveCollisionPrefixesByRepository": {
+    "pino-core": [
+      "migrations/",
+      ".pino/",
+      "docs/features/feature-registry.json"
+    ],
+    "pino-team-os": [
+      ".github/workflows/",
+      "package-lock.json"
+    ],
+    "pino-web": [
+      ".github/workflows/",
+      "package-lock.json"
+    ]
+  }
+}

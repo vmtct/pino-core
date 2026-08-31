@@ -28,3 +28,18 @@ npm run delivery:enter -- --feature TPP-ENR --init-checkpoint
 ```
 
 `--offline` avoids remote reads and uses local `origin/main`; normal entry should prefer a fresh remote-main reconciliation.
+
+## Drift Protocol v1
+
+`npm run pino:resume -- --feature <featureCode>` is the standard continuation entry command. `delivery:enter` remains a compatibility alias.
+
+The report classifies canonical-main movement as:
+
+- `NONE / CONTINUE` — no incoming movement;
+- `SAFE / CONTINUE_WITHOUT_SYNC` — unrelated movement; keep building without a forced sync;
+- `CONTRACT / AGENT_RECONCILE` — relevant semantic movement; the agent reconciles and reruns the gate in the same work session;
+- `DESTRUCTIVE / HUMAN_REVIEW` — protected collision, unresolved remote state, or unrelated Git histories.
+
+Machine policy is stored in `.pino/agent-policy.json`, ownership in `.pino/domain-ownership.json`, and semantic contract versions in `.pino/contract-epochs.json`.
+
+`npm run verify:drift-protocol` validates the protocol locally. Pull-request CI additionally checks that watched contract-path changes increment the corresponding contract epoch.
