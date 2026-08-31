@@ -3,6 +3,7 @@ import type { PermissionDefinition } from "./types";
 const ALL_SCOPES = ["GLOBAL", "CENTER", "PATH", "RUNNING_CLASS"] as const;
 const GLOBAL_ONLY = ["GLOBAL"] as const;
 const CATALOG_SCOPES = ["GLOBAL", "CENTER", "PATH"] as const;
+const PRACTICE_SCOPES = ["GLOBAL", "PATH"] as const;
 const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
@@ -65,6 +66,9 @@ export const PERMISSION_REGISTRY = [
   permission("membership.subscription.manage", "membership", "Manage subscriptions", "Manage subscription commercial state, service units, pauses, grace, and specialty entitlements.", "mutation", "BO", ALL_SCOPES),
   permission("student.content_preview.manage", "student", "Manage content preview", "Assign, replace, convert, or expire a Student's targeted member-content preview.", "mutation", "BOTH", ALL_SCOPES),
   permission("catalog.learning.manage", "catalog", "Manage learning catalog", "Manage Path, Specialty, Syllabus, and Piano learning catalog within canonical scope.", "mutation", "BO", CATALOG_SCOPES),
+  permission("practice.resource.view", "practice", "View Practice resources", "View canonical Piano Practice resources and version history within Path or global scope.", "read", "BO", PRACTICE_SCOPES),
+  permission("practice.resource.manage", "practice", "Manage Practice resources", "Create and edit Piano Practice resource drafts within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
+  permission("practice.resource.publish", "practice", "Publish Practice resources", "Publish immutable Piano Practice resource versions within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
   permission("delivery.schedule.manage", "delivery", "Manage delivery schedule", "Manage Learning Spaces, Running Classes, exclusions, materialization, and dated Session decisions.", "mutation", "BO", ALL_SCOPES),
   permission("learning.policy.manage", "learning", "Manage learning policy", "Manage typed learner and member-content policy through Policy Center.", "mutation", "BO", GLOBAL_ONLY),
   permission("open_studio.manage", "open_studio", "Manage Open Studio", "Manage Open Studio listings, Pass issuance, and bounded operational authority.", "mutation", "BOTH", ALL_SCOPES),

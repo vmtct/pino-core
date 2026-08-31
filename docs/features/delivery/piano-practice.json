@@ -3,21 +3,21 @@
   "featureCode": "PSP-PIANO",
   "featureId": "piano-practice",
   "domain": "PINER_SPACE",
-  "stage": "IMPLEMENTATION_READY",
+  "stage": "PACKETS_IN_PROGRESS",
   "repositories": {
     "pino-core": {
-      "branch": "feat/psp-piano-authoring-f0-registration",
-      "headSha": "0bf828358fd868e89c52a500c7372f0317725779",
-      "mainSha": "0bf828358fd868e89c52a500c7372f0317725779",
-      "baseMainSha": "0bf828358fd868e89c52a500c7372f0317725779"
+      "branch": "feat/psp-piano-f0-core",
+      "headSha": "83ee39faad99e6e4f40e5969a3707113e69041e9",
+      "mainSha": "93e8e916f8605536d1773a435412b94dec5d7133",
+      "baseMainSha": "83ee39faad99e6e4f40e5969a3707113e69041e9"
     }
   },
   "contractEpochs": {
     "feature-governance": 16,
-    "schema": 1,
-    "auth": 1,
+    "schema": 3,
+    "auth": 3,
     "workforce": 2,
-    "toppi": 1,
+    "toppi": 2,
     "pinoria": 1,
     "piner-space": 1
   },
@@ -35,8 +35,34 @@
     "production": "UNKNOWN",
     "productionE2E": "UNKNOWN"
   },
-  "evidence": [],
-  "nextGate": "PACKET_LOCAL",
+  "evidence": [
+    {
+      "gate": "coreRuntime.local",
+      "type": "quality",
+      "ref": "npm run lint + npm run typecheck: PASS"
+    },
+    {
+      "gate": "coreRuntime.local",
+      "type": "governance",
+      "ref": "npm run verify:feature-contracts: PASS (52 governance tests)"
+    },
+    {
+      "gate": "coreRuntime.local",
+      "type": "migration",
+      "ref": "npm run verify:migrations:portable: PASS (61 migrations)"
+    },
+    {
+      "gate": "coreRuntime.local",
+      "type": "focused-tests",
+      "ref": "Practice/protected-media/access-registry/Piano progression: PASS (32 tests)"
+    },
+    {
+      "gate": "coreRuntime.local",
+      "type": "full-suite",
+      "ref": "npm test: PASS (102 files, 739 tests)"
+    }
+  ],
+  "nextGate": "COMPOSED_LOCAL",
   "packets": {
     "contractFreeze": {
       "status": "PASS",
@@ -45,12 +71,12 @@
     "coreRuntime": {
       "code": "PSP-PIANO/F0-CORE",
       "surface": "pino-core",
-      "status": "NOT_STARTED"
+      "status": "PASS"
     },
     "boAuthoring": {
       "code": "PSP-PIANO/F0-BO",
       "surface": "pino-team-os:BO",
-      "status": "NOT_STARTED"
+      "status": "IN_PROGRESS"
     },
     "pinerPlayer": {
       "code": "PSP-PIANO/F0-PINER",

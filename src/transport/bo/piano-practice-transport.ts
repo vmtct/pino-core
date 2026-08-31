@@ -1,0 +1,63 @@
+import type { RequestContext } from "../../app/request-context";
+import type { AccessService } from "../../modules/access-control/application/access-service";
+import type { AccessPrincipal } from "../../modules/access-control/domain/types";
+import { PianoPracticeService } from "../../modules/piano-practice/application/piano-practice-service";
+import type { PracticeFamily, PracticeResourceVersionId } from "../../modules/piano-practice/domain/piano-practice";
+import { DomainError } from "../../platform/errors/domain-error";
+import { ErrorCode } from "../../platform/errors/error-codes";
+import { parseCanonicalId, type CanonicalId } from "../../platform/ids/canonical-id";
+import type { BoAccessRequest } from "./bo-transport";
+
+interface Result { status:number;body:{data:unknown} }
+type Permission="practice.resource.view"|"practice.resource.manage"|"practice.resource.publish";
+
+export async function dispatchPianoPracticeTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
+  const parsed=parsePath(request.path);if(!parsed.path.startsWith("practice/"))return null;
+  const method=request.method.toUpperCase(),body=objectBody(request.body),service=new PianoPracticeService(env.DB);
+
+  if(parsed.path==="practice/resources"&&method==="GET"){
+    const pathProgramId=id<"path_program">(parsed.query.get("pathProgramId"));await authorize(access,principal,"practice.resource.view",pathProgramId);
+    return ok(await service.listResources(pathProgramId));
+  }
+  if(parsed.path==="practice/resources"&&method==="POST"){
+    const pathProgramId=id<"path_program">(body.pathProgramId);await authorize(access,principal,"practice.resource.manage",pathProgramId);
+    const family=practiceFamily(body.family);return created(await service.createResource(context,principal.userId,{pathProgramId,pianoRepertoireItemId:id<"piano_repertoire_item">(body.pianoRepertoireItemId),family,title:requiredString(body.title)}));
+  }
+  const resourceMatch=/^practice\/resources\/([0-9a-f-]{36})$/.exec(parsed.path);
+  if(resourceMatch&&method==="GET"){
+    const resourceId=id<"practice_resource">(resourceMatch[1]);const detail=await service.getResource(resourceId);await authorize(access,principal,"practice.resource.view",detail.pathProgramId);return ok(detail);
+  }
+  const draftMatch=/^practice\/resources\/([0-9a-f-]{36})\/drafts$/.exec(parsed.path);
+  if(draftMatch&&method==="POST"){
+    const resourceId=id<"practice_resource">(draftMatch[1]),detail=await service.getResource(resourceId);await authorize(access,principal,"practice.resource.manage",detail.pathProgramId);return created(await service.ensureDraft(context,principal.userId,resourceId));
+  }
+  const versionMatch=/^practice\/versions\/([0-9a-f-]{36})$/.exec(parsed.path);
+  if(versionMatch&&method==="POST"){
+    const versionId=id<"practice_resource_version">(versionMatch[1]),version=await requiredVersion(service,versionId),detail=await service.getResource(version.resourceId);await authorize(access,principal,"practice.resource.manage",detail.pathProgramId);
+    return ok(await service.updateDraft(context,principal.userId,versionId,{title:requiredString(body.title),expectedRevision:integer(body.expectedRevision)}));
+  }
+  const pagesMatch=/^practice\/versions\/([0-9a-f-]{36})\/pages$/.exec(parsed.path);
+  if(pagesMatch&&method==="POST"){
+    const versionId=id<"practice_resource_version">(pagesMatch[1]),version=await requiredVersion(service,versionId),detail=await service.getResource(version.resourceId);await authorize(access,principal,"practice.resource.manage",detail.pathProgramId);
+    return ok(await service.replaceDraftPages(context,principal.userId,versionId,{expectedRevision:integer(body.expectedRevision),pages:pageInputs(body.pages)}));
+  }
+  const publishMatch=/^practice\/versions\/([0-9a-f-]{36})\/publish$/.exec(parsed.path);
+  if(publishMatch&&method==="POST"){
+    const versionId=id<"practice_resource_version">(publishMatch[1]),version=await requiredVersion(service,versionId),detail=await service.getResource(version.resourceId);await authorize(access,principal,"practice.resource.publish",detail.pathProgramId);
+    return ok(await service.publish(context,principal.userId,versionId,integer(body.expectedRevision)));
+  }
+  return null;
+}
+
+async function requiredVersion(service:PianoPracticeService,versionId:PracticeResourceVersionId){const version=await service.version(versionId);if(!version)throw new DomainError({code:ErrorCode.NotFound,message:"Practice version was not found",category:"not_found",httpStatus:404});return version;}
+async function authorize(access:AccessService,principal:AccessPrincipal,permission:Permission,pathProgramId:CanonicalId<"path_program">){const resource={pathId:pathProgramId};await access.authorizeSurface(principal,"BO",resource);try{await access.authorize(principal,permission,resource);}catch(cause){if(cause instanceof DomainError&&cause.code===ErrorCode.AccessPermissionDenied)throw new DomainError({code:ErrorCode.PracticeForbidden,message:"Practice action is forbidden for this Path",category:"forbidden",httpStatus:403,cause});throw cause;}}
+function parsePath(value:string){const normalized=value.replace(/^\/+/,""),index=normalized.indexOf("?");return index<0?{path:normalized.replace(/\/+$/,""),query:new URLSearchParams()}:{path:normalized.slice(0,index).replace(/\/+$/,""),query:new URLSearchParams(normalized.slice(index+1))};}
+function objectBody(value:unknown):Record<string,unknown>{if(value===undefined)return{};if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
+function requiredString(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
+function integer(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<1)invalid("Expected revision is invalid");return Number(value);}
+function practiceFamily(value:unknown):PracticeFamily{const family=requiredString(value) as PracticeFamily;if(!(["STARTER","JOURNEY","SPECIALTY"] as const).includes(family))invalid("Practice family is invalid");return family;}
+function pageInputs(value:unknown){if(!Array.isArray(value)||value.length<1)invalid("At least one Practice page is required");return value.map(entry=>{const item=objectBody(entry);return{sheetMediaAssetId:id<"media_asset">(item.sheetMediaAssetId),worksheetMediaAssetId:item.worksheetMediaAssetId===undefined||item.worksheetMediaAssetId===null?null:id<"media_asset">(item.worksheetMediaAssetId)};});}
+function id<T extends string>(value:unknown):CanonicalId<T>{try{return parseCanonicalId<T>(requiredString(value));}catch{invalid("Canonical ID is invalid");}}
+function ok(data:unknown):Result{return{status:200,body:{data}};}
+function created(data:unknown):Result{return{status:201,body:{data}};}
+function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
