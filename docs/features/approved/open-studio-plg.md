@@ -1,6 +1,7 @@
 ---
 title: Open Studio Universal PLG
 feature_id: open-studio-plg
+feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: IMPLEMENTED

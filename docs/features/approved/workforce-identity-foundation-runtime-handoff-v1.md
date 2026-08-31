@@ -1,10 +1,10 @@
 ---
 title: Workforce Identity Foundation Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: workforce-identity-foundation
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 parent_spec: docs/features/approved/workforce-identity-foundation.md
 ---
 
@@ -44,7 +44,7 @@ UUIDv7 User/Staff, independent sides, no similarity link, ACTIVE proof, Founder 
 `npm run verify`, isolated fresh D1, exact-head CI.
 ## Rollout and rollback safety
 Disposable local databases only; no production/shared action.
-## Codex stop conditions
+## Implementation stop conditions
 Stop for scheduling scope, cross-module persistence, similarity linkage, or production mutation.
 ## Definition of Done
 Governance/code/tests align and independent pre-main audit has no P0/P1.

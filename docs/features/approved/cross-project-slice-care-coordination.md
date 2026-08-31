@@ -3,6 +3,7 @@ title: Cross-Project Slice Care Coordination
 document_type: FEATURE_SPEC
 feature_code: PLT-CARE
 feature_id: cross-project-slice-care-coordination
+feature_kind: GOVERNANCE
 domain: PLATFORM
 spec_status: APPROVED
 implementation_status: IMPLEMENTED

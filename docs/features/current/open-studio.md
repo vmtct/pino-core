@@ -1,5 +1,6 @@
 ---
-title: Open Studio
+title: Legacy Snapshot — Open Studio
+feature_kind: LEGACY_SNAPSHOT
 spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core

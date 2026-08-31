@@ -1,6 +1,7 @@
 ---
-title: Member Session Access
+title: Legacy Snapshot — Member Session Access
 feature_id: member-session-access
+feature_kind: LEGACY_SNAPSHOT
 document_type: FEATURE_SPEC
 spec_status: SUPERSEDED
 implementation_status: NOT_STARTED

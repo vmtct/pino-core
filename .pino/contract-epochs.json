@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 3,
+      "epoch": 4,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -36,6 +36,22 @@
         {
           "repo": "pino-core",
           "prefix": "scripts/verify-drift-protocol.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "docs/feature-governance.md"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "docs/features/feature-taxonomy.md"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "docs/features/HANDOFF_TEMPLATE.md"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/verify-feature-contracts.mjs"
         }
       ]
     },

@@ -1,8 +1,9 @@
 ---
-title: Pinoria Companion Management Current State
+title: Legacy Snapshot — Pinoria Companion Management
 document_type: FEATURE_SPEC
 feature_code: PNR-COMP
 feature_id: pinoria-companion-management
+feature_kind: LEGACY_SNAPSHOT
 domain: PINORIA
 spec_status: RECONSTRUCTED
 implementation_status: PARTIAL

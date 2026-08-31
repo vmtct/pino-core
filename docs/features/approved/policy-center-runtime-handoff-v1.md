@@ -1,10 +1,10 @@
 ---
 title: Policy Center Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: policy-center
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Technical handoff subordinate to the approved Policy Center feature contract and ADR 0016
 parent_spec: docs/features/approved/policy-center.md
@@ -185,7 +185,7 @@ Implement schema/kernel first, then one Workforce adapter, then TOS real-data in
 
 Published history must not require destructive rollback. A code rollback must preserve already-written policy history and fail safely if a newer schema/contract cannot be interpreted.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop and report rather than invent behavior if:
 

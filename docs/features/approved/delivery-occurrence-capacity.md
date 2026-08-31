@@ -1,6 +1,7 @@
 ---
 title: Delivery Calendar Occurrence and Capacity
 feature_id: delivery-occurrence-capacity
+feature_kind: FOUNDATION
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: IMPLEMENTED

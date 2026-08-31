@@ -2,10 +2,11 @@
 title: Workforce Staff Onboarding
 document_type: FEATURE_SPEC
 feature_id: workforce-staff-onboarding
+feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
 implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved direct implementation authority
 surfaces: pino-core, pino-team-os
@@ -145,7 +146,7 @@ Role effective dates use existing canonical UTC ISO instant semantics. Employmen
 - Same key + same fingerprint returns/reconstructs the same successful canonical result; same key + different fingerprint is a conflict.
 - `STAFF_WITH_ACCESS` and `PROVISION_ACCESS_FOR_STAFF` use **one D1 atomic commit** for canonical writes, role assignments, audit events, and durable command receipt/result evidence.
 - `STAFF_RECORD_ONLY` also uses one atomic commit for StaffMember + audit + command receipt.
-- Codex must not compose current high-level mutators sequentially when they each commit independently. It should introduce narrow prepare/statement-builder helpers behind existing module ownership and let the cross-module coordinator commit once with `D1AtomicWriter`.
+- Implementation agent must not compose current high-level mutators sequentially when they each commit independently. It should introduce narrow prepare/statement-builder helpers behind existing module ownership and let the cross-module coordinator commit once with `D1AtomicWriter`.
 - Unique constraints and pre-write reads protect duplicate email/link conflicts; the final atomic write remains authority under concurrency.
 
 ### F5. Audit and Change Provenance
@@ -231,7 +232,7 @@ Private diagnostics carry correlation/request ID and avoid unnecessary PII. Aggr
 
 ## Technical Readiness
 
-Status: **COMPLETE — READY_FOR_CODEX**.
+Status: **COMPLETE — READY_FOR_IMPLEMENTATION**.
 
 Implementation authority is bounded as follows:
 
@@ -244,7 +245,7 @@ Implementation authority is bounded as follows:
 7. Add Team OS BO UI only against the new private Core contract; no direct Team D1 mutation.
 8. Direct rollout is permitted only after independent audit, `PROD_READY`, explicit production release, and live verification.
 
-No unresolved Founder/business decision remains. If implementation uncovers a new product/security semantic not covered here, Codex must stop and return to Founder review.
+No unresolved Founder/business decision remains. If implementation uncovers a new product/security semantic not covered here, Implementation agent must stop and return to Founder review.
 
 ## Related
 
@@ -261,4 +262,4 @@ No unresolved Founder/business decision remains. If implementation uncovers a ne
 
 ## Registry update requirement
 
-Register `workforce-staff-onboarding` as `APPROVED`, foundation review `COMPLETE`, readiness `READY_FOR_CODEX`, with the subordinate runtime handoff referenced by the registry.
+Register `workforce-staff-onboarding` as `APPROVED`, foundation review `COMPLETE`, readiness `READY_FOR_IMPLEMENTATION`, with the subordinate runtime handoff referenced by the registry.

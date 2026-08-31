@@ -1,10 +1,10 @@
 ---
 title: Pinoria Companion Materialization Readiness Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: pinoria-companion-materialization-readiness
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Companion Materialization Readiness spec
 parent_spec: docs/features/approved/pinoria-companion-materialization-readiness.md
@@ -124,7 +124,7 @@ Add stable Pinoria readiness errors for evidence mismatch/unavailable, duplicate
 
 0057 changes a CHECK-constrained resource table via controlled rebuild, so migration order and row preservation must be independently audited. No branch-only migration may touch shared staging. Staging promotion requires exact merged Core SHA + green main CI + governed staging migration/probes. Production is not authorized.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if ACTIVE ClassroomDiary cannot validate learner provenance without violating module boundaries; if D1 cannot make wallet/feed/progression atomic; if new permissions are absent or have ambiguous surface/scope; if implementation needs automatic attendance reward, credential revocation, or Lv3 rules; or if any step requires production mutation.
 

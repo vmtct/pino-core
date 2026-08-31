@@ -1,6 +1,7 @@
 ---
-title: Public Open Studio Acquisition
+title: Legacy Snapshot — Public Open Studio Acquisition
 feature_id: public-open-studio-acquisition
+feature_kind: LEGACY_SNAPSHOT
 document_type: FEATURE_SPEC
 spec_status: SUPERSEDED
 implementation_status: NOT_STARTED

@@ -42,7 +42,7 @@ IDEA
 → LOCAL PREVIEW / PROTOTYPE when useful
 → FOUNDER REVIEW
 → APPROVED SPEC
-→ READY_FOR_CODEX HANDOFF
+→ READY_FOR_IMPLEMENTATION HANDOFF
 → LOCAL IMPLEMENTATION
 → LOCAL INTEGRATED
 → INDEPENDENT SPEC/CODE/TEST AUDIT
@@ -59,7 +59,7 @@ Environment meanings:
 - `STAGING` — production-like non-production validation environment.
 - `LIVE` — production.
 
-A readiness state is not an environment. For example, `READY_FOR_CODEX` means implementation authority exists; it does not mean the feature is already locally integrated or safe for production.
+A readiness state is not an environment. For example, `READY_FOR_IMPLEMENTATION` means implementation authority exists; it does not mean the feature is already locally integrated or safe for production.
 
 ## Canonical local filesystem facade
 
@@ -191,7 +191,7 @@ APPROVED Core feature spec
         ↓
 technical readiness
         ↓
-READY_FOR_CODEX handoff
+READY_FOR_IMPLEMENTATION handoff
         ↓
 implementation in owning repo(s)
         ↓

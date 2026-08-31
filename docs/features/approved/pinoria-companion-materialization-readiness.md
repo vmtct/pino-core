@@ -1,7 +1,8 @@
 ---
-title: Pinoria Companion Materialization Readiness
+title: Pinoria Companion Progression & Ritual Readiness
 document_type: FEATURE_SPEC
 feature_id: pinoria-companion-materialization-readiness
+feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE

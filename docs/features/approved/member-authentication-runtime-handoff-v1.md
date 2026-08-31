@@ -1,10 +1,10 @@
 ---
 title: Member Authentication Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: member-authentication
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Member Authentication and Student Context spec
 parent_spec: docs/features/approved/member-authentication.md
@@ -73,7 +73,7 @@ Implementation must evolve current-main Identity/Auth; it must not copy pre-Gove
 
 ## Scope
 
-Codex may implement this slice in `pino-core`:
+Implementation agent may implement this slice in `pino-core`:
 
 1. provider-neutral OTP challenge issuance and verification ports;
 2. a deterministic **test/local-development OTP adapter only**;
@@ -623,7 +623,7 @@ Compatibility requirements:
 
 A later production cutover should first disable new use of phone+DOB authentication, observe OTP/member-session stability, then retire the legacy POST path only after all live consumers are verified migrated. That cutover is outside this handoff.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop and report instead of inventing behavior if:
 

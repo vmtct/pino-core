@@ -14,7 +14,7 @@ related_issue: 12
 
 The product-governance reconciliation of the pre-Governance Piner cluster is complete enough to move into technical readiness.
 
-This plan does **not** authorize runtime implementation by itself. Each implementation slice still needs a current-main handoff, explicit dependencies, migration boundary, tests, and `READY_FOR_CODEX` or `READY_WITH_PREREQUISITES` registry state.
+This plan does **not** authorize runtime implementation by itself. Each implementation slice still needs a current-main handoff, explicit dependencies, migration boundary, tests, and `READY_FOR_IMPLEMENTATION` or `READY_WITH_PREREQUISITES` registry state.
 
 Legacy Piner runtime/prototype branches remain evidence only.
 
@@ -55,7 +55,7 @@ Technical readiness must preserve these boundaries:
 
 #### A1. `member-authentication`
 
-**Current canonical handoff: `READY_FOR_CODEX` via `docs/features/approved/member-authentication-runtime-handoff-v2.md`; implementation status is `PARTIAL`.** Handoff v2 supersedes conflicting OTP-factor/provider instructions in v1 while preserving historical OTP/provider persistence and audit.
+**Current canonical handoff: `READY_FOR_IMPLEMENTATION` via `docs/features/approved/member-authentication-runtime-handoff-v2.md`; implementation status is `PARTIAL`.** Handoff v2 supersedes conflicting OTP-factor/provider instructions in v1 while preserving historical OTP/provider persistence and audit.
 
 This remains the first Piner-cluster security foundation because it has no Piner-cluster runtime prerequisite.
 
@@ -244,9 +244,9 @@ Safe parallel design lanes:
 
 Use registry states consistently:
 
-- `APPROVED_NOT_HANDOFF_READY` — product/foundation contract approved, technical slice not yet executable.
+- `APPROVED_NOT_IMPLEMENTATION_READY` — product/foundation contract approved, technical slice not yet executable.
 - `READY_WITH_PREREQUISITES` — handoff is technically specified but one or more declared runtime foundations must be integrated first.
-- `READY_FOR_CODEX` — implementation agent may execute the bounded handoff from current main/local integration state.
+- `READY_FOR_IMPLEMENTATION` — implementation agent may execute the bounded handoff from current main/local integration state.
 
 Do not mark a feature `IMPLEMENTED` merely because a legacy branch contains similar code.
 

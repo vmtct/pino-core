@@ -18,7 +18,7 @@ Close the owner-contract gap that currently blocks the read-only Piner F0 Journe
 
 The approved Journey product contract is already clear about authority and Path-native progression. What is still missing is the exact current-main technical owner model for versioned Journey definitions, learner Journey identity, recognized progress, definition binding and typed read ports.
 
-This proposal deliberately does **not** promote `learner-journey` to `READY_FOR_CODEX`.
+This proposal deliberately does **not** promote `learner-journey` to `READY_FOR_IMPLEMENTATION`.
 
 ## Current-main evidence
 
@@ -143,7 +143,7 @@ Runtime consequences are mandatory:
 
 ## Required implementation-readiness evidence
 
-Before changing the registry to `READY_FOR_CODEX`, a fresh reviewer must identify and verify:
+Before changing the registry to `READY_FOR_IMPLEMENTATION`, a fresh reviewer must identify and verify:
 
 1. exact migration head and Journey-owned tables/repository interfaces;
 2. exact definition/version persistence and indexes;
@@ -170,4 +170,4 @@ This readiness proposal does not authorize:
 
 ## Exit criterion
 
-This proposal can be replaced by a registered `READY_FOR_CODEX` owner implementation handoff only after the persistence/definition lifecycle, Path coverage rule, current-main module ports, migration boundary and automated acceptance tests are exact enough that Codex can implement without making a new product or architecture decision.
+This proposal can be replaced by a registered `READY_FOR_IMPLEMENTATION` owner implementation handoff only after the persistence/definition lifecycle, Path coverage rule, current-main module ports, migration boundary and automated acceptance tests are exact enough that Implementation agent can implement without making a new product or architecture decision.

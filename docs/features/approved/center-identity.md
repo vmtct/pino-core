@@ -1,5 +1,6 @@
 ---
-title: Canonical Center Identity Foundation
+title: Canonical Center Identity
+feature_kind: FOUNDATION
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core

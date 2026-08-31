@@ -92,7 +92,7 @@ Because there are no production staff identities to migrate, integrated v1 does 
 - preserving a compatibility period for staff;
 - creating temporary staff mappings before removing the old auth path.
 
-Codex must still inspect every legacy username bearer-link path before deletion to determine whether it serves any separately approved non-TOS/public workflow.
+Implementation agent must still inspect every legacy username bearer-link path before deletion to determine whether it serves any separately approved non-TOS/public workflow.
 
 If the bearer-link code is only a legacy protected-TOS authentication path, it should be removed directly in the implementation branch after the new Founder authentication path is working locally/in the appropriate validation environment. Do not retain a hidden privileged fallback.
 

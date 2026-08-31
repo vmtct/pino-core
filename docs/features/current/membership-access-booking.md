@@ -1,5 +1,6 @@
 ---
-title: Membership, Access & Booking
+title: Legacy Snapshot — Membership Access & Booking
+feature_kind: LEGACY_SNAPSHOT
 spec_status: SUPERSEDED
 implementation_status: PARTIAL
 canonical_repo: pino-core

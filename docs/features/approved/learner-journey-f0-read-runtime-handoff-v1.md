@@ -1,10 +1,10 @@
 ---
 title: Learner Journey F0 Member Read Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: learner-journey
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: F0 read-only implementation handoff subordinate to Learner Journey, ADR 0029, and the learner-delivery greenfield readiness plan
 parent_spec: docs/features/approved/learner-journey.md
@@ -26,7 +26,7 @@ The projection must be sufficient for Piner to show the learner's current Journe
 
 ## Scope
 
-Codex may implement only this read slice:
+Implementation agent may implement only this read slice:
 
 1. a typed Core application read service for one authorized Student's current Journey projection;
 2. a Parent/member transport route on the private `ParentMemberControlPlane`;
@@ -320,7 +320,7 @@ Rollout order:
 
 Rollback before production is source revert. No data rollback exists because this slice must not write data.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop and report instead of expanding this implementation if any of these become true:
 

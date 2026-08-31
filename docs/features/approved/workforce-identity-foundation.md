@@ -2,6 +2,7 @@
 title: Workforce Identity Foundation
 document_type: FEATURE_SPEC
 feature_id: workforce-identity-foundation
+feature_kind: FOUNDATION
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE

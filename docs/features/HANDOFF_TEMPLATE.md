@@ -1,6 +1,6 @@
 ---
 title: Feature Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: replace-me
 spec_status: APPROVED
 implementation_status: NOT_STARTED
@@ -20,11 +20,11 @@ Parent spec authority wins if this handoff conflicts with it.
 
 ## Scope
 
-What Codex may implement in this slice.
+What Implementation agent may implement in this slice.
 
 ## Non-goals
 
-What Codex must not expand into.
+What Implementation agent must not expand into.
 
 ## Dependencies and prerequisites
 
@@ -101,7 +101,7 @@ Canonical target surfaces:
 
 Rules:
 
-- `READY_FOR_CODEX` does not authorize inventing a new PINO Team surface/navigation model.
+- `READY_FOR_IMPLEMENTATION` does not authorize inventing a new PINO Team surface/navigation model.
 - A feature may inherit an already-approved TOS app family / BO sidebar slot without a new Founder decision.
 - `founder_layout_review: PENDING` means prototype/UI exploration may continue, but final navigation architecture is not implementation authority.
 - If implementation requires a new global TOS app family, changes the max-five contextual footer rule, mixes Pinoria into mentor pedagogy, adds learner Check-in/out actions inside mentor pedagogy, replaces the BO grouped-sidebar model, or collapses TOS and BO into one workspace/navigation contract, stop for Founder review.
@@ -127,7 +127,7 @@ Repository-standard commands plus any slice-specific local integration checks.
 
 Migration ordering, compatibility window if any, rollback limitations, and what is explicitly not authorized for production.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop and report rather than invent behavior when any listed unresolved condition is encountered.
 

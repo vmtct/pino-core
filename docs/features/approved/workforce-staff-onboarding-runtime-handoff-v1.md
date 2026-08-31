@@ -3,9 +3,9 @@ title: Workforce Staff Onboarding Runtime Handoff v1
 document_type: IMPLEMENTATION_HANDOFF
 feature_id: workforce-staff-onboarding
 spec_status: APPROVED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 implementation_status: PARTIAL
-readiness_status: READY_FOR_CODEX
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Subordinate to Founder-approved Workforce Staff Onboarding spec
 parent_spec: docs/features/proposals/workforce-staff-onboarding.md
@@ -395,9 +395,9 @@ Rollback:
 - remediation of a successfully committed onboarding uses existing explicit Staff/Access lifecycle operations, never direct D1 deletion from Team OS;
 - production verification must confirm the private BO route, permission enforcement, atomic command, replay, and first-login behavior before declaring `LIVE`.
 
-## Codex stop conditions
+## Implementation stop conditions
 
-Codex must stop and return for Founder/architecture review if implementation would require any of the following:
+Implementation agent must stop and return for Founder/architecture review if implementation would require any of the following:
 
 - importing or programmatically reading Notion Staff/User data;
 - a public Core admin endpoint;
@@ -437,7 +437,7 @@ Before `STAGING_READY`/`PROD_READY`, a fresh reviewer/agent must compare:
 
 ```text
 Founder-approved Workforce Staff Onboarding spec
-  <-> READY_FOR_CODEX handoff
+  <-> READY_FOR_IMPLEMENTATION handoff
   <-> Core coordinator + module helpers + migration + BO transport
   <-> Team OS consumer when present
   <-> automated authorization/atomicity/idempotency/concurrency tests

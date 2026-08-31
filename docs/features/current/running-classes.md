@@ -1,5 +1,6 @@
 ---
-title: Running Classes
+title: Legacy Snapshot — Running Classes
+feature_kind: LEGACY_SNAPSHOT
 spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core

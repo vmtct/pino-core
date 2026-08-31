@@ -1,10 +1,10 @@
 ---
 title: Participation Attendance Visit Diary Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: participation-attendance-visit-diary
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Participation Attendance Visit and Classroom Diary feature
 parent_spec: docs/features/approved/participation-attendance-visit-diary.md
@@ -123,7 +123,7 @@ Run full `npm run verify`, fresh migrations, feature validators, and slice-speci
 
 Slice C follows locally integrated A/B. Cutover requires legacy route/read removal proof, no stale receipt trigger, empty mock target data or separately verified reset, preserved history/platform checks, and independent audit. Production needs separate backup/traffic authorization.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if prerequisites are not locally integrated; a flow needs Booking as Attendance, check-in promotion, fake sibling identity, new Attendance status, generic JSON consequence, non-atomic cross-database write, unapproved policy, or unexpected preserved dependency.
 

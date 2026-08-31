@@ -76,13 +76,14 @@ function hasHeading(source, patterns) {
 
 function verifyHandoff(feature) {
   if (!feature.handoffPath) {
-    if (feature.handoffStatus === "READY_FOR_CODEX") fail(`${feature.featureId}: READY_FOR_CODEX requires handoffPath`);
+    if (feature.handoffStatus === "READY_FOR_IMPLEMENTATION") fail(`${feature.featureId}: READY_FOR_IMPLEMENTATION requires handoffPath`);
     return;
   }
   requirePath(feature.handoffPath, feature.featureId);
   const handoff = parseFrontmatter(repoPath(feature.handoffPath));
   if (!handoff) return;
   if (handoff.values.spec_status !== "APPROVED") fail(`${feature.featureId}: handoff must be subordinate to APPROVED spec`);
+  if (handoff.values.document_type !== "IMPLEMENTATION_HANDOFF") fail(`${feature.featureId}: canonical handoff document_type must be IMPLEMENTATION_HANDOFF`);
   if (handoff.values.handoff_status !== feature.handoffStatus) {
     fail(`${feature.featureId}: handoff_status ${handoff.values.handoff_status ?? "<missing>"} != registry ${feature.handoffStatus}`);
   }
@@ -90,7 +91,7 @@ function verifyHandoff(feature) {
     fail(`${feature.featureId}: handoff feature_id ${handoff.values.feature_id} does not match registry`);
   }
 
-  if (feature.handoffStatus !== "READY_FOR_CODEX" && feature.handoffStatus !== "BLOCKED_BY_PREREQUISITES") return;
+  if (feature.handoffStatus !== "READY_FOR_IMPLEMENTATION" && feature.handoffStatus !== "BLOCKED_BY_PREREQUISITES") return;
 
   const source = handoff.source;
   const commonGroups = [
@@ -118,13 +119,22 @@ function verifyHandoff(feature) {
       ["audit/provenance", [/^## .*Audit.*$/mi]],
       ["policy/config implications", [/^## Policy and configuration implications$/mi]],
       ["rollout/rollback", [/^## Rollout and rollback safety$/mi]],
-      ["stop conditions", [/^## Codex stop conditions$/mi]],
+      ["stop conditions", [/^## Implementation stop conditions$/mi]],
       ["independent audit", [/^## Independent audit$/mi]]
     ];
     for (const [label, patterns] of fullGroups) {
       if (!hasHeading(source, patterns)) fail(`${feature.featureId}: handoff missing ${label} section`);
     }
   }
+}
+
+function relationSummary(feature, registry) {
+  const byId = new Map(registry.features.map((item) => [item.featureId, item.featureCode]));
+  const parts = [];
+  if (feature.scopeParentFeatureId) parts.push(`child of ${byId.get(feature.scopeParentFeatureId) ?? feature.scopeParentFeatureId}`);
+  if (feature.supersededByFeatureIds?.length) parts.push(`→ ${feature.supersededByFeatureIds.map((id) => byId.get(id) ?? id).join(", ")}`);
+  if (feature.overlapsWithFeatureIds?.length) parts.push(`overlap: ${feature.overlapsWithFeatureIds.map((id) => byId.get(id) ?? id).join(", ")}`);
+  return parts.join("; ") || "—";
 }
 
 function generateIndex(registry) {
@@ -135,8 +145,8 @@ function generateIndex(registry) {
     "",
     `Governance version: **${registry.governanceVersion}**`,
     "",
-    "| Code | Domain | Feature | Spec | Implementation | Foundations | Readiness | Handoff |",
-    "|---|---|---|---|---|---|---|---|"
+    "| Code | Domain | Kind | Feature | Spec | Implementation | Readiness | Handoff | Scope relations |",
+    "|---|---|---|---|---|---|---|---|---|"
   ];
 
   for (const feature of [...registry.features].sort((a, b) => a.featureCode.localeCompare(b.featureCode))) {
@@ -144,27 +154,28 @@ function generateIndex(registry) {
     const handoff = feature.handoffPath
       ? `[${feature.handoffStatus}](${feature.handoffPath.replace("docs/features/", "./")})`
       : feature.handoffStatus;
-    lines.push(`| \`${feature.featureCode}\` | ${feature.domain} | \`${feature.featureId}\` — ${feature.title} | ${spec} | ${feature.implementationStatus} | ${feature.foundationReviewStatus} | **${feature.readinessStatus}** | ${handoff} |`);
+    lines.push(`| \`${feature.featureCode}\` | ${feature.domain} | ${feature.featureKind} | \`${feature.featureId}\` — ${feature.title} | ${spec} | ${feature.implementationStatus} | **${feature.readinessStatus}** | ${handoff} | ${relationSummary(feature, registry)} |`);
   }
 
-  lines.push("", "## Delivery rule", "", "Only `READY_FOR_CODEX` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY` and `PROPOSAL_ONLY` are not future implementation authority.", "");
+  lines.push("", "## Delivery rule", "", "Only `READY_FOR_IMPLEMENTATION` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY` and `PROPOSAL_ONLY` are not future implementation authority.", "");
   return lines.join("\n");
 }
 
 const registry = readJson(registryPath);
-if (registry.schemaVersion !== 2) fail(`Unsupported feature registry schemaVersion ${registry.schemaVersion}`);
+if (registry.schemaVersion !== 3) fail(`Unsupported feature registry schemaVersion ${registry.schemaVersion}`);
 if (!registry.governanceVersion) fail("feature-registry.json missing governanceVersion");
 if (!Array.isArray(registry.features) || registry.features.length === 0) fail("feature-registry.json has no features");
 
 const ids = new Set();
 const codes = new Set();
 const domainPrefixes = { AFTERWORK: "AFW", PINER_SPACE: "PSP", PINORIA: "PNR", PLATFORM: "PLT", TOPPI: "TPP", WORKFORCE: "WFM" };
+const allowedFeatureKinds = new Set(["PRODUCT_CAPABILITY", "EXPERIENCE_SLICE", "FOUNDATION", "INTEGRATION_SLICE", "GOVERNANCE", "LEGACY_SNAPSHOT"]);
 const referencedDocs = new Set();
 const featureById = new Map();
 
 for (const feature of registry.features ?? []) {
   const context = feature.featureId ?? "<missing-feature-id>";
-  for (const field of ["featureCode", "featureId", "domain", "title", "specPath", "specStatus", "implementationStatus", "governanceMode", "foundationReviewStatus", "readinessStatus", "handoffStatus"]) {
+  for (const field of ["featureCode", "featureId", "domain", "title", "specPath", "specStatus", "implementationStatus", "governanceMode", "foundationReviewStatus", "readinessStatus", "handoffStatus", "featureKind"]) {
     if (feature[field] === undefined || feature[field] === null || feature[field] === "") fail(`${context}: missing registry field ${field}`);
   }
   if (ids.has(feature.featureId)) fail(`${context}: duplicate featureId`);
@@ -175,6 +186,9 @@ for (const feature of registry.features ?? []) {
   if (!expectedPrefix) fail(`${context}: unsupported domain ${feature.domain}`);
   if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)+$/.test(feature.featureCode)) fail(`${context}: invalid featureCode ${feature.featureCode}`);
   else if (expectedPrefix && !feature.featureCode.startsWith(`${expectedPrefix}-`)) fail(`${context}: featureCode ${feature.featureCode} must use ${expectedPrefix}- prefix for ${feature.domain}`);
+  if (!allowedFeatureKinds.has(feature.featureKind)) fail(`${context}: unsupported featureKind ${feature.featureKind}`);
+  if (feature.featureKind === "LEGACY_SNAPSHOT" && feature.readinessStatus !== "RECONSTRUCTED_ONLY") fail(`${context}: LEGACY_SNAPSHOT must be RECONSTRUCTED_ONLY`);
+  if (feature.featureKind === "INTEGRATION_SLICE" && (feature.dependencies ?? []).length === 0) fail(`${context}: INTEGRATION_SLICE must name composed dependencies`);
   featureById.set(feature.featureId, feature);
 
   referencedDocs.add(feature.specPath);
@@ -182,7 +196,8 @@ for (const feature of registry.features ?? []) {
   if (feature.handoffPath) referencedDocs.add(feature.handoffPath);
 
   const spec = requireFrontmatter(feature.specPath, {
-    title: undefined,
+    title: feature.title,
+    feature_kind: feature.featureKind,
     spec_status: feature.specStatus,
     implementation_status: feature.implementationStatus,
     canonical_repo: "pino-core"
@@ -206,9 +221,9 @@ for (const feature of registry.features ?? []) {
 
   for (const evidence of feature.foundationReviewEvidence ?? []) requirePath(evidence, `${context} foundation evidence`);
 
-  if (feature.readinessStatus === "READY_FOR_CODEX") {
-    if (feature.specStatus !== "APPROVED") fail(`${context}: READY_FOR_CODEX requires APPROVED spec`);
-    if (feature.handoffStatus !== "READY_FOR_CODEX") fail(`${context}: READY_FOR_CODEX readiness requires READY_FOR_CODEX handoff`);
+  if (feature.readinessStatus === "READY_FOR_IMPLEMENTATION") {
+    if (feature.specStatus !== "APPROVED") fail(`${context}: READY_FOR_IMPLEMENTATION requires APPROVED spec`);
+    if (feature.handoffStatus !== "READY_FOR_IMPLEMENTATION") fail(`${context}: READY_FOR_IMPLEMENTATION readiness requires READY_FOR_IMPLEMENTATION handoff`);
   }
   if (feature.handoffStatus === "BLOCKED_BY_PREREQUISITES" && (feature.dependencies ?? []).length === 0) {
     fail(`${context}: blocked handoff must name dependencies`);
@@ -224,6 +239,18 @@ for (const feature of registry.features ?? []) {
 }
 
 for (const feature of registry.features ?? []) {
+  const relationIds = [feature.scopeParentFeatureId, ...(feature.supersededByFeatureIds ?? []), ...(feature.overlapsWithFeatureIds ?? [])].filter(Boolean);
+  for (const relationId of relationIds) {
+    if (relationId === feature.featureId) fail(`${feature.featureId}: scope relationship cannot reference itself`);
+    else if (!featureById.has(relationId)) fail(`${feature.featureId}: unknown scope relationship ${relationId}`);
+  }
+  if (feature.specStatus === "SUPERSEDED" && !(feature.supersededByFeatureIds?.length) && !feature.scopeNote) {
+    fail(`${feature.featureId}: SUPERSEDED feature must name supersededByFeatureIds or explain no one-to-one replacement in scopeNote`);
+  }
+  for (const overlapId of feature.overlapsWithFeatureIds ?? []) {
+    const peer = featureById.get(overlapId);
+    if (peer && !(peer.overlapsWithFeatureIds ?? []).includes(feature.featureId)) fail(`${feature.featureId}: overlap with ${overlapId} must be symmetric`);
+  }
   for (const dependency of feature.dependencies ?? []) {
     if (!dependency?.featureId || !featureById.has(dependency.featureId)) {
       fail(`${feature.featureId}: unknown dependency ${dependency?.featureId ?? "<missing>"}`);

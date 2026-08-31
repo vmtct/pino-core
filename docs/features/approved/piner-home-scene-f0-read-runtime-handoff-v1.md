@@ -1,10 +1,10 @@
 ---
 title: Piner Home Scene F0 Read Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: piner-home-scene
 spec_status: APPROVED
 implementation_status: NOT_STARTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: F0 read-only implementation handoff subordinate to Piner Home Scene and ADR 0029
 authority_note: This handoff specifies deterministic composition only; source domains retain business truth.
@@ -23,11 +23,11 @@ Home remains a read composition layer. It never creates Membership, Booking, Att
 
 Founder approved the F0 scope reduction on **2026-08-29**: Priority 2 `FRESH_LEARNER_OUTCOME` is explicitly deferred until a canonical learner-visible outcome owner is implemented. The canonical full Home priority model remains unchanged, but F0 may implement Priorities 0, 1, 3, 4, and 5 now.
 
-Current-main prerequisite audit is complete for that reduced F0 scope, so this handoff is **READY_FOR_CODEX** for the bounded read-only implementation described below.
+Current-main prerequisite audit is complete for that reduced F0 scope, so this handoff is **READY_FOR_IMPLEMENTATION** for the bounded read-only implementation described below.
 
 ## Scope
 
-Under the Founder-approved reduced F0 scope, Codex may implement:
+Under the Founder-approved reduced F0 scope, Implementation agent may implement:
 
 1. a typed Home resolver for one authorized Student;
 2. a private Parent/member transport route on `ParentMemberControlPlane`;
@@ -376,7 +376,7 @@ Future source rollout order after prerequisites:
 
 This read slice writes no business data, so pre-production rollback is source revert.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop rather than invent behavior when:
 
@@ -424,4 +424,4 @@ Promotion audit completed on 2026-08-29 for the reduced F0 scope. The implementa
 - sibling-isolation, degraded mode, redaction, and no-store behavior;
 - active migration stream status.
 
-The registry is promoted with this handoff to `READY_FOR_CODEX`. Priority 2 remains outside implementation authority until a later explicit handoff adds its owner adapter.
+The registry is promoted with this handoff to `READY_FOR_IMPLEMENTATION`. Priority 2 remains outside implementation authority until a later explicit handoff adds its owner adapter.

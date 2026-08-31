@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 2,
-  "governanceVersion": "2026-08-31",
+  "schemaVersion": 3,
+  "governanceVersion": "2026-08-31-v3",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -16,7 +16,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "tos-access-control",
@@ -44,7 +44,8 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-BO",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "afterwork-experience",
@@ -58,7 +59,7 @@
       "foundationReviewEvidence": [
         "docs/features/proposals/afterwork-experience.md"
       ],
-      "readinessStatus": "APPROVED_NOT_HANDOFF_READY",
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
       "handoffPath": null,
       "handoffStatus": "NOT_READY",
       "dependencies": [
@@ -77,7 +78,8 @@
         "pino-afterwork"
       ],
       "featureCode": "AFW-EXP",
-      "domain": "AFTERWORK"
+      "domain": "AFTERWORK",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureId": "tos-access-control",
@@ -95,16 +97,17 @@
         "docs/features/approved/tos-access-control.md",
         "docs/features/approved/tos-access-control-greenfield-bootstrap.md"
       ],
-      "readinessStatus": "READY_FOR_CODEX",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/tos-access-control-runtime-handoff-v2.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [],
       "surfaces": [
         "pino-core",
         "pino-team-os"
       ],
       "featureCode": "PLT-ACCESS",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "center-identity",
@@ -121,14 +124,15 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/center-identity-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [],
       "surfaces": [
         "pino-core",
         "pino-team-os"
       ],
       "featureCode": "PLT-CENTER",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "operating-cycle-foundation",
@@ -147,7 +151,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/operating-cycle-foundation-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "center-identity",
@@ -158,7 +162,8 @@
         "pino-core"
       ],
       "featureCode": "PLT-CYCLE",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "workforce-identity-foundation",
@@ -177,7 +182,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/workforce-identity-foundation-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "center-identity",
@@ -192,7 +197,8 @@
         "pino-core"
       ],
       "featureCode": "WFM-ID",
-      "domain": "WORKFORCE"
+      "domain": "WORKFORCE",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "workforce-staff-records",
@@ -210,9 +216,9 @@
       "foundationReviewEvidence": [
         "docs/features/approved/workforce-staff-records.md"
       ],
-      "readinessStatus": "READY_FOR_CODEX",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/workforce-staff-records-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "workforce-identity-foundation",
@@ -228,11 +234,15 @@
         "pino-team-os"
       ],
       "featureCode": "WFM-STAFF",
-      "domain": "WORKFORCE"
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "team-os-workforce-core-cutover"
+      ]
     },
     {
       "featureId": "team-os-workforce-core-cutover",
-      "title": "Team OS Workforce Core Cutover",
+      "title": "Workforce Team OS Integration Cutover",
       "specPath": "docs/features/approved/team-os-workforce-core-cutover.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
@@ -242,9 +252,9 @@
       "foundationReviewEvidence": [
         "docs/features/approved/team-os-workforce-core-cutover.md"
       ],
-      "readinessStatus": "READY_FOR_CODEX",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/team-os-workforce-core-cutover-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "tos-access-control",
@@ -272,7 +282,14 @@
         "pino-team-os"
       ],
       "featureCode": "WFM-CUT",
-      "domain": "WORKFORCE"
+      "domain": "WORKFORCE",
+      "featureKind": "INTEGRATION_SLICE",
+      "overlapsWithFeatureIds": [
+        "workforce-staff-records",
+        "workforce-shift-operations",
+        "workforce-timekeeping"
+      ],
+      "scopeNote": "Integration/cutover slice only. Staff, shift and timekeeping semantics remain owned by WFM-STAFF, WFM-SHIFT and WFM-TIME."
     },
     {
       "featureId": "policy-center",
@@ -289,7 +306,7 @@
       ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/policy-center-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "tos-access-control",
@@ -305,11 +322,12 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-POLICY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "workforce-scheduling",
-      "title": "Workforce Scheduling",
+      "title": "Workforce Scheduling — Future Aggregate",
       "specPath": "docs/features/proposals/workforce-scheduling.md",
       "supplementalPaths": [
         "docs/features/proposals/te-pa-operating-model.md",
@@ -349,7 +367,13 @@
         "pino-team-os"
       ],
       "featureCode": "WFM-SCHED",
-      "domain": "WORKFORCE"
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "workforce-weekly-shift-planning",
+        "workforce-shift-operations"
+      ],
+      "scopeNote": "Future aggregate proposal. It may compose WFM-PLAN and WFM-SHIFT but must not duplicate their already-canonical rules."
     },
     {
       "featureId": "workforce-weekly-shift-planning",
@@ -369,7 +393,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/workforce-weekly-shift-planning-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "tos-access-control",
@@ -393,7 +417,11 @@
         "pino-team-os"
       ],
       "featureCode": "WFM-PLAN",
-      "domain": "WORKFORCE"
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "workforce-scheduling"
+      ]
     },
     {
       "featureId": "workforce-shift-operations",
@@ -412,7 +440,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/workforce-shift-operations-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "center-identity",
@@ -435,7 +463,12 @@
         "pino-core"
       ],
       "featureCode": "WFM-SHIFT",
-      "domain": "WORKFORCE"
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "team-os-workforce-core-cutover",
+        "workforce-scheduling"
+      ]
     },
     {
       "featureId": "workforce-timekeeping",
@@ -454,7 +487,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/workforce-timekeeping-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "center-identity",
@@ -477,7 +510,11 @@
         "pino-core"
       ],
       "featureCode": "WFM-TIME",
-      "domain": "WORKFORCE"
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "team-os-workforce-core-cutover"
+      ]
     },
     {
       "featureId": "d1-first-observation",
@@ -503,7 +540,8 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-D1-OBS",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "piner-member-experience",
@@ -524,9 +562,9 @@
         "docs/adr/0029-learner-delivery-greenfield-ontology.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "READY_FOR_CODEX",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/piner-member-experience-f0-consumer-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "member-authentication",
@@ -560,7 +598,8 @@
         "pino-web"
       ],
       "featureCode": "PSP-MEMBER",
-      "domain": "PINER_SPACE"
+      "domain": "PINER_SPACE",
+      "featureKind": "EXPERIENCE_SLICE"
     },
     {
       "featureId": "member-authentication",
@@ -583,7 +622,7 @@
       ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/member-authentication-runtime-handoff-v2.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [],
       "surfaces": [
         "piner",
@@ -591,11 +630,12 @@
         "pino-web"
       ],
       "featureCode": "PLT-MEMBER-AUTH",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "membership-continuity",
-      "title": "Membership Continuity",
+      "title": "Legacy Snapshot — Membership Continuity",
       "specPath": "docs/features/approved/membership-continuity.md",
       "supplementalPaths": [
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
@@ -627,7 +667,11 @@
         "pino-web"
       ],
       "featureCode": "PLT-MEMBERSHIP-CONTINUITY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "recurring-learning-commercial-spine"
+      ]
     },
     {
       "featureId": "family-program-summary",
@@ -643,7 +687,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/family-program-summary-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "learner-journey",
@@ -660,7 +704,8 @@
         "piner"
       ],
       "featureCode": "PLT-FAMILY-SUMMARY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "EXPERIENCE_SLICE"
     },
     {
       "featureId": "piner-home-scene",
@@ -680,9 +725,9 @@
         "docs/adr/0029-learner-delivery-greenfield-ontology.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "READY_FOR_CODEX",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/piner-home-scene-f0-read-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "member-authentication",
@@ -715,7 +760,10 @@
         "pino-team-os"
       ],
       "featureCode": "PSP-HOME",
-      "domain": "PINER_SPACE"
+      "domain": "PINER_SPACE",
+      "featureKind": "EXPERIENCE_SLICE",
+      "scopeParentFeatureId": "piner-member-experience",
+      "scopeNote": "Child experience of PSP-MEMBER. Owns only deterministic Home composition; auth, commercial, journey, delivery and participation rules stay with dependencies."
     },
     {
       "featureId": "learner-journey",
@@ -738,7 +786,7 @@
       ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/learner-journey-f0-read-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "tos-access-control",
@@ -759,7 +807,8 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-JOURNEY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureId": "learner-collection",
@@ -779,7 +828,7 @@
         "docs/features/approved/tos-access-control.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "APPROVED_NOT_HANDOFF_READY",
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
       "handoffPath": null,
       "handoffStatus": "NOT_READY",
       "dependencies": [
@@ -806,7 +855,8 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-COLLECTION",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureId": "piano-practice",
@@ -826,7 +876,7 @@
         "docs/features/approved/tos-access-control.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "APPROVED_NOT_HANDOFF_READY",
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
       "handoffPath": null,
       "handoffStatus": "NOT_READY",
       "dependencies": [
@@ -857,11 +907,12 @@
         "pino-team-os"
       ],
       "featureCode": "PSP-PIANO",
-      "domain": "PINER_SPACE"
+      "domain": "PINER_SPACE",
+      "featureKind": "EXPERIENCE_SLICE"
     },
     {
       "featureId": "member-session-access",
-      "title": "Member Session Access",
+      "title": "Legacy Snapshot — Member Session Access",
       "specPath": "docs/features/approved/member-session-access.md",
       "supplementalPaths": [
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
@@ -902,11 +953,17 @@
         "pino-web"
       ],
       "featureCode": "PLT-MEMBER-SESSION-LEGACY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "member-authentication",
+        "recurring-learning-commercial-spine",
+        "delivery-occurrence-capacity"
+      ]
     },
     {
       "featureId": "piner-explore",
-      "title": "Piner Explore",
+      "title": "Legacy Snapshot — Piner Explore",
       "specPath": "docs/features/approved/piner-explore.md",
       "supplementalPaths": [
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
@@ -948,7 +1005,11 @@
         "pino-core"
       ],
       "featureCode": "PSP-EXPLORE-LEGACY",
-      "domain": "PINER_SPACE"
+      "domain": "PINER_SPACE",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "piner-member-experience"
+      ]
     },
     {
       "featureId": "piner-content-cms",
@@ -967,7 +1028,7 @@
         "docs/features/approved/tos-access-control.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "APPROVED_NOT_HANDOFF_READY",
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
       "handoffPath": null,
       "handoffStatus": "NOT_READY",
       "dependencies": [
@@ -982,7 +1043,8 @@
         "pino-team-os"
       ],
       "featureCode": "PSP-CMS",
-      "domain": "PINER_SPACE"
+      "domain": "PINER_SPACE",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureId": "campaign-content",
@@ -1002,7 +1064,7 @@
         "docs/features/approved/tos-access-control.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "APPROVED_NOT_HANDOFF_READY",
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
       "handoffPath": null,
       "handoffStatus": "NOT_READY",
       "dependencies": [
@@ -1018,11 +1080,12 @@
         "pino-web"
       ],
       "featureCode": "PLT-CAMPAIGN",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureId": "public-open-studio-acquisition",
-      "title": "Public Open Studio Acquisition",
+      "title": "Legacy Snapshot — Public Open Studio Acquisition",
       "specPath": "docs/features/approved/public-open-studio-acquisition.md",
       "supplementalPaths": [
         "docs/features/approved/public-open-studio-acquisition-runtime-readiness.md"
@@ -1057,7 +1120,11 @@
         "piner"
       ],
       "featureCode": "PLT-OPEN-ACQ-LEGACY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "open-studio-plg"
+      ]
     },
     {
       "featureId": "recurring-learning-commercial-spine",
@@ -1081,7 +1148,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/recurring-learning-commercial-spine-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "member-authentication",
@@ -1110,7 +1177,8 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-COMMERCIAL",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "delivery-occurrence-capacity",
@@ -1132,7 +1200,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "recurring-learning-commercial-spine",
@@ -1162,7 +1230,8 @@
         "pino-web"
       ],
       "featureCode": "PLT-DELIVERY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION"
     },
     {
       "featureId": "participation-attendance-visit-diary",
@@ -1184,7 +1253,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/participation-attendance-visit-diary-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "recurring-learning-commercial-spine",
@@ -1214,7 +1283,8 @@
         "pino-web"
       ],
       "featureCode": "PLT-PARTICIPATION",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureId": "open-studio-plg",
@@ -1236,7 +1306,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/open-studio-plg-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "recurring-learning-commercial-spine",
@@ -1270,7 +1340,8 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-OPEN-STUDIO",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureId": "member-content-access",
@@ -1291,7 +1362,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/member-content-access-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "recurring-learning-commercial-spine",
@@ -1328,11 +1399,12 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-CONTENT",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureId": "open-studio-current",
-      "title": "Open Studio Current State",
+      "title": "Legacy Snapshot — Open Studio",
       "specPath": "docs/features/current/open-studio.md",
       "supplementalPaths": [],
       "specStatus": "SUPERSEDED",
@@ -1350,11 +1422,15 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-OPEN-STUDIO-LEGACY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "open-studio-plg"
+      ]
     },
     {
       "featureId": "identity-trial-current",
-      "title": "Parent Student Identity and Trial Current State",
+      "title": "Legacy Snapshot — Parent/Student Identity & Trial",
       "specPath": "docs/features/current/identity-trial.md",
       "supplementalPaths": [],
       "specStatus": "SUPERSEDED",
@@ -1370,11 +1446,16 @@
         "pino-core"
       ],
       "featureCode": "PLT-IDENTITY-TRIAL-LEGACY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "member-authentication",
+        "recurring-learning-commercial-spine"
+      ]
     },
     {
       "featureId": "membership-access-booking-current",
-      "title": "Membership Access Booking Current State",
+      "title": "Legacy Snapshot — Membership Access & Booking",
       "specPath": "docs/features/current/membership-access-booking.md",
       "supplementalPaths": [],
       "specStatus": "SUPERSEDED",
@@ -1391,11 +1472,17 @@
         "pino-web"
       ],
       "featureCode": "PLT-MEMBERSHIP-BOOKING-LEGACY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "recurring-learning-commercial-spine",
+        "delivery-occurrence-capacity",
+        "open-studio-plg"
+      ]
     },
     {
       "featureId": "registration-attendance-current",
-      "title": "Registration Attendance Current State",
+      "title": "Legacy Snapshot — Registration & Attendance",
       "specPath": "docs/features/current/registration-attendance.md",
       "supplementalPaths": [],
       "specStatus": "SUPERSEDED",
@@ -1413,11 +1500,15 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-REG-ATT-LEGACY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "participation-attendance-visit-diary"
+      ]
     },
     {
       "featureId": "running-classes-current",
-      "title": "Running Classes Current State",
+      "title": "Legacy Snapshot — Running Classes",
       "specPath": "docs/features/current/running-classes.md",
       "supplementalPaths": [],
       "specStatus": "SUPERSEDED",
@@ -1434,11 +1525,15 @@
         "pino-team-os"
       ],
       "featureCode": "PLT-RUNNING-CLASS-LEGACY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "delivery-occurrence-capacity"
+      ]
     },
     {
       "featureId": "session-management-current",
-      "title": "Session Management Current State",
+      "title": "Legacy Snapshot — Session Management",
       "specPath": "docs/features/current/session-management.md",
       "supplementalPaths": [],
       "specStatus": "SUPERSEDED",
@@ -1456,11 +1551,15 @@
         "pino-web"
       ],
       "featureCode": "PLT-SESSION-LEGACY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "supersededByFeatureIds": [
+        "delivery-occurrence-capacity"
+      ]
     },
     {
       "featureId": "syllabus-current",
-      "title": "Syllabus Current State",
+      "title": "Legacy Snapshot — Syllabus",
       "specPath": "docs/features/current/syllabus.md",
       "supplementalPaths": [],
       "specStatus": "SUPERSEDED",
@@ -1478,11 +1577,13 @@
         "pino-web"
       ],
       "featureCode": "PLT-SYLLABUS-LEGACY",
-      "domain": "PLATFORM"
+      "domain": "PLATFORM",
+      "featureKind": "LEGACY_SNAPSHOT",
+      "scopeNote": "Historical syllabus snapshot with no one-to-one canonical replacement. New syllabus behavior requires a new canonical feature."
     },
     {
       "featureId": "pinoria-house-rollout",
-      "title": "Pinoria House Rollout A-D",
+      "title": "Pinoria House Operational Rollout",
       "specPath": "docs/features/approved/pinoria-house-rollout.md",
       "supplementalPaths": [
         "docs/features/intakes/pinoria-full-ui-v1-2026-08-26.md",
@@ -1498,7 +1599,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/pinoria-house-rollout-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "workforce-staff-onboarding",
@@ -1522,11 +1623,16 @@
         "pino-team-os"
       ],
       "featureCode": "PNR-HOUSE",
-      "domain": "PINORIA"
+      "domain": "PINORIA",
+      "featureKind": "INTEGRATION_SLICE",
+      "overlapsWithFeatureIds": [
+        "pinoria-activity-management"
+      ],
+      "scopeNote": "Integration/rollout slice for the daily Pinoria operational loop. It composes existing capabilities and does not own their domain semantics."
     },
     {
       "featureId": "pinoria-companion-materialization-readiness",
-      "title": "Pinoria Companion Materialization Readiness",
+      "title": "Pinoria Companion Progression & Ritual Readiness",
       "specPath": "docs/features/approved/pinoria-companion-materialization-readiness.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
@@ -1538,7 +1644,7 @@
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/pinoria-companion-materialization-readiness-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "pinoria-house-rollout",
@@ -1558,7 +1664,12 @@
         "pino-team-os"
       ],
       "featureCode": "PNR-COMP-READY",
-      "domain": "PINORIA"
+      "domain": "PINORIA",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "pinoria-companion-management"
+      ],
+      "scopeNote": "Owns Companion fruit/feed/credential/readiness semantics only; it does not make the reconstructed PNR-COMP snapshot future authority."
     },
     {
       "featureId": "workforce-staff-onboarding",
@@ -1583,7 +1694,7 @@
       ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/workforce-staff-onboarding-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "workforce-identity-foundation",
@@ -1603,7 +1714,8 @@
         "pino-team-os"
       ],
       "featureCode": "WFM-ONB",
-      "domain": "WORKFORCE"
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureId": "toppi-enrollment-management",
@@ -1622,7 +1734,7 @@
       ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/toppi-enrollment-management-runtime-handoff-v2.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "member-authentication",
@@ -1651,7 +1763,8 @@
         "piner"
       ],
       "featureCode": "TPP-ENR",
-      "domain": "TOPPI"
+      "domain": "TOPPI",
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureCode": "PLT-ENTRY",
@@ -1677,7 +1790,8 @@
         "pino-core",
         "pino-team-os",
         "pino-web"
-      ]
+      ],
+      "featureKind": "GOVERNANCE"
     },
     {
       "featureCode": "PLT-CARE",
@@ -1707,7 +1821,8 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureKind": "GOVERNANCE"
     },
     {
       "featureCode": "PNR-WISH",
@@ -1723,9 +1838,9 @@
       "foundationReviewEvidence": [
         "docs/features/approved/pinoria-wish-management.md"
       ],
-      "readinessStatus": "READY_FOR_CODEX",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/pinoria-wish-management-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_CODEX",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "pinoria-house-rollout",
@@ -1739,13 +1854,14 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureKind": "PRODUCT_CAPABILITY"
     },
     {
       "featureCode": "PNR-ACT",
       "featureId": "pinoria-activity-management",
       "domain": "PINORIA",
-      "title": "Pinoria Activity Management Current State",
+      "title": "Legacy Snapshot — Pinoria Activity Management",
       "specPath": "docs/features/current/pinoria-activity-management.md",
       "supplementalPaths": [],
       "specStatus": "RECONSTRUCTED",
@@ -1769,13 +1885,18 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureKind": "LEGACY_SNAPSHOT",
+      "overlapsWithFeatureIds": [
+        "pinoria-house-rollout"
+      ],
+      "scopeNote": "Reconstructed current-state evidence only. It overlaps the PNR-HOUSE activity surface but is not future implementation authority."
     },
     {
       "featureCode": "PNR-COMP",
       "featureId": "pinoria-companion-management",
       "domain": "PINORIA",
-      "title": "Pinoria Companion Management Current State",
+      "title": "Legacy Snapshot — Pinoria Companion Management",
       "specPath": "docs/features/current/pinoria-companion-management.md",
       "supplementalPaths": [],
       "specStatus": "RECONSTRUCTED",
@@ -1799,7 +1920,12 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureKind": "LEGACY_SNAPSHOT",
+      "overlapsWithFeatureIds": [
+        "pinoria-companion-materialization-readiness"
+      ],
+      "scopeNote": "Reconstructed current-state evidence only. Future progression/readiness semantics are owned by PNR-COMP-READY until a broader Companion feature is approved."
     }
   ]
 }

@@ -1,10 +1,10 @@
 ---
 title: Team OS Workforce Core Cutover Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: team-os-workforce-core-cutover
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 parent_spec: docs/features/approved/team-os-workforce-core-cutover.md
 ---
@@ -71,7 +71,7 @@ Run `npm run verify` in Core and `npm run lint`, `npm run typecheck`, `npm test`
 
 Prepare coordinated unmerged PRs. Do not deploy, seed policy, mutate shared D1/R2/Access/DNS, or retain a Notion fallback. Rollback is code-only and leaves canonical Core state intact.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if verified identity cannot resolve canonically, a required permission lacks authority, policy must be invented, a Core invariant cannot be preserved, or any step requires production/shared mutation.
 

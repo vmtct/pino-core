@@ -1,8 +1,9 @@
 ---
-title: Pinoria Activity Management Current State
+title: Legacy Snapshot — Pinoria Activity Management
 document_type: FEATURE_SPEC
 feature_code: PNR-ACT
 feature_id: pinoria-activity-management
+feature_kind: LEGACY_SNAPSHOT
 domain: PINORIA
 spec_status: RECONSTRUCTED
 implementation_status: PARTIAL

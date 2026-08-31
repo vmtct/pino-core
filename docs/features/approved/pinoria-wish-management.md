@@ -3,11 +3,12 @@ title: Pinoria Wish Management
 document_type: FEATURE_SPEC
 feature_code: PNR-WISH
 feature_id: pinoria-wish-management
+feature_kind: PRODUCT_CAPABILITY
 domain: PINORIA
 spec_status: APPROVED
 implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Founder-approved Wish management v1 and implementation authority
 surfaces: pino-core, pino-team-os

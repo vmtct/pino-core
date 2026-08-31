@@ -2,10 +2,11 @@
 title: Workforce Staff Records
 document_type: FEATURE_SPEC
 feature_id: workforce-staff-records
+feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
 implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 ---
 

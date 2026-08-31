@@ -1,10 +1,10 @@
 ---
 title: Pinoria House Rollout A-D Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: pinoria-house-rollout
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Pinoria House Rollout A-D spec
 parent_spec: docs/features/approved/pinoria-house-rollout.md
@@ -116,7 +116,7 @@ Core: focused Vitest, `npm run verify`, and fresh isolated migrations. Team OS: 
 
 Prepare coordinated branches/commits only. Migrations are additive but production application requires an exact-candidate staging/release plan. No production promotion, D1 mutation, Worker deploy, DNS/Access change, or asset publication is authorized.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if current main cannot be rebased without semantic conflict, D1 cannot protect the atomic invariants, a required permission is absent, PIN would bypass canonical authorization, the prototype requires stale mock/auth/runtime code, or any step needs shared/production mutation.
 

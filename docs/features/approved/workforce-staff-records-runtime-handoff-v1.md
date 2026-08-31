@@ -1,9 +1,9 @@
 ---
 title: Workforce Staff Records Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: workforce-staff-records
 spec_status: APPROVED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 parent_spec: docs/features/approved/workforce-staff-records.md
 ---
 
@@ -43,7 +43,7 @@ Native User and Staff UUIDv7, CRUD/status, optional sides, explicit linking/no s
 `npm run verify`, fresh isolated D1, exact-head CI.
 ## Rollout and rollback safety
 Disposable local DB reset only; no shared/production mutation.
-## Codex stop conditions
+## Implementation stop conditions
 Stop for scheduling, invented HR semantics, document replacement/delete semantics, public storage, or production mutation.
 ## Definition of Done
 Code/migrations/docs/tests align and independent pre-main audit has no P0/P1.

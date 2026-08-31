@@ -1,10 +1,10 @@
 ---
 title: Pinoria Wish Management Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: pinoria-wish-management
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Pinoria Wish Management spec
 parent_spec: docs/features/approved/pinoria-wish-management.md
@@ -37,7 +37,7 @@ No new Core schema/migration/domain rule; no new Wish permission; no Manager/gen
 
 ## Dependencies and prerequisites
 
-- Parent `PNR-WISH` spec is APPROVED and this handoff is registered READY_FOR_CODEX.
+- Parent `PNR-WISH` spec is APPROVED and this handoff is registered READY_FOR_IMPLEMENTATION.
 - Core current main contains `FounderWishReleasePhaseService`, 0058 migration, Founder release-phase transport routes, versioned Wish rules, and banner lifecycle.
 - Existing Team OS main contains `/bo/pinoria-wish`, `CatalogManager`, canonical BO shell placement, `/api/founder/[...path]`, Founder authentication/staging actor, and private `PINO_CORE` binding.
 - `tos-access-control` domain contract remains available for TOS Wish execution. This Team management slice does not expand operational permissions.
@@ -160,9 +160,9 @@ Team OS implementation: `npm run delivery:enter -- --core <current-core-main> --
 
 Source implementation and staging deployment only. No production deployment is authorized. No migration is required. Rollback is Team code deployment rollback; canonical Core release-phase state remains intact. Staging smoke should prefer read-only rendering of the already-proven synthetic phase; do not create overlapping published phases merely to prove the UI.
 
-## Codex stop conditions
+## Implementation stop conditions
 
-Stop if PNR-WISH is not READY_FOR_CODEX on current Core main; current Team main materially changes BO Wish/founder facade contracts; the implementation would require a new permission, new schema, new release family, or new product rule; Founder transport would need to be exposed to ordinary BO users; a phase rule/hash/slot invariant cannot be delegated to Core; or any step requires production mutation.
+Stop if PNR-WISH is not READY_FOR_IMPLEMENTATION on current Core main; current Team main materially changes BO Wish/founder facade contracts; the implementation would require a new permission, new schema, new release family, or new product rule; Founder transport would need to be exposed to ordinary BO users; a phase rule/hash/slot invariant cannot be delegated to Core; or any step requires production mutation.
 
 ## Definition of Done
 

@@ -1,10 +1,10 @@
 ---
 title: Workforce Timekeeping Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: workforce-timekeeping
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Workforce Timekeeping spec
 parent_spec: docs/features/approved/workforce-timekeeping.md
@@ -80,7 +80,7 @@ Run focused Vitest, `npm run verify`, fresh isolated `0001..0014` D1 migrations,
 
 Additive local code/schema only. No deploy or shared migration is authorized. Production rollout and rollback require a separate exact-candidate approval.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop for unavailable atomic state+audit, inability to protect concurrency/assignment context in D1, correction/rounding/payroll semantics, public/admin writes, Team OS or Scheduling implementation, publication without required authority, or any production/shared mutation. Do not merge automatically.
 

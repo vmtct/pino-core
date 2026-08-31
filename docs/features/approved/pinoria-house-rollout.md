@@ -1,7 +1,8 @@
 ---
-title: Pinoria House Rollout A-D
+title: Pinoria House Operational Rollout
 document_type: FEATURE_SPEC
 feature_id: pinoria-house-rollout
+feature_kind: INTEGRATION_SLICE
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
@@ -150,7 +151,7 @@ Invite/OTP automation, custom role editor, learner/parent self Check-in, class/r
 
 ## Technical Readiness
 
-Status: **COMPLETE — READY_FOR_CODEX**. Existing Workforce Onboarding/Timekeeping, Access, StudentVisit, Arrival Desk, private Core bindings, canonical shells, and the reviewed prototype visuals are sufficient. Implement additive migrations and contracts from current main. Selectively port only the visual/runtime files listed in the legacy intake; do not merge or cherry-pick the prototype branch.
+Status: **COMPLETE — READY_FOR_IMPLEMENTATION**. Existing Workforce Onboarding/Timekeeping, Access, StudentVisit, Arrival Desk, private Core bindings, canonical shells, and the reviewed prototype visuals are sufficient. Implement additive migrations and contracts from current main. Selectively port only the visual/runtime files listed in the legacy intake; do not merge or cherry-pick the prototype branch.
 
 ## Related
 
@@ -163,4 +164,4 @@ Status: **COMPLETE — READY_FOR_CODEX**. Existing Workforce Onboarding/Timekeep
 
 ## Registry update requirement
 
-Register `pinoria-house-rollout` as `APPROVED`, foundations `COMPLETE`, and `READY_FOR_CODEX` with its subordinate runtime handoff.
+Register `pinoria-house-rollout` as `APPROVED`, foundations `COMPLETE`, and `READY_FOR_IMPLEMENTATION` with its subordinate runtime handoff.

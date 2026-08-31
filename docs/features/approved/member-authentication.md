@@ -1,6 +1,7 @@
 ---
 title: Member Authentication and Student Context
 feature_id: member-authentication
+feature_kind: FOUNDATION
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: PARTIAL
@@ -252,7 +253,7 @@ Required invariants:
 - relationship authorization is revalidated for protected operations;
 - identity auto-create/merge is not an error-recovery shortcut.
 
-Technical readiness must define D1/write boundaries, challenge/session command idempotency, profile conflict strategy, provider retry semantics, and abuse protections before `READY_FOR_CODEX`.
+Technical readiness must define D1/write boundaries, challenge/session command idempotency, profile conflict strategy, provider retry semantics, and abuse protections before `READY_FOR_IMPLEMENTATION`.
 
 ### F5. Audit and Change Provenance
 
@@ -371,4 +372,4 @@ Remaining approved implementation work is bounded to authenticated Birth Profile
 
 ## Registry update requirement
 
-Register this feature as `APPROVED / PARTIAL / COMPLETE / IMPLEMENTING` with the existing `READY_FOR_CODEX` handoff. Do not infer staging or production readiness.
+Register this feature as `APPROVED / PARTIAL / COMPLETE / IMPLEMENTING` with the existing `READY_FOR_IMPLEMENTATION` handoff. Do not infer staging or production readiness.

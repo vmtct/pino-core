@@ -1,6 +1,7 @@
 ---
-title: Piner Explore
+title: Legacy Snapshot — Piner Explore
 feature_id: piner-explore
+feature_kind: LEGACY_SNAPSHOT
 document_type: FEATURE_SPEC
 spec_status: SUPERSEDED
 implementation_status: NOT_STARTED

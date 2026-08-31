@@ -1,5 +1,6 @@
 ---
-title: Registration & Attendance
+title: Legacy Snapshot — Registration & Attendance
+feature_kind: LEGACY_SNAPSHOT
 spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core

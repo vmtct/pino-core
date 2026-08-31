@@ -1,10 +1,10 @@
 ---
 title: Parent PIN Authentication Runtime Handoff v2
 feature_id: member-authentication
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 parent_spec: docs/features/approved/member-authentication.md
 related_adrs: docs/adr/0035-parent-pin-authentication.md
@@ -99,7 +99,7 @@ Local implementation and staging-only integration are authorized. Production mig
 
 Rollback disables the new consumer route/deployment while preserving migration 0038 data and historical OTP/provider state; no destructive down migration is authorized.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if the required HMAC-then-PBKDF2 construction is unavailable, contact verification becomes necessary for member authorization, a new provider send is required, Staff authorization cannot use canonical Access Control, migration 0038 cannot preserve existing sessions, secrets would be exposed, or any P0/P1 security/privacy defect remains.
 

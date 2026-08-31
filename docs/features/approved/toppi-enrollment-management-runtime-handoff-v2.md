@@ -1,10 +1,10 @@
 ---
 title: Toppi Service Unit Settlement Runtime Handoff v2
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: toppi-enrollment-management
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Toppi Enrollment Management spec and ADR 0038
 parent_spec: docs/features/approved/toppi-enrollment-management.md
@@ -12,7 +12,7 @@ parent_spec: docs/features/approved/toppi-enrollment-management.md
 
 # Toppi Enrollment Management — Runtime Handoff v2
 
-Status: **READY FOR CODEX — TOPPI SESSION, ATTENDANCE, SERVICE UNIT SETTLEMENT**
+Status: **READY FOR IMPLEMENTATION — TOPPI SESSION, ATTENDANCE, SERVICE UNIT SETTLEMENT**
 Feature: `toppi-enrollment-management`
 Authority: approved parent spec + ADR 0038; v1 handoff is historical implementation evidence.
 
@@ -268,7 +268,7 @@ Do not execute production D1 migrations or production deployment under this hand
 8. keep production migration/deploy a separate explicit release decision.
 Rollback before production is code/Worker rollback plus isolated staging reset if needed. Never delete or rewrite production history to undo a settlement release.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop and return to governance if implementation would:
 

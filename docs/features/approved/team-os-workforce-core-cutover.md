@@ -1,10 +1,11 @@
 ---
-title: Team OS Workforce Core Cutover
+title: Workforce Team OS Integration Cutover
 feature_id: team-os-workforce-core-cutover
+feature_kind: INTEGRATION_SLICE
 spec_status: APPROVED
 implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 surfaces: pino-core, pino-team-os
 ---

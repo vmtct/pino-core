@@ -1,5 +1,6 @@
 ---
-title: Session Management
+title: Legacy Snapshot — Session Management
+feature_kind: LEGACY_SNAPSHOT
 spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core

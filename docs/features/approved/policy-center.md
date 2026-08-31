@@ -1,5 +1,6 @@
 ---
 title: Founder Policy Center
+feature_kind: FOUNDATION
 spec_status: APPROVED
 implementation_status: PARTIAL
 canonical_repo: pino-core

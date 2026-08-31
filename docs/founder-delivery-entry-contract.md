@@ -10,11 +10,11 @@ authority: Founder-approved delivery entry and audit contract
 
 ## Purpose
 
-Define the mandatory entry path when the Founder, ChatGPT, Codex, Work, or another coding agent moves from discussion into repository work.
+Define the mandatory entry path when the Founder, ChatGPT, Work, or another coding agent moves from discussion into repository work.
 
 This contract closes the gap between conversational product work and the canonical Feature Governance Gate. It does not add a workflow engine or require the Founder to speak in Git or architecture language. The agent is responsible for resolving governance before material code changes begin.
 
-This document supplements `AGENTS.md`, `docs/feature-governance.md`, `docs/platform-foundations.md`, the feature registry, approved feature specs, and registered Codex handoffs. It never overrides them.
+This document supplements `AGENTS.md`, `docs/feature-governance.md`, `docs/platform-foundations.md`, the feature registry, approved feature specs, and registered implementation handoffs. It never overrides them.
 
 ## Trigger
 
@@ -112,9 +112,9 @@ A canonical Core `featureId` exists.
 
 The agent MUST read the registry and obey its readiness state.
 
-- `READY_FOR_CODEX` -> canonical implementation may begin against the registered handoff.
+- `READY_FOR_IMPLEMENTATION` -> canonical implementation may begin against the registered handoff.
 - `READY_WITH_PREREQUISITES` -> only unblocked prerequisite/spec/prototype work may continue.
-- `APPROVED_NOT_HANDOFF_READY` -> technical readiness/handoff work only.
+- `APPROVED_NOT_IMPLEMENTATION_READY` -> technical readiness/handoff work only.
 - `FOUNDER_REVIEW` -> product/prototype review only.
 - `PROPOSAL_ONLY` -> proposal/prototype work only.
 - `RECONSTRUCTED_ONLY` -> evidence/current-state work only; future material behavior requires approval.
@@ -271,7 +271,7 @@ None of these alone authorizes production:
 - local success;
 - Founder-approved UX;
 - approved spec;
-- `READY_FOR_CODEX`;
+- `READY_FOR_IMPLEMENTATION`;
 - implementation completion;
 - green CI;
 - pre-main audit pass;

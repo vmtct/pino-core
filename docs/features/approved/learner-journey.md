@@ -1,6 +1,7 @@
 ---
 title: Learner Journey
 feature_id: learner-journey
+feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: PARTIAL
@@ -316,7 +317,7 @@ COMPLETE in product contract. Stable authorization, transition, duplicate/stale,
 
 ## Technical Readiness
 
-Approved product/domain behavior is **not yet READY_FOR_CODEX**.
+Approved product/domain behavior is **not yet READY_FOR_IMPLEMENTATION**.
 
 A technical handoff must still define canonical entities and IDs, current-main integration, StudentSessionContext/version binding, persistence/revisions, idempotency/concurrency, audit event contracts, read models, definition publication/effective time, import/migration of existing learner state, permission-registry wiring, and automated tests.
 

@@ -1,11 +1,12 @@
 ---
 title: Piner Content CMS
 feature_id: piner-content-cms
+feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: APPROVED_NOT_IMPLEMENTATION_READY
 canonical_repo: pino-core
 authority: Founder-approved Piner product-copy registry, release, rollback, and Founder access contract
 surfaces: piner, pino-core, pino-team-os

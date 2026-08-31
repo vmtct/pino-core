@@ -1,5 +1,6 @@
 ---
-title: Workforce Scheduling
+title: Workforce Scheduling — Future Aggregate
+feature_kind: PRODUCT_CAPABILITY
 spec_status: PROPOSED
 implementation_status: NOT_STARTED
 canonical_repo: pino-core

@@ -2,6 +2,7 @@
 title: BO Operational Read Plane
 document_type: FEATURE_SPEC
 feature_id: bo-operational-read-plane
+feature_kind: FOUNDATION
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE

@@ -1,10 +1,10 @@
 ---
 title: Workforce Shift Operations Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: workforce-shift-operations
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Workforce Shift Operations spec
 parent_spec: docs/features/approved/workforce-shift-operations.md
@@ -80,7 +80,7 @@ Run focused tests, `npm run verify`, fresh isolated local D1 migrations, and an 
 
 Additive local schema/code only. Do not deploy, migrate shared D1, merge, or touch infrastructure. Before production, separately approve rollout and migration execution.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop for missing atomic audit, inability to enforce overlap/context at the write boundary, need for new scheduling/timekeeping/class semantics, public transport, Team OS mutation, Policy Center rules invention, or production access.
 

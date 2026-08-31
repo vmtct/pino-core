@@ -1,10 +1,10 @@
 ---
 title: BO Operational Read Plane Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: bo-operational-read-plane
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved BO Operational Read Plane spec
 parent_spec: docs/features/approved/bo-operational-read-plane.md
@@ -121,7 +121,7 @@ Core: `npm run verify` plus focused BO tests. Team OS: `npm test`, `npm run type
 
 This handoff authorizes source and PR preparation only. No production deployment, migration, Worker upload, traffic, Access, DNS, binding, D1, R2, data, policy, or permission mutation is authorized.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if existing canonical contracts cannot supply the projection without a new entity/schema, if BO authorization would rely on Access allowlists or client selectors, if host isolation must weaken, if a mutation is required, or if a P0/P1 conflict appears.
 
