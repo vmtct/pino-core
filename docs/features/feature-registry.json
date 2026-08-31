@@ -1680,6 +1680,36 @@
       ]
     },
     {
+      "featureCode": "PLT-CARE",
+      "featureId": "cross-project-slice-care-coordination",
+      "domain": "PLATFORM",
+      "title": "Cross-Project Slice Care Coordination",
+      "specPath": "docs/features/approved/cross-project-slice-care-coordination.md",
+      "supplementalPaths": [
+        "docs/founder-delivery-entry-contract.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/cross-project-slice-care-coordination.md"
+      ],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": null,
+      "handoffStatus": "NOT_REQUIRED",
+      "dependencies": [
+        {
+          "featureId": "delivery-entry-governance",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
       "featureCode": "PNR-WISH",
       "featureId": "pinoria-wish-management",
       "domain": "PINORIA",

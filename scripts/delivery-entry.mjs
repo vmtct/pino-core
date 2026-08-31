@@ -9,6 +9,7 @@ import {
   escalateForEpochDrift,
   loadDriftProtocol,
 } from "./lib/drift-protocol.mjs";
+import { inspectCare } from "./slice-care-lib.mjs";
 
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
@@ -70,6 +71,9 @@ if (!feature) {
   const candidates = candidateFeatures(args.domain, checkpoints);
   fail(`Unable to resolve one canonical feature from branch '${branch}'. Use --feature <featureCode|featureId>.${candidates.length ? ` Candidates: ${candidates.join(", ")}` : ""}`);
 }
+
+const projectCode = (args.project ?? process.env.PINO_PROJECT_CODE ?? "").toUpperCase() || null;
+const care = inspectCare({ root: coreRoot, feature, projectCode, offline: args.offline });
 
 const dependencyDomains = [...new Set((feature.dependencies ?? [])
   .map((dependency) => byId.get(dependency.featureId)?.domain)
@@ -165,10 +169,11 @@ const report = {
     const current = byId.get(dependency.featureId);
     return { featureId: dependency.featureId, featureCode: current?.featureCode ?? null, readinessStatus: current?.readinessStatus ?? "UNKNOWN", requiredRuntimeState: dependency.requiredRuntimeState ?? null };
   }),
+  care,
   drift,
   allowedMode,
   firstUnprovenGate,
-  needsReconcile: ["AGENT_RECONCILE", "HUMAN_REVIEW"].includes(drift.action) || staleEvidence.length > 0,
+  needsReconcile: ["AGENT_RECONCILE", "HUMAN_REVIEW"].includes(drift.action) || staleEvidence.length > 0 || care.materialEditGuard !== "PASS",
 };
 
 if (args.initCheckpoint && !checkpoint) initializeCheckpoint(feature, report);
@@ -325,6 +330,10 @@ function printReport(report) {
   line("Dirty", report.repository.dirty ? `YES (${report.repository.dirtyEntryCount})` : "NO");
   line("Migration head", report.repository.migrationHead);
   line("Checkpoint", report.checkpoint.present ? `${report.checkpoint.stage} -> ${report.checkpoint.nextGate}` : "NONE");
+  line("Care owner", report.care.owner ? `${report.care.owner.projectCode} — ${report.care.owner.projectName}` : "NONE");
+  line("Care relation", report.care.relation);
+  line("Care branch / PR", report.care.owner ? `${report.care.owner.branch ?? "n/a"} / ${report.care.owner.prNumber ?? "n/a"}` : "n/a");
+  line("Material edit guard", report.care.materialEditGuard);
   line("Drift", `${report.drift.level} / ${report.drift.action}`);
   line("Needs reconcile", report.needsReconcile ? "YES" : "NO");
   line("Allowed mode", report.allowedMode);
@@ -406,7 +415,7 @@ if (value === "--json") parsed.json = true;
     else if (value === "--offline") parsed.offline = true;
     else if (value === "--no-fetch") parsed.noFetch = true;
     else if (value === "--init-checkpoint") parsed.initCheckpoint = true;
-    else if (["--feature", "--domain", "--worktree"].includes(value)) parsed[value.slice(2)] = values[++index];
+    else if (["--feature", "--domain", "--worktree", "--project"].includes(value)) parsed[value.slice(2)] = values[++index];
     else fail(`Unknown argument ${value}`);
   }
   return parsed;
