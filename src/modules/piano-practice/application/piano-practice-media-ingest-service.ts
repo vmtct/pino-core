@@ -46,7 +46,7 @@ export class PianoPracticeMediaIngestService {
     const audit=createAuditEvent(context,"PRACTICE_MEDIA_INGESTED","media_asset",mediaAssetId,{pathProgramId:input.pathProgramId,mimeType,byteSize:input.bytes.byteLength},{type:"user",id:actorUserId},at);
     const statements=[
       this.db.prepare(`INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,width,height,alt_text,checksum_sha256,status,delivery_class,created_at,updated_at,archived_at) VALUES(?,'r2',?,?,?,?,NULL,NULL,NULL,?,'ready','PROTECTED_MEMBER',?,?,NULL)`).bind(mediaAssetId,this.bucketIdentity,objectKey,mimeType,input.bytes.byteLength,contentHash,at,at),
-      this.db.prepare(`INSERT INTO practice_command_receipts(id,command_type,idempotency_key_hash,request_fingerprint,result_json,created_by_user_id,request_id,created_at) VALUES(?,'INGEST_MEDIA',?,?,?,?,?,?,?)`).bind(createCanonicalId<"practice_command_receipt">(),keyHash,fingerprint,JSON.stringify(result),actorUserId,context.requestId,at),
+      this.db.prepare(`INSERT INTO practice_command_receipts(id,command_type,idempotency_key_hash,request_fingerprint,result_json,created_by_user_id,request_id,created_at) VALUES(?,'INGEST_MEDIA',?,?,?,?,?,?)`).bind(createCanonicalId<"practice_command_receipt">(),keyHash,fingerprint,JSON.stringify(result),actorUserId,context.requestId,at),
       new AuditRepository(this.db).prepareAppend(audit),
     ];
     try{await new D1AtomicWriter(this.db).commit(statements);}catch(cause){const concurrent=await this.receipt(keyHash,fingerprint);if(concurrent)return concurrent;throw new DomainError({code:ErrorCode.DatabaseUnavailable,message:"Practice media metadata could not be persisted",category:"infrastructure",httpStatus:503,retryable:true,cause});}
