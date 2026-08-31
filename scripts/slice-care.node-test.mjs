@@ -1,0 +1,89 @@
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import test from "node:test";
+import { claimCare, heartbeatCare, inspectCare, releaseCare } from "./slice-care-lib.mjs";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const feature = { featureCode: "PSP-HOME", featureId: "piner-home-scene", domain: "PINER_SPACE" };
+
+function store() {
+  return join(mkdtempSync(join(tmpdir(), "pino-care-")), "care.json");
+}
+
+test("unclaimed feature requires a project claim", () => {
+  const path = store();
+  const result = inspectCare({ root, feature, projectCode: "PRJ-PSP", storePath: path });
+  assert.equal(result.status, "UNCLAIMED");
+  assert.equal(result.materialEditGuard, "CLAIM_REQUIRED");
+});
+
+test("same project owns active care while another project collides", () => {
+  const path = store();
+  claimCare({ root, feature, projectCode: "PRJ-PSP", repo: "vmtct/pino-team-os", branch: "feat/PSP-HOME", storePath: path });
+  const owner = inspectCare({ root, feature, projectCode: "PRJ-PSP", storePath: path });
+  assert.equal(owner.status, "ACTIVE");
+  assert.equal(owner.relation, "OWNED_BY_THIS_PROJECT");
+  assert.equal(owner.materialEditGuard, "PASS");
+
+  const other = inspectCare({ root, feature, projectCode: "PRJ-PLT", storePath: path });
+  assert.equal(other.relation, "COLLISION");
+  assert.equal(other.materialEditGuard, "ACTIVE_CARE_COLLISION");
+});
+
+test("active foreign care cannot be silently taken over", () => {
+  const path = store();
+  claimCare({ root, feature, projectCode: "PRJ-PSP", storePath: path });
+  assert.throws(
+    () => claimCare({ root, feature, projectCode: "PRJ-PLT", storePath: path }),
+    /actively cared for by PRJ-PSP/,
+  );
+});
+
+test("Founder-approved transfer changes care owner with reason", () => {
+  const path = store();
+  claimCare({ root, feature, projectCode: "PRJ-PSP", storePath: path });
+  claimCare({
+    root, feature, projectCode: "PRJ-PLT", storePath: path,
+    transfer: true, founderApproved: true,
+    reason: "Founder explicitly moved this slice to Production.",
+  });
+  const result = inspectCare({ root, feature, projectCode: "PRJ-PLT", storePath: path });
+  assert.equal(result.owner.projectCode, "PRJ-PLT");
+  assert.equal(result.materialEditGuard, "PASS");
+});
+
+test("expired lease becomes stale and can be reclaimed", () => {
+  const path = store();
+  claimCare({
+    root, feature, projectCode: "PRJ-PSP", storePath: path,
+    now: new Date("2026-08-30T00:00:00Z"),
+  });
+  const stale = inspectCare({
+    root, feature, projectCode: "PRJ-PLT", storePath: path,
+    now: new Date("2026-08-31T00:01:00Z"),
+  });
+  assert.equal(stale.status, "STALE");
+  assert.equal(stale.materialEditGuard, "TAKEOVER_OR_RECLAIM_REQUIRED");
+});
+
+test("heartbeat refreshes owner and release makes the feature available", () => {
+  const path = store();
+  claimCare({ root, feature, projectCode: "PRJ-PSP", storePath: path });
+  heartbeatCare({ root, feature, projectCode: "PRJ-PSP", prNumber: 321, storePath: path });
+  const active = inspectCare({ root, feature, projectCode: "PRJ-PSP", storePath: path });
+  assert.equal(active.owner.prNumber, 321);
+  releaseCare({ root, feature, projectCode: "PRJ-PSP", storePath: path });
+  const released = inspectCare({ root, feature, projectCode: "PRJ-PLT", storePath: path });
+  assert.equal(released.status, "UNCLAIMED");
+});
+
+test("unknown project identity fails closed", () => {
+  const path = store();
+  const result = inspectCare({ root, feature, projectCode: "PRJ-NOT-REAL", storePath: path });
+  assert.equal(result.status, "UNKNOWN");
+  assert.equal(result.materialEditGuard, "CARE_LOOKUP_REQUIRED");
+});

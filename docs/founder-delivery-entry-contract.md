@@ -329,3 +329,10 @@ A repository execution request is correctly entered when:
 8. production requires a separate release audit and explicit release action.
 
 The purpose is not to slow the Founder down. It is to make the agent carry the governance burden automatically.
+## Cross-Project Slice Care Gate
+
+Material build/continuation must resolve the current ChatGPT Project identity and query PLT-CARE before material edits. `featureCode` identifies the work; `Project-Code` identifies which ChatGPT Project is coordinating it.
+
+An active care claim from the same Project permits continued work after normal reconciliation. An unclaimed feature requires claim. A fresh claim owned by another Project blocks duplicate material edits and must be surfaced with owner, branch, PR, and freshness evidence. A stale claim requires explicit reclaim/takeover. Fresh foreign care may be transferred only when the Founder explicitly approves the transfer and the reason is recorded.
+
+GitHub care issues are coordination state, not feature authority or delivery evidence. They do not replace the feature registry, specs, handoffs, checkpoints, CI, or release gates.

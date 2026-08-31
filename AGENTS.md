@@ -30,6 +30,14 @@ When the Founder/ChatGPT instruction says to build locally, continue/reuse an ex
 
 For material continuation intent (`continue`, `tiếp tục`, `triển`, `ok triển`, `finish`, or equivalent), conversation history is non-authoritative. Run `npm run pino:resume` (alias of `delivery:enter`) before material edits, resolve the canonical `featureCode` + `featureId`, and obey the Drift Protocol result. `NONE` continues; `SAFE` continues without forcing a sync; `CONTRACT` must be reconciled by the coding agent in the same work session and the gate rerun; `DESTRUCTIVE` or genuinely ambiguous state requires human review. Do not ask the Founder to reconcile merely because `main` advanced. Resume from the first unproven delivery gate only after the entry result permits it.
 
+### Cross-Project slice care gate
+
+For material feature work, identify the coordinating ChatGPT Project with a canonical Project Code (`PRJ-TPP`, `PRJ-PSP`, `PRJ-PNR`, `PRJ-WFM`, or `PRJ-PLT`) and pass it to `delivery:enter` via `--project` or `PINO_PROJECT_CODE`.
+
+Before material edits, the PLT-CARE guard must be `PASS`. If the feature is unclaimed, claim it with `npm run delivery:claim -- --feature <featureCode> --project <Project-Code>`. If another Project has fresh active care, report the owner/branch/PR transparently and do not duplicate material feature work; dependency support or read-only audit is allowed. Stale care must be reclaimed explicitly. Transfer of fresh foreign care requires explicit Founder approval and a concrete reason. Heartbeat active care when resuming meaningful work and release it when the coordinating Project is no longer responsible.
+
+Care ownership is coordination metadata only. It never changes product/domain authority and never authorizes merge, staging, production, Cloudflare, or D1 mutation.
+
 ## Feature governance gate
 
 For any material business-behavior implementation, resolve a canonical `featureCode` + `featureId` in `docs/features/feature-registry.json` before editing runtime code. `featureCode` is operator vocabulary; `featureId` remains machine identity.

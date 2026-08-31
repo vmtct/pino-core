@@ -1,0 +1,34 @@
+{
+  "schemaVersion": 1,
+  "careRepository": "vmtct/pino-core",
+  "issueTitlePrefix": "[PINO-CARE]",
+  "defaultLeaseHours": 12,
+  "prProjectCodeRequiredAfter": "2026-08-31T02:15:00Z",
+  "projects": [
+    {
+      "projectCode": "PRJ-TPP",
+      "projectName": "Toppi",
+      "homeDomain": "TOPPI"
+    },
+    {
+      "projectCode": "PRJ-PSP",
+      "projectName": "Piner Space",
+      "homeDomain": "PINER_SPACE"
+    },
+    {
+      "projectCode": "PRJ-PNR",
+      "projectName": "Pinoria",
+      "homeDomain": "PINORIA"
+    },
+    {
+      "projectCode": "PRJ-WFM",
+      "projectName": "Workforce",
+      "homeDomain": "WORKFORCE"
+    },
+    {
+      "projectCode": "PRJ-PLT",
+      "projectName": "Production / Core",
+      "homeDomain": "PLATFORM"
+    }
+  ]
+}
