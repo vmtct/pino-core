@@ -3,6 +3,56 @@
   "rules": [
     {
       "repo": "pino-core",
+      "prefix": ".github/workflows/workforce-",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": ".github/workflows/prod-workforce-",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": ".github/workflows/prod-toppi-",
+      "owner": "TOPPI"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": ".github/workflows/pinoria-",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": ".github/workflows/prod-pinoria-",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "ops/workforce-",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "ops/wrangler.workforce-",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-core",
+      "prefix": "ops/pinoria-",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": ".github/workflows/workforce-",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-team-os",
+      "prefix": ".github/workflows/pinoria-",
+      "owner": "PINORIA"
+    },
+    {
+      "repo": "pino-core",
       "prefix": "src/app/staff-onboarding-service.ts",
       "owner": "WORKFORCE"
     },

@@ -56,6 +56,24 @@ test("domain-owned app service under a shared prefix stays SAFE for another doma
   assert.equal(result.action, "CONTINUE_WITHOUT_SYNC");
 });
 
+test("domain-owned workflow under shared .github stays SAFE for another domain", () => {
+  const result = classify({
+    incomingPaths: [".github/workflows/workforce-onboarding-staging-verify.yml"],
+    localPaths: ["src/modules/toppi/application/toppi-enrollment-service.ts"],
+  });
+  assert.equal(result.level, "SAFE");
+  assert.equal(result.action, "CONTINUE_WITHOUT_SYNC");
+});
+
+test("domain-owned workflow is CONTRACT for its own domain", () => {
+  const result = classify({
+    featureDomain: "WORKFORCE",
+    incomingPaths: [".github/workflows/workforce-onboarding-staging-verify.yml"],
+  });
+  assert.equal(result.level, "CONTRACT");
+  assert.equal(result.action, "AGENT_RECONCILE");
+});
+
 test("same-domain movement is CONTRACT", () => {
   const result = classify({
     featureDomain: "WORKFORCE",
