@@ -17,6 +17,7 @@ import type {
   VerifiedAccessIdentity,
 } from "../domain/types";
 import { AccessRepository } from "../infrastructure/d1/access-repository";
+import { readStaffPinCredentialStateCompat } from "./staff-pin-schema";
 
 export class AccessService {
   private readonly repository: AccessRepository;
@@ -56,9 +57,8 @@ export class AccessService {
     at = new Date().toISOString(),
   ): Promise<void> {
     if (principal.externalProvider === "cloudflare_access" && principal.staffMemberId) {
-      const pin = await this.db.prepare(`SELECT credential_state credentialState FROM access_staff_pin_credentials WHERE user_id=?`)
-        .bind(principal.userId).first<{ credentialState: string }>();
-      if (pin?.credentialState === "ROTATION_REQUIRED") {
+      const credentialState = await readStaffPinCredentialStateCompat(this.db, principal.userId);
+      if (credentialState === "ROTATION_REQUIRED") {
         throw new DomainError({
           code: ErrorCode.AccessStaffPinRotationRequired,
           message: "Staff PIN must be changed after Cloudflare Access login",

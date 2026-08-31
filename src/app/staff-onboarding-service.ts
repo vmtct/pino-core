@@ -8,6 +8,7 @@ import {
 } from "../modules/access-control/application/staff-access-provisioning";
 import type { AccessPrincipal } from "../modules/access-control/domain/types";
 import { deriveBootstrapStaffPin, prepareNewStaffPinCredential } from "../modules/access-control/application/staff-pin-service";
+import { readStaffPinCredentialStateCompat } from "../modules/access-control/application/staff-pin-schema";
 import {
   prepareActiveStaffMemberCommitGuard,
   prepareStaffRecordCreation,
@@ -195,10 +196,9 @@ export class StaffOnboardingService {
       .bind(result.userId, ...result.assignmentIds).first<{ count: number }>();
     if (Number(count?.count ?? 0) !== result.assignmentIds.length) receiptIntegrity();
     if (result.staffPinState) {
-      const pin = await this.db.prepare(`SELECT credential_state credentialState FROM access_staff_pin_credentials WHERE user_id=?`)
-        .bind(result.userId).first<{ credentialState: "ROTATION_REQUIRED" | "ACTIVE" }>();
-      if (!pin) receiptIntegrity();
-      if (pin.credentialState === "ROTATION_REQUIRED") {
+      const credentialState = await readStaffPinCredentialStateCompat(this.db, result.userId);
+      if (!credentialState) receiptIntegrity();
+      if (credentialState === "ROTATION_REQUIRED") {
         const initialPin = await deriveBootstrapStaffPin(result.userId, idempotencyKey, this.staffPinPepper ?? "");
         return { ...result, staffPinState: "ROTATION_REQUIRED", initialPin };
       }
