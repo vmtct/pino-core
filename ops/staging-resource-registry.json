@@ -42,6 +42,14 @@
         "team.bo.access",
         "toppi.enrollment.view",
         "toppi.enrollment.manage"
+      ],
+      "tos_operator_subject": "toppi-staging-tos-operator-v2",
+      "tos_operator_email": "toppi.tos.staging@pino.invalid",
+      "tos_staff_member_id": "00000000-0003-7000-8000-000000000001",
+      "tos_user_id": "00000000-0003-7000-8000-000000000002",
+      "tos_permissions": [
+        "toppi.attendance.view",
+        "toppi.attendance.manage"
       ]
     }
   }
