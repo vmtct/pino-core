@@ -8,15 +8,16 @@ import type {AccessPrincipal,VerifiedAccessIdentity} from "../src/modules/access
 import {FounderPinoriaActivityService} from "../src/modules/pinoria/application/founder-pinoria-activity-service";
 import {EnergySeedLedgerService} from "../src/modules/wish/application/energy-seed-ledger-service";
 import {FounderWishBannerService} from "../src/modules/wish/application/founder-wish-banner-service";
+import {FounderWishReleasePhaseService} from "../src/modules/wish/application/founder-wish-release-phase-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import {executeTosLearningRequest,type TosLearningRequest} from "../src/transport/tos/tos-transport";
 
 const db=env.DB,at="2026-08-29T00:00:00.000Z";
 let access:AccessService,founder:AccessPrincipal;
 let center:CanonicalId<"center">,otherCenter:CanonicalId<"center">;
-let learner:CanonicalId<"student_profile">,bannerId:CanonicalId<"pinoria_wish_banner">;
-let bearerId:CanonicalId<"pinoria_wish_bearer">,setId:CanonicalId<"pinoria_wearable_set">;
-let activityId:CanonicalId<"pinoria_activity_definition">,activityLearner:CanonicalId<"student_profile">,closedActivityLearner:CanonicalId<"student_profile">;
+let learner:CanonicalId<"student_profile">,bannerId:CanonicalId<"pinoria_wish_banner">,secondBannerId:CanonicalId<"pinoria_wish_banner">;
+let bearerId:CanonicalId<"pinoria_wish_bearer">,setId:CanonicalId<"pinoria_wearable_set">,secondBearerId:CanonicalId<"pinoria_wish_bearer">,secondSetId:CanonicalId<"pinoria_wearable_set">;
+let activityId:CanonicalId<"pinoria_activity_definition">,activityLearner:CanonicalId<"student_profile">,selectionLearner:CanonicalId<"student_profile">,closedActivityLearner:CanonicalId<"student_profile">;
 
 beforeAll(async()=>{
   const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"wish-tos-founder@pino.invalid");
@@ -33,8 +34,10 @@ beforeAll(async()=>{
   const activityService=new FounderPinoriaActivityService(db,()=>new Date(at));
   const activity=await activityService.createDraft(createRequestContext("development"),{key:"wish-activity-tos",handlerKey:"WISH_DRAW",staffName:"Gieo Hạt Năng Lượng",learnerName:"Dư Âm của Aerin",iconAssetKey:null,centerId:center,presentationProfileKey:"wish-reveal-v1",config:{familyKey:"LIMITED_WARDROBE"},startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z"});
   activityId=activity.id;await activityService.schedule(createRequestContext("development"),activityId,1);await activityService.activate(createRequestContext("development"),activityId,2);
-  activityLearner=await seedActivityLearner("Activity Learner",true);closedActivityLearner=await seedActivityLearner("Closed Activity Learner",false);
-  await new EnergySeedLedgerService(db,()=>new Date(at)).grant(createRequestContext("development"),{studentProfileId:activityLearner,amount:6,reason:"ATTENDANCE",referenceType:"TEST_ATTENDANCE",referenceId:"activity-seeds"});
+  activityLearner=await seedActivityLearner("Activity Learner",true);selectionLearner=await seedActivityLearner("Selection Learner",true);closedActivityLearner=await seedActivityLearner("Closed Activity Learner",false);
+  const seeds=new EnergySeedLedgerService(db,()=>new Date(at));
+  await seeds.grant(createRequestContext("development"),{studentProfileId:activityLearner,amount:6,reason:"ATTENDANCE",referenceType:"TEST_ATTENDANCE",referenceId:"activity-seeds"});
+  await seeds.grant(createRequestContext("development"),{studentProfileId:selectionLearner,amount:6,reason:"ATTENDANCE",referenceType:"TEST_ATTENDANCE",referenceId:"selection-seeds"});
 });
 describe("Pinoria Wish private TOS transport",()=>{
   it("lists character presets for Center-scoped arrival staff",async()=>{
@@ -49,8 +52,8 @@ describe("Pinoria Wish private TOS transport",()=>{
     const response=await call(operator,{method:"GET",path:"pinoria/wish/banners/active",body:{centerId:center}});
     expect(response.status).toBe(200);
     const banners=data<Array<{id:string;displayName:string;storyHook:string;heroAssetKey:string;regionKey:string;signatureSet:{pieces:unknown[]};pool:{offBannerMythic:unknown[];rare:unknown[];common:unknown[]}}>>(response);
-    expect(banners).toHaveLength(1);
-    expect(banners[0]).toMatchObject({id:bannerId,displayName:"Dư Âm của Aerin",storyHook:"Aerin vẫn nhớ lối về.",heroAssetKey:"pinoria/wish/aerin/hero/v001",regionKey:"sky-garden"});
+    expect(banners).toHaveLength(2);
+    expect(banners[0]).toMatchObject({id:bannerId,displayName:"D\u01b0 \u00c2m c\u1ee7a Aerin",storyHook:"Memory returns.",heroAssetKey:"pinoria/wish/aerin-tos-banner/hero/v001",regionKey:"sky-garden"});
     expect(banners[0]!.signatureSet.pieces).toHaveLength(3);
     expect(banners[0]!.pool.offBannerMythic).toHaveLength(1);expect(banners[0]!.pool.rare).toHaveLength(1);expect(banners[0]!.pool.common).toHaveLength(1);
     const denied=await call(operator,{method:"GET",path:"pinoria/wish/banners/active",body:{centerId:otherCenter}});
@@ -112,11 +115,35 @@ describe("Pinoria Wish private TOS transport",()=>{
     const operator=await staffUser("activity-view",["pinoria.activity.view","pinoria.wish.draw"],center);
     const response=await call(operator,{method:"GET",path:"pinoria/activities/available",body:{centerId:center,studentProfileId:activityLearner}});
     expect(response.status).toBe(200);
-    const activities=data<Array<{activityId:string;eligible:boolean;presentationProfileKey:string;actions:Array<{key:string;enabled:boolean}>;context:{energySeedBalance:number;pity:{nextMythicPityPosition:number;mythicGuaranteedWithin:number;featuredGuarantee:boolean};banner:{rulesVersion:string;guarantees:{mythicBaseRate:number;featuredMythicRate:number}}}}>>(response);
-    expect(activities).toHaveLength(1);expect(activities[0]).toMatchObject({activityId,eligible:true,presentationProfileKey:"wish-reveal-v1",context:{energySeedBalance:6,pity:{nextMythicPityPosition:1,mythicGuaranteedWithin:16,featuredGuarantee:false},banner:{rulesVersion:"pinoria-wish-v1-draft",guarantees:{mythicBaseRate:0.02,featuredMythicRate:0.5}}}});
+    const activities=data<Array<{activityId:string;eligible:boolean;presentationProfileKey:string;actions:Array<{key:string;enabled:boolean}>;context:{energySeedBalance:number;pity:{nextMythicPityPosition:number;mythicGuaranteedWithin:number;featuredGuarantee:boolean};banner:{id:string;rulesVersion:string;guarantees:{mythicBaseRate:number;featuredMythicRate:number}};choices:Array<{selectionKey:string;energySeedBalance:number;pity:{nextMythicPityPosition:number};banner:{id:string;releasePhase:{featuredSlot:number;releaseRole:string}};bearer:{id:string};signatureSet:{progress:{owned:number;total:number}}}>}}>>(response);
+    expect(activities).toHaveLength(1);expect(activities[0]).toMatchObject({activityId,eligible:true,presentationProfileKey:"wish-reveal-v1",context:{energySeedBalance:6,pity:{nextMythicPityPosition:1,mythicGuaranteedWithin:16,featuredGuarantee:false},banner:{id:bannerId,rulesVersion:"pinoria-wish-v1-draft",guarantees:{mythicBaseRate:0.02,featuredMythicRate:0.5}}}});
+    expect(activities[0]!.context.choices).toHaveLength(2);
+    expect(activities[0]!.context.choices.map((choice)=>({id:choice.banner.id,slot:choice.banner.releasePhase.featuredSlot,role:choice.banner.releasePhase.releaseRole,balance:choice.energySeedBalance,pity:choice.pity.nextMythicPityPosition}))).toEqual([
+      {id:bannerId,slot:1,role:"NEW",balance:6,pity:1},
+      {id:secondBannerId,slot:2,role:"RERUN",balance:6,pity:1},
+    ]);
+    expect(activities[0]!.context.choices.map((choice)=>choice.bearer.id)).toEqual([bearerId,secondBearerId]);
     expect(activities[0]!.actions).toEqual(expect.arrayContaining([expect.objectContaining({key:"DRAW_ONE",enabled:true}),expect.objectContaining({key:"DRAW_FIVE",enabled:true})]));
     const closed=await call(operator,{method:"GET",path:"pinoria/activities/available",body:{centerId:center,studentProfileId:closedActivityLearner}});
     expect(data<Array<{eligible:boolean;reason:{code:string}}>>(closed)[0]).toMatchObject({eligible:false,reason:{code:"OPEN_VISIT_REQUIRED"}});
+  });
+
+  it("executes explicit slot-2 selection and rejects forged or replay-changed choices",async()=>{
+    const operator=await staffUser("activity-selection",["pinoria.activity.view","pinoria.wish.draw"],center);
+    const available=await call(operator,{method:"GET",path:"pinoria/activities/available",body:{centerId:center,studentProfileId:selectionLearner}});
+    const activity=data<Array<{activityId:string;context:{choices:Array<{selectionKey:string;banner:{id:string}}>}}>>(available)[0]!;
+    const [firstChoice,secondChoice]=activity.context.choices;
+    expect(firstChoice?.banner.id).toBe(bannerId);expect(secondChoice?.banner.id).toBe(secondBannerId);
+    const request={method:"POST",path:"pinoria/activities/execute",idempotencyKey:"activity-slot-2",body:{centerId:center,studentProfileId:selectionLearner,activityId,actionKey:"DRAW_ONE",selectionKey:secondChoice!.selectionKey}} satisfies TosLearningRequest;
+    const first=await call(operator,request),replay=await call(operator,request);
+    expect(first.status).toBe(201);expect(replay.body).toEqual(first.body);
+    expect(data<{bannerId:string;energySeedBalanceAfter:number}>(first)).toMatchObject({bannerId:secondBannerId,energySeedBalanceAfter:5});
+    const changed=await call(operator,{...request,body:{...request.body,selectionKey:firstChoice!.selectionKey}});
+    expect(changed).toMatchObject({status:409});
+    const forged=await call(operator,{method:"POST",path:"pinoria/activities/execute",idempotencyKey:"activity-forged-selection",body:{centerId:center,studentProfileId:selectionLearner,activityId,actionKey:"DRAW_ONE",selectionKey:`WISH_BANNER:${createCanonicalId<"pinoria_wish_banner">()}`}});
+    expect(forged).toMatchObject({status:400,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
+    const draws=await db.prepare(`SELECT banner_id FROM pinoria_wish_draws WHERE student_profile_id=? ORDER BY created_at,id`).bind(selectionLearner).all<{banner_id:string}>();
+    expect(draws.results.map((row)=>row.banner_id)).toEqual([secondBannerId]);
   });
 
   it("executes Wish through the generic activity dispatcher idempotently",async()=>{
@@ -130,34 +157,21 @@ describe("Pinoria Wish private TOS transport",()=>{
   });
 });
 async function seedBanner(){
-  bearerId=createCanonicalId<"pinoria_wish_bearer">();setId=createCanonicalId<"pinoria_wearable_set">();bannerId=createCanonicalId<"pinoria_wish_banner">();
-  const signature=[
-    [createCanonicalId<"pinoria_wearable_item">(),"wish-tos-crown","Crown of Mist","HEADWEAR"],
-    [createCanonicalId<"pinoria_wearable_item">(),"wish-tos-wings","Skyveil Wings","WINGS"],
-    [createCanonicalId<"pinoria_wearable_item">(),"wish-tos-robe","Keeper Robe","OUTFIT"],
-  ] as const;
-  const off=[createCanonicalId<"pinoria_wearable_item">(),"wish-tos-off","Windglass Wings","WINGS","MYTHIC"] as const;
-  const rare=[createCanonicalId<"pinoria_wearable_item">(),"wish-tos-rare","Dewdrop Mantle","OUTFIT","RARE"] as const;
-  const common=[createCanonicalId<"pinoria_wearable_item">(),"wish-tos-common","Cloud Pin","HEADWEAR","COMMON"] as const;
-  await db.batch([
-    db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version) VALUES(?,'aerin-tos','Aerin','Người Canh Giữ Khu Vườn Trên Mây','ACTIVE',?,?,1)`).bind(bearerId,at,at),
-    db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version) VALUES(?,'aerin-skykeeper-tos',?,'Skykeeper Set','ACTIVE',?,?,1)`).bind(setId,bearerId,at,at),
-    ...signature.map(([id,key,name,slot])=>wearable(id,key,name,slot,"MYTHIC",setId)),
-    wearable(...off,null),wearable(...rare,null),wearable(...common,null),
-  ]);
-  await db.batch([
-    db.prepare(`INSERT INTO pinoria_wish_banners(id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key) VALUES(?,'aerin-tos-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','DRAFT','2026-08-01T00:00:00.000Z','2026-10-01T00:00:00.000Z',?,?,1,'Dư Âm của Aerin','Aerin vẫn nhớ lối về.','pinoria/wish/aerin/hero/v001','sky-garden')`).bind(bannerId,bearerId,setId,at,at),
-    poolEntry(off[0],"OFF_BANNER"),poolEntry(rare[0],"RARE_POOL"),poolEntry(common[0],"COMMON_POOL"),
-    db.prepare(`INSERT INTO pinoria_bearer_resonance_unlocks(bearer_id,resonance_level,entitlement_key) VALUES(?,0,'codex:aerin:fragment-01')`).bind(bearerId),
-  ]);
-  const founderWish=new FounderWishBannerService(db,()=>new Date(at));
-  await founderWish.schedule(createRequestContext("development"),bannerId,1);
-  await founderWish.activate(createRequestContext("development"),bannerId,2);
+  bearerId=createCanonicalId<"pinoria_wish_bearer">();setId=createCanonicalId<"pinoria_wearable_set">();secondBearerId=createCanonicalId<"pinoria_wish_bearer">();secondSetId=createCanonicalId<"pinoria_wearable_set">();
+  const firstSignature=[[createCanonicalId<"pinoria_wearable_item">(),"wish-tos-crown","Crown of Mist","HEADWEAR"],[createCanonicalId<"pinoria_wearable_item">(),"wish-tos-wings","Skyveil Wings","WINGS"],[createCanonicalId<"pinoria_wearable_item">(),"wish-tos-robe","Keeper Robe","OUTFIT"]] as const;
+  const secondSignature=[[createCanonicalId<"pinoria_wearable_item">(),"wish-tos-moon-crown","Moon Crown","HEADWEAR"],[createCanonicalId<"pinoria_wearable_item">(),"wish-tos-moon-wings","Moon Wings","WINGS"],[createCanonicalId<"pinoria_wearable_item">(),"wish-tos-moon-robe","Moon Robe","OUTFIT"]] as const;
+  const off=createCanonicalId<"pinoria_wearable_item">(),rare=createCanonicalId<"pinoria_wearable_item">(),common=createCanonicalId<"pinoria_wearable_item">();
+  await db.batch([db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version) VALUES(?,'aerin-tos','Aerin','Skykeeper','ACTIVE',?,?,1)`).bind(bearerId,at,at),db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version) VALUES(?,'luna-tos','Luna','Moonkeeper','ACTIVE',?,?,1)`).bind(secondBearerId,at,at),db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version) VALUES(?,'aerin-skykeeper-tos',?,'Skykeeper Set','ACTIVE',?,?,1)`).bind(setId,bearerId,at,at),db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version) VALUES(?,'luna-moonkeeper-tos',?,'Moonkeeper Set','ACTIVE',?,?,1)`).bind(secondSetId,secondBearerId,at,at),...firstSignature.map(([id,key,name,slot])=>wearable(id,key,name,slot,"MYTHIC",setId)),...secondSignature.map(([id,key,name,slot])=>wearable(id,key,name,slot,"MYTHIC",secondSetId)),wearable(off,"wish-tos-off","Windglass Wings","WINGS","MYTHIC",null),wearable(rare,"wish-tos-rare","Dewdrop Mantle","OUTFIT","RARE",null),wearable(common,"wish-tos-common","Cloud Pin","HEADWEAR","COMMON",null)]);
+  const context=createRequestContext("development"),bannerService=new FounderWishBannerService(db,()=>new Date(at)),phaseService=new FounderWishReleasePhaseService(db,()=>new Date(at));
+  const phase=await phaseService.createDraft(context,{phaseKey:"wish-tos-two-slot",familyKey:"LIMITED_WARDROBE",startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z",rulesVersion:"pinoria-wish-v1-draft",maxFeaturedSlots:2});const phaseId=phase.id as CanonicalId<"pinoria_wish_release_phase">;await phaseService.publish(context,phaseId,1);
+  const draft=(key:string,bearer:CanonicalId<"pinoria_wish_bearer">,signatureSet:CanonicalId<"pinoria_wearable_set">,displayName:string)=>({bannerKey:key,familyKey:"LIMITED_WARDROBE",bearerId:bearer,signatureSetId:signatureSet,rulesVersion:"pinoria-wish-v1-draft",startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z",displayName,storyHook:"Memory returns.",heroAssetKey:`pinoria/wish/${key}/hero/v001`,regionKey:"sky-garden",pools:{offBannerMythic:[{wearableId:off}],rare:[{wearableId:rare}],common:[{wearableId:common}]}});
+  const first=await bannerService.createDraft(context,draft("aerin-tos-banner",bearerId,setId,"D\u01b0 \u00c2m c\u1ee7a Aerin")),second=await bannerService.createDraft(context,draft("luna-tos-banner",secondBearerId,secondSetId,"Moon Echo of Luna"));bannerId=first.id as CanonicalId<"pinoria_wish_banner">;secondBannerId=second.id as CanonicalId<"pinoria_wish_banner">;
+  await phaseService.assignBanner(context,phaseId,{bannerId,expectedBannerVersion:1,featuredSlot:1,releaseRole:"NEW"});await phaseService.assignBanner(context,phaseId,{bannerId:secondBannerId,expectedBannerVersion:1,featuredSlot:2,releaseRole:"RERUN"});
+  for(const id of [bannerId,secondBannerId]){await bannerService.schedule(context,id,2);await bannerService.activate(context,id,3);}
 }
 function wearable(id:string,key:string,name:string,slot:string,rarity:string,set:string|null){
   return db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,1)`).bind(id,key,name,slot,rarity,set,at,at);
 }
-function poolEntry(wearableId:string,kind:string){return db.prepare(`INSERT INTO pinoria_wish_banner_pool_entries(id,banner_id,wearable_id,pool_kind,weight) VALUES(?,?,?,?,1)`).bind(createCanonicalId<"pinoria_wish_pool_entry">(),bannerId,wearableId,kind);}
 async function seedCharacter(studentProfileId:CanonicalId<"student_profile">){
   const id=createCanonicalId<"pinoria_character">();
   await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,'019c0000-0001-7000-8000-000000000001',?,?,?,1)`).bind(id,studentProfileId,JSON.stringify({hair:"hair",face:"face",outfit:"outfit"}),at,at).run();

@@ -82,7 +82,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       return{status:200,body:{data:await activities.available(centerId,studentProfileId)},requestId:context.requestId};
     }
     if(method==="POST"&&path==="pinoria/activities/execute"){
-      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),activityId=parseCanonicalId<"pinoria_activity_definition">(requiredString(body.activityId)),actionKey=activityAction(body.actionKey);
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId)),activityId=parseCanonicalId<"pinoria_activity_definition">(requiredString(body.activityId)),actionKey=activityAction(body.actionKey),selectionKey=optionalString(body.selectionKey);
       const handler=await activities.handler(activityId,centerId);
       const permission=handler==="WISH_DRAW"?"pinoria.wish.draw":handler==="EGG_HATCH"?"pinoria.companion.hatch":"pinoria.companion.ritual";
       await access.authorize(principal,permission,{centerId});
@@ -90,20 +90,20 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       if(handler==="WISH_DRAW"){
         const wishService=new PinoriaWishService(env.DB),prior=await wishService.replay(evidence);
         if(prior)return{status:201,body:{data:{activityId,actionKey,...projectWishDrawForStaff(prior)}},requestId:context.requestId};
-        const execution=await activities.resolveExecution(activityId,centerId,studentProfileId,actionKey);if(execution.handlerKey!=="WISH_DRAW")invalid("Pinoria activity handler changed");
+        const execution=await activities.resolveExecution(activityId,centerId,studentProfileId,actionKey,selectionKey);if(execution.handlerKey!=="WISH_DRAW")invalid("Pinoria activity handler changed");
         const result=await wishService.draw(operatorContext,{...evidence,studentProfileId,centerId,visitId:execution.visitId,bannerId:execution.bannerId,count:execution.count});
         return{status:201,body:{data:{activityId:execution.activityId,actionKey,...projectWishDrawForStaff(result)}},requestId:context.requestId};
       }
       if(handler==="EGG_HATCH"){
         const hatchService=new PinoriaCompanionHatchService(env.DB),prior=await hatchService.replayHatch(evidence);
         if(prior)return{status:201,body:{data:{activityId,actionKey,...prior}},requestId:context.requestId};
-        const execution=await activities.resolveExecution(activityId,centerId,studentProfileId,actionKey);if(execution.handlerKey!=="EGG_HATCH")invalid("Pinoria activity handler changed");
+        const execution=await activities.resolveExecution(activityId,centerId,studentProfileId,actionKey,selectionKey);if(execution.handlerKey!=="EGG_HATCH")invalid("Pinoria activity handler changed");
         const result=await hatchService.hatch(operatorContext,{...evidence,studentProfileId,centerId,speciesId:execution.speciesId});
         return{status:201,body:{data:{activityId:execution.activityId,actionKey,...result}},requestId:context.requestId};
       }
       const ritualService=new PinoriaCompanionRitualService(env.DB),prior=await ritualService.replayAdvance(evidence);
       if(prior)return{status:201,body:{data:{activityId,actionKey,...prior}},requestId:context.requestId};
-      const execution=await activities.resolveExecution(activityId,centerId,studentProfileId,actionKey);if(execution.handlerKey!=="COMPANION_RITUAL")invalid("Pinoria activity handler changed");
+      const execution=await activities.resolveExecution(activityId,centerId,studentProfileId,actionKey,selectionKey);if(execution.handlerKey!=="COMPANION_RITUAL")invalid("Pinoria activity handler changed");
       const result=await ritualService.advance(operatorContext,{...evidence,studentProfileId,centerId,speciesId:execution.speciesId,presentationProfileKey:execution.presentationProfileKey});
       return{status:201,body:{data:{activityId:execution.activityId,actionKey,...result}},requestId:context.requestId};
     }

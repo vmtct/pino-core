@@ -21,14 +21,17 @@ export class PinoriaActivityRuntimeService{
     const projected=[];for(const row of rows)projected.push(await this.project(row,centerId,studentProfileId,visitId));return projected;
   }
   async handler(activityId:CanonicalId<"pinoria_activity_definition">,centerId:CanonicalId<"center">):Promise<PinoriaActivityHandlerKey>{const row=await this.runtimeRow(activityId,centerId);return(await verified(row)).activity.handlerKey;}
-  async resolveExecution(activityId:CanonicalId<"pinoria_activity_definition">,centerId:CanonicalId<"center">,studentProfileId:CanonicalId<"student_profile">,actionKey:ActionKey):Promise<PinoriaActivityExecution>{
+  async resolveExecution(activityId:CanonicalId<"pinoria_activity_definition">,centerId:CanonicalId<"center">,studentProfileId:CanonicalId<"student_profile">,actionKey:ActionKey,selectionKey:string|null=null):Promise<PinoriaActivityExecution>{
     await this.requireStudent(studentProfileId);const visitId=await this.openVisit(studentProfileId,centerId);if(!visitId)openVisitRequired();
     const snapshot=await verified(await this.runtimeRow(activityId,centerId));
     if(snapshot.activity.handlerKey==="WISH_DRAW"){
-      const banner=await this.activeBanner(snapshot);if(!banner)bannerUnavailable();const count=actionKey==="DRAW_ONE"?1:actionKey==="DRAW_FIVE"?5:invalidAction();
+      const banners=await this.activeBanners(snapshot);if(!banners.length)bannerUnavailable();
+      const banner=selectionKey?banners.find((candidate)=>wishSelectionKey(candidate.id)===selectionKey):banners[0];if(!banner)invalidSelection();
+      const count=actionKey==="DRAW_ONE"?1:actionKey==="DRAW_FIVE"?5:invalidAction();
       const state=await new PinoriaWishQueryService(this.db,this.clock).getState(studentProfileId,banner.id);if(count===1&&!state.canDrawOne)insufficientSeeds();if(count===5&&!state.canDrawFive)insufficientSeeds();
       return{handlerKey:"WISH_DRAW",activityId,visitId,bannerId:banner.id,count};
     }
+    if(selectionKey!==null)invalidSelection();
     const speciesId=parseCanonicalId<"pinoria_companion_species">(snapshot.config.speciesId??"");
     if(snapshot.activity.handlerKey==="EGG_HATCH"){
       if(actionKey!=="HATCH")invalidAction();
@@ -50,11 +53,13 @@ export class PinoriaActivityRuntimeService{
       const speciesId=parseCanonicalId<"pinoria_companion_species">(snapshot.config.speciesId??""),availability=await new PinoriaCompanionRitualService(this.db,this.clock).availability(studentProfileId,centerId,speciesId);
       return{...base,eligible:availability.eligible,reason:availability.reason,actions:[{key:"ADVANCE_COMPANION_MATERIALIZATION",label:"Tiến hóa Companion",enabled:availability.eligible,cost:0,reason:availability.reason}],context:{companion:availability.companion,progression:availability.progression,species:availability.species}};
     }
-    const banner=await this.activeBanner(snapshot);if(!banner)return{...base,eligible:false,reason:{code:"NO_ACTIVE_BANNER",message:"Không có banner Wish đang hoạt động."},actions:[],context:null};
-    const state=await new PinoriaWishQueryService(this.db,this.clock).getState(studentProfileId,banner.id);
-    return{...base,eligible:state.canDrawOne,reason:state.canDrawOne?null:{code:"INSUFFICIENT_ENERGY_SEED",message:"Không đủ Hạt Năng Lượng."},actions:[wishAction("DRAW_ONE","Gieo ×1",state.canDrawOne,1,state.energySeedBalance),wishAction("DRAW_FIVE","Gieo ×5",state.canDrawFive,5,state.energySeedBalance)],context:{banner,energySeedBalance:state.energySeedBalance,pity:state.pity,bearer:state.bearer,signatureSet:state.signatureSet}};
+    const banners=await this.activeBanners(snapshot);if(!banners.length)return{...base,eligible:false,reason:{code:"NO_ACTIVE_BANNER",message:"Không có banner Wish đang hoạt động."},actions:[],context:null};
+    const query=new PinoriaWishQueryService(this.db,this.clock);
+    const choices=await Promise.all(banners.map(async(banner)=>{const state=await query.getState(studentProfileId,banner.id);return{selectionKey:wishSelectionKey(banner.id),banner,energySeedBalance:state.energySeedBalance,pity:state.pity,bearer:state.bearer,signatureSet:state.signatureSet};}));
+    const primary=choices[0]!;const canDrawOne=primary.energySeedBalance>=1,canDrawFive=primary.energySeedBalance>=5;
+    return{...base,eligible:canDrawOne,reason:canDrawOne?null:{code:"INSUFFICIENT_ENERGY_SEED",message:"Không đủ Hạt Năng Lượng."},actions:[wishAction("DRAW_ONE","Gieo ×1",canDrawOne,1,primary.energySeedBalance),wishAction("DRAW_FIVE","Gieo ×5",canDrawFive,5,primary.energySeedBalance)],context:{banner:primary.banner,energySeedBalance:primary.energySeedBalance,pity:primary.pity,bearer:primary.bearer,signatureSet:primary.signatureSet,choices}};
   }
-  private async activeBanner(snapshot:PinoriaActivitySnapshot){const familyKey=snapshot.config.familyKey;if(!familyKey)return null;const banners=await new PinoriaWishQueryService(this.db,this.clock).listActiveBanners(familyKey);return banners[0]??null;}
+  private async activeBanners(snapshot:PinoriaActivitySnapshot){const familyKey=snapshot.config.familyKey;if(!familyKey)return[];return new PinoriaWishQueryService(this.db,this.clock).listActiveBanners(familyKey);}
   private runtimeRow(activityId:CanonicalId<"pinoria_activity_definition">,centerId:CanonicalId<"center">){const at=this.clock().toISOString();return this.db.prepare(`SELECT id,definition_snapshot_json,definition_hash FROM pinoria_activity_definitions WHERE id=? AND status='ACTIVE' AND starts_at<=? AND ?<ends_at AND (center_id IS NULL OR center_id=?)`).bind(activityId,at,at,centerId).first<RuntimeRow>().then(row=>row??activityUnavailable());}
   private async requireStudent(id:CanonicalId<"student_profile">){const row=await this.db.prepare(`SELECT id FROM student_profiles WHERE id=? AND status='ACTIVE'`).bind(id).first<{id:string}>();if(!row)throw new DomainError({code:ErrorCode.NotFound,message:"Active learner not found",category:"not_found",httpStatus:404});}
   private async openVisit(studentProfileId:CanonicalId<"student_profile">,centerId:CanonicalId<"center">){const row=await this.db.prepare(`SELECT id FROM student_visits WHERE student_profile_id=? AND center_id=? AND checked_out_at IS NULL ORDER BY checked_in_at DESC,id DESC LIMIT 1`).bind(studentProfileId,centerId).first<{id:string}>();return row?parseCanonicalId<"student_visit">(row.id):null;}
@@ -66,4 +71,6 @@ function activityUnavailable():never{throw new DomainError({code:ErrorCode.NotFo
 function bannerUnavailable():never{throw new DomainError({code:ErrorCode.NotFound,message:"No active Wish banner for this activity",category:"not_found",httpStatus:404});}
 function openVisitRequired():never{throw new DomainError({code:ErrorCode.Conflict,message:"An OPEN Visit is required for Pinoria activities",category:"conflict",httpStatus:409});}
 function insufficientSeeds():never{throw new DomainError({code:ErrorCode.Conflict,message:"Not enough Energy Seed for this action",category:"conflict",httpStatus:409});}
+function wishSelectionKey(bannerId:string){return`WISH_BANNER:${bannerId}`;}
+function invalidSelection():never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Unsupported Pinoria activity selection",category:"validation",httpStatus:400});}
 function invalidAction():never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Unsupported Pinoria activity action",category:"validation",httpStatus:400});}
