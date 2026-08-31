@@ -1,0 +1,44 @@
+{
+  "schemaVersion": 1,
+  "featureCode": "PLT-ENTRY",
+  "plannerAuthority": "ADVISORY_ONLY",
+  "exactExecutionAuthority": "PLT_ENTRY",
+  "humanGates": [
+    "DESTRUCTIVE_DRIFT",
+    "AMBIGUOUS_CANONICAL_AUTHORITY",
+    "FOUNDER_POLICY_DECISION",
+    "DESTRUCTIVE_DATA_MUTATION",
+    "PRODUCTION_RELEASE"
+  ],
+  "dependencyRequirements": {
+    "DOMAIN_CONTRACT_AVAILABLE": [
+      "READY_FOR_IMPLEMENTATION",
+      "IMPLEMENTING",
+      "LOCAL_INTEGRATED",
+      "STAGING_READY",
+      "PROD_READY",
+      "LIVE"
+    ],
+    "LOCAL_INTEGRATED": [
+      "LOCAL_INTEGRATED",
+      "STAGING_READY",
+      "PROD_READY",
+      "LIVE"
+    ],
+    "LOCAL_INTEGRATED_FOR_POLICY_SLICES": [
+      "LOCAL_INTEGRATED",
+      "STAGING_READY",
+      "PROD_READY",
+      "LIVE"
+    ]
+  },
+  "planner": {
+    "homeDomainBoost": 20,
+    "sameProjectCareBoost": 40,
+    "implementationReadyBoost": 25,
+    "checkpointBoost": 10,
+    "dependencyReadyBoost": 15,
+    "foreignCarePenalty": 200,
+    "dependencyBlockedPenalty": 150
+  }
+}

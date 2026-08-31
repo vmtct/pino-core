@@ -65,6 +65,16 @@ test("domain-owned workflow under shared .github stays SAFE for another domain",
   assert.equal(result.action, "CONTINUE_WITHOUT_SYNC");
 });
 
+test("wfm workflow alias stays WORKFORCE-owned under shared .github", () => {
+  const result = classify({
+    featureDomain: "PLATFORM",
+    incomingPaths: [".github/workflows/wfm-onb-production-candidate-verify.yml"],
+    localPaths: ["src/modules/toppi/application/toppi-enrollment-service.ts"],
+  });
+  assert.equal(result.level, "SAFE");
+  assert.equal(result.action, "CONTINUE_WITHOUT_SYNC");
+});
+
 test("domain-owned workflow is CONTRACT for its own domain", () => {
   const result = classify({
     featureDomain: "WORKFORCE",
