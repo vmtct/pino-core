@@ -73,6 +73,8 @@ try {
   await expectOk(bo, { method: "GET", path: "centers" }, "BO_CENTERS");
   await expectOk(bo, { method: "GET", path: "learners", body: { limit: 1 } }, "BO_LEARNERS");
   await expectOk(bo, { method: "GET", path: "open-studio/operations" }, "OPEN_STUDIO_OPERATIONS");
+  await expectOk(bo, { method: "GET", path: "open-studio/listing-catalog", body: { effectiveAt: new Date().toISOString() } }, "OPEN_STUDIO_LISTING_CATALOG");
+  await expectOk(bo, { method: "GET", path: "open-studio/learners", body: { limit: 1 } }, "OPEN_STUDIO_LEARNERS");
   await expectOk(bo, {
     method: "GET",
     path: "policies/open_studio/monthly_path_pass.v1/stream",
