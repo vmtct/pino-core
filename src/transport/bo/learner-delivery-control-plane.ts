@@ -1,4 +1,5 @@
 import type {RequestContext} from "../../app/request-context";
+import {createPolicyDefinitionRegistry} from "../../app/policy-definition-registry";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal,AccessResourceContext} from "../../modules/access-control/domain/types";
 import {OpenStudioCatalogReader} from "../../modules/catalog/application/open-studio-catalog-reader";
@@ -16,26 +17,21 @@ import {OpenStudioSessionReader} from "../../modules/delivery/application/open-s
 import {RunningClassBlockService} from "../../modules/delivery/application/running-class-block-service";
 import {RunningClassService} from "../../modules/delivery/application/running-class-service";
 import {SessionService} from "../../modules/delivery/application/session-service";
-import {DELIVERY_FUTURE_RESERVATION_POLICY} from "../../modules/delivery/domain/admission-policy";
 import type {CalendarExclusionReason,CalendarExclusionScope} from "../../modules/delivery/domain/calendar-exclusion";
-import {DELIVERY_MATERIALIZATION_POLICY} from "../../modules/delivery/domain/materialization-policy";
 import type {BlockKind,DeliveryStatus,DeliveryTopology} from "../../modules/delivery/domain/topology";
 import {OpenStudioMembershipReader} from "../../modules/membership/application/open-studio-membership-reader";
 import {ParentPinService} from "../../modules/identity/application/parent-pin-service";
-import {MEMBERSHIP_RENEWAL_GRACE_POLICY} from "../../modules/membership/domain/commercial";
-import {PIANO_PRACTICE_ACCESS_POLICY} from "../../modules/member-content/domain/member-content";
 import {OpenStudioAdminQueryService} from "../../modules/open-studio/application/open-studio-admin-query-service";
 import {OpenStudioCenterAuthorityService} from "../../modules/open-studio/application/open-studio-center-authority-service";
 import {OpenStudioClaimSettlementService} from "../../modules/open-studio/application/open-studio-claim-settlement-service";
 import {OpenStudioListingService} from "../../modules/open-studio/application/open-studio-listing-service";
 import {OpenStudioOperationsReadService} from "../../modules/open-studio/application/open-studio-operations-read-service";
 import {OpenStudioPassService} from "../../modules/open-studio/application/open-studio-pass-service";
-import {BRING_A_FRIEND_POLICY,MONTHLY_PATH_PASS_POLICY,OPEN_STUDIO_CANCELLATION_POLICY,PUBLIC_ACQUISITION_POLICY,type OpenStudioExperienceType} from "../../modules/open-studio/domain/open-studio";
+import type {OpenStudioExperienceType} from "../../modules/open-studio/domain/open-studio";
 import {PolicyQueryService} from "../../modules/policy-center/application/policy-query-service";
 import {PolicyResolver} from "../../modules/policy-center/application/policy-resolver";
 import {PolicyService} from "../../modules/policy-center/application/policy-service";
-import type {PolicyDefinition,PolicyTarget} from "../../modules/policy-center/domain/policy";
-import {WORKFORCE_AVAILABILITY_POLICY,WORKFORCE_TIMEKEEPING_POLICY} from "../../modules/workforce/domain/policy";
+import type {PolicyTarget} from "../../modules/policy-center/domain/policy";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
@@ -48,7 +44,7 @@ export interface BoDispatchResult{status:number;body:{data:unknown}}
 
 export async function dispatchLearnerDeliveryControlPlane(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<BoDispatchResult>{
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=objectBody(request.body),db=env.DB;
-  const centers=new CenterService(new D1CenterRepository(db)),paths=new PathProgramService(db),specialties=new SpecialtyCatalogService(db),syllabi=new SyllabusService(db),piano=new PianoCatalogService(db),spaces=new LearningSpaceService(db),classes=new RunningClassService(db),blocks=new RunningClassBlockService(db),exclusions=new CalendarExclusionService(db),sessions=new SessionService(db),policies=new PolicyResolver(db),policyService=new PolicyService(db,access),policyQueries=new PolicyQueryService(db),openStudioQueries=new OpenStudioAdminQueryService(db),openStudioOperations=new OpenStudioOperationsReadService(db),centerAuthority=new OpenStudioCenterAuthorityService(db),openStudioCatalog=new OpenStudioCatalogReader(db),openStudioSessions=new OpenStudioSessionReader(db),listingService=new OpenStudioListingService(db,openStudioCatalog,openStudioSessions),passService=new OpenStudioPassService(db,centerAuthority,new OpenStudioCenterReader(db),new OpenStudioMembershipReader(db),policies);
+  const policyRegistry=createPolicyDefinitionRegistry(),centers=new CenterService(new D1CenterRepository(db)),paths=new PathProgramService(db),specialties=new SpecialtyCatalogService(db),syllabi=new SyllabusService(db),piano=new PianoCatalogService(db),spaces=new LearningSpaceService(db),classes=new RunningClassService(db),blocks=new RunningClassBlockService(db),exclusions=new CalendarExclusionService(db),sessions=new SessionService(db),policies=new PolicyResolver(db),policyService=new PolicyService(db,access,policyRegistry),policyQueries=new PolicyQueryService(db),openStudioQueries=new OpenStudioAdminQueryService(db),openStudioOperations=new OpenStudioOperationsReadService(db),centerAuthority=new OpenStudioCenterAuthorityService(db),openStudioCatalog=new OpenStudioCatalogReader(db),openStudioSessions=new OpenStudioSessionReader(db),listingService=new OpenStudioListingService(db,openStudioCatalog,openStudioSessions),passService=new OpenStudioPassService(db,centerAuthority,new OpenStudioCenterReader(db),new OpenStudioMembershipReader(db),policies);
   const dayOf=await dispatchDayOfLearningTransport(env,context,access,principal,request,"BO");if(dayOf)return dayOf;
   const learnerLifecycle=await dispatchLearnerLifecycleTransport(env,context,access,principal,request);if(learnerLifecycle)return learnerLifecycle;
 
@@ -60,7 +56,7 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
   if(method==="GET"&&centerMatch){await authorize(access,principal,"bo.operations.view",{});return ok(await required(await centers.getCenter(id<"center">(centerMatch[1]!)),"Center"));}
 
   const policyMatch=/^policies\/([^/]+)\/([^/]+)(?:\/(.*))?$/.exec(path);
-  if(policyMatch){const definition=policyDefinition(policyMatch[1]!,policyMatch[2]!),tail=policyMatch[3]??"",target=policyTarget(body);await authorizePolicy(access,principal,definition);if(method==="GET"&&tail==="effective")return ok(await policyQueries.resolve(definition,target,string(body.effectiveAt)));if(method==="GET"&&tail==="stream")return ok(await policyQueries.inspect(definition,target));if(method==="POST"&&tail==="versions"){const result=await policyService.createDraft(context,principal,definition,target,{value:body.value,changeReason:string(body.changeReason),...(body.expectedRevision===undefined?{}:{expectedRevision:integer(body.expectedRevision,0)})});return created(result);}const publish=/^versions\/([0-9a-f-]{36})\/publish$/.exec(tail);if(method==="POST"&&publish){await policyService.publish(context,principal,definition,id<"policy_version">(publish[1]!),{effectiveFrom:string(body.effectiveFrom),expectedRevision:integer(body.expectedRevision,1)});return ok({published:true});}}
+  if(policyMatch){const registration=policyRegistry.require(policyMatch[1]!,policyMatch[2]!),definition=registration.definition,tail=policyMatch[3]??"",target=policyTarget(body);await authorize(access,principal,registration.managementPermission,{});if(method==="GET"&&tail==="effective")return ok(await policyQueries.resolve(definition,target,string(body.effectiveAt)));if(method==="GET"&&tail==="stream")return ok(await policyQueries.inspect(definition,target));if(method==="POST"&&tail==="versions"){const replay=await replayEvidence(request,body),result=await policyService.createDraft(context,principal,definition,target,{...replay,value:body.value,changeReason:string(body.changeReason),...(body.expectedRevision===undefined?{}:{expectedRevision:integer(body.expectedRevision,0)})});return created(result);}const publish=/^versions\/([0-9a-f-]{36})\/publish$/.exec(tail);if(method==="POST"&&publish){const replay=await replayEvidence(request,body);await policyService.publish(context,principal,definition,id<"policy_version">(publish[1]!),{...replay,effectiveFrom:string(body.effectiveFrom),expectedRevision:integer(body.expectedRevision,1)});return ok({published:true});}}
 
   if(method==="POST"&&path==="catalog/paths"){await authorize(access,principal,"catalog.learning.manage",{});return created(await paths.create(context,{code:string(body.code),displayName:string(body.displayName),...(body.status===undefined?{}:{status:catalogStatus(body.status)})}));}
   const pathMatch=/^catalog\/paths\/([0-9a-f-]{36})$/.exec(path);
@@ -108,7 +104,6 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
 }
 
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:string,resource:AccessResourceContext){await access.authorizeSurface(principal,"BO",resource);await access.authorize(principal,permission,resource);}
-async function authorizePolicy(access:AccessService,principal:AccessPrincipal,definition:PolicyDefinition<unknown>){await authorize(access,principal,definition.domain==="workforce"?"workforce.policy.manage":"learning.policy.manage",{});}
 function ok(data:unknown):BoDispatchResult{return{status:200,body:{data}};}function created(data:unknown):BoDispatchResult{return{status:201,body:{data}};}
 function objectBody(value:unknown):Record<string,unknown>{if(value===undefined)return{};if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function string(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
@@ -132,7 +127,6 @@ function syllabusInput(body:Record<string,unknown>,pathProgramId:CanonicalId<"pa
 function pianoItemInput(body:Record<string,unknown>,pathProgramId:CanonicalId<"path_program">){return{pathProgramId,code:string(body.code),title:string(body.title),repertoireClass:body.repertoireClass as "KHOI_HANH"|"HANH_TRINH"|"CHUYEN_DE",...(body.specialtyModuleId===undefined?{}:{specialtyModuleId:nullableId<"specialty_module">(body.specialtyModuleId)}),progressionProfileId:id<"piano_progression_profile">(body.progressionProfileId),...(body.thumbnailMediaAssetId===undefined?{}:{thumbnailMediaAssetId:nullableId<"media_asset">(body.thumbnailMediaAssetId)}),...(body.coverMediaAssetId===undefined?{}:{coverMediaAssetId:nullableId<"media_asset">(body.coverMediaAssetId)}),...(body.status===undefined?{}:{status:body.status as "DRAFT"|"PUBLISHED"|"RETIRED"}),...(body.sortOrder===undefined?{}:{sortOrder:integer(body.sortOrder,0)})};}
 function prerequisites(value:unknown){if(!Array.isArray(value))invalid("Prerequisites must be an array");return value.map(item=>{const row=objectBody(item);if(row.kind==="MODULE")return{kind:"MODULE" as const,requiredSpecialtyModuleId:id<"specialty_module">(row.requiredSpecialtyModuleId)};if(row.kind==="FAMILY_LEVEL")return{kind:"FAMILY_LEVEL" as const,requiredFamilyId:id<"specialty_family">(row.requiredFamilyId),minimumLevel:integer(row.minimumLevel,1)};invalid("Prerequisite is invalid");});}
 function policyTarget(body:Record<string,unknown>):PolicyTarget{if(body.targetType==="GLOBAL"){if(body.targetId!==undefined&&body.targetId!==null)invalid("GLOBAL target cannot have an ID");return{type:"GLOBAL",id:null};}if(body.targetType==="CENTER")return{type:"CENTER",id:id<"center">(body.targetId)};invalid("Policy target is invalid");}
-function policyDefinition(domain:string,key:string):PolicyDefinition<unknown>{const definitions:PolicyDefinition<unknown>[]=[DELIVERY_MATERIALIZATION_POLICY,DELIVERY_FUTURE_RESERVATION_POLICY,MEMBERSHIP_RENEWAL_GRACE_POLICY,PIANO_PRACTICE_ACCESS_POLICY,MONTHLY_PATH_PASS_POLICY,BRING_A_FRIEND_POLICY,PUBLIC_ACQUISITION_POLICY,OPEN_STUDIO_CANCELLATION_POLICY,WORKFORCE_AVAILABILITY_POLICY,WORKFORCE_TIMEKEEPING_POLICY],found=definitions.find(value=>value.domain===domain&&value.key===key);if(!found)throw new DomainError({code:ErrorCode.PolicyInvalidInput,message:"Unknown typed Policy stream",category:"validation",httpStatus:400});return found;}
 function deferred(path:string){return path==="sessions"||/^(subscriptions|enrollments|attendance|visits|registrations|bookings|first-attendance|member-content)(\/|$)/.test(path)||/^open-studio\/(claims|admission|settlement|public-acquisition)(\/|$)/.test(path);}
 function replayEvidence(request:BoAccessRequest,body:Record<string,unknown>){return commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});}
 function required<T>(value:T|null,subject:string):Promise<T>{if(value===null)notFound(subject);return Promise.resolve(value);}
