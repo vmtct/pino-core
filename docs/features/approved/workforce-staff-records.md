@@ -4,13 +4,19 @@ document_type: FEATURE_SPEC
 feature_id: workforce-staff-records
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 ---
 
 # Workforce Staff Records
+
+## Local integration checkpoint — 2026-08-31
+
+PR #417 completed the bounded native Staff Records contract and passed focused/full validation plus independent PRE-MAIN audit with no unresolved P0/P1. The protected reconcile first preserved audited canonical `feature-governance=11` with Staff-owned `workforce=2`; this readiness-metadata commit then advances `feature-governance` to 12 because the canonical feature registry changes, while `workforce` remains 2. Subsequent main movement did not alter Staff Records runtime semantics.
+
+Canonical state is now `IMPLEMENTED` / `LOCAL_INTEGRATED`. This does not authorize staging or production deployment. Audit evidence: `docs/features/audits/workforce-staff-records-pre-main-audit-2026-08-31.md`.
 
 ## Intent and behavior
 
