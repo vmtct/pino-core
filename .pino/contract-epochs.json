@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 16,
+      "epoch": 17,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -52,6 +52,22 @@
         {
           "repo": "pino-core",
           "prefix": "scripts/verify-drift-protocol.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/independent-pre-main-audit.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/independent-pre-main-audit.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/independent-pre-main-audit.node-test.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "docs/independent-pre-main-audit.md"
         },
         {
           "repo": "pino-core",
