@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-08-31-v5",
+  "governanceVersion": "2026-08-31-v6",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -1285,9 +1285,85 @@
       "domain": "PINORIA",
       "featureKind": "INTEGRATION_SLICE",
       "overlapsWithFeatureIds": [
-        "pinoria-activity-management"
+        "pinoria-activity-management",
+        "pinoria-house-presence-experience"
       ],
       "scopeNote": "Integration/rollout slice for the daily Pinoria operational loop. It composes existing capabilities and does not own their domain semantics."
+    },
+    {
+      "featureId": "pinoria-house-presence-experience",
+      "title": "Pinoria House Presence Experience",
+      "specPath": "docs/features/approved/pinoria-house-presence-experience.md",
+      "supplementalPaths": [
+        "docs/features/intakes/pinoria-full-ui-v1-2026-08-26.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-house-presence-experience.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/pinoria-house-presence-experience-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-team-os"
+      ],
+      "featureCode": "PNR-HOUSE-VIS",
+      "domain": "PINORIA",
+      "featureKind": "EXPERIENCE_SLICE",
+      "overlapsWithFeatureIds": [
+        "pinoria-house-rollout"
+      ],
+      "scopeNote": "Presentation/runtime slice only: arrival, ambient layered House, movement mesh, and departure. PNR-HOUSE remains canonical presence authority."
+    },
+    {
+      "featureId": "pinoria-wardrobe-loadout",
+      "title": "Pinoria Wardrobe & Loadout",
+      "specPath": "docs/features/approved/pinoria-wardrobe-loadout.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-wardrobe-loadout.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/pinoria-wardrobe-loadout-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "pinoria-wish-management",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PNR-WARD",
+      "domain": "PINORIA",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "pinoria-wish-management"
+      ],
+      "scopeNote": "Owns learner wearable possession and HEAD/BODY/BACK loadout. MVP references existing Wish wearable variants but does not require Wish draw execution or Shop."
     },
     {
       "featureId": "pinoria-companion-materialization-readiness",
@@ -1553,7 +1629,10 @@
         "pino-core",
         "pino-team-os"
       ],
-      "featureKind": "PRODUCT_CAPABILITY"
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "pinoria-wardrobe-loadout"
+      ]
     },
     {
       "featureCode": "PNR-ACT",
