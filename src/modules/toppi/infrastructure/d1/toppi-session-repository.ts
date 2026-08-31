@@ -55,17 +55,25 @@ export class D1ToppiSessionRepository implements ToppiSessionRepository {
   async materializeDay(input:MaterializeToppiDayRecord):Promise<ToppiSession[]>{
     const replay=await this.replay(SCOPES.materialize,input);if(replay){const prior=await this.replayMaterializeDay(input,input.centerId,input.localDate);return prior??[];}
     const at=this.clock().toISOString(),statements:D1PreparedStatement[]=[];
-    for(const plan of input.plans){
-      const id=createCanonicalId<"toppi_session">();
-      statements.push(this.db.prepare(`INSERT OR IGNORE INTO toppi_sessions(id,delivery_slot_id,center_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,status,materialization_source,materialized_by_user_id,materialized_at,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'SCHEDULED','DELIVERY_SLOT',?,?,1,?,?)`).bind(id,plan.deliverySlotId,plan.centerId,plan.localDate,plan.scheduledStartsLocal,plan.scheduledEndsLocal,plan.scheduledStartsAt,plan.scheduledEndsAt,plan.timeZone,input.actorUserId,at,at,at));
-      const event=createAuditEvent(input.context,"toppi.session.materialized","toppi_session",id,{centerId:input.centerId,deliverySlotId:plan.deliverySlotId,localDate:input.localDate,scheduledStartsAt:plan.scheduledStartsAt,scheduledEndsAt:plan.scheduledEndsAt,requestId:input.context.requestId},{type:"user",id:input.actorUserId},at);
-      statements.push(conditionalAudit(this.db,event,`EXISTS(SELECT 1 FROM toppi_sessions WHERE id=?)`,[id]));
+    if(input.closed){
+      const existing=await this.listSessions(input.centerId,input.localDate);
+      for(const session of existing){
+        statements.push(this.db.prepare(`UPDATE toppi_sessions SET status='CANCELLED',cancelled_at=?,cancelled_by_user_id=?,cancellation_reason='HOUSE_CLOSURE',revision=revision+1,updated_at=? WHERE id=? AND status IN ('SCHEDULED','DELIVERED') AND EXISTS(SELECT 1 FROM calendar_exclusions x WHERE x.center_id=? AND x.scope_type='HOUSE' AND x.status='ACTIVE' AND x.starts_on_local_date<=? AND ?<x.ends_before_local_date)`).bind(at,input.actorUserId,at,session.id,input.centerId,input.localDate,input.localDate));
+        const event=createAuditEvent(input.context,"toppi.session.cancelled","toppi_session",session.id,{centerId:input.centerId,deliverySlotId:session.deliverySlotId,localDate:input.localDate,cancellationReason:"HOUSE_CLOSURE",requestId:input.context.requestId},{type:"user",id:input.actorUserId},at);
+        statements.push(conditionalAudit(this.db,event,`EXISTS(SELECT 1 FROM toppi_sessions WHERE id=? AND status='CANCELLED' AND cancelled_by_user_id=?)`,[session.id,input.actorUserId]));
+      }
+    }else{
+      for(const plan of input.plans){
+        const id=createCanonicalId<"toppi_session">();
+        statements.push(this.db.prepare(`INSERT OR IGNORE INTO toppi_sessions(id,delivery_slot_id,center_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,status,materialization_source,materialized_by_user_id,materialized_at,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,'SCHEDULED','DELIVERY_SLOT',?,?,1,?,?)`).bind(id,plan.deliverySlotId,plan.centerId,plan.localDate,plan.scheduledStartsLocal,plan.scheduledEndsLocal,plan.scheduledStartsAt,plan.scheduledEndsAt,plan.timeZone,input.actorUserId,at,at,at));
+        const event=createAuditEvent(input.context,"toppi.session.materialized","toppi_session",id,{centerId:input.centerId,deliverySlotId:plan.deliverySlotId,localDate:input.localDate,scheduledStartsAt:plan.scheduledStartsAt,scheduledEndsAt:plan.scheduledEndsAt,requestId:input.context.requestId},{type:"user",id:input.actorUserId},at);
+        statements.push(conditionalAudit(this.db,event,`EXISTS(SELECT 1 FROM toppi_sessions WHERE id=?)`,[id]));
+      }
     }
     statements.push(receipt(this.db,SCOPES.materialize,input,input.centerId,{actorUserId:input.actorUserId,centerId:input.centerId,localDate:input.localDate},at));
     try{await this.writer.commit(statements);}catch(cause){const raced=await this.replay(SCOPES.materialize,input);if(raced)return this.listSessions(input.centerId,input.localDate);mapToppiSessionPersistenceError(cause);}
     return this.listSessions(input.centerId,input.localDate);
   }
-
   async recordAttendance(input:RecordToppiAttendanceRecord):Promise<ToppiAttendanceSettlement>{
     const replay=await this.replay(SCOPES.attendance,input);if(replay?.attendanceId)return this.requiredSettlement(replay.attendanceId);
     const roster=(await this.listRoster(input.sessionId)).find(row=>row.enrollmentId===input.enrollmentId);if(!roster)attendanceInvalid();

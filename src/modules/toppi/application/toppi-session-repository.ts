@@ -35,6 +35,7 @@ export interface MaterializeToppiDayRecord extends CommandBase {
   centerId: CanonicalId<"center">;
   localDate: string;
   plans: ToppiMaterializationPlan[];
+  closed: boolean;
 }
 
 export interface RecordToppiAttendanceRecord extends CommandBase {

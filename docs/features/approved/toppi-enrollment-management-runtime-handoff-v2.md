@@ -58,7 +58,7 @@ Shared Visit/presence remains separate. A check-in may support ExpectedPresence/
 
 ## Persistence proposal
 
-Add migration `0045` with additive tables only:
+Add migration `0060_toppi_session_attendance_settlement.sql` with additive tables only. The original handoff reserved `0045`, but current main already owns migrations `0045..0059`; this numbering reconciliation changes no product semantics:
 
 ```text
 toppi_sessions
@@ -252,7 +252,7 @@ npm run verify:feature-contracts
 npm run verify
 ```
 
-Also run fresh `0001..0045` migrations on an isolated database, targeted Toppi concurrency/settlement tests, TOS transport allowlist tests, and a staging-only end-to-end smoke proving PRESENT/ABSENT consumption and Unit-12 completion.
+Also run fresh `0001..0060` migrations on an isolated database, targeted Toppi concurrency/settlement tests, TOS transport allowlist tests, and a staging-only end-to-end smoke proving PRESENT/ABSENT consumption and Unit-12 completion.
 
 Do not execute production D1 migrations or production deployment under this handoff.
 
@@ -260,7 +260,7 @@ Do not execute production D1 migrations or production deployment under this hand
 
 1. merge this governance/handoff only after feature-contract verification;
 2. implement runtime from then-current `origin/main` in a fresh worktree;
-3. apply `0045` first to a fresh local DB, then the existing isolated Toppi staging D1;
+3. apply `0060` first to a fresh local DB, then the existing isolated Toppi staging D1;
 4. deploy a new isolated Toppi Core staging Worker version;
 5. expose the day-of Toppi surface only on staging TeamOS/TOS;
 6. seed/materialize synthetic sessions and settle synthetic Attendance;
@@ -284,7 +284,7 @@ Stop and return to governance if implementation would:
 
 ## Definition of Done
 
-V2 is locally integrated when migration `0045`, Toppi-native Session/Attendance/LearnerUnit domain/application/persistence, shared closure reader, TOS permissions/transport, idempotent settlement, deterministic Unit-12 completion, audit, and required tests all pass on current `main`.
+V2 is locally integrated when migration `0060`, Toppi-native Session/Attendance/LearnerUnit domain/application/persistence, shared closure reader, TOS permissions/transport, idempotent settlement, deterministic Unit-12 completion, audit, and required tests all pass on current `main`.
 
 V2 is staging-validated only after the isolated Toppi staging stack demonstrates: materialize qualifying session → roster → PRESENT/ABSENT settlement → one `CONSUME -1` → learner ordinal advance, plus a synthetic Unit-12 case completing Level with zero ledger balance.
 
@@ -292,6 +292,6 @@ The overall `toppi-enrollment-management` feature remains `PARTIAL / IMPLEMENTIN
 
 ## Independent audit
 
-Before runtime merge, a fresh reviewer must compare ADR 0037/0038, the parent spec, v1 runtime shape, this v2 handoff, migration `0045`, Toppi application services, shared Delivery closure contract, Access/TOS transport, command receipts/audit, and tests.
+Before runtime merge, a fresh reviewer must compare ADR 0037/0038, the parent spec, v1 runtime shape, this v2 handoff, migration `0060`, Toppi application services, shared Delivery closure contract, Access/TOS transport, command receipts/audit, and tests.
 
 Any implementation that crosses the PINO House Attendance/Subscription authority boundary, weakens exactly-once unit settlement, or allows Unit-12 completion without durable ledger/learner-unit evidence is a blocking semantic defect.

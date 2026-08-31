@@ -47,7 +47,7 @@ export class ToppiSessionService {
         timeZone: center.timeZone,
       };
     });
-    return this.repository.materializeDay({ ...input, context, localDate, plans });
+    return this.repository.materializeDay({ ...input, context, localDate, plans, closed });
   }
 
   async listDay(centerId: CanonicalId<"center">, localDateValue: string): Promise<ToppiSession[]> {
