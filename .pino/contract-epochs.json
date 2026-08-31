@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 1,
+  "contracts": [
+    {
+      "id": "feature-governance",
+      "epoch": 1,
+      "domains": [
+        "PLATFORM",
+        "TOPPI",
+        "PINER_SPACE",
+        "PINORIA",
+        "WORKFORCE",
+        "AFTERWORK"
+      ],
+      "paths": [
+        {
+          "repo": "pino-core",
+          "prefix": "docs/features/feature-registry.json"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": ".pino/agent-policy.json"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": ".pino/domain-ownership.json"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/delivery-entry.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/drift-protocol.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/verify-drift-protocol.mjs"
+        }
+      ]
+    },
+    {
+      "id": "schema",
+      "epoch": 1,
+      "domains": [
+        "PLATFORM",
+        "TOPPI",
+        "PINER_SPACE",
+        "PINORIA",
+        "WORKFORCE",
+        "AFTERWORK"
+      ],
+      "paths": [
+        {
+          "repo": "pino-core",
+          "prefix": "migrations/"
+        }
+      ]
+    },
+    {
+      "id": "auth",
+      "epoch": 1,
+      "domains": [
+        "PLATFORM",
+        "TOPPI",
+        "PINER_SPACE",
+        "PINORIA",
+        "WORKFORCE"
+      ],
+      "paths": [
+        {
+          "repo": "pino-core",
+          "prefix": "src/modules/access-control/domain/"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/modules/identity/domain/"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/http/routes/parent-member-auth.ts"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/http/routes/team-access.ts"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/tos/staff-pin-transport.ts"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "lib/bo-auth"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "lib/founder-auth"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "lib/workforce-auth"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "lib/tos-staging-auth"
+        }
+      ]
+    },
+    {
+      "id": "workforce",
+      "epoch": 1,
+      "domains": [
+        "WORKFORCE"
+      ],
+      "paths": [
+        {
+          "repo": "pino-core",
+          "prefix": "src/modules/workforce/domain/"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/workforce/"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/private/workforce-staff-transport.ts"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/bo/staff-onboarding-transport.ts"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "lib/workforce"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "lib/staff-pin"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "app/bo/workforce/"
+        },
+        {
+          "prefix": "lib/bo-workforce",
+          "repo": "pino-team-os"
+        },
+        {
+          "prefix": "lib/bo-staff",
+          "repo": "pino-team-os"
+        },
+        {
+          "prefix": "app/bo/staff/",
+          "repo": "pino-team-os"
+        },
+        {
+          "prefix": "app/staff-login/",
+          "repo": "pino-team-os"
+        },
+        {
+          "prefix": "app/staff-pin/",
+          "repo": "pino-team-os"
+        },
+        {
+          "prefix": "app/timesheet/",
+          "repo": "pino-team-os"
+        }
+      ]
+    },
+    {
+      "id": "toppi",
+      "epoch": 1,
+      "domains": [
+        "TOPPI"
+      ],
+      "paths": [
+        {
+          "repo": "pino-core",
+          "prefix": "src/modules/toppi/domain/"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/bo/toppi-enrollment-transport.ts"
+        },
+        {
+          "prefix": "app/piner/",
+          "repo": "pino-web"
+        },
+        {
+          "prefix": "lib/piner-toppi",
+          "repo": "pino-web"
+        },
+        {
+          "prefix": "e2e/piner-toppi.spec.ts",
+          "repo": "pino-web"
+        }
+      ]
+    },
+    {
+      "id": "pinoria",
+      "epoch": 1,
+      "domains": [
+        "PINORIA"
+      ],
+      "paths": [
+        {
+          "repo": "pino-core",
+          "prefix": "src/modules/wish/domain/"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/modules/pinoria/application/pinoria-companion-readiness-service.ts"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "lib/pinoria"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "lib/companion"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "app/pinoria"
+        },
+        {
+          "repo": "pino-team-os",
+          "prefix": "app/bo/pinoria-"
+        }
+      ]
+    },
+    {
+      "id": "piner-space",
+      "epoch": 1,
+      "domains": [
+        "PINER_SPACE"
+      ],
+      "paths": [
+        {
+          "repo": "pino-core",
+          "prefix": "src/modules/piner-home/domain/"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/modules/identity/domain/piner-handoff.ts"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/integrations/piner-handoff-transport.ts"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "src/transport/http/routes/member-home.ts"
+        },
+        {
+          "prefix": "app/piner/",
+          "repo": "pino-web"
+        },
+        {
+          "prefix": "lib/piner-member",
+          "repo": "pino-web"
+        }
+      ]
+    }
+  ]
+}

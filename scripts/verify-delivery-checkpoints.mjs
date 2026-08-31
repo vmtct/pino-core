@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const registry = JSON.parse(readFileSync(join(root, "docs/features/feature-registry.json"), "utf8"));
+const contractEpochs = JSON.parse(readFileSync(join(root, ".pino/contract-epochs.json"), "utf8"));
+const knownContractEpochs = new Map((contractEpochs.contracts ?? []).map((contract) => [contract.id, contract.epoch]));
 const directory = join(root, "docs/features/delivery");
 const validStatuses = new Set(["NOT_STARTED", "IN_PROGRESS", "PASS", "FAIL", "BLOCKED", "UNKNOWN", "NOT_REQUIRED"]);
 const byId = new Map(registry.features.map((feature) => [feature.featureId, feature]));
@@ -34,6 +36,17 @@ for (const name of existsSync(directory) ? readdirSync(directory).filter((entry)
   if (checkpoint.domain !== feature.domain) fail(`${name}: domain ${checkpoint.domain ?? "<missing>"} != ${feature.domain}`);
   if (!checkpoint.stage || !/^[A-Z][A-Z0-9_]*$/.test(checkpoint.stage)) fail(`${name}: invalid stage`);
   if (!checkpoint.nextGate || typeof checkpoint.nextGate !== "string") fail(`${name}: nextGate is required`);
+
+  if (checkpoint.contractEpochs !== undefined) {
+    if (!checkpoint.contractEpochs || typeof checkpoint.contractEpochs !== "object" || Array.isArray(checkpoint.contractEpochs)) {
+      fail(`${name}: contractEpochs must be an object`);
+    } else {
+      for (const [contractId, epoch] of Object.entries(checkpoint.contractEpochs)) {
+        if (!knownContractEpochs.has(contractId)) fail(`${name}: contractEpochs has unknown contract ${contractId}`);
+        if (!Number.isInteger(epoch) || epoch < 1) fail(`${name}: contractEpochs.${contractId} must be a positive integer`);
+      }
+    }
+  }
 
   for (const [gate, status] of Object.entries(checkpoint.delivery ?? {})) {
     if (!validStatuses.has(status)) fail(`${name}: delivery.${gate} has invalid status ${status}`);

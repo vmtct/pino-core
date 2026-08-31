@@ -1675,7 +1675,8 @@
       "dependencies": [],
       "surfaces": [
         "pino-core",
-        "pino-team-os"
+        "pino-team-os",
+        "pino-web"
       ]
     },
     {
