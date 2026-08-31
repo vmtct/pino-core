@@ -31,7 +31,18 @@ const TERM_CODE = "staging-workforce-planning-probe";
 const WEEK_CODE = "staging-workforce-planning-probe-week";
 const WEEK_START = "2026-08-24";
 const WEEK_END = "2026-08-30";
-const PERMISSIONS = ["bo.operations.view", "team.bo.access", "workforce.assignment.assign", "workforce.plan.view"];
+const PERMISSIONS = [
+  "bo.operations.view",
+  "team.bo.access",
+  "workforce.assignment.assign",
+  "workforce.plan.view",
+  "access.role.view",
+  "access.user.view",
+  "staff.record.view",
+  "staff.record.create",
+  "access.user.manage",
+  "access.role.assign",
+];
 const context = createRequestContext("staging");
 const platform = await getPlatformProxy<ProbeEnv>({
   configPath: "ops/wrangler.workforce-planning-staging.jsonc",
