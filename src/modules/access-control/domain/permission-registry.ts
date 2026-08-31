@@ -10,6 +10,8 @@ export const PERMISSION_REGISTRY = [
   permission("bo.operations.view", "bo", "View BO operations", "View the Founder operational read plane across canonical Catalog and Delivery data.", "read", "BO", GLOBAL_ONLY),
   permission("toppi.enrollment.view", "toppi", "View Toppi enrollments", "View eligible learners, Toppi enrollments, Level packages, placements, Delivery Slots, and renewal projections within Center scope.", "read", "BO", CENTER_SCOPES),
   permission("toppi.enrollment.manage", "toppi", "Manage Toppi enrollments", "Create and activate Toppi enrollments, manage placements, and prepare deterministic successor renewals within Center scope.", "mutation", "BO", CENTER_SCOPES),
+  permission("toppi.attendance.view", "toppi", "View Toppi attendance", "View Toppi day-of Sessions and bounded learner rosters within Center scope.", "read", "TOS", CENTER_SCOPES),
+  permission("toppi.attendance.manage", "toppi", "Manage Toppi attendance", "Materialize Toppi day-of Sessions and record or correct Toppi Attendance within Center scope.", "mutation", "TOS", CENTER_SCOPES),
 
   permission("access.user.view", "access", "View users", "View canonical access users and their assignments.", "read", "BO", ALL_SCOPES),
   permission("access.user.manage", "access", "Manage users", "Activate or suspend canonical access users.", "mutation", "BO", GLOBAL_ONLY),
