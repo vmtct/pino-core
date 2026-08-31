@@ -8,6 +8,11 @@
     },
     {
       "repo": "pino-core",
+      "prefix": ".github/workflows/wfm-",
+      "owner": "WORKFORCE"
+    },
+    {
+      "repo": "pino-core",
       "prefix": ".github/workflows/prod-workforce-",
       "owner": "WORKFORCE"
     },

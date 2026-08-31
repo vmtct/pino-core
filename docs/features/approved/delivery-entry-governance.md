@@ -27,6 +27,7 @@ The Founder is never required to remember or provide branch names, migration num
 ## Canonical identifiers
 
 `featureId` remains the stable machine identity. `featureCode` is the short operator vocabulary and `domain` groups ownership. Migration numbers, permissions, routes, PRs, and release phases remain separate identifiers.
+
 ## Required entry behavior
 
 For material repository work, including continuation intent, an agent must:
@@ -48,6 +49,20 @@ The phrases `continue`, `continue build`, `finish`, `proceed`, `go ahead`, `ti�
 
 Conversation history may help discovery but is non-authoritative. A previously reported PASS is stale when its source SHA, artifact, migration pre-state, or relevant dependency changed.
 
+## Agent Control Plane
+
+PLT-ENTRY also provides a machine-readable planning layer for ephemeral workers. The planner composes the Feature Registry, dependency declarations, delivery checkpoints, Project identities, and PLT-CARE records into an advisory work graph.
+
+`npm run pino:control -- status --json` emits the graph. `npm run pino:next -- --project <Project-Code> --json` ranks bounded candidate work for a Project. Planner ranking is convenience only and never implementation, merge, staging, data-mutation, or production authority.
+
+Every planner row carries `requiresEntryGate: true`. Selecting a row never authorizes acting on it directly. Before acting on a selected worktree, `npm run pino:control -- feature --feature <Feature-Code> --project <Project-Code> --worktree <path> --json` delegates to the canonical exact-worktree PLT-ENTRY gate. The delegated report remains authoritative; the control plane only normalizes it into an operator-facing decision.
+
+Recorded care heartbeat age is not sufficient to grant takeover because open-PR or branch activity may extend freshness. Potentially stale recorded care therefore becomes a live-care recheck requirement rather than autonomous reclaim authority.
+
+Dependency requirement vocabulary used by the registry is interpreted centrally by version-controlled control-plane policy. Unknown requirement vocabulary fails closed. The planner has no independent lifecycle database and must remain disposable/reconstructible from existing canonical state.
+
+Detailed operator semantics live in `docs/agent-control-plane.md`.
+
 ## Drift Protocol v1
 
 Remote-main movement is classified before material continuation:
@@ -68,42 +83,46 @@ The entry tool remains read-only. “Automatic reconcile” means the agent owns
 A feature may persist a checkpoint under `docs/features/delivery/`. Checkpoints record the last known delivery stage, repository evidence, environment gate statuses, and next expected gate.
 
 Missing checkpoint data is `UNKNOWN`, not PASS. Checkpoints must never authorize production deployment by themselves.
+
 ## Platform Foundations Review
 
 ### F1. Domain Authority and Canonical Identity
 
-Core feature governance owns `featureId`, `featureCode`, and `domain`. Application repositories consume this authority and do not create conflicting local feature identities.
+Core feature governance owns `featureId`, `featureCode`, and `domain`. Application repositories consume this authority and do not create conflicting local feature identities. The control-plane planner only derives views from these identities.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-This feature is developer/governance tooling and grants no runtime permission. It must not treat a feature code or checkpoint as authorization to access protected environments.
+This feature is developer/governance tooling and grants no runtime permission. It must not treat a feature code, checkpoint, planner score, or queue position as authorization to access protected environments.
 
 ### F3. Lifecycle and Time
 
-Delivery status is point-in-time evidence. Remote-main movement, dependency movement, or changed release artifacts invalidate assumptions that depend on the old state.
+Delivery and planning status are point-in-time evidence. Remote-main movement, dependency movement, care activity, or changed release artifacts invalidate assumptions that depend on the old state. Exact material execution always re-enters through current PLT-ENTRY state.
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
-The entry command is read-only by default. Optional checkpoint initialization is explicit and bounded to governance files. No staging or production mutation is performed by the entry gate.
+Entry and planning commands are read-only by default. Optional checkpoint initialization is explicit and bounded to governance files. The planner never resets, stashes, merges, rebases, deploys, mutates D1, or changes production traffic.
 
 ### F5. Audit and Change Provenance
 
-Git commits, PRs, CI runs, release evidence, and checkpoint evidence remain attributable. Checkpoints must carry concrete evidence rather than conversational claims.
+Git commits, PRs, CI runs, release evidence, checkpoint evidence, Project care, and exact-entry results remain attributable. Planner outputs are derivations, not durable evidence substitutes.
 
 ### F6. Policy, Configuration, and Decision Ownership
 
-Feature naming and entry behavior are governance invariants, not Founder Policy Center business policy. Domain-prefix mappings are version-controlled governance configuration.
+Feature naming, dependency requirement interpretation, entry behavior, and scheduling heuristics are engineering-governance invariants/configuration, not Founder Policy Center business policy.
 
 ### F7. Errors, Observability, and Operational Failure
 
-Ambiguous feature resolution, missing registry authority, stale checkpoints, missing remote state, and invalid domain/code mappings fail closed with explicit diagnostics.
+Ambiguous feature resolution, missing registry authority, stale checkpoints, unavailable care, missing remote state, invalid Project identities, unknown dependency requirement vocabulary, and invalid domain/code mappings fail closed with explicit diagnostics.
+
 ## Non-goals
 
-- No workflow engine or autonomous production scheduler.
-- No replacement for feature specs, handoffs, ADRs, CI, or release audits.
-- No inference that `IMPLEMENTED`, merged, or green CI means production.
+- No autonomous merge queue or autonomous production scheduler.
+- No planner-owned source of truth or independent workflow database.
+- No replacement for feature specs, handoffs, ADRs, CI, independent audits, or release audits.
+- No inference that `IMPLEMENTED`, merged, planner-ranked, or green CI means production.
 - No use of migration numbers or PR numbers as feature identity.
 - No requirement that the Founder provide technical identifiers in ordinary instructions.
+- No requirement that an AI session remain alive to preserve authoritative delivery context.
 
 ## Acceptance criteria
 
@@ -114,9 +133,14 @@ Ambiguous feature resolution, missing registry authority, stale checkpoints, mis
 - Persisted checkpoints are schema-validated and cross-checked against the registry.
 - A stale recorded main SHA is surfaced as baseline movement and classified by semantic impact rather than automatically forcing reconciliation.
 - Ambiguous continuation fails closed with candidate features.
+- `pino:control status` emits a machine-readable global work graph without granting mutation authority.
+- `pino:next` ranks Project-scoped candidate work while surfacing dependency and care blockers.
+- Every planner selection requires the exact PLT-ENTRY gate before action.
+- `pino:control feature` delegates to exact-worktree PLT-ENTRY and preserves human-review, reconcile, care, and implementation-authority boundaries.
+- Unknown dependency requirement vocabulary and unavailable care fail closed.
 - Core `AGENTS.md` requires entry reconciliation before material continuation work.
 - Team `AGENTS.md` points application work back to the same Core entry authority.
 
 ## Rollout
 
-Land this as governance/tooling only. It does not mutate D1, Cloudflare, staging, or production. Existing feature work remains valid but must use the new entry vocabulary after the governance change is merged.
+Land this as governance/tooling only. It does not mutate D1, Cloudflare, staging, or production. Existing feature work remains valid; workers may adopt global planning without changing the exact entry, audit, merge, or release boundaries.

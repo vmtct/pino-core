@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 13,
+      "epoch": 14,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -31,7 +31,19 @@
         },
         {
           "repo": "pino-core",
+          "prefix": ".pino/control-plane-policy.json"
+        },
+        {
+          "repo": "pino-core",
           "prefix": "scripts/delivery-entry.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/control-plane.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/control-plane.mjs"
         },
         {
           "repo": "pino-core",
@@ -40,6 +52,10 @@
         {
           "repo": "pino-core",
           "prefix": "scripts/verify-drift-protocol.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "docs/agent-control-plane.md"
         },
         {
           "repo": "pino-core",
@@ -72,6 +88,10 @@
         {
           "repo": "pino-core",
           "prefix": "scripts/verify-slice-care.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "AGENTS.md"
         }
       ]
     },
