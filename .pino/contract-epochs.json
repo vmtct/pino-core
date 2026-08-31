@@ -88,6 +88,10 @@
         {
           "repo": "pino-core",
           "prefix": "scripts/verify-slice-care.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "AGENTS.md"
         }
       ]
     },
