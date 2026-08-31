@@ -7,6 +7,7 @@ import type { ProtectedMemberMediaIngestStorage } from "../src/modules/media/app
 import { PianoPracticeCreateService } from "../src/modules/piano-practice/application/piano-practice-create-service";
 import { PianoPracticeMediaIngestService } from "../src/modules/piano-practice/application/piano-practice-media-ingest-service";
 import { PianoPracticeService } from "../src/modules/piano-practice/application/piano-practice-service";
+import { DomainError } from "../src/platform/errors/domain-error";
 import { ErrorCode } from "../src/platform/errors/error-codes";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { dispatchPianoPracticeTransport } from "../src/transport/bo/piano-practice-transport";
@@ -40,7 +41,7 @@ describe("PSP-PIANO/F0 authoring boundaries",()=>{
   });
 
   it("projects authoring catalog only through Practice view authorization",async()=>{
-    const allowed=await catalogFixture("context-allowed"),denied=await catalogFixture("context-denied"),authorize=vi.fn((_principal:unknown,permission:string,resource:{pathId?:string})=>permission==="practice.resource.view"&&resource.pathId===denied.path?Promise.reject(Object.assign(new Error("denied"),{code:ErrorCode.AccessPermissionDenied})):Promise.resolve());
+    const allowed=await catalogFixture("context-allowed"),denied=await catalogFixture("context-denied"),authorize=vi.fn((_principal:unknown,permission:string,resource:{pathId?:string})=>permission==="practice.resource.view"&&resource.pathId===denied.path?Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403})):Promise.resolve());
     const access={authorizeSurface:vi.fn(()=>Promise.resolve()),authorize};
     const result=await dispatchPianoPracticeTransport(env,context(),access as never,{userId:createCanonicalId<"access_user">()} as never,{method:"GET",path:"practice/authoring-context"});
     const paths=(result?.body.data as {paths:Array<{id:string;repertoireItems:Array<{id:string}>}>}).paths;
