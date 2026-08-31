@@ -1,0 +1,58 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { PathProgramService } from "../src/modules/catalog/application/path-program-service";
+import { PianoCatalogService } from "../src/modules/catalog/application/piano-catalog-service";
+import type { ProtectedMemberMediaIngestStorage } from "../src/modules/media/application/protected-member-media-ingest-storage";
+import { PianoPracticeCreateService } from "../src/modules/piano-practice/application/piano-practice-create-service";
+import { PianoPracticeMediaIngestService } from "../src/modules/piano-practice/application/piano-practice-media-ingest-service";
+import { PianoPracticeService } from "../src/modules/piano-practice/application/piano-practice-service";
+import { ErrorCode } from "../src/platform/errors/error-codes";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { dispatchPianoPracticeTransport } from "../src/transport/bo/piano-practice-transport";
+
+const db=env.DB,at="2026-08-31T15:20:00.000Z",context=()=>createRequestContext("development");
+
+describe("PSP-PIANO/F0 authoring boundaries",()=>{
+  it("replays resource creation for one logical idempotency key",async()=>{
+    const fixture=await catalogFixture("create-replay"),actor=await makeUser(),practice=new PianoPracticeService(db,()=>new Date(at)),create=new PianoPracticeCreateService(db,practice,()=>new Date(at));
+    const input={pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY" as const,title:"Always With Me",idempotencyKey:`practice-create-${createCanonicalId()}`};
+    const first=await create.create(context(),actor,input),second=await create.create(context(),actor,input);
+    expect(second.id).toBe(first.id);
+    expect(await count(`SELECT count(*) count FROM practice_resources WHERE piano_repertoire_item_id=?`,fixture.item)).toBe(1);
+    await expect(create.create(context(),actor,{...input,title:"Different payload"})).rejects.toMatchObject({code:ErrorCode.Conflict,httpStatus:409});
+  });
+
+  it("ingests protected image media once and replays the opaque asset id",async()=>{
+    const actor=await makeUser(),path=(await new PathProgramService(db).create(context(),{code:unique("media-path"),displayName:"Media Path"})).id,put=vi.fn(()=>Promise.resolve()),storage:ProtectedMemberMediaIngestStorage={put},service=new PianoPracticeMediaIngestService(db,storage,"pino-member-media-test",()=>new Date(at));
+    const key=`practice-media-${createCanonicalId()}`,bytes=new Uint8Array([1,2,3,4]).buffer,input={pathProgramId:path,fileName:"sheet.png",mimeType:"image/png",bytes,idempotencyKey:key};
+    const first=await service.ingest(context(),actor,input),second=await service.ingest(context(),actor,input);
+    expect(second.mediaAssetId).toBe(first.mediaAssetId);expect(put).toHaveBeenCalledTimes(1);
+    expect(await db.prepare(`SELECT bucket,object_key objectKey,delivery_class deliveryClass,status FROM media_assets WHERE id=?`).bind(first.mediaAssetId).first()).toMatchObject({bucket:"pino-member-media-test",deliveryClass:"PROTECTED_MEMBER",status:"ready"});
+    await expect(service.ingest(context(),actor,{...input,bytes:new Uint8Array([9]).buffer})).rejects.toMatchObject({code:ErrorCode.Conflict,httpStatus:409});
+  });
+
+  it("fails media ingest closed for unsupported MIME and missing storage",async()=>{
+    const actor=await makeUser(),path=(await new PathProgramService(db).create(context(),{code:unique("media-deny"),displayName:"Media Deny"})).id,bytes=new Uint8Array([1]).buffer;
+    const storage:ProtectedMemberMediaIngestStorage={put:vi.fn(()=>Promise.resolve())};
+    await expect(new PianoPracticeMediaIngestService(db,storage,"pino-member-media-test").ingest(context(),actor,{pathProgramId:path,fileName:"sheet.pdf",mimeType:"application/pdf",bytes,idempotencyKey:"pdf-key"})).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid,httpStatus:400});
+    await expect(new PianoPracticeMediaIngestService(db,null,null).ingest(context(),actor,{pathProgramId:path,fileName:"sheet.png",mimeType:"image/png",bytes,idempotencyKey:"missing-storage"})).rejects.toMatchObject({code:ErrorCode.PracticeDependencyUnavailable,httpStatus:503});
+  });
+
+  it("projects authoring catalog only through Practice view authorization",async()=>{
+    const allowed=await catalogFixture("context-allowed"),denied=await catalogFixture("context-denied"),authorize=vi.fn((_principal:unknown,permission:string,resource:{pathId?:string})=>permission==="practice.resource.view"&&resource.pathId===denied.path?Promise.reject(Object.assign(new Error("denied"),{code:ErrorCode.AccessPermissionDenied})):Promise.resolve());
+    const access={authorizeSurface:vi.fn(()=>Promise.resolve()),authorize};
+    const result=await dispatchPianoPracticeTransport(env,context(),access as never,{userId:createCanonicalId<"access_user">()} as never,{method:"GET",path:"practice/authoring-context"});
+    const paths=(result?.body.data as {paths:Array<{id:string;repertoireItems:Array<{id:string}>}>}).paths;
+    expect(paths.some(path=>path.id===allowed.path&&path.repertoireItems.some(item=>item.id===allowed.item))).toBe(true);
+    expect(paths.some(path=>path.id===denied.path)).toBe(false);
+  });
+});
+
+async function catalogFixture(prefix:string){
+  const paths=new PathProgramService(db),catalog=new PianoCatalogService(db),path=(await paths.create(context(),{code:unique(prefix),displayName:prefix})).id,profile=(await catalog.profiles()).find(value=>value.code==="HANH_TRINH_V1")!;
+  const item=(await catalog.createItem(context(),{pathProgramId:path,code:unique(`${prefix}-item`),title:prefix,repertoireClass:"HANH_TRINH",progressionProfileId:profile.id,status:"PUBLISHED"})).id;return{path,item};
+}
+async function makeUser(){const id=createCanonicalId<"access_user">();await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(id,at,at).run();return id;}
+async function count(sql:string,...values:unknown[]){return Number((await db.prepare(sql).bind(...values).first<{count:number}>())?.count??0);}
+function unique(prefix:string){return`${prefix}-${createCanonicalId().slice(-8)}`.toLowerCase();}
