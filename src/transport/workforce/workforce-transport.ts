@@ -10,6 +10,7 @@ import { PolicyResolver } from "../../modules/policy-center/application/policy-r
 import { CenterTimeContextAdapter } from "../../modules/workforce/application/center-time-context-adapter";
 import { PolicyCenterAvailabilityGate, PolicyCenterTimekeepingGate } from "../../modules/workforce/application/policy-center-adapters";
 import { StaffRecordsService } from "../../modules/workforce/application/staff-records-service";
+import { R2PrivateStaffDocumentStorage } from "../../modules/workforce/infrastructure/r2/r2-private-staff-document-storage";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
@@ -49,7 +50,7 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const method = request.method.toUpperCase();
   const path = request.path.replace(/^\/+|\/+$/g, "");
   const input = objectBody(request.body);
-  const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) });
+  const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) }, new R2PrivateStaffDocumentStorage(env.STAFF_DOCUMENTS));
   const shifts = shiftService(env, access);
   const timekeeping = timekeepingService(env, access);
 
@@ -58,6 +59,13 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "profile" && method === "PATCH") {
     await staff.updateSelfProfile(context, principal, pickProfile(input));
     return { data: selfProfileProjection(await staff.getSelfProfile(principal)) };
+  }
+  if (path === "profile/documents" && method === "GET") return { data: await staff.listSelfDocuments(principal) };
+  if (path === "profile/documents" && method === "POST") return { data: await staff.uploadSelfDocument(principal, documentUpload(input)) };
+  const documentMatch = path.match(/^profile\/documents\/([0-9a-f-]{36})$/);
+  if (documentMatch && method === "GET") {
+    const delivery = await staff.getSelfDocument(principal, parseCanonicalId<"staff_document">(documentMatch[1]!));
+    return { data: { metadata: delivery.metadata, body: await delivery.body.arrayBuffer(), headers: delivery.headers } };
   }
   if (path === "schedule" && method === "GET") {
     const assignments = await shifts.listOwnAssignments(principal, {
@@ -113,6 +121,17 @@ async function assignmentProjection(db: D1Database, assignments: Awaited<ReturnT
   return assignments.map((assignment) => { const template=byId.get(assignment.shiftTemplateId); return { ...assignment, shift: template ? { code:template.code, displayLabel:template.display_label, startLocalTime:template.start_local_time, endLocalTime:template.end_local_time } : null }; });
 }
 
+function documentUpload(input: Record<string, unknown>): { body: ArrayBuffer; mimeType: string; side: "front" | "back" | "unspecified"; extension: string } {
+  const body = input.body;
+  if (!(body instanceof ArrayBuffer) || body.byteLength < 1) invalid("Document body must be a non-empty ArrayBuffer");
+  const mimeType = stringField(input.mimeType).toLowerCase();
+  if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(mimeType)) invalid("Document MIME type is invalid");
+  const side = stringField(input.side);
+  if (side !== "front" && side !== "back" && side !== "unspecified") invalid("Document side is invalid");
+  const extension = stringField(input.extension).toLowerCase();
+  if (!/^[a-z0-9]+$/.test(extension)) invalid("Document extension is invalid");
+  return { body, mimeType, side, extension };
+}
 function pickProfile(input: Record<string, unknown>): { email?: string | null; mobile?: string | null; legalAddress?: string | null } {
   const result: { email?: string | null; mobile?: string | null; legalAddress?: string | null } = {};
   for (const key of ["email", "mobile", "legalAddress"] as const) if (input[key] !== undefined) result[key] = optionalStringField(input[key]);

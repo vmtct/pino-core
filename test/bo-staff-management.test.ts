@@ -21,7 +21,7 @@ beforeAll(async () => {
   founderIdentity = verifiedIdentity(founder.externalSubject, founder.email);
 });
 describe("BO Staff Management v1", () => {
-  it("reads only operational Staff detail, updates it, and changes active status", async () => {
+  it("reads authorized full Staff detail, updates it, and changes active status", async () => {
     const created = await executeBoAccessRequest(env, {
       method: "POST", path: "workforce/staff-onboarding", idempotencyKey: `staff-mgmt-${crypto.randomUUID()}`,
       body: { commandType: "ONBOARD_STAFF_RECORD_ONLY", staff: { displayLabel: "Minh Mentor", email: "minh@pino.invalid", mobile: "0901000000", department: "Piano", roleLabel: "Mentor", employmentType: "part-time", startDate: "2026-08-01", legalAddress: "PRIVATE" } },
@@ -32,8 +32,7 @@ describe("BO Staff Management v1", () => {
     const detail = await executeBoAccessRequest(env, { method: "GET", path: `workforce/staff-records/${staffMemberId}` }, founderIdentity);
     expect(detail.status).toBe(200);
     expect((detail.body as { data: Record<string, unknown> }).data).toMatchObject({ displayLabel: "Minh Mentor", email: "minh@pino.invalid", mobile: "0901000000", department: "Piano", roleLabel: "Mentor", status: "active" });
-    expect((detail.body as { data: Record<string, unknown> }).data).not.toHaveProperty("legalAddress");
-    expect((detail.body as { data: Record<string, unknown> }).data).not.toHaveProperty("governmentId");
+    expect((detail.body as { data: Record<string, unknown> }).data).toMatchObject({ legalAddress: "PRIVATE", governmentId: null });
 
     const updated = await executeBoAccessRequest(env, { method: "POST", path: `workforce/staff-records/${staffMemberId}`, body: { displayLabel: "Minh Piano", mobile: "0902000000", department: "Music" } }, founderIdentity);
     expect(updated.status).toBe(200);

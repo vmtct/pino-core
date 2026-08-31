@@ -4,13 +4,19 @@ document_type: FEATURE_SPEC
 feature_id: workforce-staff-records
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 ---
 
 # Workforce Staff Records
+
+## Local integration checkpoint — 2026-08-31
+
+PR #417 completed the bounded native Staff Records contract and passed focused/full validation plus independent PRE-MAIN audit with no unresolved P0/P1. After PLT-RELEASE independently consumed `feature-governance 11 -> 12`, the Founder explicitly approved serializing both protected registry changes as `feature-governance=13` while preserving Staff-owned `workforce=2`, PLT-RELEASE, and WFM-STAFF `LOCAL_INTEGRATED`. Subsequent WFM-ONB operator-shell movement did not alter Staff Records runtime semantics or contract epochs.
+
+Canonical state is now `IMPLEMENTED` / `LOCAL_INTEGRATED`. This does not authorize staging or production deployment. Audit evidence: `docs/features/audits/workforce-staff-records-pre-main-audit-2026-08-31.md`.
 
 ## Intent and behavior
 

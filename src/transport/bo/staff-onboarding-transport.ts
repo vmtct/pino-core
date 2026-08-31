@@ -87,7 +87,7 @@ function staffInput(value: unknown): { displayLabel: string } & StaffProfileInpu
 
 function staffPatch(value: unknown): StaffProfileInput {
   const source = object(value);
-  const allowed = ["displayLabel", "email", "mobile", "employmentType", "department", "roleLabel", "startDate"] as const;
+  const allowed = ["displayLabel", "email", "mobile", "employmentType", "department", "roleLabel", "dateOfBirth", "gender", "governmentId", "governmentIdIssueDate", "governmentIdIssuePlace", "legalAddress", "startDate"] as const;
   const result: Record<string, string | null> = {};
   for (const field of allowed) {
     if (source[field] === undefined) continue;
@@ -102,7 +102,9 @@ function operationalProfile(profile: Awaited<ReturnType<StaffRecordsService["get
   return {
     id: profile.id, displayLabel: profile.displayLabel, status: profile.status,
     email: profile.email, mobile: profile.mobile, employmentType: profile.employmentType,
-    department: profile.department, roleLabel: profile.roleLabel, startDate: profile.startDate,
+    department: profile.department, roleLabel: profile.roleLabel, dateOfBirth: profile.dateOfBirth,
+    gender: profile.gender, governmentId: profile.governmentId, governmentIdIssueDate: profile.governmentIdIssueDate,
+    governmentIdIssuePlace: profile.governmentIdIssuePlace, legalAddress: profile.legalAddress, startDate: profile.startDate,
   };
 }
 
