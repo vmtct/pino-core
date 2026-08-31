@@ -1,0 +1,57 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  buildAuditPrompt,
+  inferAuditRisk,
+  parseAuditResult,
+  passKindsForRisk,
+} from "./lib/independent-pre-main-audit.mjs";
+
+test("risk inference keeps ordinary feature work single-pass", () => {
+  assert.equal(inferAuditRisk(["app/bo/practice/page.tsx", "lib/practice/types.ts"]), "STANDARD");
+  assert.deepEqual(passKindsForRisk("STANDARD"), ["CONTRACT"]);
+});
+
+test("risk inference escalates media and persistence boundaries", () => {
+  assert.equal(inferAuditRisk(["src/transport/bo/practice-media.ts"]), "ELEVATED");
+  assert.deepEqual(passKindsForRisk("ELEVATED"), ["CONTRACT", "ADVERSARIAL"]);
+});
+
+test("risk inference makes migrations and authorization critical", () => {
+  assert.equal(inferAuditRisk(["migrations/0061_practice.sql"]), "CRITICAL");
+  assert.equal(inferAuditRisk(["src/modules/access-control/domain/permissions.ts"]), "CRITICAL");
+  assert.deepEqual(passKindsForRisk("CRITICAL"), ["CONTRACT", "ADVERSARIAL", "UNGUIDED"]);
+});
+
+test("audit result parser accepts a clean PASS", () => {
+  const result = parseAuditResult('notes\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}\n');
+  assert.deepEqual(result, { verdict: "PASS", p0: 0, p1: 0, summary: "clean" });
+});
+
+test("audit result parser fails closed on malformed or contradictory output", () => {
+  assert.throws(() => parseAuditResult("no marker"), /did not emit/);
+  assert.throws(
+    () => parseAuditResult('AUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":1,"summary":"bad"}'),
+    /PASS cannot contain/,
+  );
+});
+
+test("audit prompt explains synthetic exact-diff semantics and machine verdict", () => {
+  const prompt = buildAuditPrompt({
+    repoName: "pino-team-os",
+    featureCode: "PSP-PIANO",
+    featureId: "piano-practice",
+    candidateSha: "a".repeat(40),
+    mainSha: "b".repeat(40),
+    mergeBaseSha: "c".repeat(40),
+    risk: "ELEVATED",
+    passKind: "ADVERSARIAL",
+    authorityPaths: ["C:/audit/authority/spec.md"],
+    evidencePaths: [],
+  });
+  assert.match(prompt, /synthetic exact-diff review workspace/i);
+  assert.match(prompt, /Do not report that intentional synthetic HEAD as stale/i);
+  assert.match(prompt, /Adversarial pass:/);
+  assert.match(prompt, /AUDIT_RESULT_JSON/);
+  assert.match(prompt, /Do not use MCP, web search, or remote service state as audit authority/);
+});
