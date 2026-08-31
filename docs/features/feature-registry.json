@@ -242,13 +242,13 @@
       "specPath": "docs/features/approved/team-os-workforce-core-cutover.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/team-os-workforce-core-cutover.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/team-os-workforce-core-cutover-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
