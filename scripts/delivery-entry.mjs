@@ -9,6 +9,7 @@ import {
   escalateForEpochDrift,
   loadDriftProtocol,
 } from "./lib/drift-protocol.mjs";
+import { resolveAllowedMode, resolveImplementationAuthority } from "./lib/delivery-entry-policy.mjs";
 import { inspectCare } from "./slice-care-lib.mjs";
 
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -133,7 +134,7 @@ const staleEvidence = findStaleEvidence(checkpoint, repoName, headSha);
 const firstUnprovenGate = findFirstUnprovenGate(delivery, staleEvidence);
 const migrationHead = detectMigrationHead(worktree);
 const allowedMode = resolveAllowedMode(feature.readinessStatus);
-const implementationAuthority = resolveImplementationAuthority(feature, allowedMode);
+const implementationAuthority = resolveImplementationAuthority(feature, allowedMode, { care, drift, staleEvidence });
 const report = {
   intent: "CONTINUATION_OR_BUILD_ENTRY",
   featureCode: feature.featureCode,
@@ -273,24 +274,6 @@ function findStaleEvidence(checkpoint, repoName, currentHead) {
   return stale;
 }
 
-function resolveImplementationAuthority(feature, allowedMode) {
-  if (feature.featureKind === "LEGACY_SNAPSHOT" || feature.readinessStatus === "RECONSTRUCTED_ONLY") {
-    return {
-      status: "BLOCKED",
-      reason: "Historical/reconstructed evidence is not implementation authority; reconcile to a canonical implementation slice before material implementation.",
-    };
-  }
-  if (allowedMode === "IMPLEMENT") return { status: "AUTHORIZED", reason: "Canonical readiness permits implementation." };
-  return { status: "NOT_APPLICABLE", reason: `Current mode is ${allowedMode}; implementation authority is not being granted.` };
-}
-
-function resolveAllowedMode(readiness) {
-  if (["PROPOSAL_ONLY", "FOUNDER_REVIEW"].includes(readiness)) return "PROTOTYPE_OR_SPEC_WORK";
-  if (["APPROVED_NOT_IMPLEMENTATION_READY", "READY_WITH_PREREQUISITES"].includes(readiness)) return "SPEC_OR_PREREQUISITE_WORK";
-  if (["READY_FOR_IMPLEMENTATION", "IMPLEMENTING"].includes(readiness)) return "IMPLEMENT";
-  if (["PROD_READY"].includes(readiness)) return "RELEASE_PREP";
-  return "AUDIT_OR_RECONCILE";
-}
 function resolveLocalMain() {
   const local = git(["rev-parse", "origin/main"], { optional: true }) ?? git(["rev-parse", "main"], { optional: true });
   return /^[0-9a-f]{40}$/.test(local ?? "") ? local : null;
