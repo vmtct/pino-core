@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { claimCare, heartbeatCare, inspectCare, releaseCare } from "./slice-care-lib.mjs";
+import { careIssuesEndpoint, claimCare, heartbeatCare, inspectCare, releaseCare } from "./slice-care-lib.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const feature = { featureCode: "PSP-HOME", featureId: "piner-home-scene", domain: "PINER_SPACE" };
@@ -13,6 +13,12 @@ const feature = { featureCode: "PSP-HOME", featureId: "piner-home-scene", domain
 function store() {
   return join(mkdtempSync(join(tmpdir(), "pino-care-")), "care.json");
 }
+
+test("care lookup uses the repository Issues API instead of search indexing", () => {
+  const endpoint = careIssuesEndpoint({ careRepository: "vmtct/pino-core" });
+  assert.equal(endpoint, "repos/vmtct/pino-core/issues?state=all&per_page=100&sort=updated&direction=desc");
+  assert.doesNotMatch(endpoint, /search\/issues/);
+});
 
 test("unclaimed feature requires a project claim", () => {
   const path = store();

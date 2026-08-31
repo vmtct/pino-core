@@ -148,9 +148,7 @@ export function listCare({ root, storePath = null, offline = false }) {
     return Object.values(store.records ?? {});
   }
   if (offline) return [];
-  const query = `repo:${config.careRepository} is:issue in:title "${config.issueTitlePrefix}"`;
-  const result = ghJson(["api", "-X", "GET", "search/issues", "-f", `q=${query}`, "-f", "per_page=100"]);
-  return (result?.items ?? []).map((item) => parseCareRecord(item.body)).filter(Boolean);
+  return listCareIssues(config).map((item) => parseCareRecord(item.body)).filter(Boolean);
 }
 
 function readCareRecord({ config, featureCode, storePath, offline }) {
@@ -161,13 +159,23 @@ function readCareRecord({ config, featureCode, storePath, offline }) {
   if (offline) return { status: "OFFLINE", record: null, issueNumber: null, issueUrl: null };
   try {
     const title = `${config.issueTitlePrefix} ${featureCode}`;
-    const query = `repo:${config.careRepository} is:issue in:title "${title}"`;
-    const result = ghJson(["api", "-X", "GET", "search/issues", "-f", `q=${query}`, "-f", "per_page=20"]);
-    const issue = (result?.items ?? []).find((item) => item.title === title) ?? null;
+    const issue = listCareIssues(config).find((item) => item.title === title) ?? null;
     return { status: "PASS", record: issue ? parseCareRecord(issue.body) : null, issueNumber: issue?.number ?? null, issueUrl: issue?.html_url ?? null };
   } catch (error) {
     return { status: "UNAVAILABLE", error: error.message, record: null };
   }
+}
+
+export function careIssuesEndpoint(config) {
+  return `repos/${config.careRepository}/issues?state=all&per_page=100&sort=updated&direction=desc`;
+}
+
+function listCareIssues(config) {
+  const endpoint = careIssuesEndpoint(config);
+  const result = ghJson(["api", "-X", "GET", endpoint]);
+  return Array.isArray(result)
+    ? result.filter((item) => !item.pull_request && item.title?.startsWith(`${config.issueTitlePrefix} `))
+    : [];
 }
 
 function writeCareRecord({ config, record, issueNumber, storePath, close }) {
