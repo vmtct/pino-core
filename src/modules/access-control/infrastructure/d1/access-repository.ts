@@ -125,6 +125,15 @@ export class AccessRepository {
                  'roleId', r.id,
                  'roleKey', r.role_key,
                  'roleName', r.display_name,
+                 'roleType', r.role_type,
+                 'roleStatus', r.status,
+                 'tosApplicable', CASE
+                   WHEN r.role_type = 'system' AND r.role_key = 'founder' THEN json('true')
+                   WHEN EXISTS (
+                     SELECT 1 FROM access_role_permissions rp2
+                     JOIN access_permissions p2 ON p2.id = rp2.permission_id
+                     WHERE rp2.role_id = r.id AND p2.surface_applicability IN ('TOS','BOTH')
+                   ) THEN json('true') ELSE json('false') END,
                  'scopeType', a.scope_type,
                  'scopeId', a.scope_id,
                  'effectiveFrom', a.effective_from,
