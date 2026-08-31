@@ -193,6 +193,33 @@ describe("Pinoria Wish persistence",()=>{
     expect(owned?.total).toBe(1);expect(variant?.total).toBe(1);expect(echo?.balance).toBe(1);expect(echoLedger?.total).toBe(1);
   });
 
+  it("treats a manually granted variant as existing wearable possession for duplicate conversion",async()=>{
+    const learner=await student("Wish Manual Wardrobe Learner");
+    const actor=createCanonicalId<"access_user">();
+    await db.batch([
+      db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(actor,at,at),
+      db.prepare(`INSERT INTO pinoria_manual_wearable_variant_grants(student_profile_id,variant_id,acquisition_provenance,source_reference,granted_by_user_id,granted_at,wardrobe_version_before) VALUES(?,?,'STAFF_GRANT','wish-manual-reconcile',?,?,0)`).bind(learner,pool.commonVariant,actor,at),
+      db.prepare(`INSERT INTO pinoria_wardrobe_state(student_profile_id,version,created_at,updated_at) VALUES(?,1,?,?)`).bind(learner,at,at),
+    ]);
+    await grant(learner,1,"manual-reconcile-seed");
+
+    const result=await wish([0.99,0.99,0]).draw(context,input(learner,"e","8"));
+    expect(result.draw.pulls[0]?.grants.echo.common).toBe(1);
+
+    const wishWearable=await db.prepare(`SELECT count(*) total FROM pinoria_student_wearables WHERE student_profile_id=? AND wearable_id=?`)
+      .bind(learner,pool.common).first<{total:number}>();
+    const wishVariant=await db.prepare(`SELECT count(*) total FROM pinoria_student_wearable_variants WHERE student_profile_id=? AND variant_id=?`)
+      .bind(learner,pool.commonVariant).first<{total:number}>();
+    const manualVariant=await db.prepare(`SELECT count(*) total FROM pinoria_manual_wearable_variant_grants WHERE student_profile_id=? AND variant_id=?`)
+      .bind(learner,pool.commonVariant).first<{total:number}>();
+    const echo=await db.prepare(`SELECT balance FROM pinoria_resource_wallets WHERE student_profile_id=? AND resource_type='ECHO_COMMON'`)
+      .bind(learner).first<{balance:number}>();
+    expect(wishWearable?.total).toBe(0);
+    expect(wishVariant?.total).toBe(0);
+    expect(manualVariant?.total).toBe(1);
+    expect(echo?.balance).toBe(1);
+  });
+
   it("writes a reveal outbox projection without pity, RNG audit, or balances",async()=>{
     const learner=await student("Wish Outbox Learner");
     await grant(learner,1,"outbox-seeds");
