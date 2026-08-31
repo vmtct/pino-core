@@ -2,6 +2,7 @@
 title: Toppi Enrollment Management
 document_type: FEATURE_SPEC
 feature_id: toppi-enrollment-management
+feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
 implementation_status: PARTIAL
 foundation_review_status: COMPLETE
@@ -203,7 +204,7 @@ Logs and audit redact unnecessary child/guardian PII. Correlation/request IDs jo
 - production migration or activation as part of the governance change.
 ## Technical Readiness
 
-`PARTIAL / IMPLEMENTING`. Runtime v1 is merged and isolated-staging validated. Runtime handoff v2 is READY_FOR_CODEX for Toppi-native Session/Attendance/LearnerUnit settlement and deterministic Unit-12 completion. Deferred lifecycle/delivery slices remain required before the feature can be considered complete.
+`PARTIAL / IMPLEMENTING`. Runtime v1 is merged and isolated-staging validated. Runtime handoff v2 is READY_FOR_IMPLEMENTATION for Toppi-native Session/Attendance/LearnerUnit settlement and deterministic Unit-12 completion. Deferred lifecycle/delivery slices remain required before the feature can be considered complete.
 
 Implementation must be additive from current `main`, use a dedicated Toppi module, reference existing shared StudentProfile/Guardian identity through owning contracts, and preserve current PINO House tables/behavior.
 

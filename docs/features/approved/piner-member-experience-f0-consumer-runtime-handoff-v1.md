@@ -1,10 +1,10 @@
 ---
 title: Piner Member Experience F0 Consumer Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: piner-member-experience
 spec_status: APPROVED
 implementation_status: NOT_STARTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Piner Member Experience spec and Piner Slice F0 readiness plan
 parent_spec: docs/features/approved/piner-member-experience.md
@@ -20,11 +20,11 @@ The target loop remains:
 
 `Parent PIN -> authorized Parent/Student -> Piner Home -> Journey -> canonical next action -> owning action surface -> refresh from Core`
 
-This handoff is `READY_FOR_CODEX` after the 2026-08-29 prerequisite re-check recorded in `piner-member-experience-f0-readiness-audit-2026-08-29.md`. It authorizes F0 implementation only and does not authorize merging Piner source into the auto-deploying production `pino-web/main` branch.
+This handoff is `READY_FOR_IMPLEMENTATION` after the 2026-08-29 prerequisite re-check recorded in `piner-member-experience-f0-readiness-audit-2026-08-29.md`. It authorizes F0 implementation only and does not authorize merging Piner source into the auto-deploying production `pino-web/main` branch.
 
 ## Scope
 
-When this handoff is promoted to `READY_FOR_CODEX`, implementation may:
+When this handoff is promoted to `READY_FOR_IMPLEMENTATION`, implementation may:
 
 - expose a browser-facing Piner shell in `pino-web` for one authenticated Parent household;
 - support Parent PIN login, mandatory temporary-PIN replacement, session restore and logout through a host BFF;
@@ -297,7 +297,7 @@ The auto-deploying `pino-web/main` must not be used as the staging mechanism.
 
 Rollback before production is branch/runtime disposal. No production rollback plan is implied because production release is not authorized here.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop and report rather than invent behavior when:
 

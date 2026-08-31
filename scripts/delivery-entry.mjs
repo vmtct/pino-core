@@ -209,7 +209,7 @@ function candidateFeatures(domain, checkpoints) {
   const domainValue = domain?.toUpperCase();
   const persisted = [...checkpoints.values()].map((item) => byId.get(item.featureId)).filter(Boolean).filter((feature) => !domainValue || feature.domain === domainValue);
   if (persisted.length) return persisted.map((feature) => `${feature.featureCode} (${feature.featureId})`);
-  return features.filter((feature) => !domainValue || feature.domain === domainValue).filter((feature) => ["IMPLEMENTING", "READY_FOR_CODEX", "LOCAL_INTEGRATED"].includes(feature.readinessStatus)).map((feature) => `${feature.featureCode} (${feature.featureId})`).slice(0, 12);
+  return features.filter((feature) => !domainValue || feature.domain === domainValue).filter((feature) => ["IMPLEMENTING", "READY_FOR_IMPLEMENTATION", "LOCAL_INTEGRATED"].includes(feature.readinessStatus)).map((feature) => `${feature.featureCode} (${feature.featureId})`).slice(0, 12);
 }
 function loadCheckpoints() {
   const result = new Map();
@@ -259,8 +259,8 @@ function findStaleEvidence(checkpoint, repoName, currentHead) {
 
 function resolveAllowedMode(readiness) {
   if (["PROPOSAL_ONLY", "FOUNDER_REVIEW"].includes(readiness)) return "PROTOTYPE_OR_SPEC_WORK";
-  if (["APPROVED_NOT_HANDOFF_READY", "READY_WITH_PREREQUISITES"].includes(readiness)) return "SPEC_OR_PREREQUISITE_WORK";
-  if (["READY_FOR_CODEX", "IMPLEMENTING"].includes(readiness)) return "IMPLEMENT";
+  if (["APPROVED_NOT_IMPLEMENTATION_READY", "READY_WITH_PREREQUISITES"].includes(readiness)) return "SPEC_OR_PREREQUISITE_WORK";
+  if (["READY_FOR_IMPLEMENTATION", "IMPLEMENTING"].includes(readiness)) return "IMPLEMENT";
   if (["PROD_READY"].includes(readiness)) return "RELEASE_PREP";
   return "AUDIT_OR_RECONCILE";
 }

@@ -18,7 +18,7 @@ parent_spec: docs/features/approved/public-open-studio-acquisition.md
 
 Close the canonical storage and management design for low-friction commercial Open Studio acquisition while keeping implementation blocked until named prerequisites are ready.
 
-This document is not implementation authorization. The parent feature remains `APPROVED_NOT_HANDOFF_READY` until a final runtime handoff is promoted after prerequisite review.
+This document is not implementation authorization. The parent feature remains `APPROVED_NOT_IMPLEMENTATION_READY` until a final runtime handoff is promoted after prerequisite review.
 
 ## Greenfield authority
 
@@ -426,7 +426,7 @@ Staff-authenticated events preserve canonical User actor, target, reason/source 
 18. pino-web receives only public-safe route/registration responses;
 19. canonical flow never invokes legacy Notion booking writes.
 
-## Remaining prerequisites before READY_FOR_CODEX handoff
+## Remaining prerequisites before READY_FOR_IMPLEMENTATION handoff
 
 The storage, lifecycle, API, TOS management and greenfield bootstrap design above is closed. There is no migration-evidence prerequisite.
 
@@ -440,7 +440,7 @@ The feature remains `NOT_READY` only because of these integration prerequisites:
    - `member-authentication` must provide a usable PINO Space OTP entry before production enables `PINER_AUTH` redirect behavior;
    - route classification and the `PUBLIC_LEAD` Core runtime may be implemented/tested before that, but production must not intentionally dead-end returning families.
 
-3. **Final Codex handoff**
-   - convert this closed readiness plan into a repository-standard `CODEX_HANDOFF` after the prerequisite states above are satisfied or explicitly sliced with safe dependency boundaries.
+3. **Final implementation handoff**
+   - convert this closed readiness plan into a repository-standard `IMPLEMENTATION_HANDOFF` after the prerequisite states above are satisfied or explicitly sliced with safe dependency boundaries.
 
 No further Founder/product decision is currently required. Return to Founder only if implementation would need to change the approved one-per-week public quota, verification-vs-confirmation separation, quota release/consume behavior, first-Attendance identity doctrine, or pre-auth privacy boundary.

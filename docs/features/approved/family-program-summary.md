@@ -1,6 +1,7 @@
 ---
 title: Family Program Summary
 feature_id: family-program-summary
+feature_kind: EXPERIENCE_SLICE
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: IMPLEMENTED

@@ -2,10 +2,11 @@
 title: PINO Afterwork Experience
 document_type: FEATURE_SPEC
 feature_id: afterwork-experience
+feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: APPROVED_NOT_IMPLEMENTATION_READY
 canonical_repo: pino-core
 authority: Founder-approved v1 product and architecture authority; implementation remains blocked until deployed prototype review and registered handoff
 surfaces: pino-core, pino-team-os, pino-afterwork
@@ -512,9 +513,9 @@ Current prototype evidence:
 
 Prototype code remains mock-only: no Core/payment persistence or production deployment.
 
-**Mandatory pre-Codex gate:** before any Afterwork implementation handoff may be marked `READY_FOR_CODEX`, the Founder must be given browser-accessible review deployments for both the public `pino-afterwork` prototype and the TOS Afterwork prototype, review both surfaces, and explicitly approve the prototype experience. CI success, screenshots, PR diffs, or spec approval alone do not satisfy this gate.
+**Mandatory pre-implementation gate:** before any Afterwork implementation handoff may be marked `READY_FOR_IMPLEMENTATION`, the Founder must be given browser-accessible review deployments for both the public `pino-afterwork` prototype and the TOS Afterwork prototype, review both surfaces, and explicitly approve the prototype experience. CI success, screenshots, PR diffs, or spec approval alone do not satisfy this gate.
 
-A Founder request to revise either prototype keeps readiness at `APPROVED_NOT_HANDOFF_READY` until the revised browser prototype is reviewed and approved.
+A Founder request to revise either prototype keeps readiness at `APPROVED_NOT_IMPLEMENTATION_READY` until the revised browser prototype is reviewed and approved.
 
 ## Acceptance criteria
 
@@ -539,7 +540,7 @@ Before runtime implementation:
 - provider-neutral payment adapter contract is materialized in handoff/code interface without choosing vendor semantics in domain;
 - public catalog Media prefix receives reviewed Media/ADR extension;
 - customer performance-media privacy is either explicitly deferred or separately contracted;
-- technical handoff is registered before `READY_FOR_CODEX`.
+- technical handoff is registered before `READY_FOR_IMPLEMENTATION`.
 
 ## Non-goals
 
@@ -554,9 +555,9 @@ Before runtime implementation:
 
 ## Technical readiness
 
-Current state: **APPROVED_NOT_HANDOFF_READY**.
+Current state: **APPROVED_NOT_IMPLEMENTATION_READY**.
 
-The v1 product and architecture contract is Founder-approved. F1-F7 are complete at the specification/contract level. This does **not** authorize Codex implementation yet.
+The v1 product and architecture contract is Founder-approved. F1-F7 are complete at the specification/contract level. This does **not** authorize implementation yet.
 
 Remaining gates are execution/readiness prerequisites rather than unresolved product semantics:
 
@@ -578,4 +579,4 @@ Remaining gates are execution/readiness prerequisites rather than unresolved pro
 
 ## Registry note
 
-`afterwork-experience` is Founder-approved but intentionally remains `APPROVED_NOT_HANDOFF_READY`. No migration/runtime implementation is authorized until browser prototype review, runtime prerequisites and registered handoff are complete.
+`afterwork-experience` is Founder-approved but intentionally remains `APPROVED_NOT_IMPLEMENTATION_READY`. No migration/runtime implementation is authorized until browser prototype review, runtime prerequisites and registered handoff are complete.

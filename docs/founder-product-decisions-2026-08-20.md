@@ -14,7 +14,7 @@ authority: Founder-approved product decisions and reconciliation amendment for t
 
 Record the Founder decisions made while reviewing the current implementation sequence across Access Control, Workforce, Policy Center, and the next Learning slice.
 
-This is a narrow reconciliation amendment. It does not by itself promote any feature to `READY_FOR_CODEX`, does not authorize production, and does not replace each feature's F1-F7 review or runtime handoff.
+This is a narrow reconciliation amendment. It does not by itself promote any feature to `READY_FOR_IMPLEMENTATION`, does not authorize production, and does not replace each feature's F1-F7 review or runtime handoff.
 
 Where older documentation conflicts with the decisions below, this amendment controls until the older wording is reconciled. Existing non-conflicting contracts remain in force.
 

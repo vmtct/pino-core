@@ -26,7 +26,7 @@ IDEA
   -> FOUNDER REVIEW
   -> APPROVED SPEC
   -> TECHNICAL READINESS
-  -> READY_FOR_CODEX HANDOFF
+  -> READY_FOR_IMPLEMENTATION HANDOFF
   -> IMPLEMENTATION
   -> LOCAL INTEGRATED
   -> INDEPENDENT SPEC/CODE/TEST AUDIT
@@ -35,7 +35,7 @@ IDEA
   -> PRODUCTION + VERIFICATION
 ```
 
-A prototype is product evidence, not implementation authority. Findings discovered in a local prototype must be reconciled into the canonical spec before the handoff may become `READY_FOR_CODEX`.
+A prototype is product evidence, not implementation authority. Findings discovered in a local prototype must be reconciled into the canonical spec before the handoff may become `READY_FOR_IMPLEMENTATION`.
 
 ## Three layers of authority
 
@@ -53,15 +53,15 @@ Answers **whether the approved behavior can be implemented safely against the cu
 
 Technical review closes implementation details such as module boundaries, persistence constraints, concurrency boundaries, dependencies, migration ordering, stable errors, and integration prerequisites. It must not silently invent new product behavior.
 
-If technical review discovers a Founder/business decision, the feature returns to Founder review rather than letting Codex choose.
+If technical review discovers a Founder/business decision, the feature returns to Founder review rather than letting an implementation agent choose.
 
-### 3. Codex Handoff
+### 3. Implementation Handoff
 
 Answers **exactly what an implementation agent may build now**.
 
-A handoff is subordinate to the approved parent spec. If the handoff conflicts with the approved parent, the parent wins and Codex stops rather than weakening the contract.
+A handoff is subordinate to the approved parent spec. If the handoff conflicts with the approved parent, the parent wins and implementation agent stops rather than weakening the contract.
 
-`handoff_status: READY_FOR_CODEX` authorizes implementation only. It never authorizes production deployment.
+`handoff_status: READY_FOR_IMPLEMENTATION` authorizes implementation only. It never authorizes production deployment.
 
 ## Platform Foundations gate
 
@@ -94,10 +94,12 @@ specStatus
 implementationStatus
 governanceMode
 foundationReviewStatus
+featureKind
 readinessStatus
 handoffPath / handoffStatus when applicable
 dependencies
 surfaces
+scopeParentFeatureId / supersededByFeatureIds / overlapsWithFeatureIds / scopeNote when applicable
 ```
 
 Rules:
@@ -110,9 +112,21 @@ Rules:
 - every material feature document under approved/current/proposals must be represented by the registry either as a primary spec, supplement, or handoff;
 - `APPROVED` does not imply implemented;
 - `IMPLEMENTED` does not imply Founder-approved future behavior;
-- `READY_FOR_CODEX` requires an approved parent spec and an implementation handoff;
+- `READY_FOR_IMPLEMENTATION` requires an approved parent spec and an implementation handoff;
 - `PROD_READY` requires implementation + validation/audit evidence and must never be inferred from a merged PR alone;
 - registry entries must not point to branch-only URLs or local filesystem paths; canonical evidence is repository-relative.
+
+## Feature scope taxonomy
+
+Feature scope is independent from readiness. Every registry entry declares a `featureKind` from `docs/features/feature-taxonomy.md`. Integration and experience slices may compose domain capabilities but never become duplicate semantic owners merely because they touch the same UI or runtime path.
+
+When scopes intentionally touch, the registry records parent, supersession, or symmetric overlap relationships. Dependencies describe required contracts; scope relationships describe naming/ownership boundaries.
+
+Legacy snapshots are evidence only. Integration slices own cutover/rollout coordination only. Future aggregates remain proposal authority until narrower existing capabilities are explicitly reconciled.
+
+## Terminology migration
+
+Governance v3 is implementation-agent neutral. `READY_FOR_IMPLEMENTATION` and `IMPLEMENTATION_HANDOFF` are the only canonical current terms. Historical branches, issues, or immutable evidence may still contain `READY_FOR_CODEX` / `CODEX_HANDOFF`; treat those only as deprecated terminology aliases, never as newer readiness evidence or a requirement to use Codex.
 
 ## Standard readiness states
 
@@ -121,9 +135,9 @@ The registry uses these delivery meanings:
 - `PROPOSAL_ONLY` — discussion/design may continue; not implementation authority.
 - `RECONSTRUCTED_ONLY` — documents current behavior; future change still needs approval.
 - `FOUNDER_REVIEW` — product/UX decision remains open.
-- `APPROVED_NOT_HANDOFF_READY` — product behavior approved; technical package incomplete.
+- `APPROVED_NOT_IMPLEMENTATION_READY` — product behavior approved; technical package incomplete.
 - `READY_WITH_PREREQUISITES` — technical contract is sound but named prerequisite runtime/contract must land first.
-- `READY_FOR_CODEX` — implementation may begin against the named handoff.
+- `READY_FOR_IMPLEMENTATION` — implementation may begin against the named handoff.
 - `IMPLEMENTING` — code work is active; production remains unauthorized.
 - `LOCAL_INTEGRATED` — implementation has passed local integrated validation.
 - `STAGING_READY` — independent audit and required non-production validation are ready/complete as defined by the feature.
@@ -134,7 +148,7 @@ A feature may skip staging when its approved risk/rollout contract says staging 
 
 ## Handoff standard
 
-A `READY_FOR_CODEX` handoff must contain enough information that a fresh implementation agent does not need to invent architecture. At minimum it must cover:
+A `READY_FOR_IMPLEMENTATION` handoff must contain enough information that a fresh implementation agent does not need to invent architecture. At minimum it must cover:
 
 - approved parent spec and authority precedence;
 - exact scope and non-goals;
@@ -151,13 +165,13 @@ A `READY_FOR_CODEX` handoff must contain enough information that a fresh impleme
 - required automated tests;
 - repository-standard validation commands;
 - rollout/rollback or migration safety implications where relevant;
-- explicit Codex stop/no-go conditions;
+- explicit implementation agent stop/no-go conditions;
 - Definition of Done;
 - independent spec/code/test audit requirement.
 
 Use `docs/features/HANDOFF_TEMPLATE.md` for new handoffs.
 
-## Codex command rule
+## Implementation agent command rule
 
 Founder prompts may remain product-language instructions such as “implement Access Control slice 1”. The coding agent must resolve that request through repository governance before editing code:
 
@@ -168,11 +182,11 @@ Founder instruction
   -> approved feature spec
   -> platform-foundations.md
   -> relevant ADRs
-  -> READY_FOR_CODEX handoff
+  -> READY_FOR_IMPLEMENTATION handoff
   -> current source/migrations/tests
 ```
 
-If no registry entry or approved/handoff evidence exists for a material behavior change, Codex stops at proposal/prototype work instead of inventing runtime behavior.
+If no registry entry or approved/handoff evidence exists for a material behavior change, implementation agent stops at proposal/prototype work instead of inventing runtime behavior.
 
 ## CI enforcement
 
@@ -184,7 +198,7 @@ The verifier checks at least:
 - referenced spec/supplement/handoff files exist;
 - registry spec/implementation statuses match document frontmatter;
 - approved standard-v1 features have completed foundation review evidence;
-- a `READY_FOR_CODEX` feature has an approved parent spec and a ready handoff;
+- a `READY_FOR_IMPLEMENTATION` feature has an approved parent spec and a ready handoff;
 - required handoff sections exist;
 - dependency feature IDs resolve;
 - no unregistered material feature Markdown appears under approved/current/proposals;
@@ -239,7 +253,7 @@ The reviewer reports unresolved P0/P1 security, correctness, or spec drift inste
 None of the following alone authorizes production:
 
 - `APPROVED` spec;
-- `READY_FOR_CODEX` handoff;
+- `READY_FOR_IMPLEMENTATION` handoff;
 - green CI;
 - merged implementation PR;
 - successful local prototype;

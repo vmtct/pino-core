@@ -2,6 +2,7 @@
 title: Feature name
 document_type: FEATURE_SPEC
 feature_id: replace-me
+feature_kind: PRODUCT_CAPABILITY
 spec_status: PROPOSED
 implementation_status: NOT_STARTED
 foundation_review_status: NOT_STARTED
@@ -14,6 +15,10 @@ code_modules:
 ---
 
 # Feature name
+
+## Scope classification
+
+Choose one canonical `featureKind` from `docs/features/feature-taxonomy.md`. If this feature composes, supersedes, or intentionally overlaps another feature, record the relationship in the registry and explain the ownership boundary here.
 
 ## Intent
 
@@ -156,7 +161,7 @@ What this feature explicitly does not own.
 
 ## Technical Readiness
 
-Before `READY_FOR_CODEX`, identify runtime dependencies, unresolved blockers, required ADR changes, and whether a separate handoff is needed. If technical review reveals a new Founder/business decision, return to Founder review rather than letting the implementation agent decide.
+Before `READY_FOR_IMPLEMENTATION`, identify runtime dependencies, unresolved blockers, required ADR changes, and whether a separate handoff is needed. If technical review reveals a new Founder/business decision, return to Founder review rather than letting the implementation agent decide.
 
 ## Related
 

@@ -1,6 +1,7 @@
 ---
 title: Member Content Access
 feature_id: member-content-access
+feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: IMPLEMENTED

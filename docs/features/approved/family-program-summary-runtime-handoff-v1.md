@@ -1,10 +1,10 @@
 ---
 title: Family Program Summary Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: family-program-summary
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: F0 private read implementation handoff subordinate to Family Program Summary
 parent_spec: docs/features/approved/family-program-summary.md
@@ -22,7 +22,7 @@ Target flow:
 
 ## Scope
 
-Codex may implement:
+Implementation agent may implement:
 
 1. a `family-program-summary` read service;
 2. a typed family-safe projection DTO;
@@ -156,7 +156,7 @@ node scripts/verify-module-boundaries.mjs
 
 No data rollback exists because this slice writes no business state. Source rollback is sufficient.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop rather than expand scope if implementation would require:
 

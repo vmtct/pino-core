@@ -1,6 +1,7 @@
 ---
-title: Membership Continuity
+title: Legacy Snapshot — Membership Continuity
 feature_id: membership-continuity
+feature_kind: LEGACY_SNAPSHOT
 document_type: FEATURE_SPEC
 spec_status: SUPERSEDED
 implementation_status: NOT_STARTED

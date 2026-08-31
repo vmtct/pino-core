@@ -1,5 +1,6 @@
 ---
-title: Syllabus
+title: Legacy Snapshot — Syllabus
+feature_kind: LEGACY_SNAPSHOT
 spec_status: SUPERSEDED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core

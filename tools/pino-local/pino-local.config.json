@@ -127,9 +127,9 @@
       "branch": "prototype/afterwork-v0",
       "route": "/",
       "port": 3003,
-      "badge": "PROTOTYPE / APPROVED_NOT_HANDOFF_READY",
+      "badge": "PROTOTYPE / APPROVED_NOT_IMPLEMENTATION_READY",
       "featureId": "afterwork-experience",
-      "governanceReadiness": "APPROVED_NOT_HANDOFF_READY"
+      "governanceReadiness": "APPROVED_NOT_IMPLEMENTATION_READY"
     },
     {
       "key": "afterwork-ops",
@@ -138,9 +138,9 @@
       "branch": "prototype/afterwork-ops-v0",
       "route": "/afterwork-prototype",
       "port": 3005,
-      "badge": "PROTOTYPE / APPROVED_NOT_HANDOFF_READY",
+      "badge": "PROTOTYPE / APPROVED_NOT_IMPLEMENTATION_READY",
       "featureId": "afterwork-experience",
-      "governanceReadiness": "APPROVED_NOT_HANDOFF_READY"
+      "governanceReadiness": "APPROVED_NOT_IMPLEMENTATION_READY"
     }
   ]
 }

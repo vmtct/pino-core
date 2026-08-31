@@ -1,6 +1,7 @@
 ---
 title: Recurring Learning Commercial Spine
 feature_id: recurring-learning-commercial-spine
+feature_kind: FOUNDATION
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
@@ -217,7 +218,7 @@ Current learner/delivery D1 rows are Founder-approved mock/dev and may be erased
 
 ## Technical readiness
 
-`READY_FOR_CODEX`. The registered runtime handoff and shared technical-readiness plan define module/persistence ownership, exact lifecycle and movement rules, DOB precision, Specialty Entitlement, transaction/idempotency, permissions, Policy payload, errors/audit, destructive migration boundaries, tests, and rollout verification. Runtime remains `NOT_STARTED`.
+`READY_FOR_IMPLEMENTATION`. The registered runtime handoff and shared technical-readiness plan define module/persistence ownership, exact lifecycle and movement rules, DOB precision, Specialty Entitlement, transaction/idempotency, permissions, Policy payload, errors/audit, destructive migration boundaries, tests, and rollout verification. Runtime remains `NOT_STARTED`.
 
 ## Technical materialization amendments
 

@@ -1,6 +1,7 @@
 ---
 title: Participation Attendance Visit and Classroom Diary
 feature_id: participation-attendance-visit-diary
+feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: IMPLEMENTED

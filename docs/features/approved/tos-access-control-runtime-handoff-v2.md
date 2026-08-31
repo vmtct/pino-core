@@ -1,10 +1,10 @@
 ---
 title: TOS Access Control Runtime Handoff v2
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: tos-access-control
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Technical implementation handoff subordinate to Founder-approved Access Control, Team Surface Entitlements, and Greenfield Bootstrap contracts; introduces no new product semantics
 parent_spec: docs/features/approved/tos-access-control.md
@@ -61,7 +61,7 @@ Observed production reconciliation evidence for this repair is 32 governed sourc
 | `session.evidence.submit` | session | TOS | all v1 scopes | `docs/features/approved/tos-access-control.md` registry contract; feature runtime remains separately governed |
 | `student.profile.view` | student | BOTH | all v1 scopes | `docs/features/approved/tos-access-control.md` registry contract; feature runtime remains separately governed |
 
-All 32 definitions have approved authority as canonical permission metadata. Registration does not promote deferred feature runtime to `READY_FOR_CODEX` and grants no User or custom role by itself.
+All 32 definitions have approved authority as canonical permission metadata. Registration does not promote deferred feature runtime to `READY_FOR_IMPLEMENTATION` and grants no User or custom role by itself.
 
 ## Implementation checkpoint — 2026-08-20
 
@@ -90,7 +90,7 @@ This checkpoint narrows readiness only; it does not weaken the approved Definiti
 
 ## Purpose
 
-Give a fresh Codex implementation agent one executable greenfield sequence for approved Access Control v1 without importing obsolete staff-migration, dual-auth, or single-surface TOS assumptions.
+Give a fresh implementation agent one executable greenfield sequence for approved Access Control v1 without importing obsolete staff-migration, dual-auth, or single-surface TOS assumptions.
 
 The approved parent specs are authoritative. If this handoff conflicts with them, stop and follow the newest Founder-approved parent/amendment contract.
 
@@ -391,7 +391,7 @@ Implement and validate locally first. Verify the new Founder BO path and staff T
 
 Custom-domain/DNS activation for `tos.pinohouse.art` and `bo.pinohouse.art` is a separate explicit release/configuration action.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop and report rather than invent behavior if:
 

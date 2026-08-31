@@ -11,12 +11,13 @@ Before changing architecture or business behavior, read:
 3. `docs/architecture.md`
 4. `docs/platform-foundations.md`
 5. `docs/feature-governance.md`
-6. `docs/founder-delivery-entry-contract.md`
-7. `docs/features/feature-registry.json` and `docs/features/INDEX.md`
-8. the relevant feature spec in `docs/features/`
-9. relevant accepted ADRs in `docs/adr/`
-10. the referenced Codex handoff when the registry says `READY_FOR_CODEX`
-11. relevant module source, migrations, and tests
+6. `docs/features/feature-taxonomy.md`
+7. `docs/founder-delivery-entry-contract.md`
+8. `docs/features/feature-registry.json` and `docs/features/INDEX.md`
+9. the relevant feature spec in `docs/features/`
+10. relevant accepted ADRs in `docs/adr/`
+11. the referenced implementation handoff when the registry says `READY_FOR_IMPLEMENTATION`
+12. relevant module source, migrations, and tests
 
 For the current Team Platform implementation sequence, also read `docs/founder-product-decisions-2026-08-20.md`. It is the Founder-approved reconciliation amendment for Founder participation in TOS, the confirmed Workforce business baseline, Policy Center placement in BO, and the later Learning / Journal / Achievement review gate. Where older wording conflicts with that amendment, stop and reconcile rather than following the stale wording.
 
@@ -42,7 +43,7 @@ Care ownership is coordination metadata only. It never changes product/domain au
 
 For any material business-behavior implementation, resolve a canonical `featureCode` + `featureId` in `docs/features/feature-registry.json` before editing runtime code. `featureCode` is operator vocabulary; `featureId` remains machine identity.
 
-- `READY_FOR_CODEX` — implementation may begin against the registered approved spec + handoff.
+- `READY_FOR_IMPLEMENTATION` — implementation may begin against the registered approved spec + handoff.
 - `READY_WITH_PREREQUISITES` — do not start the blocked runtime slice until named prerequisites reach the required state.
 - `PROPOSAL_ONLY` — proposal/prototype work only; do not create canonical runtime behavior.
 - `RECONSTRUCTED_ONLY` — current-state evidence only; not future implementation authority.
@@ -166,7 +167,7 @@ For architecture-affecting or business-behavior work:
 5. complete or verify the Platform Foundations Review;
 6. classify F6 decisions and read Policy Center authority when business policy is involved;
 7. identify the current ADR/invariant;
-8. when runtime implementation is requested, require a registered `READY_FOR_CODEX` handoff;
+8. when runtime implementation is requested, require a registered `READY_FOR_IMPLEMENTATION` handoff;
 9. implement only approved behavior (or explicit current Founder instruction that is reconciled into the spec before canonical implementation);
 10. update tests and migrations as required;
 11. update feature/architecture docs and registry state in the same change when system behavior/readiness changes;

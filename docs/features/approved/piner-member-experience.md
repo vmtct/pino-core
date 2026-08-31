@@ -1,11 +1,12 @@
 ---
 title: Piner Member Experience
 feature_id: piner-member-experience
+feature_kind: EXPERIENCE_SLICE
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Founder-approved Piner learner and Parent product-shell contract
 surfaces: piner, pino-core, pino-team-os, pino-web

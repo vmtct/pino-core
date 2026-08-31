@@ -1,10 +1,10 @@
 ---
 title: Workforce Weekly Shift Planning Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: workforce-weekly-shift-planning
 spec_status: APPROVED
 implementation_status: PARTIAL
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Workforce Weekly Shift Planning spec
 parent_spec: docs/features/approved/workforce-weekly-shift-planning.md
@@ -90,7 +90,7 @@ Team: repository lint/type/test/build validation plus independent exact-diff PRE
 
 Core and Team merge/release are separate gates. Core change is additive and migration-free. Production rollout must promote exact Core support before the dependent Team artifact. Do not mutate real Staff assignments for smoke without explicit safe-fixture authority. Existing BO/TOS Cloudflare Access remains unchanged.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop for any need to introduce Publish Week, TE monthly planning, CoverageDemand/policy compilation, Room/capability matching, new D1 schema, new assignment lifecycle/status, auto-scheduling, Staff absence/support semantics, auth redesign, or ungoverned production mutation.
 

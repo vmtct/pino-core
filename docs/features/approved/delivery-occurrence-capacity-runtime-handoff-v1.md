@@ -1,10 +1,10 @@
 ---
 title: Delivery Occurrence Capacity Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: delivery-occurrence-capacity
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Delivery Calendar Occurrence and Capacity feature
 parent_spec: docs/features/approved/delivery-occurrence-capacity.md
@@ -147,7 +147,7 @@ Run full `npm run verify`, fresh isolated migration chain, exact schema/rebase f
 
 Slice A is first and must be independently reviewed. Cutover requires exact-environment preflight, backup, maintenance/traffic plan, preserved-platform verification, post-migration integrity/count checks, and explicit production authorization. Reverse semantic migration is not promised.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop on unexpected preserved dependencies/triggers; environment drift; ambiguous Syllabus Specialty linkage; need for multi-weekday recurrence, generic resource engine, persisted projections, hard-capacity bypass, Workforce authority change, new policy semantics, or any remote mutation without approval.
 

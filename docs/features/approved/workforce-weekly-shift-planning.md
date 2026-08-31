@@ -2,6 +2,7 @@
 title: Workforce Weekly Shift Planning
 document_type: FEATURE_SPEC
 feature_id: workforce-weekly-shift-planning
+feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE

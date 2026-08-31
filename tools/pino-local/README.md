@@ -92,7 +92,7 @@ Founder intent
 → Founder review
 → APPROVED spec
 → technical readiness
-→ READY_FOR_CODEX handoff
+→ READY_FOR_IMPLEMENTATION handoff
 → implementation
 → local integrated verification
 → independent spec/code/test audit

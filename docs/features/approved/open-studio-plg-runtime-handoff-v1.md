@@ -1,10 +1,10 @@
 ---
 title: Open Studio PLG Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: open-studio-plg
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Open Studio Universal PLG feature
 parent_spec: docs/features/approved/open-studio-plg.md
@@ -118,7 +118,7 @@ Run full `npm run verify`, fresh migrations, feature validators, and Open Studio
 
 Slice E follows A-D dependencies and empty/rebased mock state. Cutover requires policy seeds separately approved, public anti-abuse verification, no old route/table reads, integrity/preservation checks, and independent audit. Production backup/traffic steps need separate authority.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if Syllabus cannot deterministically resolve Path/Specialty; prerequisites are absent; implementation needs old Explore/Trial semantics, fake identity, Pass as currency, hard-capacity bypass, a new experience enum/policy payload, or non-atomic/multi-database work.
 

@@ -1,11 +1,12 @@
 ---
 title: Piner Home Scene
 feature_id: piner-home-scene
+feature_kind: EXPERIENCE_SLICE
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_CODEX
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Founder-approved future Piner Home projection and prioritization contract
 surfaces: piner, pino-core, pino-team-os

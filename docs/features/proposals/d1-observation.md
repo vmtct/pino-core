@@ -1,5 +1,6 @@
 ---
 title: D1 First Observation
+feature_kind: FOUNDATION
 spec_status: PROPOSED
 implementation_status: NOT_STARTED
 canonical_repo: pino-core

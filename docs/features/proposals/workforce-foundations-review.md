@@ -18,7 +18,7 @@ related_specs:
 
 Apply the PINO Platform Foundations Contract to Workforce before runtime implementation begins.
 
-This document does not replace the three existing Workforce proposals. It consolidates their cross-cutting implications, records Founder-confirmed operating decisions, and makes unresolved architecture/product questions visible rather than allowing Codex to infer them during implementation.
+This document does not replace the three existing Workforce proposals. It consolidates their cross-cutting implications, records Founder-confirmed operating decisions, and makes unresolved architecture/product questions visible rather than allowing an implementation agent to infer them during implementation.
 
 ## Founder-confirmed operating baseline
 
@@ -245,7 +245,7 @@ Manager planner mutations should use an explicit stale-write strategy, for examp
 
 ### F4 blockers
 
-Before Codex implementation, schema/API design must decide:
+Before implementation, schema/API design must decide:
 
 - aggregate/version field used for stale-edit detection;
 - canonical idempotency contract for publish/assignment/absence/support commands;

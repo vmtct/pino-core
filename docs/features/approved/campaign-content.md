@@ -1,11 +1,12 @@
 ---
 title: Campaign Content
 feature_id: campaign-content
+feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: APPROVED_NOT_IMPLEMENTATION_READY
 canonical_repo: pino-core
 authority: Founder-approved shared campaign identity, publication, placement, and Founder access contract
 surfaces: piner, pino-core, pino-team-os, pino-web

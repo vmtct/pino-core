@@ -1,11 +1,12 @@
 ---
 title: Learner Collection
 feature_id: learner-collection
+feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_HANDOFF_READY
+readiness_status: APPROVED_NOT_IMPLEMENTATION_READY
 canonical_repo: pino-core
 authority: Founder-approved learner-facing Collection, publication, retention, and curation boundary
 surfaces: piner, pino-core, pino-team-os
@@ -330,7 +331,7 @@ COMPLETE in product contract. Stable authorization, entitlement, media/source, d
 
 ## Technical Readiness
 
-Approved product/domain behavior is **not yet READY_FOR_CODEX**.
+Approved product/domain behavior is **not yet READY_FOR_IMPLEMENTATION**.
 
 A technical handoff must define canonical entities/IDs, current-main Evidence/Media/Journey integration, publication/retention persistence, entitlement/visibility decision contract, privacy dependency, revisions/idempotency/transactions, audit events, Piner read model, TOS permission-registry wiring, and migration/import strategy.
 

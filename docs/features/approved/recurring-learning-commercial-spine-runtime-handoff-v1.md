@@ -1,10 +1,10 @@
 ---
 title: Recurring Learning Commercial Spine Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: recurring-learning-commercial-spine
 spec_status: APPROVED
 implementation_status: NOT_STARTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Recurring Learning Commercial Spine
 parent_spec: docs/features/approved/recurring-learning-commercial-spine.md
@@ -119,7 +119,7 @@ Run full `npm run verify`, fresh isolated migrations, feature-contract validatio
 
 Follow Slice B after verified Slice A. No traffic cutover until schema, catalog, occurrence/capacity dependencies, preserved-platform checks, and independent audit pass. Pre-production rollback is branch/database reset; destructive production rollback requires the separately approved backup/restore plan.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if exact target D1 differs from reviewed destructive assumptions; Slice A contracts are unavailable; implementation needs service end/time-only extension, cross-Path carry, regular Booking, generic entitlement, new policy payload, or non-atomic multi-database work; or permission/surface metadata cannot be registered canonically.
 

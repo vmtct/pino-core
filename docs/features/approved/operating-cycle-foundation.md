@@ -2,6 +2,7 @@
 title: Operating Cycle Foundation
 document_type: FEATURE_SPEC
 feature_id: operating-cycle-foundation
+feature_kind: FOUNDATION
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE

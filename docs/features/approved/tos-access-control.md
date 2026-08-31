@@ -1,5 +1,6 @@
 ---
-title: TOS Access Control Foundation
+title: TOS Access Control
+feature_kind: FOUNDATION
 spec_status: APPROVED
 implementation_status: PARTIAL
 canonical_repo: pino-core
@@ -539,7 +540,7 @@ At minimum:
 
 ## Implementation Sequence / Migration Safety
 
-Codex implementation should proceed in a sequence that never relies on a temporary security bypass:
+implementation should proceed in a sequence that never relies on a temporary security bypass:
 
 1. add canonical Access Control persistence and migrations in pino-core;
 2. add permission registry and protected Founder bootstrap strategy;

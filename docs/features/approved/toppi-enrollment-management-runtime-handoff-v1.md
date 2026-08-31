@@ -1,6 +1,6 @@
 ---
 title: Toppi Enrollment Management Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: toppi-enrollment-management
 spec_status: APPROVED
 implementation_status: PARTIAL
@@ -223,7 +223,7 @@ The v1 slice introduces no new generic policy engine. Renewal/seat-continuity gr
 ## Validation commands
 
 Run `npm run verify`, fresh isolated migrations, feature-contract verification, Toppi domain/application/integration tests, and BO private-transport tests. Do not run production D1 or production deployment commands under this handoff alone.
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if implementation would require reusing PINO House Subscription/Enrollment tables as Toppi authority, creating duplicate child learner identity, changing the two-Program/12-unit/deterministic-Level semantics, inventing competency gating, bypassing guardian eligibility, adding an unapproved policy payload, querying another module's adapter directly, or mutating shared/staging/production data before reviewed migration readiness.
 

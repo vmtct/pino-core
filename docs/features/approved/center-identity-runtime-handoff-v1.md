@@ -1,8 +1,10 @@
 ---
 title: Center Identity Runtime Handoff v1
+document_type: IMPLEMENTATION_HANDOFF
+feature_id: center-identity
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to approved Center Identity Foundation
 related_specs:
@@ -220,7 +222,7 @@ No user-facing Center mutation exists in v1.
 
 Initial controlled bootstrap/seed does not require a new generic privileged audit workflow beyond repository migration/bootstrap provenance.
 
-If Codex adds any runtime user-triggered Center mutation, that is scope expansion: stop and request architecture review because Access Control + audit + concurrency semantics are then required.
+If an implementation agent adds any runtime user-triggered Center mutation, that is scope expansion: stop and request architecture review because Access Control + audit + concurrency semantics are then required.
 
 ## Required tests
 

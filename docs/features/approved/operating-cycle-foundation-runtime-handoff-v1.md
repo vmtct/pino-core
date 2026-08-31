@@ -1,10 +1,10 @@
 ---
 title: Operating Cycle Foundation Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: operating-cycle-foundation
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Operating Cycle Foundation
 parent_spec: docs/features/approved/operating-cycle-foundation.md
@@ -80,7 +80,7 @@ Run `npm run verify`, a fresh isolated local D1 migration apply, and an independ
 
 This is additive local code/schema only. Rollback before production is branch removal; production rollout is explicitly unauthorized.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Stop if implementation requires a status lifecycle, update/delete semantics, protected transport, closed rhythm enum, overlap exception, legacy import, downstream behavior, or production mutation not approved in the parent spec.
 

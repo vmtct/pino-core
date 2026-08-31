@@ -1,10 +1,10 @@
 ---
 title: Member Content Access Runtime Handoff v1
-document_type: CODEX_HANDOFF
+document_type: IMPLEMENTATION_HANDOFF
 feature_id: member-content-access
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
-handoff_status: READY_FOR_CODEX
+handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Member Content Access feature
 parent_spec: docs/features/approved/member-content-access.md
@@ -120,7 +120,7 @@ Run full `npm run verify`, fresh migrations, feature validators, and member-cont
 
 Slice D follows A-C. Catalog/profile seed data requires separate exact review; absence of unapproved milestone labels is a gate. Cutover requires no legacy Trial/content-access reads, safe Media authorization, preserved learning truth, and independent audit. Production backup/traffic authorization is separate.
 
-## Codex stop conditions
+## Implementation stop conditions
 
 Do not seed unapproved Khởi Hành or Chuyên Đề milestone names; their absence does not block schema/evaluator implementation. Stop only the affected seed portion if a task explicitly requires complete named seed content. Also stop for ambiguous Syllabus/Specialty/Media resolution, recommendation automation, generic rules, client masking of paid originals, physical Open Studio entitlement, new Policy fields, or non-atomic/multi-database work.
 

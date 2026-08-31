@@ -1,5 +1,6 @@
 ---
-title: Parent / Student Identity & Trial
+title: Legacy Snapshot — Parent/Student Identity & Trial
+feature_kind: LEGACY_SNAPSHOT
 spec_status: SUPERSEDED
 implementation_status: PARTIAL
 canonical_repo: pino-core

@@ -3,6 +3,7 @@ title: Delivery Entry Governance
 document_type: FEATURE_SPEC
 feature_code: PLT-ENTRY
 feature_id: delivery-entry-governance
+feature_kind: GOVERNANCE
 domain: PLATFORM
 spec_status: APPROVED
 implementation_status: IMPLEMENTED

@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import test from 'node:test';
+
+function run(...args) {
+  return spawnSync(process.execPath, ['scripts/slices.mjs', '--offline', ...args], { encoding:'utf8' });
+}
+
+test('pino:slices exposes the full canonical registry in agent-neutral terms', () => {
+  const result = run('--json');
+  assert.equal(result.status, 0, result.stderr);
+  const rows = JSON.parse(result.stdout);
+  assert.equal(rows.length, 48);
+  assert.ok(rows.every((row) => row.featureKind));
+  assert.ok(rows.every((row) => !/CODEX/.test(row.readinessStatus)));
+});
+
+test('pino:slices exposes overlap relations for operator review', () => {
+  const result = run('--domain','WORKFORCE','--json');
+  assert.equal(result.status, 0, result.stderr);
+  const rows = JSON.parse(result.stdout);
+  const cut = rows.find((row) => row.featureCode === 'WFM-CUT');
+  assert.match(cut.relations, /overlap:WFM-STAFF,WFM-SHIFT,WFM-TIME/);
+  const legacy = rows.find((row) => row.featureCode === 'PNR-ACT');
+  assert.equal(legacy, undefined);
+});
