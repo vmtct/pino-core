@@ -3,9 +3,9 @@ title: Workforce Team OS Integration Cutover
 feature_id: team-os-workforce-core-cutover
 feature_kind: INTEGRATION_SLICE
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 surfaces: pino-core, pino-team-os
 ---
@@ -79,3 +79,11 @@ founder_layout_review: APPROVED
 - Unrelated Notion-backed domains remain untouched.
 - Access Control remains `PARTIAL` while the separately required BO Access administration UI is absent.
 - No production deployment, shared D1 mutation, or policy-data seed is part of this feature.
+## Integration Evidence — 2026-08-31
+
+- `pino-core` issue #397 proved the full synthetic TOS Workforce lifecycle on staging from source `b15e2012cbdbd3cb6fed9e89c47189526b56b395`: canonical identity, PIN rotation, self profile, assignment read, Availability draft/submit, Check-in/Check-out, history, selector-injection denial, Access reconciliation, and Team staging reads all PASS.
+- The WFM-relevant Core runtime diff from that proven source through current main `581bfff36fe48717351c8db7d6290fac586d32de` is empty.
+- `pino-team-os` issue #261 deployed current Team main `8408fb60fc7299790c094e17e5db81793ce668b9` to `pino-team-os-staging`; Workforce BO/API plus Staff login/PIN-change smoke PASS, with production untouched.
+- Current Team main local verification passes lint (warnings only), typecheck, 160/160 tests, and production build.
+- Core full `npm run verify` passed on `594b6af` with 97/97 Vitest files and 713/713 tests; after reconciling current main `581bfff`, feature-contracts, typecheck, and targeted Workforce transport/identity/timekeeping tests pass 22/22.
+- The original Core and Team cutover commits are patch-equivalent to main; the stale source branches are not merge inputs.

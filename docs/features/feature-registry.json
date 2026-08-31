@@ -242,13 +242,13 @@
       "specPath": "docs/features/approved/team-os-workforce-core-cutover.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/team-os-workforce-core-cutover.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/team-os-workforce-core-cutover-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
@@ -1334,10 +1334,11 @@
       "specPath": "docs/features/proposals/workforce-staff-onboarding.md",
       "supplementalPaths": [
         "docs/reviews/workforce-staff-onboarding-discovery-2026-08-26.md",
-        "docs/reviews/workforce-staff-onboarding-implementation-2026-08-26.md"
+        "docs/reviews/workforce-staff-onboarding-implementation-2026-08-26.md",
+        "docs/features/audits/workforce-staff-onboarding-staging-readiness-audit-2026-08-31.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -1349,7 +1350,7 @@
         "docs/features/approved/tos-access-control.md",
         "docs/adr/0025-greenfield-workforce-identity-and-staff-records.md"
       ],
-      "readinessStatus": "IMPLEMENTING",
+      "readinessStatus": "STAGING_READY",
       "handoffPath": "docs/features/approved/workforce-staff-onboarding-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
@@ -1372,7 +1373,8 @@
       ],
       "featureCode": "WFM-ONB",
       "domain": "WORKFORCE",
-      "featureKind": "PRODUCT_CAPABILITY"
+      "featureKind": "PRODUCT_CAPABILITY",
+      "validationEvidencePath": "docs/features/audits/workforce-staff-onboarding-staging-readiness-audit-2026-08-31.md"
     },
     {
       "featureId": "toppi-enrollment-management",

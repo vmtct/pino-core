@@ -4,9 +4,9 @@ document_type: FEATURE_SPEC
 feature_id: workforce-staff-onboarding
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: IMPLEMENTING
+readiness_status: STAGING_READY
 canonical_repo: pino-core
 authority: Founder-approved direct implementation authority
 surfaces: pino-core, pino-team-os
@@ -15,6 +15,12 @@ code_modules: workforce, access-control, BO administration
 ---
 
 # Workforce Staff Onboarding
+
+## Staging readiness checkpoint — 2026-08-31
+
+Fresh current-main reconciliation confirms the full v1 implementation is present across Core and Team and has passed the required non-production validation. The staging-readiness audit records no unresolved P0/P1 drift.
+
+The canonical state is now `IMPLEMENTED` / `STAGING_READY`. This does **not** authorize production migration, deployment, real Staff provisioning, or Cloudflare Access policy changes. `PROD_READY` remains a separate explicit release gate.
 
 ## Implementation checkpoint — 2026-08-26
 
