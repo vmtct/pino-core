@@ -1,0 +1,113 @@
+name: Pinoria Wish Zero Seed Staging Reconcile
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: pinoria-wish-zero-seed-staging-reconcile
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.event.issue.title == '[GPT] Pinoria Wish zero-seed staging reconcile' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      D1_DATABASE_ID: a1eb92f1-66b8-4f03-a01b-73dfec1480f4
+    steps:
+      - name: Validate governed staging request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_ZERO_SEED_STAGING: **REJECTED**\n\n$1\n\nNo staging mutation was authorized. Production was not accessed."
+            exit 1
+          }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail "Issue body must contain exactly one CORE_SHA line."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          grep -Eq '^CONFIRM:[[:space:]]*RETIRE_PINORIA_WISH_ZERO_SEED_SYNTHETIC_STAGING[[:space:]]*$' <<<"$ISSUE_BODY" || fail "Missing explicit confirmation."
+          main_sha="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot resolve main."
+          [ "$core_sha" = "$main_sha" ] || fail "Requested SHA is not current main."
+          ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || fail "Cannot read main CI."
+          jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha and .conclusion=="success")] | length >= 1' <<<"$ci" >/dev/null || fail "No successful main CI exists for requested SHA."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out exact governed source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install and verify reconciliation source
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run types
+          npx eslint ops/pinoria-wish-zero-seed-staging-reconcile.ts
+          npx prettier --check ops/pinoria-wish-zero-seed-staging-reconcile.ts
+
+      - name: Verify exact synthetic residue provenance
+        env:
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_ZERO_SEED_STAGING: **FAIL_SAFE**\n\n$1\n\nNo reconciliation mutation was started. Production was not accessed."
+            exit 1
+          }
+          [ -n "${D1_READ_TOKEN:-}" ] || fail "Dedicated staging D1 read token is unavailable."
+          api="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query"
+          sql="SELECT b.status,b.version,(SELECT COUNT(*) FROM pinoria_wish_draws d WHERE d.banner_id=b.id) draw_count FROM pinoria_wish_banners b JOIN pinoria_wish_rule_versions r ON r.rules_key=b.rules_version JOIN pinoria_wish_bearers be ON be.id=b.bearer_id JOIN pinoria_wearable_sets s ON s.id=b.signature_set_id WHERE b.id='01a050fb-0dab-7dfd-9491-e5723aaffff3' AND b.banner_key='wish-economy-control-e2e-20260830-1121' AND b.family_key='LIMITED_WARDROBE' AND b.rules_version='pinoria-wish-economy-control-e2e-20260830-1121' AND b.definition_hash='214b58254ef5f6b026c9812120df70ced12de64548734e49d9b84d8072ad47f8' AND b.release_phase_id IS NULL AND b.starts_at='2026-08-30T04:38:44.2720255Z' AND b.ends_at='2026-09-06T04:43:44.2720255Z' AND b.created_at='2026-08-30T04:43:45.451Z' AND r.status='PUBLISHED' AND be.bearer_key='e2e-bearer-mtefpbee' AND json_extract(be.metadata_json,'$.source')='zero-seed-e2e' AND s.set_key='e2e-set-mtefpbee' AND json_extract(s.metadata_json,'$.source')='zero-seed-e2e' AND ((b.status='ACTIVE' AND b.version=3 AND b.updated_at='2026-08-30T04:43:46.360Z') OR (b.status='RETIRED' AND b.version=4));"
+          payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
+          out="$RUNNER_TEMP/wish-zero-seed-preflight.json"
+          code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" \
+            -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$payload")" || fail "Staging D1 provenance query transport failed."
+          [ "$code" = "200" ] || fail "Staging D1 provenance query returned HTTP ${code}."
+          jq -e '.success == true and all(.result[]; .success == true)' "$out" >/dev/null || fail "Staging D1 provenance query failed."
+          row="$(jq -c '[.result[].results[]?][0]' "$out")"
+          [ "$(jq -r '.draw_count // -1' <<<"$row")" = "3" ] || fail "Synthetic residue draw provenance drifted."
+          status="$(jq -r '.status // ""' <<<"$row")"; version="$(jq -r '.version // 0' <<<"$row")"
+          { [ "$status" = "ACTIVE" ] && [ "$version" = "3" ]; } || { [ "$status" = "RETIRED" ] && [ "$version" = "4" ]; } || fail "Synthetic residue lifecycle drifted."
+
+      - name: Retire exact synthetic control banner
+        id: reconcile
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/wish-zero-seed-reconcile.log"
+          npx tsx ops/pinoria-wish-zero-seed-staging-reconcile.ts | tee "$out"
+          result="$(grep -E '^\{.*"status":"PASS".*\}$' "$out" | tail -n1)"
+          [ -n "$result" ]
+          jq -e '.status=="PASS" and .to=="RETIRED" and .version==4 and .drawCount==3 and .auditCount==1' <<<"$result" >/dev/null
+          echo "already_retired=$(jq -r '.alreadyRetired' <<<"$result")" >> "$GITHUB_OUTPUT"
+      - name: Report PASS
+        if: success()
+        shell: bash
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_ZERO_SEED_STAGING: **PASS**\n\n- Core SHA: \`${{ steps.gate.outputs.core_sha }}\`\n- Synthetic control banner: \`wish-economy-control-e2e-20260830-1121\`\n- Final status: \`RETIRED\`\n- Canonical lifecycle + audit event: verified\n- Existing synthetic draws preserved: 3\n- Already retired on entry: ${{ steps.reconcile.outputs.already_retired }}\n- No migration was applied. Production was not accessed or mutated."
+
+      - name: Report failure
+        if: failure()
+        shell: bash
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_ZERO_SEED_STAGING: **FAIL_SAFE**\n\nThe governed reconciliation did not fully verify. The probe is idempotent: if canonical retirement completed before a later reporting failure, a fresh run can verify the same final state without a second retirement. Production was not accessed or mutated." || true
