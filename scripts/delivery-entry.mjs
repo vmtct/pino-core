@@ -1,0 +1,285 @@
+import { execFileSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = parseArgs(process.argv.slice(2));
+const worktree = resolve(args.worktree ?? coreRoot);
+const registry = JSON.parse(readFileSync(join(coreRoot, "docs/features/feature-registry.json"), "utf8"));
+const deliveryDir = join(coreRoot, "docs/features/delivery");
+const features = registry.features ?? [];
+const byId = new Map(features.map((feature) => [feature.featureId, feature]));
+const byCode = new Map(features.map((feature) => [feature.featureCode, feature]));
+
+function git(parts, { optional = false } = {}) {
+  try {
+    return execFileSync("git", ["-C", worktree, ...parts], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  } catch (error) {
+    if (optional) return null;
+    const detail = error?.stderr?.toString()?.trim() || error.message;
+    throw new Error(`git ${parts.join(" ")} failed: ${detail}`);
+  }
+}
+
+if (!existsSync(join(worktree, ".git")) && !git(["rev-parse", "--git-dir"], { optional: true })) {
+  fail(`Not a Git worktree: ${worktree}`);
+}
+
+const repoName = detectRepoName(git(["remote", "get-url", "origin"], { optional: true })) ?? "unknown";
+const branch = git(["branch", "--show-current"], { optional: true }) || "DETACHED";
+const headSha = git(["rev-parse", "HEAD"]);
+const dirtyEntries = (git(["status", "--porcelain"], { optional: true }) || "").split(/\r?\n/).filter(Boolean);
+let fetchState = "SKIPPED";
+if (!args.noFetch && !args.offline) {
+  try {
+    git(["fetch", "origin", "main", "--quiet"]);
+    fetchState = "PASS";
+  } catch (error) {
+    fetchState = `FAIL: ${error.message}`;
+  }
+}
+
+const remoteMainSha = args.offline ? resolveLocalMain() : resolveRemoteMain();
+let behindMain = null;
+let aheadMain = null;
+if (remoteMainSha && git(["cat-file", "-e", `${remoteMainSha}^{commit}`], { optional: true }) !== null) {
+  const counts = git(["rev-list", "--left-right", "--count", `${remoteMainSha}...${headSha}`], { optional: true });
+  if (counts) {
+    const [behind, ahead] = counts.split(/\s+/).map(Number);
+    behindMain = behind;
+    aheadMain = ahead;
+  }
+}
+
+const checkpoints = loadCheckpoints();
+const feature = resolveFeature({ explicit: args.feature, domain: args.domain, branch, repoName, checkpoints });
+if (!feature) {
+  const candidates = candidateFeatures(args.domain, checkpoints);
+  fail(`Unable to resolve one canonical feature from branch '${branch}'. Use --feature <featureCode|featureId>.${candidates.length ? ` Candidates: ${candidates.join(", ")}` : ""}`);
+}
+
+const checkpoint = checkpoints.get(feature.featureId) ?? null;
+const checkpointRepo = checkpoint?.repositories?.[repoName] ?? null;
+const checkpointMainDrift = Boolean(checkpointRepo?.mainSha && remoteMainSha && checkpointRepo.mainSha !== remoteMainSha);
+const checkpointHeadDrift = Boolean(checkpointRepo?.headSha && checkpointRepo.headSha !== headSha);
+const dependencyDrift = compareDependencySnapshot(checkpoint, feature);
+const delivery = checkpoint?.delivery ?? {};
+const staleEvidence = findStaleEvidence(checkpoint, repoName, headSha);
+const firstUnprovenGate = findFirstUnprovenGate(delivery, staleEvidence);
+const migrationHead = detectMigrationHead(worktree);
+const allowedMode = resolveAllowedMode(feature.readinessStatus);
+const report = {
+  intent: "CONTINUATION_OR_BUILD_ENTRY",
+  featureCode: feature.featureCode,
+  featureId: feature.featureId,
+  domain: feature.domain,
+  registry: {
+    specStatus: feature.specStatus,
+    implementationStatus: feature.implementationStatus,
+    readinessStatus: feature.readinessStatus,
+    handoffStatus: feature.handoffStatus,
+  },
+  repository: {
+    name: repoName,
+    worktree,
+    branch,
+    headSha,
+    remoteMainSha,
+    fetchState,
+    behindMain,
+    aheadMain,
+    dirty: dirtyEntries.length > 0,
+    dirtyEntryCount: dirtyEntries.length,
+    migrationHead,
+  },
+  checkpoint: checkpoint ? {
+    present: true,
+    stage: checkpoint.stage,
+    nextGate: checkpoint.nextGate,
+    checkpointMainDrift,
+    checkpointHeadDrift,
+    dependencyDrift,
+    staleEvidence,
+  } : { present: false },
+  dependencies: (feature.dependencies ?? []).map((dependency) => {
+    const current = byId.get(dependency.featureId);
+    return { featureId: dependency.featureId, featureCode: current?.featureCode ?? null, readinessStatus: current?.readinessStatus ?? "UNKNOWN", requiredRuntimeState: dependency.requiredRuntimeState ?? null };
+  }),
+  allowedMode,
+  firstUnprovenGate,
+  needsReconcile: checkpointMainDrift || checkpointHeadDrift || dependencyDrift.length > 0 || staleEvidence.length > 0 || (behindMain ?? 0) > 0,
+};
+
+if (args.initCheckpoint && !checkpoint) initializeCheckpoint(feature, report);
+if (args.json) console.log(JSON.stringify(report, null, 2));
+else printReport(report);
+function resolveFeature({ explicit, domain, branch, repoName, checkpoints }) {
+  if (explicit) {
+    const exact = byCode.get(explicit.toUpperCase()) ?? byId.get(explicit);
+    if (!exact) fail(`Unknown feature '${explicit}'`);
+    if (domain && exact.domain !== domain.toUpperCase()) fail(`Feature ${exact.featureCode} belongs to ${exact.domain}, not ${domain}`);
+    return exact;
+  }
+
+  const upperBranch = branch.toUpperCase();
+  const codeMatches = features.filter((candidate) => upperBranch.includes(candidate.featureCode.toUpperCase()));
+  if (codeMatches.length === 1) return codeMatches[0];
+  if (codeMatches.length > 1) fail(`Branch '${branch}' matches multiple feature codes: ${codeMatches.map((f) => f.featureCode).join(", ")}`);
+
+  const idMatches = features.filter((candidate) => branch.toLowerCase().includes(candidate.featureId.toLowerCase()));
+  if (idMatches.length === 1) return idMatches[0];
+
+  const checkpointMatches = [...checkpoints.values()].filter((item) => item.repositories?.[repoName]?.branch === branch).map((item) => byId.get(item.featureId)).filter(Boolean);
+  if (checkpointMatches.length === 1) return checkpointMatches[0];
+
+  if (domain) {
+    const active = checkpointMatches.filter((candidate) => candidate.domain === domain.toUpperCase());
+    if (active.length === 1) return active[0];
+  }
+  return null;
+}
+
+function candidateFeatures(domain, checkpoints) {
+  const domainValue = domain?.toUpperCase();
+  const persisted = [...checkpoints.values()].map((item) => byId.get(item.featureId)).filter(Boolean).filter((feature) => !domainValue || feature.domain === domainValue);
+  if (persisted.length) return persisted.map((feature) => `${feature.featureCode} (${feature.featureId})`);
+  return features.filter((feature) => !domainValue || feature.domain === domainValue).filter((feature) => ["IMPLEMENTING", "READY_FOR_CODEX", "LOCAL_INTEGRATED"].includes(feature.readinessStatus)).map((feature) => `${feature.featureCode} (${feature.featureId})`).slice(0, 12);
+}
+function loadCheckpoints() {
+  const result = new Map();
+  if (!existsSync(deliveryDir)) return result;
+  for (const name of readdirSync(deliveryDir).filter((entry) => entry.endsWith(".json"))) {
+    const value = JSON.parse(readFileSync(join(deliveryDir, name), "utf8"));
+    result.set(value.featureId, value);
+  }
+  return result;
+}
+
+function compareDependencySnapshot(checkpoint, feature) {
+  if (!checkpoint?.dependencyReadiness) return [];
+  const drift = [];
+  for (const dependency of feature.dependencies ?? []) {
+    const current = byId.get(dependency.featureId)?.readinessStatus ?? "UNKNOWN";
+    const recorded = checkpoint.dependencyReadiness[dependency.featureId];
+    if (recorded && recorded !== current) drift.push({ featureId: dependency.featureId, recorded, current });
+  }
+  return drift;
+}
+
+function findFirstUnprovenGate(delivery, staleEvidence) {
+  const staleGates = new Set(staleEvidence.map((item) => item.gate));
+  const order = ["local", "main", "staging", "stagingE2E", "production", "productionE2E"];
+  for (const gate of order) {
+    const status = staleGates.has(gate) ? "STALE" : (delivery[gate] ?? "UNKNOWN");
+    if (!["PASS", "NOT_REQUIRED"].includes(status)) return { gate, status };
+  }
+  return { gate: "CLOSED", status: "PASS" };
+}
+
+function findStaleEvidence(checkpoint, repoName, currentHead) {
+  const stale = [];
+  for (const evidence of checkpoint?.evidence ?? []) {
+    if (!evidence?.sourceSha || (evidence.repo && evidence.repo !== repoName)) continue;
+    const exists = git(["cat-file", "-e", `${evidence.sourceSha}^{commit}`], { optional: true }) !== null;
+    if (!exists) {
+      stale.push({ gate: evidence.gate, reason: "SOURCE_SHA_MISSING", sourceSha: evidence.sourceSha });
+      continue;
+    }
+    const changed = git(["diff", "--name-only", `${evidence.sourceSha}..${currentHead}`, "--", ".", ":(exclude)docs/features/delivery/**"], { optional: true });
+    if (changed) stale.push({ gate: evidence.gate, reason: "SOURCE_CHANGED", sourceSha: evidence.sourceSha, changedFiles: changed.split(/\r?\n/).filter(Boolean) });
+  }
+  return stale;
+}
+
+function resolveAllowedMode(readiness) {
+  if (["PROPOSAL_ONLY", "FOUNDER_REVIEW"].includes(readiness)) return "PROTOTYPE_OR_SPEC_WORK";
+  if (["APPROVED_NOT_HANDOFF_READY", "READY_WITH_PREREQUISITES"].includes(readiness)) return "SPEC_OR_PREREQUISITE_WORK";
+  if (["READY_FOR_CODEX", "IMPLEMENTING"].includes(readiness)) return "IMPLEMENT";
+  if (["PROD_READY"].includes(readiness)) return "RELEASE_PREP";
+  return "AUDIT_OR_RECONCILE";
+}
+function resolveLocalMain() {
+  const local = git(["rev-parse", "origin/main"], { optional: true }) ?? git(["rev-parse", "main"], { optional: true });
+  return /^[0-9a-f]{40}$/.test(local ?? "") ? local : null;
+}
+
+function resolveRemoteMain() {
+  const remote = git(["ls-remote", "origin", "refs/heads/main"], { optional: true });
+  const sha = remote?.split(/\s+/)[0];
+  return /^[0-9a-f]{40}$/.test(sha ?? "") ? sha : null;
+}
+
+function detectRepoName(remote) {
+  if (!remote) return null;
+  const match = remote.replace(/\.git$/, "").match(/([^/:]+)$/);
+  return match?.[1] ?? null;
+}
+
+function detectMigrationHead(target) {
+  const directory = join(target, "migrations");
+  if (!existsSync(directory)) return null;
+  const files = readdirSync(directory).filter((name) => /^\d{4}_.+\.sql$/.test(name)).sort();
+  return files.at(-1) ?? null;
+}
+
+function initializeCheckpoint(feature, report) {
+  const path = join(deliveryDir, `${feature.featureId}.json`);
+  if (existsSync(path)) fail(`Checkpoint already exists: ${path}`);
+  const dependencyReadiness = Object.fromEntries((feature.dependencies ?? []).map((dependency) => [dependency.featureId, byId.get(dependency.featureId)?.readinessStatus ?? "UNKNOWN"]));
+  const value = {
+    schemaVersion: 1,
+    featureCode: feature.featureCode,
+    featureId: feature.featureId,
+    domain: feature.domain,
+    stage: "ENTRY_RECONCILE",
+    repositories: { [report.repository.name]: { branch: report.repository.branch, mainSha: report.repository.remoteMainSha } },
+    dependencyReadiness,
+    delivery: { local: "UNKNOWN", main: "UNKNOWN", staging: "UNKNOWN", stagingE2E: "UNKNOWN", production: "UNKNOWN", productionE2E: "UNKNOWN" },
+    evidence: [],
+    nextGate: "LOCAL",
+  };
+  writeFileSync(path, JSON.stringify(value, null, 2) + "\n");
+  console.error(`Initialized ${path}`);
+}
+function printReport(report) {
+  const line = (label, value) => console.log(`${label.padEnd(22)} ${value ?? "UNKNOWN"}`);
+  console.log("PINO DELIVERY ENTRY GATE\n");
+  line("Feature", `${report.featureCode} (${report.featureId})`);
+  line("Domain", report.domain);
+  line("Registry", `${report.registry.specStatus} / ${report.registry.implementationStatus} / ${report.registry.readinessStatus}`);
+  line("Repository", report.repository.name);
+  line("Branch", report.repository.branch);
+  line("HEAD", report.repository.headSha);
+  line("Remote main", report.repository.remoteMainSha);
+  line("Behind / ahead", `${report.repository.behindMain ?? "?"} / ${report.repository.aheadMain ?? "?"}`);
+  line("Dirty", report.repository.dirty ? `YES (${report.repository.dirtyEntryCount})` : "NO");
+  line("Migration head", report.repository.migrationHead);
+  line("Checkpoint", report.checkpoint.present ? `${report.checkpoint.stage} -> ${report.checkpoint.nextGate}` : "NONE");
+  line("Needs reconcile", report.needsReconcile ? "YES" : "NO");
+  line("Allowed mode", report.allowedMode);
+  line("First unproven gate", `${report.firstUnprovenGate.gate} (${report.firstUnprovenGate.status})`);
+  if (report.checkpoint.present && report.checkpoint.checkpointMainDrift) console.log("DRIFT: checkpoint main SHA differs from current remote main.");
+  if (report.checkpoint.present && report.checkpoint.checkpointHeadDrift) console.log("DRIFT: checkpoint HEAD differs from current worktree HEAD.");
+  for (const drift of report.checkpoint.dependencyDrift ?? []) console.log(`DRIFT: dependency ${drift.featureId} readiness ${drift.recorded} -> ${drift.current}`);
+  for (const stale of report.checkpoint.staleEvidence ?? []) console.log(`STALE: ${stale.gate} evidence ${stale.sourceSha} (${stale.reason})`);
+}
+
+function parseArgs(values) {
+  const parsed = {};
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index];
+if (value === "--json") parsed.json = true;
+    else if (value === "--offline") parsed.offline = true;
+    else if (value === "--no-fetch") parsed.noFetch = true;
+    else if (value === "--init-checkpoint") parsed.initCheckpoint = true;
+    else if (["--feature", "--domain", "--worktree"].includes(value)) parsed[value.slice(2)] = values[++index];
+    else fail(`Unknown argument ${value}`);
+  }
+  return parsed;
+}
+
+function fail(message) {
+  console.error(`PINO delivery entry blocked: ${message}`);
+  process.exit(2);
+}

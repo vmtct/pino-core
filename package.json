@@ -31,7 +31,11 @@
     "verify": "npm run lint && npm run typecheck && npm run verify:feature-contracts && npm run verify:migrations:portable && npm run verify:greenfield-rebase && npm run verify:module-boundaries && npm run verify:runtime-config && npm run verify:toppi-pls-prod0045 && node --test ops/week36-off-reconciliation.node-test.mjs ops/notion-syllabus-26c-prod-reconciliation.node-test.mjs && npm test",
     "simulate:wish": "tsx scripts/wish-simulate.ts",
     "ops:staging:cross-app-fixtures": "node ops/staging-cross-app-fixtures.mjs",
-    "verify:toppi-pls-prod0045": "tsx test/verify-pinoria-pls-prod0045.ts"
+    "verify:toppi-pls-prod0045": "tsx test/verify-pinoria-pls-prod0045.ts",
+    "delivery:enter": "node scripts/delivery-entry.mjs",
+    "verify:delivery-checkpoints": "node scripts/verify-delivery-checkpoints.mjs",
+    "test:delivery-entry": "node --test scripts/delivery-entry.node-test.mjs",
+    "test:delivery-governance": "node --test scripts/delivery-entry.node-test.mjs scripts/verify-pr-feature-metadata.node-test.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
