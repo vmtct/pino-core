@@ -150,7 +150,10 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
     const before = await graphCounts();
     const auditBefore = await auditCount("WORKFORCE_STAFF_ONBOARDED", first.staffMemberId);
     const replay = await execute(command);
-    expect(replay).toEqual(first);
+    const { initialPin, ...canonicalFirst } = first;
+    expect(initialPin).toMatch(/^\d{6}$/);
+    expect(replay).toEqual(canonicalFirst);
+    expect(replay).not.toHaveProperty("initialPin");
     expect(await graphCounts()).toEqual(before);
     expect(await auditCount("WORKFORCE_STAFF_ONBOARDED", first.staffMemberId)).toBe(auditBefore);
   });
@@ -173,7 +176,13 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
   it("resolves same-key concurrency as one canonical command", async () => {
     const command = withAccess(key(), uniqueEmail("concurrent-replay"), [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]);
     const settled = await Promise.all([execute(command), execute(command)]);
-    expect(settled[0]).toEqual(settled[1]);
+    const canonical = settled.map((result) => {
+      const copy = { ...result };
+      delete copy.initialPin;
+      return copy;
+    });
+    expect(canonical[0]).toEqual(canonical[1]);
+    expect(settled.filter((result) => /^\d{6}$/.test(result.initialPin ?? ""))).toHaveLength(1);
     expect(await auditCount("WORKFORCE_STAFF_ONBOARDED", settled[0].staffMemberId)).toBe(1);
   });
 
