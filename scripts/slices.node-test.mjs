@@ -6,13 +6,14 @@ function run(...args) {
   return spawnSync(process.execPath, ['scripts/slices.mjs', '--offline', ...args], { encoding:'utf8' });
 }
 
-test('pino:slices exposes the full canonical registry in agent-neutral terms', () => {
+test('pino:slices exposes the active canonical registry in agent-neutral terms', () => {
   const result = run('--json');
   assert.equal(result.status, 0, result.stderr);
   const rows = JSON.parse(result.stdout);
-  assert.equal(rows.length, 48);
+  assert.equal(rows.length, 38);
   assert.ok(rows.every((row) => row.featureKind));
   assert.ok(rows.every((row) => !/CODEX/.test(row.readinessStatus)));
+  assert.equal(rows.some((row) => row.featureCode === 'PLT-SESSION-LEGACY'), false);
 });
 
 test('pino:slices exposes overlap relations for operator review', () => {

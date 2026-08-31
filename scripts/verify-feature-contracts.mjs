@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const registryPath = join(root, "docs/features/feature-registry.json");
+const retiredRegistryPath = join(root, "docs/features/retired-feature-registry.json");
 const indexPath = join(root, "docs/features/INDEX.md");
 const localConfigPath = join(root, "tools/pino-local/pino-local.config.json");
 const writeIndex = process.argv.includes("--write-index");
@@ -157,13 +158,17 @@ function generateIndex(registry) {
     lines.push(`| \`${feature.featureCode}\` | ${feature.domain} | ${feature.featureKind} | \`${feature.featureId}\` — ${feature.title} | ${spec} | ${feature.implementationStatus} | **${feature.readinessStatus}** | ${handoff} | ${relationSummary(feature, registry)} |`);
   }
 
-  lines.push("", "## Delivery rule", "", "Only `READY_FOR_IMPLEMENTATION` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY` and `PROPOSAL_ONLY` are not future implementation authority.", "");
+  lines.push("", "## Delivery rule", "", "Only `READY_FOR_IMPLEMENTATION` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY` and `PROPOSAL_ONLY` are not future implementation authority.", "", "Retired feature identities are historical tombstones only and are tracked in `retired-feature-registry.json`; they are excluded from this active index and from delivery entry/care.", "");
   return lines.join("\n");
 }
 
 const registry = readJson(registryPath);
+const retiredRegistry = readJson(retiredRegistryPath);
 if (registry.schemaVersion !== 3) fail(`Unsupported feature registry schemaVersion ${registry.schemaVersion}`);
 if (!registry.governanceVersion) fail("feature-registry.json missing governanceVersion");
+if (retiredRegistry.schemaVersion !== 1) fail(`Unsupported retired feature registry schemaVersion ${retiredRegistry.schemaVersion}`);
+if (!retiredRegistry.governanceVersion) fail("retired-feature-registry.json missing governanceVersion");
+if (!Array.isArray(retiredRegistry.retiredFeatures)) fail("retired-feature-registry.json missing retiredFeatures");
 if (!Array.isArray(registry.features) || registry.features.length === 0) fail("feature-registry.json has no features");
 
 const ids = new Set();
@@ -236,6 +241,28 @@ for (const feature of registry.features ?? []) {
   }
 
   verifyHandoff(feature);
+}
+
+const retiredIds = new Set();
+const retiredCodes = new Set();
+for (const feature of retiredRegistry.retiredFeatures ?? []) {
+  const context = feature.featureId ?? "<missing-retired-feature-id>";
+  for (const field of ["featureCode", "featureId", "domain", "title", "formerFeatureKind", "formerSpecStatus", "formerImplementationStatus", "formerReadinessStatus", "specPath", "retiredOn", "retirementReason"]) {
+    if (feature[field] === undefined || feature[field] === null || feature[field] === "") fail(`${context}: missing retired registry field ${field}`);
+  }
+  if (ids.has(feature.featureId)) fail(`${context}: retired featureId is reused by active registry`);
+  if (codes.has(feature.featureCode)) fail(`${context}: retired featureCode ${feature.featureCode} is reused by active registry`);
+  if (retiredIds.has(feature.featureId)) fail(`${context}: duplicate retired featureId`);
+  if (retiredCodes.has(feature.featureCode)) fail(`${context}: duplicate retired featureCode ${feature.featureCode}`);
+  retiredIds.add(feature.featureId);
+  retiredCodes.add(feature.featureCode);
+  requirePath(feature.specPath, `${context} retired spec`);
+  referencedDocs.add(feature.specPath);
+  for (const path of feature.supplementalPaths ?? []) { requirePath(path, `${context} retired supplement`); referencedDocs.add(path); }
+  if (!Array.isArray(feature.successorFeatureIds) || feature.successorFeatureIds.length === 0) fail(`${context}: retired feature must name at least one active successor`);
+  for (const successorId of feature.successorFeatureIds ?? []) {
+    if (!featureById.has(successorId)) fail(`${context}: unknown active successor ${successorId}`);
+  }
 }
 
 for (const feature of registry.features ?? []) {

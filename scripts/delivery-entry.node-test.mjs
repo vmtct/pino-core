@@ -36,7 +36,6 @@ test("fails closed on an unknown feature", () => {
   assert.match(result.stderr, /Unknown feature/);
 });
 
-
 test("reconstructed legacy feature blocks implementation authority and requires reconcile", () => {
   const report = run("--feature", "PNR-ACT");
   assert.equal(report.registry.featureKind, "LEGACY_SNAPSHOT");
@@ -52,4 +51,11 @@ test("implementation-ready feature keeps explicit implementation authority", () 
   assert.equal(report.registry.readinessStatus, "READY_FOR_IMPLEMENTATION");
   assert.equal(report.allowedMode, "IMPLEMENT");
   assert.equal(report.implementationAuthority.status, "AUTHORIZED");
+});
+
+test("fails closed with successor guidance for a retired feature", () => {
+  const result = spawnSync(process.execPath, [script, "--feature", "PLT-SESSION-LEGACY", "--offline"], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /RETIRED/);
+  assert.match(result.stderr, /PLT-DELIVERY/);
 });

@@ -14,7 +14,7 @@ Turn the existing Platform Foundations discipline from a reading recommendation 
 
 The governance gate does **not** add a workflow engine, approval engine, or generic rules platform. It standardizes the evidence that must exist before an implementation agent can safely move a material feature from product intent to code and later toward production.
 
-Human-readable feature specs remain semantic authority. `docs/features/feature-registry.json` is the machine-readable registry that lets CI, PINO Local, and coding agents verify that the required evidence exists and that statuses do not drift.
+Human-readable feature specs remain semantic authority. `docs/features/feature-registry.json` is the machine-readable **active** registry that lets CI, PINO Local, and coding agents verify that the required evidence exists and that statuses do not drift. Fully retired identities move to `docs/features/retired-feature-registry.json`; that ledger preserves historical traceability but is never delivery authority.
 
 ## Canonical lifecycle
 
@@ -109,12 +109,14 @@ Rules:
 - domains and feature-code prefixes are CI-validated (TPP, PSP, PNR, WFM, PLT, and registered additional domain prefixes such as AFW);
 - migration numbers, permission keys, routes, PR numbers, and release phases must never be reused as feature identity;
 - registry status must match the referenced document frontmatter;
-- every material feature document under approved/current/proposals must be represented by the registry either as a primary spec, supplement, or handoff;
+- every material feature document under approved/current/proposals must be represented either by the active registry as a primary spec/supplement/handoff or by the retired ledger as historical evidence;
 - `APPROVED` does not imply implemented;
 - `IMPLEMENTED` does not imply Founder-approved future behavior;
 - `READY_FOR_IMPLEMENTATION` requires an approved parent spec and an implementation handoff;
 - `PROD_READY` requires implementation + validation/audit evidence and must never be inferred from a merged PR alone;
 - registry entries must not point to branch-only URLs or local filesystem paths; canonical evidence is repository-relative.
+- retirement removes a feature from the active registry, delivery entry, slice listing, and care eligibility; the retired ledger permanently reserves its `featureCode` and `featureId` so neither identity can be reused.
+- a retired feature must name at least one active successor when retirement reason is superseded canonical authority; historical specs may remain in place for links/audit but cannot be resolved as an active slice.
 
 ## Feature scope taxonomy
 
