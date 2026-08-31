@@ -178,6 +178,41 @@ try {
   const afterCorrection = await settlementCounts(db, enrollment.id);
   assert(JSON.stringify(afterCorrection) === JSON.stringify(beforeCorrection), "TOPPI_CORRECTION_CHANGED_LEDGER");
 
+  const terminalStudent = await new StudentProfileService(db, () => now).create(context, {
+    displayName: `Toppi terminal learner ${FIXTURE_KEY}`,
+    birthYear: 2016, birthMonth: null, birthDay: null, birthPrecision: "YEAR_ONLY",
+  });
+  const terminalParent = await new ParentUserService(db, () => now).create(context, { displayName: `Toppi terminal parent ${FIXTURE_KEY}` });
+  await new GuardianRelationshipService(db, () => now).create(context, {
+    studentId: terminalStudent.id, parentUserId: terminalParent.id, relationshipType: "PARENT", isPrimaryGuardian: true, effectiveFrom: `${LOCAL_DATE}T00:00:00.000Z`,
+  });
+  const terminalDraft = await enrollments.createEnrollment(context, {
+    ...(await replay("POST", "toppi/enrollments", `staging-terminal-enrollment-${FIXTURE_KEY}`, { studentId: terminalStudent.id, slotId: slot.id })),
+    actorUserId: founder.userId, studentProfileId: terminalStudent.id, centerId: CENTER_ID, program: "CONFIDENT_COMMUNICATION", level: 10,
+    commercialReference: `STAGING-TERMINAL-${FIXTURE_KEY}`, placement: { deliverySlotId: slot.id, effectiveFromLocalDate: LOCAL_DATE },
+  }, LOCAL_DATE);
+  const terminalEnrollment = await enrollments.activateEnrollment(context, {
+    ...(await replay("POST", `toppi/enrollments/${terminalDraft.id}/activate`, `staging-terminal-activate-${FIXTURE_KEY}`, { serviceStartsOnLocalDate: LOCAL_DATE })),
+    actorUserId: founder.userId, enrollmentId: terminalDraft.id, expectedRevision: terminalDraft.revision, serviceStartsOnLocalDate: LOCAL_DATE,
+  }, LOCAL_DATE);
+  let terminalFinal: Record<string, unknown> | null = null;
+  for (let index = 0; index < 12; index += 1) {
+    const date = addLocalDays(LOCAL_DATE, index * 7);
+    const materializedDay = requireDataRecord(await tos.execute({ method: "POST", path: "toppi/sessions/materialize-day", idempotencyKey: `staging-terminal-materialize-${FIXTURE_KEY}-${index + 1}`, body: { centerId: CENTER_ID, localDate: date } }, identity), 201, "TOPPI_TERMINAL_MATERIALIZE_FAILED");
+    const terminalSession = requireArray(materializedDay.sessions, "TOPPI_TERMINAL_SESSIONS_INVALID").map(record).find((row) => row.deliverySlotId === slot.id);
+    assert(terminalSession, "TOPPI_TERMINAL_SESSION_MISSING");
+    const terminalSessionId = canonicalString(terminalSession.id, "TOPPI_TERMINAL_SESSION_ID_INVALID");
+    terminalFinal = requireDataRecord(await tos.execute({ method: "POST", path: `toppi/sessions/${terminalSessionId}/attendance`, idempotencyKey: `staging-terminal-attendance-${FIXTURE_KEY}-${index + 1}`, body: { enrollmentId: terminalEnrollment.id, outcome: index % 2 === 0 ? "PRESENT" : "ABSENT", recordedAt: `${date}T10:00:00.000Z` } }, identity), 201, "TOPPI_TERMINAL_ATTENDANCE_FAILED");
+    assert(record(terminalFinal.learnerUnit).ordinal === index + 1, "TOPPI_TERMINAL_ORDINAL_INVALID");
+    assert(terminalFinal.remainingUnits === 11 - index, "TOPPI_TERMINAL_REMAINING_INVALID");
+  }
+  assert(terminalFinal, "TOPPI_TERMINAL_FINAL_MISSING");
+  assert(terminalFinal.remainingUnits === 0 && terminalFinal.packageStatus === "COMPLETED" && terminalFinal.enrollmentLifecycle === "COMPLETED" && terminalFinal.programComplete === true, "TOPPI_TERMINAL_COMPLETION_INVALID");
+  const terminalCounts = await settlementCounts(db, terminalEnrollment.id);
+  const terminalState = await terminalCompletionState(db, terminalEnrollment.id);
+  assert(terminalCounts.attendance === 12 && terminalCounts.learnerUnits === 12 && terminalCounts.consume === 12, "TOPPI_TERMINAL_COUNTS_INVALID");
+  assert(terminalState.balance === 0 && terminalState.packageStatus === "COMPLETED" && terminalState.enrollmentLifecycle === "COMPLETED", "TOPPI_TERMINAL_DURABLE_STATE_INVALID");
+
   console.log(JSON.stringify({
     status: "PASS",
     coreSha: CORE_SHA,
@@ -192,6 +227,7 @@ try {
     attendanceOutcome: corrected.outcome,
     attendanceVersion: corrected.version,
     settlement: afterCorrection,
+    terminal: { enrollmentId: terminalEnrollment.id, settlement: terminalCounts, durable: terminalState },
   }));
 } finally {
   await platform.dispose();
@@ -265,6 +301,18 @@ async function settlementCounts(db: D1Database, enrollmentId: CanonicalId<"toppi
     learnerUnits: Number(row?.learner_units ?? 0),
     consume: Number(row?.consume ?? 0),
   };
+}
+
+async function terminalCompletionState(db: D1Database, enrollmentId: CanonicalId<"toppi_enrollment">) {
+  const row = await db.prepare(`SELECT e.lifecycle enrollment_lifecycle,p.status package_status,COALESCE((SELECT sum(m.quantity_delta) FROM toppi_service_unit_movements m WHERE m.level_package_id=p.id),0) balance FROM toppi_enrollments e JOIN toppi_level_packages p ON p.enrollment_id=e.id WHERE e.id=?`).bind(enrollmentId).first<{ enrollment_lifecycle: string; package_status: string; balance: number }>();
+  assert(row, "TOPPI_TERMINAL_STATE_MISSING");
+  return { enrollmentLifecycle: row.enrollment_lifecycle, packageStatus: row.package_status, balance: Number(row.balance) };
+}
+
+function addLocalDays(value: string, days: number): string {
+  const date = new Date(`${value}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
 }
 
 function replay(method: string, path: string, idempotencyKey: string, body: Record<string, unknown>) {

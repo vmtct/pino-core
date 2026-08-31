@@ -94,6 +94,13 @@ describe.sequential("Toppi Session Attendance Settlement", () => {
     expect(await scalar("SELECT count(*) value FROM audit_events WHERE action='toppi.session.cancelled' AND subject_id=?", cancellable.id)).toBe(1);
   });
 
+  it("does not treat PATH or RUNNING_CLASS exclusions as Toppi closure authority", async () => {
+    const date = "2027-02-05";
+    await seedNonHouseExclusions(date, "2027-02-06");
+    const sessions = await sessionService.materializeDay(context(), await materializeInput(date, "non-house-exclusions"), date);
+    expect(sessions.some((session) => session.deliverySlotId === baselineSlot.id)).toBe(true);
+  });
+
   it("settles PRESENT and ABSENT as exactly one commercial unit and replays without duplication", async () => {
     const presentInput = await attendanceInput(presentEnrollment.id, baselineSession.id, "PRESENT", "present-once");
     presentSettlement = await sessionService.recordAttendance(context(), presentInput);
@@ -119,6 +126,18 @@ describe.sequential("Toppi Session Attendance Settlement", () => {
     const rejected = outcomes.find((outcome) => outcome.status === "rejected");
     expect(rejected).toMatchObject({ status: "rejected", reason: { code: "TOPPI_ATTENDANCE_ALREADY_RECORDED" } });
     expect(await unitCounts(concurrentEnrollment.id)).toEqual({ attendance: 1, learnerUnits: 1, consume: 1 });
+  });
+
+  it("rolls back attendance, unit, audit, and command receipt together when the atomic batch fails", async () => {
+    const enrollment = await activeEnrollment("Atomic Learner", 4, baselineSlot, "atomic-failure");
+    const input = await attendanceInput(enrollment.id, baselineSession.id, "PRESENT", "atomic-failure-settle");
+    const failureContext = context();
+    const failingRepository = new D1ToppiSessionRepository(db, { commit: async (statements) => db.batch([...statements, db.prepare("INSERT INTO toppi_missing_atomic_table(value) VALUES(1)")]) }, () => fixedNow);
+    const failingService = new ToppiSessionService(failingRepository, enrollmentRepository, new IdentityToppiLearnerEligibilityReader(db), centers, new D1CenterHouseClosureReader(db), () => fixedNow);
+    await expect(failingService.recordAttendance(failureContext, input)).rejects.toMatchObject({ code: "PLATFORM_DATABASE_UNAVAILABLE" });
+    expect(await unitCounts(enrollment.id)).toEqual({ attendance: 0, learnerUnits: 0, consume: 0 });
+    expect(await scalar("SELECT count(*) value FROM audit_events WHERE request_id=?", failureContext.requestId)).toBe(0);
+    expect(await scalar("SELECT count(*) value FROM command_receipts WHERE command_scope='toppi.attendance.record' AND idempotency_key_hash=?", input.idempotencyKeyHash)).toBe(0);
   });
 
   it("corrects PRESENT to ABSENT with versioned audit but never reverses or duplicates commercial movement", async () => {
@@ -164,6 +183,17 @@ describe.sequential("Toppi Session Attendance Settlement", () => {
       path: `toppi/sessions/${baselineSession.id}/roster`,
     }, permitted.identity);
     expect(allowed.status).toBe(200);
+
+    const noPermission = await staffUser("toppi-no-permission", ["student.arrival.manage"], centerId);
+    const before = await unitCounts(visitEnrollment.id);
+    const mutationDenied = await executeTosLearningRequest(env, {
+      method: "POST",
+      path: `toppi/sessions/${baselineSession.id}/attendance`,
+      idempotencyKey: "toppi-no-permission-attendance",
+      body: { enrollmentId: visitEnrollment.id, outcome: "PRESENT", recordedAt: "2026-08-28T11:00:00.000Z" },
+    }, noPermission.identity);
+    expect(mutationDenied.status).toBe(403);
+    expect(await unitCounts(visitEnrollment.id)).toEqual(before);
   });
 
   it("rejects HOUSE-closure cancellation after Attendance has already settled", async () => {
@@ -182,6 +212,25 @@ describe.sequential("Toppi Session Attendance Settlement", () => {
     expect(await db.prepare("SELECT status FROM toppi_sessions WHERE id=?").bind(session.id).first()).toMatchObject({ status: "SCHEDULED" });
     expect(await scalar("SELECT count(*) value FROM audit_events WHERE request_id=? AND action='toppi.session.cancelled'", closureContext.requestId)).toBe(0);
   });
+  it("keeps a prepared successor DRAFT when Unit 12 completes the predecessor", async () => {
+    const slot = await createSlot("Prepared Successor Slot", 2, "prepared-successor-slot");
+    const predecessor = await activeEnrollment("Prepared Successor Learner", 9, slot, "prepared-successor");
+    const successor = await enrollmentService.prepareRenewal(context(), {
+      ...(await replay("POST", `toppi/enrollments/${predecessor.id}/renewal`, "prepared-successor-renew", {})),
+      actorUserId, predecessorEnrollmentId: predecessor.id, predecessorExpectedRevision: predecessor.revision,
+    }, localDate);
+    expect(successor).toMatchObject({ level: 10, lifecycle: "DRAFT" });
+    const dates = Array.from({ length: 12 }, (_, index) => fridayFrom(localDate, index));
+    for (let index = 0; index < dates.length; index += 1) {
+      const date = dates[index]!;
+      const sessions = await sessionService.materializeDay(context(), await materializeInput(date, `prepared-successor-day-${index + 1}`), date);
+      const session = sessions.find((item) => item.deliverySlotId === slot.id)!;
+      await sessionService.recordAttendance(context(), await attendanceInput(predecessor.id, session.id, "PRESENT", `prepared-successor-att-${index + 1}`, `${date}T11:00:00.000Z`));
+    }
+    expect(await db.prepare("SELECT lifecycle FROM toppi_enrollments WHERE id=?").bind(successor.id).first()).toMatchObject({ lifecycle: "DRAFT" });
+    expect(await db.prepare("SELECT status FROM toppi_level_packages WHERE enrollment_id=?").bind(successor.id).first()).toMatchObject({ status: "DRAFT" });
+  });
+
   it("completes Unit 12 atomically at Level 10 and exposes terminal program completion", async () => {
     const slot = await createSlot("Level Ten Slot", 2, "level-ten-slot");
     const enrollment = await activeEnrollment("Level Ten Learner", 10, slot, "level-ten");
@@ -303,6 +352,21 @@ async function unitCounts(enrollmentId: CanonicalId<"toppi_enrollment">) {
 async function scalar(sql: string, ...args: unknown[]): Promise<number> {
   const row = await db.prepare(sql).bind(...args).first<{ value: number }>();
   return Number(row?.value ?? 0);
+}
+
+async function seedNonHouseExclusions(startsOn: string, endsBefore: string) {
+  const pathId = createCanonicalId<"path_program">();
+  const spaceId = createCanonicalId<"learning_space">();
+  const classId = createCanonicalId<"running_class">();
+  const pathExclusionId = createCanonicalId<"calendar_exclusion">();
+  const classExclusionId = createCanonicalId<"calendar_exclusion">();
+  await db.batch([
+    db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)").bind(pathId, `toppi-non-house-${pathId.slice(-6)}`, "Toppi Non-House Path", effectiveAt, effectiveAt),
+    db.prepare("INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,4,'ACTIVE',1,?,?)").bind(spaceId, centerId, `toppi-space-${spaceId.slice(-6)}`, "Toppi Non-House Space", effectiveAt, effectiveAt),
+    db.prepare("INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,5,'09:00','10:00','FIXED_COHORT',60,4,'ACTIVE',1,?,?)").bind(classId, centerId, pathId, spaceId, "Toppi Non-House Class", effectiveAt, effectiveAt),
+    db.prepare("INSERT INTO calendar_exclusions(id,center_id,scope_type,path_program_id,running_class_id,starts_on_local_date,ends_before_local_date,reason,reason_detail,status,version,created_by_user_id,created_at) VALUES(?,?,'PATH',?,NULL,?,?,'MAINTENANCE','Toppi PATH exclusion fixture','ACTIVE',1,?,?)").bind(pathExclusionId, centerId, pathId, startsOn, endsBefore, actorUserId, effectiveAt),
+    db.prepare("INSERT INTO calendar_exclusions(id,center_id,scope_type,path_program_id,running_class_id,starts_on_local_date,ends_before_local_date,reason,reason_detail,status,version,created_by_user_id,created_at) VALUES(?,?,'RUNNING_CLASS',NULL,?,?,?,'MAINTENANCE','Toppi class exclusion fixture','ACTIVE',1,?,?)").bind(classExclusionId, centerId, classId, startsOn, endsBefore, actorUserId, effectiveAt),
+  ]);
 }
 
 async function seedHouseClosure(startsOn: string, endsBefore: string) {
