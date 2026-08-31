@@ -821,7 +821,8 @@
       "title": "Piano Practice",
       "specPath": "docs/features/approved/piano-practice.md",
       "supplementalPaths": [
-        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md",
+        "docs/features/approved/piano-practice-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "NOT_STARTED",
@@ -834,13 +835,13 @@
         "docs/features/approved/tos-access-control.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/piano-practice-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
           "featureId": "tos-access-control",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
         },
         {
           "featureId": "member-authentication",
@@ -852,10 +853,6 @@
         },
         {
           "featureId": "learner-journey",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "learner-collection",
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
         }
       ],

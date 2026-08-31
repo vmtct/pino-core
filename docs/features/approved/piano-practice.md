@@ -6,7 +6,7 @@ document_type: FEATURE_SPEC
 spec_status: APPROVED
 implementation_status: NOT_STARTED
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_IMPLEMENTATION_READY
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Founder-approved Piano Practice resource, access, submission, and authoring contract
 surfaces: piner, pino-core, pino-team-os
@@ -37,7 +37,7 @@ Piano Practice owns:
 - learner practice-player read contract;
 - Practice-specific current-access projection;
 - Practice Submission lifecycle through operational acknowledgement/hand-off;
-- Founder/TOS Practice Resource draft/publish semantics.
+- BO Staff Practice Resource draft/publish semantics, authorized by Core permissions.
 
 It does **not** own:
 
@@ -198,9 +198,9 @@ Invariants:
 
 Learner-facing copy may use `Đã gửi` and `PINO đã ghi nhận`; exact internal status names remain technical-readiness work.
 
-## Founder/TOS authoring
+## BO Staff authoring
 
-Founder/TOS manages Practice content. Piner never becomes a second Practice CMS.
+Authorized Staff manages Practice content in BO. TOS is not the content-authoring surface, and Piner never becomes a second Practice CMS.
 
 Conceptual authoring flow:
 
@@ -252,7 +252,7 @@ Role/job-title names, email allowlists, UI visibility, and caller-provided permi
 ### F2. Access control and trust — COMPLETE
 
 - Parent reads/submits through member-session + Parent→Student authorization + owning-domain access checks.
-- TOS authoring/submission actions use the approved permission registry/scopes above.
+- BO Staff authoring/submission actions use the approved permission registry/scopes above; BO visibility never grants authority.
 - Resource visibility in UI never substitutes for entitlement or authorization.
 
 ### F3. Lifecycle and time — COMPLETE at product-contract level
@@ -323,8 +323,8 @@ Degraded Piner rendering must not fabricate entitlement or progress.
 - The obsolete expired-Experience Page-1 retention rule is not implemented.
 - Active Experience and active paid Premium can use real Hành Trình/Chuyên Đề according to canonical unlocks.
 - Practice Submission is an Evidence candidate and does not automatically mutate Journey, Achievement, or Collection.
-- Practice authoring/publish is Founder/TOS-controlled through Core, not Piner.
-- Parent/member and TOS staff actions are server-authorized through their respective authorization models.
+- Practice authoring/publish is BO Staff-controlled through Core authorization, not TOS or Piner.
+- Parent/member and BO Staff actions are server-authorized through their respective authorization models.
 - Historical resource/version meaning remains interpretable after future edits.
 
 ## Non-goals
@@ -340,9 +340,9 @@ Degraded Piner rendering must not fabricate entitlement or progress.
 
 ## Technical Readiness
 
-Approved but not handoff-ready.
+F0 authoring-to-player delivery is handoff-ready. Later access/submission expansions remain separately gated.
 
-A future technical handoff must define canonical schema/API names, version/effective-time persistence, media references, Practice Format representation, resource publish transaction, submission upload/idempotency pipeline, exact learner read DTO, TOS endpoints, audit events, errors, tests, and migration/import from any existing practice assets.
+The F0 technical handoff defines the bounded authoring-to-player contract. Later expansion handoffs must separately close full family entitlement behavior, Practice Submission upload/idempotency, Evidence/Collection integration, richer learner DTOs and migration/import of any legacy practice assets.
 
 Do not copy legacy prototype DOM logic or branch-local persistence as canonical runtime implementation.
 
@@ -355,3 +355,28 @@ Do not copy legacy prototype DOM logic or branch-local persistence as canonical 
 - `../../adr/0008-r2-media-foundation.md`
 - `../../adr/0021-learner-state-and-collection-boundary.md`
 - `../intakes/piner-cluster-issue-12-2026-08-18.md`
+
+## F0 Delivery Amendment — 2026-08-31
+
+Founder narrows the first implementation increment to **BO authoring -> versioned publish -> Piner player**.
+
+The F0 contract is load-bearing:
+
+- Staff authors Practice content in **BO**, not TOS.
+- a Practice Resource contains one or more ordered pages;
+- every page requires a Sheet;
+- every page may optionally include one Worksheet;
+- Sheet and Worksheet are two page representations, not separate Practice Resources;
+- missing Worksheet is valid and must not be fabricated in Piner;
+- publish creates an immutable resource version; edits after publish create a later draft/version;
+- Piner consumes published resources and never becomes a Practice CMS.
+
+F0 intentionally defers Practice Submission/recording, Evidence review, Collection promotion, full commercial entitlement behavior and richer player interactions.
+
+Implementation may proceed as three parallel delivery packets under the single `PSP-PIANO` owner:
+
+1. Core runtime/publish contract;
+2. BO Staff authoring UI;
+3. Piner learner player.
+
+The exact packet contract and composed acceptance test are frozen in `piano-practice-runtime-handoff-v1.md`. Any semantic change to resource/page shape, publish/version behavior, media references or authorization requires PLT-ENTRY reconcile across active packets.
