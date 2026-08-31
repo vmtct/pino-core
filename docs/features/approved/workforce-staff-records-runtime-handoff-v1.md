@@ -3,11 +3,16 @@ title: Workforce Staff Records Runtime Handoff v1
 document_type: IMPLEMENTATION_HANDOFF
 feature_id: workforce-staff-records
 spec_status: APPROVED
+implementation_status: IMPLEMENTED
 handoff_status: READY_FOR_IMPLEMENTATION
 parent_spec: docs/features/approved/workforce-staff-records.md
 ---
 
 # Workforce Staff Records Runtime Handoff v1
+
+## Implementation completion checkpoint — 2026-08-31
+
+The bounded Core runtime is implemented and locally integrated. Focused/full validation and the independent PRE-MAIN audit pass with no unresolved P0/P1. No staging or production readiness is claimed by this handoff. Evidence: `docs/features/audits/workforce-staff-records-pre-main-audit-2026-08-31.md`.
 
 ## Purpose
 Implement the bounded native Staff CRUD/profile/private-document foundation.

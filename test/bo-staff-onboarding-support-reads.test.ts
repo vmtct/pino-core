@@ -64,6 +64,49 @@ describe("BO staff onboarding support reads", () => {
     expect(record).not.toHaveProperty("mobile");
   });
 
+  it("serves and updates the full authorized Staff profile while broad listing stays narrow", async () => {
+    const user = await provisionUser("bo-staff-full-profile", "active", ["team.bo.access", "staff.record.view", "staff.record.update", "staff.record.status.manage"]);
+    const staffMemberId = createCanonicalId<"staff_member">();
+    const at = new Date().toISOString();
+    await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,employment_type,department,role_label,date_of_birth,gender,government_id,government_id_issue_date,government_id_issue_place,legal_address,start_date,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(staffMemberId, "Full Profile Staff", "full-profile@pino.invalid", "0911111111", "Employee", "Studio", "Mentor", "1993-04-05", "Female", "OLD-ID", "2020-01-01", "Can Tho", "Old address", "2026-01-01", at, at).run();
+
+    const read = await executeBoAccessRequest(env, { method: "GET", path: `workforce/staff-records/${staffMemberId}` }, user.identity);
+    expect(read.status).toBe(200);
+    expect(read.body).toMatchObject({ data: {
+      id: staffMemberId, dateOfBirth: "1993-04-05", gender: "Female", governmentId: "OLD-ID",
+      governmentIdIssueDate: "2020-01-01", governmentIdIssuePlace: "Can Tho", legalAddress: "Old address",
+    } });
+
+    const update = await executeBoAccessRequest(env, { method: "POST", path: `workforce/staff-records/${staffMemberId}`, body: {
+      dateOfBirth: "1994-06-07", gender: "Other", governmentId: "NEW-ID", governmentIdIssueDate: "2024-02-03",
+      governmentIdIssuePlace: "HCMC", legalAddress: "New address",
+    } }, user.identity);
+    expect(update.status).toBe(200);
+    expect(update.body).toMatchObject({ data: {
+      dateOfBirth: "1994-06-07", gender: "Other", governmentId: "NEW-ID", governmentIdIssueDate: "2024-02-03",
+      governmentIdIssuePlace: "HCMC", legalAddress: "New address",
+    } });
+
+    const broad = await executeBoAccessRequest(env, { method: "GET", path: "workforce/staff-records" }, user.identity);
+    const record = (broad.body as { data: Array<Record<string, unknown>> }).data.find((entry) => entry.id === staffMemberId);
+    expect(record).toEqual({ id: staffMemberId, displayLabel: "Full Profile Staff", status: "active", department: "Studio", roleLabel: "Mentor" });
+
+    const conflictStaffId = createCanonicalId<"staff_member">();
+    await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(conflictStaffId, "Email Conflict Staff", "taken@pino.invalid", at, at).run();
+    const emailConflict = await executeBoAccessRequest(env, { method: "POST", path: `workforce/staff-records/${staffMemberId}`, body: { email: "taken@pino.invalid" } }, user.identity);
+    expect(emailConflict.status).toBe(409);
+    expect(emailConflict.body).toMatchObject({ error: { code: "WORKFORCE_STAFF_CONFLICT" } });
+
+    const sameStatus = await executeBoAccessRequest(env, { method: "POST", path: `workforce/staff-records/${staffMemberId}/status`, body: { status: "active" } }, user.identity);
+    expect(sameStatus.status).toBe(409);
+    expect(sameStatus.body).toMatchObject({ error: { code: "WORKFORCE_STAFF_CONFLICT" } });
+
+    const missing = await executeBoAccessRequest(env, { method: "GET", path: `workforce/staff-records/${createCanonicalId<"staff_member">()}` }, user.identity);
+    expect(missing.status).toBe(404);
+    expect(missing.body).toMatchObject({ error: { code: "WORKFORCE_STAFF_MEMBER_NOT_FOUND" } });
+  });
+
   it("denies support reads without the owning feature permission", async () => {
     const user = await provisionUser("bo-onboarding-denied", "active", ["team.bo.access"]);
     const response = await executeBoAccessRequest(env, { method: "GET", path: "workforce/staff-records" }, user.identity);

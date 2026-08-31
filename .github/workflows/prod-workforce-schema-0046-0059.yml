@@ -277,14 +277,12 @@ jobs:
           temp_objects="$(query "SELECT name FROM sqlite_master WHERE name LIKE '%_0051' OR name LIKE '%_0052' OR name LIKE '%_0055';")"
           [ "$(jq 'length' <<<"$temp_objects")" -eq 0 ] || fail "Migration rebuild temporary objects remain."
 
-          empty_sql=""
           while read -r table; do
             [ "$table" = "pinoria_wish_rule_versions" ] && continue
-            part="SELECT '${table}' AS table_name,COUNT(*) AS row_n FROM ${table}"
-            empty_sql="${empty_sql:+${empty_sql} UNION ALL }${part}"
+            table_rows="$(query "SELECT COUNT(*) AS row_n FROM ${table};")"
+            jq -e 'length == 1 and .[0].row_n == 0' <<<"$table_rows" >/dev/null \
+              || fail "New production application table ${table} contains unexpected rows."
           done < "$RUNNER_TEMP/required-target-tables.txt"
-          target_rows="$(query "${empty_sql};")"
-          jq -e 'all(.[]; .row_n == 0)' <<<"$target_rows" >/dev/null || fail "New production application tables contain unexpected rows."
           rule="$(query "SELECT id,rules_key,status,definition_hash,version FROM pinoria_wish_rule_versions;")"
           jq -e 'length==1 and .[0].id=="019d2d00-0001-7000-8000-000000000001" and .[0].rules_key=="pinoria-wish-v1-draft" and .[0].status=="PUBLISHED" and .[0].definition_hash=="6c98d87f4eac7399acb7372252900afc5e30aacb158eb341f615e3ab725e739d" and .[0].version==1' <<<"$rule" >/dev/null \
             || fail "Canonical Wish rule seed is not exact."

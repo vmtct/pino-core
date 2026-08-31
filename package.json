@@ -11,7 +11,7 @@
     "lint": "eslint .",
     "typecheck": "tsc --noEmit && wrangler types --check",
     "test": "vitest run",
-    "test:workforce-staff-records": "vitest run test/workforce-identity-foundation.test.ts",
+    "test:workforce-staff-records": "vitest run test/workforce-identity-foundation.test.ts test/workforce-staff-records-transport.test.ts test/bo-staff-onboarding-support-reads.test.ts test/bo-staff-management.test.ts",
     "test:watch": "vitest",
     "types": "wrangler types",
     "migrate:local": "wrangler d1 migrations apply pino-core-dev --local",
