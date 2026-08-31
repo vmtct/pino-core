@@ -143,8 +143,8 @@ jobs:
           for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER; do
             jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$detail" >/dev/null || { echo "Uploaded staging version lost binding: $binding" >&2; exit 1; }
           done
-          npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
           echo "serving_changed=true" >> "$GITHUB_OUTPUT"
+          npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
           current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
           [ "$active" = "$version_id" ] || { echo "Exact staging version is not active at 100%" >&2; exit 1; }
