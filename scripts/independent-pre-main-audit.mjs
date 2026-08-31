@@ -1,0 +1,403 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  AUDIT_RISKS,
+  buildAuditPrompt,
+  inferAuditRisk,
+  parseAuditResult,
+  passKindsForRisk,
+} from "./lib/independent-pre-main-audit.mjs";
+
+const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const args = parseArgs(process.argv.slice(2));
+const worktree = resolve(args.worktree ?? process.cwd());
+const codexVersion = args.codexVersion ?? "0.151.0";
+const codexModel = args.model ?? "gpt-5.6-sol";
+const timeoutMs = Number(args.timeoutMs ?? 1_800_000);
+
+if (!existsSync(worktree)) fail(`Worktree does not exist: ${worktree}`);
+if (!git(worktree, ["rev-parse", "--git-dir"], { optional: true })) fail(`Not a Git worktree: ${worktree}`);
+if (git(worktree, ["status", "--porcelain"])) fail("PRE-MAIN audit requires a clean immutable candidate worktree");
+
+const repoName = detectRepoName(git(worktree, ["remote", "get-url", "origin"], { optional: true })) ?? "unknown";
+const branch = git(worktree, ["branch", "--show-current"], { optional: true }) || "DETACHED";
+const candidateSha = git(worktree, ["rev-parse", args.head ?? "HEAD"]);
+const worktreeHead = git(worktree, ["rev-parse", "HEAD"]);
+if (candidateSha !== worktreeHead) fail(`Candidate ${candidateSha} is not the checked-out immutable HEAD ${worktreeHead}`);
+
+if (!args.offline && !args.noFetch) git(worktree, ["fetch", "origin", "main", "--quiet"]);
+const mainSha = git(worktree, ["rev-parse", args.base ?? "origin/main"]);
+const mergeBaseSha = git(worktree, ["merge-base", candidateSha, mainSha]);
+const changedPaths = splitLines(git(worktree, ["diff", "--name-only", `${mergeBaseSha}..${candidateSha}`]));
+if (changedPaths.length === 0) fail("Candidate has no changes relative to its merge-base");
+
+const inferredRisk = inferAuditRisk(changedPaths);
+const requestedRisk = args.risk?.toUpperCase() ?? null;
+if (requestedRisk && !AUDIT_RISKS.includes(requestedRisk)) fail(`Unknown --risk ${args.risk}`);
+const risk = maxRisk(inferredRisk, requestedRisk);
+const passKinds = passKindsForRisk(risk);
+
+if (!args.offline && !args.noFetch) git(coreRoot, ["fetch", "origin", "main", "--quiet"]);
+const authorityRef = args.authorityRef ?? "origin/main";
+const authoritySha = git(coreRoot, ["rev-parse", authorityRef]);
+const registry = JSON.parse(git(coreRoot, ["show", `${authoritySha}:docs/features/feature-registry.json`]));
+const feature = resolveFeature(registry.features ?? [], args.feature);
+if (!feature) fail("Use --feature <Feature-Code|featureId> to select one canonical feature");
+
+const authorityPaths = collectAuthorityPaths(feature).filter((path) =>
+  git(coreRoot, ["cat-file", "-e", `${authoritySha}:${path}`], { optional: true }) !== null,
+);
+
+const remoteMainStart = args.offline ? mainSha : lsRemote(worktree, "refs/heads/main");
+const remoteHeadStart = branch === "DETACHED" || args.offline ? null : lsRemote(worktree, `refs/heads/${branch}`);
+if (!args.offline && !args.allowUnpushed && remoteHeadStart !== candidateSha) {
+  fail(`Remote branch ${branch} is not locked to candidate ${candidateSha}; push the exact head before PRE-MAIN audit`);
+}
+const authorityMainStart = args.offline ? authoritySha : lsRemote(coreRoot, "refs/heads/main");
+
+const plan = {
+  featureCode: feature.featureCode,
+  featureId: feature.featureId,
+  repoName,
+  worktree,
+  branch,
+  candidateSha,
+  mainSha,
+  mergeBaseSha,
+  authoritySha,
+  authorityRef,
+  inferredRisk,
+  requestedRisk,
+  risk,
+  passKinds,
+  changedPathCount: changedPaths.length,
+  changedPaths,
+  authorityPaths,
+  remoteHeadStart,
+  remoteMainStart,
+};
+
+if (args.plan) {
+  print(plan, args.json);
+  process.exit(0);
+}
+
+const auditRoot = mkdtempSync(join(tmpdir(), "pino-pre-main-audit-"));
+const candidateDir = join(auditRoot, "candidate");
+const authorityDir = join(auditRoot, "authority");
+mkdirSync(authorityDir, { recursive: true });
+
+runGit(["clone", "--shared", "--no-checkout", worktree, candidateDir]);
+git(candidateDir, ["checkout", "--detach", candidateSha, "--quiet"]);
+git(candidateDir, ["reset", "--mixed", mergeBaseSha, "--quiet"]);
+const addedPaths = splitLines(git(worktree, ["diff", "--name-only", "--diff-filter=A", `${mergeBaseSha}..${candidateSha}`]));
+for (const batch of chunk(addedPaths, 80)) {
+  if (batch.length) git(candidateDir, ["add", "-N", "--", ...batch]);
+}
+if (!workingTreeEqualsCommit(candidateDir, candidateSha)) fail("Synthetic audit worktree is not byte-equivalent to candidate before audit");
+
+const sourcePatch = git(worktree, ["diff", "--binary", `${mergeBaseSha}..${candidateSha}`]);
+const syntheticPatch = git(candidateDir, ["diff", "--binary"]);
+const sourcePatchId = patchId(sourcePatch, candidateDir);
+const syntheticPatchId = patchId(syntheticPatch, candidateDir);
+if (!sourcePatchId || sourcePatchId !== syntheticPatchId) fail("Synthetic audit diff proof does not match candidate diff");
+
+const mirroredAuthorityPaths = [];
+for (const path of authorityPaths) {
+  const destination = join(authorityDir, path);
+  mkdirSync(dirname(destination), { recursive: true });
+  writeFileSync(destination, git(coreRoot, ["show", `${authoritySha}:${path}`]));
+  mirroredAuthorityPaths.push(destination);
+}
+
+const mirroredEvidencePaths = [];
+for (const [index, rawPath] of (args.evidence ?? []).entries()) {
+  const source = resolve(rawPath);
+  if (!existsSync(source) || !statSync(source).isFile()) fail(`Evidence file does not exist: ${source}`);
+  const destination = join(authorityDir, "_reproduction-evidence", `${index + 1}-${basename(source)}`);
+  mkdirSync(dirname(destination), { recursive: true });
+  copyFileSync(source, destination);
+  mirroredEvidencePaths.push(destination);
+}
+const authorityHashesBefore = hashTree(authorityDir);
+
+const passResults = [];
+const logPaths = [];
+for (const [index, passKind] of passKinds.entries()) {
+  const prompt = buildAuditPrompt({
+    repoName,
+    featureCode: feature.featureCode,
+    featureId: feature.featureId,
+    candidateSha,
+    mainSha,
+    mergeBaseSha,
+    risk,
+    passKind,
+    authorityPaths: mirroredAuthorityPaths,
+    evidencePaths: mirroredEvidencePaths,
+  });
+  const invocation = runCodexReview({
+    candidateDir,
+    authorityDir,
+    prompt,
+    codexVersion,
+    codexModel,
+    timeoutMs,
+  });
+  const logPath = join(auditRoot, `pass-${index + 1}-${passKind.toLowerCase()}.log`);
+  writeFileSync(logPath, invocation.output);
+  logPaths.push(logPath);
+  if (invocation.status !== 0) fail(`Codex ${passKind} pass failed to execute; inspect ${logPath}`);
+  const result = parseAuditResult(invocation.output);
+  passResults.push({ passKind, ...result, logPath });
+  if (result.verdict === "HOLD") break;
+}
+
+const syntheticUntampered = workingTreeEqualsCommit(candidateDir, candidateSha);
+const authorityUntampered = sameHashMaps(authorityHashesBefore, hashTree(authorityDir));
+const targetHeadAfter = git(worktree, ["rev-parse", "HEAD"]);
+const targetCleanAfter = !git(worktree, ["status", "--porcelain"]);
+const remoteMainAfter = args.offline ? remoteMainStart : lsRemote(worktree, "refs/heads/main");
+const remoteHeadAfter = branch === "DETACHED" || args.offline ? remoteHeadStart : lsRemote(worktree, `refs/heads/${branch}`);
+const authorityMainAfter = args.offline ? authorityMainStart : lsRemote(coreRoot, "refs/heads/main");
+
+const staleReasons = [];
+if (!syntheticUntampered) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
+if (!authorityUntampered) staleReasons.push("AUTHORITY_MIRROR_MUTATED");
+if (!targetCleanAfter || targetHeadAfter !== candidateSha) staleReasons.push("TARGET_WORKTREE_CHANGED");
+if (!args.offline && remoteMainAfter !== remoteMainStart) staleReasons.push("TARGET_MAIN_MOVED_DURING_AUDIT");
+if (!args.offline && remoteHeadAfter !== candidateSha) staleReasons.push("REMOTE_CANDIDATE_HEAD_MOVED_DURING_AUDIT");
+if (!args.offline && authorityRef === "origin/main" && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
+
+const auditHold = passResults.some((result) => result.verdict === "HOLD");
+const mergeAuthoritative = !args.offline && !args.allowUnpushed && remoteHeadStart === candidateSha;
+const verdict = !auditHold && staleReasons.length === 0 && mergeAuthoritative ? "PASS" : "HOLD";
+const report = {
+  verdict,
+  mergeAuthoritative,
+  featureCode: feature.featureCode,
+  featureId: feature.featureId,
+  repoName,
+  branch,
+  candidateSha,
+  mainSha,
+  mergeBaseSha,
+  authoritySha,
+  risk,
+  inferredRisk,
+  passResults,
+  candidateProof: {
+    workingTreeEqualsTarget: syntheticUntampered,
+    sourcePatchId,
+    syntheticPatchId,
+  },
+  tamperProof: {
+    authorityUntampered,
+    targetCleanAfter,
+    targetHeadAfter,
+  },
+  drift: {
+    remoteMainStart,
+    remoteMainAfter,
+    remoteHeadStart,
+    remoteHeadAfter,
+    authorityMainStart,
+    authorityMainAfter,
+    staleReasons,
+  },
+  auditRoot,
+  logPaths,
+};
+
+if (args.report) writeFileSync(resolve(args.report), `${JSON.stringify(report, null, 2)}\n`);
+print(report, args.json);
+process.exit(verdict === "PASS" ? 0 : 2);
+
+function collectAuthorityPaths(feature) {
+  return [...new Set([
+    feature.specPath,
+    feature.handoffPath,
+    ...(feature.supplementalPaths ?? []),
+    ...(feature.foundationReviewEvidence ?? []),
+    "docs/founder-delivery-entry-contract.md",
+    "docs/platform-foundations.md",
+    "AGENTS.md",
+  ].filter(Boolean))];
+}
+
+function resolveFeature(features, explicit) {
+  if (!explicit) return null;
+  const normalized = explicit.toUpperCase();
+  return features.find((feature) => feature.featureCode === normalized || feature.featureId === explicit) ?? null;
+}
+
+function runCodexReview({ candidateDir, authorityDir, prompt, codexVersion, codexModel, timeoutMs }) {
+  const executable = process.platform === "win32" ? "npx.cmd" : "npx";
+  const result = spawnSync(executable, [
+    "-y",
+    `@openai/codex@${codexVersion}`,
+    "-s", "read-only",
+    "-a", "never",
+    "-m", codexModel,
+    "-C", candidateDir,
+    "--add-dir", authorityDir,
+    "review",
+    "--uncommitted",
+    "-",
+  ], {
+    input: prompt,
+    encoding: "utf8",
+    timeout: timeoutMs,
+    maxBuffer: 32 * 1024 * 1024,
+    env: { ...process.env, PINO_AUDIT_ROLE: "INDEPENDENT_PRE_MAIN_REVIEWER" },
+  });
+  const output = `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`;
+  if (result.error) return { status: 1, output: `${output}\n${result.error.message}` };
+  return { status: result.status ?? 1, output };
+}
+
+function workingTreeEqualsCommit(root, commit) {
+  const result = spawnSync("git", ["-C", root, "diff", "--quiet", commit, "--", "."], { encoding: "utf8" });
+  return result.status === 0;
+}
+
+function patchId(patch, cwd) {
+  if (!patch.trim()) return null;
+  const result = spawnSync("git", ["patch-id", "--stable"], { cwd, input: patch, encoding: "utf8" });
+  if (result.status !== 0) fail(`git patch-id failed: ${result.stderr || "unknown error"}`);
+  return result.stdout.trim().split(/\s+/)[0] ?? null;
+}
+
+function hashTree(root) {
+  const result = new Map();
+  for (const path of walkFiles(root)) {
+    const relative = path.slice(root.length + 1).replaceAll("\\", "/");
+    const hash = createHash("sha256").update(readFileSync(path)).digest("hex");
+    result.set(relative, hash);
+  }
+  return result;
+}
+
+function walkFiles(root) {
+  const result = [];
+  for (const name of readdirSync(root)) {
+    const path = join(root, name);
+    if (statSync(path).isDirectory()) result.push(...walkFiles(path));
+    else result.push(path);
+  }
+  return result;
+}
+
+function sameHashMaps(left, right) {
+  if (left.size !== right.size) return false;
+  for (const [key, value] of left) if (right.get(key) !== value) return false;
+  return true;
+}
+
+function lsRemote(root, ref) {
+  const output = git(root, ["ls-remote", "origin", ref], { optional: true });
+  const sha = output?.split(/\s+/)[0] ?? null;
+  return /^[0-9a-f]{40}$/.test(sha ?? "") ? sha : null;
+}
+
+function git(root, parts, { optional = false } = {}) {
+  try {
+    return execFileSync("git", ["-C", root, ...parts], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 }).trim();
+  } catch (error) {
+    if (optional) return null;
+    const detail = error?.stderr?.toString()?.trim() || error.message;
+    fail(`git ${parts.join(" ")} failed in ${root}: ${detail}`);
+  }
+}
+
+function runGit(parts) {
+  try {
+    execFileSync("git", parts, { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 });
+  } catch (error) {
+    fail(`git ${parts.join(" ")} failed: ${error?.stderr?.toString()?.trim() || error.message}`);
+  }
+}
+
+function splitLines(value) {
+  return String(value || "").split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+}
+
+function chunk(values, size) {
+  const result = [];
+  for (let index = 0; index < values.length; index += size) result.push(values.slice(index, index + size));
+  return result;
+}
+
+function maxRisk(inferred, requested) {
+  if (!requested) return inferred;
+  const rank = new Map(AUDIT_RISKS.map((value, index) => [value, index]));
+  return rank.get(requested) > rank.get(inferred) ? requested : inferred;
+}
+
+function detectRepoName(remoteUrl) {
+  const match = String(remoteUrl || "").match(/(?:github\.com[:/])[^/]+\/([^/.]+)(?:\.git)?$/i);
+  return match?.[1] ?? null;
+}
+
+function print(value, json) {
+  if (json) console.log(JSON.stringify(value, null, 2));
+  else {
+    console.log("PINO INDEPENDENT PRE-MAIN AUDIT");
+    console.log(`Verdict: ${value.verdict ?? "PLAN"}`);
+    console.log(`Feature: ${value.featureCode} (${value.featureId})`);
+    console.log(`Candidate: ${value.candidateSha}`);
+    console.log(`Risk: ${value.risk}`);
+    if (value.passKinds) console.log(`Passes: ${value.passKinds.join(" -> ")}`);
+    if (value.passResults) for (const result of value.passResults) console.log(`${result.passKind}: ${result.verdict} P0=${result.p0} P1=${result.p1} — ${result.summary}`);
+    if (value.drift?.staleReasons?.length) console.log(`STALE: ${value.drift.staleReasons.join(", ")}`);
+    if (value.auditRoot) console.log(`Evidence: ${value.auditRoot}`);
+  }
+}
+
+function parseArgs(argv) {
+  const parsed = { evidence: [] };
+  for (let index = 0; index < argv.length; index += 1) {
+    const value = argv[index];
+    const next = () => {
+      const result = argv[++index];
+      if (!result) fail(`${value} requires a value`);
+      return result;
+    };
+    if (value === "--feature") parsed.feature = next();
+    else if (value === "--worktree") parsed.worktree = next();
+    else if (value === "--head") parsed.head = next();
+    else if (value === "--base") parsed.base = next();
+    else if (value === "--authority-ref") parsed.authorityRef = next();
+    else if (value === "--risk") parsed.risk = next();
+    else if (value === "--model") parsed.model = next();
+    else if (value === "--codex-version") parsed.codexVersion = next();
+    else if (value === "--timeout-ms") parsed.timeoutMs = next();
+    else if (value === "--evidence") parsed.evidence.push(next());
+    else if (value === "--report") parsed.report = next();
+    else if (value === "--allow-unpushed") parsed.allowUnpushed = true;
+    else if (value === "--offline") parsed.offline = true;
+    else if (value === "--no-fetch") parsed.noFetch = true;
+    else if (value === "--plan") parsed.plan = true;
+    else if (value === "--json") parsed.json = true;
+    else fail(`Unknown argument '${value}'`);
+  }
+  return parsed;
+}
+
+function fail(message) {
+  console.error(`PRE-MAIN AUDIT ERROR: ${message}`);
+  process.exit(1);
+}
