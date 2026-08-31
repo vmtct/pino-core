@@ -15,6 +15,18 @@
       "service": "pino-core-staging",
       "entrypoint": "BoAccessControlPlane",
       "remote": true
+    },
+    {
+      "binding": "STAFF_PIN",
+      "service": "pino-core-staging",
+      "entrypoint": "StaffPinControlPlane",
+      "remote": true
+    },
+    {
+      "binding": "WORKFORCE",
+      "service": "pino-core-staging",
+      "entrypoint": "WorkforceControlPlane",
+      "remote": true
     }
   ]
 }
