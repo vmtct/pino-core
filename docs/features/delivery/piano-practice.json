@@ -7,9 +7,9 @@
   "repositories": {
     "pino-core": {
       "branch": "feat/psp-piano-f0-core",
-      "headSha": "83ee39faad99e6e4f40e5969a3707113e69041e9",
+      "headSha": "1d683250543d7f988df58073c69fbb5ed741b5b0",
       "mainSha": "93e8e916f8605536d1773a435412b94dec5d7133",
-      "baseMainSha": "83ee39faad99e6e4f40e5969a3707113e69041e9"
+      "baseMainSha": "93e8e916f8605536d1773a435412b94dec5d7133"
     }
   },
   "contractEpochs": {
