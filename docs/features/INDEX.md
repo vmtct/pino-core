@@ -2,7 +2,7 @@
 
 > Generated from `docs/features/feature-registry.json`. Do not edit by hand.
 
-Governance version: **2026-08-31-v4**
+Governance version: **2026-08-31-v5**
 
 | Code | Domain | Kind | Feature | Spec | Implementation | Readiness | Handoff | Scope relations |
 |---|---|---|---|---|---|---|---|---|
@@ -25,6 +25,7 @@ Governance version: **2026-08-31-v4**
 | `PLT-OPEN-STUDIO` | PLATFORM | PRODUCT_CAPABILITY | `open-studio-plg` — Open Studio Universal PLG | [APPROVED](./approved/open-studio-plg.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/open-studio-plg-runtime-handoff-v1.md) | — |
 | `PLT-PARTICIPATION` | PLATFORM | PRODUCT_CAPABILITY | `participation-attendance-visit-diary` — Participation Attendance Visit and Classroom Diary | [APPROVED](./approved/participation-attendance-visit-diary.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/participation-attendance-visit-diary-runtime-handoff-v1.md) | — |
 | `PLT-POLICY` | PLATFORM | FOUNDATION | `policy-center` — Founder Policy Center | [APPROVED](./approved/policy-center.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/policy-center-runtime-handoff-v1.md) | — |
+| `PLT-RELEASE` | PLATFORM | GOVERNANCE | `production-release-boundary` — Production Release Boundary | [APPROVED](./approved/production-release-boundary.md) | PARTIAL | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/production-release-boundary-runtime-handoff-v1.md) | — |
 | `PLT-SYLLABUS-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `syllabus-current` — Legacy Snapshot — Syllabus | [SUPERSEDED](./current/syllabus.md) | IMPLEMENTED | **RECONSTRUCTED_ONLY** | NOT_READY | — |
 | `PNR-ACT` | PINORIA | LEGACY_SNAPSHOT | `pinoria-activity-management` — Legacy Snapshot — Pinoria Activity Management | [RECONSTRUCTED](./current/pinoria-activity-management.md) | PARTIAL | **RECONSTRUCTED_ONLY** | NOT_READY | overlap: PNR-HOUSE |
 | `PNR-COMP` | PINORIA | LEGACY_SNAPSHOT | `pinoria-companion-management` — Legacy Snapshot — Pinoria Companion Management | [RECONSTRUCTED](./current/pinoria-companion-management.md) | PARTIAL | **RECONSTRUCTED_ONLY** | NOT_READY | overlap: PNR-COMP-READY |

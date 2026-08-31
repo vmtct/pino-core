@@ -162,17 +162,17 @@ jobs:
           fk="$(query 'PRAGMA foreign_key_check;')"
           [ "$(jq 'length' <<<"$fk")" -eq 0 ] || fail "Production has foreign-key violations before migration."
           if [ "$head" = "$REQUIRED_PREVIOUS" ]; then
-            collisions="$(query \"SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger') AND (name LIKE 'pinoria_wish_%' OR name LIKE 'pinoria_wearable_%' OR name LIKE 'pinoria_resource_%' OR name LIKE 'pinoria_activity_%' OR name LIKE 'pinoria_companion_%' OR name LIKE 'pinoria_fruit_%' OR name LIKE 'pinoria_competency_%' OR name LIKE 'pinoria_bearer_%' OR name LIKE 'pinoria_wardrobe_%' OR name LIKE 'pinoria_student_wearable_%' OR name LIKE 'pinoria_student_bearer_%' OR name IN ('piner_handoffs','pinoria_tv_presentation_events'));\")"
+            collisions="$(query "SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger') AND (name LIKE 'pinoria_wish_%' OR name LIKE 'pinoria_wearable_%' OR name LIKE 'pinoria_resource_%' OR name LIKE 'pinoria_activity_%' OR name LIKE 'pinoria_companion_%' OR name LIKE 'pinoria_fruit_%' OR name LIKE 'pinoria_competency_%' OR name LIKE 'pinoria_bearer_%' OR name LIKE 'pinoria_wardrobe_%' OR name LIKE 'pinoria_student_wearable_%' OR name LIKE 'pinoria_student_bearer_%' OR name IN ('piner_handoffs','pinoria_tv_presentation_events'));")"
             [ "$(jq 'length' <<<"$collisions")" -eq 0 ] || fail "Target schema objects already exist while the ledger remains at 0045."
-            parent_columns="$(query \"SELECT name FROM pragma_table_info('parent_auth_sessions') ORDER BY cid;\")"
+            parent_columns="$(query "SELECT name FROM pragma_table_info('parent_auth_sessions') ORDER BY cid;")"
             jq -e 'map(.name) | index("source_piner_handoff_id") == null and index("source_pin_change_session_id") != null' <<<"$parent_columns" >/dev/null \
               || fail "parent_auth_sessions is not the reviewed 0045 source shape."
-            credential_columns="$(query \"SELECT name FROM pragma_table_info('access_staff_pin_credentials') ORDER BY cid;\")"
+            credential_columns="$(query "SELECT name FROM pragma_table_info('access_staff_pin_credentials') ORDER BY cid;")"
             jq -e 'map(.name) | index("credential_state") == null and index("pin_hash") != null' <<<"$credential_columns" >/dev/null \
               || fail "Staff PIN credential source shape is not the reviewed pre-0059 shape."
             query 'SELECT id FROM parent_auth_sessions ORDER BY id;' | jq '[.[].id]' > "$RUNNER_TEMP/before-parent-session-ids.json"
             query 'SELECT user_id FROM access_staff_pin_credentials ORDER BY user_id;' | jq '[.[].user_id]' > "$RUNNER_TEMP/before-staff-pin-users.json"
-            query \"SELECT permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key='pinoria.companion.ritual';\" > "$RUNNER_TEMP/before-ritual-permission.json"
+            query "SELECT permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key='pinoria.companion.ritual';" > "$RUNNER_TEMP/before-ritual-permission.json"
           fi
 
       - name: Apply only the exact reviewed 0046 through 0059 bundle
@@ -274,7 +274,7 @@ jobs:
           table_list="$(sed "s/.*/'&'/" "$RUNNER_TEMP/required-target-tables.txt" | paste -sd, -)"
           query "SELECT name FROM sqlite_master WHERE type='table' AND name IN (${table_list}) ORDER BY name;" | jq -r '.[].name' > "$RUNNER_TEMP/actual-target-tables.txt"
           diff -u "$RUNNER_TEMP/required-target-tables.txt" "$RUNNER_TEMP/actual-target-tables.txt" || fail "Required production target tables are incomplete."
-          temp_objects="$(query \"SELECT name FROM sqlite_master WHERE name LIKE '%_0051' OR name LIKE '%_0052' OR name LIKE '%_0055';\")"
+          temp_objects="$(query "SELECT name FROM sqlite_master WHERE name LIKE '%_0051' OR name LIKE '%_0052' OR name LIKE '%_0055';")"
           [ "$(jq 'length' <<<"$temp_objects")" -eq 0 ] || fail "Migration rebuild temporary objects remain."
 
           empty_sql=""
@@ -285,14 +285,14 @@ jobs:
           done < "$RUNNER_TEMP/required-target-tables.txt"
           target_rows="$(query "${empty_sql};")"
           jq -e 'all(.[]; .row_n == 0)' <<<"$target_rows" >/dev/null || fail "New production application tables contain unexpected rows."
-          rule="$(query \"SELECT id,rules_key,status,definition_hash,version FROM pinoria_wish_rule_versions;\")"
+          rule="$(query "SELECT id,rules_key,status,definition_hash,version FROM pinoria_wish_rule_versions;")"
           jq -e 'length==1 and .[0].id=="019d2d00-0001-7000-8000-000000000001" and .[0].rules_key=="pinoria-wish-v1-draft" and .[0].status=="PUBLISHED" and .[0].definition_hash=="6c98d87f4eac7399acb7372252900afc5e30aacb158eb341f615e3ab725e739d" and .[0].version==1' <<<"$rule" >/dev/null \
             || fail "Canonical Wish rule seed is not exact."
 
-          credential_columns="$(query \"SELECT name FROM pragma_table_info('access_staff_pin_credentials') ORDER BY cid;\")"
+          credential_columns="$(query "SELECT name FROM pragma_table_info('access_staff_pin_credentials') ORDER BY cid;")"
           jq -e 'map(.name) | index("credential_state") != null and index("bootstrap_issued_at") != null and index("activated_at") != null' <<<"$credential_columns" >/dev/null \
             || fail "Workforce PIN rotation columns are incomplete."
-          state_index="$(query \"SELECT name FROM sqlite_master WHERE type='index' AND name='idx_access_staff_pin_credentials_state';\")"
+          state_index="$(query "SELECT name FROM sqlite_master WHERE type='index' AND name='idx_access_staff_pin_credentials_state';")"
           [ "$(jq 'length' <<<"$state_index")" -eq 1 ] || fail "Workforce credential-state index is absent."
 
           if [ -f "$RUNNER_TEMP/before-parent-session-ids.json" ]; then
@@ -302,10 +302,10 @@ jobs:
             query 'SELECT user_id FROM access_staff_pin_credentials ORDER BY user_id;' | jq '[.[].user_id]' > "$RUNNER_TEMP/after-staff-pin-users.json"
             jq -e --slurpfile before "$RUNNER_TEMP/before-staff-pin-users.json" --slurpfile after "$RUNNER_TEMP/after-staff-pin-users.json" \
               '($before[0] - $after[0]) | length == 0' <<<null >/dev/null || fail "A pre-existing Staff PIN credential was lost."
-            bad_credentials="$(query \"SELECT user_id FROM access_staff_pin_credentials WHERE credential_state<>'ACTIVE' OR bootstrap_issued_at IS NOT NULL OR activated_at IS NOT NULL;\")"
+            bad_credentials="$(query "SELECT user_id FROM access_staff_pin_credentials WHERE credential_state<>'ACTIVE' OR bootstrap_issued_at IS NOT NULL OR activated_at IS NOT NULL;")"
             [ "$(jq 'length' <<<"$bad_credentials")" -eq 0 ] || fail "Pre-existing Staff PIN credentials did not receive the safe ACTIVE default."
             before_permission="$(cat "$RUNNER_TEMP/before-ritual-permission.json")"
-            after_permission="$(query \"SELECT permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key='pinoria.companion.ritual';\")"
+            after_permission="$(query "SELECT permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key='pinoria.companion.ritual';")"
             [ "$(jq 'length' <<<"$before_permission")" -eq "$(jq 'length' <<<"$after_permission")" ] || fail "Ritual permission row count changed."
             if [ "$(jq 'length' <<<"$after_permission")" -eq 1 ]; then
               jq -e '.[0].domain=="pinoria" and .[0].display_label=="Advance Pinoria Companion materialization" and .[0].access_kind=="mutation" and .[0].surface_applicability=="TOS" and .[0].allowed_scopes_json=="[\"GLOBAL\",\"CENTER\"]" and .[0].contextual_policy==null' <<<"$after_permission" >/dev/null \
