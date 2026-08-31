@@ -1,0 +1,334 @@
+name: Workforce Production Schema 0046-0059
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: write
+
+concurrency:
+  group: prod-workforce-schema-0046-0059
+  cancel-in-progress: false
+
+jobs:
+  apply:
+    if: github.event.issue.title == '[GPT] Workforce production schema 0046-0059' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      PROD_DB_NAME: pino-core-prod
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+      REQUIRED_PREVIOUS: 0045_syllabus_delivery_window_authority.sql
+      TARGET_MIGRATION: 0059_workforce_staff_pin_rotation.sql
+
+    steps:
+      - name: Validate exact main provenance and reviewed request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PRODUCTION_SCHEMA: FAIL_SAFE
+
+          $1
+
+          No production mutation was attempted."
+            exit 1
+          }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || fail "Issue body must contain exactly one CORE_SHA line."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          grep -Eq '^CONFIRM:[[:space:]]*APPLY_WORKFORCE_SCHEMA_0046_0059[[:space:]]*$' <<<"$ISSUE_BODY" \
+            || fail "Missing explicit production schema confirmation."
+          main_sha="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" \
+            || fail "Cannot resolve current Core main."
+          [ "$core_sha" = "$main_sha" ] || fail "Requested Core SHA is not current main."
+          prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${GITHUB_REPOSITORY}/commits/${core_sha}/pulls")" \
+            || fail "Cannot resolve merged-PR provenance."
+          jq -e --arg sha "$core_sha" \
+            '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' \
+            <<<"$prs" >/dev/null || fail "Current main is not merged-PR provenance."
+          ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" \
+            || fail "Cannot read exact-main CI."
+          jq -e --arg sha "$core_sha" \
+            '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' \
+            <<<"$ci" >/dev/null || fail "Exact Core main has no successful CI run."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - name: Check out exact approved Core main
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Audit the exact migration-by-migration bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          cat > "$RUNNER_TEMP/expected-workforce-migrations.txt" <<'EOF'
+          0046_pinoria_wish_foundation.sql
+          0047_pinoria_wish_presentation.sql
+          0048_pinoria_wish_publish_snapshot.sql
+          0049_pinoria_wish_tv_reveal.sql
+          0050_pinoria_wish_content_configuration.sql
+          0051_pinoria_activity_runtime.sql
+          0052_pinoria_companion_hatch_runtime.sql
+          0053_piner_handoff_session.sql
+          0054_pinoria_companion_ritual_runtime.sql
+          0055_pinoria_wish_economy_control.sql
+          0056_pinoria_ritual_permission_registry_reconcile.sql
+          0057_pinoria_companion_readiness.sql
+          0058_pinoria_wish_release_phase.sql
+          0059_workforce_staff_pin_rotation.sql
+          EOF
+          find migrations -maxdepth 1 -type f -name '*.sql' -printf '%f\n' | sort > "$RUNNER_TEMP/repo-migrations.txt"
+          test "$(tail -1 "$RUNNER_TEMP/repo-migrations.txt")" = "$TARGET_MIGRATION"
+          sed -n '/^0046_/,/^0059_/p' "$RUNNER_TEMP/repo-migrations.txt" > "$RUNNER_TEMP/actual-workforce-migrations.txt"
+          diff -u "$RUNNER_TEMP/expected-workforce-migrations.txt" "$RUNNER_TEMP/actual-workforce-migrations.txt"
+          for name in $(cat "$RUNNER_TEMP/expected-workforce-migrations.txt"); do test -s "migrations/$name"; done
+          if grep -Rhq '^DELETE FROM ' $(sed 's#^#migrations/#' "$RUNNER_TEMP/expected-workforce-migrations.txt"); then
+            echo "Unreviewed DELETE FROM statement" >&2
+            exit 1
+          fi
+          actual_drops="$(grep -Rh '^DROP TABLE ' $(sed 's#^#migrations/#' "$RUNNER_TEMP/expected-workforce-migrations.txt") | sort)"
+          expected_drops="$(printf '%s\n' \
+            'DROP TABLE parent_auth_sessions;' \
+            'DROP TABLE pinoria_activity_definitions_0051;' \
+            'DROP TABLE pinoria_activity_definitions_0052;' \
+            'DROP TABLE pinoria_activity_lifecycle_events_0051;' \
+            'DROP TABLE pinoria_activity_lifecycle_events_0052;' \
+            'DROP TABLE pinoria_resource_ledger_0055;' \
+            'DROP TABLE pinoria_resource_wallets_0055;' \
+            'DROP TABLE pinoria_tv_presentation_events_0052;' | sort)"
+          [ "$actual_drops" = "$expected_drops" ] || { echo "Unreviewed DROP TABLE statement" >&2; diff -u <(printf '%s\n' "$expected_drops") <(printf '%s\n' "$actual_drops"); exit 1; }
+          npm ci
+          npm run verify:migrations:portable
+          npm run verify:greenfield-rebase
+
+      - name: Read-only production preflight and preservation snapshot
+        id: preflight
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PRODUCTION_SCHEMA: FAIL_SAFE
+
+          $1
+
+          No production mutation was attempted."
+            exit 1
+          }
+          [ -n "${D1_TOKEN:-}" ] || fail "Dedicated production D1 credential unavailable."
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          query() {
+            local sql="$1" response code body
+            response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -nc --arg sql "$sql" '{sql:$sql}')")" \
+              || fail "Production D1 read transport failed."
+            code="${response##*$'\n'}"; body="${response%$'\n'*}"
+            [ "$code" = "200" ] || fail "Production D1 read returned HTTP ${code}."
+            jq -e '.success==true and all(.result[]?; .success==true and (.meta.changed_db==false) and (.meta.changes==0))' <<<"$body" >/dev/null \
+              || fail "Production preflight was not a successful SELECT-only query."
+            jq -c '[.result[].results[]?]' <<<"$body"
+          }
+          ledger="$(query 'SELECT id,name FROM d1_migrations ORDER BY id;')"
+          head="$(jq -r 'last.name // empty' <<<"$ledger")"
+          if [ "$head" = "$TARGET_MIGRATION" ]; then
+            echo "already=true" >> "$GITHUB_OUTPUT"
+          else
+            [ "$head" = "$REQUIRED_PREVIOUS" ] || fail "PREREQUISITE_BLOCKED: production head is ${head:-unknown}; expected 0045 or exact completed 0059. Partial bundles require review, not retry."
+            echo "already=false" >> "$GITHUB_OUTPUT"
+          fi
+          jq -r '.[].name' <<<"$ledger" | sort > "$RUNNER_TEMP/applied-migrations.txt"
+          unexpected="$(comm -13 "$RUNNER_TEMP/repo-migrations.txt" "$RUNNER_TEMP/applied-migrations.txt" || true)"
+          [ -z "$unexpected" ] || fail "Unexpected production migration names: ${unexpected//$'\n'/, }."
+          fk="$(query 'PRAGMA foreign_key_check;')"
+          [ "$(jq 'length' <<<"$fk")" -eq 0 ] || fail "Production has foreign-key violations before migration."
+          if [ "$head" = "$REQUIRED_PREVIOUS" ]; then
+            collisions="$(query \"SELECT name FROM sqlite_master WHERE type IN ('table','index','trigger') AND (name LIKE 'pinoria_wish_%' OR name LIKE 'pinoria_wearable_%' OR name LIKE 'pinoria_resource_%' OR name LIKE 'pinoria_activity_%' OR name LIKE 'pinoria_companion_%' OR name LIKE 'pinoria_fruit_%' OR name LIKE 'pinoria_competency_%' OR name LIKE 'pinoria_bearer_%' OR name LIKE 'pinoria_wardrobe_%' OR name LIKE 'pinoria_student_wearable_%' OR name LIKE 'pinoria_student_bearer_%' OR name IN ('piner_handoffs','pinoria_tv_presentation_events'));\")"
+            [ "$(jq 'length' <<<"$collisions")" -eq 0 ] || fail "Target schema objects already exist while the ledger remains at 0045."
+            parent_columns="$(query \"SELECT name FROM pragma_table_info('parent_auth_sessions') ORDER BY cid;\")"
+            jq -e 'map(.name) | index("source_piner_handoff_id") == null and index("source_pin_change_session_id") != null' <<<"$parent_columns" >/dev/null \
+              || fail "parent_auth_sessions is not the reviewed 0045 source shape."
+            credential_columns="$(query \"SELECT name FROM pragma_table_info('access_staff_pin_credentials') ORDER BY cid;\")"
+            jq -e 'map(.name) | index("credential_state") == null and index("pin_hash") != null' <<<"$credential_columns" >/dev/null \
+              || fail "Staff PIN credential source shape is not the reviewed pre-0059 shape."
+            query 'SELECT id FROM parent_auth_sessions ORDER BY id;' | jq '[.[].id]' > "$RUNNER_TEMP/before-parent-session-ids.json"
+            query 'SELECT user_id FROM access_staff_pin_credentials ORDER BY user_id;' | jq '[.[].user_id]' > "$RUNNER_TEMP/before-staff-pin-users.json"
+            query \"SELECT permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key='pinoria.companion.ritual';\" > "$RUNNER_TEMP/before-ritual-permission.json"
+          fi
+
+      - name: Apply only the exact reviewed 0046 through 0059 bundle
+        if: steps.preflight.outputs.already != 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          NO_COLOR: "1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PRODUCTION_SCHEMA: FAIL_REVIEW
+
+          $1
+
+          Production schema mutation may have partially completed. Do not retry until the exact live ledger and schema are inspected."
+            exit 1
+          }
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" \
+            || fail "Cannot recheck live Core main."
+          [ "$live_main" = "$CORE_SHA" ] || fail "Core main advanced immediately before production mutation."
+          pending="$(npx wrangler d1 migrations list "$PROD_DB_NAME" --env production --remote)" \
+            || fail "Cannot enumerate pending production migrations."
+          grep -Eo '[0-9]{4}_[A-Za-z0-9_.-]+\.sql' <<<"$pending" | sort -u > "$RUNNER_TEMP/pending-migrations.txt"
+          diff -u "$RUNNER_TEMP/expected-workforce-migrations.txt" "$RUNNER_TEMP/pending-migrations.txt" \
+            || fail "Pending production migration set is not exactly the reviewed fourteen-file bundle."
+          npx wrangler d1 migrations apply "$PROD_DB_NAME" --env production --remote \
+            || fail "D1 stopped during the reviewed bundle. Completed migrations remain committed individually; inspect before any retry."
+
+      - name: Verify exact production schema and data preservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PRODUCTION_SCHEMA: FAIL_REVIEW
+
+          $1
+
+          Production schema may already be at the target. Inspect exact state before any retry."
+            exit 1
+          }
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          query() {
+            local sql="$1" response code body
+            response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -nc --arg sql "$sql" '{sql:$sql}')")" || fail "Postflight D1 transport failed."
+            code="${response##*$'\n'}"; body="${response%$'\n'*}"
+            [ "$code" = "200" ] || fail "Postflight D1 query returned HTTP ${code}."
+            jq -e '.success==true and all(.result[]?; .success==true and (.meta.changed_db==false) and (.meta.changes==0))' <<<"$body" >/dev/null || fail "Postflight query was not read-only."
+            jq -c '[.result[].results[]?]' <<<"$body"
+          }
+          ledger="$(query 'SELECT id,name FROM d1_migrations ORDER BY id;')"
+          [ "$(jq -r 'last.name // empty' <<<"$ledger")" = "$TARGET_MIGRATION" ] || fail "Production migration head is not canonical 0059."
+          [ "$(jq '[.[] | select(.name >= "0046_" and .name <= "0059_zzzz")] | length' <<<"$ledger")" -eq 14 ] || fail "Production does not contain exactly fourteen 0046-0059 ledger rows."
+          [ "$(jq '[group_by(.name)[] | select(length>1)] | length' <<<"$ledger")" -eq 0 ] || fail "Duplicate production migration names detected."
+          jq -r '.[].name' <<<"$ledger" | sort > "$RUNNER_TEMP/post-applied-migrations.txt"
+          unexpected="$(comm -13 "$RUNNER_TEMP/repo-migrations.txt" "$RUNNER_TEMP/post-applied-migrations.txt" || true)"
+          [ -z "$unexpected" ] || fail "Unexpected production migration names remain."
+          [ "$(jq 'length' <<<"$(query 'PRAGMA foreign_key_check;')")" -eq 0 ] || fail "Production foreign-key check is not clean."
+
+          cat > "$RUNNER_TEMP/required-target-tables.txt" <<'EOF'
+          piner_handoffs
+          pinoria_activity_definitions
+          pinoria_activity_lifecycle_events
+          pinoria_bearer_resonance
+          pinoria_bearer_resonance_unlocks
+          pinoria_companion_eggs
+          pinoria_companion_feed_events
+          pinoria_companion_materialization_events
+          pinoria_companion_progression
+          pinoria_companion_species
+          pinoria_companions
+          pinoria_competency_credentials
+          pinoria_fruit_grant_events
+          pinoria_resource_ledger
+          pinoria_resource_wallets
+          pinoria_student_bearer_entitlements
+          pinoria_student_wearable_variants
+          pinoria_student_wearables
+          pinoria_tv_presentation_events
+          pinoria_wardrobe_state
+          pinoria_wearable_items
+          pinoria_wearable_sets
+          pinoria_wearable_variants
+          pinoria_wish_banner_lifecycle_events
+          pinoria_wish_banner_pool_entries
+          pinoria_wish_banners
+          pinoria_wish_bearers
+          pinoria_wish_catalog_lifecycle_events
+          pinoria_wish_draws
+          pinoria_wish_outbox_events
+          pinoria_wish_pity
+          pinoria_wish_pull_results
+          pinoria_wish_release_phase_lifecycle_events
+          pinoria_wish_release_phases
+          pinoria_wish_rule_lifecycle_events
+          pinoria_wish_rule_versions
+          EOF
+          table_list="$(sed "s/.*/'&'/" "$RUNNER_TEMP/required-target-tables.txt" | paste -sd, -)"
+          query "SELECT name FROM sqlite_master WHERE type='table' AND name IN (${table_list}) ORDER BY name;" | jq -r '.[].name' > "$RUNNER_TEMP/actual-target-tables.txt"
+          diff -u "$RUNNER_TEMP/required-target-tables.txt" "$RUNNER_TEMP/actual-target-tables.txt" || fail "Required production target tables are incomplete."
+          temp_objects="$(query \"SELECT name FROM sqlite_master WHERE name LIKE '%_0051' OR name LIKE '%_0052' OR name LIKE '%_0055';\")"
+          [ "$(jq 'length' <<<"$temp_objects")" -eq 0 ] || fail "Migration rebuild temporary objects remain."
+
+          empty_sql=""
+          while read -r table; do
+            [ "$table" = "pinoria_wish_rule_versions" ] && continue
+            part="SELECT '${table}' AS table_name,COUNT(*) AS row_n FROM ${table}"
+            empty_sql="${empty_sql:+${empty_sql} UNION ALL }${part}"
+          done < "$RUNNER_TEMP/required-target-tables.txt"
+          target_rows="$(query "${empty_sql};")"
+          jq -e 'all(.[]; .row_n == 0)' <<<"$target_rows" >/dev/null || fail "New production application tables contain unexpected rows."
+          rule="$(query \"SELECT id,rules_key,status,definition_hash,version FROM pinoria_wish_rule_versions;\")"
+          jq -e 'length==1 and .[0].id=="019d2d00-0001-7000-8000-000000000001" and .[0].rules_key=="pinoria-wish-v1-draft" and .[0].status=="PUBLISHED" and .[0].definition_hash=="6c98d87f4eac7399acb7372252900afc5e30aacb158eb341f615e3ab725e739d" and .[0].version==1' <<<"$rule" >/dev/null \
+            || fail "Canonical Wish rule seed is not exact."
+
+          credential_columns="$(query \"SELECT name FROM pragma_table_info('access_staff_pin_credentials') ORDER BY cid;\")"
+          jq -e 'map(.name) | index("credential_state") != null and index("bootstrap_issued_at") != null and index("activated_at") != null' <<<"$credential_columns" >/dev/null \
+            || fail "Workforce PIN rotation columns are incomplete."
+          state_index="$(query \"SELECT name FROM sqlite_master WHERE type='index' AND name='idx_access_staff_pin_credentials_state';\")"
+          [ "$(jq 'length' <<<"$state_index")" -eq 1 ] || fail "Workforce credential-state index is absent."
+
+          if [ -f "$RUNNER_TEMP/before-parent-session-ids.json" ]; then
+            query 'SELECT id FROM parent_auth_sessions ORDER BY id;' | jq '[.[].id]' > "$RUNNER_TEMP/after-parent-session-ids.json"
+            jq -e --slurpfile before "$RUNNER_TEMP/before-parent-session-ids.json" --slurpfile after "$RUNNER_TEMP/after-parent-session-ids.json" \
+              '($before[0] - $after[0]) | length == 0' <<<null >/dev/null || fail "A pre-existing parent auth session was lost during the 0053 rebuild."
+            query 'SELECT user_id FROM access_staff_pin_credentials ORDER BY user_id;' | jq '[.[].user_id]' > "$RUNNER_TEMP/after-staff-pin-users.json"
+            jq -e --slurpfile before "$RUNNER_TEMP/before-staff-pin-users.json" --slurpfile after "$RUNNER_TEMP/after-staff-pin-users.json" \
+              '($before[0] - $after[0]) | length == 0' <<<null >/dev/null || fail "A pre-existing Staff PIN credential was lost."
+            bad_credentials="$(query \"SELECT user_id FROM access_staff_pin_credentials WHERE credential_state<>'ACTIVE' OR bootstrap_issued_at IS NOT NULL OR activated_at IS NOT NULL;\")"
+            [ "$(jq 'length' <<<"$bad_credentials")" -eq 0 ] || fail "Pre-existing Staff PIN credentials did not receive the safe ACTIVE default."
+            before_permission="$(cat "$RUNNER_TEMP/before-ritual-permission.json")"
+            after_permission="$(query \"SELECT permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key='pinoria.companion.ritual';\")"
+            [ "$(jq 'length' <<<"$before_permission")" -eq "$(jq 'length' <<<"$after_permission")" ] || fail "Ritual permission row count changed."
+            if [ "$(jq 'length' <<<"$after_permission")" -eq 1 ]; then
+              jq -e '.[0].domain=="pinoria" and .[0].display_label=="Advance Pinoria Companion materialization" and .[0].access_kind=="mutation" and .[0].surface_applicability=="TOS" and .[0].allowed_scopes_json=="[\"GLOBAL\",\"CENTER\"]" and .[0].contextual_policy==null' <<<"$after_permission" >/dev/null \
+                || fail "Ritual permission was not reconciled to the canonical registry shape."
+            fi
+          fi
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PRODUCTION_SCHEMA: PASS
+
+          - Core source: ${CORE_SHA}
+          - Production migration head: ${TARGET_MIGRATION}
+          - Reviewed migrations: 0046 through 0059 (14 exact files)
+          - Foreign-key violations: 0
+          - Unexpected or duplicate migration names: 0
+          - Parent auth session rebuild: pre-existing IDs preserved
+          - Staff PIN credentials: pre-existing users preserved with safe ACTIVE default
+          - New application data: canonical Wish rule seed only; all other new target tables empty
+
+          Core and Team production runtimes remain separate governed release gates. No real Staff record was mutated."
+
+      - name: Report fail-safe boundary
+        if: failure()
+        shell: bash
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PRODUCTION_SCHEMA: FINAL_FAIL_SAFE
+
+          No runtime deployment was authorized. If the apply step started, inspect the exact production migration ledger before retrying; D1 migrations commit individually and must not be blindly replayed." || true

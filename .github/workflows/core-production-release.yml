@@ -143,6 +143,8 @@ jobs:
             || fail "Cannot inspect current Core settings."
           jq -e '[.result.bindings[]?.name] | index("PARENT_PIN_PEPPER") != null' <<<"$settings" >/dev/null \
             || fail "Required PARENT_PIN_PEPPER binding is absent before rollout."
+          jq -e '[.result.bindings[]?.name] | index("STAFF_PIN_PEPPER") != null' <<<"$settings" >/dev/null \
+            || fail "Required STAFF_PIN_PEPPER binding is absent before rollout."
           jq -e '[.result.bindings[]?.name] | index("ZALO_APP_ID") != null' <<<"$settings" >/dev/null \
             || fail "Runtime-managed ZALO_APP_ID binding is absent before rollout."
 
@@ -178,6 +180,8 @@ jobs:
             || fail "Cannot inspect uploaded Core version resources."
           jq -e '[.result.resources.bindings[]?.name] | index("PARENT_PIN_PEPPER") != null' <<<"$detail" >/dev/null \
             || fail "Uploaded version lost PARENT_PIN_PEPPER binding."
+          jq -e '[.result.resources.bindings[]?.name] | index("STAFF_PIN_PEPPER") != null' <<<"$detail" >/dev/null \
+            || fail "Uploaded version lost STAFF_PIN_PEPPER binding."
           jq -e '[.result.resources.bindings[]?.name] | index("ZALO_APP_ID") != null' <<<"$detail" >/dev/null \
             || fail "Uploaded version lost runtime-managed ZALO_APP_ID binding."
 
@@ -204,4 +208,4 @@ jobs:
             || fail "Core workers.dev or preview URLs changed after rollout."
 
           serving_changed=0
-          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Worker version: ${version_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- Runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."
+          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Worker version: ${version_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- PARENT_PIN_PEPPER + STAFF_PIN_PEPPER + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."
