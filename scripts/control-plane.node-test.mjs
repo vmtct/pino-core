@@ -59,6 +59,7 @@ test("foreign care blocks duplicate material work", () => {
   });
   assert.equal(row.nextAction, "DEPENDENCY_SUPPORT_OR_AUDIT_ONLY");
   assert.equal(row.materialCandidate, false);
+  assert.equal(row.requiresEntryGate, true);
   assert.ok(row.blockers.includes("FOREIGN_CARE"));
 });
 
@@ -79,7 +80,22 @@ test("blocked dependency prevents implementation scheduling", () => {
   const row = derivePlannerRow({ feature, featureById: new Map([["dep", dependency]]), project, policy });
   assert.equal(row.nextAction, "WAIT_FOR_DEPENDENCIES");
   assert.equal(row.materialCandidate, false);
+  assert.equal(row.requiresEntryGate, true);
   assert.ok(row.blockers.includes("DEPENDENCY_BLOCKED"));
+});
+
+test("integrated delivery-gate work still requires exact entry", () => {
+  const feature = { ...baseFeature, readinessStatus: "LOCAL_INTEGRATED", implementationStatus: "IMPLEMENTED" };
+  const row = derivePlannerRow({
+    feature,
+    featureById: new Map(),
+    project,
+    policy,
+    checkpoint: { stage: "LOCAL_INTEGRATED", nextGate: "STAGING" },
+  });
+  assert.equal(row.nextAction, "PROVE_STAGING");
+  assert.equal(row.materialCandidate, false);
+  assert.equal(row.requiresEntryGate, true);
 });
 
 test("exact entry normalization preserves human and reconcile gates", () => {
