@@ -30,6 +30,7 @@ A featured Wearable banner spotlights the lore owner of one signature wearable s
 - Banners in one release phase inherit the phase family, start/end window, exact published `rulesVersion`, and immutable rule hash.
 - Slot metadata is `NEW | RERUN | SEASONAL`. Release role changes merchandising meaning only; it does not change odds, pity, guarantee, ownership, or draw resolution.
 - Two featured Wearable banners in the same phase may overlap because the phase is their shared scheduling authority. Separate published phases in the same family may not overlap.
+- When more than one featured banner is active for a family, TOS must present the canonical choices explicitly; selection changes the target banner only and cannot fork or reset family pity/guarantee.
 - Published Wish rules are immutable snapshots. Economy changes require a new rule version and never rewrite historical draws.
 - A reveal animation follows an already-resolved Core result. TOS/TV must not add roulette-stop, pick-a-card, or other client controls that imply the learner can alter the resolved outcome.
 
@@ -79,6 +80,7 @@ A release-phase assignment writes the authoritative phase family/window/rule, fe
 - Ordinary BO entry or a Manager identity does not itself authorize Wish configuration. Manager delegation requires a separately approved Access slice and is not inferred from this UI.
 - TOS Wish reads require canonical `pinoria.wish.view` and TOS draw/Activity execution requires canonical `pinoria.wish.draw` or the owning Activity permission path in authorized Center context.
 - TOS derives learner/Center context from canonical records and uses replay/idempotency evidence for mutations.
+- Generic Pinoria Activity availability projects every current featured Wish choice in canonical slot order; the browser sends only an opaque Core-projected selection and Core validates it again at execution time.
 - Pinoria TV consumes canonical presentation/reveal state. Playback, reconnect, and replay do not mutate Wish economy or create another draw.
 
 ## Platform Foundations Review
@@ -122,16 +124,16 @@ Callers receive stable structured Wish/domain errors for invalid input, unavaila
 ## Team Surface Decision
 
 ```yaml
-surface: BO
+surface: DUAL
 primary_device: DESKTOP
 
 tos:
-  app_family: NONE
-  entry_context: NONE
+  app_family: PINORIA
+  entry_context: existing /pinoria learner Activity panel
   footer_items: []
-  theme: NONE
-  primary_action: NONE
-  capture_requirements: NONE
+  theme: inherited PINORIA
+  primary_action: select featured banner then execute Wish Activity
+  capture_requirements: [canonical learner, Center, open Visit]
 
 bo:
   sidebar_group: Pinoria
@@ -139,13 +141,13 @@ bo:
   primary_layout: FORM
 
 shared:
-  permission_context: Founder/control-plane mutation authority for configuration; TOS operational view/draw permissions remain separate
+  permission_context: Founder/control-plane authority for BO configuration; canonical Center-scoped Wish view/draw authority for TOS
   cross_domain_links: canonical Wish catalog, rules, release phases, banners, Activity execution, learner Wish state, and TV reveal projections
 
 founder_layout_review: APPROVED
 ```
 
-This inherits the already-approved BO Pinoria slot and grouped-sidebar doctrine. It does not add a global navigation family or change the TOS Pinoria shell.
+This inherits the already-approved BO Pinoria slot and existing TOS `/pinoria` Activity surface. It adds no global navigation family, TOS app family, footer item, or TV-specific execution path.
 
 ## Acceptance Criteria
 
@@ -154,6 +156,7 @@ This inherits the already-approved BO Pinoria slot and grouped-sidebar doctrine.
 - Published phase assignment supports slots 1 and 2 only, inherits exact phase family/window/rule, and rejects duplicate/out-of-range slots or stale/non-DRAFT banners.
 - Both active banners in one phase project the same phase key/rule state and a learner reads the same family pity/guarantee from either banner.
 - A draw through TOS consumes earned Energy Seed exactly once; exact replay returns the same draw and does not double-spend or advance pity twice.
+- Existing TOS `/pinoria` Activity UI can choose either ACTIVE featured banner from the same release phase through the same generic Activity execute route; selecting slot 2 resolves slot 2 while shared pity/guarantee remains one family state.
 - Retiring/replacing one featured banner does not reset learner family pity.
 - TV reveal/reconnect/replay presents canonical draw state without mutating Wish economy.
 - BO `/bo/pinoria-wish` can present and operate release phases through the existing private Founder proxy without a new persistence layer or permission invention.
@@ -168,11 +171,12 @@ This inherits the already-approved BO Pinoria slot and grouped-sidebar doctrine.
 - C0-C6/Aura/fusion progression redesign beyond existing draw-owned outcomes.
 - A generic policy/rules engine or migration of Wish semantics into Policy Center.
 - New TV-specific business handlers, roulette/stop controls, or client-controlled outcome selection.
+- A new TOS route, app family, footer item, or navigation path for banner choice.
 - Production deployment, DNS, binding, Access grant, or production data/config mutation.
 
 ## Technical Readiness
 
-Core Wish runtime, release phase 0058, Founder contracts, family-scoped persistence, TOS permissions, generic Activity execution, TV reveal projection, and Team `/bo/pinoria-wish` plus `/api/founder/**` private binding already exist. Staging evidence has proven a two-slot `LIMITED_WARDROBE` phase, shared pity before/after a live Team TOS draw, exact replay idempotency, and non-mutating TV/reveal semantics. The remaining authorized slice is the Team BO Release Phase management composition described by the registered handoff.
+Core Wish runtime, release phase 0058, Founder contracts, family-scoped persistence, TOS permissions, generic Activity execution, TV reveal projection, and Team `/bo/pinoria-wish` plus `/api/founder/**` private binding already exist. Staging evidence has proven a two-slot `LIMITED_WARDROBE` phase, shared pity before/after a live Team TOS draw, exact replay idempotency, non-mutating TV/reveal semantics, and the Release Phase BO manager serving from Team staging. The remaining authorized gap is explicit slot-1/slot-2 choice inside the existing TOS generic Activity surface, as described by runtime handoff v2.
 
 ## Related
 
