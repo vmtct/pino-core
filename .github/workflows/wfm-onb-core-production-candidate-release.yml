@@ -179,9 +179,9 @@ jobs:
           done
           [ "$(jq -r '.result.annotations["workers/message"] // empty' <<<"$detail")" = "$release_message" ] || fail "Uploaded version annotation mismatch."
 
+          serving_changed=1
           WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/version-deploy.ndjson" npx wrangler versions deploy "${version_id}@100%" --env production -y >/dev/null \
             || fail "Candidate traffic promotion failed."
-          serving_changed=1
           current="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot verify post-deploy traffic."
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
           [ "$active" = "$version_id" ] || fail "Exact candidate is not active at 100%."
