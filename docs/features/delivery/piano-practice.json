@@ -14,8 +14,8 @@
   },
   "contractEpochs": {
     "feature-governance": 16,
-    "schema": 1,
-    "auth": 1,
+    "schema": 2,
+    "auth": 2,
     "workforce": 2,
     "toppi": 1,
     "pinoria": 1,
@@ -50,7 +50,7 @@
     "boAuthoring": {
       "code": "PSP-PIANO/F0-BO",
       "surface": "pino-team-os:BO",
-      "status": "NOT_STARTED"
+      "status": "IN_PROGRESS"
     },
     "pinerPlayer": {
       "code": "PSP-PIANO/F0-PINER",
