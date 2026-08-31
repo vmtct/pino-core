@@ -166,6 +166,22 @@ describe.sequential("Toppi Session Attendance Settlement", () => {
     expect(allowed.status).toBe(200);
   });
 
+  it("rejects HOUSE-closure cancellation after Attendance has already settled", async () => {
+    const date = "2027-01-08";
+    const slot = await createSlot("Attended Closure Slot", 2, "attended-closure-slot");
+    const enrollment = await activeEnrollment("Attended Closure Learner", 6, slot, "attended-closure");
+    const sessions = await sessionService.materializeDay(context(), await materializeInput(date, "attended-closure-before"), date);
+    const session = sessions.find((item) => item.deliverySlotId === slot.id)!;
+    await sessionService.recordAttendance(context(), await attendanceInput(enrollment.id, session.id, "PRESENT", "attended-closure-settle", `${date}T11:00:00.000Z`));
+    const before = await unitCounts(enrollment.id);
+    await seedHouseClosure(date, "2027-01-09");
+    const closureContext = context();
+    await expect(sessionService.materializeDay(closureContext, await materializeInput(date, "attended-closure-after"), date))
+      .rejects.toMatchObject({ code: "TOPPI_ATTENDANCE_INVALID_STATE" });
+    expect(await unitCounts(enrollment.id)).toEqual(before);
+    expect(await db.prepare("SELECT status FROM toppi_sessions WHERE id=?").bind(session.id).first()).toMatchObject({ status: "SCHEDULED" });
+    expect(await scalar("SELECT count(*) value FROM audit_events WHERE request_id=? AND action='toppi.session.cancelled'", closureContext.requestId)).toBe(0);
+  });
   it("completes Unit 12 atomically at Level 10 and exposes terminal program completion", async () => {
     const slot = await createSlot("Level Ten Slot", 2, "level-ten-slot");
     const enrollment = await activeEnrollment("Level Ten Learner", 10, slot, "level-ten");
