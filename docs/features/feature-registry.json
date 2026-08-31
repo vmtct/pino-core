@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-08-31-v4",
+  "governanceVersion": "2026-08-31-v5",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -1481,6 +1481,41 @@
         "pino-core",
         "pino-team-os"
       ],
+      "featureKind": "GOVERNANCE"
+    },
+    {
+      "featureId": "production-release-boundary",
+      "title": "Production Release Boundary",
+      "specPath": "docs/features/approved/production-release-boundary.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/production-release-boundary.md",
+        "docs/production-release-governance.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/production-release-boundary-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "delivery-entry-governance",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "cross-project-slice-care-coordination",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-web",
+        "pino-team-os"
+      ],
+      "featureCode": "PLT-RELEASE",
+      "domain": "PLATFORM",
       "featureKind": "GOVERNANCE"
     },
     {
