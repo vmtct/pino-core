@@ -55,7 +55,7 @@ PLT-ENTRY also provides a machine-readable planning layer for ephemeral workers.
 
 `npm run pino:control -- status --json` emits the graph. `npm run pino:next -- --project <Project-Code> --json` ranks bounded candidate work for a Project. Planner ranking is convenience only and never implementation, merge, staging, data-mutation, or production authority.
 
-Any material planner candidate must carry `requiresEntryGate: true`. Before execution, `npm run pino:control -- feature --feature <Feature-Code> --project <Project-Code> --worktree <path> --json` delegates to the canonical exact-worktree PLT-ENTRY gate. The delegated report remains authoritative; the control plane only normalizes it into an operator-facing decision.
+Every planner row carries `requiresEntryGate: true`. Selecting a row never authorizes acting on it directly. Before acting on a selected worktree, `npm run pino:control -- feature --feature <Feature-Code> --project <Project-Code> --worktree <path> --json` delegates to the canonical exact-worktree PLT-ENTRY gate. The delegated report remains authoritative; the control plane only normalizes it into an operator-facing decision.
 
 Recorded care heartbeat age is not sufficient to grant takeover because open-PR or branch activity may extend freshness. Potentially stale recorded care therefore becomes a live-care recheck requirement rather than autonomous reclaim authority.
 
@@ -135,7 +135,7 @@ Ambiguous feature resolution, missing registry authority, stale checkpoints, una
 - Ambiguous continuation fails closed with candidate features.
 - `pino:control status` emits a machine-readable global work graph without granting mutation authority.
 - `pino:next` ranks Project-scoped candidate work while surfacing dependency and care blockers.
-- Every material planner candidate requires the exact PLT-ENTRY gate before execution.
+- Every planner selection requires the exact PLT-ENTRY gate before action.
 - `pino:control feature` delegates to exact-worktree PLT-ENTRY and preserves human-review, reconcile, care, and implementation-authority boundaries.
 - Unknown dependency requirement vocabulary and unavailable care fail closed.
 - Core `AGENTS.md` requires entry reconciliation before material continuation work.
