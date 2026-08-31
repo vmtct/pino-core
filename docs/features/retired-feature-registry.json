@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "governanceVersion": "2026-08-31-v1",
+  "governanceVersion": "2026-08-31-v2",
   "retiredFeatures": [
     {
       "featureCode": "PLT-MEMBERSHIP-CONTINUITY",
@@ -198,6 +198,24 @@
         "delivery-occurrence-capacity"
       ],
       "scopeNote": null
+    },
+    {
+      "featureCode": "PLT-SYLLABUS-LEGACY",
+      "featureId": "syllabus-current",
+      "title": "Legacy Snapshot — Syllabus",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "IMPLEMENTED",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/current/syllabus.md",
+      "supplementalPaths": [],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "learning-syllabus-catalog"
+      ],
+      "scopeNote": "Historical current-runtime Syllabus evidence is superseded for future authority by PLT-SYLLABUS. Legacy runtime remains compatibility evidence until later bounded consumer cutover."
     }
   ]
 }
