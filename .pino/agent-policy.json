@@ -6,6 +6,14 @@
   "checkpointDirectory": "docs/features/delivery",
   "ownershipPath": ".pino/domain-ownership.json",
   "contractEpochPath": ".pino/contract-epochs.json",
+  "controlPlane": {
+    "plannerAuthority": "ADVISORY_ONLY",
+    "policyPath": ".pino/control-plane-policy.json",
+    "statusCommand": "npm run pino:control -- status --json",
+    "nextCommand": "npm run pino:next -- --project <Project-Code> --json",
+    "exactCommand": "npm run pino:control -- feature --feature <Feature-Code> --project <Project-Code> --worktree <path> --json",
+    "materialWorkRequiresExactEntry": true
+  },
   "resume": {
     "fetchRemote": true,
     "safeDriftMayContinueWithoutSync": true,
