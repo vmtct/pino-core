@@ -63,6 +63,12 @@ export class ToppiSessionService {
     return value;
   }
 
+  async getAttendance(id: ToppiAttendanceId): Promise<ToppiAttendance> {
+    const value = await this.repository.getAttendance(id);
+    if (!value) notFound("Toppi Attendance");
+    return value;
+  }
+
   async roster(sessionId: ToppiSessionId): Promise<{ session: ToppiSession; entries: ToppiRosterEntry[] }> {
     const session = await this.getSession(sessionId);
     if (await this.closures.isClosed(session.centerId, session.localDate)) sessionClosed();
@@ -101,8 +107,7 @@ export class ToppiSessionService {
   }
 
   async correctAttendance(context: RequestContext, input: CommandInput & { attendanceId: ToppiAttendanceId; expectedVersion: number; outcome: ToppiAttendanceOutcome; reason: string }): Promise<ToppiAttendance> {
-    const current = await this.repository.getAttendance(input.attendanceId);
-    if (!current) notFound("Toppi Attendance");
+    const current = await this.getAttendance(input.attendanceId);
     if (!Number.isInteger(input.expectedVersion) || input.expectedVersion < 1 || current.version !== input.expectedVersion) stale();
     if (current.outcome === input.outcome) attendanceInvalid();
     const reason = requiredText(input.reason, "reason", 500);
