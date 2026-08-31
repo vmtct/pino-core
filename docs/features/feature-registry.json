@@ -1682,17 +1682,19 @@
       "featureCode": "PNR-WISH",
       "featureId": "pinoria-wish-management",
       "domain": "PINORIA",
-      "title": "Pinoria Wish Management Current State",
-      "specPath": "docs/features/current/pinoria-wish-management.md",
+      "title": "Pinoria Wish Management",
+      "specPath": "docs/features/approved/pinoria-wish-management.md",
       "supplementalPaths": [],
-      "specStatus": "RECONSTRUCTED",
+      "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
-      "governanceMode": "LEGACY_RECONSTRUCTED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-wish-management.md"
+      ],
+      "readinessStatus": "READY_FOR_CODEX",
+      "handoffPath": "docs/features/approved/pinoria-wish-management-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_CODEX",
       "dependencies": [
         {
           "featureId": "pinoria-house-rollout",
