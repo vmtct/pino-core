@@ -5,6 +5,7 @@ import type { AccessPrincipal } from "../../access-control/domain/types";
 export type PolicyStreamId = CanonicalId<"policy_stream">;
 export type PolicyVersionId = CanonicalId<"policy_version">;
 export type PolicyTarget = { type: "GLOBAL"; id: null } | { type: "CENTER"; id: CenterId };
+export type PolicyManagementPermission = "workforce.policy.manage" | "learning.policy.manage";
 
 export interface PolicyDefinition<T> {
   readonly domain: string;
@@ -23,5 +24,5 @@ export interface ResolvedPolicy<T> {
 
 export interface PolicyAuthorizer {
   authorizeSurface(principal: AccessPrincipal, surface: "BO", resource: Record<string, never>): Promise<void>;
-  authorize(principal: AccessPrincipal, permissionKey: "workforce.policy.manage"|"learning.policy.manage", resource: Record<string, never>): Promise<void>;
+  authorize(principal: AccessPrincipal, permissionKey: PolicyManagementPermission, resource: Record<string, never>): Promise<void>;
 }
