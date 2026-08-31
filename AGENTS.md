@@ -31,6 +31,8 @@ When the Founder/ChatGPT instruction says to build locally, continue/reuse an ex
 
 For material continuation intent (`continue`, `tiếp tục`, `triển`, `ok triển`, `finish`, or equivalent), conversation history is non-authoritative. Run `npm run pino:resume` (alias of `delivery:enter`) before material edits, resolve the canonical `featureCode` + `featureId`, and obey the Drift Protocol result. `NONE` continues; `SAFE` continues without forcing a sync; `CONTRACT` must be reconciled by the coding agent in the same work session and the gate rerun; `DESTRUCTIVE` or genuinely ambiguous state requires human review. Do not ask the Founder to reconcile merely because `main` advanced. Resume from the first unproven delivery gate only after the entry result permits it.
 
+For a fresh session, broad continuation request, or control-tower question where the target slice is not already unambiguous, run `npm run pino:next -- --project <Project-Code> --json` before choosing work. Treat its ranking as advisory only: select a candidate consistent with the Founder intent, then run the exact PLT-ENTRY gate on the intended worktree before any material action. Do not ask the Founder to recover branch, PR, SHA, or checkpoint plumbing that the control plane can resolve.
+
 ### Cross-Project slice care gate
 
 For material feature work, identify the coordinating ChatGPT Project with a canonical Project Code (`PRJ-TPP`, `PRJ-PSP`, `PRJ-PNR`, `PRJ-WFM`, or `PRJ-PLT`) and pass it to `delivery:enter` via `--project` or `PINO_PROJECT_CODE`.
