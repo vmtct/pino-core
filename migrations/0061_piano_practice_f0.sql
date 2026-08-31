@@ -44,6 +44,20 @@ CREATE TABLE practice_pages (
   UNIQUE(version_id,page_order)
 );
 
+CREATE TABLE practice_command_receipts (
+  id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
+  command_type TEXT NOT NULL CHECK(command_type IN ('CREATE_RESOURCE','INGEST_MEDIA')),
+  idempotency_key_hash TEXT NOT NULL CHECK(length(idempotency_key_hash)=64 AND lower(idempotency_key_hash)=idempotency_key_hash),
+  request_fingerprint TEXT NOT NULL CHECK(length(request_fingerprint)=64 AND lower(request_fingerprint)=request_fingerprint),
+  result_json TEXT NOT NULL CHECK(json_valid(result_json)),
+  created_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
+  request_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(command_type,idempotency_key_hash)
+);
+CREATE INDEX idx_practice_command_receipts_actor
+  ON practice_command_receipts(created_by_user_id,created_at);
+
 CREATE UNIQUE INDEX idx_practice_one_draft_per_resource
   ON practice_resource_versions(resource_id) WHERE status='DRAFT';
 CREATE INDEX idx_practice_versions_resource
