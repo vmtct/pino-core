@@ -1,6 +1,6 @@
 {
-  "schemaVersion": 1,
-  "governanceVersion": "2026-08-17",
+  "schemaVersion": 2,
+  "governanceVersion": "2026-08-31",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -42,7 +42,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-BO",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "afterwork-experience",
@@ -73,7 +75,9 @@
         "pino-core",
         "pino-team-os",
         "pino-afterwork"
-      ]
+      ],
+      "featureCode": "AFW-EXP",
+      "domain": "AFTERWORK"
     },
     {
       "featureId": "tos-access-control",
@@ -98,7 +102,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-ACCESS",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "center-identity",
@@ -120,7 +126,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-CENTER",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "operating-cycle-foundation",
@@ -148,7 +156,9 @@
       ],
       "surfaces": [
         "pino-core"
-      ]
+      ],
+      "featureCode": "PLT-CYCLE",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "workforce-identity-foundation",
@@ -180,7 +190,9 @@
       ],
       "surfaces": [
         "pino-core"
-      ]
+      ],
+      "featureCode": "WFM-ID",
+      "domain": "WORKFORCE"
     },
     {
       "featureId": "workforce-staff-records",
@@ -214,7 +226,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "WFM-STAFF",
+      "domain": "WORKFORCE"
     },
     {
       "featureId": "team-os-workforce-core-cutover",
@@ -256,7 +270,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "WFM-CUT",
+      "domain": "WORKFORCE"
     },
     {
       "featureId": "policy-center",
@@ -287,7 +303,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-POLICY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "workforce-scheduling",
@@ -329,7 +347,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "WFM-SCHED",
+      "domain": "WORKFORCE"
     },
     {
       "featureId": "workforce-weekly-shift-planning",
@@ -371,7 +391,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "WFM-PLAN",
+      "domain": "WORKFORCE"
     },
     {
       "featureId": "workforce-shift-operations",
@@ -411,7 +433,9 @@
       ],
       "surfaces": [
         "pino-core"
-      ]
+      ],
+      "featureCode": "WFM-SHIFT",
+      "domain": "WORKFORCE"
     },
     {
       "featureId": "workforce-timekeeping",
@@ -451,7 +475,9 @@
       ],
       "surfaces": [
         "pino-core"
-      ]
+      ],
+      "featureCode": "WFM-TIME",
+      "domain": "WORKFORCE"
     },
     {
       "featureId": "d1-first-observation",
@@ -475,7 +501,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-D1-OBS",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "piner-member-experience",
@@ -530,7 +558,9 @@
         "pino-core",
         "pino-team-os",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PSP-MEMBER",
+      "domain": "PINER_SPACE"
     },
     {
       "featureId": "member-authentication",
@@ -559,7 +589,9 @@
         "piner",
         "pino-core",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PLT-MEMBER-AUTH",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "membership-continuity",
@@ -593,7 +625,9 @@
         "pino-core",
         "pino-team-os",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PLT-MEMBERSHIP-CONTINUITY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "family-program-summary",
@@ -624,7 +658,9 @@
         "pino-core",
         "toppi",
         "piner"
-      ]
+      ],
+      "featureCode": "PLT-FAMILY-SUMMARY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "piner-home-scene",
@@ -677,7 +713,9 @@
         "piner",
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PSP-HOME",
+      "domain": "PINER_SPACE"
     },
     {
       "featureId": "learner-journey",
@@ -719,7 +757,9 @@
         "piner",
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-JOURNEY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "learner-collection",
@@ -764,7 +804,9 @@
         "piner",
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-COLLECTION",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "piano-practice",
@@ -813,7 +855,9 @@
         "piner",
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PSP-PIANO",
+      "domain": "PINER_SPACE"
     },
     {
       "featureId": "member-session-access",
@@ -856,7 +900,9 @@
         "pino-core",
         "pino-team-os",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PLT-MEMBER-SESSION-LEGACY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "piner-explore",
@@ -900,7 +946,9 @@
       "surfaces": [
         "piner",
         "pino-core"
-      ]
+      ],
+      "featureCode": "PSP-EXPLORE-LEGACY",
+      "domain": "PINER_SPACE"
     },
     {
       "featureId": "piner-content-cms",
@@ -932,7 +980,9 @@
         "piner",
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PSP-CMS",
+      "domain": "PINER_SPACE"
     },
     {
       "featureId": "campaign-content",
@@ -966,7 +1016,9 @@
         "pino-core",
         "pino-team-os",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PLT-CAMPAIGN",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "public-open-studio-acquisition",
@@ -1003,7 +1055,9 @@
         "pino-web",
         "pino-team-os",
         "piner"
-      ]
+      ],
+      "featureCode": "PLT-OPEN-ACQ-LEGACY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "recurring-learning-commercial-spine",
@@ -1054,7 +1108,9 @@
         "pino-core",
         "piner",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-COMMERCIAL",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "delivery-occurrence-capacity",
@@ -1104,7 +1160,9 @@
         "pino-team-os",
         "piner",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PLT-DELIVERY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "participation-attendance-visit-diary",
@@ -1154,7 +1212,9 @@
         "pino-team-os",
         "piner",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PLT-PARTICIPATION",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "open-studio-plg",
@@ -1208,7 +1268,9 @@
         "piner",
         "pino-web",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-OPEN-STUDIO",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "member-content-access",
@@ -1264,7 +1326,9 @@
         "pino-core",
         "piner",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-CONTENT",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "open-studio-current",
@@ -1284,7 +1348,9 @@
         "pino-core",
         "pino-web",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-OPEN-STUDIO-LEGACY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "identity-trial-current",
@@ -1302,7 +1368,9 @@
       "dependencies": [],
       "surfaces": [
         "pino-core"
-      ]
+      ],
+      "featureCode": "PLT-IDENTITY-TRIAL-LEGACY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "membership-access-booking-current",
@@ -1321,7 +1389,9 @@
       "surfaces": [
         "pino-core",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PLT-MEMBERSHIP-BOOKING-LEGACY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "registration-attendance-current",
@@ -1341,7 +1411,9 @@
         "pino-core",
         "pino-web",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-REG-ATT-LEGACY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "running-classes-current",
@@ -1360,7 +1432,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PLT-RUNNING-CLASS-LEGACY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "session-management-current",
@@ -1380,7 +1454,9 @@
         "pino-core",
         "pino-team-os",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PLT-SESSION-LEGACY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "syllabus-current",
@@ -1400,7 +1476,9 @@
         "pino-core",
         "pino-team-os",
         "pino-web"
-      ]
+      ],
+      "featureCode": "PLT-SYLLABUS-LEGACY",
+      "domain": "PLATFORM"
     },
     {
       "featureId": "pinoria-house-rollout",
@@ -1442,7 +1520,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PNR-HOUSE",
+      "domain": "PINORIA"
     },
     {
       "featureId": "pinoria-companion-materialization-readiness",
@@ -1476,7 +1556,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "PNR-COMP-READY",
+      "domain": "PINORIA"
     },
     {
       "featureId": "workforce-staff-onboarding",
@@ -1519,7 +1601,9 @@
       "surfaces": [
         "pino-core",
         "pino-team-os"
-      ]
+      ],
+      "featureCode": "WFM-ONB",
+      "domain": "WORKFORCE"
     },
     {
       "featureId": "toppi-enrollment-management",
@@ -1565,6 +1649,123 @@
         "pino-core",
         "pino-team-os",
         "piner"
+      ],
+      "featureCode": "TPP-ENR",
+      "domain": "TOPPI"
+    },
+    {
+      "featureCode": "PLT-ENTRY",
+      "featureId": "delivery-entry-governance",
+      "domain": "PLATFORM",
+      "title": "Delivery Entry Governance",
+      "specPath": "docs/features/approved/delivery-entry-governance.md",
+      "supplementalPaths": [
+        "docs/founder-delivery-entry-contract.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/delivery-entry-governance.md"
+      ],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": null,
+      "handoffStatus": "NOT_REQUIRED",
+      "dependencies": [],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
+      "featureCode": "PNR-WISH",
+      "featureId": "pinoria-wish-management",
+      "domain": "PINORIA",
+      "title": "Pinoria Wish Management Current State",
+      "specPath": "docs/features/current/pinoria-wish-management.md",
+      "supplementalPaths": [],
+      "specStatus": "RECONSTRUCTED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "LEGACY_RECONSTRUCTED",
+      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
+      "foundationReviewEvidence": [],
+      "readinessStatus": "RECONSTRUCTED_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
+      "featureCode": "PNR-ACT",
+      "featureId": "pinoria-activity-management",
+      "domain": "PINORIA",
+      "title": "Pinoria Activity Management Current State",
+      "specPath": "docs/features/current/pinoria-activity-management.md",
+      "supplementalPaths": [],
+      "specStatus": "RECONSTRUCTED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "LEGACY_RECONSTRUCTED",
+      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
+      "foundationReviewEvidence": [],
+      "readinessStatus": "RECONSTRUCTED_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "participation-attendance-visit-diary",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ]
+    },
+    {
+      "featureCode": "PNR-COMP",
+      "featureId": "pinoria-companion-management",
+      "domain": "PINORIA",
+      "title": "Pinoria Companion Management Current State",
+      "specPath": "docs/features/current/pinoria-companion-management.md",
+      "supplementalPaths": [],
+      "specStatus": "RECONSTRUCTED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "LEGACY_RECONSTRUCTED",
+      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
+      "foundationReviewEvidence": [],
+      "readinessStatus": "RECONSTRUCTED_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {
+          "featureId": "pinoria-companion-materialization-readiness",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
       ]
     }
   ]

@@ -17,6 +17,11 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - name: Verify PR delivery metadata
+        if: github.event_name == 'pull_request'
+        env:
+          PINO_PR_BODY: ${{ github.event.pull_request.body }}
+        run: node scripts/verify-pr-feature-metadata.mjs
       - run: npm ci
       - run: npm run types
       - run: npm run migrate:local

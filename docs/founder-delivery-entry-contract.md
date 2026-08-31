@@ -1,12 +1,12 @@
 ---
-title: Founder Delivery Entry Contract v1
+title: Founder Delivery Entry Contract v2
 spec_status: APPROVED
 implementation_status: IMPLEMENTED
 canonical_repo: pino-core
 authority: Founder-approved delivery entry and audit contract
 ---
 
-# Founder Delivery Entry Contract v1
+# Founder Delivery Entry Contract v2
 
 ## Purpose
 
@@ -42,13 +42,34 @@ The executing agent MUST translate the instruction into the governance chain bef
 ```text
 Founder / ChatGPT instruction
         -> delivery entry classification
-        -> canonical featureId / authority resolution
+        -> canonical featureCode + featureId / authority resolution
         -> F1-F7 + ADRs + dependencies
         -> allowed work mode
         -> implementation handoff when required
 ```
 
 A direct Founder instruction can supply or change a business decision, but the decision MUST be reconciled into the canonical approved spec before canonical runtime implementation is treated as complete or merge-ready.
+
+## Continuation and session-expiry rule
+
+Conversation history is non-authoritative delivery memory. Repository governance and current remote state are authoritative.
+
+Any terse continuation instruction such as `continue`, `continue build`, `finish`, `proceed`, `go ahead`, `tiếp tục`, `triển`, `triển tiếp`, `ok triển`, or an equivalent phrase is `CONTINUATION_INTENT`. The Founder does not need to repeat the feature name, branch, previous checkpoint, or release stage.
+
+Before material edits under `CONTINUATION_INTENT`, the executing agent MUST run the delivery entry reconciliation, preferably `npm run delivery:enter`, and must:
+
+1. inspect current repo/worktree/branch and uncommitted state;
+2. fetch or otherwise resolve current canonical remote `main`;
+3. resolve canonical `featureCode` + `featureId`;
+4. load a persisted delivery checkpoint when present;
+5. compare checkpoint assumptions with current Git/dependency state;
+6. treat stale or missing evidence as `UNKNOWN`, never PASS;
+7. determine the highest independently proven gate;
+8. resume from the first unproven gate.
+
+If more than one feature is a plausible continuation and repository evidence cannot disambiguate them, fail closed with candidates. Do not guess from chat memory.
+
+A persisted checkpoint is an evidence pointer, not deployment authority. It never bypasses pre-main, staging, pre-production, production, or post-release gates.
 
 ## Entry classification
 

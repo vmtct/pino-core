@@ -86,7 +86,9 @@ When a later Founder-approved contract supersedes either reconstructed current-s
 `docs/features/feature-registry.json` is the canonical machine index. Each material feature records at least:
 
 ```text
+featureCode
 featureId
+domain
 specPath
 specStatus
 implementationStatus
@@ -101,6 +103,9 @@ surfaces
 Rules:
 
 - feature IDs are stable machine keys and are not user-facing names;
+- feature codes are stable short operator keys; they never replace feature IDs;
+- domains and feature-code prefixes are CI-validated (TPP, PSP, PNR, WFM, PLT, and registered additional domain prefixes such as AFW);
+- migration numbers, permission keys, routes, PR numbers, and release phases must never be reused as feature identity;
 - registry status must match the referenced document frontmatter;
 - every material feature document under approved/current/proposals must be represented by the registry either as a primary spec, supplement, or handoff;
 - `APPROVED` does not imply implemented;

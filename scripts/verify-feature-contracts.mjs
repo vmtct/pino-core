@@ -135,16 +135,16 @@ function generateIndex(registry) {
     "",
     `Governance version: **${registry.governanceVersion}**`,
     "",
-    "| Feature | Spec | Implementation | Foundations | Readiness | Handoff |",
-    "|---|---|---|---|---|---|"
+    "| Code | Domain | Feature | Spec | Implementation | Foundations | Readiness | Handoff |",
+    "|---|---|---|---|---|---|---|---|"
   ];
 
-  for (const feature of [...registry.features].sort((a, b) => a.featureId.localeCompare(b.featureId))) {
+  for (const feature of [...registry.features].sort((a, b) => a.featureCode.localeCompare(b.featureCode))) {
     const spec = `[${feature.specStatus}](${feature.specPath.replace("docs/features/", "./")})`;
     const handoff = feature.handoffPath
       ? `[${feature.handoffStatus}](${feature.handoffPath.replace("docs/features/", "./")})`
       : feature.handoffStatus;
-    lines.push(`| \`${feature.featureId}\` — ${feature.title} | ${spec} | ${feature.implementationStatus} | ${feature.foundationReviewStatus} | **${feature.readinessStatus}** | ${handoff} |`);
+    lines.push(`| \`${feature.featureCode}\` | ${feature.domain} | \`${feature.featureId}\` — ${feature.title} | ${spec} | ${feature.implementationStatus} | ${feature.foundationReviewStatus} | **${feature.readinessStatus}** | ${handoff} |`);
   }
 
   lines.push("", "## Delivery rule", "", "Only `READY_FOR_CODEX` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY` and `PROPOSAL_ONLY` are not future implementation authority.", "");
@@ -152,21 +152,29 @@ function generateIndex(registry) {
 }
 
 const registry = readJson(registryPath);
-if (registry.schemaVersion !== 1) fail(`Unsupported feature registry schemaVersion ${registry.schemaVersion}`);
+if (registry.schemaVersion !== 2) fail(`Unsupported feature registry schemaVersion ${registry.schemaVersion}`);
 if (!registry.governanceVersion) fail("feature-registry.json missing governanceVersion");
 if (!Array.isArray(registry.features) || registry.features.length === 0) fail("feature-registry.json has no features");
 
 const ids = new Set();
+const codes = new Set();
+const domainPrefixes = { AFTERWORK: "AFW", PINER_SPACE: "PSP", PINORIA: "PNR", PLATFORM: "PLT", TOPPI: "TPP", WORKFORCE: "WFM" };
 const referencedDocs = new Set();
 const featureById = new Map();
 
 for (const feature of registry.features ?? []) {
   const context = feature.featureId ?? "<missing-feature-id>";
-  for (const field of ["featureId", "title", "specPath", "specStatus", "implementationStatus", "governanceMode", "foundationReviewStatus", "readinessStatus", "handoffStatus"]) {
+  for (const field of ["featureCode", "featureId", "domain", "title", "specPath", "specStatus", "implementationStatus", "governanceMode", "foundationReviewStatus", "readinessStatus", "handoffStatus"]) {
     if (feature[field] === undefined || feature[field] === null || feature[field] === "") fail(`${context}: missing registry field ${field}`);
   }
   if (ids.has(feature.featureId)) fail(`${context}: duplicate featureId`);
   ids.add(feature.featureId);
+  if (codes.has(feature.featureCode)) fail(`${context}: duplicate featureCode ${feature.featureCode}`);
+  codes.add(feature.featureCode);
+  const expectedPrefix = domainPrefixes[feature.domain];
+  if (!expectedPrefix) fail(`${context}: unsupported domain ${feature.domain}`);
+  if (!/^[A-Z0-9]+(?:-[A-Z0-9]+)+$/.test(feature.featureCode)) fail(`${context}: invalid featureCode ${feature.featureCode}`);
+  else if (expectedPrefix && !feature.featureCode.startsWith(`${expectedPrefix}-`)) fail(`${context}: featureCode ${feature.featureCode} must use ${expectedPrefix}- prefix for ${feature.domain}`);
   featureById.set(feature.featureId, feature);
 
   referencedDocs.add(feature.specPath);

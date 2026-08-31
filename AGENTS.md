@@ -28,9 +28,11 @@ Before introducing or changing Founder-configurable business policy, policy effe
 
 When the Founder/ChatGPT instruction says to build locally, continue/reuse an existing branch, take a prototype forward, prepare work for main/production, or fix a bug that may change material semantics, apply `docs/founder-delivery-entry-contract.md` before material runtime edits. A pre-governance branch is evidence, not authority, and requires Legacy Branch Intake before material reuse.
 
+For material continuation intent (`continue`, `tiếp tục`, `triển`, `ok triển`, `finish`, or equivalent), conversation history is non-authoritative. Run `npm run delivery:enter` before material edits, resolve the canonical `featureCode` + `featureId`, reconcile any persisted checkpoint against current remote `main`, and resume from the first unproven gate. If feature resolution is ambiguous, fail closed with candidates rather than guessing.
+
 ## Feature governance gate
 
-For any material business-behavior implementation, resolve a canonical `featureId` in `docs/features/feature-registry.json` before editing runtime code.
+For any material business-behavior implementation, resolve a canonical `featureCode` + `featureId` in `docs/features/feature-registry.json` before editing runtime code. `featureCode` is operator vocabulary; `featureId` remains machine identity.
 
 - `READY_FOR_CODEX` — implementation may begin against the registered approved spec + handoff.
 - `READY_WITH_PREREQUISITES` — do not start the blocked runtime slice until named prerequisites reach the required state.
