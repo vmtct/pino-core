@@ -80,7 +80,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PLANNING_STAGING_FIXTURE: PASS\n\nCore source: ${CORE_SHA}\nSynthetic planner identity: workforce-planning-staging-probe@pino.invalid\nPermissions: bo.operations.view, team.bo.access, workforce.plan.view, workforce.assignment.assign\nSynthetic Staff + active ShiftTemplate: READY\nPrivate Workforce planning projection: PASS\n\nStaging-only canonical data was prepared. No production Worker, production D1, production route/domain, production Access policy, or real production Staff was changed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PLANNING_STAGING_FIXTURE: PASS\n\nCore source: ${CORE_SHA}\nSynthetic planner identity: workforce-planning-staging-probe@pino.invalid\nPermissions: team.bo.access, bo.operations.view, workforce.plan.view, workforce.assignment.assign, staff.record.view, staff.record.create, access.role.view, access.user.view, access.user.manage, access.role.assign\nSynthetic Staff + active ShiftTemplate: READY\nPrivate Workforce planning projection: PASS\n\nStaging-only canonical data was prepared. No production Worker, production D1, production route/domain, production Access policy, or real production Staff was changed."
 
       - name: Report staging failure
         if: failure()
