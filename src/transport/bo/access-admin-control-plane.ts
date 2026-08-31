@@ -37,6 +37,16 @@ export async function dispatchBoAccessAdminControlPlane(
   if (request.method === "GET" && path === "access/permissions") {
     return { status: 200, body: { data: await access.listPermissionRegistry(principal, globalAdminResource) } };
   }
+  if (request.method === "GET" && path === "access/audit") {
+    const body = request.body === undefined ? {} : objectBody(request.body);
+    const limit = body.limit === undefined ? 100 : integerField(body.limit, 1, 250);
+    return { status: 200, body: { data: await access.listAudit(principal, globalAdminResource, limit) } };
+  }
+
+  const roleMatch = /^access\/roles\/([0-9a-f-]{36})$/.exec(path);
+  if (request.method === "GET" && roleMatch) {
+    return { status: 200, body: { data: await access.getRole(principal, parseCanonicalId<"access_role">(roleMatch[1]!), globalAdminResource) } };
+  }
 
   if (request.method === "POST" && path === "access/roles") {
     const body = objectBody(request.body);
@@ -47,6 +57,35 @@ export async function dispatchBoAccessAdminControlPlane(
       ...(body.permissionKeys === undefined ? {} : { permissionKeys: stringArray(body.permissionKeys) }),
     });
     return { status: 201, body: { data: { id } } };
+  }
+
+  const roleDuplicateMatch = /^access\/roles\/([0-9a-f-]{36})\/duplicate$/.exec(path);
+  if (request.method === "POST" && roleDuplicateMatch) {
+    const body = objectBody(request.body);
+    const id = await access.duplicateRole(context, principal, parseCanonicalId<"access_role">(roleDuplicateMatch[1]!), {
+      roleKey: stringField(body.roleKey),
+      displayName: stringField(body.displayName),
+      ...(body.description === undefined ? {} : { description: nullableString(body.description) }),
+    });
+    return { status: 201, body: { data: { id } } };
+  }
+
+  const roleUpdateMatch = /^access\/roles\/([0-9a-f-]{36})\/update$/.exec(path);
+  if (request.method === "POST" && roleUpdateMatch) {
+    const body = objectBody(request.body);
+    await access.updateRole(context, principal, parseCanonicalId<"access_role">(roleUpdateMatch[1]!), {
+      ...(body.displayName === undefined ? {} : { displayName: stringField(body.displayName) }),
+      ...(body.description === undefined ? {} : { description: nullableString(body.description) }),
+      ...(body.permissionKeys === undefined ? {} : { permissionKeys: stringArray(body.permissionKeys) }),
+      ...(body.expectedUpdatedAt === undefined ? {} : { expectedUpdatedAt: stringField(body.expectedUpdatedAt) }),
+    });
+    return { status: 200, body: { data: { id: roleUpdateMatch[1] } } };
+  }
+
+  const roleArchiveMatch = /^access\/roles\/([0-9a-f-]{36})\/archive$/.exec(path);
+  if (request.method === "POST" && roleArchiveMatch) {
+    await access.archiveRole(context, principal, parseCanonicalId<"access_role">(roleArchiveMatch[1]!));
+    return { status: 200, body: { data: { id: roleArchiveMatch[1], status: "archived" } } };
   }
 
   if (request.method === "POST" && path === "access/assignments") {
@@ -110,6 +149,11 @@ function nullableString(value: unknown): string | null {
 function stringArray(value: unknown): string[] {
   if (!Array.isArray(value) || value.some((item) => typeof item !== "string")) invalid("Expected an array of strings");
   return value as string[];
+}
+
+function integerField(value: unknown, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) invalid(`Expected integer between ${min} and ${max}`);
+  return value;
 }
 
 function scopeTypeField(value: unknown): AccessScopeType {
