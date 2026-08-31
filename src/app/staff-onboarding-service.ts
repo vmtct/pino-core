@@ -76,7 +76,7 @@ export class StaffOnboardingService {
       body: { actorUserId: principal.userId, ...fingerprintBody },
     });
     const receipt = await this.findReceipt(evidence.idempotencyKeyHash);
-    if (receipt) return this.replayReceipt(receipt, evidence.requestFingerprint, command.commandType, principal.userId, command.idempotencyKey);
+    if (receipt) return this.replayReceipt(receipt, evidence.requestFingerprint, command.commandType, principal.userId);
 
     const at = new Date().toISOString();
     const staffMemberId = command.commandType === "PROVISION_ACCESS_FOR_STAFF" ? command.staffMemberId : createCanonicalId<"staff_member">();
@@ -159,7 +159,7 @@ export class StaffOnboardingService {
       return result;
     } catch (cause) {
       const raced = await this.findReceipt(evidence.idempotencyKeyHash);
-      if (raced) return this.replayReceipt(raced, evidence.requestFingerprint, command.commandType, principal.userId, command.idempotencyKey);
+      if (raced) return this.replayReceipt(raced, evidence.requestFingerprint, command.commandType, principal.userId);
       const message = String(cause).toLowerCase();
       if (message.includes("unique") || message.includes("constraint") || message.includes("foreign key")) {
         fail(ErrorCode.WorkforceStaffOnboardingConflict, "Staff onboarding conflicts with canonical state", 409, "conflict", cause);
@@ -173,7 +173,7 @@ export class StaffOnboardingService {
       .bind(idempotencyKeyHash).first<ReceiptRow>();
   }
 
-  private async replayReceipt(receipt: ReceiptRow, fingerprint: string, commandType: StaffOnboardingCommand["commandType"], actorUserId: CanonicalId<"access_user">, idempotencyKey: string): Promise<StaffOnboardingResult> {
+  private async replayReceipt(receipt: ReceiptRow, fingerprint: string, commandType: StaffOnboardingCommand["commandType"], actorUserId: CanonicalId<"access_user">): Promise<StaffOnboardingResult> {
     if (receipt.request_fingerprint !== fingerprint || receipt.command_type !== commandType || receipt.created_by_user_id !== actorUserId) {
       fail(ErrorCode.WorkforceStaffOnboardingIdempotencyConflict, "Idempotency key was already used for a different command", 409, "conflict");
     }
@@ -199,8 +199,7 @@ export class StaffOnboardingService {
       const credentialState = await readStaffPinCredentialStateCompat(this.db, result.userId);
       if (!credentialState) receiptIntegrity();
       if (credentialState === "ROTATION_REQUIRED") {
-        const initialPin = await deriveBootstrapStaffPin(result.userId, idempotencyKey, this.staffPinPepper ?? "");
-        return { ...result, staffPinState: "ROTATION_REQUIRED", initialPin };
+        return { ...result, staffPinState: "ROTATION_REQUIRED" };
       }
       return { ...result, staffPinState: "ACTIVE" };
     }
