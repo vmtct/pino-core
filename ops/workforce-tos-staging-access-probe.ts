@@ -11,7 +11,9 @@ interface RoleRow { id: string; status: string }
 interface PermissionRow { permission_key: string }
 interface AssignmentRow { id: string; scope_type: string; scope_id: string | null }
 
-const TARGET_EMAIL = "workforce-with-access-fa12eb40e2ae@pino.invalid";
+const CORE_SHA = requiredSha(process.env.CORE_SHA);
+const FIXTURE_KEY = `${CORE_SHA.slice(0, 12)}-${requiredRunKey(process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT)}`;
+const TARGET_EMAIL = `workforce-with-access-${FIXTURE_KEY}@pino.invalid`;
 const ROLE_KEY = "workforce-tos-self-service-staging";
 const ROLE_PERMISSIONS = [
   "staff.profile.view_self",
@@ -123,4 +125,17 @@ function assertExactPermissions(rows: PermissionRow[], code: string) {
 
 function assert(value: unknown, code: string): asserts value {
   if (!value) throw new Error(code);
+}
+
+function requiredSha(value: string | undefined): string {
+  const normalized = value?.trim().toLowerCase() ?? "";
+  assert(/^[0-9a-f]{40}$/.test(normalized), "CORE_SHA_INVALID");
+  return normalized;
+}
+
+function requiredRunKey(runId: string | undefined, runAttempt: string | undefined): string {
+  const id = runId?.trim() ?? "";
+  const attempt = runAttempt?.trim() ?? "";
+  assert(/^\d{1,20}$/.test(id) && /^[1-9]\d{0,5}$/.test(attempt), "GITHUB_RUN_KEY_INVALID");
+  return `${id}-${attempt}`;
 }
