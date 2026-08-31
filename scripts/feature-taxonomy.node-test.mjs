@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 const registry = JSON.parse(readFileSync(new URL('../docs/features/feature-registry.json', import.meta.url), 'utf8'));
+const retiredRegistry = JSON.parse(readFileSync(new URL('../docs/features/retired-feature-registry.json', import.meta.url), 'utf8'));
 const byCode = new Map(registry.features.map((feature) => [feature.featureCode, feature]));
 const source = readFileSync(new URL('../docs/features/feature-registry.json', import.meta.url), 'utf8');
 
@@ -47,5 +48,18 @@ test('superseded legacy entries point to canonical replacements or explain the a
   for (const feature of registry.features.filter((item) => item.specStatus === 'SUPERSEDED')) {
     assert.equal(feature.featureKind, 'LEGACY_SNAPSHOT');
     assert.ok(feature.supersededByFeatureIds?.length || feature.scopeNote, `${feature.featureCode} lacks replacement mapping/note`);
+  }
+});
+
+test('retired feature identities are excluded from active delivery authority and cannot be reused', () => {
+  const activeIds = new Set(registry.features.map((feature) => feature.featureId));
+  const activeCodes = new Set(registry.features.map((feature) => feature.featureCode));
+  assert.equal(registry.features.length, 38);
+  assert.equal(retiredRegistry.retiredFeatures.length, 10);
+  for (const feature of retiredRegistry.retiredFeatures) {
+    assert.equal(activeIds.has(feature.featureId), false, feature.featureId);
+    assert.equal(activeCodes.has(feature.featureCode), false, feature.featureCode);
+    assert.ok(feature.successorFeatureIds.length > 0, `${feature.featureCode} has no successor`);
+    for (const successorId of feature.successorFeatureIds) assert.equal(activeIds.has(successorId), true, `${feature.featureCode} -> ${successorId}`);
   }
 });

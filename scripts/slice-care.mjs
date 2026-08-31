@@ -8,6 +8,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
 const action = args.action ?? "status";
 const registry = JSON.parse(readFileSync(join(root, "docs/features/feature-registry.json"), "utf8"));
+const retiredRegistry = JSON.parse(readFileSync(join(root, "docs/features/retired-feature-registry.json"), "utf8"));
 const config = loadCareConfig(root);
 const projectCode = (args.project ?? process.env.PINO_PROJECT_CODE ?? "").toUpperCase() || null;
 
@@ -70,7 +71,11 @@ function outputConfirmedMutation(mutationAction) {
 function resolveFeature(value) {
   if (!value) fail(`${action} requires --feature <featureCode|featureId>`);
   const feature = registry.features.find((item) => item.featureCode.toUpperCase() === value.toUpperCase() || item.featureId === value);
-  if (!feature) fail(`Unknown feature ${value}`);
+  if (!feature) {
+    const retired = retiredRegistry.retiredFeatures.find((item) => item.featureCode.toUpperCase() === value.toUpperCase() || item.featureId === value);
+    if (retired) fail(`Feature ${retired.featureCode} is RETIRED and cannot be cared for; use active successor(s): ${retired.successorFeatureIds.join(", ")}`);
+    fail(`Unknown feature ${value}`);
+  }
   return feature;
 }
 

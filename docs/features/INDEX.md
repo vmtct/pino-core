@@ -2,7 +2,7 @@
 
 > Generated from `docs/features/feature-registry.json`. Do not edit by hand.
 
-Governance version: **2026-08-31-v3**
+Governance version: **2026-08-31-v4**
 
 | Code | Domain | Kind | Feature | Spec | Implementation | Readiness | Handoff | Scope relations |
 |---|---|---|---|---|---|---|---|---|
@@ -20,20 +20,11 @@ Governance version: **2026-08-31-v3**
 | `PLT-DELIVERY` | PLATFORM | FOUNDATION | `delivery-occurrence-capacity` — Delivery Calendar Occurrence and Capacity | [APPROVED](./approved/delivery-occurrence-capacity.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/delivery-occurrence-capacity-runtime-handoff-v1.md) | — |
 | `PLT-ENTRY` | PLATFORM | GOVERNANCE | `delivery-entry-governance` — Delivery Entry Governance | [APPROVED](./approved/delivery-entry-governance.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | NOT_REQUIRED | — |
 | `PLT-FAMILY-SUMMARY` | PLATFORM | EXPERIENCE_SLICE | `family-program-summary` — Family Program Summary | [APPROVED](./approved/family-program-summary.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/family-program-summary-runtime-handoff-v1.md) | — |
-| `PLT-IDENTITY-TRIAL-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `identity-trial-current` — Legacy Snapshot — Parent/Student Identity & Trial | [SUPERSEDED](./current/identity-trial.md) | PARTIAL | **RECONSTRUCTED_ONLY** | NOT_READY | → PLT-MEMBER-AUTH, PLT-COMMERCIAL |
 | `PLT-JOURNEY` | PLATFORM | PRODUCT_CAPABILITY | `learner-journey` — Learner Journey | [APPROVED](./approved/learner-journey.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/learner-journey-f0-read-runtime-handoff-v1.md) | — |
 | `PLT-MEMBER-AUTH` | PLATFORM | FOUNDATION | `member-authentication` — Member Authentication and Student Context | [APPROVED](./approved/member-authentication.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/member-authentication-runtime-handoff-v2.md) | — |
-| `PLT-MEMBER-SESSION-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `member-session-access` — Legacy Snapshot — Member Session Access | [SUPERSEDED](./approved/member-session-access.md) | NOT_STARTED | **RECONSTRUCTED_ONLY** | NOT_READY | → PLT-MEMBER-AUTH, PLT-COMMERCIAL, PLT-DELIVERY |
-| `PLT-MEMBERSHIP-BOOKING-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `membership-access-booking-current` — Legacy Snapshot — Membership Access & Booking | [SUPERSEDED](./current/membership-access-booking.md) | PARTIAL | **RECONSTRUCTED_ONLY** | NOT_READY | → PLT-COMMERCIAL, PLT-DELIVERY, PLT-OPEN-STUDIO |
-| `PLT-MEMBERSHIP-CONTINUITY` | PLATFORM | LEGACY_SNAPSHOT | `membership-continuity` — Legacy Snapshot — Membership Continuity | [SUPERSEDED](./approved/membership-continuity.md) | NOT_STARTED | **RECONSTRUCTED_ONLY** | NOT_READY | → PLT-COMMERCIAL |
-| `PLT-OPEN-ACQ-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `public-open-studio-acquisition` — Legacy Snapshot — Public Open Studio Acquisition | [SUPERSEDED](./approved/public-open-studio-acquisition.md) | NOT_STARTED | **RECONSTRUCTED_ONLY** | NOT_READY | → PLT-OPEN-STUDIO |
 | `PLT-OPEN-STUDIO` | PLATFORM | PRODUCT_CAPABILITY | `open-studio-plg` — Open Studio Universal PLG | [APPROVED](./approved/open-studio-plg.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/open-studio-plg-runtime-handoff-v1.md) | — |
-| `PLT-OPEN-STUDIO-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `open-studio-current` — Legacy Snapshot — Open Studio | [SUPERSEDED](./current/open-studio.md) | IMPLEMENTED | **RECONSTRUCTED_ONLY** | NOT_READY | → PLT-OPEN-STUDIO |
 | `PLT-PARTICIPATION` | PLATFORM | PRODUCT_CAPABILITY | `participation-attendance-visit-diary` — Participation Attendance Visit and Classroom Diary | [APPROVED](./approved/participation-attendance-visit-diary.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/participation-attendance-visit-diary-runtime-handoff-v1.md) | — |
 | `PLT-POLICY` | PLATFORM | FOUNDATION | `policy-center` — Founder Policy Center | [APPROVED](./approved/policy-center.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/policy-center-runtime-handoff-v1.md) | — |
-| `PLT-REG-ATT-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `registration-attendance-current` — Legacy Snapshot — Registration & Attendance | [SUPERSEDED](./current/registration-attendance.md) | IMPLEMENTED | **RECONSTRUCTED_ONLY** | NOT_READY | → PLT-PARTICIPATION |
-| `PLT-RUNNING-CLASS-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `running-classes-current` — Legacy Snapshot — Running Classes | [SUPERSEDED](./current/running-classes.md) | IMPLEMENTED | **RECONSTRUCTED_ONLY** | NOT_READY | → PLT-DELIVERY |
-| `PLT-SESSION-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `session-management-current` — Legacy Snapshot — Session Management | [SUPERSEDED](./current/session-management.md) | IMPLEMENTED | **RECONSTRUCTED_ONLY** | NOT_READY | → PLT-DELIVERY |
 | `PLT-SYLLABUS-LEGACY` | PLATFORM | LEGACY_SNAPSHOT | `syllabus-current` — Legacy Snapshot — Syllabus | [SUPERSEDED](./current/syllabus.md) | IMPLEMENTED | **RECONSTRUCTED_ONLY** | NOT_READY | — |
 | `PNR-ACT` | PINORIA | LEGACY_SNAPSHOT | `pinoria-activity-management` — Legacy Snapshot — Pinoria Activity Management | [RECONSTRUCTED](./current/pinoria-activity-management.md) | PARTIAL | **RECONSTRUCTED_ONLY** | NOT_READY | overlap: PNR-HOUSE |
 | `PNR-COMP` | PINORIA | LEGACY_SNAPSHOT | `pinoria-companion-management` — Legacy Snapshot — Pinoria Companion Management | [RECONSTRUCTED](./current/pinoria-companion-management.md) | PARTIAL | **RECONSTRUCTED_ONLY** | NOT_READY | overlap: PNR-COMP-READY |
@@ -41,7 +32,6 @@ Governance version: **2026-08-31-v3**
 | `PNR-HOUSE` | PINORIA | INTEGRATION_SLICE | `pinoria-house-rollout` — Pinoria House Operational Rollout | [APPROVED](./approved/pinoria-house-rollout.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/pinoria-house-rollout-runtime-handoff-v1.md) | overlap: PNR-ACT |
 | `PNR-WISH` | PINORIA | PRODUCT_CAPABILITY | `pinoria-wish-management` — Pinoria Wish Management | [APPROVED](./approved/pinoria-wish-management.md) | PARTIAL | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/pinoria-wish-management-runtime-handoff-v1.md) | — |
 | `PSP-CMS` | PINER_SPACE | PRODUCT_CAPABILITY | `piner-content-cms` — Piner Content CMS | [APPROVED](./approved/piner-content-cms.md) | NOT_STARTED | **APPROVED_NOT_IMPLEMENTATION_READY** | NOT_READY | — |
-| `PSP-EXPLORE-LEGACY` | PINER_SPACE | LEGACY_SNAPSHOT | `piner-explore` — Legacy Snapshot — Piner Explore | [SUPERSEDED](./approved/piner-explore.md) | NOT_STARTED | **RECONSTRUCTED_ONLY** | NOT_READY | → PSP-MEMBER |
 | `PSP-HOME` | PINER_SPACE | EXPERIENCE_SLICE | `piner-home-scene` — Piner Home Scene | [APPROVED](./approved/piner-home-scene.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/piner-home-scene-f0-read-runtime-handoff-v1.md) | child of PSP-MEMBER |
 | `PSP-MEMBER` | PINER_SPACE | EXPERIENCE_SLICE | `piner-member-experience` — Piner Member Experience | [APPROVED](./approved/piner-member-experience.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/piner-member-experience-f0-consumer-runtime-handoff-v1.md) | — |
 | `PSP-PIANO` | PINER_SPACE | EXPERIENCE_SLICE | `piano-practice` — Piano Practice | [APPROVED](./approved/piano-practice.md) | NOT_STARTED | **APPROVED_NOT_IMPLEMENTATION_READY** | NOT_READY | — |
@@ -58,3 +48,5 @@ Governance version: **2026-08-31-v3**
 ## Delivery rule
 
 Only `READY_FOR_IMPLEMENTATION` entries may begin canonical runtime implementation without a new Founder/product decision. `RECONSTRUCTED_ONLY` and `PROPOSAL_ONLY` are not future implementation authority.
+
+Retired feature identities are historical tombstones only and are tracked in `retired-feature-registry.json`; they are excluded from this active index and from delivery entry/care.

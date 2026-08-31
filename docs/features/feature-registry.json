@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-08-31-v3",
+  "governanceVersion": "2026-08-31-v4",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -23,19 +23,15 @@
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
         },
         {
-          "featureId": "running-classes-current",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "session-management-current",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
           "featureId": "syllabus-current",
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
         },
         {
-          "featureId": "registration-attendance-current",
+          "featureId": "delivery-occurrence-capacity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "participation-attendance-visit-diary",
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
         }
       ],
@@ -634,46 +630,6 @@
       "featureKind": "FOUNDATION"
     },
     {
-      "featureId": "membership-continuity",
-      "title": "Legacy Snapshot — Membership Continuity",
-      "specPath": "docs/features/approved/membership-continuity.md",
-      "supplementalPaths": [
-        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
-      ],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "NOT_STARTED",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": [
-        "docs/features/approved/membership-continuity.md",
-        "docs/adr/0007-membership-access-booking.md",
-        "docs/adr/0020-membership-continuity-and-staff-authorization.md",
-        "docs/features/approved/tos-access-control.md",
-        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
-      ],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [
-        {
-          "featureId": "tos-access-control",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        }
-      ],
-      "surfaces": [
-        "piner",
-        "pino-core",
-        "pino-team-os",
-        "pino-web"
-      ],
-      "featureCode": "PLT-MEMBERSHIP-CONTINUITY",
-      "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "recurring-learning-commercial-spine"
-      ]
-    },
-    {
       "featureId": "family-program-summary",
       "title": "Family Program Summary",
       "specPath": "docs/features/approved/family-program-summary.md",
@@ -911,107 +867,6 @@
       "featureKind": "EXPERIENCE_SLICE"
     },
     {
-      "featureId": "member-session-access",
-      "title": "Legacy Snapshot — Member Session Access",
-      "specPath": "docs/features/approved/member-session-access.md",
-      "supplementalPaths": [
-        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
-      ],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "NOT_STARTED",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": [
-        "docs/features/approved/member-session-access.md",
-        "docs/adr/0006-open-studio-delivery.md",
-        "docs/adr/0007-membership-access-booking.md",
-        "docs/adr/0022-member-session-pending-booking-and-participant-registration.md",
-        "docs/features/approved/tos-access-control.md",
-        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
-      ],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [
-        {
-          "featureId": "tos-access-control",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        },
-        {
-          "featureId": "member-authentication",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "membership-continuity",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        }
-      ],
-      "surfaces": [
-        "piner",
-        "pino-core",
-        "pino-team-os",
-        "pino-web"
-      ],
-      "featureCode": "PLT-MEMBER-SESSION-LEGACY",
-      "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "member-authentication",
-        "recurring-learning-commercial-spine",
-        "delivery-occurrence-capacity"
-      ]
-    },
-    {
-      "featureId": "piner-explore",
-      "title": "Legacy Snapshot — Piner Explore",
-      "specPath": "docs/features/approved/piner-explore.md",
-      "supplementalPaths": [
-        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
-      ],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "NOT_STARTED",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": [
-        "docs/features/approved/piner-explore.md",
-        "docs/features/approved/member-session-access.md",
-        "docs/features/approved/member-authentication.md",
-        "docs/features/approved/membership-continuity.md",
-        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
-      ],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [
-        {
-          "featureId": "member-authentication",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "membership-continuity",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "member-session-access",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "piner-member-experience",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        }
-      ],
-      "surfaces": [
-        "piner",
-        "pino-core"
-      ],
-      "featureCode": "PSP-EXPLORE-LEGACY",
-      "domain": "PINER_SPACE",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "piner-member-experience"
-      ]
-    },
-    {
       "featureId": "piner-content-cms",
       "title": "Piner Content CMS",
       "specPath": "docs/features/approved/piner-content-cms.md",
@@ -1082,49 +937,6 @@
       "featureCode": "PLT-CAMPAIGN",
       "domain": "PLATFORM",
       "featureKind": "PRODUCT_CAPABILITY"
-    },
-    {
-      "featureId": "public-open-studio-acquisition",
-      "title": "Legacy Snapshot — Public Open Studio Acquisition",
-      "specPath": "docs/features/approved/public-open-studio-acquisition.md",
-      "supplementalPaths": [
-        "docs/features/approved/public-open-studio-acquisition-runtime-readiness.md"
-      ],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "NOT_STARTED",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": [
-        "docs/features/approved/public-open-studio-acquisition.md",
-        "docs/adr/0006-open-studio-delivery.md",
-        "docs/adr/0019-pino-member-authentication-boundary.md",
-        "docs/adr/0022-member-session-pending-booking-and-participant-registration.md"
-      ],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [
-        {
-          "featureId": "member-authentication",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "tos-access-control",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        }
-      ],
-      "surfaces": [
-        "pino-core",
-        "pino-web",
-        "pino-team-os",
-        "piner"
-      ],
-      "featureCode": "PLT-OPEN-ACQ-LEGACY",
-      "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "open-studio-plg"
-      ]
     },
     {
       "featureId": "recurring-learning-commercial-spine",
@@ -1401,161 +1213,6 @@
       "featureCode": "PLT-CONTENT",
       "domain": "PLATFORM",
       "featureKind": "PRODUCT_CAPABILITY"
-    },
-    {
-      "featureId": "open-studio-current",
-      "title": "Legacy Snapshot — Open Studio",
-      "specPath": "docs/features/current/open-studio.md",
-      "supplementalPaths": [],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "IMPLEMENTED",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [],
-      "surfaces": [
-        "pino-core",
-        "pino-web",
-        "pino-team-os"
-      ],
-      "featureCode": "PLT-OPEN-STUDIO-LEGACY",
-      "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "open-studio-plg"
-      ]
-    },
-    {
-      "featureId": "identity-trial-current",
-      "title": "Legacy Snapshot — Parent/Student Identity & Trial",
-      "specPath": "docs/features/current/identity-trial.md",
-      "supplementalPaths": [],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [],
-      "surfaces": [
-        "pino-core"
-      ],
-      "featureCode": "PLT-IDENTITY-TRIAL-LEGACY",
-      "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "member-authentication",
-        "recurring-learning-commercial-spine"
-      ]
-    },
-    {
-      "featureId": "membership-access-booking-current",
-      "title": "Legacy Snapshot — Membership Access & Booking",
-      "specPath": "docs/features/current/membership-access-booking.md",
-      "supplementalPaths": [],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [],
-      "surfaces": [
-        "pino-core",
-        "pino-web"
-      ],
-      "featureCode": "PLT-MEMBERSHIP-BOOKING-LEGACY",
-      "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "recurring-learning-commercial-spine",
-        "delivery-occurrence-capacity",
-        "open-studio-plg"
-      ]
-    },
-    {
-      "featureId": "registration-attendance-current",
-      "title": "Legacy Snapshot — Registration & Attendance",
-      "specPath": "docs/features/current/registration-attendance.md",
-      "supplementalPaths": [],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "IMPLEMENTED",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [],
-      "surfaces": [
-        "pino-core",
-        "pino-web",
-        "pino-team-os"
-      ],
-      "featureCode": "PLT-REG-ATT-LEGACY",
-      "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "participation-attendance-visit-diary"
-      ]
-    },
-    {
-      "featureId": "running-classes-current",
-      "title": "Legacy Snapshot — Running Classes",
-      "specPath": "docs/features/current/running-classes.md",
-      "supplementalPaths": [],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "IMPLEMENTED",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [],
-      "surfaces": [
-        "pino-core",
-        "pino-team-os"
-      ],
-      "featureCode": "PLT-RUNNING-CLASS-LEGACY",
-      "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "delivery-occurrence-capacity"
-      ]
-    },
-    {
-      "featureId": "session-management-current",
-      "title": "Legacy Snapshot — Session Management",
-      "specPath": "docs/features/current/session-management.md",
-      "supplementalPaths": [],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "IMPLEMENTED",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [],
-      "surfaces": [
-        "pino-core",
-        "pino-team-os",
-        "pino-web"
-      ],
-      "featureCode": "PLT-SESSION-LEGACY",
-      "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "supersededByFeatureIds": [
-        "delivery-occurrence-capacity"
-      ]
     },
     {
       "featureId": "syllabus-current",

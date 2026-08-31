@@ -1,0 +1,203 @@
+{
+  "schemaVersion": 1,
+  "governanceVersion": "2026-08-31-v1",
+  "retiredFeatures": [
+    {
+      "featureCode": "PLT-MEMBERSHIP-CONTINUITY",
+      "featureId": "membership-continuity",
+      "title": "Legacy Snapshot — Membership Continuity",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "NOT_STARTED",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/approved/membership-continuity.md",
+      "supplementalPaths": [
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "recurring-learning-commercial-spine"
+      ],
+      "scopeNote": null
+    },
+    {
+      "featureCode": "PLT-MEMBER-SESSION-LEGACY",
+      "featureId": "member-session-access",
+      "title": "Legacy Snapshot — Member Session Access",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "NOT_STARTED",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/approved/member-session-access.md",
+      "supplementalPaths": [
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "member-authentication",
+        "recurring-learning-commercial-spine",
+        "delivery-occurrence-capacity",
+        "participation-attendance-visit-diary",
+        "open-studio-plg"
+      ],
+      "scopeNote": null
+    },
+    {
+      "featureCode": "PSP-EXPLORE-LEGACY",
+      "featureId": "piner-explore",
+      "title": "Legacy Snapshot — Piner Explore",
+      "domain": "PINER_SPACE",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "NOT_STARTED",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/approved/piner-explore.md",
+      "supplementalPaths": [
+        "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
+      ],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "piner-member-experience",
+        "open-studio-plg"
+      ],
+      "scopeNote": null
+    },
+    {
+      "featureCode": "PLT-OPEN-ACQ-LEGACY",
+      "featureId": "public-open-studio-acquisition",
+      "title": "Legacy Snapshot — Public Open Studio Acquisition",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "NOT_STARTED",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/approved/public-open-studio-acquisition.md",
+      "supplementalPaths": [
+        "docs/features/approved/public-open-studio-acquisition-runtime-readiness.md"
+      ],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "open-studio-plg"
+      ],
+      "scopeNote": null
+    },
+    {
+      "featureCode": "PLT-OPEN-STUDIO-LEGACY",
+      "featureId": "open-studio-current",
+      "title": "Legacy Snapshot — Open Studio",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "IMPLEMENTED",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/current/open-studio.md",
+      "supplementalPaths": [],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "open-studio-plg"
+      ],
+      "scopeNote": null
+    },
+    {
+      "featureCode": "PLT-IDENTITY-TRIAL-LEGACY",
+      "featureId": "identity-trial-current",
+      "title": "Legacy Snapshot — Parent/Student Identity & Trial",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "PARTIAL",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/current/identity-trial.md",
+      "supplementalPaths": [],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "member-authentication",
+        "recurring-learning-commercial-spine"
+      ],
+      "scopeNote": null
+    },
+    {
+      "featureCode": "PLT-MEMBERSHIP-BOOKING-LEGACY",
+      "featureId": "membership-access-booking-current",
+      "title": "Legacy Snapshot — Membership Access & Booking",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "PARTIAL",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/current/membership-access-booking.md",
+      "supplementalPaths": [],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "recurring-learning-commercial-spine",
+        "delivery-occurrence-capacity",
+        "participation-attendance-visit-diary",
+        "open-studio-plg"
+      ],
+      "scopeNote": null
+    },
+    {
+      "featureCode": "PLT-REG-ATT-LEGACY",
+      "featureId": "registration-attendance-current",
+      "title": "Legacy Snapshot — Registration & Attendance",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "IMPLEMENTED",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/current/registration-attendance.md",
+      "supplementalPaths": [],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "participation-attendance-visit-diary"
+      ],
+      "scopeNote": null
+    },
+    {
+      "featureCode": "PLT-RUNNING-CLASS-LEGACY",
+      "featureId": "running-classes-current",
+      "title": "Legacy Snapshot — Running Classes",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "IMPLEMENTED",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/current/running-classes.md",
+      "supplementalPaths": [],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "delivery-occurrence-capacity"
+      ],
+      "scopeNote": null
+    },
+    {
+      "featureCode": "PLT-SESSION-LEGACY",
+      "featureId": "session-management-current",
+      "title": "Legacy Snapshot — Session Management",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "LEGACY_SNAPSHOT",
+      "formerSpecStatus": "SUPERSEDED",
+      "formerImplementationStatus": "IMPLEMENTED",
+      "formerReadinessStatus": "RECONSTRUCTED_ONLY",
+      "specPath": "docs/features/current/session-management.md",
+      "supplementalPaths": [],
+      "retiredOn": "2026-08-31",
+      "retirementReason": "SUPERSEDED_CANONICAL_AUTHORITY",
+      "successorFeatureIds": [
+        "delivery-occurrence-capacity"
+      ],
+      "scopeNote": null
+    }
+  ]
+}

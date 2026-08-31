@@ -15,11 +15,15 @@ const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
 const worktree = resolve(args.worktree ?? coreRoot);
 const registry = JSON.parse(readFileSync(join(coreRoot, "docs/features/feature-registry.json"), "utf8"));
+const retiredRegistry = JSON.parse(readFileSync(join(coreRoot, "docs/features/retired-feature-registry.json"), "utf8"));
 const deliveryDir = join(coreRoot, "docs/features/delivery");
 const driftProtocol = loadDriftProtocol(coreRoot);
 const features = registry.features ?? [];
 const byId = new Map(features.map((feature) => [feature.featureId, feature]));
 const byCode = new Map(features.map((feature) => [feature.featureCode, feature]));
+const retiredFeatures = retiredRegistry.retiredFeatures ?? [];
+const retiredById = new Map(retiredFeatures.map((feature) => [feature.featureId, feature]));
+const retiredByCode = new Map(retiredFeatures.map((feature) => [feature.featureCode, feature]));
 
 function git(parts, { optional = false } = {}) {
   try {
@@ -185,12 +189,21 @@ else printReport(report);
 function resolveFeature({ explicit, domain, branch, repoName, checkpoints }) {
   if (explicit) {
     const exact = byCode.get(explicit.toUpperCase()) ?? byId.get(explicit);
-    if (!exact) fail(`Unknown feature '${explicit}'`);
+    if (!exact) {
+      const retired = retiredByCode.get(explicit.toUpperCase()) ?? retiredById.get(explicit);
+      if (retired) fail(`Feature ${retired.featureCode} is RETIRED; use active successor(s): ${retired.successorFeatureIds.map((id) => byId.get(id)?.featureCode ?? id).join(", ")}`);
+      fail(`Unknown feature '${explicit}'`);
+    }
     if (domain && exact.domain !== domain.toUpperCase()) fail(`Feature ${exact.featureCode} belongs to ${exact.domain}, not ${domain}`);
     return exact;
   }
 
   const upperBranch = branch.toUpperCase();
+  const retiredBranchMatches = retiredFeatures.filter((candidate) => upperBranch.includes(candidate.featureCode.toUpperCase()) || branch.toLowerCase().includes(candidate.featureId.toLowerCase()));
+  if (retiredBranchMatches.length === 1) {
+    const retired = retiredBranchMatches[0];
+    fail(`Branch '${branch}' targets retired feature ${retired.featureCode}; use active successor(s): ${retired.successorFeatureIds.map((id) => byId.get(id)?.featureCode ?? id).join(", ")}`);
+  }
   const codeMatches = features.filter((candidate) => upperBranch.includes(candidate.featureCode.toUpperCase()));
   if (codeMatches.length === 1) return codeMatches[0];
   if (codeMatches.length > 1) fail(`Branch '${branch}' matches multiple feature codes: ${codeMatches.map((f) => f.featureCode).join(", ")}`);

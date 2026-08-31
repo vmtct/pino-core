@@ -45,7 +45,7 @@ BO uses the approved desktop grouped-sidebar shell. Wave 2B-1 provides Overview,
 
 ### F1. Domain Authority and Canonical Identity
 
-- Catalog owns Path Programs and Syllabi; Delivery owns Running Classes, Sessions, and Public Registrations.
+- Catalog owns Path Programs and the preserved Syllabus projection; `delivery-occurrence-capacity` owns Running Classes and Sessions; `participation-attendance-visit-diary` owns learner participation/attendance truth consumed by operational projections.
 - Existing Core UUIDv7 IDs are projected unchanged.
 - No BO entity, alternate ID, local persistence model, or cross-module adapter import is introduced.
 - Existing application services and the shared operational read projection are reused.

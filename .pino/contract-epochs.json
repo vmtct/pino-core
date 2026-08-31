@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 6,
+      "epoch": 7,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -16,6 +16,10 @@
         {
           "repo": "pino-core",
           "prefix": "docs/features/feature-registry.json"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "docs/features/retired-feature-registry.json"
         },
         {
           "repo": "pino-core",

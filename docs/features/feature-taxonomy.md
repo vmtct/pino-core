@@ -59,6 +59,16 @@ Stable `featureId` and `featureCode` values are not renamed merely to improve di
 
 Legacy Identity/Trial, Member Session, Membership/Booking, Open Studio, Registration/Attendance, Running Class, and Session records point to their canonical replacement features. `PLT-SYLLABUS-LEGACY` has no one-to-one replacement and therefore remains evidence only until a new canonical syllabus feature is explicitly approved.
 
+## Retired feature identities
+
+`docs/features/retired-feature-registry.json` is a tombstone ledger, not a second active registry. A retired feature:
+
+- is excluded from `pino:slices`, delivery entry, readiness, and PLT-CARE ownership;
+- keeps its historical spec paths available as audit/reconstruction evidence;
+- permanently reserves its prior `featureCode` and `featureId`;
+- names the active canonical successor(s) that replaced its authority;
+- cannot be restored by editing a status field. Reintroduction requires an explicit Founder/governance decision and a new active feature identity unless the retirement itself is intentionally reversed.
+
 ## Agent-neutral implementation gate
 
 `READY_FOR_IMPLEMENTATION` means the approved scope and implementation handoff are complete enough for any authorized implementation agent to execute without inventing a new product or architecture decision.

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -112,4 +113,11 @@ test("unknown project identity fails closed", () => {
   const result = inspectCare({ root, feature, projectCode: "PRJ-NOT-REAL", storePath: path });
   assert.equal(result.status, "UNKNOWN");
   assert.equal(result.materialEditGuard, "CARE_LOOKUP_REQUIRED");
+});
+
+test("retired feature cannot receive slice care", () => {
+  const script = join(root, "scripts/slice-care.mjs");
+  const result = spawnSync(process.execPath, [script, "status", "--feature", "PLT-SESSION-LEGACY", "--offline"], { cwd: root, encoding: "utf8" });
+  assert.equal(result.status, 2);
+  assert.match(result.stderr, /RETIRED and cannot be cared for/);
 });
