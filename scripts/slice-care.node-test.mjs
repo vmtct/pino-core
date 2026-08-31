@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { careIssuesEndpoint, claimCare, heartbeatCare, inspectCare, releaseCare } from "./slice-care-lib.mjs";
+import { careIssuesEndpoint, claimCare, heartbeatCare, inspectCare, releaseCare, waitForCareMutation } from "./slice-care-lib.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const feature = { featureCode: "PSP-HOME", featureId: "piner-home-scene", domain: "PINER_SPACE" };
@@ -18,6 +18,26 @@ test("care lookup uses the repository Issues API instead of search indexing", ()
   const endpoint = careIssuesEndpoint({ careRepository: "vmtct/pino-core" });
   assert.equal(endpoint, "repos/vmtct/pino-core/issues?state=all&per_page=100&sort=updated&direction=desc");
   assert.doesNotMatch(endpoint, /search\/issues/);
+});
+
+test("care mutation read-back retries boundedly until the owner is visible", () => {
+  let reads = 0;
+  let sleeps = 0;
+  const result = waitForCareMutation({
+    action: "claim",
+    projectCode: "PRJ-PSP",
+    attempts: 4,
+    delayMs: 1,
+    sleep: () => { sleeps += 1; },
+    inspect: () => {
+      reads += 1;
+      if (reads < 3) return { status: "UNCLAIMED", owner: null, materialEditGuard: "CLAIM_REQUIRED" };
+      return { status: "ACTIVE", owner: { projectCode: "PRJ-PSP" }, materialEditGuard: "PASS" };
+    },
+  });
+  assert.equal(result.status, "ACTIVE");
+  assert.equal(reads, 3);
+  assert.equal(sleeps, 2);
 });
 
 test("unclaimed feature requires a project claim", () => {

@@ -16,6 +16,22 @@ export function resolveProject(config, projectCode) {
   return config.projects.find((project) => project.projectCode === normalized) ?? null;
 }
 
+export function waitForCareMutation({ inspect, action, projectCode, attempts = 8, delayMs = 250, sleep = sleepSync }) {
+  let result = null;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    result = inspect();
+    if (careMutationVisible(result, action, projectCode)) return result;
+    if (attempt + 1 < attempts) sleep(delayMs);
+  }
+  return result;
+}
+
+export function careMutationVisible(result, action, projectCode) {
+  if (!result) return false;
+  if (action === "release") return result.status === "UNCLAIMED";
+  return result.status === "ACTIVE" && result.owner?.projectCode === projectCode && result.materialEditGuard === "PASS";
+}
+
 export function inspectCare({ root, feature, projectCode = null, storePath = null, offline = false, now = new Date() }) {
   const config = loadCareConfig(root);
   const project = resolveProject(config, projectCode);
@@ -214,6 +230,10 @@ function collectActivityEvidence(record) {
   return evidence;
 }
 
+function sleepSync(milliseconds) {
+  const state = new Int32Array(new SharedArrayBuffer(4));
+  Atomics.wait(state, 0, 0, milliseconds);
+}
 function ghJson(args) {
   const output = execFileSync("gh", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 4 * 1024 * 1024 });
   return JSON.parse(output || "{}");
