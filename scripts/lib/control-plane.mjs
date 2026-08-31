@@ -106,7 +106,7 @@ export function derivePlannerRow({ feature, featureById, checkpoint = null, care
     checkpoint: checkpoint ? { stage: checkpoint.stage ?? null, nextGate: checkpoint.nextGate ?? null } : null,
     nextAction,
     materialCandidate,
-    requiresEntryGate: materialCandidate,
+    requiresEntryGate: true,
     plannerAuthority: "ADVISORY_ONLY",
     score,
   };
