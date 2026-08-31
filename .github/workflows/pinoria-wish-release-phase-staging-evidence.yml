@@ -68,7 +68,7 @@ jobs:
       - name: Preflight staging migration head
         id: migration
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -76,12 +76,12 @@ jobs:
             gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_0058_STAGING: **FAIL_SAFE**\n\n$1\n\nNo staging deploy or Wish fixture mutation was started. This workflow does not apply cross-stream migrations. Production was not accessed."
             exit 1
           }
-          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "CLOUDFLARE_API_TOKEN is unavailable."
+          [ -n "${D1_READ_TOKEN:-}" ] || fail "CLOUDFLARE_D1_STAGING_READ_TOKEN is unavailable."
           api="https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query"
           payload="$(jq -n --arg sql "SELECT COALESCE((SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1),'') AS latest_migration, (SELECT COUNT(*) FROM d1_migrations WHERE name='0058_pinoria_wish_release_phase.sql') AS wish_0058_applied;" '{sql:$sql}')"
           out="$RUNNER_TEMP/wish-0058-preflight.json"
           code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" \
-            -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H 'Content-Type: application/json' --data "$payload")" || fail "Staging D1 preflight transport failed."
+            -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$payload")" || fail "Staging D1 preflight transport failed."
           [ "$code" = "200" ] || fail "Staging D1 preflight returned HTTP ${code}."
           jq -e '.success == true and all(.result[]; .success == true)' "$out" >/dev/null || fail "Staging D1 preflight returned a non-success result."
           state="$(jq -c '[.result[].results[]?][0]' "$out")"
@@ -91,7 +91,7 @@ jobs:
 
       - name: Verify staging schema post-state
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -100,7 +100,7 @@ jobs:
             local sql="$1" out="$2"
             payload="$(jq -n --arg sql "$sql" '{sql:$sql}')"
             code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" \
-              -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H 'Content-Type: application/json' --data "$payload")"
+              -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$payload")"
             [ "$code" = "200" ]
             jq -e '.success == true and all(.result[]; .success == true)' "$out" >/dev/null
           }
