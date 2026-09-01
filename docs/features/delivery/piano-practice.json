@@ -53,35 +53,35 @@
       "type": "quality",
       "ref": "bounded current-main reconcile validation PASS: lint, typecheck, feature governance, module boundaries, runtime config, operator compatibility, and git diff checks",
       "repo": "pino-core",
-      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
+      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
     },
     {
       "gate": "coreRuntime.local",
       "type": "governance",
-      "ref": "npm run verify:feature-contracts: PASS (42 registered features; 58 governance tests)",
+      "ref": "npm run verify:feature-contracts: PASS (42 registered features; 67 governance tests)",
       "repo": "pino-core",
-      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
+      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
     },
     {
       "gate": "coreRuntime.local",
       "type": "migration",
       "ref": "npm run verify:migrations:portable: PASS (63 migrations); fresh/upgrade chain PASS through 0063 Piano Practice F0 after Syllabus 0061 and Wardrobe 0062",
       "repo": "pino-core",
-      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
+      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
     },
     {
       "gate": "coreRuntime.local",
       "type": "focused-tests",
       "ref": "Access registry + Practice Core/authoring PASS (26/26); scoped BO shell + Syllabus access + Practice authoring composition PASS (16/16)",
       "repo": "pino-core",
-      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
+      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
     },
     {
       "gate": "coreRuntime.local",
       "type": "full-suite",
       "ref": "npm test: PASS (108 files / 782 tests)",
       "repo": "pino-core",
-      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
+      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
     },
     {
       "gate": "local",
