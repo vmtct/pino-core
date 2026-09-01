@@ -40,7 +40,7 @@ export class PianoPracticeMediaIngestService {
     const keyHash=await sha256Text(key),contentHash=await sha256Bytes(input.bytes),fingerprint=await sha256Text(JSON.stringify({actorUserId,inputPathProgramId:input.pathProgramId,fileName,mimeType,byteSize:input.bytes.byteLength,contentHash}));
     const replay=await this.receipt(keyHash,fingerprint);if(replay)return replay;
 
-    const mediaAssetId=createCanonicalId<"media_asset">(),extension=mimeType==="image/jpeg"?"jpg":mimeType.split("/")[1]!,objectKey=`practice/f0/${keyHash}.${extension}`;
+    const mediaAssetId=createCanonicalId<"media_asset">(),extension=mimeType==="image/jpeg"?"jpg":mimeType.split("/")[1]!,objectKey=`practice/f0/${keyHash}-${fingerprint}.${extension}`;
     try{await this.storage.put({objectKey,body:input.bytes,mimeType});}catch(cause){dependencyUnavailable("Protected Practice media storage is unavailable",cause);}
     const at=this.clock().toISOString(),result:PracticeMediaIngestResult={mediaAssetId,fileName,mimeType,byteSize:input.bytes.byteLength};
     const audit=createAuditEvent(context,"PRACTICE_MEDIA_INGESTED","media_asset",mediaAssetId,{pathProgramId:input.pathProgramId,mimeType,byteSize:input.bytes.byteLength},{type:"user",id:actorUserId},at);

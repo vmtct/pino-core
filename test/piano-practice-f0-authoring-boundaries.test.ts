@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { PathProgramService } from "../src/modules/catalog/application/path-program-service";
 import { PianoCatalogService } from "../src/modules/catalog/application/piano-catalog-service";
-import type { ProtectedMemberMediaIngestStorage } from "../src/modules/media/application/protected-member-media-ingest-storage";
+import type { ProtectedMemberMediaIngestInput, ProtectedMemberMediaIngestStorage } from "../src/modules/media/application/protected-member-media-ingest-storage";
 import { PianoPracticeCreateService } from "../src/modules/piano-practice/application/piano-practice-create-service";
 import { PianoPracticeMediaIngestService } from "../src/modules/piano-practice/application/piano-practice-media-ingest-service";
 import { PianoPracticeService } from "../src/modules/piano-practice/application/piano-practice-service";
@@ -33,6 +33,21 @@ describe("PSP-PIANO/F0 authoring boundaries",()=>{
     await expect(service.ingest(context(),actor,{...input,bytes:new Uint8Array([9]).buffer})).rejects.toMatchObject({code:ErrorCode.Conflict,httpStatus:409});
   });
 
+  it("isolates concurrent changed-payload media retries before receipt conflict",async()=>{
+    const actor=await makeUser(),path=(await new PathProgramService(db).create(context(),{code:unique("media-race"),displayName:"Media Race"})).id,releases:Array<()=>void>=[],objectKeys:string[]=[];
+    const storage:ProtectedMemberMediaIngestStorage={put:vi.fn((input:ProtectedMemberMediaIngestInput)=>new Promise<void>(resolve=>{objectKeys.push(input.objectKey);releases.push(resolve);}))};
+    const service=new PianoPracticeMediaIngestService(db,storage,"pino-member-media-test",()=>new Date(at)),key=`practice-media-race-${createCanonicalId()}`;
+    const first=service.ingest(context(),actor,{pathProgramId:path,fileName:"sheet.png",mimeType:"image/png",bytes:new Uint8Array([1,2,3]).buffer,idempotencyKey:key});
+    const changed=service.ingest(context(),actor,{pathProgramId:path,fileName:"sheet.png",mimeType:"image/png",bytes:new Uint8Array([9,8,7]).buffer,idempotencyKey:key});
+    await vi.waitFor(()=>expect(releases).toHaveLength(2));
+    expect(new Set(objectKeys).size).toBe(2);
+    releases.forEach(resolve=>resolve());
+    const outcomes=await Promise.allSettled([first,changed]);
+    expect(outcomes.filter(value=>value.status==="fulfilled")).toHaveLength(1);
+    const rejected=outcomes.find(value=>value.status==="rejected");
+    expect(rejected?.status).toBe("rejected");
+    if(rejected?.status==="rejected")expect(rejected.reason).toMatchObject({code:ErrorCode.Conflict,httpStatus:409});
+  });
   it("fails media ingest closed for unsupported MIME and missing storage",async()=>{
     const actor=await makeUser(),path=(await new PathProgramService(db).create(context(),{code:unique("media-deny"),displayName:"Media Deny"})).id,bytes=new Uint8Array([1]).buffer;
     const storage:ProtectedMemberMediaIngestStorage={put:vi.fn(()=>Promise.resolve())};
