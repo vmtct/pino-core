@@ -68,13 +68,21 @@
       "package-lock.json"
     ]
   },
-  "codexUsage": {
-    "allowedPurpose": "INDEPENDENT_PRE_MAIN_AUDIT_ONLY",
-    "allowedInvoker": "scripts/independent-pre-main-audit.mjs",
-    "builderUse": "DENY",
-    "fixerUse": "DENY",
-    "controlTowerUse": "DENY",
-    "releaseUse": "DENY",
-    "quotaFallback": "MANUAL_INDEPENDENT_AUDIT"
+  "independentPreMainAudit": {
+    "protocol": "PROVIDER_NEUTRAL",
+    "reviewerRequirement": "FRESH_NON_AUTHOR",
+    "automatedDefaultAdapter": "CODEX",
+    "manualFallback": "FRESH_INDEPENDENT_REVIEW",
+    "adapters": {
+      "CODEX": {
+        "allowedPurpose": "INDEPENDENT_PRE_MAIN_AUDIT_ONLY",
+        "allowedInvoker": "scripts/independent-pre-main-audit.mjs",
+        "builderUse": "DENY",
+        "fixerUse": "DENY",
+        "controlTowerUse": "DENY",
+        "releaseUse": "DENY",
+        "unavailableFallback": "MANUAL_INDEPENDENT_AUDIT"
+      }
+    }
   }
 }

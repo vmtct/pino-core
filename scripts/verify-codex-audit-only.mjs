@@ -22,12 +22,12 @@ for (const scanRoot of scanRoots) {
 }
 
 if (violations.length) {
-  console.error("Codex audit-only verification failed:\n");
+  console.error("Codex reviewer-adapter boundary verification failed:\n");
   for (const violation of violations) console.error(`- ${violation}`);
   process.exit(1);
 }
 
-console.log(`Codex audit-only verified: direct Codex execution is restricted to ${allowedInvoker}.`);
+console.log(`Codex reviewer adapter verified: direct Codex execution is restricted to ${allowedInvoker}.`);
 function inspect(path) {
   const relativePath = relative(root, path).replaceAll("\\", "/");
   if (relativePath === allowedInvoker || relativePath === "scripts/verify-codex-audit-only.mjs") return;

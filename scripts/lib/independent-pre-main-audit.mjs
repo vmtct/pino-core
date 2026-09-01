@@ -11,7 +11,15 @@ const ELEVATED_PATH_PATTERNS = [
 ];
 
 export const AUDIT_RISKS = Object.freeze(["STANDARD", "ELEVATED", "CRITICAL"]);
+export const REVIEWER_MODES = Object.freeze(["AUTO", "CODEX", "MANUAL"]);
 export const MANUAL_AUDIT_COMMENT_MARKER = "PINO_PRE_MAIN_AUDIT_V1";
+
+export function normalizeReviewerMode(value, { manualAlias = false } = {}) {
+  const mode = String(value ?? (manualAlias ? "MANUAL" : "AUTO")).trim().toUpperCase();
+  if (!REVIEWER_MODES.includes(mode)) throw new Error(`Unknown reviewer mode ${value}; expected ${REVIEWER_MODES.join("|")}`);
+  if (manualAlias && value != null && mode !== "MANUAL") throw new Error("--manual cannot be combined with a non-MANUAL --reviewer mode");
+  return mode;
+}
 
 const CODEX_QUOTA_PATTERNS = [
   /insufficient_quota/i,

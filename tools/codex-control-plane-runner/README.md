@@ -1,8 +1,8 @@
 # RETIRED — Codex Control Plane Runner
 
-This executor is intentionally retired.
+This executor is intentionally retired. The independent PRE-MAIN protocol is provider-neutral; this directory is only historical Codex-adapter tooling.
 
-Codex usage in PINO delivery is now restricted to the canonical independent PRE-MAIN audit runner:
+Current Codex adapter usage in PINO delivery is restricted to the canonical independent PRE-MAIN audit runner:
 
 ```text
 npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <path>

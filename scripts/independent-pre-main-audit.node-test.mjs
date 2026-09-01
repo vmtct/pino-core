@@ -10,6 +10,7 @@ import {
   inferAuditRisk,
   missingCanonicalAuthorityPaths,
   normalizePreMainEntrySnapshot,
+  normalizeReviewerMode,
   parseAuditResult,
   parseManualAuditResult,
   passKindsForRisk,
@@ -60,6 +61,15 @@ test("canonical Core authority aliases are rechecked after audit", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
   assert.match(source, /isCanonicalMainRef\(authorityRef\).*CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT/);
   assert.doesNotMatch(source, /authorityRef === ["']origin\/main["']/);
+});
+
+test("reviewer protocol is provider-neutral while Codex remains the current automated adapter", () => {
+  assert.equal(normalizeReviewerMode(undefined), "AUTO");
+  assert.equal(normalizeReviewerMode("codex"), "CODEX");
+  assert.equal(normalizeReviewerMode("manual"), "MANUAL");
+  assert.equal(normalizeReviewerMode(undefined, { manualAlias: true }), "MANUAL");
+  assert.throws(() => normalizeReviewerMode("codex", { manualAlias: true }), /cannot be combined/);
+  assert.throws(() => normalizeReviewerMode("claude"), /Unknown reviewer mode/);
 });
 
 test("Codex quota exhaustion is distinguished from generic execution failure", () => {

@@ -24,6 +24,7 @@ import {
   isCanonicalMainRef,
   missingCanonicalAuthorityPaths,
   normalizePreMainEntrySnapshot,
+  normalizeReviewerMode,
   parseAuditResult,
   parseManualAuditResult,
   passKindsForRisk,
@@ -34,6 +35,9 @@ import {
 
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
+let reviewerMode;
+try { reviewerMode = normalizeReviewerMode(args.reviewer, { manualAlias: Boolean(args.manual) }); } catch (error) { fail(error.message); }
+const automatedReviewerAdapter = reviewerMode === "MANUAL" ? null : "CODEX";
 const worktree = resolve(args.worktree ?? process.cwd());
 const codexVersion = args.codexVersion ?? "0.151.0";
 const codexModel = args.model ?? "gpt-5.6-sol";
@@ -127,7 +131,8 @@ const plan = {
   requestedRisk,
   risk,
   passKinds,
-  manualMode: Boolean(args.manual),
+  reviewerProtocol: { kind: "INDEPENDENT_PRE_MAIN", mode: reviewerMode, automatedAdapter: automatedReviewerAdapter },
+  manualMode: reviewerMode === "MANUAL",
   manualResultPasses: [...manualResults.keys()],
   prCommentMode,
   prTransport,
@@ -244,7 +249,7 @@ if (prCommentMode) {
   if (!hasHold && githubManualResults.size < passKinds.length) manualAudit = materializeManualHandoff("MANUAL_AUDIT_RESULTS_PENDING_ON_PR");
 }
 
-if (args.manual) manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
+if (reviewerMode === "MANUAL" && manualResults.size === 0 && !prCommentMode) manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
 
 if (prCommentMode) {
   const hold = passKinds.map((passKind) => githubManualResults.get(passKind)).find((result) => result?.verdict === "HOLD");
@@ -288,6 +293,11 @@ for (const [index, passKind] of passKinds.entries()) {
     passResults.push({ passKind, reviewer: "MANUAL_EXTERNAL", ...result, logPath: copiedResultPath });
     if (result.verdict === "HOLD") break;
     continue;
+  }
+
+  if (reviewerMode === "MANUAL") {
+    manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
+    break;
   }
 
   const prompt = buildAuditPrompt(auditInput(passKind));
@@ -365,6 +375,7 @@ const report = {
   authoritySha,
   risk,
   inferredRisk,
+  reviewerProtocol: { kind: "INDEPENDENT_PRE_MAIN", mode: reviewerMode, automatedAdapter: automatedReviewerAdapter },
   passResults,
   manualAudit,
   prTransport,
@@ -642,6 +653,7 @@ function parseArgs(argv) {
     else if (value === "--base") parsed.base = next();
     else if (value === "--authority-ref") parsed.authorityRef = next();
     else if (value === "--risk") parsed.risk = next();
+    else if (value === "--reviewer") parsed.reviewer = next();
     else if (value === "--model") parsed.model = next();
     else if (value === "--codex-version") parsed.codexVersion = next();
     else if (value === "--timeout-ms") parsed.timeoutMs = next();
