@@ -11,6 +11,8 @@ export class R2ProtectedMemberMediaStorage implements ProtectedMemberMediaStorag
       body: object.body,
       byteSize: object.size,
       mimeType: object.httpMetadata?.contentType ?? null,
+      etag: object.etag,
+      version: object.version,
     };
   }
 }

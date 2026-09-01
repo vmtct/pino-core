@@ -11,6 +11,7 @@ import { MemberContentAuthorityService } from "../../../modules/member-content/a
 import { PianoContentAccessService } from "../../../modules/member-content/application/piano-content-access-service";
 import { MemberContentMembershipReader } from "../../../modules/membership/application/member-content-membership-reader";
 import { PianoPracticeMemberService, type PracticeMediaRole } from "../../../modules/piano-practice/application/piano-practice-member-service";
+import { PracticePublicationCertificateService } from "../../../modules/piano-practice/application/practice-publication-certificate";
 import { PianoPracticeService } from "../../../modules/piano-practice/application/piano-practice-service";
 import { PolicyResolver } from "../../../modules/policy-center/application/policy-resolver";
 import { DomainError } from "../../../platform/errors/domain-error";
@@ -31,8 +32,9 @@ export async function memberPianoPractice(request:Request,env:Env,context:Reques
   const match=(read??media)!,studentId=id<"student_profile">(match[1]!);await services.resolver.requireStudent(member.principal,studentId,effectiveAt);
   const resourceId=id<"practice_resource">(match[2]!);
   if(read)return json(await services.practice.read(studentId,resourceId,effectiveAt));
-  const assetId=await services.practice.mediaAsset(studentId,resourceId,id<"practice_page">(media![3]!),media![4]! as PracticeMediaRole,effectiveAt);
-  const {asset,object}=await services.protectedMedia.requireUsable(assetId);
+  const seal=await services.practice.mediaAsset(studentId,resourceId,id<"practice_page">(media![3]!),media![4]! as PracticeMediaRole,effectiveAt);
+  const {asset,object}=await services.protectedMedia.requireUsable(id<"media_asset">(seal.mediaAssetId));
+  if(asset.bucket!==seal.bucket||asset.objectKey!==seal.objectKey||asset.mimeType!==seal.assetMimeType||asset.byteSize!==seal.assetByteSize||asset.checksumSha256!==seal.assetChecksumSha256||object.mimeType!==seal.objectMimeType||object.byteSize!==seal.objectByteSize||object.etag!==seal.objectEtag||object.version!==seal.objectVersion)mediaUnavailable();
   const headers=new Headers({"content-type":asset.mimeType,"cache-control":"private, no-store","x-content-type-options":"nosniff"});
   if(object.byteSize!==null)headers.set("content-length",String(object.byteSize));
   return new Response(object.body,{status:200,headers});
@@ -41,12 +43,14 @@ export async function memberPianoPractice(request:Request,env:Env,context:Reques
 function defaults(env:Env){
   const students=new ParentStudentAccessService(env.DB),auth=new ParentAuthService(env.DB,{deliver:()=>Promise.reject(new Error("Practice read routes do not deliver OTP"))}),catalog=new PianoCatalogService(env.DB),progress=new PianoProgressService(env.DB,catalog);
   const contentAccess=new PianoContentAccessService(catalog,progress,new MemberContentMembershipReader(env.DB),new MemberContentAuthorityService(env.DB),new PolicyResolver(env.DB));
-  const practice=new PianoPracticeMemberService(new PianoPracticeService(env.DB),contentAccess);
+  const mediaAssets=new MediaAssetService(env.DB),publication=new PracticePublicationCertificateService(env.PRACTICE_PUBLICATION_HMAC_KEY_V1);
+  const practice=new PianoPracticeMemberService(new PianoPracticeService(env.DB,()=>new Date(),mediaAssets,undefined,publication),contentAccess);
   const storage:ProtectedMemberMediaStorage=env.MEMBER_MEDIA?new R2ProtectedMemberMediaStorage(env.MEMBER_MEDIA):{get:()=>Promise.reject(new Error("MEMBER_MEDIA binding is not configured"))};
-  const protectedMedia=new ProtectedMemberMediaUsabilityService(new MediaAssetService(env.DB),storage,env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim()||null);
+  const protectedMedia=new ProtectedMemberMediaUsabilityService(mediaAssets,storage,env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim()||null);
   return{resolver:new MemberPrincipalResolver(auth,students),practice,protectedMedia,clock:()=>new Date()};
 }
 function id<T extends string>(value:string){try{return parseCanonicalId<T>(value);}catch(cause){invalid(cause);}}
 function json(data:unknown){return Response.json({data},{headers:{"cache-control":"no-store","x-content-type-options":"nosniff"}});}
 function invalid(cause?:unknown):never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Practice member request is invalid",category:"validation",httpStatus:400,...(cause===undefined?{}:{cause})});}
 function methodNotAllowed():never{throw new DomainError({code:ErrorCode.MethodNotAllowed,message:"Method is not allowed for this Practice member route",category:"validation",httpStatus:405});}
+function mediaUnavailable():never{throw new DomainError({code:ErrorCode.MemberContentMediaUnavailable,message:"Certified Practice media is unavailable",category:"not_found",httpStatus:404});}

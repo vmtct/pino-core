@@ -9,6 +9,7 @@ import { R2ProtectedMemberMediaIngestStorage } from "../../modules/media/infrast
 import { R2ProtectedMemberMediaStorage } from "../../modules/media/infrastructure/r2/r2-protected-member-media-storage";
 import { PianoPracticeCreateService } from "../../modules/piano-practice/application/piano-practice-create-service";
 import { PianoPracticeMediaIngestService } from "../../modules/piano-practice/application/piano-practice-media-ingest-service";
+import { PracticePublicationCertificateService } from "../../modules/piano-practice/application/practice-publication-certificate";
 import { PianoPracticeService } from "../../modules/piano-practice/application/piano-practice-service";
 import type { PracticeFamily, PracticeResourceVersionId } from "../../modules/piano-practice/domain/piano-practice";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -70,7 +71,7 @@ export async function dispatchPianoPracticeTransport(env:Env,context:RequestCont
   return null;
 }
 
-function practiceService(env:Env){const media=new MediaAssetService(env.DB),storage:ProtectedMemberMediaStorage=env.MEMBER_MEDIA?new R2ProtectedMemberMediaStorage(env.MEMBER_MEDIA):{get:()=>Promise.reject(new Error("MEMBER_MEDIA binding is not configured"))};const usability=new ProtectedMemberMediaUsabilityService(media,storage,env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim()||null);return new PianoPracticeService(env.DB,()=>new Date(),media,usability);}
+function practiceService(env:Env){const media=new MediaAssetService(env.DB),storage:ProtectedMemberMediaStorage=env.MEMBER_MEDIA?new R2ProtectedMemberMediaStorage(env.MEMBER_MEDIA):{get:()=>Promise.reject(new Error("MEMBER_MEDIA binding is not configured"))};const usability=new ProtectedMemberMediaUsabilityService(media,storage,env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim()||null),publication=new PracticePublicationCertificateService(env.PRACTICE_PUBLICATION_HMAC_KEY_V1);return new PianoPracticeService(env.DB,()=>new Date(),media,usability,publication);}
 async function requiredVersion(service:PianoPracticeService,versionId:PracticeResourceVersionId){const version=await service.version(versionId);if(!version)throw new DomainError({code:ErrorCode.NotFound,message:"Practice version was not found",category:"not_found",httpStatus:404});return version;}
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:Permission,pathProgramId:CanonicalId<"path_program">){const resource={pathId:pathProgramId};await access.authorizeSurface(principal,"BO",resource);try{await access.authorize(principal,permission,resource);}catch(cause){if(cause instanceof DomainError&&cause.code===ErrorCode.AccessPermissionDenied)throw new DomainError({code:ErrorCode.PracticeForbidden,message:"Practice action is forbidden for this Path",category:"forbidden",httpStatus:403,cause});throw cause;}}
 async function canViewPath(access:AccessService,principal:AccessPrincipal,pathProgramId:CanonicalId<"path_program">){try{await access.authorize(principal,"practice.resource.view",{pathId:pathProgramId});return true;}catch(cause){if(cause instanceof DomainError&&cause.code===ErrorCode.AccessPermissionDenied)return false;throw cause;}}

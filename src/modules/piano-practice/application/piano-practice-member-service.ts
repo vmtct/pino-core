@@ -2,14 +2,14 @@ import type { StudentProfileId } from "../../identity/domain/student-profile";
 import type { PianoContentAccessService } from "../../member-content/application/piano-content-access-service";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
-import type { CanonicalId } from "../../../platform/ids/canonical-id";
 import type { PracticePageId, PracticeResourceId } from "../domain/piano-practice";
+import type { PracticePublicationMediaSeal } from "./practice-publication-certificate";
 import type { PianoPracticeService } from "./piano-practice-service";
 
 export type PracticeMediaRole="SHEET"|"WORKSHEET";
 
 export class PianoPracticeMemberService {
-  constructor(private readonly practice:Pick<PianoPracticeService,"getPublished">,private readonly access:Pick<PianoContentAccessService,"resolvePianoContentAccess">){}
+  constructor(private readonly practice:Pick<PianoPracticeService,"getPublished"|"publishedMediaSeal">,private readonly access:Pick<PianoContentAccessService,"resolvePianoContentAccess">){}
 
   async read(studentId:StudentProfileId,resourceId:PracticeResourceId,effectiveAt:string){
     const detail=await dependencyRead(()=>this.practice.getPublished(resourceId)),version=detail.currentPublished!;
@@ -19,13 +19,14 @@ export class PianoPracticeMemberService {
       version:{id:version.id,number:version.versionNumber,title:version.title,formatDefinition:version.formatDefinition,publishedAt:version.publishedAt},
       pages:version.pages.map(page=>({id:page.id,order:page.order,sheetMediaPath:mediaPath(studentId,detail.id,page.id,"SHEET"),worksheetMediaPath:page.worksheetMediaAssetId&&decision.capabilities.LEFT_HAND_GUIDANCE==="ALLOWED"?mediaPath(studentId,detail.id,page.id,"WORKSHEET"):null}))};
   }
-  async mediaAsset(studentId:StudentProfileId,resourceId:PracticeResourceId,pageId:PracticePageId,role:PracticeMediaRole,effectiveAt:string):Promise<CanonicalId<"media_asset">>{
+  async mediaAsset(studentId:StudentProfileId,resourceId:PracticeResourceId,pageId:PracticePageId,role:PracticeMediaRole,effectiveAt:string):Promise<PracticePublicationMediaSeal>{
     const detail=await dependencyRead(()=>this.practice.getPublished(resourceId)),version=detail.currentPublished!,page=version.pages.find(value=>value.id===pageId);if(!page)notFound();
     const decision=await dependencyRead(()=>this.access.resolvePianoContentAccess({studentProfileId:studentId,pianoRepertoireItemId:detail.pianoRepertoireItemId,effectiveAt}));
     requireViewer(decision.capabilities,version.pages.some(value=>value.order>1));
-    if(role==="SHEET")return page.sheetMediaAssetId;
-    if(decision.capabilities.RIGHT_HAND_GUIDANCE!=="ALLOWED"||decision.capabilities.LEFT_HAND_GUIDANCE!=="ALLOWED"||!page.worksheetMediaAssetId)notFound();
-    return page.worksheetMediaAssetId;
+    const expectedId=role==="SHEET"?page.sheetMediaAssetId:page.worksheetMediaAssetId;
+    if(role==="WORKSHEET"&&(decision.capabilities.RIGHT_HAND_GUIDANCE!=="ALLOWED"||decision.capabilities.LEFT_HAND_GUIDANCE!=="ALLOWED"||!expectedId))notFound();
+    if(!expectedId)notFound();
+    const seal=await dependencyRead(()=>this.practice.publishedMediaSeal(resourceId,pageId,role));if(seal.mediaAssetId!==expectedId)notFound();return seal;
   }
 }
 

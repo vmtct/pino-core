@@ -3,10 +3,12 @@ import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { PathProgramService } from "../src/modules/catalog/application/path-program-service";
 import { PianoCatalogService } from "../src/modules/catalog/application/piano-catalog-service";
+import { SpecialtyCatalogService } from "../src/modules/catalog/application/specialty-catalog-service";
 import type { PianoContentAccessService } from "../src/modules/member-content/application/piano-content-access-service";
 import { MediaAssetService } from "../src/modules/media/application/media-asset-service";
 import { ProtectedMemberMediaUsabilityService } from "../src/modules/media/application/protected-member-media-usability-service";
 import { PianoPracticeMemberService } from "../src/modules/piano-practice/application/piano-practice-member-service";
+import { PracticePublicationCertificateService } from "../src/modules/piano-practice/application/practice-publication-certificate";
 import { PianoPracticeService } from "../src/modules/piano-practice/application/piano-practice-service";
 import { DomainError } from "../src/platform/errors/domain-error";
 import { ErrorCode } from "../src/platform/errors/error-codes";
@@ -14,9 +16,9 @@ import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { dispatchPianoPracticeTransport } from "../src/transport/bo/piano-practice-transport";
 import { memberPianoPractice } from "../src/transport/http/routes/member-piano-practice";
 
-const db=env.DB,at="2026-08-31T13:40:00.000Z",context=()=>createRequestContext("development"),paths=new PathProgramService(db),catalog=new PianoCatalogService(db),mediaAssets=new MediaAssetService(db);
-const objects=new Map<string,{mimeType:string|null}>(),storageGet=vi.fn((key:string)=>Promise.resolve(objects.has(key)?{body:new ReadableStream(),byteSize:null,mimeType:objects.get(key)!.mimeType}:null));
-const protectedMedia=new ProtectedMemberMediaUsabilityService(mediaAssets,{get:storageGet},"pino-member-media-test"),practice=new PianoPracticeService(db,()=>new Date(at),mediaAssets,protectedMedia);
+const db=env.DB,at="2026-08-31T13:40:00.000Z",context=()=>createRequestContext("development"),paths=new PathProgramService(db),catalog=new PianoCatalogService(db),specialties=new SpecialtyCatalogService(db),mediaAssets=new MediaAssetService(db);
+const objects=new Map<string,{mimeType:string|null;etag:string;version:string}>(),storageGet=vi.fn((key:string)=>Promise.resolve(objects.has(key)?{body:new ReadableStream(),byteSize:null,...objects.get(key)!}:null));
+const protectedMedia=new ProtectedMemberMediaUsabilityService(mediaAssets,{get:storageGet},"pino-member-media-test"),publication=new PracticePublicationCertificateService("test-practice-publication-key-v1-0123456789abcdef"),practice=new PianoPracticeService(db,()=>new Date(at),mediaAssets,protectedMedia,publication);
 const allowedAccess:Pick<PianoContentAccessService,"resolvePianoContentAccess">={resolvePianoContentAccess:input=>Promise.resolve({studentProfileId:input.studentProfileId,pianoRepertoireItemId:input.pianoRepertoireItemId,state:"FULL",capabilities:{VIEW_LIBRARY_CARD:"ALLOWED",OPEN_VIEWER:"ALLOWED",PAGE_1:"ALLOWED",LATER_PAGES:"ALLOWED",RIGHT_HAND_GUIDANCE:"ALLOWED",LEFT_HAND_GUIDANCE:"ALLOWED"},recommendedAction:"NONE",policy:null,authorityReasons:["ACTIVE_PATH_SUBSCRIPTION"]})};
 
 describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
@@ -93,6 +95,30 @@ describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
     await expect(db.prepare(`INSERT INTO practice_resource_versions(id,resource_id,version_number,title,format_definition,status,revision,last_mutation_token,created_by_user_id,created_at,updated_at,published_at,published_by_user_id,publish_audit_event_id,publish_request_id,publish_environment) VALUES(?,?,3,'Injected','PIANO_SHEET_176X250_8ROW_V1','PUBLISHED',2,?,?,?,?,?,?,?,?,'development')`).bind(injectedVersion,resource.id,injectedToken,actor,at,at,at,actor,injectedAudit,injectedRequest).run()).rejects.toThrow(/PRACTICE_(PUBLISH_INVALID|PUBLISHED_IMMUTABLE)/);
   });
 
+  it("locks repertoire access context once a Practice Resource references it",async()=>{
+    const pathA=(await paths.create(context(),{code:unique("context-a"),displayName:"Context A"})).id,pathB=(await paths.create(context(),{code:unique("context-b"),displayName:"Context B"})).id,profiles=await catalog.profiles(),journey=profiles.find(value=>value.code==="HANH_TRINH_V1")!,starter=profiles.find(value=>value.code==="KHOI_HANH_V1")!;
+    const item=await catalog.createItem(context(),{pathProgramId:pathA,code:unique("context-item"),title:"Context Item",repertoireClass:"HANH_TRINH",progressionProfileId:journey.id,status:"DRAFT"}),actor=await makeUser();
+    await practice.createResource(context(),actor,{pathProgramId:pathA,pianoRepertoireItemId:item.id,family:"JOURNEY",title:"Context Lock"});
+    await expect(catalog.updateItem(context(),item.id,{pathProgramId:pathB,code:item.code,title:item.title,repertoireClass:"HANH_TRINH",progressionProfileId:journey.id,status:"DRAFT",expectedVersion:1})).rejects.toMatchObject({code:ErrorCode.Conflict});
+    await expect(catalog.updateItem(context(),item.id,{pathProgramId:pathA,code:item.code,title:item.title,repertoireClass:"KHOI_HANH",progressionProfileId:starter.id,status:"DRAFT",expectedVersion:1})).rejects.toMatchObject({code:ErrorCode.Conflict});
+    const family=await specialties.createFamily(context(),{pathProgramId:pathA,code:unique("context-family"),displayName:"Context Family"}),module=await specialties.createModule(context(),{familyId:family.id,code:unique("context-module"),displayName:"Context Module",level:1});
+    await expect(catalog.updateItem(context(),item.id,{pathProgramId:pathA,code:item.code,title:item.title,repertoireClass:"HANH_TRINH",specialtyModuleId:module.id,progressionProfileId:journey.id,status:"DRAFT",expectedVersion:1})).rejects.toMatchObject({code:ErrorCode.Conflict});
+    await expect(catalog.getItem(item.id)).resolves.toMatchObject({pathProgramId:pathA,repertoireClass:"HANH_TRINH",specialtyModuleId:null,progressionProfileId:journey.id,version:1});
+  });
+
+  it("does not derive PUBLISHED from forged D1 certificate state",async()=>{
+    const fixture=await makeFixture("forged-certificate"),actor=await makeUser(),resource=await practice.createResource(context(),actor,{pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY",title:"Forged Certificate"});
+    const draft=await practice.replaceDraftPages(context(),actor,resource.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:fixture.sheet1}]});
+    const source=await db.prepare(`SELECT last_mutation_token FROM practice_resource_versions WHERE id=?`).bind(draft.id).first<{last_mutation_token:string}>(),auditId=createCanonicalId<"audit_event">(),requestId=createCanonicalId<"request">();
+    await expect(db.prepare(`UPDATE practice_resource_versions SET status='PUBLISHED' WHERE id=?`).bind(draft.id).run()).rejects.toThrow();
+    await db.prepare(`INSERT INTO practice_publication_certificates(version_id,resource_id,source_revision,source_mutation_token,manifest_json,manifest_sha256,key_id,signature_hex,published_at,published_by_user_id,request_id,audit_event_id,environment) VALUES(?,?,?,?,?,'${"0".repeat(64)}','v1','${"0".repeat(64)}',?,?,?,?,'development')`).bind(draft.id,resource.id,draft.revision,source!.last_mutation_token,'{}',at,actor,requestId,auditId).run();
+    await db.prepare(`UPDATE practice_resource_versions SET status='FROZEN',revision=revision+1,last_mutation_token=?,updated_at=?,published_at=?,published_by_user_id=?,publish_audit_event_id=?,publish_request_id=?,publish_environment='development' WHERE id=? AND revision=?`).bind(createCanonicalId<"practice_mutation">(),at,at,actor,auditId,requestId,draft.id,draft.revision).run();
+    expect(await db.prepare(`SELECT current_published_version_id FROM practice_resources WHERE id=?`).bind(resource.id).first()).toMatchObject({current_published_version_id:draft.id});
+    await expect(practice.getPublished(resource.id)).rejects.toMatchObject({code:ErrorCode.NotFound});
+    await expect(practice.version(draft.id)).resolves.toBeNull();
+    await expect(practice.getResource(resource.id)).resolves.toMatchObject({currentPublishedVersionId:null,currentPublished:null});
+  });
+
   it("fails BO permission closed before querying Practice data",async()=>{
     const path=createCanonicalId<"path_program">(),access={authorizeSurface:vi.fn(),authorize:vi.fn(()=>Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403})))};
     await expect(dispatchPianoPracticeTransport(env,context(),access as never,{userId:createCanonicalId<"access_user">()} as never,{method:"GET",path:`practice/resources?pathProgramId=${path}`})).rejects.toMatchObject({code:ErrorCode.PracticeForbidden});
@@ -122,7 +148,7 @@ describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
   });
 
   it("maps unavailable Practice dependencies to a stable retryable failure",async()=>{
-    const unavailablePractice={getPublished:()=>Promise.reject(new Error("dependency down"))};
+    const unavailablePractice={getPublished:()=>Promise.reject(new Error("dependency down")),publishedMediaSeal:()=>Promise.reject(new Error("dependency down"))};
     await expect(new PianoPracticeMemberService(unavailablePractice,allowedAccess).read(createCanonicalId<"student_profile">(),createCanonicalId<"practice_resource">(),at)).rejects.toMatchObject({code:ErrorCode.PracticeDependencyUnavailable,httpStatus:503,retryable:true});
   });
 });
@@ -134,6 +160,6 @@ async function makeFixture(prefix:string){
   return{path,item,sheet1,sheet2,sheet3,worksheet1,worksheet3};
 }
 async function makeUser(){const id=createCanonicalId<"access_user">();await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(id,at,at).run();return id;}
-async function makeMedia(prefix:string,options:{mimeType?:string;bucket?:string;objectExists?:boolean;objectMime?:string|null}={}){const id=createCanonicalId<"media_asset">(),mimeType=options.mimeType??"image/webp",bucket=options.bucket??"pino-member-media-test",objectKey=`${prefix}/${id}.webp`;await db.prepare(`INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,status,delivery_class,created_at,updated_at) VALUES(?,'r2',?,?,?,'ready','PROTECTED_MEMBER',?,?)`).bind(id,bucket,objectKey,mimeType,at,at).run();if(options.objectExists!==false)objects.set(objectKey,{mimeType:options.objectMime===undefined?mimeType:options.objectMime});return id;}
+async function makeMedia(prefix:string,options:{mimeType?:string;bucket?:string;objectExists?:boolean;objectMime?:string|null}={}){const id=createCanonicalId<"media_asset">(),mimeType=options.mimeType??"image/webp",bucket=options.bucket??"pino-member-media-test",objectKey=`${prefix}/${id}.webp`;await db.prepare(`INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,status,delivery_class,created_at,updated_at) VALUES(?,'r2',?,?,?,'ready','PROTECTED_MEMBER',?,?)`).bind(id,bucket,objectKey,mimeType,at,at).run();if(options.objectExists!==false)objects.set(objectKey,{mimeType:options.objectMime===undefined?mimeType:options.objectMime,etag:`etag-${id}`,version:`version-${id}`});return id;}
 async function count(sql:string,...values:unknown[]){return Number((await db.prepare(sql).bind(...values).first<{count:number}>())?.count??0);}
 function unique(prefix:string){return`${prefix}-${createCanonicalId().slice(-8)}`.toLowerCase();}

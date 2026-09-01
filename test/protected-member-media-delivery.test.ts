@@ -210,7 +210,7 @@ function body(): ReadableStream {
 }
 
 function mediaObject(mimeType: string): ProtectedMemberMediaObject {
-  return { body: body(), byteSize: 4, mimeType };
+  return { body: body(), byteSize: 4, mimeType, etag: "test-etag", version: "test-version" };
 }
 
 function routeDependencies(stream: ReadableStream): MemberProtectedPracticeMediaDependencies {

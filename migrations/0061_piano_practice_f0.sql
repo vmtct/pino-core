@@ -22,7 +22,7 @@ CREATE TABLE practice_resource_versions (
   version_number INTEGER NOT NULL CHECK(version_number>0),
   title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
   format_definition TEXT NOT NULL CHECK(format_definition='PIANO_SHEET_176X250_8ROW_V1'),
-  status TEXT NOT NULL CHECK(status IN ('DRAFT','PUBLISHED')),
+  status TEXT NOT NULL CHECK(status IN ('DRAFT','FROZEN')),
   revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
   last_mutation_token TEXT NOT NULL CHECK(length(last_mutation_token)=36),
   created_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
@@ -38,7 +38,7 @@ CREATE TABLE practice_resource_versions (
     (status='DRAFT' AND published_at IS NULL AND published_by_user_id IS NULL
       AND publish_audit_event_id IS NULL AND publish_request_id IS NULL AND publish_environment IS NULL)
     OR
-    (status='PUBLISHED' AND published_at IS NOT NULL AND published_by_user_id IS NOT NULL
+    (status='FROZEN' AND published_at IS NOT NULL AND published_by_user_id IS NOT NULL
       AND publish_audit_event_id IS NOT NULL AND publish_request_id IS NOT NULL AND publish_environment IS NOT NULL)
   )
 );
@@ -55,19 +55,20 @@ CREATE TABLE practice_pages (
   UNIQUE(version_id,page_order)
 );
 
-CREATE TABLE practice_publish_media_attestations (
-  version_id TEXT NOT NULL REFERENCES practice_resource_versions(id) ON DELETE RESTRICT,
-  version_revision INTEGER NOT NULL CHECK(version_revision>0),
-  version_mutation_token TEXT NOT NULL CHECK(length(version_mutation_token)=36),
-  media_asset_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE RESTRICT,
-  bucket TEXT NOT NULL,
-  object_key TEXT NOT NULL,
-  asset_mime_type TEXT NOT NULL CHECK(asset_mime_type IN ('image/webp','image/png','image/jpeg')),
-  asset_byte_size INTEGER CHECK(asset_byte_size IS NULL OR asset_byte_size>=0),
-  object_mime_type TEXT NOT NULL CHECK(object_mime_type IN ('image/webp','image/png','image/jpeg')),
-  object_byte_size INTEGER CHECK(object_byte_size IS NULL OR object_byte_size>=0),
-  attested_at TEXT NOT NULL,
-  PRIMARY KEY(version_id,media_asset_id)
+CREATE TABLE practice_publication_certificates (
+  version_id TEXT PRIMARY KEY NOT NULL REFERENCES practice_resource_versions(id) ON DELETE RESTRICT,
+  resource_id TEXT NOT NULL REFERENCES practice_resources(id) ON DELETE RESTRICT,
+  source_revision INTEGER NOT NULL CHECK(source_revision>0),
+  source_mutation_token TEXT NOT NULL CHECK(length(source_mutation_token)=36),
+  manifest_json TEXT NOT NULL CHECK(json_valid(manifest_json)),
+  manifest_sha256 TEXT NOT NULL CHECK(length(manifest_sha256)=64 AND lower(manifest_sha256)=manifest_sha256),
+  key_id TEXT NOT NULL CHECK(length(trim(key_id)) BETWEEN 1 AND 64),
+  signature_hex TEXT NOT NULL CHECK(length(signature_hex)=64 AND lower(signature_hex)=signature_hex),
+  published_at TEXT NOT NULL,
+  published_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
+  request_id TEXT NOT NULL CHECK(length(request_id)=36),
+  audit_event_id TEXT NOT NULL UNIQUE CHECK(length(audit_event_id)=36),
+  environment TEXT NOT NULL CHECK(environment IN ('development','staging','production'))
 );
 
 CREATE TABLE practice_command_receipts (
@@ -103,6 +104,16 @@ BEGIN SELECT RAISE(ABORT,'PRACTICE_RESOURCE_CONTEXT_INVALID'); END;
 CREATE TRIGGER practice_resource_shape_update BEFORE UPDATE OF path_program_id,piano_repertoire_item_id,family ON practice_resources
 BEGIN SELECT RAISE(ABORT,'PRACTICE_RESOURCE_CONTEXT_IMMUTABLE'); END;
 
+CREATE TRIGGER practice_repertoire_context_immutable
+BEFORE UPDATE OF path_program_id,repertoire_class,specialty_module_id,progression_profile_id ON piano_repertoire_items
+WHEN EXISTS(SELECT 1 FROM practice_resources r WHERE r.piano_repertoire_item_id=OLD.id) AND (
+  NEW.path_program_id<>OLD.path_program_id
+  OR NEW.repertoire_class<>OLD.repertoire_class
+  OR NEW.specialty_module_id IS NOT OLD.specialty_module_id
+  OR NEW.progression_profile_id<>OLD.progression_profile_id
+)
+BEGIN SELECT RAISE(ABORT,'PRACTICE_RESOURCE_CONTEXT_IMMUTABLE'); END;
+
 CREATE TRIGGER practice_page_media_insert BEFORE INSERT ON practice_pages WHEN
   NOT EXISTS(SELECT 1 FROM media_assets WHERE id=NEW.sheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER' AND mime_type IN ('image/webp','image/png','image/jpeg'))
   OR (NEW.worksheet_media_asset_id IS NOT NULL AND NOT EXISTS(
@@ -129,14 +140,14 @@ CREATE TRIGGER practice_page_published_delete BEFORE DELETE ON practice_pages WH
   (SELECT status FROM practice_resource_versions WHERE id=OLD.version_id)<>'DRAFT'
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 
-CREATE TRIGGER practice_publish_attestation_insert_guard BEFORE INSERT ON practice_publish_media_attestations WHEN NOT EXISTS(
-  SELECT 1 FROM practice_resource_versions v WHERE v.id=NEW.version_id AND v.status='DRAFT'
-    AND v.revision=NEW.version_revision AND v.last_mutation_token=NEW.version_mutation_token
+CREATE TRIGGER practice_publication_certificate_insert_guard BEFORE INSERT ON practice_publication_certificates WHEN NOT EXISTS(
+  SELECT 1 FROM practice_resource_versions v WHERE v.id=NEW.version_id AND v.resource_id=NEW.resource_id AND v.status='DRAFT'
+    AND v.revision=NEW.source_revision AND v.last_mutation_token=NEW.source_mutation_token
 )
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISH_INVALID'); END;
-CREATE TRIGGER practice_publish_attestation_update_guard BEFORE UPDATE ON practice_publish_media_attestations
+CREATE TRIGGER practice_publication_certificate_update_guard BEFORE UPDATE ON practice_publication_certificates
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISH_INVALID'); END;
-CREATE TRIGGER practice_publish_attestation_delete_guard BEFORE DELETE ON practice_publish_media_attestations WHEN
+CREATE TRIGGER practice_publication_certificate_delete_guard BEFORE DELETE ON practice_publication_certificates WHEN
   (SELECT status FROM practice_resource_versions WHERE id=OLD.version_id)<>'DRAFT'
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 
@@ -151,11 +162,10 @@ CREATE TRIGGER practice_version_update_guard BEFORE UPDATE ON practice_resource_
   AND NEW.revision=OLD.revision+1
   AND NEW.last_mutation_token<>OLD.last_mutation_token
   AND (
-    (NEW.status='DRAFT'
-      AND NEW.published_at IS NULL AND NEW.published_by_user_id IS NULL
+    (NEW.status='DRAFT' AND NEW.published_at IS NULL AND NEW.published_by_user_id IS NULL
       AND NEW.publish_audit_event_id IS NULL AND NEW.publish_request_id IS NULL AND NEW.publish_environment IS NULL)
     OR
-    (NEW.status='PUBLISHED'
+    (NEW.status='FROZEN'
       AND NEW.title=OLD.title
       AND NEW.published_at IS NOT NULL AND NEW.published_by_user_id IS NOT NULL
       AND NEW.publish_audit_event_id IS NOT NULL AND NEW.publish_request_id IS NOT NULL AND NEW.publish_environment IS NOT NULL
@@ -170,25 +180,12 @@ CREATE TRIGGER practice_version_update_guard BEFORE UPDATE ON practice_resource_
           OR (p.worksheet_media_asset_id IS NOT NULL AND (w.id IS NULL OR w.status<>'ready' OR w.delivery_class<>'PROTECTED_MEMBER' OR w.mime_type NOT IN ('image/webp','image/png','image/jpeg')))
         )
       )
-      AND NOT EXISTS(
-        SELECT 1 FROM practice_pages p JOIN media_assets m ON m.id=p.sheet_media_asset_id
-        WHERE p.version_id=OLD.id AND NOT EXISTS(
-          SELECT 1 FROM practice_publish_media_attestations a WHERE a.version_id=OLD.id
-            AND a.version_revision=OLD.revision AND a.version_mutation_token=OLD.last_mutation_token
-            AND a.media_asset_id=m.id AND a.bucket=m.bucket AND a.object_key=m.object_key
-            AND a.asset_mime_type=m.mime_type AND a.asset_byte_size IS m.byte_size
-            AND a.object_mime_type=m.mime_type AND (m.byte_size IS NULL OR a.object_byte_size=m.byte_size)
-        )
-      )
-      AND NOT EXISTS(
-        SELECT 1 FROM practice_pages p JOIN media_assets m ON m.id=p.worksheet_media_asset_id
-        WHERE p.version_id=OLD.id AND p.worksheet_media_asset_id IS NOT NULL AND NOT EXISTS(
-          SELECT 1 FROM practice_publish_media_attestations a WHERE a.version_id=OLD.id
-            AND a.version_revision=OLD.revision AND a.version_mutation_token=OLD.last_mutation_token
-            AND a.media_asset_id=m.id AND a.bucket=m.bucket AND a.object_key=m.object_key
-            AND a.asset_mime_type=m.mime_type AND a.asset_byte_size IS m.byte_size
-            AND a.object_mime_type=m.mime_type AND (m.byte_size IS NULL OR a.object_byte_size=m.byte_size)
-        )
+      AND EXISTS(
+        SELECT 1 FROM practice_publication_certificates c WHERE c.version_id=OLD.id AND c.resource_id=OLD.resource_id
+          AND c.source_revision=OLD.revision AND c.source_mutation_token=OLD.last_mutation_token
+          AND c.published_at=NEW.published_at AND c.published_by_user_id=NEW.published_by_user_id
+          AND c.request_id=NEW.publish_request_id AND c.audit_event_id=NEW.publish_audit_event_id
+          AND c.environment=NEW.publish_environment
       )
     )
   )
@@ -196,7 +193,7 @@ CREATE TRIGGER practice_version_update_guard BEFORE UPDATE ON practice_resource_
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 
 CREATE TRIGGER practice_version_publish_commit AFTER UPDATE OF status ON practice_resource_versions
-WHEN OLD.status='DRAFT' AND NEW.status='PUBLISHED'
+WHEN OLD.status='DRAFT' AND NEW.status='FROZEN'
 BEGIN
   INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
   VALUES(
@@ -229,7 +226,7 @@ CREATE TRIGGER practice_resource_update_guard BEFORE UPDATE ON practice_resource
     SELECT 1 FROM practice_resource_versions v
     JOIN audit_events a ON a.id=v.publish_audit_event_id
     WHERE v.id=NEW.current_published_version_id
-      AND v.resource_id=NEW.id AND v.status='PUBLISHED'
+      AND v.resource_id=NEW.id AND v.status='FROZEN'
       AND v.last_mutation_token=NEW.last_publish_token
       AND v.title=NEW.title AND v.published_at=NEW.updated_at
       AND a.action='PRACTICE_RESOURCE_PUBLISHED'
@@ -252,7 +249,7 @@ BEFORE UPDATE OF provider,bucket,object_key,mime_type,byte_size,width,height,che
 WHEN EXISTS(
   SELECT 1 FROM practice_pages p
   JOIN practice_resource_versions v ON v.id=p.version_id
-  WHERE v.status='PUBLISHED' AND (p.sheet_media_asset_id=OLD.id OR p.worksheet_media_asset_id=OLD.id)
+  WHERE v.status='FROZEN' AND (p.sheet_media_asset_id=OLD.id OR p.worksheet_media_asset_id=OLD.id)
 ) AND (
   NEW.provider IS NOT OLD.provider OR NEW.bucket IS NOT OLD.bucket OR NEW.object_key IS NOT OLD.object_key
   OR NEW.mime_type IS NOT OLD.mime_type OR NEW.byte_size IS NOT OLD.byte_size
