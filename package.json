@@ -16,7 +16,7 @@
     "types": "wrangler types",
     "migrate:local": "wrangler d1 migrations apply pino-core-dev --local",
     "features:index": "node scripts/verify-feature-contracts.mjs --write-index",
-    "verify:feature-contracts": "npm run verify:drift-protocol && node scripts/verify-feature-contracts.mjs && node scripts/verify-slice-care.mjs && node scripts/verify-delivery-checkpoints.mjs && node --test scripts/drift-protocol.node-test.mjs scripts/delivery-entry.node-test.mjs scripts/control-plane.node-test.mjs scripts/feature-taxonomy.node-test.mjs scripts/slices.node-test.mjs scripts/slice-care.node-test.mjs scripts/verify-pr-feature-metadata.node-test.mjs && node scripts/verify-foundation-reviews.mjs && node scripts/verify-pino-local-governance.mjs",
+    "verify:feature-contracts": "npm run verify:drift-protocol && node scripts/verify-feature-contracts.mjs && node scripts/verify-slice-care.mjs && node scripts/verify-delivery-checkpoints.mjs && node --test scripts/drift-protocol.node-test.mjs scripts/delivery-entry.node-test.mjs scripts/control-plane.node-test.mjs scripts/feature-taxonomy.node-test.mjs scripts/slices.node-test.mjs scripts/slice-care.node-test.mjs scripts/feature-monitor.node-test.mjs scripts/verify-pr-feature-metadata.node-test.mjs && node scripts/verify-foundation-reviews.mjs && node scripts/verify-pino-local-governance.mjs",
     "verify:migrations:portable": "node scripts/verify-migration-portability.mjs",
     "verify:greenfield-rebase": "node test/verify-greenfield-rebase.ts",
     "verify:module-boundaries": "node scripts/verify-module-boundaries.mjs",
@@ -36,7 +36,7 @@
     "delivery:enter": "node scripts/delivery-entry.mjs",
     "verify:delivery-checkpoints": "node scripts/verify-delivery-checkpoints.mjs",
     "test:delivery-entry": "node --test scripts/delivery-entry.node-test.mjs",
-    "test:delivery-governance": "node --test scripts/drift-protocol.node-test.mjs scripts/delivery-entry.node-test.mjs scripts/control-plane.node-test.mjs scripts/feature-taxonomy.node-test.mjs scripts/slices.node-test.mjs scripts/slice-care.node-test.mjs scripts/verify-pr-feature-metadata.node-test.mjs",
+    "test:delivery-governance": "node --test scripts/drift-protocol.node-test.mjs scripts/delivery-entry.node-test.mjs scripts/control-plane.node-test.mjs scripts/feature-taxonomy.node-test.mjs scripts/slices.node-test.mjs scripts/slice-care.node-test.mjs scripts/feature-monitor.node-test.mjs scripts/verify-pr-feature-metadata.node-test.mjs",
     "verify:drift-protocol": "node scripts/verify-drift-protocol.mjs && node --test scripts/drift-protocol.node-test.mjs",
     "pino:resume": "node scripts/delivery-entry.mjs",
     "pino:verify": "npm run verify",
@@ -49,7 +49,9 @@
     "delivery:release": "node scripts/slice-care.mjs release",
     "delivery:care:list": "node scripts/slice-care.mjs list",
     "test:delivery-care": "node --test scripts/slice-care.node-test.mjs",
-    "pino:slices": "node scripts/slices.mjs"
+    "pino:slices": "node scripts/slices.mjs",
+    "pino:monitor": "node scripts/feature-monitor.mjs",
+    "test:feature-monitor": "node --test scripts/feature-monitor.node-test.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
