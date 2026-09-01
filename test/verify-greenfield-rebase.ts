@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0063_piano_practice_f0.sql");
+assert.equal(migrationNames.at(-1), "0064_piano_repertoire_access_grants.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -26,7 +26,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0063 and representative upgrade paths through Piano Practice F0, shared Learning Syllabus catalog, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0064 and representative upgrade paths through Piano Practice F1 repertoire access and F0, shared Learning Syllabus catalog, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifySharedLearningSyllabusUpgrade() {
   const db = new DatabaseSync(":memory:");

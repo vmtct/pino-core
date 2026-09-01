@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-09-01-v2",
+  "governanceVersion": "2026-09-01-v3",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -822,7 +822,8 @@
       "specPath": "docs/features/approved/piano-practice.md",
       "supplementalPaths": [
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md",
-        "docs/features/approved/piano-practice-runtime-handoff-v1.md"
+        "docs/features/approved/piano-practice-runtime-handoff-v1.md",
+        "docs/features/approved/piano-practice-repertoire-access-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -836,7 +837,7 @@
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/piano-practice-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/piano-practice-repertoire-access-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {

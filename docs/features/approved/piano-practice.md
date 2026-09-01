@@ -340,7 +340,7 @@ Degraded Piner rendering must not fabricate entitlement or progress.
 
 ## Technical Readiness
 
-F0 authoring-to-player delivery is handoff-ready. Later access/submission expansions remain separately gated.
+F0 authoring-to-player delivery is integrated. F1 explicit repertoire-access delivery is handoff-ready. Later Practice Submission/Evidence/Collection expansions remain separately gated.
 
 The F0 technical handoff defines the bounded authoring-to-player contract. Later expansion handoffs must separately close full family entitlement behavior, Practice Submission upload/idempotency, Evidence/Collection integration, richer learner DTOs and migration/import of any legacy practice assets.
 
@@ -380,3 +380,20 @@ Implementation may proceed as three parallel delivery packets under the single `
 3. Piner learner player.
 
 The exact packet contract and composed acceptance test are frozen in `piano-practice-runtime-handoff-v1.md`. Any semantic change to resource/page shape, publish/version behavior, media references or authorization requires PLT-ENTRY reconcile across active packets.
+
+## F1 Repertoire Access Amendment — 2026-09-01
+
+Founder approves a bounded explicit-access control path for individual Piano repertoire items. Authorized BO Staff may grant or revoke **full Practice access to one published Piano repertoire for one House Student** without mutating Subscription, Journey/progress, `CURRENTLY_LEARNING`, specialty entitlement, or Practice resource/version state.
+
+Canonical invariants:
+
+- Core persists immutable Student + repertoire grant history with validity, actor, reason, and revoke provenance;
+- effective explicit grant authority is independent from `CURRENTLY_LEARNING` and commercial Subscription state;
+- one Student/repertoire cannot carry overlapping non-revoked explicit-grant intervals in v1;
+- BO authorization uses `practice.repertoire_access.manage` at `GLOBAL` or server-resolved `PATH` scope;
+- caller-provided Path IDs do not prove authority;
+- Founder V1 receives the permission through the protected system-role permission registry, not a PSP-PIANO hard-coded identity check;
+- Piner may surface a granted repertoire as `EXPLICIT_ACCESS_GRANT`, but remains a read/player surface;
+- MEMBER DTOs expose effective access/role only and do not leak internal authority provenance.
+
+The exact F1 packet contract is frozen in `piano-practice-repertoire-access-handoff-v1.md`.

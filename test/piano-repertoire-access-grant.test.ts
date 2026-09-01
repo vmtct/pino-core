@@ -1,0 +1,77 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it, vi } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { getPermissionDefinition } from "../src/modules/access-control/domain/permission-registry";
+import { PathProgramService } from "../src/modules/catalog/application/path-program-service";
+import { PianoCatalogService } from "../src/modules/catalog/application/piano-catalog-service";
+import { PianoProgressService } from "../src/modules/learning-progress/application/piano-progress-service";
+import { MemberContentMembershipReader } from "../src/modules/membership/application/member-content-membership-reader";
+import { MemberContentAuthorityService } from "../src/modules/member-content/application/member-content-authority-service";
+import { PianoContentAccessService } from "../src/modules/member-content/application/piano-content-access-service";
+import { PolicyResolver } from "../src/modules/policy-center/application/policy-resolver";
+import { DomainError } from "../src/platform/errors/domain-error";
+import { ErrorCode } from "../src/platform/errors/error-codes";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { dispatchPianoPracticeTransport } from "../src/transport/bo/piano-practice-transport";
+
+const db=env.DB,at="2026-09-01T15:00:00.000Z",context=()=>createRequestContext("development");
+
+describe("PSP-PIANO/F1 explicit repertoire access",()=>{
+  it("grants one repertoire without mutating Subscription or learning state and preserves immutable history",async()=>{
+    expect(getPermissionDefinition("practice.repertoire_access.manage")).not.toBeNull();
+    const f=await fixture("explicit"),catalog=new PianoCatalogService(db),authority=new MemberContentAuthorityService(db,()=>new Date(at));
+    const resolver=new PianoContentAccessService(catalog,new PianoProgressService(db,catalog),new MemberContentMembershipReader(db),authority,new PolicyResolver(db));
+    const before={subscriptions:await count("subscriptions","student_profile_id=?",f.student),progress:await count("student_repertoire_progress","student_profile_id=?",f.student)};
+    const grant=await authority.grantRepertoireAccess(context(),grantInput(f,"g1","fp1"));    const decision=await resolver.resolvePianoContentAccess({studentProfileId:f.student,pianoRepertoireItemId:f.item,effectiveAt:at});
+    expect(decision).toMatchObject({state:"FULL",recommendedAction:"NONE",authorityReasons:["REPERTOIRE_ACCESS_GRANT"]});
+    const library=await resolver.pianoMemberLibrary({studentProfileId:f.student,pathProgramId:f.path,effectiveAt:at});
+    expect(library.items).toHaveLength(1);
+    expect(library.items[0]?.roles).toEqual(["EXPLICIT_ACCESS_GRANT"]);
+    expect({subscriptions:await count("subscriptions","student_profile_id=?",f.student),progress:await count("student_repertoire_progress","student_profile_id=?",f.student)}).toEqual(before);
+    await expect(authority.grantRepertoireAccess(context(),grantInput(f,"h2","qp2"))).rejects.toMatchObject({code:ErrorCode.MemberContentRepertoireGrantConflict,httpStatus:409});
+    const revoked=await authority.revokeRepertoireAccess(context(),grant.id,{revokedAt:"2026-09-01T16:00:00.000Z",revokedByUserId:f.user,reason:"Founder correction"});
+    expect(revoked.revokedAt).toBe("2026-09-01T16:00:00.000Z");
+    expect(await authority.activeRepertoireAccess(f.student,f.item,"2026-09-01T16:00:00.000Z")).toBeNull();
+    expect((await authority.repertoireAccessHistory(f.student,f.path))[0]).toMatchObject({id:grant.id,revokeReason:"Founder correction"});
+    await expect(db.prepare(`DELETE FROM piano_repertoire_access_grants WHERE id=?`).bind(grant.id).run()).rejects.toThrow(/HISTORY_IMMUTABLE/);
+    await expect(authority.grantRepertoireAccess(context(),grantInput(f,"i3","rp3"))).resolves.toMatchObject({pianoRepertoireItemId:f.item});
+  });
+
+  it("scopes BO grant and revoke from canonical repertoire context rather than caller input",async()=>{
+    const a=await fixture("transport-a"),b=await fixture("transport-b"),principal={userId:a.user};
+    const denied=()=>Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403}));
+    const authorize=vi.fn((_principal:unknown,permission:string,resource:{pathId?:string})=>permission==="practice.repertoire_access.manage"&&resource.pathId===a.path?Promise.resolve():denied());
+    const access={authorizeSurfaceEntry:vi.fn(()=>Promise.resolve()),authorizeSurface:vi.fn(()=>Promise.resolve()),authorize};
+    const ctx=await dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"GET",path:"practice/repertoire-access/context"});    const paths=(ctx?.body.data as {paths:Array<{id:string}>}).paths;
+    expect(paths.some(path=>path.id===a.path)).toBe(true);
+    expect(paths.some(path=>path.id===b.path)).toBe(false);
+    const created=await dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"POST",path:"practice/repertoire-access/grants",idempotencyKey:"transport-grant-a",body:{studentProfileId:a.student,pianoRepertoireItemId:a.item,grantReason:"Manual repertoire unlock"}});
+    const grantId=(created?.body.data as {id:string}).id;
+    expect(created?.status).toBe(201);
+    await expect(dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"POST",path:"practice/repertoire-access/grants",idempotencyKey:"transport-grant-b",body:{studentProfileId:a.student,pianoRepertoireItemId:b.item,grantReason:"Forged foreign path"}})).rejects.toMatchObject({code:ErrorCode.PracticeForbidden,httpStatus:403});
+    const state=await dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"GET",path:`practice/repertoire-access?studentProfileId=${a.student}&pathProgramId=${a.path}&effectiveAt=2026-09-01T15:30:00.000Z`});
+    expect(state?.body.data).toMatchObject({studentProfileId:a.student,pathProgramId:a.path,activeGrants:[{id:grantId}],history:[{id:grantId}]});
+    const revoked=await dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"POST",path:`practice/repertoire-access/grants/${grantId}/revoke`,body:{reason:"Access no longer required"}});
+    expect(revoked?.body.data).toMatchObject({id:grantId,revokeReason:"Access no longer required"});
+    expect(authorize).toHaveBeenCalledWith(expect.anything(),"practice.repertoire_access.manage",{pathId:a.path});
+    expect(authorize).toHaveBeenCalledWith(expect.anything(),"practice.repertoire_access.manage",{pathId:b.path});
+  });
+});
+
+async function fixture(prefix:string){
+  const paths=new PathProgramService(db),catalog=new PianoCatalogService(db),path=(await paths.create(context(),{code:unique(prefix),displayName:prefix})).id;
+  const user=createCanonicalId<"access_user">(),student=createCanonicalId<"student_profile">(),center=createCanonicalId<"center">(),session=createCanonicalId<"session">(),participation=createCanonicalId<"session_participation">(),attendance=createCanonicalId<"attendance">();
+  await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(user,at,at).run();
+  await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_precision,status,created_at,updated_at,version) VALUES(?, ?,2018,6,'YEAR_MONTH','ACTIVE',?,?,1)`).bind(student,`${prefix} Student`,at,at).run();  await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(center,unique("center"),prefix,at,at).run();
+  await db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,calendar_provenance_json,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,'2026-09-01','2026-09-01T15:00','2026-09-01T16:00','2026-09-01T08:00:00.000Z','2026-09-01T09:00:00.000Z','Asia/Ho_Chi_Minh','[]','SCHEDULED',1,?,?,?)`).bind(session,center,path,user,at,at).run();
+  await db.prepare(`INSERT INTO session_participations(id,student_profile_id,session_id,participation_basis,commercial_consequence,authorized_by_user_id,authorization_reason,settled_at,created_at) VALUES(?,?,?,'AUTHORIZED_EXCEPTION','NO_SERVICE_UNIT',?,'F1 access fixture','2026-09-01T09:00:00.000Z',?)`).bind(participation,student,session,user,at).run();
+  await db.prepare(`INSERT INTO attendance_records(id,session_participation_id,status,recorded_at,recorded_by_user_id,created_at,updated_at,version) VALUES(?,?,'PRESENT','2026-09-01T09:00:00.000Z',?,?,?,1)`).bind(attendance,participation,user,at,at).run();
+  await db.prepare(`INSERT INTO house_memberships(id,student_id,joined_at,source_attendance_id,created_at) VALUES(?,?,?,?,?)`).bind(createCanonicalId(),student,at,attendance,at).run();
+  const profile=(await catalog.profiles()).find(value=>value.code==="HANH_TRINH_V1")!;
+  const item=(await catalog.createItem(context(),{pathProgramId:path,code:unique(`${prefix}-item`),title:`${prefix} Repertoire`,repertoireClass:"HANH_TRINH",progressionProfileId:profile.id,status:"PUBLISHED"})).id;
+  return{path,user,student,item};
+}
+function grantInput(f:Awaited<ReturnType<typeof fixture>>,key:string,fingerprint:string){return{studentProfileId:f.student,pianoRepertoireItemId:f.item,validFrom:at,validUntilExclusive:null,grantedByUserId:f.user,grantReason:"Founder explicit access",grantedAt:at,idempotencyKeyHash:hash(key),requestFingerprint:hash(fingerprint)};}
+async function count(table:string,where="1=1",...values:unknown[]){return Number((await db.prepare(`SELECT count(*) count FROM ${table} WHERE ${where}`).bind(...values).first<{count:number}>())?.count??0);}
+function hash(value:string){return value.charCodeAt(0).toString(16).padStart(2,"0").repeat(32);}
+function unique(prefix:string){return`${prefix}-${createCanonicalId().slice(-8)}`.toLowerCase();}
