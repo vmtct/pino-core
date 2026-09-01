@@ -1,9 +1,29 @@
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
-import type { CanonicalId } from "../../../platform/ids/canonical-id";
+import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 
 export const TOPPI_PROGRAMS = ["CONFIDENT_COMMUNICATION", "LANGUAGE_FOUNDATION"] as const;
 export type ToppiProgramCode = (typeof TOPPI_PROGRAMS)[number];
+export type ToppiProgramId = CanonicalId<"toppi_program">;
+
+export interface ToppiProgramDefinition {
+  id: ToppiProgramId;
+  code: ToppiProgramCode;
+}
+
+export const TOPPI_PROGRAM_DEFINITIONS: readonly [ToppiProgramDefinition, ToppiProgramDefinition] = [
+  { id: parseCanonicalId<"toppi_program">("01991a2b-3c4d-7e5f-8a6b-1029384756ab"), code: "CONFIDENT_COMMUNICATION" },
+  { id: parseCanonicalId<"toppi_program">("01991a2b-3c4e-7d5c-9b8a-badc0ffee123"), code: "LANGUAGE_FOUNDATION" },
+];
+
+export function findToppiProgramById(id: ToppiProgramId): ToppiProgramDefinition|undefined {
+  return TOPPI_PROGRAM_DEFINITIONS.find((definition) => definition.id === id);
+}
+
+export function findToppiProgramByCode(code: ToppiProgramCode): ToppiProgramDefinition|undefined {
+  return TOPPI_PROGRAM_DEFINITIONS.find((definition) => definition.code === code);
+}
+
 export type ToppiLevel = 1|2|3|4|5|6|7|8|9|10;
 export type ToppiProgramStage = "SPARK"|"CONNECT"|"PRESENT"|"CORE"|"EXPAND"|"MASTER";
 export type ToppiInstructionalBand = "FOUNDATION"|"DEVELOPMENT";

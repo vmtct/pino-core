@@ -1,4 +1,4 @@
-import { env } from "cloudflare:test";
+﻿import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { EnergySeedLedgerService } from "../src/modules/wish/application/energy-seed-ledger-service";
@@ -46,9 +46,9 @@ beforeAll(async () => {
     db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version)
       VALUES(?,'aerin-test-set',?,'Aerin Test Set','ACTIVE',?,?,1)`).bind(setId,bearerId,at,at),
     wearable(signature.headwear,"aerin-test-headwear","HEADWEAR","MYTHIC",setId),
-    wearable(signature.wings,"aerin-test-wings","WINGS","MYTHIC",setId),
+    wearable(signature.wings,"aerin-test-wings","BACK","MYTHIC",setId),
     wearable(signature.outfit,"aerin-test-outfit","OUTFIT","MYTHIC",setId),
-    wearable(pool.mythic,"wish-test-mythic","WINGS","MYTHIC",null),
+    wearable(pool.mythic,"wish-test-mythic","BACK","MYTHIC",null),
     wearable(pool.rare,"wish-test-rare","OUTFIT","RARE",null),
     wearable(pool.common,"wish-test-common","HEADWEAR","COMMON",null),
   ]);
@@ -99,6 +99,15 @@ async function student(label:string): Promise<CanonicalId<"student_profile">> {
 
 function wish(values:readonly number[]) {
   return new PinoriaWishService(db,()=>new SequenceEntropy(values),()=>new Date(at));
+}
+
+function wishBeforeFirstBatch(values:readonly number[],before:()=>Promise<void>) {
+  let pending=true;
+  const racingDb={
+    prepare:db.prepare.bind(db),
+    batch:async(statements:D1PreparedStatement[])=>{if(pending){pending=false;await before();}return db.batch(statements);},
+  } as unknown as D1Database;
+  return new PinoriaWishService(racingDb,()=>new SequenceEntropy(values),()=>new Date(at));
 }
 
 async function grant(studentProfileId:CanonicalId<"student_profile">,amount:number,referenceId:string) {
@@ -191,6 +200,51 @@ describe("Pinoria Wish persistence",()=>{
       WHERE student_profile_id=? AND resource_type='ECHO_COMMON' AND reason='WISH_DUPLICATE'`)
       .bind(learner).first<{total:number}>();
     expect(owned?.total).toBe(1);expect(variant?.total).toBe(1);expect(echo?.balance).toBe(1);expect(echoLedger?.total).toBe(1);
+  });
+
+  it("treats a manually granted variant as existing wearable possession for duplicate conversion",async()=>{
+    const learner=await student("Wish Manual Wardrobe Learner");
+    const actor=createCanonicalId<"access_user">();
+    await db.batch([
+      db.prepare(`UPDATE pinoria_wearable_variants SET metadata_json='{"wardrobeMvpGrantable":true}' WHERE id=?`).bind(pool.commonVariant),
+      db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(actor,at,at),
+      db.prepare(`INSERT INTO pinoria_manual_wearable_variant_grants(student_profile_id,variant_id,acquisition_provenance,source_reference,granted_by_user_id,granted_at,wardrobe_version_before) VALUES(?,?,'STAFF_GRANT','wish-manual-reconcile',?,?,0)`).bind(learner,pool.commonVariant,actor,at),
+      db.prepare(`INSERT INTO pinoria_wardrobe_state(student_profile_id,version,created_at,updated_at) VALUES(?,1,?,?)`).bind(learner,at,at),
+    ]);
+    await grant(learner,1,"manual-reconcile-seed");
+
+    const result=await wish([0.99,0.99,0]).draw(context,input(learner,"e","8"));
+    expect(result.draw.pulls[0]?.grants.echo.common).toBe(1);
+
+    const wishWearable=await db.prepare(`SELECT count(*) total FROM pinoria_student_wearables WHERE student_profile_id=? AND wearable_id=?`)
+      .bind(learner,pool.common).first<{total:number}>();
+    const wishVariant=await db.prepare(`SELECT count(*) total FROM pinoria_student_wearable_variants WHERE student_profile_id=? AND variant_id=?`)
+      .bind(learner,pool.commonVariant).first<{total:number}>();
+    const manualVariant=await db.prepare(`SELECT count(*) total FROM pinoria_manual_wearable_variant_grants WHERE student_profile_id=? AND variant_id=?`)
+      .bind(learner,pool.commonVariant).first<{total:number}>();
+    const echo=await db.prepare(`SELECT balance FROM pinoria_resource_wallets WHERE student_profile_id=? AND resource_type='ECHO_COMMON'`)
+      .bind(learner).first<{balance:number}>();
+    expect(wishWearable?.total).toBe(0);
+    expect(wishVariant?.total).toBe(0);
+    expect(manualVariant?.total).toBe(1);
+    expect(echo?.balance).toBe(1);
+  });
+
+  it("maps a concurrent manual-variant grant against Wish ownership to a stable state conflict",async()=>{
+    const learner=await student("Wish Wardrobe Race Learner"),actor=createCanonicalId<"access_user">();
+    await db.batch([
+      db.prepare(`UPDATE pinoria_wearable_variants SET metadata_json='{"wardrobeMvpGrantable":true}' WHERE id=?`).bind(pool.commonVariant),
+      db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(actor,at,at),
+    ]);
+    await grant(learner,2,"wardrobe-race-seed");
+    await wish([0.99,0.99,0]).draw(context,input(learner,"0","9"));
+    const service=wishBeforeFirstBatch([0.99,0.99,0],async()=>{
+      await db.prepare(`INSERT INTO pinoria_manual_wearable_variant_grants(student_profile_id,variant_id,acquisition_provenance,source_reference,granted_by_user_id,granted_at,wardrobe_version_before) VALUES(?,?,'STAFF_GRANT','wish-race-grant',?,?,1)`).bind(learner,pool.commonVariant,actor,at).run();
+    });
+    await expect(service.draw(context,input(learner,"1","b"))).rejects.toMatchObject({code:"PINORIA_WISH_STATE_CONFLICT"});
+    const wallet=await db.prepare(`SELECT balance FROM pinoria_resource_wallets WHERE student_profile_id=? AND resource_type='ENERGY_SEED'`).bind(learner).first<{balance:number}>();
+    const draws=await db.prepare(`SELECT count(*) total FROM pinoria_wish_draws WHERE student_profile_id=?`).bind(learner).first<{total:number}>();
+    expect(wallet?.balance).toBe(1);expect(draws?.total).toBe(1);
   });
 
   it("writes a reveal outbox projection without pity, RNG audit, or balances",async()=>{

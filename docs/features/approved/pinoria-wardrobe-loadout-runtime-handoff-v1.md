@@ -3,7 +3,7 @@ title: Pinoria Wardrobe & Loadout Runtime Handoff v1
 feature_id: pinoria-wardrobe-loadout
 document_type: IMPLEMENTATION_HANDOFF
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 parent_spec: docs/features/approved/pinoria-wardrobe-loadout.md
@@ -12,18 +12,18 @@ parent_spec: docs/features/approved/pinoria-wardrobe-loadout.md
 # PNR-WARD Runtime Handoff v1
 
 ## Authorized implementation
-Add bounded Core persistence/contracts for owned wearable inventory and three-slot loadout, then add the staff TOS inventory/equip surface. Use existing canonical wearable variant IDs; do not extend Wish draw/release logic.
+Add bounded Core persistence/contracts for owned wearable inventory and five-slot loadout, then add the staff TOS inventory/equip surface. Use existing canonical wearable variant IDs. Reconcile the shared Wish catalog slot taxonomy to `HEAD/HAIR`, `FACE`, `HEADWEAR`, `OUTFIT`, `BACK` (including `WINGS` → `BACK`) without extending Wish draw, pity, banner, or release semantics.
 
 ## Core scope
-- additive ownership and loadout persistence;
+- additive ownership plus slot-driven loadout persistence;
 - authorized inventory read and equip/unequip command;
 - explicit grant provenance and safe MVP seed/grant path;
-- character/House read projection with HEAD/BODY/BACK loadout;
+- character/House read projection with HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK loadout;
 - audit, idempotency, optimistic version, and fail-closed ownership/slot checks.
 
 ## Team scope
 - selected learner Wardrobe panel;
-- three slot tabs/groups: HEAD, BODY, BACK;
+- five slot tabs/groups: HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK;
 - owned-item choices plus `None`;
 - layered preview and explicit Apply;
 - no Shop, price, purchase, Wish trigger, or learner-side authority.
@@ -44,10 +44,10 @@ Core wardrobe persistence/contracts may be built in parallel with `PNR-HOUSE-VIS
 Stop if implementation requires Shop/economy, duplicate wearable catalog authority, direct D1 access from Team, or changing Wish pity/draw semantics.
 
 ## Definition of done
-Core exact head has migrations/contracts/tests green; Team exact head has lint/typecheck/tests/build and browser validation; three-slot loadout composes into House projection; no production mutation occurs.
+Core exact head has migrations/contracts/tests green; Team exact head has lint/typecheck/tests/build and browser validation; five-slot loadout composes into House projection; no production mutation occurs.
 
 ## Purpose
-Deliver canonical learner wearable possession and persistent three-slot loadout for the House MVP without extending Wish economy.
+Deliver canonical learner wearable possession and persistent five-slot loadout for the House MVP without extending Wish economy.
 
 ## Scope
 Core ownership/loadout persistence, grant provenance, inventory read, equip/unequip, House projection enrichment, and bounded staff TOS Wardrobe UI.
@@ -59,7 +59,7 @@ No Shop, purchase, trading, gifting, salvage, duplicate conversion, new rarity e
 Consume `pinoria-house-rollout` at `LOCAL_INTEGRATED`, the existing `pinoria-wish-management` wearable catalog contract, and `tos-access-control` authorization contract. Wish execution itself is not a runtime prerequisite for equip/list.
 
 ## Module and ownership boundary
-`PNR-WARD` owns learner possession and HEAD/BODY/BACK loadout. Existing Wish catalog remains the MVP wearable-definition source. House/TV consumes read-only projection and never owns inventory truth.
+`PNR-WARD` owns learner possession and HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK loadout. Existing Wish catalog remains the MVP wearable-definition source. House/TV consumes read-only projection and never owns inventory truth.
 
 ## Persistence and migration
 Use additive Core migration(s) for owned wearable and loadout records, with unique learner+variant ownership, one loadout per learner/character, slot-compatible references, versions, timestamps, and explicit acquisition provenance.

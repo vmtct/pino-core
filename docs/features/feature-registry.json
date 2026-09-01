@@ -1357,13 +1357,13 @@
       "specPath": "docs/features/approved/pinoria-wardrobe-loadout.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/pinoria-wardrobe-loadout.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/pinoria-wardrobe-loadout-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
@@ -1390,7 +1390,7 @@
       "overlapsWithFeatureIds": [
         "pinoria-wish-management"
       ],
-      "scopeNote": "Owns learner wearable possession and HEAD/BODY/BACK loadout. MVP references existing Wish wearable variants but does not require Wish draw execution or Shop."
+      "scopeNote": "Owns learner wearable possession and slot-driven HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK loadout. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned."
     },
     {
       "featureId": "pinoria-companion-materialization-readiness",
