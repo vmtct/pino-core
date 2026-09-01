@@ -3,8 +3,10 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildAuditPrompt,
+  buildManualAuditContext,
   buildManualAuditPrompt,
   classifyCodexExecutionFailure,
+  collectGitHubManualAuditResults,
   inferAuditRisk,
   missingCanonicalAuthorityPaths,
   normalizePreMainEntrySnapshot,
@@ -14,6 +16,7 @@ import {
   resolveCodexLauncher,
   validateAuditStartSnapshot,
   validatePreMainEntrySnapshot,
+  MANUAL_AUDIT_COMMENT_MARKER,
 } from "./lib/independent-pre-main-audit.mjs";
 
 test("risk inference keeps ordinary feature work single-pass", () => {
@@ -89,6 +92,38 @@ test("manual audit handoff binds a fresh reviewer to immutable Git context", () 
   assert.throws(() => parseManualAuditResult(response, { ...context, sourcePatchId: "other" }), /context mismatch/);
 });
 
+test("manual audit prompt routes fresh reviewer output to the exact PR comment without mutating the branch", () => {
+  const input = {
+    repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance",
+    candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40),
+    sourcePatchId: "patch", entryFingerprint: "entry", risk: "CRITICAL", passKind: "CONTRACT",
+    sourceWorktree: "C:/PINO/core", coreRoot: "C:/PINO/core", authorityPaths: ["AGENTS.md"], evidencePaths: [],
+    prTransport: { repoFullName: "vmtct/pino-core", prNumber: 450, prUrl: "https://github.com/vmtct/pino-core/pull/450" },
+  };
+  const prompt = buildManualAuditPrompt(input);
+  assert.match(prompt, /top-level PR Conversation comment/i);
+  assert.match(prompt, new RegExp(MANUAL_AUDIT_COMMENT_MARKER));
+  assert.match(prompt, /Do not commit or push an audit-result file/i);
+  assert.match(prompt, /vmtct\/pino-core/);
+  assert.match(prompt, /#450/);
+});
+
+test("PR comment ingestion accepts only exact-context audit records and keeps newest matching pass", () => {
+  const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), risk: "CRITICAL", passKind: "CONTRACT", sourcePatchId: "patch", entryFingerprint: "entry" };
+  const ctx = buildManualAuditContext(base);
+  const body = (context, verdict, summary) => MANUAL_AUDIT_COMMENT_MARKER + "\nreview\nMANUAL_AUDIT_CONTEXT_JSON: " + JSON.stringify(context) + "\nAUDIT_RESULT_JSON: " + JSON.stringify({ verdict, p0: 0, p1: verdict === "HOLD" ? 1 : 0, summary });
+  const comments = [
+    { id: 1, user: { login: "vmtct" }, body: body({ ...ctx, candidateSha: "c".repeat(40) }, "PASS", "stale"), html_url: "old" },
+    { id: 2, user: { login: "vmtct" }, body: body(ctx, "PASS", "first"), html_url: "first" },
+    { id: 3, user: { login: "vmtct" }, body: "not an audit comment" },
+    { id: 4, user: { login: "vmtct" }, body: body(ctx, "HOLD", "new hold"), html_url: "new" },
+  ];
+  const found = collectGitHubManualAuditResults(comments, [ctx]);
+  assert.equal(found.size, 1);
+  assert.equal(found.get("CONTRACT").githubCommentId, 4);
+  assert.equal(found.get("CONTRACT").verdict, "HOLD");
+  assert.equal(found.get("CONTRACT").summary, "new hold");
+});
 test("audit prompt explains synthetic exact-diff semantics and machine verdict", () => {
   const prompt = buildAuditPrompt({
     repoName: "pino-team-os",

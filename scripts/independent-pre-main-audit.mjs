@@ -16,8 +16,10 @@ import { fileURLToPath } from "node:url";
 import {
   AUDIT_RISKS,
   buildAuditPrompt,
+  buildManualAuditContext,
   buildManualAuditPrompt,
   classifyCodexExecutionFailure,
+  collectGitHubManualAuditResults,
   inferAuditRisk,
   isCanonicalMainRef,
   missingCanonicalAuthorityPaths,
@@ -36,12 +38,17 @@ const worktree = resolve(args.worktree ?? process.cwd());
 const codexVersion = args.codexVersion ?? "0.151.0";
 const codexModel = args.model ?? "gpt-5.6-sol";
 const timeoutMs = Number(args.timeoutMs ?? 1_800_000);
+const prPollSeconds = Number(args.pollPrComments ?? 0);
+if (!Number.isFinite(prPollSeconds) || prPollSeconds < 0 || prPollSeconds > 3600) fail("--poll-pr-comments must be between 0 and 3600 seconds");
+const prCommentMode = Boolean(args.fromPrComments) || prPollSeconds > 0;
 
 if (!existsSync(worktree)) fail(`Worktree does not exist: ${worktree}`);
 if (!git(worktree, ["rev-parse", "--git-dir"], { optional: true })) fail(`Not a Git worktree: ${worktree}`);
 if (git(worktree, ["status", "--porcelain"])) fail("PRE-MAIN audit requires a clean immutable candidate worktree");
 
-const repoName = detectRepoName(git(worktree, ["remote", "get-url", "origin"], { optional: true })) ?? "unknown";
+const remoteUrl = git(worktree, ["remote", "get-url", "origin"], { optional: true });
+const repoFullName = detectRepoFullName(remoteUrl);
+const repoName = detectRepoName(remoteUrl) ?? "unknown";
 const branch = git(worktree, ["branch", "--show-current"], { optional: true }) || "DETACHED";
 const candidateSha = git(worktree, ["rev-parse", args.head ?? "HEAD"]);
 const worktreeHead = git(worktree, ["rev-parse", "HEAD"]);
@@ -99,6 +106,10 @@ const entryStartFailures = validatePreMainEntrySnapshot(entryGateStart, entryExp
 if (entryStartFailures.length) fail(`PRE-MAIN exact PLT-ENTRY gate is not clear: ${entryStartFailures.join(", ")}`);
 const entrySnapshotStart = normalizePreMainEntrySnapshot(entryGateStart);
 const entryFingerprint = fingerprint(entrySnapshotStart);
+const prTransport = !args.offline && repoFullName && branch !== "DETACHED"
+  ? resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha })
+  : null;
+if (prCommentMode && !prTransport) fail("PR-comment audit ingestion requires an open GitHub PR whose head/base exactly match the current audit context");
 
 const plan = {
   featureCode: feature.featureCode,
@@ -118,6 +129,8 @@ const plan = {
   passKinds,
   manualMode: Boolean(args.manual),
   manualResultPasses: [...manualResults.keys()],
+  prCommentMode,
+  prTransport,
   changedPathCount: changedPaths.length,
   changedPaths,
   authorityPaths,
@@ -206,6 +219,7 @@ const manualAuditInput = (passKind) => ({
   coreRoot,
   authorityPaths,
   evidencePaths: sourceEvidencePaths,
+  prTransport,
 });
 const materializeManualHandoff = (reason) => {
   const promptPaths = [];
@@ -214,13 +228,53 @@ const materializeManualHandoff = (reason) => {
     writeFileSync(promptPath, buildManualAuditPrompt(manualAuditInput(passKind)));
     promptPaths.push({ passKind, promptPath });
   }
-  return { required: true, reason, requiredPassKinds: passKinds, promptPaths };
+  return { required: true, reason, requiredPassKinds: passKinds, promptPaths, transport: prTransport ? { kind: "GITHUB_PR_COMMENT", ...prTransport } : { kind: "LOCAL_RESULT_FILE" } };
 };
+
+let githubManualResults = new Map();
+if (prCommentMode) {
+  const expectedContexts = passKinds.map((passKind) => buildManualAuditContext(manualAuditInput(passKind)));
+  githubManualResults = pollGitHubManualAuditResults({
+    prTransport,
+    expectedContexts,
+    timeoutMs: prPollSeconds > 0 ? prPollSeconds * 1000 : 0,
+  });
+  const available = [...githubManualResults.values()];
+  const hasHold = available.some((result) => result.verdict === "HOLD");
+  if (!hasHold && githubManualResults.size < passKinds.length) manualAudit = materializeManualHandoff("MANUAL_AUDIT_RESULTS_PENDING_ON_PR");
+}
 
 if (args.manual) manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
 
+if (prCommentMode) {
+  const hold = passKinds.map((passKind) => githubManualResults.get(passKind)).find((result) => result?.verdict === "HOLD");
+  if (hold) {
+    const logPath = join(auditRoot, `manual-pr-result-${hold.passKind.toLowerCase()}-hold.log`);
+    writeFileSync(logPath, hold.body);
+    logPaths.push(logPath);
+    const { body, ...result } = hold;
+    passResults.push({ ...result, logPath });
+  }
+}
+
 for (const [index, passKind] of passKinds.entries()) {
-  if (manualAudit) break;
+  if (manualAudit || passResults.some((result) => result.verdict === "HOLD")) break;
+  const githubResult = githubManualResults.get(passKind);
+  if (githubResult) {
+    const logPath = join(auditRoot, `manual-pr-result-${index + 1}-${passKind.toLowerCase()}.log`);
+    writeFileSync(logPath, githubResult.body);
+    logPaths.push(logPath);
+    const { body, ...result } = githubResult;
+    passResults.push({ ...result, logPath });
+    if (result.verdict === "HOLD") break;
+    continue;
+  }
+
+  if (prCommentMode && !githubResult) {
+    manualAudit = materializeManualHandoff("MANUAL_AUDIT_RESULTS_PENDING_ON_PR");
+    break;
+  }
+
   const manualResultPath = manualResults.get(passKind);
   if (manualResultPath) {
     const output = readFileSync(manualResultPath, "utf8");
@@ -313,6 +367,7 @@ const report = {
   inferredRisk,
   passResults,
   manualAudit,
+  prTransport,
   entryGate: { projectCode, start: entrySnapshotStart, startFingerprint: entryFingerprint, after: entrySnapshotAfter, afterFingerprint: entryFingerprintAfter, afterFailures: entryAfterFailures },
   candidateProof: {
     workingTreeEqualsTarget: syntheticUntampered,
@@ -490,6 +545,44 @@ function maxRisk(inferred, requested) {
   return rank.get(requested) > rank.get(inferred) ? requested : inferred;
 }
 
+function detectRepoFullName(remoteUrl) {
+  const match = String(remoteUrl || "").match(/(?:github\.com[:/])([^/]+)\/([^/.]+)(?:\.git)?$/i);
+  return match ? `${match[1]}/${match[2]}` : null;
+}
+
+function resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) {
+  const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefOid,baseRefOid"], { encoding: "utf8", timeout: 30_000, maxBuffer: 4 * 1024 * 1024 });
+  if (result.error || result.status !== 0) return null;
+  let pr;
+  try { pr = JSON.parse(result.stdout); } catch { return null; }
+  if (pr.state !== "OPEN" || pr.headRefOid !== candidateSha || pr.baseRefOid !== mainSha) return null;
+  return { repoFullName, prNumber: pr.number, prUrl: pr.url, headSha: pr.headRefOid, baseSha: pr.baseRefOid };
+}
+
+function fetchPullRequestComments(prTransport) {
+  const endpoint = `repos/${prTransport.repoFullName}/issues/${prTransport.prNumber}/comments`;
+  const result = spawnSync("gh", ["api", endpoint, "--paginate", "--slurp"], { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024 });
+  if (result.error || result.status !== 0) fail(`Failed to fetch PR audit comments: ${result.stderr || result.error?.message || "unknown error"}`);
+  try { return JSON.parse(result.stdout).flat(); } catch (error) { fail(`PR audit comments are not valid JSON: ${error.message}`); }
+}
+
+function pollGitHubManualAuditResults({ prTransport, expectedContexts, timeoutMs }) {
+  const deadline = Date.now() + Math.max(0, timeoutMs);
+  let results = new Map();
+  do {
+    results = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts);
+    const values = [...results.values()];
+    if (values.some((item) => item.verdict === "HOLD") || results.size === expectedContexts.length) return results;
+    if (Date.now() >= deadline) return results;
+    sleepSync(Math.min(5000, Math.max(250, deadline - Date.now())));
+  } while (true);
+}
+
+function sleepSync(ms) {
+  if (ms <= 0) return;
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
 function detectRepoName(remoteUrl) {
   const match = String(remoteUrl || "").match(/(?:github\.com[:/])[^/]+\/([^/.]+)(?:\.git)?$/i);
   return match?.[1] ?? null;
@@ -555,6 +648,8 @@ function parseArgs(argv) {
     else if (value === "--evidence") parsed.evidence.push(next());
     else if (value === "--report") parsed.report = next();
     else if (value === "--manual") parsed.manual = true;
+    else if (value === "--from-pr-comments") parsed.fromPrComments = true;
+    else if (value === "--poll-pr-comments") parsed.pollPrComments = next();
     else if (value === "--allow-unpushed") parsed.allowUnpushed = true;
     else if (value === "--offline") parsed.offline = true;
     else if (value === "--no-fetch") parsed.noFetch = true;

@@ -83,7 +83,7 @@ The orchestrator verifies after every pass that candidate contents, authority ev
 
 Codex is reserved for this independent PRE-MAIN reviewer role. Coding agents MUST NOT use Codex to implement, fix, refactor, reproduce findings, prepare releases, or perform production work. Builder-side reproduction uses the active GPT session and ordinary local tooling. Repository verification rejects direct Codex execution outside the canonical PRE-MAIN runner.
 
-When quota exhaustion triggers manual fallback, the implementation session MUST surface the generated prompt verbatim to the Founder so it can be opened in a fresh ChatGPT conversation or handed to another independent reviewer. The implementation conversation must not answer the prompt itself.
+When quota exhaustion triggers manual fallback, the implementation session MUST surface the generated prompt verbatim to the Founder so it can be opened in a fresh ChatGPT conversation or handed to another independent reviewer. When an exact open GitHub PR is available, the prompt instructs the reviewer to post the complete standardized result as a top-level PR Conversation comment. The implementation conversation must not answer the prompt itself and must not ask the Founder to copy/paste a result that can be discovered from the PR.
 
 ## Token-efficient risk tiers
 
@@ -126,8 +126,10 @@ For each prompt:
 2. do not paste builder reasoning, prior self-review conclusions, or an expected verdict;
 3. let the reviewer inspect the immutable candidate Git commit and exact Core authority Git commit read-only using the repository paths and SHAs embedded in the prompt;
 4. require the response to end with the exact `MANUAL_AUDIT_CONTEXT_JSON` and `AUDIT_RESULT_JSON` lines requested by the prompt;
-5. save each complete reviewer response to a text file;
-6. rerun the canonical runner with one `--manual-result PASS_KIND=/path/to/result.txt` argument per required pass.
+5. when the prompt contains GitHub transport metadata, have the fresh reviewer post the **complete review** as a top-level PR Conversation comment beginning with `PINO_PRE_MAIN_AUDIT_V1`; do not commit an audit-result file to the candidate branch;
+6. when the implementation session resumes, it MUST discover that evidence itself with `--from-pr-comments` (one-shot) or bounded `--poll-pr-comments <seconds>` before asking the Founder to copy/paste anything;
+7. the runner accepts only comments whose embedded repo/feature/candidate/main/merge-base/authority/risk/pass/patch-id/PLT-ENTRY fingerprint exactly match the current audit context; stale or malformed comments are ignored;
+8. if GitHub comment transport is unavailable, the existing `--manual-result PASS_KIND=/path/to/result.txt` path remains the fail-closed fallback.
 
 Example for a CRITICAL audit:
 
@@ -141,7 +143,7 @@ npm run audit:pre-main -- \
   --manual-result UNGUIDED=/path/to/unguided.txt
 ```
 
-Manual results are accepted only when their embedded repository, feature code/id, candidate SHA, target-main SHA, merge-base, Core-authority SHA, risk tier, pass kind, and candidate patch-id exactly match the current audit context. A result from an older SHA or different pass fails closed. After ingesting manual results, the runner still performs the same candidate-equivalence, tamper, remote-head, target-main, and Core-authority drift checks as the Codex path.
+GitHub PR comments are transport/evidence containers, not merge authority and not a substitute for PLT-ENTRY, CI, or live Git proof. Manual results are accepted only when their embedded repository, feature code/id, candidate SHA, target-main SHA, merge-base, Core-authority SHA, risk tier, pass kind, and candidate patch-id and exact PLT-ENTRY fingerprint exactly match the current audit context. A result from an older SHA or different pass fails closed. After ingesting manual results, the runner still performs the same candidate-equivalence, tamper, remote-head, target-main, and Core-authority drift checks as the Codex path.
 
 Use `--manual` to generate the manual handoff prompts proactively without attempting Codex. This mode itself can never produce PASS; it returns `MANUAL_AUDIT_REQUIRED` until independent results are supplied back through `--manual-result`.
 
@@ -185,6 +187,8 @@ Useful options:
 --model <model>                     pin the reviewer model
 --manual                            generate manual independent-audit prompts without launching Codex
 --manual-result PASS_KIND=<file>    ingest one exact-context result from a fresh manual reviewer
+--from-pr-comments                   ingest exact-context manual audit comments from the current PR once
+--poll-pr-comments <seconds>        bounded polling for exact-context manual audit comments on the current PR
 ```
 
 Authoritative PRE-MAIN evidence requires the candidate to be pushed and the exact PLT-ENTRY gate to be clear. `--allow-unpushed` and `--offline` are diagnostic/local modes only and cannot produce a merge-authoritative PASS.

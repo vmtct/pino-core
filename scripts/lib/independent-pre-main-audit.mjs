@@ -11,6 +11,7 @@ const ELEVATED_PATH_PATTERNS = [
 ];
 
 export const AUDIT_RISKS = Object.freeze(["STANDARD", "ELEVATED", "CRITICAL"]);
+export const MANUAL_AUDIT_COMMENT_MARKER = "PINO_PRE_MAIN_AUDIT_V1";
 
 const CODEX_QUOTA_PATTERNS = [
   /insufficient_quota/i,
@@ -141,6 +142,33 @@ export function parseManualAuditResult(text, expected) {
   return validateAuditResult(result);
 }
 
+export function collectGitHubManualAuditResults(comments, expectedContexts) {
+  const results = new Map();
+  for (const comment of comments ?? []) {
+    const body = String(comment?.body ?? "");
+    const lines = nonEmptyLines(body);
+    if (lines[0] !== MANUAL_AUDIT_COMMENT_MARKER) continue;
+    for (const expected of expectedContexts ?? []) {
+      let parsed;
+      try { parsed = parseManualAuditResult(body, expected); } catch { continue; }
+      const passKind = expected.passKind;
+      const candidate = {
+        passKind,
+        reviewer: "MANUAL_CHATGPT_GITHUB",
+        ...parsed,
+        githubCommentId: Number(comment?.id ?? 0) || null,
+        githubAuthor: comment?.user?.login ?? null,
+        githubCreatedAt: comment?.created_at ?? null,
+        githubUrl: comment?.html_url ?? null,
+        body,
+      };
+      const previous = results.get(passKind);
+      if (!previous || (candidate.githubCommentId ?? 0) > (previous.githubCommentId ?? 0)) results.set(passKind, candidate);
+    }
+  }
+  return results;
+}
+
 function extractFinalReviewerMessage(text) {
   const normalized = String(text || "").replace(/\r\n/g, "\n");
   const lines = normalized.split("\n");
@@ -176,8 +204,8 @@ function validateAuditResult(parsed) {
 function nonEmptyLines(text) { return String(text || "").replace(/\r\n/g, "\n").split("\n").map((line) => line.trim()).filter(Boolean); }
 function firstSummaryLine(text) { return nonEmptyLines(text).find((line) => line !== "codex")?.slice(0, 500) || "Independent review completed."; }
 
-export function buildManualAuditPrompt(input) {
-  const manualContext = {
+export function buildManualAuditContext(input) {
+  return {
     repoName: input.repoName,
     featureCode: input.featureCode,
     featureId: input.featureId,
@@ -190,6 +218,11 @@ export function buildManualAuditPrompt(input) {
     sourcePatchId: input.sourcePatchId,
     entryFingerprint: input.entryFingerprint,
   };
+}
+
+export function buildManualAuditPrompt(input) {
+  const manualContext = buildManualAuditContext(input);
+  const prTransport = input.prTransport ? `\nGitHub audit transport:\n- repository: ${input.prTransport.repoFullName}\n- pull request: #${input.prTransport.prNumber} (${input.prTransport.prUrl})\n\nWhen the review is complete, use the connected GitHub capability to post the COMPLETE review as a top-level PR Conversation comment. Do not commit or push an audit-result file to the candidate branch. The first non-empty line of the PR comment MUST be exactly:\n${MANUAL_AUDIT_COMMENT_MARKER}\n\nThe final two non-empty lines of that same PR comment MUST be the exact MANUAL_AUDIT_CONTEXT_JSON and AUDIT_RESULT_JSON lines requested below. After posting, you may show the same result in chat. If GitHub posting is unavailable, do not mutate the branch; report that limitation in chat instead.\n` : "";
   const authority = input.authorityPaths.map((path) => `- ${path}`).join("\n");
   const evidence = input.evidencePaths.length ? input.evidencePaths.map((path) => `- ${path}`).join("\n") : "- none";
   return `MANUAL INDEPENDENT AUDIT HANDOFF
@@ -207,7 +240,7 @@ Immutable review identity:
 - exact PLT-ENTRY fingerprint: ${input.entryFingerprint}
 - audit risk: ${input.risk}
 - pass: ${input.passKind}
-
+${prTransport}
 Read-only source locations:
 - target Git repository: ${input.sourceWorktree}
 - canonical Core Git repository: ${input.coreRoot}
