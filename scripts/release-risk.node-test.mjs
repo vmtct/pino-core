@@ -59,6 +59,14 @@ test("Class A explicitly skips staging while keeping production authority explic
   assert.equal(plan.productionAuthority, "EXPLICIT_RELEASE_REQUIRED");
 });
 
+test("tampering with a Class C safety floor is rejected", () => {
+  const weakened = structuredClone(policy);
+  weakened.classes.C.stagingRequirement = "NONE";
+  weakened.classes.C.requiredEvidence = ["CI_PASS"];
+  assert.match(validateReleaseRiskPolicy(weakened).join("\n"), /Class C stagingRequirement must be FULL_E2E/);
+  assert.match(validateReleaseRiskPolicy(weakened).join("\n"), /Class C missing required evidence FULL_STAGING_E2E/);
+});
+
 test("Class B requires only ephemeral staging smoke", () => {
   const feature = {
     readinessStatus: "LOCAL_INTEGRATED",

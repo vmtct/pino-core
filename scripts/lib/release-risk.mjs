@@ -1,5 +1,11 @@
 const RISK_ORDER = Object.freeze({ A: 1, B: 2, C: 3 });
 const RELEASE_READY_STATES = new Set(["STAGING_READY", "PROD_READY", "LIVE"]);
+const STAGING_FLOOR = Object.freeze({ A: "NONE", B: "EPHEMERAL_SMOKE", C: "FULL_E2E" });
+const EVIDENCE_FLOOR = Object.freeze({
+  A: ["EXACT_ARTIFACT", "CI_PASS", "SPEC_CODE_TEST_REVIEW", "PRODUCTION_ROLLBACK_READY", "PRODUCTION_SMOKE"],
+  B: ["EXACT_ARTIFACT", "CI_PASS", "SPEC_CODE_TEST_REVIEW", "EPHEMERAL_STAGING_SMOKE", "PRODUCTION_ROLLBACK_READY", "PRODUCTION_SMOKE"],
+  C: ["EXACT_ARTIFACT", "CI_PASS", "SPEC_CODE_TEST_REVIEW", "FULL_STAGING_E2E", "PRODUCTION_PREFLIGHT", "CONTROLLED_PROMOTION", "PRODUCTION_ROLLBACK_READY", "PRODUCTION_SMOKE"]
+});
 
 export function validateReleaseRiskPolicy(policy) {
   const errors = [];
@@ -12,8 +18,13 @@ export function validateReleaseRiskPolicy(policy) {
     const definition = policy?.classes?.[riskClass];
     if (!definition) errors.push(`release risk policy missing Class ${riskClass}`);
     if (!definition?.stagingRequirement) errors.push(`Class ${riskClass} missing stagingRequirement`);
+    else if (definition.stagingRequirement !== STAGING_FLOOR[riskClass]) errors.push(`Class ${riskClass} stagingRequirement must be ${STAGING_FLOOR[riskClass]}`);
     if (!Array.isArray(definition?.requiredEvidence) || definition.requiredEvidence.length === 0) {
       errors.push(`Class ${riskClass} requires non-empty requiredEvidence`);
+    } else {
+      for (const evidence of EVIDENCE_FLOOR[riskClass]) {
+        if (!definition.requiredEvidence.includes(evidence)) errors.push(`Class ${riskClass} missing required evidence ${evidence}`);
+      }
     }
   }
   for (const [signal, definition] of Object.entries(policy?.signals ?? {})) {
@@ -49,6 +60,8 @@ export function validateFeatureReleasePolicy(feature, policy) {
   }
   if (!RISK_ORDER[releasePolicy.riskClass]) errors.push("releasePolicy.riskClass must be A, B, or C");
   if (!Array.isArray(releasePolicy.riskSignals)) errors.push("releasePolicy.riskSignals must be an array");
+  else if (releasePolicy.riskSignals.length === 0) errors.push("releasePolicy.riskSignals must name at least one canonical signal");
+  else if (new Set(releasePolicy.riskSignals).size !== releasePolicy.riskSignals.length) errors.push("releasePolicy.riskSignals must not contain duplicates");
   if (!String(releasePolicy.rationale ?? "").trim()) errors.push("releasePolicy.rationale is required");
 
   const effectiveOrder = RISK_ORDER[releasePolicy.riskClass] ?? 0;

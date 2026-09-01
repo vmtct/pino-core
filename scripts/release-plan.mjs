@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { resolveReleasePlan, validateReleaseRiskPolicy } from "./lib/release-risk.mjs";
+import { resolveReleasePlan, validateFeatureReleasePolicy, validateReleaseRiskPolicy } from "./lib/release-risk.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const registry = JSON.parse(readFileSync(resolve(root, "docs/features/feature-registry.json"), "utf8"));
@@ -16,6 +16,8 @@ if (policyErrors.length) fail(policyErrors.join("; "));
 
 const feature = registry.features.find((row) => row.featureCode === featureArg || row.featureId === featureArg);
 if (!feature) fail(`unknown feature ${featureArg}`);
+const featurePolicyErrors = validateFeatureReleasePolicy(feature, policy);
+if (featurePolicyErrors.length) fail(featurePolicyErrors.join("; "));
 const plan = resolveReleasePlan(feature, policy);
 
 if (asJson) {
