@@ -88,6 +88,29 @@ export function summarizeRows(rows) {
   return summary;
 }
 
+export function summarizeReleaseEvidence({ feature, releasePlan, checkpoint, pr }) {
+  const proven = new Set();
+  if (pr?.ci?.state === "PASS") proven.add("CI_PASS");
+  if (feature?.validationEvidencePath) proven.add("SPEC_CODE_TEST_REVIEW");
+
+  const delivery = checkpoint?.delivery ?? {};
+  const stagedByReadiness = ["STAGING_READY", "PROD_READY", "LIVE"].includes(feature?.readinessStatus) && Boolean(feature?.validationEvidencePath);
+  if (delivery.staging === "PASS" || delivery.stagingE2E === "PASS" || stagedByReadiness) proven.add("EPHEMERAL_STAGING_SMOKE");
+  if (delivery.stagingE2E === "PASS" || stagedByReadiness) proven.add("FULL_STAGING_E2E");
+  if (delivery.production === "PASS") proven.add("CONTROLLED_PROMOTION");
+  if (delivery.productionE2E === "PASS") proven.add("PRODUCTION_SMOKE");
+  for (const evidence of checkpoint?.releaseEvidence ?? []) {
+    const token = typeof evidence === "string" ? evidence : evidence?.type;
+    if (token) proven.add(token);
+  }
+
+  const required = releasePlan?.requiredEvidence ?? [];
+  return {
+    proven: required.filter((item) => proven.has(item)),
+    missing: required.filter((item) => !proven.has(item)),
+  };
+}
+
 export function buildActivity(row) {
   const activeCare = row.recordedCare?.state === "ACTIVE";
   const livePr = row.pr?.state === "open";

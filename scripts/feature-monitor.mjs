@@ -6,6 +6,7 @@ import { dirname, join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { derivePlannerRow } from "./lib/control-plane.mjs";
+import { resolveReleasePlan } from "./lib/release-risk.mjs";
 import { listCare, loadCareConfig } from "./slice-care-lib.mjs";
 import {
   buildActivity,
@@ -13,6 +14,7 @@ import {
   normalizeRepo,
   selectPlanningProject,
   summarizeCiEvidence,
+  summarizeReleaseEvidence,
   summarizeRows,
 } from "./feature-monitor-lib.mjs";
 
@@ -70,6 +72,7 @@ async function getSnapshot(force) {
 async function buildSnapshot() {
   const registry = readJson(join(root, "docs/features/feature-registry.json"));
   const policy = readJson(join(root, ".pino/control-plane-policy.json"));
+  const releaseRiskPolicy = readJson(join(root, "docs/release-risk-policy.json"));
   const projectConfig = loadCareConfig(root);
   const featureById = new Map(registry.features.map((feature) => [feature.featureId, feature]));
   const checkpoints = loadCheckpoints();
@@ -134,11 +137,15 @@ async function buildSnapshot() {
     const repo = normalizeRepo(recordedCare?.repo);
     const prKey = repo && recordedCare?.prNumber ? `${repo}#${recordedCare.prNumber}` : null;
     const pr = prKey ? prEvidenceByKey.get(prKey) ?? null : null;
+    const checkpoint = checkpoints.get(feature.featureId) ?? null;
+    const releasePlan = resolveReleasePlan(feature, releaseRiskPolicy);
+    const releaseEvidence = summarizeReleaseEvidence({ feature, releasePlan, checkpoint, pr });
     const row = {
       ...plannerRow,
       project: project ? { projectCode: project.projectCode, projectName: project.projectName, homeDomain: project.homeDomain } : null,
       recordedCare: recordedCare ? compactCare(recordedCare) : null,
       pr,
+      release: { ...releasePlan, evidence: releaseEvidence },
     };
     row.attentionReasons = monitorAttentionReasons(row, row.recordedCare, pr);
     row.activity = buildActivity(row);
@@ -156,7 +163,7 @@ async function buildSnapshot() {
           : "UNAVAILABLE";
 
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     generatedAt: new Date().toISOString(),
     cacheAgeMs: 0,
     authority: {
