@@ -32,6 +32,16 @@ For every production-serving PINO repository:
 5. production configuration, migrations, data writes, and traffic promotion remain separate authorities;
 6. post-release verification and rollback evidence are mandatory for a completed release.
 
+## Release risk classes
+
+PLT-RELEASE classifies production promotion risk independently from feature readiness. `docs/release-risk-policy.json` is the machine-readable policy. Missing classification fails closed to Class C until an explicit `releasePolicy` is recorded.
+
+- **Class A / LOW** — staging is not required. Exact artifact, green CI, required spec/code/test review, rollback readiness, and production smoke remain mandatory.
+- **Class B / MEDIUM** — use recreateable ephemeral staging for a bounded smoke before production.
+- **Class C / HIGH** — full staging E2E plus production preflight and controlled promotion are mandatory. Database/data migration, authentication/authorization, cross-runtime changes, external integrations, and complex browser journeys are Class C signals.
+
+Staging is a release capability, not a second production system. It should use minimal recreateable fixtures and must not become a durable business-data authority. A feature may move from `LOCAL_INTEGRATED` directly toward `PROD_READY` when its explicit Class A contract does not require staging; `STAGING_READY` remains available evidence for Class B/C paths but is not a universal lifecycle requirement.
+
 ## pino-web boundary v1
 
 `pino-web` currently uses Cloudflare Workers Builds with `main` as the production branch. The safe v1 boundary keeps Git integration but changes its production deploy command from traffic-changing `wrangler deploy` to non-promoting `wrangler versions upload`.
@@ -98,3 +108,5 @@ Missing candidate identity, stale main assumptions, failed validation, missing r
 - A governed exact-candidate Web production promotion path is documented/implemented before Web is treated as release-complete.
 - Existing Web production remains untouched while the boundary is prepared.
 - PLT-ENTRY remains entry/reconcile authority and does not absorb release semantics.
+- Release planning resolves Class A/B/C from the canonical policy; unclassified release work fails closed to Class C.
+- Staging is required by risk policy, not by a universal lifecycle sequence.

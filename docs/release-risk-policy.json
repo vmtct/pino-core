@@ -1,0 +1,55 @@
+{
+  "schemaVersion": 1,
+  "authority": "PLT-RELEASE",
+  "defaultRiskClass": "C",
+  "defaultClassificationReason": "Unclassified release work fails closed to Class C until the slice records an explicit releasePolicy.",
+  "classes": {
+    "A": {
+      "label": "LOW",
+      "stagingRequirement": "NONE",
+      "requiredEvidence": [
+        "EXACT_ARTIFACT",
+        "CI_PASS",
+        "SPEC_CODE_TEST_REVIEW",
+        "PRODUCTION_ROLLBACK_READY",
+        "PRODUCTION_SMOKE"
+      ]
+    },
+    "B": {
+      "label": "MEDIUM",
+      "stagingRequirement": "EPHEMERAL_SMOKE",
+      "requiredEvidence": [
+        "EXACT_ARTIFACT",
+        "CI_PASS",
+        "SPEC_CODE_TEST_REVIEW",
+        "EPHEMERAL_STAGING_SMOKE",
+        "PRODUCTION_ROLLBACK_READY",
+        "PRODUCTION_SMOKE"
+      ]
+    },
+    "C": {
+      "label": "HIGH",
+      "stagingRequirement": "FULL_E2E",
+      "requiredEvidence": [
+        "EXACT_ARTIFACT",
+        "CI_PASS",
+        "SPEC_CODE_TEST_REVIEW",
+        "FULL_STAGING_E2E",
+        "PRODUCTION_PREFLIGHT",
+        "CONTROLLED_PROMOTION",
+        "PRODUCTION_ROLLBACK_READY",
+        "PRODUCTION_SMOKE"
+      ]
+    }
+  },
+  "signals": {
+    "STATIC_OR_READ_ONLY": { "minimumRiskClass": "A" },
+    "BOUNDED_RUNTIME_MUTATION": { "minimumRiskClass": "B" },
+    "MULTI_SURFACE_COMPOSITION": { "minimumRiskClass": "B" },
+    "DATABASE_OR_DATA_MIGRATION": { "minimumRiskClass": "C" },
+    "AUTHN_OR_AUTHZ": { "minimumRiskClass": "C" },
+    "CROSS_RUNTIME": { "minimumRiskClass": "C" },
+    "EXTERNAL_INTEGRATION": { "minimumRiskClass": "C" },
+    "COMPLEX_BROWSER_JOURNEY": { "minimumRiskClass": "C" }
+  }
+}
