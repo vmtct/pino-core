@@ -18,6 +18,7 @@ export async function dispatchLearningSyllabusTransport(env:Env,context:RequestC
   if(parsed.path==="learning/syllabi"&&method==="GET"){
     const owner=optionalOwner(parsed.query);await authorize(access,principal,"catalog.learning.view",owner?resource(owner):{});return ok(await service.list(owner??undefined));
   }
+  if(parsed.path==="learning/syllabi/owners"&&method==="GET"){await access.authorizeSurface(principal,"BO",{});const catalog=await service.ownerCatalog();const housePaths=[];for(const path of catalog.housePaths){if(await permitted(access,principal,"catalog.learning.view",{pathId:canonicalId<"path_program">(path.id)}))housePaths.push(path);}const toppiPrograms=await permitted(access,principal,"catalog.learning.view",{})?catalog.toppiPrograms:[];return ok({housePaths,toppiPrograms});}
   if(parsed.path==="learning/syllabi"&&method==="POST"){
     const owner=ownerFromBody(body);await authorize(access,principal,"catalog.learning.manage",resource(owner));const replay=await commandReplayEvidence({method,path:parsed.path,idempotencyKey:request.idempotencyKey,body});return created(await service.createSyllabus(context,{...replay,actorUserId:principal.userId,owner,code:string(body.code),draft:draftInput(body)}));
   }
@@ -28,7 +29,7 @@ export async function dispatchLearningSyllabusTransport(env:Env,context:RequestC
   const command=/^learning\/syllabi\/([0-9a-f-]{36})\/(draft|publish|next-draft|archive)$/.exec(parsed.path);
   if(command){
     const id=canonicalId<"learning_syllabus">(command[1]!),syllabus=await service.identity(id),ownerResource=resource(syllabus.owner);
-    if(command[2]==="draft"&&method==="PUT"){await authorize(access,principal,"catalog.learning.manage",ownerResource);return ok(await service.saveSyllabusDraft(id,{expectedRevision:integer(body.expectedRevision,1),draft:draftInput(body)}));}
+    if(command[2]==="draft"&&(method==="PUT"||method==="POST")){await authorize(access,principal,"catalog.learning.manage",ownerResource);return ok(await service.saveSyllabusDraft(id,{expectedRevision:integer(body.expectedRevision,1),draft:draftInput(body)}));}
     if(command[2]==="publish"&&method==="POST"){await authorize(access,principal,"catalog.learning.publish",ownerResource);const replay=await commandReplayEvidence({method,path:parsed.path,idempotencyKey:request.idempotencyKey,body});return ok(await service.publishSyllabusDraft(context,id,{...replay,actorUserId:principal.userId,expectedRevision:integer(body.expectedRevision,1)}));}
     if(command[2]==="next-draft"&&method==="POST"){await authorize(access,principal,"catalog.learning.manage",ownerResource);const replay=await commandReplayEvidence({method,path:parsed.path,idempotencyKey:request.idempotencyKey,body});return created(await service.createNextSyllabusDraft(id,{...replay,actorUserId:principal.userId}));}
     if(command[2]==="archive"&&method==="POST"){await authorize(access,principal,"catalog.learning.manage",ownerResource);return ok(await service.archiveSyllabus(context,id,{actorUserId:principal.userId,expectedRevision:integer(body.expectedRevision,1),reason:string(body.reason)}));}
@@ -36,6 +37,7 @@ export async function dispatchLearningSyllabusTransport(env:Env,context:RequestC
   return null;
 }
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:Permission,resourceContext:AccessResourceContext){await access.authorizeSurface(principal,"BO",resourceContext);await access.authorize(principal,permission,resourceContext);}
+async function permitted(access:AccessService,principal:AccessPrincipal,permission:Permission,resourceContext:AccessResourceContext){try{await access.authorize(principal,permission,resourceContext);return true;}catch(error){if(error instanceof DomainError&&(error.code===ErrorCode.AccessPermissionDenied||error.code===ErrorCode.AccessSurfaceDenied))return false;throw error;}}
 function resource(owner:LearningSyllabusOwner):AccessResourceContext{return owner.type==='HOUSE_PATH'?{pathId:owner.id}:{};}
 function ownerFromBody(body:Record<string,unknown>):LearningSyllabusOwner{const type=string(body.ownerType);if(type==='HOUSE_PATH')return{type,id:canonicalId<"path_program">(string(body.ownerId))};if(type==='TOPPI_PROGRAM')return{type,id:canonicalId<"toppi_program">(string(body.ownerId))};invalid("ownerType");}
 function optionalOwner(query:URLSearchParams):LearningSyllabusOwner|null{const type=query.get('ownerType'),id=query.get('ownerId');if(type===null&&id===null)return null;if(!type||!id)invalid("Owner filter requires ownerType and ownerId");return ownerFromBody({ownerType:type,ownerId:id});}

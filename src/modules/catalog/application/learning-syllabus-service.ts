@@ -5,7 +5,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
-import { findToppiProgramById } from "../../toppi/domain/toppi-enrollment";
+import { findToppiProgramById, TOPPI_PROGRAM_DEFINITIONS } from "../../toppi/domain/toppi-enrollment";
 import { MediaAssetService } from "../../media/application/media-asset-service";
 import type {
   LearningSyllabus, LearningSyllabusDraftInput, LearningSyllabusId, LearningSyllabusOwner,
@@ -19,6 +19,7 @@ interface ReceiptRow { request_fingerprint:string;result_json:string }
 
 export interface LearningSyllabusDetail { syllabus: LearningSyllabus; versions: LearningSyllabusVersion[]; currentDraft: LearningSyllabusVersion|null; latestPublished: LearningSyllabusVersion|null }
 export interface LearningSyllabusSummary { syllabus: LearningSyllabus; currentDraftVersionNumber:number|null; latestPublishedVersionNumber:number|null; latestPublishedTitle:string|null }
+export interface LearningSyllabusOwnerCatalog { housePaths:Array<{id:string;code:string;displayName:string;status:string}>; toppiPrograms:Array<{id:string;code:string}> }
 export class LearningSyllabusService {
   private readonly media: MediaAssetService;
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()) { this.media=new MediaAssetService(db); }
@@ -43,8 +44,8 @@ export class LearningSyllabusService {
 
   async publishSyllabusDraft(context:RequestContext,id:LearningSyllabusId,input:ReplayEvidence&{actorUserId:CanonicalId<"access_user">;expectedRevision:number}):Promise<LearningSyllabusVersion>{
     validateReplay(input);const scope="catalog.learning_syllabus.publish",replayed=await this.replay<{versionId:string}>(scope,input);if(replayed)return this.requiredPublishedVersion(parseCanonicalId<"learning_syllabus_version">(replayed.versionId));
-    const syllabus=await this.requiredSyllabus(id);active(syllabus);const draft=await this.currentDraft(id);if(!draft)publishInvalid();if(draft.revision!==input.expectedRevision)stale();const at=this.clock().toISOString();
-    const event=createAuditEvent(context,"catalog.syllabus.version_published","learning_syllabus_version",draft.id,{syllabusId:id,ownerType:syllabus.owner.type,ownerId:syllabus.owner.id,versionNumber:draft.versionNumber,beforeVersionState:"DRAFT",resultingVersionState:"PUBLISHED",sourceType:draft.sourceType,sourceRef:draft.sourceRef,provenance:draft.provenance},{type:"user",id:input.actorUserId},at);
+    const syllabus=await this.requiredSyllabus(id);active(syllabus);const draft=await this.currentDraft(id);if(!draft)publishInvalid();if(draft.revision!==input.expectedRevision)stale();const priorPublished=await this.latestPublished(id),at=this.clock().toISOString();
+    const event=createAuditEvent(context,"catalog.syllabus.version_published","learning_syllabus_version",draft.id,{syllabusId:id,ownerType:syllabus.owner.type,ownerId:syllabus.owner.id,versionNumber:draft.versionNumber,priorPublishedVersionId:priorPublished?.id??null,priorPublishedVersionNumber:priorPublished?.versionNumber??null,beforeVersionState:"DRAFT",resultingVersionState:"PUBLISHED",sourceType:draft.sourceType,sourceRef:draft.sourceRef,provenance:draft.provenance},{type:"user",id:input.actorUserId},at);
     const statements=[
       this.db.prepare(`UPDATE learning_syllabus_versions SET state='PUBLISHED',published_by_user_id=?,published_at=?,revision=revision+1,updated_at=? WHERE id=? AND state='DRAFT' AND revision=?`).bind(input.actorUserId,at,at,draft.id,input.expectedRevision),
       conditionalAudit(this.db,event,`EXISTS(SELECT 1 FROM learning_syllabus_versions WHERE id=? AND state='PUBLISHED' AND published_at=?)`,[draft.id,at]),
@@ -70,6 +71,10 @@ export class LearningSyllabusService {
   async detail(id:LearningSyllabusId):Promise<LearningSyllabusDetail>{
     const syllabus=await this.requiredSyllabus(id),versions=(await this.db.prepare(`SELECT * FROM learning_syllabus_versions WHERE syllabus_id=? ORDER BY version_number DESC,id`).bind(id).all<VersionRow>()).results.map(mapVersion);
     return{syllabus,versions,currentDraft:versions.find(v=>v.state==='DRAFT')??null,latestPublished:versions.find(v=>v.state==='PUBLISHED')??null};
+  }
+  async ownerCatalog():Promise<LearningSyllabusOwnerCatalog>{
+    const rows=(await this.db.prepare(`SELECT id,code,display_name displayName,status FROM path_programs WHERE status='ACTIVE' ORDER BY display_name,id`).all<{id:string;code:string;displayName:string;status:string}>()).results;
+    return{housePaths:rows,toppiPrograms:TOPPI_PROGRAM_DEFINITIONS.map(program=>({id:program.id,code:program.code}))};
   }
   async list(owner?:LearningSyllabusOwner):Promise<LearningSyllabusSummary[]>{
     const rows=owner?(await this.db.prepare(`SELECT * FROM learning_syllabi WHERE owner_type=? AND owner_id=? ORDER BY code,id LIMIT 100`).bind(owner.type,owner.id).all<SyllabusRow>()).results:(await this.db.prepare(`SELECT * FROM learning_syllabi ORDER BY owner_type,owner_id,code,id LIMIT 100`).all<SyllabusRow>()).results;

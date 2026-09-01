@@ -14,14 +14,17 @@ beforeAll(async()=>{actor=createCanonicalId<"access_user">();pathId=createCanoni
 ]);});
 
 describe("shared Learning Syllabus audit provenance",()=>{
-  it("records owner, material state transition, version, reason, and source provenance",async()=>{
+  it("records owner, material state transition, predecessor publication, reason, and source provenance",async()=>{
     const created=await service.createSyllabus(context(),{...replay(),actorUserId:actor,owner:{type:"HOUSE_PATH",id:pathId},code:"audit-payload",draft:{title:"Audit payload",sourceType:"FOUNDER_AUTHORED",sourceRef:"audit-source",provenance:{source:"test"}}});
-    await service.publishSyllabusDraft(context(),created.syllabus.id,{...replay(),actorUserId:actor,expectedRevision:1});
+    const v1=await service.publishSyllabusDraft(context(),created.syllabus.id,{...replay(),actorUserId:actor,expectedRevision:1});
+    const v2Draft=await service.createNextSyllabusDraft(created.syllabus.id,{...replay(),actorUserId:actor});
+    const v2=await service.publishSyllabusDraft(context(),created.syllabus.id,{...replay(),actorUserId:actor,expectedRevision:v2Draft.revision});
     await service.archiveSyllabus(context(),created.syllabus.id,{actorUserId:actor,expectedRevision:1,reason:"Audit complete"});
-    const rows=(await db.prepare(`SELECT action,payload_json FROM audit_events WHERE subject_id IN (?,?) AND action LIKE 'catalog.syllabus.%'`).bind(created.syllabus.id,created.currentDraft!.id).all<{action:string;payload_json:string}>()).results;
-    const payload=(action:string)=>JSON.parse(rows.find(row=>row.action===action)!.payload_json) as Record<string,unknown>;
-    expect(payload("catalog.syllabus.created")).toMatchObject({ownerType:"HOUSE_PATH",ownerId:pathId,versionNumber:1,resultingLifecycle:"ACTIVE",resultingVersionState:"DRAFT",sourceType:"FOUNDER_AUTHORED",sourceRef:"audit-source",provenance:{source:"test"}});
-    expect(payload("catalog.syllabus.version_published")).toMatchObject({ownerType:"HOUSE_PATH",ownerId:pathId,versionNumber:1,beforeVersionState:"DRAFT",resultingVersionState:"PUBLISHED",sourceType:"FOUNDER_AUTHORED",sourceRef:"audit-source",provenance:{source:"test"}});
-    expect(payload("catalog.syllabus.archived")).toMatchObject({ownerType:"HOUSE_PATH",ownerId:pathId,beforeLifecycle:"ACTIVE",resultingLifecycle:"ARCHIVED",reason:"Audit complete"});
+    const rows=(await db.prepare(`SELECT action,subject_id,payload_json FROM audit_events WHERE subject_id IN (?,?,?) AND action LIKE 'catalog.syllabus.%'`).bind(created.syllabus.id,v1.id,v2.id).all<{action:string;subject_id:string;payload_json:string}>()).results;
+    const payload=(action:string,subjectId:string)=>JSON.parse(rows.find(row=>row.action===action&&row.subject_id===subjectId)!.payload_json) as Record<string,unknown>;
+    expect(payload("catalog.syllabus.created",created.syllabus.id)).toMatchObject({ownerType:"HOUSE_PATH",ownerId:pathId,versionNumber:1,resultingLifecycle:"ACTIVE",resultingVersionState:"DRAFT",sourceType:"FOUNDER_AUTHORED",sourceRef:"audit-source",provenance:{source:"test"}});
+    expect(payload("catalog.syllabus.version_published",v1.id)).toMatchObject({ownerType:"HOUSE_PATH",ownerId:pathId,versionNumber:1,priorPublishedVersionId:null,priorPublishedVersionNumber:null,beforeVersionState:"DRAFT",resultingVersionState:"PUBLISHED"});
+    expect(payload("catalog.syllabus.version_published",v2.id)).toMatchObject({ownerType:"HOUSE_PATH",ownerId:pathId,versionNumber:2,priorPublishedVersionId:v1.id,priorPublishedVersionNumber:1,beforeVersionState:"DRAFT",resultingVersionState:"PUBLISHED",sourceType:"FOUNDER_AUTHORED",sourceRef:"audit-source",provenance:{source:"test"}});
+    expect(payload("catalog.syllabus.archived",created.syllabus.id)).toMatchObject({ownerType:"HOUSE_PATH",ownerId:pathId,beforeLifecycle:"ACTIVE",resultingLifecycle:"ARCHIVED",reason:"Audit complete"});
   });
 });
