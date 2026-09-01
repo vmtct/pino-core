@@ -10,7 +10,7 @@ readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved greenfield universal Open Studio PLG, Pass, guest, and eligibility contract
 surfaces: pino-core, piner, pino-web, pino-team-os
-related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md
+related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md, docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md
 code_modules:
 ---
 

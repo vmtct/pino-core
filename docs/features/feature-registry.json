@@ -1113,7 +1113,8 @@
         "docs/adr/0029-learner-delivery-greenfield-ontology.md",
         "docs/adr/0030-piano-member-content-and-delivery-topology.md",
         "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
-        "docs/platform-foundations.md"
+        "docs/platform-foundations.md",
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/open-studio-plg-runtime-handoff-v1.md",
@@ -1234,7 +1235,8 @@
         "docs/features/approved/member-content-access.md",
         "docs/features/approved/delivery-occurrence-capacity.md",
         "docs/features/approved/open-studio-plg.md",
-        "docs/platform-foundations.md"
+        "docs/platform-foundations.md",
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
       "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v1.md",
@@ -1483,7 +1485,8 @@
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/toppi-enrollment-management.md",
-        "docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md"
+        "docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md",
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/toppi-enrollment-management-runtime-handoff-v2.md",
@@ -1534,7 +1537,8 @@
       "foundationReviewEvidence": [
         "docs/features/approved/toppi-open-studio-acquisition.md",
         "docs/features/approved/open-studio-plg.md",
-        "docs/features/approved/toppi-enrollment-management.md"
+        "docs/features/approved/toppi-enrollment-management.md",
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
       "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/toppi-open-studio-acquisition-runtime-handoff-v1.md",

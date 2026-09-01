@@ -10,7 +10,7 @@ readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved Toppi enrollment, level-package, placement, and renewal contract
 surfaces: pino-core, pino-team-os, piner
-related_adrs: docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md, docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md
+related_adrs: docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md, docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md, docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md
 code_modules: src/modules/toppi, src/transport/bo
 ---
 
@@ -213,6 +213,7 @@ The first runtime slice may create/read/manage Enrollment, LevelPackage, Deliver
 ## Related
 
 - `docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md`
+- `docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md`
 - `docs/features/approved/toppi-enrollment-management-runtime-handoff-v1.md`
 - `docs/features/approved/member-authentication.md`
 - `docs/features/approved/delivery-occurrence-capacity.md`

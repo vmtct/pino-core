@@ -10,7 +10,7 @@ readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Founder-approved integration from child-learner Open Studio discovery into canonical Toppi enrollment
 surfaces: pino-core, pino-web, pino-team-os
-related_adrs: docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md, docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md
+related_adrs: docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md, docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md, docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md
 code_modules:
 ---
 
@@ -95,7 +95,7 @@ No new `Lead` aggregate is introduced. A CRM or analytics system may receive an 
 
 Public Web may present Toppi alongside other child Open Studio discovery opportunities in one acquisition shell. Toppi presentation can have distinct copy/art while using the same Registration and capacity contracts.
 
-TOS/BO may show a post-attendance conversion candidate with an explicit `Convert to Toppi` action. There is no automatic conversion on check-in, Attendance settlement, or public form submission.
+BO may show a post-attendance conversion candidate with an explicit `Convert to Toppi` action inside the existing Toppi workspace. F0 authorizes no TOS conversion action. There is no automatic conversion on check-in, Attendance settlement, or public form submission.
 ## Platform Foundations Review
 
 ### F1. Domain Authority and Canonical Identity
@@ -104,7 +104,7 @@ COMPLETE. No duplicate Toppi learner identity. Open Studio Registration remains 
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-COMPLETE. Public acquisition is bounded and rate/abuse protected. Staff conversion requires `toppi.enrollment.manage` plus canonical scope/context. Visible UI state and possession of IDs never authorize conversion.
+COMPLETE. Public acquisition is bounded and rate/abuse protected. F0 conversion-candidate reads are BO-only and require `team.bo.access`, `toppi.enrollment.view`, and bounded `student.profile.view`; conversion mutation is BO-only and requires `team.bo.access` plus `toppi.enrollment.manage` with canonical Center/scope/context. Visible UI state and possession of IDs never authorize conversion.
 
 ### F3. Lifecycle and Time
 
@@ -133,6 +133,7 @@ COMPLETE. Stable failures distinguish missing/nonqualifying discovery, invalid P
 - Qualifying Attendance can surface an explicit conversion candidate.
 - Conversion requires canonical Student + active GuardianRelationship and server-resolved Toppi Program provenance.
 - Conversion delegates enrollment creation to `TPP-ENR` and is idempotent.
+- F0 conversion candidate/read and mutation are BO-only under existing Toppi permission surface applicability; no TOS conversion is authorized.
 - PINO House Open Studio behavior remains unchanged.
 - Afterwork/adult flows remain completely outside Open Studio and this integration.
 - No duplicate Student, Guardian, Attendance, capacity, Registration, or Enrollment authority is introduced.
@@ -146,6 +147,7 @@ COMPLETE. Stable failures distinguish missing/nonqualifying discovery, invalid P
 - Toppi classroom execution/progression;
 - redesign of Open Studio Pass economics;
 - redesign of public Web visual language beyond the bounded Toppi discovery surface;
+- TOS conversion action or widening BO-only Toppi enrollment permissions to TOS;
 - production deploy or data mutation as part of this governance slice.
 
 ## Technical readiness

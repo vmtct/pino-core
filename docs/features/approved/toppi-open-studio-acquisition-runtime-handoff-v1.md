@@ -28,7 +28,7 @@ Implementation may add:
 4. a staff conversion-candidate read;
 5. an idempotent `convertOpenStudioParticipationToToppi` command that delegates to `TPP-ENR`;
 6. pino-web Toppi discovery presentation using existing public Registration/capacity contracts;
-7. pino-team-os BO/TOS conversion action using Core authority.
+7. pino-team-os BO conversion action inside the existing Toppi workspace using Core authority.
 
 ## Non-goals
 
@@ -43,6 +43,7 @@ Do not implement:
 - Toppi Session teaching/progression changes;
 - Open Studio Pass redesign;
 - direct writes from Open Studio code into Toppi persistence;
+- TOS conversion action or widening `toppi.enrollment.*` surface applicability;
 - production deployment or remote database mutation.
 
 ## Dependencies and prerequisites
@@ -119,7 +120,7 @@ If added, the table stores opaque source participation identity, resolved Toppi 
 
 Public reads/submission reuse the existing Open Studio public-safe, rate-limited, idempotent Registration contract. No public conversion endpoint exists.
 
-Conversion candidate reads require authenticated staff access to the operational surface plus bounded learner context. Conversion mutation requires `toppi.enrollment.manage` and canonical Center/scope resolution. Client-supplied Student, Program, Attendance, or Enrollment IDs are hints only and are re-resolved server-side.
+Conversion candidate reads are BO-only: require `team.bo.access`, `toppi.enrollment.view`, bounded `student.profile.view`, and canonical Center/scope resolution. Conversion mutation is BO-only: require `team.bo.access` plus `toppi.enrollment.manage`, with source and target Center context re-resolved server-side. Client-supplied Student, Program, Attendance, or Enrollment IDs are hints only and are re-resolved server-side.
 
 ## Lifecycle and time
 
@@ -139,23 +140,29 @@ No new Policy Center stream in F0. Child-only Open Studio audience and explicit 
 
 ## Team Surface Decision
 
+Public Web remains in the existing Open Studio acquisition shell and may render Toppi discovery listings resolved by Core. Its only mutation is the existing bounded Open Studio Registration contract.
+
 ```yaml
-surface: DUAL
-public_web:
-  shell: existing Open Studio acquisition shell
-  behavior: render Toppi discovery listings resolved by Core
-  mutation: existing Open Studio Registration only
-team:
-  primary_device: DESKTOP
-  bo_location: Toppi / acquisition or learner detail
-  primary_action: Convert to Toppi
-  authority: Core conversion-candidate projection + conversion command
+surface: BO
+primary_device: DESKTOP
+tos:
+  app_family: NONE
+  entry_context:
+  footer_items: []
+  theme:
+  primary_action:
+  capture_requirements:
+bo:
+  sidebar_group: Toppi / Learners
+  subnavigation: Students
+  primary_layout: SPLIT_VIEW
 shared:
-  no_new_global_navigation: true
-  adult_afterwork_excluded: true
+  permission_context: team.bo.access + toppi.enrollment.view/toppi.enrollment.manage + student.profile.view with canonical CENTER scope
+  cross_domain_links: Open Studio participation / StudentProfile / Guardian / TPP-ENR
+founder_layout_review: APPROVED
 ```
 
-Do not create a second Toppi public registration stack. Visual copy/media can differ while transport and authority remain shared.
+Use the existing Toppi Students/detail surface with a discovery-candidate state or filter; do not create new global navigation. Do not create a TOS conversion action or widen BO-only Toppi enrollment permissions. Do not create a second Toppi public registration stack.
 
 ## Errors and observability
 
@@ -178,13 +185,15 @@ Core:
 - no direct cross-domain table mutation;
 - child/guardian PII remains bounded in public projections.
 
-Web/Team:
+Web/BO:
 
 - Toppi discovery renders inside the existing Open Studio shell;
 - existing PINO House Open Studio listings remain unchanged;
 - public Toppi submission uses the existing Registration contract;
-- conversion action renders only from Core candidate state;
-- unauthorized staff cannot convert;
+- BO conversion action renders only from Core candidate state;
+- candidate read denies without `team.bo.access` + `toppi.enrollment.view` + bounded learner visibility;
+- conversion denies without `team.bo.access` + `toppi.enrollment.manage` in canonical Center scope;
+- no TOS conversion action exists in F0;
 - Afterwork/adult content never enters this path.
 
 ## Validation commands
@@ -195,11 +204,11 @@ F0 rollout stops at merge/staging evidence. No production traffic, production D1
 
 ## Rollout and rollback safety
 
-Merge order is Core contract/orchestration first, then public Web and Team consumers. Prove synthetic/staging Toppi discovery registration, PRESENT Attendance, conversion eligibility, delegated DRAFT Enrollment creation, replay safety, and PINO House Open Studio regression before any production decision. Rollback must leave source discovery and any successful Toppi Enrollment history intact.
+Merge order is Core contract/orchestration first, then public Web and BO consumers. Prove synthetic/staging Toppi discovery registration, PRESENT Attendance, conversion eligibility, delegated DRAFT Enrollment creation, replay safety, and PINO House Open Studio regression before any production decision. Rollback must leave source discovery and any successful Toppi Enrollment history intact.
 
 ## Implementation stop conditions
 
-Stop rather than invent behavior if Syllabus cannot uniquely resolve a Toppi Program, conversion would require fake Student/Guardian identity, `TPP-ENR` lacks a bounded create-DRAFT service seam, the implementation needs direct Toppi table writes, or existing Open Studio Registration/capacity contracts cannot represent the discovery participation safely.
+Stop rather than invent behavior if Syllabus cannot uniquely resolve a Toppi Program, conversion would require fake Student/Guardian identity, `TPP-ENR` lacks a bounded create-DRAFT service seam, the implementation needs direct Toppi table writes, existing Open Studio Registration/capacity contracts cannot represent the discovery participation safely, or implementation would require a TOS conversion action / permission widening not authorized by ADR 0039.
 
 ## Definition of Done
 
@@ -207,4 +216,4 @@ Toppi discovery can be listed and registered through Open Studio, qualifying par
 
 ## Independent audit
 
-A fresh reviewer must trace Open Studio Listing/Syllabus resolution, Registration/Attendance provenance, Student/Guardian eligibility, server authorization, delegated `TPP-ENR` creation, idempotency/concurrency, public PII bounds, and Web/Team surface behavior. Any unresolved P0/P1 correctness, security, authority, or approved-spec drift is HOLD.
+A fresh reviewer must trace Open Studio Listing/Syllabus resolution, Registration/Attendance provenance, Student/Guardian eligibility, server authorization, delegated `TPP-ENR` creation, idempotency/concurrency, public PII bounds, and Web/BO surface behavior. Any unresolved P0/P1 correctness, security, authority, or approved-spec drift is HOLD.
