@@ -155,6 +155,14 @@ describe("Pinoria Wish private TOS transport",()=>{
     const count=await db.prepare(`SELECT count(*) total FROM pinoria_wish_draws WHERE student_profile_id=?`).bind(activityLearner).first<{total:number}>();expect(count?.total).toBe(1);
     await expect(db.prepare(`UPDATE pinoria_activity_definitions SET staff_name='MUTATED',version=version+1 WHERE id=?`).bind(activityId).run()).rejects.toThrow("PINORIA_ACTIVITY_ACTIVE_IMMUTABLE");
   });
+  it("denies each Wardrobe capability when the Center-scoped permission is absent",async()=>{
+    const denied=await staffUser("wardrobe-denied",["pinoria.wish.view"],center);
+    const variantId=await seedWardrobeVariant("HEADWEAR");
+    const selected:Record<string,string|null>={"HEAD/HAIR":null,FACE:null,HEADWEAR:variantId,OUTFIT:null,BACK:null};
+    expect(await call(denied,{method:"GET",path:"pinoria/wardrobe",body:{centerId:center,studentProfileId:learner}})).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
+    expect(await call(denied,{method:"POST",path:"pinoria/wardrobe/grants",idempotencyKey:"wardrobe-denied-grant",body:{centerId:center,studentProfileId:learner,variantId,provenance:"STAFF_GRANT",sourceReference:"denied"}})).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
+    expect(await call(denied,{method:"POST",path:"pinoria/wardrobe/loadout",idempotencyKey:"wardrobe-denied-manage",body:{centerId:center,studentProfileId:learner,expectedVersion:0,slots:selected}})).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
+  });
   it("enforces the canonical five-slot Wardrobe wire contract",async()=>{
     const operator=await staffUser("wardrobe-five-slot",["pinoria.wardrobe.view","pinoria.wardrobe.grant","pinoria.wardrobe.manage"],center);
     const selected:Record<string,string|null>={"HEAD/HAIR":null,FACE:null,HEADWEAR:null,OUTFIT:null,BACK:null};

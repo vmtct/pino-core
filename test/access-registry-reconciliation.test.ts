@@ -42,7 +42,7 @@ beforeAll(async () => {
 describe("canonical permission registry revision", () => {
   it("is deterministic across input ordering and changes with canonical metadata", async () => {
     const reversed = [...PERMISSION_REGISTRY].reverse();
-    expect(revision).toBe("0e0cb1f00d203e53bbb5deca4f2da0e7e46e3abe2f0c4ef5a0ceffec6204a628");
+    expect(revision).toBe("92d6bf12e3a4093d3c00a1f1daf6f6196df7fc54de1c35ea654d9121d194ebba");
     expect(serializePermissionRegistry(reversed)).toBe(serializePermissionRegistry(PERMISSION_REGISTRY));
     expect(await permissionRegistryRevision(reversed)).toBe(await permissionRegistryRevision(PERMISSION_REGISTRY));
 
