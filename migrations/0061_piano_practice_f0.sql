@@ -114,6 +114,9 @@ CREATE TRIGGER practice_page_published_delete BEFORE DELETE ON practice_pages WH
   (SELECT status FROM practice_resource_versions WHERE id=OLD.version_id)<>'DRAFT'
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 
+CREATE TRIGGER practice_version_insert_guard BEFORE INSERT ON practice_resource_versions WHEN NEW.status<>'DRAFT'
+BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISH_INVALID'); END;
+
 CREATE TRIGGER practice_version_update_guard BEFORE UPDATE ON practice_resource_versions WHEN NOT (
   OLD.status='DRAFT'
   AND NEW.id=OLD.id AND NEW.resource_id=OLD.resource_id AND NEW.version_number=OLD.version_number
@@ -166,17 +169,32 @@ END;
 CREATE TRIGGER practice_version_delete_guard BEFORE DELETE ON practice_resource_versions
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 
-CREATE TRIGGER practice_resource_pointer_guard BEFORE UPDATE OF current_published_version_id,last_publish_token ON practice_resources
-WHEN NEW.current_published_version_id IS NOT NULL AND (
-  NEW.last_publish_token IS NULL
-  OR NOT EXISTS(
-    SELECT 1 FROM practice_resource_versions v WHERE v.id=NEW.current_published_version_id
+CREATE TRIGGER practice_resource_update_guard BEFORE UPDATE ON practice_resources WHEN NOT (
+  NEW.id=OLD.id
+  AND NEW.path_program_id=OLD.path_program_id
+  AND NEW.piano_repertoire_item_id=OLD.piano_repertoire_item_id
+  AND NEW.family=OLD.family
+  AND NEW.created_by_user_id=OLD.created_by_user_id
+  AND NEW.created_at=OLD.created_at
+  AND NEW.revision=OLD.revision+1
+  AND NEW.current_published_version_id IS NOT NULL
+  AND NEW.last_publish_token IS NOT NULL
+  AND EXISTS(
+    SELECT 1 FROM practice_resource_versions v
+    JOIN audit_events a ON a.id=v.publish_audit_event_id
+    WHERE v.id=NEW.current_published_version_id
       AND v.resource_id=NEW.id AND v.status='PUBLISHED'
-      AND v.last_mutation_token=NEW.last_publish_token AND v.published_at=NEW.updated_at
+      AND v.last_mutation_token=NEW.last_publish_token
+      AND v.title=NEW.title AND v.published_at=NEW.updated_at
+      AND a.action='PRACTICE_RESOURCE_PUBLISHED'
+      AND a.subject_type='practice_resource_version' AND a.subject_id=v.id
+      AND a.request_id=v.publish_request_id AND a.environment=v.publish_environment
   )
-  OR (OLD.current_published_version_id IS NOT NULL AND
-      (SELECT version_number FROM practice_resource_versions WHERE id=NEW.current_published_version_id)
-      <= (SELECT version_number FROM practice_resource_versions WHERE id=OLD.current_published_version_id))
+  AND (
+    OLD.current_published_version_id IS NULL
+    OR (SELECT version_number FROM practice_resource_versions WHERE id=NEW.current_published_version_id)
+       > (SELECT version_number FROM practice_resource_versions WHERE id=OLD.current_published_version_id)
+  )
 )
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISH_INVALID'); END;
 

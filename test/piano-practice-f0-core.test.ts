@@ -86,6 +86,9 @@ describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
     await db.prepare(`UPDATE practice_resource_versions SET status='PUBLISHED',revision=revision+1,last_mutation_token=?,updated_at=?,published_at=?,published_by_user_id=?,publish_audit_event_id=?,publish_request_id=?,publish_environment='development' WHERE id=? AND revision=?`).bind(token,at,at,actor,auditId,requestId,draft.id,draft.revision).run();
     expect(await db.prepare(`SELECT current_published_version_id FROM practice_resources WHERE id=?`).bind(resource.id).first()).toMatchObject({current_published_version_id:draft.id});
     expect(await db.prepare(`SELECT action,subject_id FROM audit_events WHERE id=?`).bind(auditId).first()).toMatchObject({action:"PRACTICE_RESOURCE_PUBLISHED",subject_id:draft.id});
+    await expect(db.prepare(`UPDATE practice_resources SET current_published_version_id=NULL,last_publish_token=NULL,revision=revision+1,updated_at=? WHERE id=?`).bind(at,resource.id).run()).rejects.toThrow(/PRACTICE_PUBLISH_INVALID/);
+    const injectedVersion=createCanonicalId<"practice_resource_version">(),injectedToken=createCanonicalId<"practice_mutation">(),injectedAudit=createCanonicalId<"audit_event">(),injectedRequest=createCanonicalId<"request">();
+    await expect(db.prepare(`INSERT INTO practice_resource_versions(id,resource_id,version_number,title,format_definition,status,revision,last_mutation_token,created_by_user_id,created_at,updated_at,published_at,published_by_user_id,publish_audit_event_id,publish_request_id,publish_environment) VALUES(?,?,3,'Injected','PIANO_SHEET_176X250_8ROW_V1','PUBLISHED',2,?,?,?,?,?,?,?,?,'development')`).bind(injectedVersion,resource.id,injectedToken,actor,at,at,at,actor,injectedAudit,injectedRequest).run()).rejects.toThrow(/PRACTICE_PUBLISH_INVALID/);
   });
 
   it("fails BO permission closed before querying Practice data",async()=>{
