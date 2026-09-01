@@ -37,7 +37,7 @@ export async function buildWishBannerSnapshot(
     FROM pinoria_wearable_items WHERE set_id=? ORDER BY slot,id
   `).bind(row.signature_set_id).all<ItemRow>()).results.filter((item)=>item.status==="ACTIVE");
   const headwear=pieces.find((item)=>item.slot==="HEADWEAR");
-  const wings=pieces.find((item)=>item.slot==="WINGS");
+  const wings=pieces.find((item)=>item.slot==="BACK");
   const outfit=pieces.find((item)=>item.slot==="OUTFIT");
   if(pieces.length!==3||!headwear||!wings||!outfit||pieces.some((item)=>item.rarity!=="MYTHIC")){
     invalid("Published signature set must contain exactly three ACTIVE MYTHIC pieces, one per slot");
@@ -68,7 +68,7 @@ export async function buildWishBannerSnapshot(
   const byPool=(kind:PoolRow["pool_kind"])=>entries.filter(([pool])=>pool.pool_kind===kind).map(([,entry])=>entry);
   const definition:WishBannerDefinition={
     id:row.id,familyId:row.family_key,bearerId:row.bearer_id,
-    signatureSet:{headwearId:headwear.id,wingsId:wings.id,outfitId:outfit.id},
+    signatureSet:{headwearId:headwear.id,backId:wings.id,outfitId:outfit.id},
     offBannerMythicPool:byPool("OFF_BANNER"),rarePool:byPool("RARE_POOL"),commonPool:byPool("COMMON_POOL"),
     resonanceUnlockIds,
   };

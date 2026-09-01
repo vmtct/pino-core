@@ -27,7 +27,7 @@ class SequenceEntropy implements WishEntropy{
 beforeAll(async()=>{
   const signature=[
     [createCanonicalId<"pinoria_wearable_item">(),"tv-crown","Crown of Mist","HEADWEAR"],
-    [createCanonicalId<"pinoria_wearable_item">(),"tv-wings","Skyveil Wings","WINGS"],
+    [createCanonicalId<"pinoria_wearable_item">(),"tv-wings","Skyveil Wings","BACK"],
     [createCanonicalId<"pinoria_wearable_item">(),"tv-robe","Keeper Robe","OUTFIT"],
   ] as const;
   const off=createCanonicalId<"pinoria_wearable_item">();
@@ -37,7 +37,7 @@ beforeAll(async()=>{
     db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version) VALUES(?,'aerin-tv','Aerin','Skykeeper','ACTIVE',?,?,1)`).bind(bearerId,at,at),
     db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version) VALUES(?,'aerin-tv-set',?,'Skykeeper Set','ACTIVE',?,?,1)`).bind(setId,bearerId,at,at),
     ...signature.map(([id,key,name,slot])=>wearable(id,key,name,slot,"MYTHIC",setId)),
-    wearable(off,"tv-off","Windglass Wings","WINGS","MYTHIC",null),
+    wearable(off,"tv-off","Windglass Wings","BACK","MYTHIC",null),
     wearable(rare,"tv-rare","Dewdrop Mantle","OUTFIT","RARE",null),
     wearable(commonId,"tv-common","Cloud Pin Frozen","HEADWEAR","COMMON",null,{layerAssetKey:"pinoria/wish/cloud-pin/v001"}),
   ]);

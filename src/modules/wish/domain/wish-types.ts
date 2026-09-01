@@ -1,6 +1,6 @@
 export type WishRarity = "COMMON" | "RARE" | "MYTHIC";
 export type WishSource = "FEATURED" | "OFF_BANNER" | "RARE_POOL" | "COMMON_POOL";
-export type WearableSlot = "HEADWEAR" | "WINGS" | "OUTFIT";
+export type WearableSlot = "HEAD/HAIR" | "FACE" | "HEADWEAR" | "OUTFIT" | "BACK";
 export type BearerResonanceLevel = -1 | 0 | 1 | 2 | 3 | 4 | 5 | 6;
 
 export interface WishEntropy {
@@ -34,7 +34,7 @@ export interface WearablePoolEntry {
 
 export interface SignatureSetDefinition {
   headwearId: string;
-  wingsId: string;
+  backId: string;
   outfitId: string;
 }
 
