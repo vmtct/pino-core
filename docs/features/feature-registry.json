@@ -1812,6 +1812,134 @@
         "pinoria-companion-materialization-readiness"
       ],
       "scopeNote": "Reconstructed current-state evidence only. Future progression/readiness semantics are owned by PNR-COMP-READY until a broader Companion feature is approved."
+    },
+    {
+      "supplementalPaths": [
+        "docs/features/proposals/little-piner-syllabus-content-boundary.md",
+        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md",
+        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeParentFeatureId": "learning-syllabus-catalog",
+      "featureId": "art-syllabus-content",
+      "title": "Art Syllabus Content",
+      "specPath": "docs/features/approved/art-syllabus-content.md",
+      "foundationReviewEvidence": [
+        "docs/features/approved/art-syllabus-content.md",
+        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md"
+      ],
+      "featureCode": "PSP-ART-SYL",
+      "domain": "PINER_SPACE",
+      "dependencies": [
+        {
+          "featureId": "learning-syllabus-catalog",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "scopeNote": "ArtChitect content profile only: one structured rich-content document plus publish-required worksheet Media refs and Họa cụ tags. Little Piner A+B+C is owned separately by PSP-LP-SYL and must not be duplicated here."
+    },
+    {
+      "supplementalPaths": [
+        "docs/features/proposals/little-piner-syllabus-content-boundary.md",
+        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md",
+        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeParentFeatureId": "learning-syllabus-catalog",
+      "featureId": "piano-syllabus-content",
+      "title": "Piano Syllabus Content",
+      "specPath": "docs/features/approved/piano-syllabus-content.md",
+      "foundationReviewEvidence": [
+        "docs/features/approved/piano-syllabus-content.md",
+        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md"
+      ],
+      "featureCode": "PSP-PIANO-SYL",
+      "domain": "PINER_SPACE",
+      "dependencies": [
+        {
+          "featureId": "learning-syllabus-catalog",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "piano-practice",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "scopeNote": "PianoHouse content profile only: one exact published PSP-PIANO Practice Page relation per SyllabusVersion. Little Piner A+B+C is owned separately by PSP-LP-SYL and must not be duplicated here."
+    },
+    {
+      "supplementalPaths": [
+        "docs/features/proposals/little-piner-syllabus-content-boundary.md",
+        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md",
+        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeParentFeatureId": "learning-syllabus-catalog",
+      "featureId": "little-piner-syllabus-content",
+      "title": "Little Piner Syllabus Content",
+      "specPath": "docs/features/approved/little-piner-syllabus-content.md",
+      "foundationReviewEvidence": [
+        "docs/features/approved/little-piner-syllabus-content.md",
+        "docs/features/proposals/little-piner-syllabus-content-boundary.md"
+      ],
+      "featureCode": "PSP-LP-SYL",
+      "domain": "PINER_SPACE",
+      "dependencies": [
+        {
+          "featureId": "learning-syllabus-catalog",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "piano-practice",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "delivery-occurrence-capacity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-staff-records",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "scopeNote": "Little Piner interdisciplinary A+B+C content profile authored once per exact SyllabusVersion. Stored Session curriculum/Path chooses Art=A+B or Piano=B+C; canonical Workforce/Access context authorizes the staff reader. Shared B is never duplicated."
     }
   ]
 }
