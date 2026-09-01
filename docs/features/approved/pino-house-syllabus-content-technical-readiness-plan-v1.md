@@ -58,7 +58,8 @@ TOS consumes only an exact published SyllabusVersion/profile resolved from canon
 Future read projection must:
 
 - resolve Session -> exact published SyllabusVersion through Delivery-owned binding;
-- resolve Workforce/Access context server-side;
+- resolve the projection mode from the stored Session curriculum/Path context;
+- resolve the authenticated staff actor and read authorization through canonical Workforce/Access context;
 - ArtChitect -> return Rich + all worksheets;
 - PianoHouse -> return exact published Practice Page relation;
 - Little Piner Art-facing context -> return A+B;

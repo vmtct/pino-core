@@ -68,7 +68,7 @@ If the referenced Practice Page later receives a newer published Practice Resour
 
 ## TOS projection
 
-TOS consumes one published A+B+C profile and resolves visibility from canonical Session + Workforce/Access context:
+TOS consumes one published A+B+C profile and resolves visibility from canonical Session curriculum/Path + authorized Workforce/Access context:
 
 - Little Piner Art-facing context -> **A + B**;
 - Little Piner Piano-facing context -> **B + C**.
@@ -77,7 +77,7 @@ Block B is the same canonical worksheet collection in both projections. TOS must
 
 TOS is a **read-only published-content projection**, not the authoring surface. Staff may read rich content, preview/print worksheets, and open the linked Piano Sheet/Worksheet representation permitted by `PSP-PIANO` and Access Control.
 
-UI visibility is not authorization. Role labels, job titles, email allowlists, or client-provided Path claims must never independently choose A+B versus B+C.
+UI visibility is not authorization. Role labels, job titles, email allowlists, Workforce identity alone, or client-provided Path claims must never choose A+B versus B+C. The projection discriminator is resolved from the stored Session/curriculum context.
 
 ## Authoring and publication model
 
@@ -100,7 +100,7 @@ The local workspace never writes D1 directly. Save/review/publish must cross Cor
 - `PSP-PIANO` owns Practice Resource/Page, Sheet/Worksheet representations, format and access.
 - Media identity/storage stays with the media layer; this profile stores references only.
 - Delivery/Session owns dated occurrence and exact SyllabusVersion binding.
-- Workforce/Access owns staff context/authorization used by TOS projection.
+- Delivery owns stored Session/Path context used to choose the projection mode; Workforce/Access owns staff identity and authorization to read that context.
 - Publishing does not create Session, Attendance, Journey progress, Evidence, Achievement, Collection, or print-completion state.
 - No `term_week_id`, clock timetable, or 90-minute delivery shell becomes a Little Piner profile invariant.
 
@@ -116,7 +116,7 @@ COMPLETE. Little Piner owns one interdisciplinary A+B+C profile. ArtChitect, Pia
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-COMPLETE at product-contract level. Manage/publish is server-authorized through canonical catalog owner context. TOS projection consumes canonical Session + Workforce/Access context; UI visibility never authorizes.
+COMPLETE at product-contract level. Manage/publish is server-authorized through canonical catalog owner context. TOS projection consumes canonical Session curriculum/Path + authorized Workforce/Access context; UI visibility never authorizes.
 
 ### F3. Lifecycle and Time
 

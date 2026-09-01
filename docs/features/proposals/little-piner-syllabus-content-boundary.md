@@ -27,7 +27,7 @@ The same published bundle is projected differently by canonical runtime context:
 - Little Piner Art-facing staff -> **A + B**;
 - Little Piner Piano-facing staff -> **B + C**.
 
-This is projection, not duplicated content. TOS does not author or mutate the bundle. UI visibility must be derived from canonical Session + Workforce/Access context and never substitutes for backend authorization.
+This is projection, not duplicated content. TOS does not author or mutate the bundle. UI visibility must be derived from canonical Session curriculum/Path + authorized Workforce/Access context and never substitutes for backend authorization.
 
 Published content is Session-level curriculum context. Learner roster rows do not receive private copies of the bundle.
 

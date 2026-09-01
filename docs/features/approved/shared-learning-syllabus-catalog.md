@@ -45,7 +45,7 @@ Examples:
 - Toppi: a Syllabus may later compose slides, worksheet, teacher script, block usage, and level-fit through a Toppi-specific profile.
 - ArtChitect: an exact SyllabusVersion composes one structured rich-content document, Họa cụ tags, and worksheet Media references through `PSP-ART-SYL`.
 - PianoHouse: an exact SyllabusVersion relates to one exact published PSP-PIANO Practice Page through `PSP-PIANO-SYL`; Practice retains Sheet/Worksheet/media authority.
-- Little Piner: an exact SyllabusVersion composes one interdisciplinary A+B+C bundle through `PSP-LP-SYL`; TOS projects A+B or B+C from canonical Session + Workforce/Access context without duplicating Block B.
+- Little Piner: an exact SyllabusVersion composes one interdisciplinary A+B+C bundle through `PSP-LP-SYL`; TOS projects A+B or B+C from canonical Session curriculum/Path + authorized Workforce/Access context without duplicating Block B.
 
 The shared catalog stays thin enough that these specializations can evolve independently without creating a nullable mega-schema.
 
