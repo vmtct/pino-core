@@ -142,11 +142,19 @@ The registry uses these delivery meanings:
 - `READY_FOR_IMPLEMENTATION` — implementation may begin against the named handoff.
 - `IMPLEMENTING` — code work is active; production remains unauthorized.
 - `LOCAL_INTEGRATED` — implementation has passed local integrated validation.
-- `STAGING_READY` — independent audit and required non-production validation are ready/complete as defined by the feature.
+- `STAGING_READY` — required staging evidence is complete when the feature release policy uses staging; this is not a mandatory state for Class A.
 - `PROD_READY` — explicit release gate complete; production promotion may be requested.
 - `LIVE` — production promotion plus verification recorded.
 
 A feature may skip staging when its approved risk/rollout contract says staging adds no meaningful safety, but it may not skip independent spec/code/test review for material business behavior.
+
+## Release risk and staging policy
+
+Readiness and release risk are separate axes. PLT-RELEASE owns the release-risk policy in `docs/release-risk-policy.json`. Explicit slice metadata may set `releasePolicy.riskClass` and `releasePolicy.riskSignals`; absent metadata resolves to Class C fail-closed and cannot be treated as an implicit low-risk release.
+
+Class A may skip staging. Class B requires an ephemeral staging smoke. Class C requires full staging E2E plus production preflight and controlled promotion. `STAGING_READY` therefore means required staging evidence is complete for a slice whose release contract uses staging; it is not a mandatory state every feature must traverse. `PROD_READY` and `LIVE` require an explicit release classification.
+
+Staging data should be minimal, synthetic/recreateable, and non-authoritative. Long-lived staging state, manual business-data reconciliation, or staging-to-production data promotion is not part of the default release model.
 
 ## Handoff standard
 

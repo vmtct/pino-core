@@ -1,10 +1,12 @@
 import { readFileSync, writeFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { validateFeatureReleasePolicy, validateReleaseRiskPolicy } from "./lib/release-risk.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const registryPath = join(root, "docs/features/feature-registry.json");
 const retiredRegistryPath = join(root, "docs/features/retired-feature-registry.json");
+const releaseRiskPolicyPath = join(root, "docs/release-risk-policy.json");
 const indexPath = join(root, "docs/features/INDEX.md");
 const localConfigPath = join(root, "tools/pino-local/pino-local.config.json");
 const writeIndex = process.argv.includes("--write-index");
@@ -164,6 +166,8 @@ function generateIndex(registry) {
 
 const registry = readJson(registryPath);
 const retiredRegistry = readJson(retiredRegistryPath);
+const releaseRiskPolicy = readJson(releaseRiskPolicyPath);
+for (const error of validateReleaseRiskPolicy(releaseRiskPolicy)) fail(error);
 if (registry.schemaVersion !== 3) fail(`Unsupported feature registry schemaVersion ${registry.schemaVersion}`);
 if (!registry.governanceVersion) fail("feature-registry.json missing governanceVersion");
 if (retiredRegistry.schemaVersion !== 1) fail(`Unsupported retired feature registry schemaVersion ${retiredRegistry.schemaVersion}`);
@@ -194,6 +198,7 @@ for (const feature of registry.features ?? []) {
   if (!allowedFeatureKinds.has(feature.featureKind)) fail(`${context}: unsupported featureKind ${feature.featureKind}`);
   if (feature.featureKind === "LEGACY_SNAPSHOT" && feature.readinessStatus !== "RECONSTRUCTED_ONLY") fail(`${context}: LEGACY_SNAPSHOT must be RECONSTRUCTED_ONLY`);
   if (feature.featureKind === "INTEGRATION_SLICE" && (feature.dependencies ?? []).length === 0) fail(`${context}: INTEGRATION_SLICE must name composed dependencies`);
+  for (const error of validateFeatureReleasePolicy(feature, releaseRiskPolicy)) fail(`${context}: ${error}`);
   featureById.set(feature.featureId, feature);
 
   referencedDocs.add(feature.specPath);
