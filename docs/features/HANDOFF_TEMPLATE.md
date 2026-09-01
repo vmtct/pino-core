@@ -123,6 +123,10 @@ For TOS/BO UI slices, include app-boundary tests or review evidence that verifie
 
 Repository-standard commands plus any slice-specific local integration checks.
 
+## Release risk classification
+
+Declare the PLT-RELEASE risk class (A/B/C), risk signals, required staging mode, and evidence required before production promotion. Unclassified release work fails closed to Class C.
+
 ## Rollout and rollback safety
 
 Migration ordering, compatibility window if any, rollback limitations, and what is explicitly not authorized for production.

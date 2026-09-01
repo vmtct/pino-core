@@ -2,7 +2,7 @@
 
 > Generated from `docs/features/feature-registry.json`. Do not edit by hand.
 
-Governance version: **2026-09-01-v1**
+Governance version: **2026-09-01-v2**
 
 | Code | Domain | Kind | Feature | Spec | Implementation | Readiness | Handoff | Scope relations |
 |---|---|---|---|---|---|---|---|---|

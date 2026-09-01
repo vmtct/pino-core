@@ -176,7 +176,8 @@ For architecture-affecting or business-behavior work:
 12. record a new ADR when decision rationale changes;
 13. run `npm run verify` including the feature-contract gate;
 14. require an independent spec ↔ code/migrations ↔ tests audit before a material implementation PR merges to canonical `main`;
-15. perform a separate pre-production release audit against the exact release candidate before production promotion.
+15. before release planning, run `npm run release:plan -- --feature <FEATURE_CODE>` and satisfy the PLT-RELEASE Class A/B/C evidence path;
+16. perform a separate pre-production release audit against the exact release candidate before production promotion.
 
 Green CI is necessary validation evidence but does not replace the independent pre-main audit. Merge to `main` does not imply `PROD_READY`.
 

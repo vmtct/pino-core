@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 21,
+      "epoch": 22,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -92,6 +92,18 @@
         {
           "repo": "pino-core",
           "prefix": "AGENTS.md"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "docs/release-risk-policy.json"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/release-risk.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/release-plan.mjs"
         }
       ]
     },

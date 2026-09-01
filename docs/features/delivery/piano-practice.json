@@ -25,7 +25,7 @@
     }
   },
   "contractEpochs": {
-    "feature-governance": 21,
+    "feature-governance": 22,
     "schema": 5,
     "auth": 5,
     "workforce": 2,

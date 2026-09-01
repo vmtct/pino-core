@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-09-01-v1",
+  "governanceVersion": "2026-09-01-v2",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -1479,7 +1479,17 @@
       "featureCode": "WFM-ONB",
       "domain": "WORKFORCE",
       "featureKind": "PRODUCT_CAPABILITY",
-      "validationEvidencePath": "docs/features/audits/workforce-staff-onboarding-staging-readiness-audit-2026-08-31.md"
+      "validationEvidencePath": "docs/features/audits/workforce-staff-onboarding-staging-readiness-audit-2026-08-31.md",
+      "releasePolicy": {
+        "riskClass": "C",
+        "riskSignals": [
+          "DATABASE_OR_DATA_MIGRATION",
+          "AUTHN_OR_AUTHZ",
+          "CROSS_RUNTIME",
+          "COMPLEX_BROWSER_JOURNEY"
+        ],
+        "rationale": "Staff onboarding changes credential/first-login behavior across Core and Team and depends on reviewed Workforce schema migrations."
+      }
     },
     {
       "featureId": "toppi-enrollment-management",
