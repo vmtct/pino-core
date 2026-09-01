@@ -53,6 +53,8 @@ Required:
 
 Consumers such as `PLT-DELIVERY`, `PLT-OPEN-STUDIO`, `PLT-JOURNEY`, `PLT-CONTENT`, and Toppi are not F0 implementation dependencies; they consume this contract later.
 
+This PLT-SYLLABUS F0 still performs no consumer cutover itself. The separately approved `TPP-OS` F0 handoff is the later bounded consumer-migration authority for one new `OPEN_STUDIO_DISCOVERY` Session/Listing mode only, after the published-version/owner read contract is available. That handoff may reference the new catalog IDs through Delivery/Open Studio owner seams; it does not migrate or reinterpret existing House Session/Open Studio legacy Syllabus rows.
+
 ## Module and ownership boundary
 
 Canonical owner: `pino-core`.

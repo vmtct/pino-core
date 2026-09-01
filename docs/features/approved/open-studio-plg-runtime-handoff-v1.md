@@ -50,6 +50,14 @@ Eligibility input: actor/principal context, intended participant (Student or Reg
 
 Commands: draft/publish/close/cancel Listing; issue monthly Pass deterministically; claim/release/consume; submit public acquisition; sponsor Bring-a-Friend; create sibling Registration; book existing Student; cancel/reject; settle Attendance exposure. Queries: public-safe listings/availability, member opportunities/Pass availability, staff listing/claim status, exposure/conversion projections.
 
+## Bounded Toppi discovery Listing compatibility
+
+The separately approved `TPP-OS` F0 handoff may extend the existing Listing repository/service only to consume Delivery's `OPEN_STUDIO_DISCOVERY` Session mode. Existing House Listing behavior remains unchanged.
+
+For a discovery Session, the Listing keeps the ordinary `session_id`, legacy `syllabus_id` is null, and the exact shared Syllabus version is inherited from the Session's `learning_syllabus_version_id`. Publish validation must resolve that version through `PLT-SYLLABUS`, require `PUBLISHED`, and for TPP-OS require owner type `TOPPI_PROGRAM` with a valid TPP-ENR ProgramCode. The service must never manufacture a House `path_program_id` or query Toppi paid-learning persistence.
+
+An additive/rebuild migration may make legacy `open_studio_listings.syllabus_id` nullable only with an explicit dual-mode check that preserves every existing House row and current Session/legacy-Syllabus validation. No existing Listing is auto-converted.
+
 ## Persistence and migration
 
 Slice E creates greenfield tables only. Enforce Listing reference/lifecycle, one policy-period issue identity per owner/Path/class, one active claim per Pass, one final consume, sponsor/participant shapes, and no duplicated resolvable catalog fields. Retire old claims/offers/Trial/Open Studio tables without semantic backfill under Slice A's reviewed reset.

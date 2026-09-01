@@ -188,6 +188,8 @@ Syllabus may reference content context, but Member Content Access decides what p
 
 An Open Studio Listing may reference only a published exact Syllabus version compatible with its Session/domain context. A Toppi child-discovery Listing resolves a published Syllabus with owner type `TOPPI_PROGRAM`; its ownerId is the stable TPP-ENR `ToppiProgramCode` under ADR 0039.
 
+For the separately approved `TPP-OS` consumer migration, Delivery binds that exact published version into an `OPEN_STUDIO_DISCOVERY` Session via `learning_syllabus_version_id`; the Session has no House Path and Open Studio Listing inherits that exact binding rather than fabricating a legacy House `syllabus_id`. This is a bounded new-consumer seam only and does not migrate current House Session/Open Studio rows.
+
 Open Studio owns experience type, Pass, eligibility, child-discovery acquisition, and its Open Studio-specific participation contract while Delivery/Participation retain their underlying capacity/Registration/Booking/Attendance authority.
 
 ### Toppi

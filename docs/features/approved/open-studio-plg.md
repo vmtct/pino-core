@@ -266,7 +266,7 @@ Current mock Open Studio and learner/delivery rows may be erased in the later ap
 
 ## Technical materialization amendments
 
-- `OpenStudioListing` references Session, Syllabus, experience type, booking window, and lifecycle; it does not duplicate Path or Specialty IDs resolvable from Syllabus.
+- `OpenStudioListing` always references one canonical Delivery Session. Existing `HOUSE_PATH` listings retain the current legacy `syllabus_id`/Path compatibility rule. A separately approved `OPEN_STUDIO_DISCOVERY` listing uses a Session whose exact shared `learning_syllabus_version_id` is already bound by Delivery; for that mode legacy `syllabus_id` is null and the Listing must not invent or duplicate a House Path/Syllabus reference. Open Studio resolves the exact shared version through `PLT-SYLLABUS` and validates the intended discovery owner before publish.
 - `CHUYEN_DE` requires Syllabus to resolve Specialty Module through Piano repertoire or direct non-repertoire linkage.
 - Pass classes are exactly `MONTHLY_PATH | BRING_A_FRIEND`. Owner/sponsor and intended participant are distinct.
 - Cold public acquisition creates Registration and capacity reservation only; it creates no fake Member or Pass before qualifying Attendance.

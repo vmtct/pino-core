@@ -27,9 +27,11 @@ Doctrine:
 This is a bounded integration slice and should retire after the cutover is proven.
 ## Boundary
 
-This slice composes `PLT-OPEN-STUDIO` and `TPP-ENR`.
+This slice composes `PLT-OPEN-STUDIO`, `PLT-SYLLABUS`, `PLT-DELIVERY`, `PLT-PARTICIPATION`, and `TPP-ENR` through their owner contracts.
 
 `PLT-OPEN-STUDIO` remains canonical for Open Studio child-discovery classification, eligibility/exposure, Pass semantics where applicable, guest/sibling discovery rules, and Open Studio-specific provenance. It composes `PLT-PARTICIPATION` Registration/Booking/Attendance and `PLT-DELIVERY` hard-capacity contracts; it does not take ownership of those underlying facts.
+
+For TPP-OS discovery occurrence identity, `PLT-DELIVERY` owns the bounded `OPEN_STUDIO_DISCOVERY` Session compatibility mode from ADR 0039. That Session has no House Path/Running Class and binds one exact published shared Syllabus version; it is a discovery/physical-capacity occurrence only and is never a TPP-ENR paid-learning `ToppiSession`. Open Studio Listing and Participation continue to reference its ordinary canonical `session_id`.
 
 `TPP-ENR` remains canonical for Toppi Enrollment, Program/Level placement, LevelPackage, Service Units, DeliverySlot placement, progression, completion, and renewal.
 
@@ -157,4 +159,4 @@ COMPLETE. Stable failures distinguish missing/nonqualifying discovery, invalid P
 
 ## Retirement condition
 
-After public Toppi discovery, qualifying participation, explicit conversion, and `TPP-ENR` handoff are proven end-to-end and the durable owner contracts contain all required seams, this integration slice should be retired. Durable product authority remains with `PLT-OPEN-STUDIO` and `TPP-ENR`.
+After public Toppi discovery, qualifying participation, explicit conversion, and `TPP-ENR` handoff are proven end-to-end and the durable owner contracts contain all required seams, this integration slice should be retired. Durable product authority remains with `PLT-DELIVERY`, `PLT-SYLLABUS`, `PLT-OPEN-STUDIO`/`PLT-PARTICIPATION`, and `TPP-ENR`; TPP-OS retains none after retirement.

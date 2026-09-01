@@ -21,7 +21,18 @@ A precise ownership amendment is required before Toppi reuses Open Studio discov
 `PLT-OPEN-STUDIO` owns the Open Studio-specific child discovery contract across PINO House and Toppi: Listing/experience classification, PLG eligibility, Pass semantics where applicable, and composition of the canonical Registration/Booking, hard-capacity, `EXPLORE` participation, and qualifying-promotion contracts owned by their respective platform modules.
 
 This shared invariant applies only to child learners with Guardian context or bounded pre-canonical child Registration.
-### 2. Toppi retains Toppi learning and enrollment authority
+
+### 2. Discovery occurrence uses the shared Delivery Session compatibility mode
+
+Toppi child discovery does not use a paid-learning `ToppiSession` and does not fabricate a PINO House Path. The canonical materialized occurrence for this bounded discovery flow is the existing `PLT-DELIVERY` `Session`, extended by its owner with an explicit `session_context_kind = HOUSE_PATH | OPEN_STUDIO_DISCOVERY` compatibility contract.
+
+Every pre-existing Session is `HOUSE_PATH` and retains its current required `path_program_id`, Running Class, legacy Syllabus, recurrence, and commercial behavior. `OPEN_STUDIO_DISCOVERY` is a narrow non-recurring discovery mode: `path_program_id = null`, `running_class_id = null`, no legacy `primary_syllabus_id`, and one exact published shared `learning_syllabus_version_id` whose owner resolves through the shared catalog. For TPP-OS F0 that owner must be `TOPPI_PROGRAM` and the owner ID must validate as a canonical TPP-ENR `ToppiProgramCode`.
+
+The discovery Session remains Delivery authority for Center, local/UTC time, Learning Space, lifecycle, and dated hard-capacity state. Registration/Booking, `EXPLORE` Participation, and qualifying Attendance continue to reference that ordinary canonical `session_id` through `PLT-PARTICIPATION`. No Subscription, House Enrollment, Service Unit, Toppi Enrollment, Toppi LevelPackage, `ToppiSession`, or Toppi-native Attendance may be created merely to represent discovery.
+
+This is a bounded consumer-compatibility extension, not a general Session ontology merge. Toppi recurring paid learning remains Toppi-native as defined by TPP-ENR.
+
+### 3. Toppi retains Toppi learning and enrollment authority
 
 Toppi continues to own `ToppiProgram`, `ToppiEnrollment`, Level/Stage, LevelPackage and Service Units, recurring Toppi delivery, Toppi-native Attendance/progression where defined, placement, completion, and renewal.
 
@@ -31,7 +42,7 @@ A Toppi discovery Listing must resolve its intended Program from a published sha
 
 Qualifying child discovery may be offered for conversion only after canonical Student + active Guardian truth exists. Enrollment creation remains an explicit Toppi operational decision.
 
-### 3. `TPP-OS` is a bounded integration slice
+### 4. `TPP-OS` is a bounded integration slice
 
 `TPP-OS` may orchestrate the handoff from canonical Open Studio discovery provenance to the existing `TPP-ENR` create-DRAFT Enrollment contract. It may not become a third owner of Registration, Attendance, identity, capacity, or Toppi enrollment state.
 
@@ -39,12 +50,12 @@ When conversion creates paid-learning state, the durable TPP-ENR owner contract 
 
 The slice must retire after the reusable seams are proven and durable owners can operate without integration-specific authority.
 
-### 4. No automatic enrollment and no canonical Lead prerequisite
+### 5. No automatic enrollment and no canonical Lead prerequisite
 
 Registration, check-in, Attendance settlement, or public form submission never auto-creates a Toppi Enrollment.
 
 This ADR does not create a shared Lead aggregate. CRM/analytics lead projections may be derived from discovery Registration/provenance but remain non-authoritative. ADR 0037's broader future customer-graph direction is not a prerequisite for this child-discovery integration.
-### 5. F0 staff conversion is BO-only
+### 6. F0 staff conversion is BO-only
 
 The existing `toppi.enrollment.view` and `toppi.enrollment.manage` permissions are canonically BO-only at Center scope. F0 therefore exposes conversion-candidate reads and `Convert to Toppi` mutation only inside the existing Toppi BO workspace.
 
@@ -52,7 +63,7 @@ Candidate reads require BO surface entitlement plus `toppi.enrollment.view` and 
 
 No TOS conversion action is authorized by this ADR. A future TOS action requires a separately approved permission/surface contract rather than silently widening BO permissions.
 
-### 6. Afterwork remains outside Open Studio
+### 7. Afterwork remains outside Open Studio
 
 Adult participants and Afterwork acquisition, identity, booking, payment/deposit, and check-in semantics are outside `PLT-OPEN-STUDIO` and `TPP-OS`.
 
@@ -91,10 +102,11 @@ Rejected. Surface applicability is canonical authorization metadata. TOS support
 3. `TPP-ENR` is the sole Toppi Enrollment/Level/Service Unit authority.
 4. Shared Open Studio discovery does not make Toppi recurring learning a Platform domain.
 5. Program provenance is server-resolved from canonical published Syllabus ownership using the stable TPP-ENR `ToppiProgramCode` owner key.
-6. Successful conversion has one atomic TPP-ENR commit boundary that includes creation-source lineage; no post-enrollment correctness write is required from TPP-OS.
-7. No direct cross-domain table writes are authorized.
-8. F0 conversion is BO-only under existing permission surface applicability.
-9. `TPP-OS` is retireable integration authority, not a durable mega-domain.
+6. Toppi child discovery uses only a `PLT-DELIVERY` `OPEN_STUDIO_DISCOVERY` Session with no House Path and no Toppi paid-learning state.
+7. Successful conversion has one atomic TPP-ENR commit boundary that includes creation-source lineage; no post-enrollment correctness write is required from TPP-OS.
+8. No direct cross-domain table writes are authorized.
+9. F0 conversion is BO-only under existing permission surface applicability.
+10. `TPP-OS` is retireable integration authority, not a durable mega-domain.
 
 ## Migration / rollout
 

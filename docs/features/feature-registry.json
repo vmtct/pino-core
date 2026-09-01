@@ -1042,7 +1042,10 @@
       ],
       "featureCode": "PLT-DELIVERY",
       "domain": "PLATFORM",
-      "featureKind": "FOUNDATION"
+      "featureKind": "FOUNDATION",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
     },
     {
       "featureId": "participation-attendance-visit-diary",
@@ -1256,7 +1259,10 @@
       "featureCode": "PLT-SYLLABUS",
       "domain": "PLATFORM",
       "featureKind": "PRODUCT_CAPABILITY",
-      "scopeNote": "Shared teachable-unit catalog identity/version/publication backbone. Domain-specific pedagogy, delivery, progression, entitlement, participation, and Open Studio semantics remain with their owning features."
+      "scopeNote": "Shared teachable-unit catalog identity/version/publication backbone. Domain-specific pedagogy, delivery, progression, entitlement, participation, and Open Studio semantics remain with their owning features.",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
     },
     {
       "featureId": "pinoria-house-rollout",
@@ -1538,7 +1544,9 @@
         "docs/features/approved/toppi-open-studio-acquisition.md",
         "docs/features/approved/open-studio-plg.md",
         "docs/features/approved/toppi-enrollment-management.md",
-        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md",
+        "docs/features/approved/delivery-occurrence-capacity.md",
+        "docs/features/approved/shared-learning-syllabus-catalog.md"
       ],
       "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/toppi-open-studio-acquisition-runtime-handoff-v1.md",
@@ -1582,10 +1590,12 @@
       "domain": "TOPPI",
       "featureKind": "INTEGRATION_SLICE",
       "overlapsWithFeatureIds": [
+        "delivery-occurrence-capacity",
+        "learning-syllabus-catalog",
         "open-studio-plg",
         "toppi-enrollment-management"
       ],
-      "scopeNote": "Integration slice only. Open Studio discovery/Registration/participation semantics remain owned by PLT-OPEN-STUDIO and Toppi Enrollment/Level/Service Unit semantics remain owned by TPP-ENR."
+      "scopeNote": "Integration slice only. PLT-DELIVERY owns the bounded OPEN_STUDIO_DISCOVERY Session compatibility mode; PLT-SYLLABUS owns exact published curriculum identity; PLT-OPEN-STUDIO/PLT-PARTICIPATION own discovery Listing/Registration/Attendance; TPP-ENR owns Toppi Enrollment/Level/Service Unit state."
     },
     {
       "featureCode": "PLT-ENTRY",

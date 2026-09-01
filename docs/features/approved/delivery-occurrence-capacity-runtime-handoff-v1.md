@@ -79,6 +79,12 @@ Structural truth is not silently rewritten. An ordinary correction to scope, dat
 
 If a matching exclusion is introduced after a Session has already materialized, the Session is not deleted, its lifecycle and recurring identity are not changed automatically, and its historical snapshots are not rewritten. The resolver may report the new exclusion, but the existing Session requires a later explicit operational reconciliation or cancellation.
 
+## Bounded consumer extension for TPP-OS
+
+The separately approved `TPP-OS` F0 handoff may extend Delivery's existing Session persistence/service with the parent-spec `OPEN_STUDIO_DISCOVERY` compatibility mode. That extension remains `PLT-DELIVERY` authority. It may make `path_program_id` nullable only behind the explicit mode check, add the exact shared `learning_syllabus_version_id` reference, and add owner service methods needed to create/read a non-recurring discovery Session. TPP-OS/Open Studio code must not insert or update `sessions` directly.
+
+All existing Session rows and behavior remain `HOUSE_PATH`; no House consumer cutover is implied. A discovery Session may not be reused as a TPP-ENR paid-learning `ToppiSession`.
+
 ## Persistence and migration
 
 The Slice A migration implements the reviewed greenfield destructive sequence in the shared plan. Prerequisite rows enforce `MODULE` xor `FAMILY_LEVEL` shape and AND semantics. Syllabus has one non-contradictory Specialty resolution path. Running Class effective changes preserve materialized Session history. Exclusions implement the exact Calendar Exclusion v1 persistence, scope, half-open local-date, and archive contracts above. Do not persist projections absent measured need and later approval.
