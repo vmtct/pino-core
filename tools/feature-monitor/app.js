@@ -292,6 +292,7 @@ function matchesView(row) {
   const haystack = [
     row.featureCode, row.featureId, row.title, row.domain, row.readinessStatus, row.implementationStatus,
     row.recordedCare?.branch, row.recordedCare?.repo, row.nextAction, row.useCase?.purpose, row.useCase?.audience,
+    ...(row.packetPrs ?? []).flatMap((packet) => [packet.code, packet.repo, packet.number, packet.number ? "#" + packet.number : null, packet.packetStatus, packet.mergeState]),
     ...(row.useCase?.actors ?? []), ...(row.useCase?.flow ?? []), ...(row.useCase?.outcomes ?? []),
   ].filter(Boolean).join(" ").toLowerCase();
   return haystack.includes(view.query);
@@ -388,16 +389,26 @@ function renderDeliveryDetail(row) {
   if (row.attentionReasons?.length) appendDetailPair(list, "Attention", row.attentionReasons.join(", "));
   if (row.recordedCare) {
     appendDetailPair(list, "Care", (row.recordedCare.projectCode ?? "-") + " / " + (row.recordedCare.state ?? "UNKNOWN"));
-    if (row.recordedCare.repo || row.recordedCare.branch) appendDetailPair(list, "Branch", (row.recordedCare.repo ?? "") + (row.recordedCare.branch ? " / " + row.recordedCare.branch : ""));
+    if (row.recordedCare.repo || row.recordedCare.branch) appendDetailPair(list, "Care branch", (row.recordedCare.repo ?? "") + (row.recordedCare.branch ? " / " + row.recordedCare.branch : ""));
     if (row.recordedCare.lastHeartbeatAt) appendDetailPair(list, "Heartbeat", formatAge(row.recordedCare.lastHeartbeatAt));
   }
   section.append(list);
+  if (row.packetPrs?.length) section.append(renderPacketList(row.packetPrs));
   return section;
 }
 
 function renderEvidenceCompact(row) {
   const wrap = element("div", "compact-evidence");
-  if (row.pr) {
+  if (row.packetPrs?.length) {
+    const merged = row.packetPrs.filter(packetMerged).length;
+    const open = row.packetPrs.filter((packet) => packet.state === "open").length;
+    const parts = [row.packetPrs.length + " packets"];
+    if (merged) parts.push(merged + " merged");
+    if (open) parts.push(open + " open");
+    wrap.append(element("span", "packet-summary", parts.join(" · ")));
+    const ci = aggregatePacketCi(row.packetPrs);
+    if (ci !== "NONE") wrap.append(statusCode(ci, "ci"));
+  } else if (row.pr) {
     const link = element("a", "table-link", "#" + row.pr.number);
     link.href = row.pr.url; link.target = "_blank"; link.rel = "noreferrer";
     wrap.append(link, statusCode(row.pr.ci?.state ?? "UNKNOWN", "ci"));
@@ -407,6 +418,31 @@ function renderEvidenceCompact(row) {
     wrap.append(element("span", "table-muted", "-"));
   }
   return wrap;
+}
+
+function renderPacketList(packets) {
+  const section = element("section", "packet-section");
+  section.append(element("span", "use-case-label", "Delivery packets"));
+  const list = element("div", "packet-list");
+  for (const packet of packets) {
+    const row = element("div", "packet-row");
+    const identity = element("div", "packet-identity");
+    identity.append(element("strong", "", packet.code ?? "Packet"), element("span", "", packet.repo ?? "-"));
+    const link = element("a", "table-link", "#" + packet.number);
+    link.href = packet.url; link.target = "_blank"; link.rel = "noreferrer";
+    const state = element("span", "packet-state" + (packetMerged(packet) ? " is-merged" : ""), packetMerged(packet) ? "MERGED" : String(packet.state ?? packet.mergeState ?? "UNKNOWN").toUpperCase());
+    row.append(identity, link, state, statusCode(packet.ci?.state ?? "UNKNOWN", "ci"));
+    list.append(row);
+  }
+  section.append(list);
+  return section;
+}
+
+function packetMerged(packet) { return Boolean(packet?.merged) || packet?.mergeState === "MERGED"; }
+function aggregatePacketCi(packets) {
+  const states = new Set((packets ?? []).map((packet) => packet?.ci?.state ?? "UNKNOWN"));
+  for (const state of ["FAIL", "PENDING", "UNKNOWN", "PASS", "NONE"]) if (states.has(state)) return state;
+  return "NONE";
 }
 
 function statusCode(value, kind) {

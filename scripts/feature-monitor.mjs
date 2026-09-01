@@ -102,11 +102,16 @@ async function buildSnapshot() {
   }
 
   const prRefs = [];
-  for (const record of careByFeature.values()) {
-    const repo = normalizeRepo(record.repo);
-    if (!repo || !record.prNumber) continue;
-    const key = `${repo}#${record.prNumber}`;
-    if (!prRefs.some((item) => item.key === key)) prRefs.push({ key, repo, prNumber: Number(record.prNumber) });
+  const addPrRef = (repoValue, prNumberValue) => {
+    const repo = normalizeRepo(repoValue);
+    const prNumber = Number(prNumberValue);
+    if (!repo || !Number.isInteger(prNumber) || prNumber <= 0) return;
+    const key = `${repo}#${prNumber}`;
+    if (!prRefs.some((item) => item.key === key)) prRefs.push({ key, repo, prNumber });
+  };
+  for (const record of careByFeature.values()) addPrRef(record.repo, record.prNumber);
+  for (const checkpoint of checkpoints.values()) {
+    for (const packet of Object.values(checkpoint.packets ?? {})) addPrRef(packet?.repo, packet?.prNumber);
   }
 
   const prEvidenceByKey = new Map();
@@ -164,7 +169,7 @@ async function buildSnapshot() {
           : "UNAVAILABLE";
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 3,
     generatedAt: new Date().toISOString(),
     cacheAgeMs: 0,
     authority: {
@@ -220,6 +225,8 @@ async function fetchPrEvidence(repo, prNumber) {
     repo,
     number: Number(prNumber),
     state: String(pr?.state ?? "unknown").toLowerCase(),
+    merged: Boolean(pr?.merged_at),
+    mergedAt: pr?.merged_at ?? null,
     draft: Boolean(pr?.draft),
     url: pr?.html_url ?? `https://github.com/${repo}/pull/${prNumber}`,
     branch: pr?.head?.ref ?? null,

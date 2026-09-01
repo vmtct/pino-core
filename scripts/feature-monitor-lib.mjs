@@ -59,8 +59,9 @@ export function selectPlanningProject({ feature, careRecord, projectConfig }) {
 
 export function monitorAttentionReasons(row, recordedCare, prEvidence) {
   const reasons = [...(row.blockers ?? [])];
+  const prs = rowPrEvidence(row, prEvidence);
   if (recordedCare?.state === "STALE") reasons.push("STALE_CARE");
-  if (prEvidence?.ci?.state === "FAIL") reasons.push("CI_FAILURE");
+  if (prs.some((pr) => pr?.ci?.state === "FAIL")) reasons.push("CI_FAILURE");
   if (recordedCare?.state === "ACTIVE" && prEvidence?.state && prEvidence.state !== "open") {
     reasons.push("CARE_PR_NOT_OPEN");
   }
@@ -81,9 +82,11 @@ export function summarizeRows(rows) {
     if (row.activity?.active) summary.active += 1;
     if (row.implementationStatus === "PARTIAL" || row.readinessStatus === "IMPLEMENTING") summary.implementing += 1;
     if ((row.attentionReasons ?? []).length) summary.attention += 1;
-    if (row.pr?.state === "open") summary.openPrs += 1;
-    if (row.pr?.ci?.state === "FAIL") summary.ciFail += 1;
-    if (row.pr?.ci?.state === "PENDING") summary.ciPending += 1;
+    for (const pr of rowPrEvidence(row)) {
+      if (pr?.state === "open") summary.openPrs += 1;
+      if (pr?.ci?.state === "FAIL") summary.ciFail += 1;
+      if (pr?.ci?.state === "PENDING") summary.ciPending += 1;
+    }
   }
   return summary;
 }
@@ -236,8 +239,18 @@ function truncateText(value, maxChars) {
 
 export function buildActivity(row) {
   const activeCare = row.recordedCare?.state === "ACTIVE";
-  const livePr = row.pr?.state === "open";
+  const livePr = rowPrEvidence(row).some((pr) => pr?.state === "open");
   const partial = row.implementationStatus === "PARTIAL" || row.readinessStatus === "IMPLEMENTING";
   const openGate = Boolean(row.checkpoint?.nextGate && row.checkpoint.nextGate !== "CLOSED");
   return { active: activeCare || livePr || partial || openGate, activeCare, livePr, partial, openGate };
+}
+
+function rowPrEvidence(row, extraPr = null) {
+  const byKey = new Map();
+  for (const pr of [row?.pr, ...(row?.packetPrs ?? []), extraPr]) {
+    if (!pr) continue;
+    const key = pr.repo && pr.number ? pr.repo + "#" + pr.number : "anonymous:" + byKey.size;
+    if (!byKey.has(key)) byKey.set(key, pr);
+  }
+  return [...byKey.values()];
 }

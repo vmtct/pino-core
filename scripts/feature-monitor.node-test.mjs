@@ -91,6 +91,38 @@ test("explicit release checkpoint evidence can close production gates without in
   assert.deepEqual(result.missing, []);
 });
 
+test("packet PR evidence aggregates cross-repo delivery without double-counting care PR", () => {
+  const row = {
+    implementationStatus: "PARTIAL",
+    readinessStatus: "IMPLEMENTING",
+    checkpoint: { nextGate: "F0_STAGING" },
+    recordedCare: { state: "ACTIVE" },
+    pr: { repo: "vmtct/pino-core", number: 449, state: "closed", merged: true, ci: { state: "PASS" } },
+    packetPrs: [
+      { repo: "vmtct/pino-core", number: 449, state: "closed", merged: true, ci: { state: "PASS" } },
+      { repo: "vmtct/pino-team-os", number: 267, state: "open", merged: false, ci: { state: "PENDING" } },
+      { repo: "vmtct/pino-web", number: 75, state: "closed", merged: true, ci: { state: "PASS" } },
+    ],
+    attentionReasons: [],
+  };
+  row.activity = buildActivity(row);
+  assert.equal(row.activity.livePr, true);
+  assert.deepEqual(summarizeRows([row]), {
+    total: 1,
+    active: 1,
+    implementing: 1,
+    attention: 0,
+    openPrs: 1,
+    ciFail: 0,
+    ciPending: 1,
+  });
+});
+
+test("packet CI failure contributes attention even when care PR is green", () => {
+  const row = { blockers: [], packetPrs: [{ repo: "vmtct/pino-web", number: 75, ci: { state: "FAIL" } }] };
+  assert.deepEqual(monitorAttentionReasons(row, { state: "ACTIVE" }, { state: "open", ci: { state: "PASS" } }), ["CI_FAILURE"]);
+});
+
 test("canonical use case stays derived from explicit spec sections", () => {
   const markdown = [
     "# Example",
