@@ -292,7 +292,6 @@ function runCodexReview({ candidateDir, authorityDir, prompt, codexVersion, code
     "-C", candidateDir,
     "--add-dir", authorityDir,
     "review",
-    "--uncommitted",
     "-",
   ], {
     input: prompt,

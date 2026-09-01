@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildAuditPrompt,
@@ -69,6 +70,12 @@ test("start snapshot fails closed when canonical remote evidence is missing or m
   assert.deepEqual(validateAuditStartSnapshot({ ...base, authorityMainSha: "d".repeat(40) }), ["CORE_AUTHORITY_SNAPSHOT_MISMATCH"]);
 });
 
+
+test("custom Codex review relies on synthetic exact-diff scope rather than mutually-exclusive scope flags", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.match(source, /"review",\s*"-"/);
+  assert.doesNotMatch(source, /"review",\s*"--uncommitted"/);
+});
 
 test("Codex launcher avoids Windows .cmd shell execution", () => {
   assert.deepEqual(resolveCodexLauncher({ platform: "win32", nodeExecPath: "C:/node/node.exe", npxCliPath: "C:/node/node_modules/npm/bin/npx-cli.js" }), { executable: "C:/node/node.exe", prefixArgs: ["C:/node/node_modules/npm/bin/npx-cli.js"] });

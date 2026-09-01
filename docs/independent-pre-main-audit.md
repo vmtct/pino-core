@@ -58,6 +58,8 @@ Before an authoritative PRE-MAIN audit:
 
 The canonical runner uses a disposable synthetic review workspace for portability. It checks out the exact candidate contents, moves synthetic `HEAD` to the recorded merge-base, marks added candidate files intent-to-add, and proves the resulting uncommitted diff is equivalent to the immutable candidate before and after Codex runs. Synthetic `HEAD` is therefore an implementation detail of the review engine, not the candidate identity.
 
+Because Codex CLI scoped review flags (`--uncommitted`, `--base`, `--commit`) are mutually exclusive with custom review instructions in the pinned CLI family, governance-specific passes use a bare custom `codex review` against this synthetic exact-diff workspace. The workspace equivalence proof, not a Codex scope flag, is the authoritative scope lock.
+
 When a platform supports direct exact-head read-only inspection reliably, an equivalent detached exact-head reviewer is also valid. Exact-diff proof is the required invariant.
 
 ## Auditor authority and isolation
