@@ -64,7 +64,16 @@ Require:
 
 `PLT-OPEN-STUDIO`, `PLT-SYLLABUS`, `PLT-DELIVERY`, `PLT-PARTICIPATION`, and `TPP-ENR` remain separate owning modules. The integration may introduce a narrow orchestration/service seam in Core, but it must consume owner services/contracts and must not import or mutate foreign persistence directly.
 
-This handoff authorizes exactly one additive change inside the TPP-ENR owner module for this integration: extend the canonical create-DRAFT application/repository contract with optional `creationSource`, an owner-level source replay/lookup, and atomic source persistence. That code remains TPP-ENR authority; TPP-OS orchestration calls the application service and never imports the Toppi repository. Web and Team consume bounded Core transports only.
+This handoff authorizes the following owner-owned extensions and no others:
+
+- **PLT-DELIVERY:** extend canonical `Session` persistence/application contracts with the explicit `HOUSE_PATH | OPEN_STUDIO_DISCOVERY` union. The owner service creates/reads discovery Sessions, validates exact shared Syllabus publication/owner through a catalog port, and exposes a discriminated projection. TPP-OS/Open Studio never insert/update `sessions` directly.
+- **PLT-OPEN-STUDIO:** extend Listing persistence/application contracts to branch on the Delivery Session union. `HOUSE_PATH` keeps the existing required legacy `syllabusId`; `OPEN_STUDIO_DISCOVERY` forbids a legacy syllabus ID and inherits `learningSyllabusVersionId` from Session. Create/publish/read validate through owner ports; TPP-OS never inserts/updates `open_studio_listings` directly.
+- **PLT-PARTICIPATION:** extend first-PRESENT promotion, direct `EXPLORE` Booking PRESENT, Attendance outcome correction, day-of roster/Arrival Desk projection, and TOS resource resolution to branch only on the persisted Session union. Discovery creates shared Student/Guardian/Visit/Participation/Attendance but no House Membership/Diary/Learning Owner; House behavior remains unchanged.
+- **TPP-ENR:** extend the canonical create-DRAFT application/repository contract with optional `creationSource`, owner-level source replay/lookup, and atomic source persistence.
+
+The Delivery read contract must be a discriminated union equivalent to: `HOUSE_PATH { pathProgramId, learningSyllabusVersionId: null } | OPEN_STUDIO_DISCOVERY { pathProgramId: null, learningSyllabusVersionId }`. Caller-supplied context kind, Path, or Syllabus IDs never establish authority; Core re-resolves persisted Session/curriculum truth. Web and Team consume bounded Core transports only.
+
+TPP-OS invokes the Delivery owner command equivalent to `createOpenStudioDiscoverySession({ centerId, learningSpaceId, localDate, scheduledStartsLocal, scheduledEndsLocal, learningSyllabusVersionId, optimalConcurrentCapacity, hardConcurrentCapacity, replay })`; the command itself fixes `OPEN_STUDIO_DISCOVERY`, resolves timezone/catalog owner, and owns receipt/audit. TPP-OS is not allowed to build an INSERT statement or pass `pathProgramId = null` as a workaround to a House-only service.
 
 ## Canonical model and contracts
 
@@ -91,6 +100,12 @@ A Toppi discovery Listing is recognized only when:
 Do not add duplicate `toppi_program_id` fields or invent a Program UUID. Resolve the stable ProgramCode from Syllabus authority and validate it through the TPP-ENR domain contract.
 
 Public projection may expose only bounded non-sensitive fields such as discovery kind, public Program label, Listing/session timing, availability state, and public copy/media already authorized by owning surfaces.
+
+Public Open Studio projection must branch by Session mode. `HOUSE_PATH` keeps the current Path projection. `OPEN_STUDIO_DISCOVERY` must not call `PathProgramService`, expose a fake Path, or require `pathProgramId`; its public Program label/context comes only from the resolved shared Syllabus owner + TPP-ENR ProgramCode mapping. The existing public acquisition mutation remains the same bounded Registration + hard-capacity admission contract.
+
+House member/home/Pass opportunity readers are `HOUSE_PATH`-only in F0 and must filter out `OPEN_STUDIO_DISCOVERY` listings before Path/Pass evaluation. Monthly Path and Bring-a-Friend Pass claims therefore cannot reserve a Toppi discovery Listing in F0. For an already-canonical Student, an authorized staff flow may use the existing `PLT-PARTICIPATION` Booking contract with `bookingBasis = EXPLORE` and ordinary hard-capacity confirmation directly against the discovery Session; it must not manufacture a House Pass or House Membership relationship.
+
+On day-of TOS, discovery uses existing Reception/PINORIA participation authority only. Session/roster/Arrival projections must render with `pathProgramId=null`; authorization uses canonical `{centerId}` and existing `student.arrival.manage`, `session.participation.manage`, `session.attendance.submit`, and `session.roster.view`. `session.evidence.submit`, Learning Owner, Diary, and Toppi enrollment permissions/actions are absent for discovery. Public unresolved Registration first-PRESENT uses the PLT-PARTICIPATION discovery promotion branch; confirmed existing-Student discovery Booking PRESENT uses the dedicated owner settlement branch.
 
 A source participation becomes conversion-eligible only when Core can prove:
 
@@ -129,8 +144,9 @@ Required migration/order is:
 1. land/prove the PLT-SYLLABUS published exact-version + owner-resolution contract;
 2. under PLT-DELIVERY ownership, rebuild/extend `sessions` to add `session_context_kind` and `learning_syllabus_version_id`, preserving every current row/ID/reference as `HOUSE_PATH`, and permit null `path_program_id` only for the fully checked `OPEN_STUDIO_DISCOVERY` mode;
 3. under PLT-OPEN-STUDIO ownership, rebuild/extend `open_studio_listings` so legacy `syllabus_id` may be null only for a referenced `OPEN_STUDIO_DISCOVERY` Session; update create/publish/read validation to branch by Session mode while preserving all House triggers/service behavior;
-4. add the TPP-ENR-owned `toppi_enrollment_creation_sources` table and `creationSource` seam;
-5. only after 1-4 are verified may TPP-OS orchestration, public projection, and BO conversion consumers land.
+4. under PLT-PARTICIPATION ownership, add the discovery-safe roster/TOS resource + first-PRESENT/direct-Booking/correction branches with no schema-owned duplicate and prove House promotion/Diary regressions;
+5. add the TPP-ENR-owned `toppi_enrollment_creation_sources` table and `creationSource` seam;
+6. only after 1-5 are verified may TPP-OS orchestration, public projection, and BO conversion consumers land.
 
 No existing House Session/Listing is reclassified or backfilled to shared catalog IDs by this slice. No production mutation is authorized by this handoff.
 
@@ -205,10 +221,16 @@ Core:
 
 - a `TOPPI_PROGRAM` published shared Syllabus can materialize an `OPEN_STUDIO_DISCOVERY` Session with no House Path/Running Class and a bounded hard-capacity snapshot;
 - that discovery Session can publish an Open Studio Listing with no legacy `syllabus_id`;
+- discovery public DTO does not resolve or expose a House Path and derives the public Program context only from shared Syllabus owner / ProgramCode;
+- House member/home/Pass opportunity readers exclude `OPEN_STUDIO_DISCOVERY`; Monthly Path and Bring-a-Friend Pass claim paths fail closed for that mode;
+- an authorized existing Student `EXPLORE` Booking can confirm through PLT-PARTICIPATION against discovery Session hard capacity without creating a Pass/House Membership;
 - valid Toppi Syllabus owner resolves a discovery Listing;
 - non-Toppi Syllabus never resolves as Toppi discovery;
-- Registration/Booking -> hard-capacity admission -> `EXPLORE` Participation -> qualifying Attendance succeeds against the discovery Session using the existing `session_id` contracts, with no House Subscription/Enrollment and no Toppi paid-learning state;
-- all existing `HOUSE_PATH` Session/Open Studio Listing tests remain unchanged/green;
+- public Registration -> hard-capacity admission -> TOS first-PRESENT creates shared Student/active Guardian + Visit + `EXPLORE` Participation + Attendance, with no House Membership/Diary/Learning Owner and no Toppi paid-learning state;
+- confirmed existing-Student `EXPLORE` Booking -> hard-capacity admission -> discovery PRESENT settlement succeeds with no Pass/Membership/Diary;
+- discovery day/roster/Arrival projection carries null House Path and Center-scoped authorization; Path-only grants do not authorize it; evidence/Learning Owner endpoints deny discovery;
+- discovery Attendance correction remains diary-free while House correction retains diary coupling;
+- all existing `HOUSE_PATH` Session/Open Studio/Participation promotion/Diary tests remain unchanged/green;
 - public registration creates no Enrollment;
 - ABSENT/no-show/nonqualifying source is not conversion-eligible;
 - PRESENT qualifying source becomes eligible only with canonical Student + active Guardian;
@@ -245,7 +267,7 @@ Merge order is PLT-SYLLABUS contract first, then PLT-DELIVERY discovery-Session 
 
 ## Implementation stop conditions
 
-Stop rather than invent behavior if implementation would require a fake House Path/Running Class, a paid-learning `ToppiSession`, a second discovery occurrence aggregate, or a broader House Syllabus consumer cutover; if Syllabus cannot resolve a canonical TPP-ENR ProgramCode, conversion would require fake Student/Guardian identity, `TPP-ENR` lacks the bounded atomic create-DRAFT + creationSource seam defined by its parent spec, implementation would require TPP-OS to write Toppi tables directly or append correctness-critical lineage after Enrollment commit, existing Open Studio Registration/capacity contracts cannot represent the discovery participation safely, or implementation would require a TOS conversion action / permission widening not authorized by ADR 0039.
+Stop rather than invent behavior if implementation would require a fake House Path/Running Class, a paid-learning `ToppiSession`, a second discovery occurrence aggregate, a House Membership/Classroom Diary solely to make discovery Attendance work, or a broader House Syllabus consumer cutover; if Syllabus cannot resolve a canonical TPP-ENR ProgramCode, conversion would require fake Student/Guardian identity, `TPP-ENR` lacks the bounded atomic create-DRAFT + creationSource seam defined by its parent spec, implementation would require TPP-OS to write Toppi tables directly or append correctness-critical lineage after Enrollment commit, existing Open Studio Registration/capacity contracts cannot represent the discovery participation safely, or implementation would require a TOS conversion action / permission widening not authorized by ADR 0039.
 
 ## Definition of Done
 

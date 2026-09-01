@@ -30,6 +30,8 @@ Every pre-existing Session is `HOUSE_PATH` and retains its current required `pat
 
 The discovery Session remains Delivery authority for Center, local/UTC time, Learning Space, lifecycle, and dated hard-capacity state. Registration/Booking, `EXPLORE` Participation, and qualifying Attendance continue to reference that ordinary canonical `session_id` through `PLT-PARTICIPATION`. No Subscription, House Enrollment, Service Unit, Toppi Enrollment, Toppi LevelPackage, `ToppiSession`, or Toppi-native Attendance may be created merely to represent discovery.
 
+For pre-canonical discovery Registration, `PLT-PARTICIPATION` owns a bounded first-PRESENT promotion branch selected from persisted Session context. `HOUSE_PATH` keeps the existing Student + Guardian + Free House Membership + Visit + Attendance + Classroom Diary/Learning Owner semantics. `OPEN_STUDIO_DISCOVERY` resolves/creates shared Student + active Guardian, links the Registration, opens/reuses the Center Visit, and commits `EXPLORE` Participation + `PRESENT` Attendance atomically, but creates no House Membership, no Classroom Diary, and no Session Learning Owner. The discovery Syllabus is acquisition/program provenance only; no Toppi Level/Service Unit/competency evidence is produced.
+
 This is a bounded consumer-compatibility extension, not a general Session ontology merge. Toppi recurring paid learning remains Toppi-native as defined by TPP-ENR.
 
 ### 3. Toppi retains Toppi learning and enrollment authority
@@ -102,7 +104,7 @@ Rejected. Surface applicability is canonical authorization metadata. TOS support
 3. `TPP-ENR` is the sole Toppi Enrollment/Level/Service Unit authority.
 4. Shared Open Studio discovery does not make Toppi recurring learning a Platform domain.
 5. Program provenance is server-resolved from canonical published Syllabus ownership using the stable TPP-ENR `ToppiProgramCode` owner key.
-6. Toppi child discovery uses only a `PLT-DELIVERY` `OPEN_STUDIO_DISCOVERY` Session with no House Path and no Toppi paid-learning state.
+6. Toppi child discovery uses only a `PLT-DELIVERY` `OPEN_STUDIO_DISCOVERY` Session with no House Path and no Toppi paid-learning state; its first PRESENT promotion creates shared Student/Guardian + Visit/Participation/Attendance but no House Membership or Classroom Diary.
 7. Successful conversion has one atomic TPP-ENR commit boundary that includes creation-source lineage; no post-enrollment correctness write is required from TPP-OS.
 8. No direct cross-domain table writes are authorized.
 9. F0 conversion is BO-only under existing permission surface applicability.

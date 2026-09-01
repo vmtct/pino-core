@@ -26,7 +26,7 @@ Doctrine:
 
 ## Boundary
 
-This feature owns pre-canonical Registration participation, discretionary Booking, participation-basis decisions, canonical Attendance, Student Visit, Classroom Diary obligation, accountable Learning Owner linkage, and the first qualifying Attendance promotion orchestration into Student/Guardian/Free House Membership.
+This feature owns pre-canonical Registration participation, discretionary Booking, participation-basis decisions, canonical Attendance, Student Visit, Classroom Diary obligation where the Session is qualifying learning delivery, accountable Learning Owner linkage for those learning Sessions, and first qualifying Attendance promotion orchestration. Existing `HOUSE_PATH` promotion resolves Student/Guardian/Free House Membership; a separately approved `OPEN_STUDIO_DISCOVERY` Session may use the bounded shared-child promotion branch below without creating House product state.
 
 It does not own Parent authentication, Subscription/Service Unit ledger, recurring Enrollment, occurrence projection/Session lifecycle, Open Studio Pass issuance, Journey progression, Workforce timekeeping, payment/refund accounting, or Policy Center persistence.
 
@@ -37,7 +37,9 @@ It does not own Parent authentication, Subscription/Service Unit ledger, recurri
 - A Registration may originate publicly, from an authenticated Parent for a sibling/guest, from Bring-a-Friend sponsorship, or another approved campaign/operational lane.
 - Authenticated origin does not make the intended participant an existing authorized Student and must not fake the current Student identity.
 - Confirmation or check-in does not create Student, Guardian, House Membership, or Attendance.
-- The first qualifying attended learning Session may atomically resolve/create Student Profile, establish the Guardian relationship, and create Free House Membership under the commercial-spine contract.
+- For `HOUSE_PATH`, the first qualifying attended learning Session may atomically resolve/create Student Profile, establish the Guardian relationship, and create Free House Membership under the commercial-spine contract.
+- For a separately approved `OPEN_STUDIO_DISCOVERY` Session, first `PRESENT` may atomically resolve/create the shared Student Profile, establish/reuse the active Guardian relationship, link the source Registration, open/reuse the Center Visit, and create `EXPLORE` Participation + canonical Attendance. It MUST NOT create House Membership, Subscription/Enrollment, Service Unit, Classroom Diary, Session Learning Owner, Toppi Enrollment/LevelPackage, or Toppi-native Attendance.
+- Promotion branch is derived server-side from persisted Delivery Session context; clients cannot select `HOUSE_PATH` vs `OPEN_STUDIO_DISCOVERY`.
 - No-show/non-participation does not promote identity or Membership. No automatic Trial is created.
 
 ## Participation basis and access decision
@@ -86,7 +88,7 @@ This explanation is authoritative domain evidence, not a frontend label or gener
 
 ## Student Visit
 
-`StudentVisit` is one physical House-presence interval:
+`StudentVisit` is one physical Center-presence interval for the canonical shared StudentProfile; Visit by itself does not establish House Membership or paid-learning state:
 
 `CHECKED_IN -> CHECKED_OUT`
 
@@ -98,8 +100,9 @@ This explanation is authoritative domain evidence, not a frontend label or gener
 
 ## Classroom Diary and Learning Owner
 
-- Every qualifying learning participation, regardless of Free/Premium/Specialty, Pass, payment, campaign, or exception source, produces one canonical Attendance and one Classroom Diary obligation/record.
-- Each qualifying Session has exactly one accountable Learning Owner for diary completion and learning-delivery accountability.
+- Every qualifying `HOUSE_PATH` learning participation, regardless of Free/Premium/Specialty, Pass, payment, campaign, or exception source, produces one canonical Attendance and one Classroom Diary obligation/record.
+- `OPEN_STUDIO_DISCOVERY` is explicitly a discovery participation context, not canonical House or Toppi learning-delivery evidence. It produces canonical Participation/Attendance but no Classroom Diary and no Session Learning Owner. The shared Syllabus version remains bounded acquisition/program provenance only.
+- Each qualifying `HOUSE_PATH` learning Session has exactly one accountable Learning Owner for diary completion and learning-delivery accountability.
 - Learning Owner is a canonical Workforce StaffMember relationship, not a job-title authorization shortcut.
 - Classroom Diary records the bounded learner/session delivery account required by the learning domain. It is not raw audit, Workforce timekeeping, generalized notes, Journey mastery, or unrestricted child data.
 - Diary completion/correction must retain author, accountable owner, Session/Student, occurrence time, record time, version/reason, and visibility classification.
@@ -141,9 +144,9 @@ Implementation must guarantee:
 - exactly one normal commercial settlement for one qualifying participation source;
 - final hard-capacity admission and discretionary hold/confirmation are database-authoritative;
 - no current-Student mutation through a sibling/guest Registration;
-- qualifying promotion creates Student/Guardian/Free House Membership at most once and atomically with trusted evidence/provenance;
+- promotion is mode-safe and atomic: `HOUSE_PATH` creates/reuses Student/Guardian/Free House Membership, while `OPEN_STUDIO_DISCOVERY` creates/reuses Student/Guardian only and can never create House Membership;
 - check-in cannot implicitly create Attendance;
-- every qualifying participation creates/enforces the Diary obligation without duplicating retries;
+- every qualifying `HOUSE_PATH` learning participation creates/enforces the Diary obligation without duplicating retries; discovery participation must never fabricate one;
 - correction appends/version-controls history and audit rather than erasing truth.
 
 Generic command receipts remain shared infrastructure. The legacy `command_receipt_registration_state` trigger must be removed/replaced before legacy Registration persistence is retired.
@@ -163,8 +166,8 @@ Audit records actor/system source, Student or Registration, Session, participati
 - Attendance is exactly PRESENT/ABSENT and unique per Student x Session;
 - confirmation/check-in is not Attendance;
 - Visit and Attendance are separate;
-- every qualifying participation gets Attendance and Classroom Diary;
-- one accountable Learning Owner per qualifying Session;
+- every qualifying `HOUSE_PATH` learning participation gets Attendance and Classroom Diary; `OPEN_STUDIO_DISCOVERY` gets Attendance with no Diary;
+- one accountable Learning Owner per qualifying `HOUSE_PATH` learning Session; discovery has none;
 - no automatic Trial.
 
 ### `POLICY`
@@ -230,9 +233,9 @@ COMPLETE at product-contract level. Stable failure families, correlation, privac
 - access decisions explain identity, basis, commercial consequence, and capacity consequence;
 - Attendance is PRESENT/ABSENT and unique per Student x Session;
 - check-in/out creates Visit truth but not Attendance;
-- qualifying participation produces Attendance and Classroom Diary;
-- exactly one Learning Owner is accountable per qualifying Session;
-- qualifying first Attendance can atomically promote Student/Guardian/Free House Membership without Trial;
+- qualifying `HOUSE_PATH` learning participation produces Attendance and Classroom Diary; bounded `OPEN_STUDIO_DISCOVERY` produces Attendance with no Diary;
+- exactly one Learning Owner is accountable per qualifying `HOUSE_PATH` learning Session; discovery has none;
+- qualifying first Attendance atomically follows persisted Session context: House promotion may create Free House Membership, discovery promotion must not; neither creates Trial;
 - retries/concurrency cannot duplicate attendance, settlement, promotion, or diary obligations.
 
 ## Non-goals
@@ -262,8 +265,8 @@ Current learner/delivery rows are disposable in the later approved rebase. Audit
 - `SessionParticipation` basis is `RECURRING | EXPLORE | MAKE_UP | PAID_EXTRA | CAMPAIGN_EVENT | AUTHORIZED_EXCEPTION | OCCURRENCE_SWAP | ADVANCE_UNIT | RENEWAL_GRACE`. Expected recurring rosters derive from Enrollment and are not pre-materialized.
 - Attendance is exactly `PRESENT | ABSENT` with optional late/left-early/note and uniqueness by Student/Session.
 - At most one Visit is open per Student/Center; one Visit may span multiple Sessions and check-in creates no Attendance.
-- Every PRESENT qualifying learning participation creates one Diary obligation/record; ABSENT creates no fabricated narrative. One accountable Learning Owner exists per qualifying Session. Core now materializes that authority in `session_learning_owners`; Diary writes derive the canonical owner from Session, while caller-supplied `learningOwnerStaffId` is compatibility evidence only and cannot choose ownership.
-- First qualifying Registration Attendance atomically resolves identity, Student, Guardian, Participation, Attendance, Membership, Visit, and Diary obligation with source Registration provenance.
+- Every PRESENT qualifying `HOUSE_PATH` learning participation creates one Diary obligation/record; ABSENT creates no fabricated narrative. One accountable Learning Owner exists per qualifying House learning Session. Core now materializes that authority in `session_learning_owners`; Diary writes derive the canonical owner from Session, while caller-supplied `learningOwnerStaffId` is compatibility evidence only and cannot choose ownership. `OPEN_STUDIO_DISCOVERY` is excluded from Learning Owner/Diary materialization.
+- First qualifying Registration Attendance is a server-resolved union. House mode atomically resolves identity, Student, Guardian, Participation, Attendance, Membership, Visit, and Diary obligation. Discovery mode atomically resolves identity, Student, Guardian, Registration linkage, Visit, `EXPLORE` Participation, and Attendance only; result/replay returns `houseMembershipId=null` and `diaryId=null`.
 
 ## Related implementation authority
 

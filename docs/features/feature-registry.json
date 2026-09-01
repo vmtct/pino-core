@@ -1098,7 +1098,10 @@
       ],
       "featureCode": "PLT-PARTICIPATION",
       "domain": "PLATFORM",
-      "featureKind": "PRODUCT_CAPABILITY"
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
     },
     {
       "featureId": "open-studio-plg",
@@ -1546,7 +1549,8 @@
         "docs/features/approved/toppi-enrollment-management.md",
         "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md",
         "docs/features/approved/delivery-occurrence-capacity.md",
-        "docs/features/approved/shared-learning-syllabus-catalog.md"
+        "docs/features/approved/shared-learning-syllabus-catalog.md",
+        "docs/features/approved/participation-attendance-visit-diary.md"
       ],
       "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/toppi-open-studio-acquisition-runtime-handoff-v1.md",
@@ -1593,9 +1597,10 @@
         "delivery-occurrence-capacity",
         "learning-syllabus-catalog",
         "open-studio-plg",
+        "participation-attendance-visit-diary",
         "toppi-enrollment-management"
       ],
-      "scopeNote": "Integration slice only. PLT-DELIVERY owns the bounded OPEN_STUDIO_DISCOVERY Session compatibility mode; PLT-SYLLABUS owns exact published curriculum identity; PLT-OPEN-STUDIO/PLT-PARTICIPATION own discovery Listing/Registration/Attendance; TPP-ENR owns Toppi Enrollment/Level/Service Unit state."
+      "scopeNote": "Integration slice only. PLT-DELIVERY owns the bounded OPEN_STUDIO_DISCOVERY Session compatibility mode; PLT-SYLLABUS owns exact published curriculum identity; PLT-OPEN-STUDIO owns discovery Listing/PLG semantics; PLT-PARTICIPATION owns Registration/Booking/Visit/Attendance and the bounded discovery first-PRESENT promotion branch; TPP-ENR owns Toppi Enrollment/Level/Service Unit state."
     },
     {
       "featureCode": "PLT-ENTRY",

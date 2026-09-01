@@ -33,6 +33,8 @@ This slice composes `PLT-OPEN-STUDIO`, `PLT-SYLLABUS`, `PLT-DELIVERY`, `PLT-PART
 
 For TPP-OS discovery occurrence identity, `PLT-DELIVERY` owns the bounded `OPEN_STUDIO_DISCOVERY` Session compatibility mode from ADR 0039. That Session has no House Path/Running Class and binds one exact published shared Syllabus version; it is a discovery/physical-capacity occurrence only and is never a TPP-ENR paid-learning `ToppiSession`. Open Studio Listing and Participation continue to reference its ordinary canonical `session_id`.
 
+`PLT-PARTICIPATION` owns the matching day-of discovery branch. A pre-canonical confirmed Registration first `PRESENT` may atomically resolve/create shared StudentProfile + active GuardianRelationship, link the Registration, open/reuse the Center StudentVisit, and create `EXPLORE` SessionParticipation + canonical Attendance. Unlike `HOUSE_PATH`, discovery creates no House Membership, Classroom Diary, Session Learning Owner, Subscription/Enrollment, Service Unit, Toppi Enrollment/LevelPackage, or Toppi-native Attendance. For an already-canonical Student, a confirmed `EXPLORE` Booking may settle discovery `PRESENT` through the same Participation authority without a Pass/Membership/Diary. The branch is selected from persisted Session context, never client input.
+
 `TPP-ENR` remains canonical for Toppi Enrollment, Program/Level placement, LevelPackage, Service Units, DeliverySlot placement, progression, completion, and renewal.
 
 This slice owns only:
@@ -115,7 +117,7 @@ COMPLETE. Discovery Registration/Booking/Attendance keep their existing lifecycl
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
-COMPLETE. One qualifying source participation may create at most one canonical Toppi enrollment cycle through this integration. TPP-ENR atomically owns the unique opaque creation-source link together with Enrollment/Package/+12/receipt/audit; TPP-OS performs no correctness-critical post-commit write. Retries return the prior conversion result; changed-payload or reused-source conflicts fail closed.
+COMPLETE. Discovery first-PRESENT settlement is itself mode-safe and atomic under PLT-PARTICIPATION: shared Student/Guardian/Visit/EXPLORE Participation/Attendance commit together without House Membership/Diary. One qualifying source participation may then create at most one canonical Toppi enrollment cycle through this integration. TPP-ENR atomically owns the unique opaque creation-source link together with Enrollment/Package/+12/receipt/audit; TPP-OS performs no correctness-critical post-commit write. Retries return the prior canonical result at each owner boundary; changed-payload or reused-source conflicts fail closed.
 
 ### F5. Audit and Change Provenance
 
@@ -133,7 +135,7 @@ COMPLETE. Stable failures distinguish missing/nonqualifying discovery, invalid P
 
 - Toppi can appear as a child-learner Open Studio discovery opportunity without a separate trial/lead authority.
 - Public registration does not create Toppi Enrollment.
-- Qualifying Attendance can surface an explicit conversion candidate.
+- Qualifying discovery Attendance can establish/reuse canonical Student + active GuardianRelationship through the PLT-PARTICIPATION discovery branch without creating House Membership/Diary and can then surface an explicit conversion candidate.
 - Conversion requires canonical Student + active GuardianRelationship and server-resolved Toppi Program provenance.
 - Conversion delegates enrollment creation to `TPP-ENR` and is idempotent.
 - F0 conversion candidate/read and mutation are BO-only under existing Toppi permission surface applicability; no TOS conversion is authorized.
@@ -155,7 +157,7 @@ COMPLETE. Stable failures distinguish missing/nonqualifying discovery, invalid P
 
 ## Technical readiness
 
-`READY_FOR_IMPLEMENTATION` for a bounded F0 integration. Existing `PLT-OPEN-STUDIO`, shared Syllabus, Participation/Attendance, Member Authentication, Delivery capacity, and `TPP-ENR` contracts are prerequisites. Implementation must compose those contracts and must stop rather than add direct cross-domain table writes.
+`READY_FOR_IMPLEMENTATION` for a bounded F0 integration. Existing `PLT-OPEN-STUDIO`, shared Syllabus, Participation/Attendance, Member Authentication, Delivery capacity, and `TPP-ENR` contracts are prerequisites. This approval includes only the owner-owned bounded extensions documented by the F0 handoff: Delivery discovery Session mode, Open Studio discovery Listing mode, Participation discovery first-PRESENT/direct-Booking/day-of/correction branch, and TPP-ENR creationSource provenance. Implementation must compose those contracts and must stop rather than add direct cross-domain table writes or fabricate House learning state.
 
 ## Retirement condition
 

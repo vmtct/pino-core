@@ -98,7 +98,7 @@ Bring-a-Friend is a distinct Open Studio Pass class:
 - intended for a new guest;
 - may allow `KHAM_PHA`, `CAO_CAP`, or `CHUYEN_DE` under Policy.
 
-The guest remains Registration/pre-canonical until qualifying Attendance promotes Student/Guardian/Free House Membership. Sponsorship does not establish guardianship or authenticated Student authorization.
+The guest remains Registration/pre-canonical until qualifying Attendance invokes the canonical Session-context promotion branch. `HOUSE_PATH` promotes Student/Guardian/Free House Membership; separately approved `OPEN_STUDIO_DISCOVERY` promotes shared Student/Guardian only and must not create House Membership. Sponsorship does not establish guardianship or authenticated Student authorization.
 
 Sibling participation uses Registration for the actual sibling. It must not reuse or mutate the current Student identity merely because the Parent is authenticated.
 
@@ -109,7 +109,7 @@ Sibling participation uses Registration for the actual sibling. It must not reus
 - Pass reservation/consumption, participation confirmation, and temporary capacity admission must be transactionally consistent where applicable.
 - A temporary dated seat never sells or releases another Student's recurring Enrollment seat.
 - Hard capacity is authoritative. Pass availability or eligibility cannot bypass `HARD_BLOCKED`.
-- Booking confirmation/check-in does not create House Membership; qualifying Attendance may invoke the canonical promotion contract.
+- Booking confirmation/check-in does not create House Membership; qualifying Attendance may invoke the canonical persisted-Session-context promotion contract. Only `HOUSE_PATH` promotion may create Free House Membership; `OPEN_STUDIO_DISCOVERY` may not.
 
 ## Legacy exclusion
 
@@ -161,9 +161,9 @@ Generic command receipts remain shared infrastructure and must be decoupled from
 
 ## Audit and provenance
 
-Material events include Pass issue/reserve/consume/release/expiry/revocation where material, Bring-a-Friend sponsorship, eligibility/access decision where needed, Booking/Registration lifecycle through owning features, Specialty exposure, exception authorization, and qualifying identity/Membership promotion.
+Material events include Pass issue/reserve/consume/release/expiry/revocation where material, Bring-a-Friend sponsorship, eligibility/access decision where needed, Booking/Registration lifecycle through owning features, Specialty exposure, exception authorization, and qualifying identity promotion; House Membership promotion is recorded only for the `HOUSE_PATH` branch.
 
-Audit/provenance records actor/system source, owner/sponsor/intended participant reference, House/Path/experience/Specialty, Pass class, occurrence/Session, Policy/campaign version, capacity/commercial consequence, effective and record time, reason, and correlation ID. Public/member projections exclude unnecessary guest/child and internal policy data.
+Audit/provenance records actor/system source, owner/sponsor/intended participant reference, House/Path where applicable, experience/Specialty, Pass class where applicable, occurrence/Session, Policy/campaign version, capacity/commercial consequence, effective and record time, reason, and correlation ID. Public/member projections exclude unnecessary guest/child and internal policy data.
 
 ## Policy and configuration classification
 
@@ -204,7 +204,7 @@ Operational metrics should cover opportunity/eligibility decisions, Pass issuanc
 
 ### F1. Domain Authority and Canonical Identity
 
-COMPLETE. Open Studio owns Pass and PLG eligibility/exposure facts; canonical Student/Parent/House Membership/Subscription/Specialty/Path/Session/Booking/Registration/Attendance/capacity/Policy remain owning-domain references.
+COMPLETE. Open Studio owns Pass and PLG eligibility/exposure facts; canonical Student/Parent/House Membership/Subscription/Specialty/Path where applicable/Session/Booking/Registration/Attendance/capacity/Policy remain owning-domain references.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
@@ -266,7 +266,7 @@ Current mock Open Studio and learner/delivery rows may be erased in the later ap
 
 ## Technical materialization amendments
 
-- `OpenStudioListing` always references one canonical Delivery Session. Existing `HOUSE_PATH` listings retain the current legacy `syllabus_id`/Path compatibility rule. A separately approved `OPEN_STUDIO_DISCOVERY` listing uses a Session whose exact shared `learning_syllabus_version_id` is already bound by Delivery; for that mode legacy `syllabus_id` is null and the Listing must not invent or duplicate a House Path/Syllabus reference. Open Studio resolves the exact shared version through `PLT-SYLLABUS` and validates the intended discovery owner before publish.
+- `OpenStudioListing` always references one canonical Delivery Session. Existing `HOUSE_PATH` listings retain the current legacy `syllabus_id`/Path compatibility rule. A separately approved `OPEN_STUDIO_DISCOVERY` listing uses a Session whose exact shared `learning_syllabus_version_id` is already bound by Delivery; for that mode legacy `syllabus_id` is null and the Listing must not invent or duplicate a House Path/Syllabus reference. Open Studio resolves the exact shared version through `PLT-SYLLABUS` and validates the intended discovery owner before publish. House Path-scoped Pass/member opportunity semantics remain `HOUSE_PATH`-only unless a later explicit policy/product decision broadens them; cold public Registration remains the default Toppi discovery acquisition route.
 - `CHUYEN_DE` requires Syllabus to resolve Specialty Module through Piano repertoire or direct non-repertoire linkage.
 - Pass classes are exactly `MONTHLY_PATH | BRING_A_FRIEND`. Owner/sponsor and intended participant are distinct.
 - Cold public acquisition creates Registration and capacity reservation only; it creates no fake Member or Pass before qualifying Attendance.

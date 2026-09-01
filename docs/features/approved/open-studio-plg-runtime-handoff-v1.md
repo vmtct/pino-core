@@ -34,7 +34,7 @@ Open Studio owns Listing, Pass issue/claim/settlement history, and PLG eligibili
 
 ## Canonical model and contracts
 
-`open_studio_listings` stores Session, Syllabus, experience type, booking-window bounds, lifecycle `DRAFT | PUBLISHED | CLOSED | CANCELLED`, revision/provenance. Path is resolved from Syllabus/Session and Specialty is resolved from Syllabus; `CHUYEN_DE` rejects missing or contradictory Specialty resolution.
+`open_studio_listings` always stores Session, experience type, booking-window bounds, lifecycle `DRAFT | PUBLISHED | CLOSED | CANCELLED`, revision/provenance. For `HOUSE_PATH`, it also stores the existing legacy Syllabus reference and Path/Specialty resolution remains unchanged. For separately approved `OPEN_STUDIO_DISCOVERY`, legacy `syllabus_id` is null and curriculum identity is the Session-bound exact shared `learningSyllabusVersionId`; Path is not resolved or projected. `CHUYEN_DE` remains a House-path concern in this handoff; TPP-OS F0 discovery uses `KHAM_PHA`.
 
 `open_studio_passes` stores class, owner Membership, sponsor Student where applicable, Path scope where applicable, policy issue-period identity, effective/expiry, issue policy/version/source and lifecycle/history. A claim/settlement table or bounded append-only movements records intended participant Student/Registration, Listing/Session, `RESERVED | CONSUMED | RELEASED`, reason/time, and unique active/settled identity. Expiry is derived from time; no status cron is required.
 
@@ -46,7 +46,7 @@ E1B clarification: legitimate pre-settlement Booking or Registration cancellatio
 
 F1C4A clarification: an authenticated Parent is a canonical consumer command actor and is never represented as a Staff Access User. Claim reservation and release provenance supports exactly `ACCESS_USER | PARENT_USER`; historical Staff provenance remains lossless. Any currently effective Guardian may manage a Student's member Open Studio actions in V1, and both sponsor and known sibling authority are re-evaluated at command time. Later consumer cancellation follows current Guardian authority for the sponsor Student rather than exclusive ownership by the original reservation actor; the original actor remains immutable provenance. E1A admission/capacity and E1B settlement/cutoff semantics are unchanged.
 
-Eligibility input: actor/principal context, intended participant (Student or Registration), sponsor/owner, Listing/Session/Syllabus resolution, Pass/class/period, Membership/Subscription/Specialty context, age/fit, capacity, campaign, effective Policy/version, decision instant. Output: `eligible`, stable reasons, Pass requirement/claim effect, capacity state, participation lane `BOOKING | REGISTRATION`, basis `EXPLORE`, resolved Path/Specialty, policy versions, and non-localized recommended action.
+Eligibility input for House Pass flows remains actor/principal context, intended participant, sponsor/owner, Listing/Session/legacy Syllabus, Pass/class/period, Membership/Subscription/Specialty/Path context, age/fit, capacity, campaign, Policy/version, and decision instant. `OPEN_STUDIO_DISCOVERY` bypasses House Pass eligibility entirely in F0: public acquisition uses the existing Registration policy/capacity lane, and authorized Student Booking uses PLT-PARTICIPATION directly. Its projection resolves shared Syllabus/Program context but no House Path/Pass state.
 
 Commands: draft/publish/close/cancel Listing; issue monthly Pass deterministically; claim/release/consume; submit public acquisition; sponsor Bring-a-Friend; create sibling Registration; book existing Student; cancel/reject; settle Attendance exposure. Queries: public-safe listings/availability, member opportunities/Pass availability, staff listing/claim status, exposure/conversion projections.
 
@@ -55,6 +55,8 @@ Commands: draft/publish/close/cancel Listing; issue monthly Pass deterministical
 The separately approved `TPP-OS` F0 handoff may extend the existing Listing repository/service only to consume Delivery's `OPEN_STUDIO_DISCOVERY` Session mode. Existing House Listing behavior remains unchanged.
 
 For a discovery Session, the Listing keeps the ordinary `session_id`, legacy `syllabus_id` is null, and the exact shared Syllabus version is inherited from the Session's `learning_syllabus_version_id`. Publish validation must resolve that version through `PLT-SYLLABUS`, require `PUBLISHED`, and for TPP-OS require owner type `TOPPI_PROGRAM` with a valid TPP-ENR ProgramCode. The service must never manufacture a House `path_program_id` or query Toppi paid-learning persistence.
+
+Public projection branches by Session mode: current House DTO behavior remains Path-backed, while discovery DTO omits House Path entirely and uses only bounded shared-catalog/ProgramCode presentation. Existing House member/home/Pass opportunity readers remain `HOUSE_PATH`-only and filter discovery listings before Path/Pass logic. Pass claim services must fail closed for discovery mode; public acquisition may still use the existing Registration path, and authorized Student Booking remains a direct PLT-PARTICIPATION concern.
 
 An additive/rebuild migration may make legacy `open_studio_listings.syllabus_id` nullable only with an explicit dual-mode check that preserves every existing House row and current Session/legacy-Syllabus validation. No existing Listing is auto-converted.
 
@@ -80,7 +82,7 @@ Pass issue/claim/release/consume use generic receipts and domain unique indexes.
 
 ## Audit and provenance
 
-Events: `OPEN_STUDIO_LISTING_PUBLISHED|CLOSED|CANCELLED`, `OPEN_STUDIO_PASS_ISSUED|RESERVED|RELEASED|CONSUMED`, `OPEN_STUDIO_ELIGIBILITY_DECIDED` where material, `OPEN_STUDIO_GUEST_SPONSORED`, `OPEN_STUDIO_EXPOSURE_SETTLED`. Record bounded owner/sponsor/participant reference, Path/Syllabus/Specialty, experience/class/period, Session, policy/campaign, capacity/consequence, reason/time/correlation without unnecessary PII.
+Events: `OPEN_STUDIO_LISTING_PUBLISHED|CLOSED|CANCELLED`, `OPEN_STUDIO_PASS_ISSUED|RESERVED|RELEASED|CONSUMED`, `OPEN_STUDIO_ELIGIBILITY_DECIDED` where material, `OPEN_STUDIO_GUEST_SPONSORED`, `OPEN_STUDIO_EXPOSURE_SETTLED`. Record bounded owner/sponsor/participant reference, Path where applicable, legacy/shared Syllabus provenance as appropriate to Session mode, Specialty where applicable, experience/class/period, Session, policy/campaign, capacity/consequence, reason/time/correlation without unnecessary PII.
 
 ## Policy and configuration implications
 
