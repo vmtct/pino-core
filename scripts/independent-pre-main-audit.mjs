@@ -19,6 +19,7 @@ import {
   inferAuditRisk,
   parseAuditResult,
   passKindsForRisk,
+  resolveCodexLauncher,
   validateAuditStartSnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
 
@@ -270,8 +271,19 @@ function resolveFeature(features, explicit) {
 }
 
 function runCodexReview({ candidateDir, authorityDir, prompt, codexVersion, codexModel, timeoutMs }) {
-  const executable = process.platform === "win32" ? "npx.cmd" : "npx";
-  const result = spawnSync(executable, [
+  const windowsNpxCli = process.platform === "win32"
+    ? join(dirname(process.execPath), "node_modules", "npm", "bin", "npx-cli.js")
+    : null;
+  if (process.platform === "win32" && !existsSync(windowsNpxCli)) {
+    return { status: 1, output: `Windows npx CLI was not found at ${windowsNpxCli}` };
+  }
+  const launcher = resolveCodexLauncher({
+    platform: process.platform,
+    nodeExecPath: process.execPath,
+    npxCliPath: windowsNpxCli,
+  });
+  const result = spawnSync(launcher.executable, [
+    ...launcher.prefixArgs,
     "-y",
     `@openai/codex@${codexVersion}`,
     "-s", "read-only",

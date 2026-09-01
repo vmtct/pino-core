@@ -17,6 +17,14 @@ export function isCanonicalMainRef(value) {
   return ["main", "origin/main", "refs/heads/main"].includes(String(value).trim());
 }
 
+export function resolveCodexLauncher({ platform, nodeExecPath, npxCliPath }) {
+  if (platform === "win32") {
+    if (!nodeExecPath || !npxCliPath) throw new Error("Windows Codex audit requires direct node + npx-cli.js launcher paths");
+    return { executable: nodeExecPath, prefixArgs: [npxCliPath] };
+  }
+  return { executable: "npx", prefixArgs: [] };
+}
+
 export function validateAuditStartSnapshot(input) {
   if (input.offline) return [];
   const failures = [];

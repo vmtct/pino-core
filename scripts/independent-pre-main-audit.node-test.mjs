@@ -5,6 +5,7 @@ import {
   inferAuditRisk,
   parseAuditResult,
   passKindsForRisk,
+  resolveCodexLauncher,
   validateAuditStartSnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
 
@@ -66,4 +67,11 @@ test("start snapshot fails closed when canonical remote evidence is missing or m
   assert.deepEqual(validateAuditStartSnapshot({ ...base, remoteHeadSha: "d".repeat(40) }), ["REMOTE_CANDIDATE_NOT_LOCKED"]);
   assert.deepEqual(validateAuditStartSnapshot({ ...base, authorityMainSha: null }), ["CORE_AUTHORITY_MAIN_UNRESOLVED"]);
   assert.deepEqual(validateAuditStartSnapshot({ ...base, authorityMainSha: "d".repeat(40) }), ["CORE_AUTHORITY_SNAPSHOT_MISMATCH"]);
+});
+
+
+test("Codex launcher avoids Windows .cmd shell execution", () => {
+  assert.deepEqual(resolveCodexLauncher({ platform: "win32", nodeExecPath: "C:/node/node.exe", npxCliPath: "C:/node/node_modules/npm/bin/npx-cli.js" }), { executable: "C:/node/node.exe", prefixArgs: ["C:/node/node_modules/npm/bin/npx-cli.js"] });
+  assert.deepEqual(resolveCodexLauncher({ platform: "linux", nodeExecPath: "/usr/bin/node", npxCliPath: null }), { executable: "npx", prefixArgs: [] });
+  assert.throws(() => resolveCodexLauncher({ platform: "win32", nodeExecPath: "C:/node/node.exe", npxCliPath: null }), /requires direct node/);
 });
