@@ -1,6 +1,7 @@
 const ui = {
   cards: document.querySelector("#cards"),
   empty: document.querySelector("#emptyState"),
+  glossary: document.querySelector("#glossary"),
   liveDot: document.querySelector("#liveDot"),
   liveLabel: document.querySelector("#liveLabel"),
   lastUpdated: document.querySelector("#lastUpdated"),
@@ -35,6 +36,16 @@ ui.projectFilters.addEventListener("click", (event) => {
   renderProjectFilters();
   renderRows();
 });
+ui.cards.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-expand]");
+  if (!button) return;
+  const detail = ui.cards.querySelector('[data-detail="' + cssEscape(button.dataset.expand) + '"]');
+  if (!detail) return;
+  const opening = detail.hidden;
+  detail.hidden = !opening;
+  button.setAttribute("aria-expanded", String(opening));
+  button.textContent = opening ? "Close" : "Open";
+});
 
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") load(false);
@@ -68,6 +79,7 @@ function render() {
   renderLiveState();
   renderSummary();
   renderProjectFilters();
+  renderGlossary();
   renderSourceHealth();
   renderRows();
 }
@@ -116,6 +128,83 @@ function renderProjectFilters() {
   }));
 }
 
+const READINESS_GLOSSARY = [
+  ["PROPOSAL_ONLY", "Discussion/design may continue; this is not implementation authority."],
+  ["RECONSTRUCTED_ONLY", "Documents current behavior; future change still needs approval."],
+  ["FOUNDER_REVIEW", "Product or UX decision remains open."],
+  ["APPROVED_NOT_IMPLEMENTATION_READY", "Product behavior is approved, but the technical package is incomplete."],
+  ["READY_WITH_PREREQUISITES", "Technical contract is sound, but a named prerequisite runtime or contract must land first."],
+  ["READY_FOR_IMPLEMENTATION", "Implementation may begin against the named handoff."],
+  ["IMPLEMENTING", "Code work is active; production remains unauthorized."],
+  ["LOCAL_INTEGRATED", "Implementation has passed local integrated validation."],
+  ["STAGING_READY", "Independent audit and required non-production validation are ready or complete as defined by the feature."],
+  ["PROD_READY", "Explicit release gate is complete; production promotion may be requested."],
+  ["LIVE", "Production promotion plus verification is recorded."],
+];
+
+const IMPLEMENTATION_GLOSSARY = [
+  ["NOT_STARTED", "No implementation is recorded yet. Readiness may still authorize starting the work."],
+  ["PARTIAL", "Some implementation exists, but the canonical feature is not recorded as complete."],
+  ["IMPLEMENTED", "The canonical implementation is recorded as complete. This does not by itself mean staging-ready, prod-ready, or live."],
+];
+
+function renderGlossary() {
+  if (!view.snapshot) return;
+  const readinessCounts = countBy(view.snapshot.rows, (row) => row.readinessStatus);
+  const implementationCounts = countBy(view.snapshot.rows, (row) => row.implementationStatus);
+  const details = element("details", "glossary-panel");
+  const summary = element("summary", "glossary-summary");
+  summary.append(element("strong", "", "Glossary"), element("span", "", "Status meanings and key distinctions"));
+  details.append(summary);
+
+  const intro = element("div", "glossary-distinction");
+  intro.append(
+    glossaryDistinction("Readiness", "Which delivery gate is authorized or has been reached."),
+    glossaryDistinction("Implementation", "How much canonical code/runtime implementation is recorded."),
+  );
+  const example = element("p", "glossary-example", "Example: APPROVED_NOT_IMPLEMENTATION_READY means the product decision is approved but coding is not authorized yet; IMPLEMENTING means coding is already active.");
+
+  const grid = element("div", "glossary-grid");
+  grid.append(
+    glossaryGroup("Readiness / delivery gate", READINESS_GLOSSARY, readinessCounts),
+    glossaryGroup("Implementation / code state", IMPLEMENTATION_GLOSSARY, implementationCounts),
+  );
+  details.append(intro, example, grid);
+  ui.glossary.replaceChildren(details);
+}
+
+function glossaryGroup(title, entries, counts) {
+  const section = element("section", "glossary-group");
+  section.append(element("h3", "", title));
+  const list = element("div", "glossary-list");
+  for (const [code, description] of entries) {
+    const item = element("div", "glossary-item");
+    const head = element("div", "glossary-item-head");
+    head.append(element("code", "", code));
+    const count = counts.get(code) ?? 0;
+    if (count) head.append(element("span", "glossary-count", count + (count === 1 ? " slice" : " slices")));
+    item.append(head, element("p", "", description));
+    list.append(item);
+  }
+  section.append(list);
+  return section;
+}
+
+function glossaryDistinction(label, text) {
+  const item = element("div", "glossary-distinction-item");
+  item.append(element("strong", "", label), element("span", "", text));
+  return item;
+}
+
+function countBy(rows, getter) {
+  const counts = new Map();
+  for (const row of rows) {
+    const value = getter(row);
+    if (value) counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return counts;
+}
+
 function renderSourceHealth() {
   const health = view.snapshot.sourceHealth;
   const items = [
@@ -132,8 +221,8 @@ function renderSourceHealth() {
 function renderRows() {
   if (!view.snapshot) return;
   const rows = view.snapshot.rows.filter(matchesView);
-  ui.resultCount.textContent = `${rows.length} of ${view.snapshot.rows.length} canonical slices`;
-  ui.cards.replaceChildren(...rows.map(renderCard));
+  ui.resultCount.textContent = rows.length + " of " + view.snapshot.rows.length + " canonical slices";
+  ui.cards.replaceChildren(rows.length ? renderTable(rows) : document.createDocumentFragment());
   ui.empty.hidden = rows.length > 0;
 }
 
@@ -143,118 +232,138 @@ function matchesView(row) {
   if (view.mode === "ATTENTION" && !row.attentionReasons?.length) return false;
   if (!view.query) return true;
   const haystack = [
-    row.featureCode,
-    row.featureId,
-    row.title,
-    row.domain,
-    row.readinessStatus,
-    row.implementationStatus,
-    row.recordedCare?.branch,
-    row.recordedCare?.repo,
-    row.nextAction,
-    row.release?.riskClass,
-    row.release?.riskLabel,
-    row.release?.stagingRequirement,
-    ...(row.release?.evidence?.missing ?? []),
+    row.featureCode, row.featureId, row.title, row.domain, row.readinessStatus, row.implementationStatus,
+    row.recordedCare?.branch, row.recordedCare?.repo, row.nextAction, row.useCase?.purpose, row.useCase?.audience,
+    ...(row.useCase?.actors ?? []), ...(row.useCase?.flow ?? []), ...(row.useCase?.outcomes ?? []),
   ].filter(Boolean).join(" ").toLowerCase();
   return haystack.includes(view.query);
 }
 
-function renderCard(row) {
-  const card = element("article", `slice-card${row.attentionReasons?.length ? " has-attention" : ""}`);
-  const head = element("div", "card-head");
-  const codes = element("div", "code-stack");
-  codes.append(element("span", "feature-code", row.featureCode), element("p", "feature-title", row.title));
-  head.append(codes, element("span", "project-badge", shortProject(projectCode(row))));
-  card.append(head);
-
-  const meta = element("div", "meta-line");
-  meta.append(element("span", "mini-pill", row.domain), element("span", "mini-pill", human(row.featureKind)));
-  card.append(meta);
-
-  const statusGrid = element("div", "status-grid");
-  statusGrid.append(
-    statusCell("Readiness", row.readinessStatus),
-    statusCell("Delivery", row.implementationStatus),
-    statusCell("Release", "Class " + (row.release?.riskClass ?? "—") + (row.release?.classificationSource === "DEFAULT_FAIL_CLOSED" ? " · Default" : "")),
-    statusCell("Staging", row.release?.stagingRequirement ?? "UNKNOWN"),
-  );
-  card.append(statusGrid);
-
-  if (row.release) {
-    const release = element("div", "release-box");
-    const policyLine = element("div", "release-line");
-    policyLine.append(
-      element("span", "release-label", "Release policy"),
-      element("strong", "", row.release.riskLabel + " · " + (row.release.classificationSource === "EXPLICIT" ? "Explicit" : "Default fail-closed")),
-    );
-    release.append(policyLine);
-    const missing = row.release.evidence?.missing ?? [];
-    const missingLine = element("div", "release-line is-wrap");
-    missingLine.append(
-      element("span", "release-label", "Missing"),
-      element("span", "release-missing" + (missing.length ? "" : " is-complete"), missing.length ? missing.map(human).join(" · ") : "None"),
-    );
-    release.append(missingLine);
-    card.append(release);
-  }
-  const evidence = element("div", "evidence-row");
-  if (row.pr) {
-    const pr = element("a", "status-pill is-link", `PR #${row.pr.number} · ${human(row.pr.state)}`);
-    pr.href = row.pr.url;
-    pr.target = "_blank";
-    pr.rel = "noreferrer";
-    evidence.append(pr, ciPill(row.pr.ci));
-  } else if (row.recordedCare?.prNumber) {
-    evidence.append(element("span", "status-pill", `PR #${row.recordedCare.prNumber} · evidence unavailable`));
-  }
-  if (row.checkpoint?.stage) evidence.append(element("span", "status-pill", `Checkpoint · ${human(row.checkpoint.stage)}`));
-  if (row.checkpoint?.nextGate) evidence.append(element("span", "status-pill", `Next · ${human(row.checkpoint.nextGate)}`));
-  if (evidence.childElementCount) card.append(evidence);
-
-  if (row.attentionReasons?.length) {
-    card.append(element("div", "attention-box", `Needs attention · ${row.attentionReasons.map(human).join(" · ")}`));
-  }
-
-  if (row.recordedCare) {
-    const care = element("div", "care-box");
-    care.append(careLine("Care", `${row.recordedCare.projectCode ?? "—"} · ${human(row.recordedCare.state ?? "UNKNOWN")}`));
-    if (row.recordedCare.repo || row.recordedCare.branch) care.append(careLine("Branch", `${row.recordedCare.repo ?? ""}${row.recordedCare.branch ? ` · ${row.recordedCare.branch}` : ""}`));
-    if (row.recordedCare.lastHeartbeatAt) care.append(careLine("Heartbeat", formatAge(row.recordedCare.lastHeartbeatAt)));
-    card.append(care);
-  }
-
-  if (row.nextAction) {
-    const next = element("div", "next-action");
-    next.append(element("span", "", "Planner: "), element("strong", "", human(row.nextAction)));
-    card.append(next);
-  }
-  return card;
-}
-
-function renderUseCase(useCase) {
-  const wrapper = element("div", "use-case");
-  if (useCase.purpose) {
-    const purpose = element("div", "purpose-line");
-    purpose.append(element("span", "purpose-label", "Purpose"), element("p", "purpose-text", useCase.purpose));
-    wrapper.append(purpose);
-  }
-
-  const details = element("details", "use-case-details");
-  const summary = element("summary", "use-case-summary");
-  summary.append(element("span", "", "Use case"), element("span", "use-case-source-tag", "Canonical spec"));
-  details.append(summary);
-
-  const body = element("div", "use-case-body");
-  if (useCase.audience) body.append(useCaseBlock("Audience", [useCase.audience]));
-  if (useCase.actors?.length) body.append(useCaseBlock("Actors", useCase.actors));
-  if (useCase.flow?.length) body.append(useCaseBlock("Flow", useCase.flow, true));
-  if (useCase.outcomes?.length) body.append(useCaseBlock("Outcomes", useCase.outcomes));
-  if (useCase.sourcePath) body.append(element("p", "use-case-source", "Source - " + useCase.sourcePath));
-  details.append(body);
-  wrapper.append(details);
+function renderTable(rows) {
+  const wrapper = element("div", "table-scroll");
+  const table = element("table", "slice-table");
+  const thead = element("thead");
+  const header = element("tr");
+  for (const [label, className] of [
+    ["Slice", "col-slice"], ["Purpose", "col-purpose"], ["Readiness", "col-readiness"], ["Implementation", "col-implementation"],
+    ["PR / CI", "col-evidence"], ["Next", "col-next"], ["Project", "col-project"], ["", "col-open"],
+  ]) header.append(tableHeader(label, className));
+  thead.append(header);
+  const tbody = element("tbody");
+  for (const row of rows) tbody.append(renderTableRow(row), renderDetailRow(row));
+  table.append(thead, tbody);
+  wrapper.append(table);
   return wrapper;
 }
+
+function renderTableRow(row) {
+  const tr = element("tr", "slice-row" + (row.attentionReasons?.length ? " has-attention" : ""));
+  tr.dataset.feature = row.featureCode;
+
+  const slice = tableCell("cell-slice col-slice");
+  slice.append(element("strong", "feature-code", row.featureCode), element("span", "table-title", row.title));
+  const purpose = tableCell("cell-purpose col-purpose");
+  const purposeText = row.useCase?.purpose ?? firstOutcome(row) ?? "No explicit Purpose in canonical spec";
+  const purposeNode = element("span", "table-purpose", purposeText);
+  purposeNode.title = purposeText;
+  purpose.append(purposeNode);
+
+  const readiness = tableCell("col-readiness");
+  readiness.append(statusCode(row.readinessStatus, "readiness"));
+  const implementation = tableCell("col-implementation");
+  implementation.append(statusCode(row.implementationStatus, "implementation"));
+  const evidence = tableCell("col-evidence");
+  evidence.append(renderEvidenceCompact(row));
+  const next = tableCell("col-next");
+  const nextValue = row.nextAction ?? row.checkpoint?.nextGate ?? "-";
+  next.append(element("span", "table-next", human(nextValue)));
+  const project = tableCell("col-project");
+  project.append(element("span", "project-badge", shortProject(projectCode(row))));
+  const open = tableCell("col-open");
+  const button = element("button", "row-open", "Open");
+  button.type = "button";
+  button.dataset.expand = row.featureCode;
+  button.setAttribute("aria-expanded", "false");
+  button.setAttribute("aria-label", "Open details for " + row.featureCode);
+  open.append(button);
+
+  tr.append(slice, purpose, readiness, implementation, evidence, next, project, open);
+  return tr;
+}
+
+function renderDetailRow(row) {
+  const tr = element("tr", "slice-detail-row");
+  tr.dataset.detail = row.featureCode;
+  tr.hidden = true;
+  const td = tableCell("slice-detail-cell");
+  td.colSpan = 8;
+  const content = element("div", "slice-detail-grid");
+  if (row.useCase) content.append(renderUseCaseDetail(row.useCase));
+  content.append(renderDeliveryDetail(row));
+  td.append(content);
+  tr.append(td);
+  return tr;
+}
+
+function renderUseCaseDetail(useCase) {
+  const section = element("section", "detail-panel");
+  section.append(element("h3", "", "Canonical use case"));
+  if (useCase.purpose) section.append(detailText("Purpose", useCase.purpose));
+  if (useCase.audience) section.append(useCaseBlock("Audience", [useCase.audience]));
+  if (useCase.actors?.length) section.append(useCaseBlock("Actors", useCase.actors));
+  if (useCase.flow?.length) section.append(useCaseBlock("Flow", useCase.flow, true));
+  if (useCase.outcomes?.length) section.append(useCaseBlock("Outcomes", useCase.outcomes));
+  if (useCase.sourcePath) section.append(element("p", "use-case-source", "Source - " + useCase.sourcePath));
+  return section;
+}
+
+function renderDeliveryDetail(row) {
+  const section = element("section", "detail-panel");
+  section.append(element("h3", "", "Delivery evidence"));
+  const list = element("dl", "detail-list");
+  appendDetailPair(list, "Domain / kind", row.domain + " / " + human(row.featureKind));
+  appendDetailPair(list, "Readiness", row.readinessStatus);
+  appendDetailPair(list, "Implementation", row.implementationStatus);
+  if (row.checkpoint?.stage) appendDetailPair(list, "Checkpoint", row.checkpoint.stage);
+  if (row.checkpoint?.nextGate) appendDetailPair(list, "Next gate", row.checkpoint.nextGate);
+  if (row.nextAction) appendDetailPair(list, "Planner", row.nextAction);
+  if (row.attentionReasons?.length) appendDetailPair(list, "Attention", row.attentionReasons.join(", "));
+  if (row.recordedCare) {
+    appendDetailPair(list, "Care", (row.recordedCare.projectCode ?? "-") + " / " + (row.recordedCare.state ?? "UNKNOWN"));
+    if (row.recordedCare.repo || row.recordedCare.branch) appendDetailPair(list, "Branch", (row.recordedCare.repo ?? "") + (row.recordedCare.branch ? " / " + row.recordedCare.branch : ""));
+    if (row.recordedCare.lastHeartbeatAt) appendDetailPair(list, "Heartbeat", formatAge(row.recordedCare.lastHeartbeatAt));
+  }
+  section.append(list);
+  return section;
+}
+
+function renderEvidenceCompact(row) {
+  const wrap = element("div", "compact-evidence");
+  if (row.pr) {
+    const link = element("a", "table-link", "#" + row.pr.number);
+    link.href = row.pr.url; link.target = "_blank"; link.rel = "noreferrer";
+    wrap.append(link, statusCode(row.pr.ci?.state ?? "UNKNOWN", "ci"));
+  } else if (row.recordedCare?.prNumber) {
+    wrap.append(element("span", "table-muted", "#" + row.recordedCare.prNumber), statusCode("UNKNOWN", "ci"));
+  } else {
+    wrap.append(element("span", "table-muted", "-"));
+  }
+  return wrap;
+}
+
+function statusCode(value, kind) {
+  const code = String(value ?? "UNKNOWN");
+  const node = element("span", "status-code status-" + kind + " status-value-" + code.toLowerCase(), code);
+  const entry = (kind === "readiness" ? READINESS_GLOSSARY : kind === "implementation" ? IMPLEMENTATION_GLOSSARY : []).find(([item]) => item === code);
+  if (entry) node.title = entry[1];
+  return node;
+}
+
+function firstOutcome(row) { return row.useCase?.outcomes?.[0] ?? null; }
+function tableHeader(text, className) { const th = element("th", className, text); th.scope = "col"; return th; }
+function tableCell(className) { return element("td", className); }
+function detailText(label, text) { const block = element("div", "detail-text"); block.append(element("span", "use-case-label", label), element("p", "", text)); return block; }
+function appendDetailPair(list, label, value) { list.append(element("dt", "", label), element("dd", "", String(value ?? "-"))); }
 
 function useCaseBlock(label, items, ordered = false) {
   const block = element("section", "use-case-block");
@@ -265,24 +374,7 @@ function useCaseBlock(label, items, ordered = false) {
   return block;
 }
 
-function statusCell(label, value) {
-  const cell = element("div", "status-cell");
-  cell.append(element("span", "", label), element("strong", "", human(value)));
-  return cell;
-}
-
-function ciPill(ci) {
-  const state = ci?.state ?? "UNKNOWN";
-  const tone = state === "PASS" ? " is-pass" : state === "FAIL" ? " is-fail" : state === "PENDING" ? " is-pending" : "";
-  const detail = ci?.total ? ` · ${ci.passed}/${ci.total}` : "";
-  return element("span", `status-pill${tone}`, `CI · ${human(state)}${detail}`);
-}
-
-function careLine(label, text) {
-  const row = element("div", "care-row");
-  row.append(element("span", "care-label", label), element("span", "truncate", text));
-  return row;
-}
+function cssEscape(value) { return window.CSS?.escape ? window.CSS.escape(value) : String(value).replace(/[^a-zA-Z0-9_-]/g, "\\$&"); }
 
 function projectCode(row) {
   return row.recordedCare?.projectCode ?? row.project?.projectCode ?? "UNASSIGNED";

@@ -36,6 +36,8 @@ The monitor keeps these concepts separate:
 
 PR state, mergeability, or green CI never upgrades implementation, merge, staging, or production authority. PLT-ENTRY remains exact execution authority and PLT-RELEASE remains the production boundary.
 
+The main view is a Notion-style scan table. Readiness and implementation are intentionally separate columns, and the in-page Glossary uses the canonical readiness meanings from `docs/feature-governance.md`. Each row can expand into canonical use-case and delivery evidence without mutating any source.
+
 ## Local-only boundary
 
 This tool:
