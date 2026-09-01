@@ -10,7 +10,7 @@ test('pino:slices exposes the active canonical registry in agent-neutral terms',
   const result = run('--json');
   assert.equal(result.status, 0, result.stderr);
   const rows = JSON.parse(result.stdout);
-  assert.equal(rows.length, 41);
+  assert.equal(rows.length, 42);
   assert.equal(rows.some((row) => row.featureCode === 'PLT-RELEASE'), true);
   assert.ok(rows.every((row) => row.featureKind));
   assert.ok(rows.every((row) => !/CODEX/.test(row.readinessStatus)));

@@ -18,11 +18,13 @@ code_modules:
 
 ## Intent
 
-Define Open Studio as PINO's universal product-led growth surface across the full learner/family lifecycle without inheriting the current mock Explore, Trial, premium-home, or session-access-offer model.
+Define Open Studio as PINO's universal child-learner product-led growth surface across the learner/family lifecycle without inheriting the current mock Explore, Trial, premium-home, or session-access-offer model.
 
 Doctrine:
 
-> Open Studio creates governed discovery across FREE, PREMIUM, and SPECIALTY; it is not the Free product layer and it never replaces regular Enrollment-driven learning.
+> Open Studio creates governed discovery for child learners with Guardian context across FREE, PREMIUM, and SPECIALTY; it is not the Free product layer, it never replaces regular Enrollment-driven learning, and it does not serve adult/Afterwork acquisition.
+
+Audience invariant: Open Studio serves a child Student with canonical Guardian context, or a bounded pre-canonical child guest/sibling Registration that may later establish canonical Student/Guardian relationships. Adult participants and Afterwork are outside this feature.
 
 ## Boundary
 
@@ -30,7 +32,7 @@ This feature owns Open Studio experience classification, Open Studio Pass entitl
 
 It consumes House Membership, Subscription/Specialty relationships, Path, projected/materialized delivery, discretionary Booking/Registration, participation basis, Attendance, capacity, age/fit, Policy Center, and campaign context from owning domains.
 
-It does not own regular Premium learning, Subscription Service Units, money/credit, general Session lifecycle, canonical Student/Parent identity, Attendance status, curriculum progression, or application presentation/CMS.
+It does not own regular Premium learning, Subscription Service Units, money/credit, general Session lifecycle, canonical Student/Parent identity, Attendance status, curriculum progression, application presentation/CMS, adult participant acquisition, or Afterwork booking/payment semantics. Toppi child discovery may consume this capability through an approved bounded integration; canonical Toppi Enrollment remains owned by TPP-ENR.
 
 ## Product depth and experience types
 
@@ -244,6 +246,8 @@ COMPLETE at product-contract level. Stable failures, metrics, privacy/redaction,
 ## Non-goals
 
 - final pricing/checkout or campaign-content UX;
+- adult/Afterwork acquisition, booking, payment, or identity lifecycle;
+- canonical Toppi Enrollment/Level/Service Unit semantics;
 - regular Premium learning implementation;
 - detailed Specialty product ontology beyond required linkage;
 - generic entitlement/currency platform;

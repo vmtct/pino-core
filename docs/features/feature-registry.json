@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-08-31-v7",
+  "governanceVersion": "2026-09-01-v1",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -1152,7 +1152,10 @@
       ],
       "featureCode": "PLT-OPEN-STUDIO",
       "domain": "PLATFORM",
-      "featureKind": "PRODUCT_CAPABILITY"
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
     },
     {
       "featureId": "member-content-access",
@@ -1514,7 +1517,71 @@
       ],
       "featureCode": "TPP-ENR",
       "domain": "TOPPI",
-      "featureKind": "PRODUCT_CAPABILITY"
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
+    },
+    {
+      "featureId": "toppi-open-studio-acquisition",
+      "title": "Toppi Open Studio Acquisition Integration",
+      "specPath": "docs/features/approved/toppi-open-studio-acquisition.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/toppi-open-studio-acquisition.md",
+        "docs/features/approved/open-studio-plg.md",
+        "docs/features/approved/toppi-enrollment-management.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/toppi-open-studio-acquisition-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "open-studio-plg",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "learning-syllabus-catalog",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "participation-attendance-visit-diary",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "delivery-occurrence-capacity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "member-authentication",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "toppi-enrollment-management",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-web",
+        "pino-team-os"
+      ],
+      "featureCode": "TPP-OS",
+      "domain": "TOPPI",
+      "featureKind": "INTEGRATION_SLICE",
+      "overlapsWithFeatureIds": [
+        "open-studio-plg",
+        "toppi-enrollment-management"
+      ],
+      "scopeNote": "Integration slice only. Open Studio discovery/Registration/participation semantics remain owned by PLT-OPEN-STUDIO and Toppi Enrollment/Level/Service Unit semantics remain owned by TPP-ENR."
     },
     {
       "featureCode": "PLT-ENTRY",

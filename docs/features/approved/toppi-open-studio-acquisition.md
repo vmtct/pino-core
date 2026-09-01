@@ -1,0 +1,157 @@
+---
+title: Toppi Open Studio Acquisition Integration
+feature_id: toppi-open-studio-acquisition
+feature_kind: INTEGRATION_SLICE
+document_type: FEATURE_SPEC
+spec_status: APPROVED
+implementation_status: NOT_STARTED
+foundation_review_status: COMPLETE
+readiness_status: READY_FOR_IMPLEMENTATION
+canonical_repo: pino-core
+authority: Founder-approved integration from child-learner Open Studio discovery into canonical Toppi enrollment
+surfaces: pino-core, pino-web, pino-team-os
+related_adrs: docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md, docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md
+code_modules:
+---
+
+# Toppi Open Studio Acquisition Integration
+
+## Intent
+
+Connect Toppi discovery to the existing Open Studio child-learner PLG without creating a second lead, trial, learner, booking, or enrollment authority.
+
+Doctrine:
+
+> Open Studio owns discovery and pre-enrollment participation; Toppi Enrollment owns paid Toppi learning. This slice only governs the handoff between them.
+
+This is a bounded integration slice and should retire after the cutover is proven.
+## Boundary
+
+This slice composes `PLT-OPEN-STUDIO` and `TPP-ENR`.
+
+`PLT-OPEN-STUDIO` remains canonical for child-learner discovery opportunity, Registration/Booking lane, capacity admission, Open Studio participation provenance, guest/sibling handling, and qualifying promotion into canonical child/family identity.
+
+`TPP-ENR` remains canonical for Toppi Enrollment, Program/Level placement, LevelPackage, Service Units, DeliverySlot placement, progression, completion, and renewal.
+
+This slice owns only:
+
+- marking a published Open Studio Listing as Toppi-discovery-capable through canonical Syllabus/owner resolution;
+- projecting Toppi discovery opportunities to the public child-learner acquisition surface;
+- retaining Toppi discovery attribution through Registration/Attendance;
+- deciding whether an attended discovery record is eligible to be offered for Toppi conversion;
+- executing an explicit, idempotent handoff command that asks `TPP-ENR` to create the canonical DRAFT enrollment/package flow.
+
+It does not own general CRM Lead state, payment, adult acquisition, Afterwork, Parent identity, Student identity, Attendance, capacity, or Toppi enrollment semantics.
+
+## Audience invariant
+
+Open Studio under this integration serves a child learner with Guardian context or a bounded pre-canonical child guest/sibling Registration that may later establish canonical Guardian/Student relationships.
+
+Adult participants and Afterwork are outside this feature and outside `PLT-OPEN-STUDIO`.
+## Canonical flow
+
+```text
+Public Toppi discovery listing
+  -> Open Studio Registration or authorized Student Booking
+  -> hard-capacity admission
+  -> EXPLORE participation
+  -> qualifying Attendance
+  -> canonical Student + active GuardianRelationship required
+  -> explicit "Convert to Toppi" decision
+  -> TPP-ENR create DRAFT Enrollment + 12-unit LevelPackage
+  -> ordinary Toppi placement/activation rules
+```
+
+Registration, Attendance, or presence at a Toppi discovery experience never creates a Toppi Enrollment automatically.
+
+A public phone/name submission never establishes identity, guardianship, enrollment authority, or Toppi placement.
+
+## Discovery semantics
+
+Toppi discovery uses Open Studio `KHAM_PHA` unless a later approved product decision explicitly maps another Open Studio experience type. A Listing must resolve a published shared Syllabus whose owner is a canonical Toppi Program. Client-supplied Program, Level, or Enrollment IDs are not authority.
+
+The discovery record may retain campaign/source attribution, public landing variant, Listing, Session, Syllabus version, intended Program, Registration/Student participant, Attendance outcome, and correlation ID.
+
+Initial Toppi Level remains an explicit `TPP-ENR` operational placement decision; discovery participation must not infer or mutate Level progression.
+## Conversion contract
+
+Conversion is an authenticated staff/BO operational decision after qualifying participation. The command must:
+
+- resolve the source Open Studio participation canonically;
+- require PRESENT qualifying Attendance or a later approved equivalent;
+- require an ACTIVE canonical StudentProfile and ACTIVE GuardianRelationship before enrollment creation;
+- resolve exactly one Toppi Program from canonical Syllabus/Listing provenance;
+- reject already-converted source participation;
+- call the existing `TPP-ENR` create-DRAFT contract rather than writing Toppi tables directly;
+- preserve source participation/conversion lineage and command idempotency.
+
+The conversion may prefill Program and source context, but Program/Level/DeliverySlot review remains explicit where `TPP-ENR` requires it.
+
+## Lead and CRM projection
+
+No new `Lead` aggregate is introduced. A CRM or analytics system may receive an outbound projection derived from Registration and discovery provenance. That projection is non-authoritative and cannot be used to authorize participation, resolve child identity, or create Enrollment.
+
+## Public and staff UX implications
+
+Public Web may present Toppi alongside other child Open Studio discovery opportunities in one acquisition shell. Toppi presentation can have distinct copy/art while using the same Registration and capacity contracts.
+
+TOS/BO may show a post-attendance conversion candidate with an explicit `Convert to Toppi` action. There is no automatic conversion on check-in, Attendance settlement, or public form submission.
+## Platform Foundations Review
+
+### F1. Domain Authority and Canonical Identity
+
+COMPLETE. No duplicate Toppi learner identity. Open Studio Registration remains pre-canonical; Toppi conversion requires canonical Student/Guardian truth.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+COMPLETE. Public acquisition is bounded and rate/abuse protected. Staff conversion requires `toppi.enrollment.manage` plus canonical scope/context. Visible UI state and possession of IDs never authorize conversion.
+
+### F3. Lifecycle and Time
+
+COMPLETE. Discovery Registration/Booking/Attendance keep their existing lifecycles. Conversion records source participation and conversion instant; later Enrollment changes never rewrite discovery history.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+COMPLETE. One qualifying source participation may create at most one canonical Toppi enrollment cycle through this integration. Retries return the prior conversion result; changed-payload retries conflict.
+
+### F5. Audit and Change Provenance
+
+COMPLETE. Record source Listing/Session/Syllabus, participant, Program, actor, source Attendance, resulting Enrollment/Package IDs, effective/record time, correlation ID, and stable failure reason without unnecessary child PII.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+COMPLETE. Child-only Open Studio audience and explicit staff conversion are invariants. Toppi Program/Level/DeliverySlot review stays a TPP-ENR operational decision. No new Policy Center stream is introduced; campaign/copy are content inputs and rate-limit/host/binding values are deployment config.
+
+### F7. Errors, Observability, and Operational Failure
+
+COMPLETE. Stable failures distinguish missing/nonqualifying discovery, invalid Program provenance, missing Guardian relationship, duplicate conversion, authorization denial, Toppi enrollment conflict, and dependency failure. Public diagnostics remain PII-bounded and private logs retain correlation IDs.
+
+## Acceptance criteria
+
+- Toppi can appear as a child-learner Open Studio discovery opportunity without a separate trial/lead authority.
+- Public registration does not create Toppi Enrollment.
+- Qualifying Attendance can surface an explicit conversion candidate.
+- Conversion requires canonical Student + active GuardianRelationship and server-resolved Toppi Program provenance.
+- Conversion delegates enrollment creation to `TPP-ENR` and is idempotent.
+- PINO House Open Studio behavior remains unchanged.
+- Afterwork/adult flows remain completely outside Open Studio and this integration.
+- No duplicate Student, Guardian, Attendance, capacity, Registration, or Enrollment authority is introduced.
+## Non-goals
+
+- adult/Afterwork acquisition;
+- generic CRM lead management;
+- payment, invoicing, deposit, or checkout;
+- automatic Enrollment creation from Registration or Attendance;
+- Toppi Level assessment or placement automation;
+- Toppi classroom execution/progression;
+- redesign of Open Studio Pass economics;
+- redesign of public Web visual language beyond the bounded Toppi discovery surface;
+- production deploy or data mutation as part of this governance slice.
+
+## Technical readiness
+
+`READY_FOR_IMPLEMENTATION` for a bounded F0 integration. Existing `PLT-OPEN-STUDIO`, shared Syllabus, Participation/Attendance, Member Authentication, Delivery capacity, and `TPP-ENR` contracts are prerequisites. Implementation must compose those contracts and must stop rather than add direct cross-domain table writes.
+
+## Retirement condition
+
+After public Toppi discovery, qualifying participation, explicit conversion, and `TPP-ENR` handoff are proven end-to-end and the durable owner contracts contain all required seams, this integration slice should be retired. Durable product authority remains with `PLT-OPEN-STUDIO` and `TPP-ENR`.

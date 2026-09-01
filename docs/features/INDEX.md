@@ -2,7 +2,7 @@
 
 > Generated from `docs/features/feature-registry.json`. Do not edit by hand.
 
-Governance version: **2026-08-31-v7**
+Governance version: **2026-09-01-v1**
 
 | Code | Domain | Kind | Feature | Spec | Implementation | Readiness | Handoff | Scope relations |
 |---|---|---|---|---|---|---|---|---|
@@ -22,7 +22,7 @@ Governance version: **2026-08-31-v7**
 | `PLT-FAMILY-SUMMARY` | PLATFORM | EXPERIENCE_SLICE | `family-program-summary` — Family Program Summary | [APPROVED](./approved/family-program-summary.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/family-program-summary-runtime-handoff-v1.md) | — |
 | `PLT-JOURNEY` | PLATFORM | PRODUCT_CAPABILITY | `learner-journey` — Learner Journey | [APPROVED](./approved/learner-journey.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/learner-journey-f0-read-runtime-handoff-v1.md) | — |
 | `PLT-MEMBER-AUTH` | PLATFORM | FOUNDATION | `member-authentication` — Member Authentication and Student Context | [APPROVED](./approved/member-authentication.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/member-authentication-runtime-handoff-v2.md) | — |
-| `PLT-OPEN-STUDIO` | PLATFORM | PRODUCT_CAPABILITY | `open-studio-plg` — Open Studio Universal PLG | [APPROVED](./approved/open-studio-plg.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/open-studio-plg-runtime-handoff-v1.md) | — |
+| `PLT-OPEN-STUDIO` | PLATFORM | PRODUCT_CAPABILITY | `open-studio-plg` — Open Studio Universal PLG | [APPROVED](./approved/open-studio-plg.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/open-studio-plg-runtime-handoff-v1.md) | overlap: TPP-OS |
 | `PLT-PARTICIPATION` | PLATFORM | PRODUCT_CAPABILITY | `participation-attendance-visit-diary` — Participation Attendance Visit and Classroom Diary | [APPROVED](./approved/participation-attendance-visit-diary.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/participation-attendance-visit-diary-runtime-handoff-v1.md) | — |
 | `PLT-POLICY` | PLATFORM | FOUNDATION | `policy-center` — Founder Policy Center | [APPROVED](./approved/policy-center.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/policy-center-runtime-handoff-v1.md) | — |
 | `PLT-RELEASE` | PLATFORM | GOVERNANCE | `production-release-boundary` — Production Release Boundary | [APPROVED](./approved/production-release-boundary.md) | PARTIAL | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/production-release-boundary-runtime-handoff-v1.md) | — |
@@ -38,7 +38,8 @@ Governance version: **2026-08-31-v7**
 | `PSP-HOME` | PINER_SPACE | EXPERIENCE_SLICE | `piner-home-scene` — Piner Home Scene | [APPROVED](./approved/piner-home-scene.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/piner-home-scene-f0-read-runtime-handoff-v1.md) | child of PSP-MEMBER |
 | `PSP-MEMBER` | PINER_SPACE | EXPERIENCE_SLICE | `piner-member-experience` — Piner Member Experience | [APPROVED](./approved/piner-member-experience.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/piner-member-experience-f0-consumer-runtime-handoff-v1.md) | — |
 | `PSP-PIANO` | PINER_SPACE | EXPERIENCE_SLICE | `piano-practice` — Piano Practice | [APPROVED](./approved/piano-practice.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/piano-practice-runtime-handoff-v1.md) | — |
-| `TPP-ENR` | TOPPI | PRODUCT_CAPABILITY | `toppi-enrollment-management` — Toppi Enrollment Management | [APPROVED](./approved/toppi-enrollment-management.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/toppi-enrollment-management-runtime-handoff-v2.md) | — |
+| `TPP-ENR` | TOPPI | PRODUCT_CAPABILITY | `toppi-enrollment-management` — Toppi Enrollment Management | [APPROVED](./approved/toppi-enrollment-management.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/toppi-enrollment-management-runtime-handoff-v2.md) | overlap: TPP-OS |
+| `TPP-OS` | TOPPI | INTEGRATION_SLICE | `toppi-open-studio-acquisition` — Toppi Open Studio Acquisition Integration | [APPROVED](./approved/toppi-open-studio-acquisition.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/toppi-open-studio-acquisition-runtime-handoff-v1.md) | overlap: PLT-OPEN-STUDIO, TPP-ENR |
 | `WFM-CUT` | WORKFORCE | INTEGRATION_SLICE | `team-os-workforce-core-cutover` — Workforce Team OS Integration Cutover | [APPROVED](./approved/team-os-workforce-core-cutover.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/team-os-workforce-core-cutover-runtime-handoff-v1.md) | overlap: WFM-STAFF, WFM-SHIFT, WFM-TIME |
 | `WFM-ID` | WORKFORCE | FOUNDATION | `workforce-identity-foundation` — Workforce Identity Foundation | [APPROVED](./approved/workforce-identity-foundation.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/workforce-identity-foundation-runtime-handoff-v1.md) | — |
 | `WFM-ONB` | WORKFORCE | PRODUCT_CAPABILITY | `workforce-staff-onboarding` — Workforce Staff Onboarding | [APPROVED](./proposals/workforce-staff-onboarding.md) | IMPLEMENTED | **STAGING_READY** | [READY_FOR_IMPLEMENTATION](./approved/workforce-staff-onboarding-runtime-handoff-v1.md) | — |

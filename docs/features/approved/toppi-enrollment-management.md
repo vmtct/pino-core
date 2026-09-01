@@ -198,7 +198,7 @@ Logs and audit redact unnecessary child/guardian PII. Correlation/request IDs jo
 - WeeklyUnit/A-B-C authoring or TOS classroom execution;
 - competency Assessment/Mid/Final reporting;
 - Specialty/intensive participation;
-- trial/acquisition cutover from Toppi web;
+- discovery/acquisition implementation inside TPP-ENR; child-learner discovery is integrated through TPP-OS/PLT-OPEN-STUDIO, while this feature begins at canonical Enrollment creation;
 - parent payment/invoice accounting;
 - parent-facing Piner Space Toppi UI beyond shared identity direction;
 - production migration or activation as part of the governance change.
