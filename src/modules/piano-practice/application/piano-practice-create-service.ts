@@ -24,12 +24,12 @@ export class PianoPracticeCreateService {
     const key=input.idempotencyKey.trim();if(!key)invalid("Idempotency key is required");
     const keyHash=await sha256(key),fingerprint=await sha256(JSON.stringify({actorUserId,pathProgramId:input.pathProgramId,pianoRepertoireItemId:input.pianoRepertoireItemId,family:input.family,title}));
     const replay=await this.receipt(keyHash,fingerprint);if(replay)return this.practice.getResource(replay.resourceId);
-    const resourceId=createCanonicalId<"practice_resource">(),versionId=createCanonicalId<"practice_resource_version">(),at=this.clock().toISOString();
+    const resourceId=createCanonicalId<"practice_resource">(),versionId=createCanonicalId<"practice_resource_version">(),mutationToken=createCanonicalId<"practice_mutation">(),at=this.clock().toISOString();
     const result={resourceId};
     const audit=createAuditEvent(context,"PRACTICE_RESOURCE_CREATED","practice_resource",resourceId,{before:null,after:{versionId,family:input.family,pathProgramId:input.pathProgramId,pianoRepertoireItemId:input.pianoRepertoireItemId,title}},{type:"user",id:actorUserId},at);
     const statements=[
       this.db.prepare(`INSERT INTO practice_resources(id,path_program_id,piano_repertoire_item_id,family,title,current_published_version_id,revision,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,1,?,?,?)`).bind(resourceId,input.pathProgramId,input.pianoRepertoireItemId,input.family,title,actorUserId,at,at),
-      this.db.prepare(`INSERT INTO practice_resource_versions(id,resource_id,version_number,title,format_definition,status,revision,created_by_user_id,created_at,updated_at,published_at,published_by_user_id) VALUES(?,?,1,?,?,'DRAFT',1,?,?,?,NULL,NULL)`).bind(versionId,resourceId,title,PIANO_PRACTICE_FORMAT_V1,actorUserId,at,at),
+      this.db.prepare(`INSERT INTO practice_resource_versions(id,resource_id,version_number,title,format_definition,status,revision,last_mutation_token,created_by_user_id,created_at,updated_at,published_at,published_by_user_id) VALUES(?,?,1,?,?,'DRAFT',1,?,?,?,?,NULL,NULL)`).bind(versionId,resourceId,title,PIANO_PRACTICE_FORMAT_V1,mutationToken,actorUserId,at,at),
       this.db.prepare(`INSERT INTO practice_command_receipts(id,command_type,idempotency_key_hash,request_fingerprint,result_json,created_by_user_id,request_id,created_at) VALUES(?,'CREATE_RESOURCE',?,?,?,?,?,?)`).bind(createCanonicalId<"practice_command_receipt">(),keyHash,fingerprint,JSON.stringify(result),actorUserId,context.requestId,at),
       new AuditRepository(this.db).prepareAppend(audit),
     ];
