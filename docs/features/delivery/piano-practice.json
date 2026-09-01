@@ -126,7 +126,8 @@
       "status": "PASS",
       "repo": "vmtct/pino-core",
       "candidateSha": "0e5552750bc8b1d6143c266160e255946d2d23d5",
-      "mergeState": "LOCAL_VALIDATED"
+      "mergeState": "OPEN",
+      "prNumber": 462
     }
   }
 }
