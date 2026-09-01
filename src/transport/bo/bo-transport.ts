@@ -8,6 +8,7 @@ import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { dispatchBoAccessAdminControlPlane } from "./access-admin-control-plane";
 import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
 import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
+import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
@@ -41,8 +42,7 @@ export async function executeBoAccessRequest(
     const access = new AccessService(env.DB);
     const principal = await access.resolvePrincipal(identity);
     if (path === "context") {
-      if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
-      else await access.authorizeSurfaceEntry(principal, "BO");
+      await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
 
       return {
         status: 200,
@@ -66,6 +66,8 @@ export async function executeBoAccessRequest(
     if(onboarding)return{status:onboarding.status,body:onboarding.body,requestId:context.requestId};
     const accessAdmin=await dispatchBoAccessAdminControlPlane(actorContext,access,principal,request);
     if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};
+    const syllabus=await dispatchLearningSyllabusTransport(env,actorContext,access,principal,request);
+    if(syllabus)return{status:syllabus.status,body:syllabus.body,requestId:context.requestId};
     const practice=await dispatchPianoPracticeTransport(env,actorContext,access,principal,request);
     if(practice)return{status:practice.status,body:practice.body,requestId:context.requestId};
     const toppi=await dispatchToppiEnrollmentTransport(env,actorContext,access,principal,request);

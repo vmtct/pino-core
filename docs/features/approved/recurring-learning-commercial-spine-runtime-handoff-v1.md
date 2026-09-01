@@ -18,7 +18,7 @@ Authorize Slice B implementation of canonical Student/Guardian/House Membership,
 
 ## Scope
 
-Implement the parent spec and shared readiness plan exactly: DOB precision, qualifying Attendance promotion contract, commercial persistence, derived placement/balance/completion, bounded transitions, effective placement, flexible-studio interval fields, and Specialty grant history.
+Implement the parent spec and shared readiness plan exactly for the House commercial spine: DOB precision, `HOUSE_PATH` qualifying Attendance Membership promotion contract, commercial persistence, derived placement/balance/completion, bounded transitions, effective placement, flexible-studio interval fields, and Specialty grant history. Separately approved non-House discovery Student/Guardian promotion must not call this House Membership command.
 
 ## Non-goals
 

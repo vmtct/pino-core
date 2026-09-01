@@ -37,7 +37,7 @@ It does not own Parent authentication, curriculum progression, dated occurrence 
 - `StudentProfile` is canonical learner identity and is not an authenticated User.
 - `ParentUser` authenticates as the guardian principal through `member-authentication`; an active Guardian relationship authorizes a Parent to act for a Student.
 - `HouseMembership` is durable and Student-owned. `FREE`, `PREMIUM`, and `SPECIALTY` describe product depth/relationships, not mutually exclusive person types.
-- The first qualifying attended learning participation from an eligible Registration may atomically promote/create Student Profile, Guardian relationship, and Free House Membership.
+- Within the House commercial spine (`HOUSE_PATH`), the first qualifying attended learning participation from an eligible Registration may atomically promote/create Student Profile, Guardian relationship, and Free House Membership. A separately approved non-House discovery context may establish shared Student/Guardian truth through PLT-PARTICIPATION without invoking this Membership promotion contract.
 - Confirmation, check-in, no-show, or an unqualified Attendance does not create Membership. No automatic Trial exists.
 
 ### Subscription and Service Units
@@ -136,7 +136,7 @@ Audit records actor/system source, canonical target, Path/Subscription context, 
 
 ### `POLICY`
 
-- qualifying Attendance definition for Free House Membership promotion;
+- qualifying `HOUSE_PATH` Attendance definition for Free House Membership promotion; non-House discovery promotion cannot create House Membership through this policy;
 - Renewal Grace time/occurrence bounds and settlement conditions;
 - Pause eligibility/limits and Extension authorization constraints;
 - commercial packaging of Specialty with Premium;
@@ -191,7 +191,7 @@ COMPLETE. Stable domain failures, private diagnostics, correlation, redaction, a
 
 ## Acceptance criteria
 
-- qualifying first Attendance can promote Student/Guardian/Free House Membership without creating Trial;
+- qualifying first `HOUSE_PATH` Attendance can promote Student/Guardian/Free House Membership without creating Trial; non-House discovery attendance is outside this Membership promotion contract;
 - Free Membership survives paid Subscription changes;
 - Service Unit balance is append-only-derived with only four movement kinds;
 - regular PRESENT and ABSENT consume exactly once under the approved rules;

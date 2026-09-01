@@ -361,7 +361,7 @@ function clonePity(pity: WishPityState): WishPityState {
 function signaturePieceIds(banner: WishBannerDefinition): readonly string[] {
   return [
     banner.signatureSet.headwearId,
-    banner.signatureSet.wingsId,
+    banner.signatureSet.backId,
     banner.signatureSet.outfitId,
   ];
 }

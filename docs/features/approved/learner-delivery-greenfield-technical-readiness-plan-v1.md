@@ -105,7 +105,7 @@ Required finite atomic boundaries:
 8. Pass claim + Booking/Registration + capacity.
 9. Cancellation + capacity/Pass release.
 10. Attendance settlement + Participation + Service Unit/Pass settlement + Diary obligation.
-11. First qualifying Registration Attendance + Parent/Student/Guardian resolution + House Membership + Visit/Diary obligation.
+11. First qualifying `HOUSE_PATH` Registration Attendance + Parent/Student/Guardian resolution + House Membership + Visit/Diary obligation. Separately approved non-House discovery promotion must follow its owning Participation contract and may not infer House Membership/Diary from this step.
 12. Session cancellation/interruption + capacity/settlement reconciliation instructions.
 13. Piano milestone achievement or authorized void correction.
 14. Preview replacement or conversion.

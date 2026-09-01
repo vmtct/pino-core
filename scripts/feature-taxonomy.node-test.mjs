@@ -54,7 +54,7 @@ test('superseded legacy entries point to canonical replacements or explain the a
 test('retired feature identities are excluded from active delivery authority and cannot be reused', () => {
   const activeIds = new Set(registry.features.map((feature) => feature.featureId));
   const activeCodes = new Set(registry.features.map((feature) => feature.featureCode));
-  assert.equal(registry.features.length, 41);
+  assert.equal(registry.features.length, 42);
   assert.equal(byCode.get('PLT-RELEASE')?.featureKind, 'GOVERNANCE');
   assert.equal(retiredRegistry.retiredFeatures.length, 11);
   for (const feature of retiredRegistry.retiredFeatures) {

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-08-31-v7",
+  "governanceVersion": "2026-09-01-v1",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -1042,7 +1042,10 @@
       ],
       "featureCode": "PLT-DELIVERY",
       "domain": "PLATFORM",
-      "featureKind": "FOUNDATION"
+      "featureKind": "FOUNDATION",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
     },
     {
       "featureId": "participation-attendance-visit-diary",
@@ -1095,7 +1098,10 @@
       ],
       "featureCode": "PLT-PARTICIPATION",
       "domain": "PLATFORM",
-      "featureKind": "PRODUCT_CAPABILITY"
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
     },
     {
       "featureId": "open-studio-plg",
@@ -1113,7 +1119,8 @@
         "docs/adr/0029-learner-delivery-greenfield-ontology.md",
         "docs/adr/0030-piano-member-content-and-delivery-topology.md",
         "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
-        "docs/platform-foundations.md"
+        "docs/platform-foundations.md",
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/open-studio-plg-runtime-handoff-v1.md",
@@ -1152,7 +1159,10 @@
       ],
       "featureCode": "PLT-OPEN-STUDIO",
       "domain": "PLATFORM",
-      "featureKind": "PRODUCT_CAPABILITY"
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
     },
     {
       "featureId": "member-content-access",
@@ -1231,7 +1241,8 @@
         "docs/features/approved/member-content-access.md",
         "docs/features/approved/delivery-occurrence-capacity.md",
         "docs/features/approved/open-studio-plg.md",
-        "docs/platform-foundations.md"
+        "docs/platform-foundations.md",
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
       "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v1.md",
@@ -1251,7 +1262,10 @@
       "featureCode": "PLT-SYLLABUS",
       "domain": "PLATFORM",
       "featureKind": "PRODUCT_CAPABILITY",
-      "scopeNote": "Shared teachable-unit catalog identity/version/publication backbone. Domain-specific pedagogy, delivery, progression, entitlement, participation, and Open Studio semantics remain with their owning features."
+      "scopeNote": "Shared teachable-unit catalog identity/version/publication backbone. Domain-specific pedagogy, delivery, progression, entitlement, participation, and Open Studio semantics remain with their owning features.",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
     },
     {
       "featureId": "pinoria-house-rollout",
@@ -1343,13 +1357,13 @@
       "specPath": "docs/features/approved/pinoria-wardrobe-loadout.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/pinoria-wardrobe-loadout.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/pinoria-wardrobe-loadout-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
@@ -1376,7 +1390,7 @@
       "overlapsWithFeatureIds": [
         "pinoria-wish-management"
       ],
-      "scopeNote": "Owns learner wearable possession and HEAD/BODY/BACK loadout. MVP references existing Wish wearable variants but does not require Wish draw execution or Shop."
+      "scopeNote": "Owns learner wearable possession and slot-driven HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK loadout. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned."
     },
     {
       "featureId": "pinoria-companion-materialization-readiness",
@@ -1480,7 +1494,8 @@
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/toppi-enrollment-management.md",
-        "docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md"
+        "docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md",
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/toppi-enrollment-management-runtime-handoff-v2.md",
@@ -1514,7 +1529,78 @@
       ],
       "featureCode": "TPP-ENR",
       "domain": "TOPPI",
-      "featureKind": "PRODUCT_CAPABILITY"
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "toppi-open-studio-acquisition"
+      ]
+    },
+    {
+      "featureId": "toppi-open-studio-acquisition",
+      "title": "Toppi Open Studio Acquisition Integration",
+      "specPath": "docs/features/approved/toppi-open-studio-acquisition.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/toppi-open-studio-acquisition.md",
+        "docs/features/approved/open-studio-plg.md",
+        "docs/features/approved/toppi-enrollment-management.md",
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md",
+        "docs/features/approved/delivery-occurrence-capacity.md",
+        "docs/features/approved/shared-learning-syllabus-catalog.md",
+        "docs/features/approved/participation-attendance-visit-diary.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/toppi-open-studio-acquisition-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "open-studio-plg",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "learning-syllabus-catalog",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "participation-attendance-visit-diary",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "delivery-occurrence-capacity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "member-authentication",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "toppi-enrollment-management",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-web",
+        "pino-team-os"
+      ],
+      "featureCode": "TPP-OS",
+      "domain": "TOPPI",
+      "featureKind": "INTEGRATION_SLICE",
+      "overlapsWithFeatureIds": [
+        "delivery-occurrence-capacity",
+        "learning-syllabus-catalog",
+        "open-studio-plg",
+        "participation-attendance-visit-diary",
+        "toppi-enrollment-management"
+      ],
+      "scopeNote": "Integration slice only. PLT-DELIVERY owns the bounded OPEN_STUDIO_DISCOVERY Session compatibility mode; PLT-SYLLABUS owns exact published curriculum identity; PLT-OPEN-STUDIO owns discovery Listing/PLG semantics; PLT-PARTICIPATION owns Registration/Booking/Visit/Attendance and the bounded discovery first-PRESENT promotion branch; TPP-ENR owns Toppi Enrollment/Level/Service Unit state."
     },
     {
       "featureCode": "PLT-ENTRY",

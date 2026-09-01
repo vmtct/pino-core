@@ -94,10 +94,10 @@ export class WishRuntimeRepository {
       `).bind(studentId, banner.bearerId).first<ResonanceRow>(),
       this.db.prepare(`SELECT version FROM pinoria_wardrobe_state WHERE student_profile_id=?`)
         .bind(studentId).first<StateVersionRow>(),
-      this.db.prepare(`SELECT wearable_id FROM pinoria_student_wearables WHERE student_profile_id=? ORDER BY wearable_id`)
-        .bind(studentId).all<{ wearable_id: string }>(),
-      this.db.prepare(`SELECT variant_id FROM pinoria_student_wearable_variants WHERE student_profile_id=? ORDER BY variant_id`)
-        .bind(studentId).all<{ variant_id: string }>(),
+      this.db.prepare(`SELECT wearable_id FROM (SELECT wearable_id FROM pinoria_student_wearables WHERE student_profile_id=? UNION SELECT v.wearable_id FROM pinoria_manual_wearable_variant_grants g JOIN pinoria_wearable_variants v ON v.id=g.variant_id WHERE g.student_profile_id=?) ORDER BY wearable_id`)
+        .bind(studentId, studentId).all<{ wearable_id: string }>(),
+      this.db.prepare(`SELECT variant_id FROM (SELECT variant_id FROM pinoria_student_wearable_variants WHERE student_profile_id=? UNION SELECT variant_id FROM pinoria_manual_wearable_variant_grants WHERE student_profile_id=?) ORDER BY variant_id`)
+        .bind(studentId, studentId).all<{ variant_id: string }>(),
     ]);
 
     const base = initialWishState(banner.familyId, banner.bearerId);

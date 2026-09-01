@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#111827">
+  <title>PINO Slice Monitor</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <div>
+      <p class="eyebrow">PINO LOCAL</p>
+      <h1>Slice Monitor</h1>
+    </div>
+    <button id="refreshButton" class="icon-button" type="button" aria-label="Refresh live evidence">↻</button>
+  </header>
+
+  <main>
+    <section class="authority-card" aria-label="Authority boundary">
+      <div class="live-row">
+        <span id="liveDot" class="live-dot"></span>
+        <strong id="liveLabel">Loading evidence…</strong>
+        <span id="lastUpdated" class="muted"></span>
+      </div>
+      <p>Read-only engineering view. PR and CI are evidence only; PLT-ENTRY remains execution authority.</p>
+    </section>
+
+    <section id="summary" class="summary-strip" aria-label="Development summary"></section>
+
+    <section class="controls" aria-label="Monitor filters">
+      <label class="search-box">
+        <span aria-hidden="true">⌕</span>
+        <input id="searchInput" type="search" placeholder="Search slice, title, branch…" autocomplete="off">
+      </label>
+      <div id="modeFilters" class="chip-row" role="group" aria-label="Activity filter">
+        <button type="button" class="filter-chip is-selected" data-mode="ACTIVE">Active</button>
+        <button type="button" class="filter-chip" data-mode="ATTENTION">Attention</button>
+        <button type="button" class="filter-chip" data-mode="ALL">All</button>
+      </div>
+      <div id="projectFilters" class="chip-row project-row" role="group" aria-label="Project filter"></div>
+    </section>
+
+    <section id="sourceHealth" class="source-health" aria-label="Source health"></section>
+    <p id="resultCount" class="result-count"></p>
+    <section id="cards" class="card-grid" aria-live="polite"></section>
+    <section id="emptyState" class="empty-state" hidden>
+      <strong>No slice matches this view.</strong>
+      <span>Try another project or switch to All.</span>
+    </section>
+  </main>
+
+  <template id="summaryItemTemplate">
+    <article class="summary-item">
+      <span class="summary-value"></span>
+      <span class="summary-label"></span>
+    </article>
+  </template>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
