@@ -30,6 +30,7 @@ describe("PSP-PIANO/F0 authoring boundaries",()=>{
     const first=await service.ingest(context(),actor,input),second=await service.ingest(context(),actor,input);
     expect(second.mediaAssetId).toBe(first.mediaAssetId);expect(put).toHaveBeenCalledTimes(1);
     expect(await db.prepare(`SELECT bucket,object_key objectKey,delivery_class deliveryClass,status FROM media_assets WHERE id=?`).bind(first.mediaAssetId).first()).toMatchObject({bucket:"pino-member-media-test",deliveryClass:"PROTECTED_MEMBER",status:"ready"});
+    expect(await db.prepare(`SELECT path_program_id pathProgramId FROM practice_media_bindings WHERE media_asset_id=?`).bind(first.mediaAssetId).first()).toEqual({pathProgramId:path});
     await expect(service.ingest(context(),actor,{...input,bytes:new Uint8Array([9]).buffer})).rejects.toMatchObject({code:ErrorCode.Conflict,httpStatus:409});
   });
 
@@ -53,6 +54,24 @@ describe("PSP-PIANO/F0 authoring boundaries",()=>{
     const storage:ProtectedMemberMediaIngestStorage={put:vi.fn(()=>Promise.resolve())};
     await expect(new PianoPracticeMediaIngestService(db,storage,"pino-member-media-test").ingest(context(),actor,{pathProgramId:path,fileName:"sheet.pdf",mimeType:"application/pdf",bytes,idempotencyKey:"pdf-key"})).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid,httpStatus:400});
     await expect(new PianoPracticeMediaIngestService(db,null,null).ingest(context(),actor,{pathProgramId:path,fileName:"sheet.png",mimeType:"image/png",bytes,idempotencyKey:"missing-storage"})).rejects.toMatchObject({code:ErrorCode.PracticeDependencyUnavailable,httpStatus:503});
+  });
+
+  it("blocks Path B media when actor can view B but only manage Path A",async()=>{
+    const pathA=await catalogFixture("attach-a"),pathB=await catalogFixture("attach-b"),actor=await makeUser(),practice=new PianoPracticeService(db,()=>new Date(at));
+    const ingest=new PianoPracticeMediaIngestService(db,{put:vi.fn(()=>Promise.resolve())},"pino-member-media-test",()=>new Date(at));
+    const mediaB=await ingest.ingest(context(),actor,{pathProgramId:pathB.path,fileName:"b-sheet.png",mimeType:"image/png",bytes:new Uint8Array([1,2,3]).buffer,idempotencyKey:`attach-b-${createCanonicalId()}`});
+    const resourceB=await practice.createResource(context(),actor,{pathProgramId:pathB.path,pianoRepertoireItemId:pathB.item,family:"JOURNEY",title:"Path B"});
+    await practice.replaceDraftPages(context(),actor,resourceB.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:mediaB.mediaAssetId}]});
+    const resourceA=await practice.createResource(context(),actor,{pathProgramId:pathA.path,pianoRepertoireItemId:pathA.item,family:"JOURNEY",title:"Path A"});
+    const denied=()=>Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403}));
+    const authorize=vi.fn((_principal:unknown,permission:string,scope:{pathId?:string})=>permission==="practice.resource.view"&&scope.pathId===pathB.path?Promise.resolve():permission==="practice.resource.manage"&&scope.pathId===pathA.path?Promise.resolve():denied());
+    const access={authorizeSurfaceEntry:vi.fn(()=>Promise.resolve()),authorizeSurface:vi.fn(()=>Promise.resolve()),authorize};
+    const read=await dispatchPianoPracticeTransport(env,context(),access as never,{userId:actor} as never,{method:"GET",path:`practice/resources/${resourceB.id}`});
+    const foreignMedia=(read!.body.data as {draft:{pages:Array<{sheetMediaAssetId:string}>}}).draft.pages[0]!.sheetMediaAssetId;
+    await expect(dispatchPianoPracticeTransport(env,context(),access as never,{userId:actor} as never,{method:"POST",path:`practice/versions/${resourceA.draft!.id}/pages`,body:{expectedRevision:1,pages:[{sheetMediaAssetId:foreignMedia}]}})).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid});
+    expect(authorize).toHaveBeenCalledWith(expect.anything(),"practice.resource.view",{pathId:pathB.path});
+    expect(authorize).toHaveBeenCalledWith(expect.anything(),"practice.resource.manage",{pathId:pathA.path});
+    expect(authorize).not.toHaveBeenCalledWith(expect.anything(),"practice.resource.manage",{pathId:pathB.path});
   });
 
   it("projects authoring catalog only through Practice view authorization",async()=>{

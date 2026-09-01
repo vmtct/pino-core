@@ -55,6 +55,15 @@ CREATE TABLE practice_pages (
   UNIQUE(version_id,page_order)
 );
 
+CREATE TABLE practice_media_bindings (
+  media_asset_id TEXT PRIMARY KEY NOT NULL REFERENCES media_assets(id) ON DELETE RESTRICT,
+  path_program_id TEXT NOT NULL REFERENCES path_programs(id) ON DELETE RESTRICT,
+  created_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX idx_practice_media_bindings_path
+  ON practice_media_bindings(path_program_id,media_asset_id);
+
 CREATE TABLE practice_publication_certificates (
   version_id TEXT PRIMARY KEY NOT NULL REFERENCES practice_resource_versions(id) ON DELETE RESTRICT,
   resource_id TEXT NOT NULL REFERENCES practice_resources(id) ON DELETE RESTRICT,
@@ -115,15 +124,20 @@ WHEN EXISTS(SELECT 1 FROM practice_resources r WHERE r.piano_repertoire_item_id=
 BEGIN SELECT RAISE(ABORT,'PRACTICE_RESOURCE_CONTEXT_IMMUTABLE'); END;
 
 CREATE TRIGGER practice_page_media_insert BEFORE INSERT ON practice_pages WHEN
-  NOT EXISTS(SELECT 1 FROM media_assets WHERE id=NEW.sheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER' AND mime_type IN ('image/webp','image/png','image/jpeg'))
+  NOT EXISTS(SELECT 1 FROM media_assets m JOIN practice_media_bindings b ON b.media_asset_id=m.id JOIN practice_resource_versions v ON v.id=NEW.version_id JOIN practice_resources r ON r.id=v.resource_id WHERE m.id=NEW.sheet_media_asset_id AND b.path_program_id=r.path_program_id AND m.status='ready' AND m.delivery_class='PROTECTED_MEMBER' AND m.mime_type IN ('image/webp','image/png','image/jpeg'))
   OR (NEW.worksheet_media_asset_id IS NOT NULL AND NOT EXISTS(
-    SELECT 1 FROM media_assets WHERE id=NEW.worksheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER' AND mime_type IN ('image/webp','image/png','image/jpeg')))
+    SELECT 1 FROM media_assets m JOIN practice_media_bindings b ON b.media_asset_id=m.id JOIN practice_resource_versions v ON v.id=NEW.version_id JOIN practice_resources r ON r.id=v.resource_id WHERE m.id=NEW.worksheet_media_asset_id AND b.path_program_id=r.path_program_id AND m.status='ready' AND m.delivery_class='PROTECTED_MEMBER' AND m.mime_type IN ('image/webp','image/png','image/jpeg')))
 BEGIN SELECT RAISE(ABORT,'PRACTICE_MEDIA_INVALID'); END;
 
 CREATE TRIGGER practice_page_media_update BEFORE UPDATE OF sheet_media_asset_id,worksheet_media_asset_id ON practice_pages WHEN
-  NOT EXISTS(SELECT 1 FROM media_assets WHERE id=NEW.sheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER' AND mime_type IN ('image/webp','image/png','image/jpeg'))
+  NOT EXISTS(SELECT 1 FROM media_assets m JOIN practice_media_bindings b ON b.media_asset_id=m.id JOIN practice_resource_versions v ON v.id=NEW.version_id JOIN practice_resources r ON r.id=v.resource_id WHERE m.id=NEW.sheet_media_asset_id AND b.path_program_id=r.path_program_id AND m.status='ready' AND m.delivery_class='PROTECTED_MEMBER' AND m.mime_type IN ('image/webp','image/png','image/jpeg'))
   OR (NEW.worksheet_media_asset_id IS NOT NULL AND NOT EXISTS(
-    SELECT 1 FROM media_assets WHERE id=NEW.worksheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER' AND mime_type IN ('image/webp','image/png','image/jpeg')))
+    SELECT 1 FROM media_assets m JOIN practice_media_bindings b ON b.media_asset_id=m.id JOIN practice_resource_versions v ON v.id=NEW.version_id JOIN practice_resources r ON r.id=v.resource_id WHERE m.id=NEW.worksheet_media_asset_id AND b.path_program_id=r.path_program_id AND m.status='ready' AND m.delivery_class='PROTECTED_MEMBER' AND m.mime_type IN ('image/webp','image/png','image/jpeg')))
+BEGIN SELECT RAISE(ABORT,'PRACTICE_MEDIA_INVALID'); END;
+
+CREATE TRIGGER practice_media_binding_update_guard BEFORE UPDATE ON practice_media_bindings
+BEGIN SELECT RAISE(ABORT,'PRACTICE_MEDIA_INVALID'); END;
+CREATE TRIGGER practice_media_binding_delete_guard BEFORE DELETE ON practice_media_bindings
 BEGIN SELECT RAISE(ABORT,'PRACTICE_MEDIA_INVALID'); END;
 
 CREATE TRIGGER practice_page_version_immutable BEFORE UPDATE OF version_id ON practice_pages WHEN NEW.version_id<>OLD.version_id
@@ -175,9 +189,12 @@ CREATE TRIGGER practice_version_update_guard BEFORE UPDATE ON practice_resource_
         SELECT 1 FROM practice_pages p
         LEFT JOIN media_assets s ON s.id=p.sheet_media_asset_id
         LEFT JOIN media_assets w ON w.id=p.worksheet_media_asset_id
+        LEFT JOIN practice_media_bindings sb ON sb.media_asset_id=p.sheet_media_asset_id
+        LEFT JOIN practice_media_bindings wb ON wb.media_asset_id=p.worksheet_media_asset_id
         WHERE p.version_id=OLD.id AND (
           s.id IS NULL OR s.status<>'ready' OR s.delivery_class<>'PROTECTED_MEMBER' OR s.mime_type NOT IN ('image/webp','image/png','image/jpeg')
-          OR (p.worksheet_media_asset_id IS NOT NULL AND (w.id IS NULL OR w.status<>'ready' OR w.delivery_class<>'PROTECTED_MEMBER' OR w.mime_type NOT IN ('image/webp','image/png','image/jpeg')))
+          OR sb.media_asset_id IS NULL OR sb.path_program_id<>(SELECT path_program_id FROM practice_resources WHERE id=OLD.resource_id)
+          OR (p.worksheet_media_asset_id IS NOT NULL AND (w.id IS NULL OR w.status<>'ready' OR w.delivery_class<>'PROTECTED_MEMBER' OR w.mime_type NOT IN ('image/webp','image/png','image/jpeg') OR wb.media_asset_id IS NULL OR wb.path_program_id<>(SELECT path_program_id FROM practice_resources WHERE id=OLD.resource_id)))
         )
       )
       AND EXISTS(

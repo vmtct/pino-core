@@ -82,7 +82,8 @@ export class PianoPracticeService {
   async replaceDraftPages(context:RequestContext,actorUserId:CanonicalId<"access_user">,versionId:PracticeResourceVersionId,input:{expectedRevision:number;pages:Array<{sheetMediaAssetId:CanonicalId<"media_asset">;worksheetMediaAssetId?:CanonicalId<"media_asset">|null}>}):Promise<PracticeResourceVersion>{
     const current=await this.version(versionId);if(!current)notFound("Practice version");if(current.status!=="DRAFT")immutable();if(current.revision!==input.expectedRevision)stale();
     if(input.pages.length<1)invalid("Practice draft requires at least one page");
-    for(const page of input.pages)await this.requireProtectedMedia(page.sheetMediaAssetId,page.worksheetMediaAssetId??null);
+    const pathProgramId=await this.pathProgramIdForVersion(versionId);
+    for(const page of input.pages)await this.requireProtectedMedia(pathProgramId,page.sheetMediaAssetId,page.worksheetMediaAssetId??null);
     const mutationToken=createCanonicalId<"practice_mutation">(),at=this.clock().toISOString(),nextRevision=input.expectedRevision+1;
     const event=createAuditEvent(context,"PRACTICE_DRAFT_PAGES_REPLACED","practice_resource_version",versionId,{before:{pages:current.pages.map(page=>({order:page.order,sheetMediaAssetId:page.sheetMediaAssetId,worksheetMediaAssetId:page.worksheetMediaAssetId}))},after:{pages:input.pages.map((page,index)=>({order:index+1,sheetMediaAssetId:page.sheetMediaAssetId,worksheetMediaAssetId:page.worksheetMediaAssetId??null}))}},{type:"user",id:actorUserId},at);
     const statements:D1PreparedStatement[]=[
@@ -102,8 +103,8 @@ export class PianoPracticeService {
     if(version.pages.length<1)publishInvalid("Practice version has no pages");
     const ordered=[...version.pages].sort((a,b)=>a.order-b.order);
     ordered.forEach((page,index)=>{if(page.order!==index+1)publishInvalid("Practice page order must be contiguous");});
-    const sourceMutationToken=await this.mutationToken(versionId),usableById=new Map<CanonicalId<"media_asset">,UsableProtectedMemberMedia>();
-    for(const page of ordered){for(const mediaId of [page.sheetMediaAssetId,page.worksheetMediaAssetId]){if(mediaId&&!usableById.has(mediaId))usableById.set(mediaId,await this.requireUsableProtectedMedia(mediaId));}}
+    const pathProgramId=await this.pathProgramIdForVersion(versionId),sourceMutationToken=await this.mutationToken(versionId),usableById=new Map<CanonicalId<"media_asset">,UsableProtectedMemberMedia>();
+    for(const page of ordered){for(const mediaId of [page.sheetMediaAssetId,page.worksheetMediaAssetId]){if(mediaId&&!usableById.has(mediaId)){await this.requireMediaBinding(pathProgramId,mediaId);usableById.set(mediaId,await this.requireUsableProtectedMedia(mediaId));}}}
     const publication=this.requirePublication(),manifest=buildManifest(version,sourceMutationToken,ordered,usableById),manifestJson=publication.serialize(manifest),certificate=await publication.sign(manifestJson);
     const at=this.clock().toISOString(),mutationToken=createCanonicalId<"practice_mutation">(),auditEventId=createCanonicalId<"audit_event">();
     const statements:D1PreparedStatement[]=[
@@ -183,8 +184,18 @@ export class PianoPracticeService {
   private async ownsMutation(versionId:PracticeResourceVersionId,token:CanonicalId):Promise<boolean>{const row=await this.db.prepare(`SELECT last_mutation_token FROM practice_resource_versions WHERE id=?`).bind(versionId).first<{last_mutation_token:string}>();return row?.last_mutation_token===token;}
   private async mutationToken(versionId:PracticeResourceVersionId):Promise<CanonicalId>{const row=await this.db.prepare(`SELECT last_mutation_token FROM practice_resource_versions WHERE id=? AND status='DRAFT'`).bind(versionId).first<{last_mutation_token:string}>();if(!row)immutable();return parseCanonicalId(row.last_mutation_token);}
 
-  private async requireProtectedMedia(sheetId:CanonicalId<"media_asset">,worksheetId:CanonicalId<"media_asset">|null):Promise<void>{
-    for(const id of [sheetId,worksheetId]){if(!id)continue;const asset=await this.media.get(id);if(!asset||asset.status!=="ready"||asset.deliveryClass!=="PROTECTED_MEMBER"||!["image/webp","image/png","image/jpeg"].includes(asset.mimeType))mediaInvalid();}
+  private async pathProgramIdForVersion(versionId:PracticeResourceVersionId):Promise<CanonicalId<"path_program">>{
+    const row=await this.db.prepare(`SELECT r.path_program_id pathProgramId FROM practice_resource_versions v JOIN practice_resources r ON r.id=v.resource_id WHERE v.id=?`).bind(versionId).first<{pathProgramId:string}>();
+    if(!row)notFound("Practice version");return parseCanonicalId<"path_program">(row.pathProgramId);
+  }
+
+  private async requireProtectedMedia(pathProgramId:CanonicalId<"path_program">,sheetId:CanonicalId<"media_asset">,worksheetId:CanonicalId<"media_asset">|null):Promise<void>{
+    for(const id of [sheetId,worksheetId]){if(!id)continue;const asset=await this.media.get(id);if(!asset||asset.status!=="ready"||asset.deliveryClass!=="PROTECTED_MEMBER"||!["image/webp","image/png","image/jpeg"].includes(asset.mimeType))mediaInvalid();await this.requireMediaBinding(pathProgramId,id);}
+  }
+
+  private async requireMediaBinding(pathProgramId:CanonicalId<"path_program">,mediaAssetId:CanonicalId<"media_asset">):Promise<void>{
+    const row=await this.db.prepare(`SELECT 1 ok FROM practice_media_bindings WHERE media_asset_id=? AND path_program_id=?`).bind(mediaAssetId,pathProgramId).first<{ok:number}>();
+    if(!row)mediaInvalid();
   }
 
   private async requireUsableProtectedMedia(id:CanonicalId<"media_asset">):Promise<UsableProtectedMemberMedia>{

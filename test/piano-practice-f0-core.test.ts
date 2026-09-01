@@ -12,7 +12,7 @@ import { PracticePublicationCertificateService } from "../src/modules/piano-prac
 import { PianoPracticeService } from "../src/modules/piano-practice/application/piano-practice-service";
 import { DomainError } from "../src/platform/errors/domain-error";
 import { ErrorCode } from "../src/platform/errors/error-codes";
-import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { dispatchPianoPracticeTransport } from "../src/transport/bo/piano-practice-transport";
 import { memberPianoPractice } from "../src/transport/http/routes/member-piano-practice";
 
@@ -43,6 +43,13 @@ describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
   it("fails publish closed when Sheet media is no longer usable",async()=>{
     const fixture=await makeFixture("invalid-media"),actor=await makeUser(),resource=await practice.createResource(context(),actor,{pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY",title:"Invalid Media"});
     await expect(practice.replaceDraftPages(context(),actor,resource.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:createCanonicalId<"media_asset">()}]})).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid});
+  });
+
+  it("rejects media bound to a different Practice Path at service and SQL boundaries",async()=>{
+    const source=await makeFixture("media-source-path"),target=await makeFixture("media-target-path"),actor=await makeUser();
+    const resource=await practice.createResource(context(),actor,{pathProgramId:target.path,pianoRepertoireItemId:target.item,family:"JOURNEY",title:"Target Path"});
+    await expect(practice.replaceDraftPages(context(),actor,resource.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:source.sheet1}]})).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid});
+    await expect(db.prepare(`INSERT INTO practice_pages(id,version_id,page_order,sheet_media_asset_id,worksheet_media_asset_id,revision,created_at,updated_at) VALUES(?,?,1,?,NULL,1,?,?)`).bind(createCanonicalId<"practice_page">(),resource.draft!.id,source.sheet1,at,at).run()).rejects.toThrow(/PRACTICE_MEDIA_INVALID/);
   });
 
   it("projects only current published pages and hides absent Worksheet without fabrication",async()=>{
@@ -135,21 +142,21 @@ describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
 
   it("rejects wrong-bucket and missing-object media before publish",async()=>{
     const actor=await makeUser(),fixture=await makeFixture("publish-media");
-    const wrongBucket=await makeMedia("wrong-bucket",{bucket:"other-private-bucket"});
+    const wrongBucket=await makeMedia("wrong-bucket",fixture.path,{bucket:"other-private-bucket"});
     const resource=await practice.createResource(context(),actor,{pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY",title:"Publish Media"});
     let draft=await practice.replaceDraftPages(context(),actor,resource.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:wrongBucket}]});
     await expect(practice.publish(context(),actor,draft.id,draft.revision)).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid});
-    const missing=await makeMedia("missing-object",{objectExists:false});
+    const missing=await makeMedia("missing-object",fixture.path,{objectExists:false});
     draft=await practice.replaceDraftPages(context(),actor,draft.id,{expectedRevision:draft.revision,pages:[{sheetMediaAssetId:missing}]});
     await expect(practice.publish(context(),actor,draft.id,draft.revision)).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid});
-    const noMime=await makeMedia("missing-object-mime",{objectMime:null});
+    const noMime=await makeMedia("missing-object-mime",fixture.path,{objectMime:null});
     draft=await practice.replaceDraftPages(context(),actor,draft.id,{expectedRevision:draft.revision,pages:[{sheetMediaAssetId:noMime}]});
     await expect(practice.publish(context(),actor,draft.id,draft.revision)).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid});
   });
 
   it("rejects protected objects whose exact MIME or byte size cannot be proven",async()=>{
     const actor=await makeUser(),fixture=await makeFixture("publish-integrity");
-    const media=[await makeMedia("missing-object-mime",{objectMime:null}),await makeMedia("missing-asset-size",{assetByteSize:null,objectByteSize:4}),await makeMedia("missing-object-size",{assetByteSize:4,objectByteSize:null}),await makeMedia("mismatched-object-size",{assetByteSize:4,objectByteSize:5})];
+    const media=[await makeMedia("missing-object-mime",fixture.path,{objectMime:null}),await makeMedia("missing-asset-size",fixture.path,{assetByteSize:null,objectByteSize:4}),await makeMedia("missing-object-size",fixture.path,{assetByteSize:4,objectByteSize:null}),await makeMedia("mismatched-object-size",fixture.path,{assetByteSize:4,objectByteSize:5})];
     const resource=await practice.createResource(context(),actor,{pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY",title:"Publish Integrity"});
     let draft=resource.draft!;
     for(const sheetMediaAssetId of media){draft=await practice.replaceDraftPages(context(),actor,draft.id,{expectedRevision:draft.revision,pages:[{sheetMediaAssetId}]});await expect(practice.publish(context(),actor,draft.id,draft.revision)).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid});}
@@ -175,10 +182,10 @@ describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
 async function makeFixture(prefix:string){
   const path=(await paths.create(context(),{code:unique(prefix),displayName:prefix})).id,profile=(await catalog.profiles()).find(value=>value.code==="HANH_TRINH_V1")!;
   const item=(await catalog.createItem(context(),{pathProgramId:path,code:unique(`${prefix}-item`),title:prefix,repertoireClass:"HANH_TRINH",progressionProfileId:profile.id,status:"PUBLISHED"})).id;
-  const sheet1=await makeMedia(`${prefix}-s1`),sheet2=await makeMedia(`${prefix}-s2`),sheet3=await makeMedia(`${prefix}-s3`),worksheet1=await makeMedia(`${prefix}-w1`),worksheet3=await makeMedia(`${prefix}-w3`);
+  const sheet1=await makeMedia(`${prefix}-s1`,path),sheet2=await makeMedia(`${prefix}-s2`,path),sheet3=await makeMedia(`${prefix}-s3`,path),worksheet1=await makeMedia(`${prefix}-w1`,path),worksheet3=await makeMedia(`${prefix}-w3`,path);
   return{path,item,sheet1,sheet2,sheet3,worksheet1,worksheet3};
 }
 async function makeUser(){const id=createCanonicalId<"access_user">();await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(id,at,at).run();return id;}
-async function makeMedia(prefix:string,options:{mimeType?:string;bucket?:string;objectExists?:boolean;objectMime?:string|null;assetByteSize?:number|null;objectByteSize?:number|null}={}){const id=createCanonicalId<"media_asset">(),mimeType=options.mimeType??"image/webp",bucket=options.bucket??"pino-member-media-test",objectKey=`${prefix}/${id}.webp`,assetByteSize=options.assetByteSize===undefined?4:options.assetByteSize;await db.prepare(`INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,status,delivery_class,created_at,updated_at) VALUES(?,'r2',?,?,?,?,'ready','PROTECTED_MEMBER',?,?)`).bind(id,bucket,objectKey,mimeType,assetByteSize,at,at).run();if(options.objectExists!==false)objects.set(objectKey,{mimeType:options.objectMime===undefined?mimeType:options.objectMime,byteSize:options.objectByteSize===undefined?assetByteSize:options.objectByteSize,etag:`etag-${id}`,version:`version-${id}`});return id;}
+async function makeMedia(prefix:string,pathProgramId:CanonicalId<"path_program">,options:{mimeType?:string;bucket?:string;objectExists?:boolean;objectMime?:string|null;assetByteSize?:number|null;objectByteSize?:number|null}={}){const id=createCanonicalId<"media_asset">(),mimeType=options.mimeType??"image/webp",bucket=options.bucket??"pino-member-media-test",objectKey=`${prefix}/${id}.webp`,assetByteSize=options.assetByteSize===undefined?4:options.assetByteSize,bindingUser=await makeUser();await db.batch([db.prepare(`INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,byte_size,status,delivery_class,created_at,updated_at) VALUES(?,'r2',?,?,?,?,'ready','PROTECTED_MEMBER',?,?)`).bind(id,bucket,objectKey,mimeType,assetByteSize,at,at),db.prepare(`INSERT INTO practice_media_bindings(media_asset_id,path_program_id,created_by_user_id,created_at) VALUES(?,?,?,?)`).bind(id,pathProgramId,bindingUser,at)]);if(options.objectExists!==false)objects.set(objectKey,{mimeType:options.objectMime===undefined?mimeType:options.objectMime,byteSize:options.objectByteSize===undefined?assetByteSize:options.objectByteSize,etag:`etag-${id}`,version:`version-${id}`});return id;}
 async function count(sql:string,...values:unknown[]){return Number((await db.prepare(sql).bind(...values).first<{count:number}>())?.count??0);}
 function unique(prefix:string){return`${prefix}-${createCanonicalId().slice(-8)}`.toLowerCase();}
