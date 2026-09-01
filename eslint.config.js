@@ -14,6 +14,7 @@ export default tseslint.config(
       "scripts/**",
       "ops/**/*.mjs",
       "tools/codex-control-plane-runner/**/*.mjs",
+      "tools/feature-monitor/**/*.js",
     ],
   },
   {
