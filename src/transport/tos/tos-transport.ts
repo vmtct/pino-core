@@ -9,7 +9,7 @@ import {PinoriaCompanionHatchService} from "../../modules/pinoria/application/pi
 import {PinoriaCompanionRitualService} from "../../modules/pinoria/application/pinoria-companion-ritual-service";
 import {PinoriaCompanionReadinessService} from "../../modules/pinoria/application/pinoria-companion-readiness-service";
 import {PinoriaLearningEvidenceProvider} from "../../modules/participation/application/pinoria-learning-evidence-provider";
-import {PinoriaWardrobeService} from "../../modules/pinoria/application/pinoria-wardrobe-service";
+import {PINORIA_WARDROBE_SLOTS,PinoriaWardrobeService,type PinoriaWardrobeSlot} from "../../modules/pinoria/application/pinoria-wardrobe-service";
 import {PinoriaWishQueryService,projectWishDrawForStaff} from "../../modules/wish/application/pinoria-wish-query-service";
 import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-service";
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
@@ -97,7 +97,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       await access.authorize(principal,"pinoria.wardrobe.manage",{centerId});
       await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,false);
       const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
-      return{status:200,body:{data:await wardrobe.apply(operatorContext,{...evidence,studentProfileId,expectedVersion:requiredNonNegativeInteger(body.expectedVersion),headVariantId:optionalVariantId(body.headVariantId),bodyVariantId:optionalVariantId(body.bodyVariantId),backVariantId:optionalVariantId(body.backVariantId),appliedByUserId:principal.userId})},requestId:context.requestId};
+      return{status:200,body:{data:await wardrobe.apply(operatorContext,{...evidence,studentProfileId,expectedVersion:requiredNonNegativeInteger(body.expectedVersion),slots:wardrobeLoadoutSlots(body.slots),appliedByUserId:principal.userId})},requestId:context.requestId};
     }
     if(method==="GET"&&path==="pinoria/activities/available"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
@@ -210,6 +210,11 @@ function optionalInteger(value:unknown):number|null{return value===undefined||va
 function optionalString(value:unknown):string|null{return value===undefined||value===null?null:requiredString(value);}
 function activityAction(value:unknown):"DRAW_ONE"|"DRAW_FIVE"|"HATCH"|"ADVANCE_COMPANION_MATERIALIZATION"{const action=requiredString(value);if(action!=="DRAW_ONE"&&action!=="DRAW_FIVE"&&action!=="HATCH"&&action!=="ADVANCE_COMPANION_MATERIALIZATION")invalid("Unsupported Pinoria activity action");return action;}
 function requiredNonNegativeInteger(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<0)invalid("Required non-negative integer is invalid");return Number(value);}
+function wardrobeLoadoutSlots(value:unknown):Record<PinoriaWardrobeSlot,ReturnType<typeof optionalVariantId>>{
+  const slots=objectBody(value),keys=Object.keys(slots).sort(),expected=[...PINORIA_WARDROBE_SLOTS].sort();
+  if(keys.length!==expected.length||keys.some((key,index)=>key!==expected[index]))invalid("Wardrobe loadout must contain the canonical five slots");
+  return Object.fromEntries(PINORIA_WARDROBE_SLOTS.map(slot=>[slot,optionalVariantId(slots[slot])])) as Record<PinoriaWardrobeSlot,ReturnType<typeof optionalVariantId>>;
+}
 function optionalVariantId(value:unknown){return value===undefined||value===null?null:parseCanonicalId<"pinoria_wearable_variant">(requiredString(value));}
 function wardrobeGrantProvenance(value:unknown):"MVP_SEED"|"STAFF_GRANT"{const provenance=requiredString(value);if(provenance!=="MVP_SEED"&&provenance!=="STAFF_GRANT")invalid("Unsupported Wardrobe grant provenance");return provenance;}
 function wishDrawCount(value:unknown):1|5{const count=requiredInteger(value);if(count!==1&&count!==5)invalid("Wish draw count must be 1 or 5");return count;}

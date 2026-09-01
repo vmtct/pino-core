@@ -11,7 +11,7 @@ export interface BearerDraftInput{key:string;displayName:string;title:string;lor
 export interface BearerEditInput extends Omit<BearerDraftInput,"key">{status:CatalogStatus}
 export interface SetDraftInput{key:string;bearerId:CanonicalId<"pinoria_wish_bearer">;displayName:string;descriptionText:string;metadata?:JsonObject|undefined}
 export interface SetEditInput extends Omit<SetDraftInput,"key">{status:CatalogStatus}
-export interface WearableDraftInput{key:string;displayName:string;slot:"HEADWEAR"|"WINGS"|"OUTFIT";rarity:"COMMON"|"RARE"|"MYTHIC";setId:CanonicalId<"pinoria_wearable_set">|null;metadata?:JsonObject|undefined}
+export interface WearableDraftInput{key:string;displayName:string;slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK";rarity:"COMMON"|"RARE"|"MYTHIC";setId:CanonicalId<"pinoria_wearable_set">|null;metadata?:JsonObject|undefined}
 export interface WearableEditInput extends Omit<WearableDraftInput,"key">{status:CatalogStatus}
 export interface VariantDraftInput{key:string;wearableId:CanonicalId<"pinoria_wearable_item">;displayName:string;metadata?:JsonObject|undefined}
 export interface VariantEditInput extends Omit<VariantDraftInput,"key"|"wearableId">{status:CatalogStatus}

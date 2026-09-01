@@ -46,9 +46,9 @@ beforeAll(async () => {
     db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version)
       VALUES(?,'aerin-test-set',?,'Aerin Test Set','ACTIVE',?,?,1)`).bind(setId,bearerId,at,at),
     wearable(signature.headwear,"aerin-test-headwear","HEADWEAR","MYTHIC",setId),
-    wearable(signature.wings,"aerin-test-wings","WINGS","MYTHIC",setId),
+    wearable(signature.wings,"aerin-test-wings","BACK","MYTHIC",setId),
     wearable(signature.outfit,"aerin-test-outfit","OUTFIT","MYTHIC",setId),
-    wearable(pool.mythic,"wish-test-mythic","WINGS","MYTHIC",null),
+    wearable(pool.mythic,"wish-test-mythic","BACK","MYTHIC",null),
     wearable(pool.rare,"wish-test-rare","OUTFIT","RARE",null),
     wearable(pool.common,"wish-test-common","HEADWEAR","COMMON",null),
   ]);
