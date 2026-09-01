@@ -72,7 +72,7 @@ One ArtChitect profile belongs to one exact parent SyllabusVersion and contains:
 
 ## TOS published projection
 
-TOS is a **read-only consumer** after publication. In an authorized Session/Workforce context it may show:
+TOS is a **read-only consumer** after publication. After Delivery resolves the stored Session curriculum/Path and Access Control authorizes the staff actor, it may show:
 
 - the published rich content;
 - `Họa cụ` tags;
@@ -83,7 +83,7 @@ Content remains Session-level curriculum context. TOS roster visibility does not
 
 ## Little Piner composition boundary
 
-The Founder-reviewed Little Piner authoring model is one combined `A + B + C` bundle authored once, then projected by Workforce context (`Art -> A+B`, `Piano -> B+C`). That bundle is **not owned by this ArtChitect profile**.
+The Founder-reviewed Little Piner authoring model is one combined `A + B + C` bundle authored once. Delivery-owned stored Session curriculum/Path chooses the projection (`Art -> A+B`, `Piano -> B+C`); Workforce/Access authorizes the staff reader. That bundle is **not owned by this ArtChitect profile**.
 
 This spec therefore rejects two shortcuts:
 
@@ -98,7 +98,7 @@ Canonical ownership of the interdisciplinary Little Piner bundle belongs to `PSP
 COMPLETE for the bounded ArtChitect scope. ArtChitect owns rich content + worksheet references; Little Piner A+B+C ownership belongs to `PSP-LP-SYL` and is explicitly outside this slice.
 
 ### F2. Access Control, Actor Context, and Trust Zone
-COMPLETE at product-contract level. Canonical save/publish reuses catalog manage/publish authority in exact House Path context. TOS read projection requires canonical TOS/Workforce context; UI placement never grants access.
+COMPLETE at product-contract level. Canonical save/publish reuses catalog manage/publish authority in exact House Path context. TOS read projection requires a Delivery-resolved stored Session curriculum/Path plus canonical staff authorization through Workforce/Access; UI placement never grants access or chooses projection mode.
 
 ### F3. Lifecycle and Time
 COMPLETE at product-contract level. Local scratch -> canonical DRAFT -> immutable PUBLISHED. Publication remains distinct from TermWeek planning and Session occurrence.

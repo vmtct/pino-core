@@ -145,7 +145,7 @@ COMPLETE at product-contract level. Stable failures cover missing/stale parent D
 - Block A is one structured rich-content document with bounded Họa cụ metadata.
 - Block B supports one-or-more worksheet Media refs and is shared, not duplicated.
 - Block C references exactly one published `PSP-PIANO` Practice Page without copying Practice media.
-- TOS resolves Art-facing staff to A+B and Piano-facing staff to B+C from canonical context.
+- Stored Session curriculum/Path resolves Art to A+B and Piano to B+C; canonical Workforce/Access authorization independently decides whether the staff actor may read that projection.
 - TOS never becomes a Little Piner content editor and never treats visibility as authorization.
 - Publishing does not schedule a Session or mutate learner/workforce/progression state.
 - Historical published profiles remain interpretable after newer worksheet or Practice versions exist.

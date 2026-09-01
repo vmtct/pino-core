@@ -63,7 +63,7 @@ The canonical reference must identify the exact published Practice resource/vers
 
 ## TOS published projection
 
-TOS is a **read-only consumer** after publication. In an authorized Session/Workforce context it may:
+TOS is a **read-only consumer** after publication. After Delivery resolves the stored Session curriculum/Path and Access Control authorizes the staff actor, it may:
 
 - resolve the exact published Practice Page;
 - display the Sheet representation on staff mobile;
