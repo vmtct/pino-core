@@ -6,7 +6,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { MediaAssetService } from "../../media/application/media-asset-service";
-import type { ProtectedMemberMediaUsabilityService } from "../../media/application/protected-member-media-usability-service";
+import type { ProtectedMemberMediaUsabilityService, UsableProtectedMemberMedia } from "../../media/application/protected-member-media-usability-service";
 import {
   PIANO_PRACTICE_FORMAT_V1,
   type PracticeFamily,
@@ -96,11 +96,12 @@ export class PianoPracticeService {
     if(version.pages.length<1)publishInvalid("Practice version has no pages");
     const ordered=[...version.pages].sort((a,b)=>a.order-b.order);
     ordered.forEach((page,index)=>{if(page.order!==index+1)publishInvalid("Practice page order must be contiguous");});
-    for(const page of ordered)await this.requireUsableProtectedMedia(page.sheetMediaAssetId,page.worksheetMediaAssetId);
-    const at=this.clock().toISOString(),mutationToken=createCanonicalId<"practice_mutation">(),auditEventId=createCanonicalId<"audit_event">();
-    try{await new D1AtomicWriter(this.db).commit([
-      this.db.prepare(`UPDATE practice_resource_versions SET status='PUBLISHED',revision=revision+1,last_mutation_token=?,updated_at=?,published_at=?,published_by_user_id=?,publish_audit_event_id=?,publish_request_id=?,publish_environment=? WHERE id=? AND status='DRAFT' AND revision=?`).bind(mutationToken,at,at,actorUserId,auditEventId,context.requestId,context.environment,versionId,expectedRevision),
-    ]);}catch(cause){mapWriteFailure(cause);}
+    const versionMutationToken=await this.mutationToken(versionId),usableById=new Map<CanonicalId<"media_asset">,UsableProtectedMemberMedia>();
+    for(const page of ordered){for(const mediaId of [page.sheetMediaAssetId,page.worksheetMediaAssetId]){if(mediaId&&!usableById.has(mediaId))usableById.set(mediaId,await this.requireUsableProtectedMedia(mediaId));}}
+    const at=this.clock().toISOString(),mutationToken=createCanonicalId<"practice_mutation">(),auditEventId=createCanonicalId<"audit_event">(),statements:D1PreparedStatement[]=[this.db.prepare(`DELETE FROM practice_publish_media_attestations WHERE version_id=?`).bind(versionId)];
+    for(const [mediaAssetId,usable] of usableById)statements.push(this.db.prepare(`INSERT INTO practice_publish_media_attestations(version_id,version_revision,version_mutation_token,media_asset_id,bucket,object_key,asset_mime_type,asset_byte_size,object_mime_type,object_byte_size,attested_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(versionId,expectedRevision,versionMutationToken,mediaAssetId,usable.asset.bucket,usable.asset.objectKey,usable.asset.mimeType,usable.asset.byteSize,usable.object.mimeType,usable.object.byteSize,at));
+    statements.push(this.db.prepare(`UPDATE practice_resource_versions SET status='PUBLISHED',revision=revision+1,last_mutation_token=?,updated_at=?,published_at=?,published_by_user_id=?,publish_audit_event_id=?,publish_request_id=?,publish_environment=? WHERE id=? AND status='DRAFT' AND revision=?`).bind(mutationToken,at,at,actorUserId,auditEventId,context.requestId,context.environment,versionId,expectedRevision));
+    try{await new D1AtomicWriter(this.db).commit(statements);}catch(cause){mapWriteFailure(cause);}
     if(!(await this.ownsMutation(versionId,mutationToken)))stale();
     const detail=await this.requireDetail(version.resourceId);
     if(detail.currentPublishedVersionId!==versionId||detail.currentPublished?.status!=="PUBLISHED")publishInvalid("Practice publish did not commit current version atomically");
@@ -128,14 +129,15 @@ export class PianoPracticeService {
   }
 
   private async ownsMutation(versionId:PracticeResourceVersionId,token:CanonicalId):Promise<boolean>{const row=await this.db.prepare(`SELECT last_mutation_token FROM practice_resource_versions WHERE id=?`).bind(versionId).first<{last_mutation_token:string}>();return row?.last_mutation_token===token;}
+  private async mutationToken(versionId:PracticeResourceVersionId):Promise<CanonicalId>{const row=await this.db.prepare(`SELECT last_mutation_token FROM practice_resource_versions WHERE id=? AND status='DRAFT'`).bind(versionId).first<{last_mutation_token:string}>();if(!row)immutable();return parseCanonicalId(row.last_mutation_token);}
 
   private async requireProtectedMedia(sheetId:CanonicalId<"media_asset">,worksheetId:CanonicalId<"media_asset">|null):Promise<void>{
     for(const id of [sheetId,worksheetId]){if(!id)continue;const asset=await this.media.get(id);if(!asset||asset.status!=="ready"||asset.deliveryClass!=="PROTECTED_MEMBER"||!["image/webp","image/png","image/jpeg"].includes(asset.mimeType))mediaInvalid();}
   }
 
-  private async requireUsableProtectedMedia(sheetId:CanonicalId<"media_asset">,worksheetId:CanonicalId<"media_asset">|null):Promise<void>{
+  private async requireUsableProtectedMedia(id:CanonicalId<"media_asset">):Promise<UsableProtectedMemberMedia>{
     if(!this.mediaUsability)dependencyUnavailable(new Error("Protected member media validation is unavailable"));
-    for(const id of [sheetId,worksheetId]){if(!id)continue;try{await this.mediaUsability.requireUsable(id);}catch(cause){if(cause instanceof DomainError&&cause.code===ErrorCode.MemberContentMediaStorageUnavailable)dependencyUnavailable(cause);mediaInvalid();}}
+    try{return await this.mediaUsability.requireUsable(id);}catch(cause){if(cause instanceof DomainError&&cause.code===ErrorCode.MemberContentMediaStorageUnavailable)dependencyUnavailable(cause);mediaInvalid();}
   }
 
   private audit(context:RequestContext,action:string,subjectType:string,subjectId:CanonicalId,payload:Record<string,unknown>,actorUserId:CanonicalId<"access_user">,at:string){

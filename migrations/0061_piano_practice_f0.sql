@@ -55,6 +55,21 @@ CREATE TABLE practice_pages (
   UNIQUE(version_id,page_order)
 );
 
+CREATE TABLE practice_publish_media_attestations (
+  version_id TEXT NOT NULL REFERENCES practice_resource_versions(id) ON DELETE RESTRICT,
+  version_revision INTEGER NOT NULL CHECK(version_revision>0),
+  version_mutation_token TEXT NOT NULL CHECK(length(version_mutation_token)=36),
+  media_asset_id TEXT NOT NULL REFERENCES media_assets(id) ON DELETE RESTRICT,
+  bucket TEXT NOT NULL,
+  object_key TEXT NOT NULL,
+  asset_mime_type TEXT NOT NULL CHECK(asset_mime_type IN ('image/webp','image/png','image/jpeg')),
+  asset_byte_size INTEGER CHECK(asset_byte_size IS NULL OR asset_byte_size>=0),
+  object_mime_type TEXT NOT NULL CHECK(object_mime_type IN ('image/webp','image/png','image/jpeg')),
+  object_byte_size INTEGER CHECK(object_byte_size IS NULL OR object_byte_size>=0),
+  attested_at TEXT NOT NULL,
+  PRIMARY KEY(version_id,media_asset_id)
+);
+
 CREATE TABLE practice_command_receipts (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
   command_type TEXT NOT NULL CHECK(command_type IN ('CREATE_RESOURCE','INGEST_MEDIA')),
@@ -114,6 +129,17 @@ CREATE TRIGGER practice_page_published_delete BEFORE DELETE ON practice_pages WH
   (SELECT status FROM practice_resource_versions WHERE id=OLD.version_id)<>'DRAFT'
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 
+CREATE TRIGGER practice_publish_attestation_insert_guard BEFORE INSERT ON practice_publish_media_attestations WHEN NOT EXISTS(
+  SELECT 1 FROM practice_resource_versions v WHERE v.id=NEW.version_id AND v.status='DRAFT'
+    AND v.revision=NEW.version_revision AND v.last_mutation_token=NEW.version_mutation_token
+)
+BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISH_INVALID'); END;
+CREATE TRIGGER practice_publish_attestation_update_guard BEFORE UPDATE ON practice_publish_media_attestations
+BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISH_INVALID'); END;
+CREATE TRIGGER practice_publish_attestation_delete_guard BEFORE DELETE ON practice_publish_media_attestations WHEN
+  (SELECT status FROM practice_resource_versions WHERE id=OLD.version_id)<>'DRAFT'
+BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
+
 CREATE TRIGGER practice_version_insert_guard BEFORE INSERT ON practice_resource_versions WHEN NEW.status<>'DRAFT'
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISH_INVALID'); END;
 
@@ -142,6 +168,26 @@ CREATE TRIGGER practice_version_update_guard BEFORE UPDATE ON practice_resource_
         WHERE p.version_id=OLD.id AND (
           s.id IS NULL OR s.status<>'ready' OR s.delivery_class<>'PROTECTED_MEMBER' OR s.mime_type NOT IN ('image/webp','image/png','image/jpeg')
           OR (p.worksheet_media_asset_id IS NOT NULL AND (w.id IS NULL OR w.status<>'ready' OR w.delivery_class<>'PROTECTED_MEMBER' OR w.mime_type NOT IN ('image/webp','image/png','image/jpeg')))
+        )
+      )
+      AND NOT EXISTS(
+        SELECT 1 FROM practice_pages p JOIN media_assets m ON m.id=p.sheet_media_asset_id
+        WHERE p.version_id=OLD.id AND NOT EXISTS(
+          SELECT 1 FROM practice_publish_media_attestations a WHERE a.version_id=OLD.id
+            AND a.version_revision=OLD.revision AND a.version_mutation_token=OLD.last_mutation_token
+            AND a.media_asset_id=m.id AND a.bucket=m.bucket AND a.object_key=m.object_key
+            AND a.asset_mime_type=m.mime_type AND a.asset_byte_size IS m.byte_size
+            AND a.object_mime_type=m.mime_type AND (m.byte_size IS NULL OR a.object_byte_size=m.byte_size)
+        )
+      )
+      AND NOT EXISTS(
+        SELECT 1 FROM practice_pages p JOIN media_assets m ON m.id=p.worksheet_media_asset_id
+        WHERE p.version_id=OLD.id AND p.worksheet_media_asset_id IS NOT NULL AND NOT EXISTS(
+          SELECT 1 FROM practice_publish_media_attestations a WHERE a.version_id=OLD.id
+            AND a.version_revision=OLD.revision AND a.version_mutation_token=OLD.last_mutation_token
+            AND a.media_asset_id=m.id AND a.bucket=m.bucket AND a.object_key=m.object_key
+            AND a.asset_mime_type=m.mime_type AND a.asset_byte_size IS m.byte_size
+            AND a.object_mime_type=m.mime_type AND (m.byte_size IS NULL OR a.object_byte_size=m.byte_size)
         )
       )
     )
