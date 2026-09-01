@@ -63,6 +63,19 @@ describe("PSP-PIANO/F0 authoring boundaries",()=>{
     expect(paths.some(path=>path.id===allowed.path&&path.repertoireItems.some(item=>item.id===allowed.item))).toBe(true);
     expect(paths.some(path=>path.id===denied.path)).toBe(false);
   });
+
+  it("intersects Practice view with scoped BO surface entitlement for authoring context",async()=>{
+    const allowed=await catalogFixture("surface-allowed"),denied=await catalogFixture("surface-denied");
+    const authorizeSurface=vi.fn((_principal:unknown,_surface:string,resource:{pathId?:string})=>resource.pathId===denied.path?Promise.reject(new DomainError({code:ErrorCode.AccessSurfaceDenied,message:"denied",category:"forbidden",httpStatus:403})):Promise.resolve());
+    const access={authorizeSurface,authorize:vi.fn(()=>Promise.resolve())};
+    const result=await dispatchPianoPracticeTransport(env,context(),access as never,{userId:createCanonicalId<"access_user">()} as never,{method:"GET",path:"practice/authoring-context"});
+    const paths=(result?.body.data as {paths:Array<{id:string;repertoireItems:Array<{id:string}>}>}).paths;
+    expect(paths.some(path=>path.id===allowed.path&&path.repertoireItems.some(item=>item.id===allowed.item))).toBe(true);
+    expect(paths.some(path=>path.id===denied.path)).toBe(false);
+    expect(authorizeSurface).toHaveBeenCalledWith(expect.anything(),"BO",{});
+    expect(authorizeSurface).toHaveBeenCalledWith(expect.anything(),"BO",{pathId:allowed.path});
+    expect(authorizeSurface).toHaveBeenCalledWith(expect.anything(),"BO",{pathId:denied.path});
+  });
 });
 
 async function catalogFixture(prefix:string){

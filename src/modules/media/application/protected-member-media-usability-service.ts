@@ -32,8 +32,8 @@ export class ProtectedMemberMediaUsabilityService {
       storageUnavailable(cause);
     }
     if (!object) unavailable();
-    if (object.mimeType !== null && (object.mimeType !== asset.mimeType || !isAllowedMime(object.mimeType))) unavailable();
-    if (asset.byteSize !== null && object.byteSize !== null && asset.byteSize !== object.byteSize) unavailable();
+    if (object.mimeType === null || object.mimeType !== asset.mimeType || !isAllowedMime(object.mimeType)) unavailable();
+    if (asset.byteSize === null || object.byteSize === null || asset.byteSize !== object.byteSize) unavailable();
     return { asset: asset as UsableProtectedMemberMedia["asset"], object };
   }
 }
