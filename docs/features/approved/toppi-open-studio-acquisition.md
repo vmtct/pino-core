@@ -29,7 +29,7 @@ This is a bounded integration slice and should retire after the cutover is prove
 
 This slice composes `PLT-OPEN-STUDIO` and `TPP-ENR`.
 
-`PLT-OPEN-STUDIO` remains canonical for child-learner discovery opportunity, Registration/Booking lane, capacity admission, Open Studio participation provenance, guest/sibling handling, and qualifying promotion into canonical child/family identity.
+`PLT-OPEN-STUDIO` remains canonical for Open Studio child-discovery classification, eligibility/exposure, Pass semantics where applicable, guest/sibling discovery rules, and Open Studio-specific provenance. It composes `PLT-PARTICIPATION` Registration/Booking/Attendance and `PLT-DELIVERY` hard-capacity contracts; it does not take ownership of those underlying facts.
 
 `TPP-ENR` remains canonical for Toppi Enrollment, Program/Level placement, LevelPackage, Service Units, DeliverySlot placement, progression, completion, and renewal.
 
@@ -37,7 +37,7 @@ This slice owns only:
 
 - marking a published Open Studio Listing as Toppi-discovery-capable through canonical Syllabus/owner resolution;
 - projecting Toppi discovery opportunities to the public child-learner acquisition surface;
-- retaining Toppi discovery attribution through Registration/Attendance;
+- retaining an immutable provenance link from Toppi discovery to owner-controlled Registration/Booking/Attendance facts without duplicating those facts;
 - deciding whether an attended discovery record is eligible to be offered for Toppi conversion;
 - executing an explicit, idempotent handoff command that asks `TPP-ENR` to create the canonical DRAFT enrollment/package flow.
 
