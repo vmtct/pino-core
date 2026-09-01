@@ -38,6 +38,11 @@ const server = createServer(async (request, response) => {
     }
   }
 
+  if (url.pathname === "/favicon.ico") {
+    response.writeHead(204, securityHeaders());
+    return response.end();
+  }
+
   const asset = staticAsset(url.pathname);
   if (!asset) return sendText(response, 404, "Not found", "text/plain; charset=utf-8");
   return sendText(response, 200, readFileSync(asset.path), asset.type, securityHeaders());
