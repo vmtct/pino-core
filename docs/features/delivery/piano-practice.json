@@ -7,18 +7,18 @@
   "repositories": {
     "pino-core": {
       "branch": "feat/psp-piano-f0-core",
-      "headSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa",
-      "mainSha": "e32178f09f035a10da7b928b520f0ec912b461c3",
-      "baseMainSha": "e32178f09f035a10da7b928b520f0ec912b461c3"
+      "headSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae",
+      "mainSha": "331aa0a547233f4486858baf6269a5e27904a021",
+      "baseMainSha": "331aa0a547233f4486858baf6269a5e27904a021"
     }
   },
   "contractEpochs": {
-    "feature-governance": 17,
-    "schema": 3,
-    "auth": 3,
+    "feature-governance": 20,
+    "schema": 5,
+    "auth": 5,
     "workforce": 2,
-    "toppi": 2,
-    "pinoria": 1,
+    "toppi": 3,
+    "pinoria": 2,
     "piner-space": 1
   },
   "dependencyReadiness": {
@@ -39,37 +39,37 @@
     {
       "gate": "coreRuntime.local",
       "type": "quality",
-      "ref": "npm run verify: PASS (lint, typecheck, governance, migrations, upgrade, boundaries, runtime config, full suite)",
+      "ref": "bounded current-main reconcile validation PASS: lint, typecheck, feature governance, module boundaries, runtime config, operator compatibility, and git diff checks",
       "repo": "pino-core",
-      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
+      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
     },
     {
       "gate": "coreRuntime.local",
       "type": "governance",
-      "ref": "npm run verify:feature-contracts: PASS (52 governance tests)",
+      "ref": "npm run verify:feature-contracts: PASS (42 registered features; 58 governance tests)",
       "repo": "pino-core",
-      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
+      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
     },
     {
       "gate": "coreRuntime.local",
       "type": "migration",
-      "ref": "npm run verify:migrations:portable: PASS (61 migrations)",
+      "ref": "npm run verify:migrations:portable: PASS (63 migrations); fresh/upgrade chain PASS through 0063 Piano Practice F0 after Syllabus 0061 and Wardrobe 0062",
       "repo": "pino-core",
-      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
+      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
     },
     {
       "gate": "coreRuntime.local",
       "type": "focused-tests",
-      "ref": "Practice Core + authoring cross-Path media regressions: PASS (22 tests)",
+      "ref": "Access registry + Practice Core/authoring PASS (26/26); scoped BO shell + Syllabus access + Practice authoring composition PASS (16/16)",
       "repo": "pino-core",
-      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
+      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
     },
     {
       "gate": "coreRuntime.local",
       "type": "full-suite",
-      "ref": "npm test: PASS (103 files, 754 tests)",
+      "ref": "npm test: PASS (108 files / 782 tests)",
       "repo": "pino-core",
-      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
+      "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
     }
   ],
   "nextGate": "COMPOSED_LOCAL",
@@ -81,7 +81,7 @@
     "coreRuntime": {
       "code": "PSP-PIANO/F0-CORE",
       "surface": "pino-core",
-      "status": "PASS"
+      "status": "IN_PROGRESS"
     },
     "boAuthoring": {
       "code": "PSP-PIANO/F0-BO",
