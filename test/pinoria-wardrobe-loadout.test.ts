@@ -7,24 +7,26 @@ import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-
 
 const db=env.DB,at="2026-08-31T13:00:00.000Z",context={...createRequestContext("development"),actor:{actorType:"user" as const,actorId:createCanonicalId<"access_user">(),subject:"wardrobe-test",email:"wardrobe@test.invalid"}};
 const centerId=createCanonicalId<"center">(),presetId="019c0000-0001-7000-8000-000000000001";
-const variants={head:createCanonicalId<"pinoria_wearable_variant">(),body:createCanonicalId<"pinoria_wearable_variant">(),back:createCanonicalId<"pinoria_wearable_variant">(),mythic:createCanonicalId<"pinoria_wearable_variant">()};
+const variants={head:createCanonicalId<"pinoria_wearable_variant">(),body:createCanonicalId<"pinoria_wearable_variant">(),back:createCanonicalId<"pinoria_wearable_variant">(),unconfigured:createCanonicalId<"pinoria_wearable_variant">(),rare:createCanonicalId<"pinoria_wearable_variant">(),mythic:createCanonicalId<"pinoria_wearable_variant">()};
 
 beforeAll(async()=>{
   await db.batch([
     db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(context.actor.actorId,at,at),
     db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'wardrobe-test-center','Wardrobe Test Center','Asia/Ho_Chi_Minh','active',?,?)`).bind(centerId,at,at),
     ...wearable(variants.head,"wardrobe-head","HEADWEAR","COMMON"),
-    ...wearable(variants.body,"wardrobe-body","OUTFIT","RARE"),
+    ...wearable(variants.body,"wardrobe-body","OUTFIT","COMMON"),
     ...wearable(variants.back,"wardrobe-back","WINGS","COMMON"),
+    ...wearable(variants.unconfigured,"wardrobe-unconfigured","HEADWEAR","COMMON",false),
+    ...wearable(variants.rare,"wardrobe-rare","HEADWEAR","RARE"),
     ...wearable(variants.mythic,"wardrobe-mythic","HEADWEAR","MYTHIC"),
   ]);
 });
 
-function wearable(variantId:CanonicalId<"pinoria_wearable_variant">,key:string,slot:string,rarity:string){
+function wearable(variantId:CanonicalId<"pinoria_wearable_variant">,key:string,slot:string,rarity:string,grantable=true){
   const wearableId=createCanonicalId<"pinoria_wearable_item">();
   return[
     db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,1)`).bind(wearableId,key,key,slot,rarity,at,at),
-    db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at) VALUES(?,?,?,?,'ACTIVE',?,?)`).bind(variantId,wearableId,`${key}-v1`,`${key} v1`,at,at),
+    db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json) VALUES(?,?,?,?,'ACTIVE',?,?,?)`).bind(variantId,wearableId,`${key}-v1`,`${key} v1`,at,at,JSON.stringify({wardrobeMvpGrantable:grantable})),
   ];
 }
 let sequence=1;
@@ -52,6 +54,8 @@ describe("Pinoria Wardrobe ownership",()=>{
     expect(duplicate.alreadyOwned).toBe(true);
     expect((await db.prepare(`SELECT version FROM pinoria_wardrobe_state WHERE student_profile_id=?`).bind(studentProfileId).first<{version:number}>())?.version).toBe(1);
     await expect(service.grant(context,{...command,requestFingerprint:"f".repeat(64),studentProfileId,variantId:variants.head,provenance:"STAFF_GRANT",sourceReference:"changed",grantedByUserId:context.actor.actorId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_IDEMPOTENCY_CONFLICT"});
+    await expect(grant(service,studentProfileId,variants.unconfigured,evidence())).rejects.toMatchObject({code:"PINORIA_WARDROBE_GRANT_NOT_ALLOWED"});
+    await expect(grant(service,studentProfileId,variants.rare,evidence())).rejects.toMatchObject({code:"PINORIA_WARDROBE_GRANT_NOT_ALLOWED"});
     await expect(grant(service,studentProfileId,variants.mythic,evidence())).rejects.toMatchObject({code:"PINORIA_WARDROBE_GRANT_NOT_ALLOWED"});
   });
 });

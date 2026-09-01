@@ -1343,13 +1343,13 @@
       "specPath": "docs/features/approved/pinoria-wardrobe-loadout.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/pinoria-wardrobe-loadout.md"
       ],
-      "readinessStatus": "LOCAL_INTEGRATED",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/pinoria-wardrobe-loadout-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [

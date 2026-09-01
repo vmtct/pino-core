@@ -3,9 +3,9 @@ title: Pinoria Wardrobe & Loadout
 feature_id: pinoria-wardrobe-loadout
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: IMPLEMENTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: LOCAL_INTEGRATED
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 surfaces: pino-core, pino-team-os
 ---

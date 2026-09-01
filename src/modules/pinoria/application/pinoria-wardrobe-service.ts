@@ -39,7 +39,7 @@ interface OwnershipRow{
   acquisition_provenance:string;source_reference:string|null;acquired_at:string;
 }
 interface VariantRow{
-  id:string;slot:CatalogSlot;rarity:string;variant_status:string;wearable_status:string;
+  id:string;slot:CatalogSlot;rarity:string;variant_status:string;wearable_status:string;variant_metadata_json:string;
 }
 interface CharacterRow{id:string}
 interface LoadoutRow{
@@ -84,7 +84,7 @@ export class PinoriaWardrobeService{
     const existing=await this.ownership(input.studentProfileId,input.variantId);
     if(existing)return this.recordExistingGrant(input,existing);
     const variant=await this.activeVariant(input.variantId);if(!variant)catalogUnavailable();
-    if(variant.rarity==="MYTHIC")grantNotAllowed();
+    if(!mvpGrantable(variant))grantNotAllowed();
     const wardrobeState=await this.db.prepare(`SELECT version FROM pinoria_wardrobe_state WHERE student_profile_id=?`).bind(input.studentProfileId).first<{version:number}>();
     const wardrobeVersion=wardrobeState?.version??0,at=this.clock().toISOString();
     const result:GrantResult={studentProfileId:input.studentProfileId,variantId:input.variantId,alreadyOwned:false,provenance:input.provenance,sourceReference:source,acquiredAt:at};
@@ -148,14 +148,14 @@ export class PinoriaWardrobeService{
     if(!row)learnerUnavailable();
   }
   private activeVariant(variantId:CanonicalId<"pinoria_wearable_variant">){
-    return this.db.prepare(`SELECT v.id,w.slot,w.rarity,v.status variant_status,w.status wearable_status FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=? AND v.status='ACTIVE' AND w.status='ACTIVE'`).bind(variantId).first<VariantRow>();
+    return this.db.prepare(`SELECT v.id,w.slot,w.rarity,v.status variant_status,w.status wearable_status,v.metadata_json variant_metadata_json FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=? AND v.status='ACTIVE' AND w.status='ACTIVE'`).bind(variantId).first<VariantRow>();
   }
   private ownership(studentProfileId:CanonicalId<"student_profile">,variantId:CanonicalId<"pinoria_wearable_variant">){
     return this.db.prepare(`SELECT acquisition_provenance,source_reference,acquired_at FROM (SELECT student_profile_id,variant_id,'WISH_DRAW' acquisition_provenance,source_draw_id source_reference,acquired_at FROM pinoria_student_wearable_variants UNION ALL SELECT student_profile_id,variant_id,acquisition_provenance,source_reference,granted_at acquired_at FROM pinoria_manual_wearable_variant_grants) WHERE student_profile_id=? AND variant_id=?`).bind(studentProfileId,variantId).first<OwnershipRow>();
   }
   private async validateSelection(studentProfileId:CanonicalId<"student_profile">,variantId:CanonicalId<"pinoria_wearable_variant">|null,expectedSlot:CatalogSlot){
     if(!variantId)return;
-    const row=await this.db.prepare(`SELECT v.id,w.slot,w.rarity,v.status variant_status,w.status wearable_status FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=? AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=? AND o.variant_id=v.id) OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=? AND g.variant_id=v.id))`).bind(variantId,studentProfileId,studentProfileId).first<VariantRow>();
+    const row=await this.db.prepare(`SELECT v.id,w.slot,w.rarity,v.status variant_status,w.status wearable_status,v.metadata_json variant_metadata_json FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=? AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=? AND o.variant_id=v.id) OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=? AND g.variant_id=v.id))`).bind(variantId,studentProfileId,studentProfileId).first<VariantRow>();
     if(!row)unownedVariant();
     if(row.slot!==expectedSlot)slotMismatch();
     if(row.variant_status!=="ACTIVE"||row.wearable_status!=="ACTIVE")catalogUnavailable();
@@ -191,6 +191,11 @@ export class PinoriaWardrobeService{
 function slots(row:LoadoutRow):LoadoutProjection["slots"]{return{HEAD:row.head_variant_id?parseCanonicalId<"pinoria_wearable_variant">(row.head_variant_id):null,BODY:row.body_variant_id?parseCanonicalId<"pinoria_wearable_variant">(row.body_variant_id):null,BACK:row.back_variant_id?parseCanonicalId<"pinoria_wearable_variant">(row.back_variant_id):null};}
 function wardrobeSlot(slot:CatalogSlot):PinoriaWardrobeSlot{return slot==="HEADWEAR"?"HEAD":slot==="OUTFIT"?"BODY":"BACK";}
 function parseJson(value:string):unknown{return JSON.parse(value) as unknown;}
+function mvpGrantable(variant:VariantRow):boolean{
+  if(variant.rarity!=="COMMON")return false;
+  const metadata=parseJson(variant.variant_metadata_json);
+  return typeof metadata==="object"&&metadata!==null&&"wardrobeMvpGrantable" in metadata&&(metadata as {wardrobeMvpGrantable?:unknown}).wardrobeMvpGrantable===true;
+}
 function validateReplay(input:WardrobeReplayEvidence){if(!HASH.test(input.idempotencyKeyHash)||!HASH.test(input.requestFingerprint))invalid("Wardrobe idempotency values must be lowercase SHA-256 hashes");}
 function sourceReference(value:string){const result=value.trim();if(!result||result.length>160)invalid("Wardrobe sourceReference is invalid");return result;}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
