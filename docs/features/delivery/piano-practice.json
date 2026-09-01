@@ -7,13 +7,13 @@
   "repositories": {
     "pino-core": {
       "branch": "feat/psp-piano-f0-core",
-      "headSha": "1d683250543d7f988df58073c69fbb5ed741b5b0",
-      "mainSha": "93e8e916f8605536d1773a435412b94dec5d7133",
-      "baseMainSha": "93e8e916f8605536d1773a435412b94dec5d7133"
+      "headSha": "9e7d193d73e368edae28082c362510182aeb683a",
+      "mainSha": "e32178f09f035a10da7b928b520f0ec912b461c3",
+      "baseMainSha": "e32178f09f035a10da7b928b520f0ec912b461c3"
     }
   },
   "contractEpochs": {
-    "feature-governance": 16,
+    "feature-governance": 17,
     "schema": 3,
     "auth": 3,
     "workforce": 2,
@@ -39,7 +39,7 @@
     {
       "gate": "coreRuntime.local",
       "type": "quality",
-      "ref": "npm run lint + npm run typecheck: PASS"
+      "ref": "npm run verify: PASS (lint, typecheck, governance, migrations, upgrade, boundaries, runtime config, full suite)"
     },
     {
       "gate": "coreRuntime.local",
@@ -54,12 +54,12 @@
     {
       "gate": "coreRuntime.local",
       "type": "focused-tests",
-      "ref": "Practice/protected-media/access-registry/Piano progression: PASS (32 tests)"
+      "ref": "Practice Core + authoring + protected-media + member-content + access-registry: PASS (44 tests)"
     },
     {
       "gate": "coreRuntime.local",
       "type": "full-suite",
-      "ref": "npm test: PASS (102 files, 739 tests)"
+      "ref": "npm test: PASS (103 files, 746 tests)"
     }
   ],
   "nextGate": "COMPOSED_LOCAL",
