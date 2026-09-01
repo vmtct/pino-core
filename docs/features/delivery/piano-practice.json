@@ -128,6 +128,20 @@
       "candidateSha": "0e5552750bc8b1d6143c266160e255946d2d23d5",
       "mergeState": "OPEN",
       "prNumber": 462
+    },
+    "f1BoAccess": {
+      "code": "PSP-PIANO/F1-BO",
+      "surface": "pino-team-os:BO",
+      "status": "NOT_STARTED",
+      "repo": "vmtct/pino-team-os",
+      "mergeState": "NOT_STARTED"
+    },
+    "f1PinerAccess": {
+      "code": "PSP-PIANO/F1-PINER",
+      "surface": "pino-web:/piner",
+      "status": "NOT_STARTED",
+      "repo": "vmtct/pino-web",
+      "mergeState": "NOT_STARTED"
     }
   }
 }

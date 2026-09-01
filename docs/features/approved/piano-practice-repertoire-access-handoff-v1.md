@@ -18,6 +18,16 @@ Allow authorized BO Staff to grant or revoke one Student's full Practice access 
 
 F1 adds a durable Student + PianoRepertoireItem access grant, BO management commands, member-library projection, and Piner consumption. `PSP-PIANO` remains the single feature owner; Core, BO, and Piner are delivery packets.
 
+## Delivery packets
+
+| Packet | Name | Bounded scope |
+|---|---|---|
+| `PSP-PIANO/F1-CORE` | Repertoire Access Authority | Core grant persistence, grant/revoke commands, canonical permission + Path authorization, audit/history, effective Practice access, and member projection. |
+| `PSP-PIANO/F1-BO` | Repertoire Access Management | BO learner + published-repertoire selection, effective-access display, grant/revoke controls. BO never owns entitlement truth. |
+| `PSP-PIANO/F1-PINER` | Repertoire Access Consumption | Piner consumes the member projection and exposes granted repertoire/library/player access read-only. |
+
+`PSP-PIANO/F1 composed` is an integration/audit label only, not a fourth packet or feature owner.
+
 ## Required module boundary
 
 Core owns grant persistence, effective access resolution, authorization, audit, and history. BO is a control surface. Piner consumes member projections only and never writes grants.
