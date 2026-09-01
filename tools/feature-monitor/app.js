@@ -232,6 +232,39 @@ function renderCard(row) {
   return card;
 }
 
+function renderUseCase(useCase) {
+  const wrapper = element("div", "use-case");
+  if (useCase.purpose) {
+    const purpose = element("div", "purpose-line");
+    purpose.append(element("span", "purpose-label", "Purpose"), element("p", "purpose-text", useCase.purpose));
+    wrapper.append(purpose);
+  }
+
+  const details = element("details", "use-case-details");
+  const summary = element("summary", "use-case-summary");
+  summary.append(element("span", "", "Use case"), element("span", "use-case-source-tag", "Canonical spec"));
+  details.append(summary);
+
+  const body = element("div", "use-case-body");
+  if (useCase.audience) body.append(useCaseBlock("Audience", [useCase.audience]));
+  if (useCase.actors?.length) body.append(useCaseBlock("Actors", useCase.actors));
+  if (useCase.flow?.length) body.append(useCaseBlock("Flow", useCase.flow, true));
+  if (useCase.outcomes?.length) body.append(useCaseBlock("Outcomes", useCase.outcomes));
+  if (useCase.sourcePath) body.append(element("p", "use-case-source", "Source - " + useCase.sourcePath));
+  details.append(body);
+  wrapper.append(details);
+  return wrapper;
+}
+
+function useCaseBlock(label, items, ordered = false) {
+  const block = element("section", "use-case-block");
+  block.append(element("span", "use-case-label", label));
+  const list = element(ordered ? "ol" : "ul", "use-case-list");
+  for (const item of items) list.append(element("li", "", item));
+  block.append(list);
+  return block;
+}
+
 function statusCell(label, value) {
   const cell = element("div", "status-cell");
   cell.append(element("span", "", label), element("strong", "", human(value)));

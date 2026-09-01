@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildActivity,
+  extractCanonicalUseCase,
   monitorAttentionReasons,
   normalizeRepo,
   selectPlanningProject,
@@ -88,4 +89,62 @@ test("explicit release checkpoint evidence can close production gates without in
   const result = summarizeReleaseEvidence({ feature: { readinessStatus: "LOCAL_INTEGRATED" }, releasePlan, checkpoint: { delivery: { production: "PASS", productionE2E: "PASS" }, releaseEvidence: ["EXACT_ARTIFACT"] }, pr: null });
   assert.deepEqual(result.proven, ["EXACT_ARTIFACT", "CONTROLLED_PROMOTION", "PRODUCTION_SMOKE"]);
   assert.deepEqual(result.missing, []);
+});
+
+test("canonical use case stays derived from explicit spec sections", () => {
+  const markdown = [
+    "# Example",
+    "",
+    "## Intent",
+    "Let a family discover a bounded session and reserve one canonical seat.",
+    "",
+    "## Actors",
+    "- Guardian",
+    "- Child learner",
+    "",
+    "## Canonical flow",
+    "\u0060\u0060\u0060text",
+    "Browse listing",
+    "  -> inspect availability",
+    "  -> submit registration",
+    "\u0060\u0060\u0060",
+    "",
+    "## Acceptance Criteria",
+    "- Sold-out sessions are not bookable.",
+    "- Duplicate retries do not create duplicate registrations.",
+  ].join("\n");
+  const useCase = extractCanonicalUseCase(markdown, "docs/features/approved/example.md");
+
+  assert.equal(useCase.sourcePath, "docs/features/approved/example.md");
+  assert.equal(useCase.purpose, "Let a family discover a bounded session and reserve one canonical seat.");
+  assert.deepEqual(useCase.actors, ["Guardian", "Child learner"]);
+  assert.deepEqual(useCase.flow, ["Browse listing", "-> inspect availability", "-> submit registration"]);
+  assert.deepEqual(useCase.outcomes, [
+    "Sold-out sessions are not bookable.",
+    "Duplicate retries do not create duplicate registrations.",
+  ]);
+});
+
+test("canonical use case does not invent actors, flow, or outcomes", () => {
+  const useCase = extractCanonicalUseCase("## Intent\nKeep one canonical read model.", "spec.md");
+  assert.deepEqual(useCase, {
+    sourcePath: "spec.md",
+    purpose: "Keep one canonical read model.",
+    actors: [],
+    audience: null,
+    flow: [],
+    outcomes: [],
+  });
+});
+
+test("canonical heading variants remain source-derived", () => {
+  const useCase = extractCanonicalUseCase([
+    "## Intent and model",
+    "Keep one canonical timekeeping model.",
+    "",
+    "## Acceptance and readiness",
+    "- Staff time remains canonical in Core.",
+  ].join("\n"), "workforce.md");
+  assert.equal(useCase.purpose, "Keep one canonical timekeeping model.");
+  assert.deepEqual(useCase.outcomes, ["Staff time remains canonical in Core."]);
 });

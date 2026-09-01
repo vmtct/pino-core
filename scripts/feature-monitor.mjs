@@ -10,6 +10,7 @@ import { resolveReleasePlan } from "./lib/release-risk.mjs";
 import { listCare, loadCareConfig } from "./slice-care-lib.mjs";
 import {
   buildActivity,
+  extractCanonicalUseCase,
   monitorAttentionReasons,
   normalizeRepo,
   selectPlanningProject,
@@ -178,6 +179,17 @@ async function buildSnapshot() {
     summary: summarizeRows(rows),
     rows,
   };
+}
+
+function loadCanonicalUseCase(specPath) {
+  if (!specPath) return null;
+  const specFile = join(root, specPath);
+  if (!existsSync(specFile)) return null;
+  try {
+    return extractCanonicalUseCase(readFileSync(specFile, "utf8"), specPath);
+  } catch {
+    return null;
+  }
 }
 
 function loadCheckpoints() {
