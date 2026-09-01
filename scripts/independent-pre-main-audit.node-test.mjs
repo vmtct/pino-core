@@ -5,6 +5,7 @@ import {
   inferAuditRisk,
   parseAuditResult,
   passKindsForRisk,
+  validateAuditStartSnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
 
 test("risk inference keeps ordinary feature work single-pass", () => {
@@ -54,4 +55,15 @@ test("audit prompt explains synthetic exact-diff semantics and machine verdict",
   assert.match(prompt, /Adversarial pass:/);
   assert.match(prompt, /AUDIT_RESULT_JSON/);
   assert.match(prompt, /Do not use MCP, web search, or remote service state as audit authority/);
+});
+
+
+test("start snapshot fails closed when canonical remote evidence is missing or mismatched", () => {
+  const base = { offline: false, allowUnpushed: false, baseRef: undefined, mainSha: "a".repeat(40), remoteMainSha: "a".repeat(40), candidateSha: "b".repeat(40), remoteHeadSha: "b".repeat(40), authorityRef: "origin/main", authoritySha: "c".repeat(40), authorityMainSha: "c".repeat(40) };
+  assert.deepEqual(validateAuditStartSnapshot(base), []);
+  assert.deepEqual(validateAuditStartSnapshot({ ...base, remoteMainSha: null }), ["TARGET_MAIN_UNRESOLVED"]);
+  assert.deepEqual(validateAuditStartSnapshot({ ...base, remoteMainSha: "d".repeat(40) }), ["TARGET_MAIN_SNAPSHOT_MISMATCH"]);
+  assert.deepEqual(validateAuditStartSnapshot({ ...base, remoteHeadSha: "d".repeat(40) }), ["REMOTE_CANDIDATE_NOT_LOCKED"]);
+  assert.deepEqual(validateAuditStartSnapshot({ ...base, authorityMainSha: null }), ["CORE_AUTHORITY_MAIN_UNRESOLVED"]);
+  assert.deepEqual(validateAuditStartSnapshot({ ...base, authorityMainSha: "d".repeat(40) }), ["CORE_AUTHORITY_SNAPSHOT_MISMATCH"]);
 });

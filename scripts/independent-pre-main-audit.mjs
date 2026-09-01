@@ -19,6 +19,7 @@ import {
   inferAuditRisk,
   parseAuditResult,
   passKindsForRisk,
+  validateAuditStartSnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
 
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -63,10 +64,21 @@ const authorityPaths = collectAuthorityPaths(feature).filter((path) =>
 
 const remoteMainStart = args.offline ? mainSha : lsRemote(worktree, "refs/heads/main");
 const remoteHeadStart = branch === "DETACHED" || args.offline ? null : lsRemote(worktree, `refs/heads/${branch}`);
-if (!args.offline && !args.allowUnpushed && remoteHeadStart !== candidateSha) {
-  fail(`Remote branch ${branch} is not locked to candidate ${candidateSha}; push the exact head before PRE-MAIN audit`);
-}
 const authorityMainStart = args.offline ? authoritySha : lsRemote(coreRoot, "refs/heads/main");
+const startSnapshotFailures = validateAuditStartSnapshot({
+  offline: args.offline,
+  allowUnpushed: args.allowUnpushed,
+  baseRef: args.base,
+  mainSha,
+  remoteMainSha: remoteMainStart,
+  branch,
+  candidateSha,
+  remoteHeadSha: remoteHeadStart,
+  authorityRef,
+  authoritySha,
+  authorityMainSha: authorityMainStart,
+});
+if (startSnapshotFailures.length) fail(`PRE-MAIN start snapshot is not merge-authoritative: ${startSnapshotFailures.join(", ")}`);
 
 const plan = {
   featureCode: feature.featureCode,
@@ -114,6 +126,7 @@ const syntheticPatch = git(candidateDir, ["diff", "--binary"]);
 const sourcePatchId = patchId(sourcePatch, candidateDir);
 const syntheticPatchId = patchId(syntheticPatch, candidateDir);
 if (!sourcePatchId || sourcePatchId !== syntheticPatchId) fail("Synthetic audit diff proof does not match candidate diff");
+const syntheticStatusBefore = git(candidateDir, ["status", "--porcelain"]);
 
 const mirroredAuthorityPaths = [];
 for (const path of authorityPaths) {
@@ -167,6 +180,11 @@ for (const [index, passKind] of passKinds.entries()) {
 }
 
 const syntheticUntampered = workingTreeEqualsCommit(candidateDir, candidateSha);
+const syntheticStatusAfter = git(candidateDir, ["status", "--porcelain"]);
+const syntheticStatusStable = syntheticStatusAfter === syntheticStatusBefore;
+const syntheticPatchAfter = git(candidateDir, ["diff", "--binary"]);
+const syntheticPatchIdAfter = patchId(syntheticPatchAfter, candidateDir);
+const syntheticPatchStable = syntheticPatchIdAfter === sourcePatchId;
 const authorityUntampered = sameHashMaps(authorityHashesBefore, hashTree(authorityDir));
 const targetHeadAfter = git(worktree, ["rev-parse", "HEAD"]);
 const targetCleanAfter = !git(worktree, ["status", "--porcelain"]);
@@ -175,7 +193,7 @@ const remoteHeadAfter = branch === "DETACHED" || args.offline ? remoteHeadStart 
 const authorityMainAfter = args.offline ? authorityMainStart : lsRemote(coreRoot, "refs/heads/main");
 
 const staleReasons = [];
-if (!syntheticUntampered) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
+if (!syntheticUntampered || !syntheticStatusStable || !syntheticPatchStable) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
 if (!authorityUntampered) staleReasons.push("AUTHORITY_MIRROR_MUTATED");
 if (!targetCleanAfter || targetHeadAfter !== candidateSha) staleReasons.push("TARGET_WORKTREE_CHANGED");
 if (!args.offline && remoteMainAfter !== remoteMainStart) staleReasons.push("TARGET_MAIN_MOVED_DURING_AUDIT");
@@ -183,7 +201,11 @@ if (!args.offline && remoteHeadAfter !== candidateSha) staleReasons.push("REMOTE
 if (!args.offline && authorityRef === "origin/main" && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
 
 const auditHold = passResults.some((result) => result.verdict === "HOLD");
-const mergeAuthoritative = !args.offline && !args.allowUnpushed && remoteHeadStart === candidateSha;
+const mergeAuthoritative = !args.offline
+  && !args.allowUnpushed
+  && remoteHeadStart === candidateSha
+  && remoteMainStart === mainSha
+  && authorityMainStart === authoritySha;
 const verdict = !auditHold && staleReasons.length === 0 && mergeAuthoritative ? "PASS" : "HOLD";
 const report = {
   verdict,
@@ -203,6 +225,9 @@ const report = {
     workingTreeEqualsTarget: syntheticUntampered,
     sourcePatchId,
     syntheticPatchId,
+    syntheticPatchIdAfter,
+    syntheticPatchStable,
+    syntheticStatusStable,
   },
   tamperProof: {
     authorityUntampered,

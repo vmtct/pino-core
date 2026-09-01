@@ -12,6 +12,24 @@ const ELEVATED_PATH_PATTERNS = [
 
 export const AUDIT_RISKS = Object.freeze(["STANDARD", "ELEVATED", "CRITICAL"]);
 
+export function isCanonicalMainRef(value) {
+  if (value === undefined || value === null || String(value).trim() === "") return true;
+  return ["main", "origin/main", "refs/heads/main"].includes(String(value).trim());
+}
+
+export function validateAuditStartSnapshot(input) {
+  if (input.offline) return [];
+  const failures = [];
+  if (!input.remoteMainSha) failures.push("TARGET_MAIN_UNRESOLVED");
+  if (isCanonicalMainRef(input.baseRef) && input.remoteMainSha && input.mainSha !== input.remoteMainSha) failures.push("TARGET_MAIN_SNAPSHOT_MISMATCH");
+  if (!input.allowUnpushed && input.remoteHeadSha !== input.candidateSha) failures.push("REMOTE_CANDIDATE_NOT_LOCKED");
+  if (isCanonicalMainRef(input.authorityRef)) {
+    if (!input.authorityMainSha) failures.push("CORE_AUTHORITY_MAIN_UNRESOLVED");
+    else if (input.authoritySha !== input.authorityMainSha) failures.push("CORE_AUTHORITY_SNAPSHOT_MISMATCH");
+  }
+  return failures;
+}
+
 export function inferAuditRisk(paths = []) {
   const normalized = paths.map((path) => String(path).replaceAll("\\", "/"));
   if (normalized.some((path) => CRITICAL_PATH_PATTERNS.some((pattern) => pattern.test(path)))) return "CRITICAL";
