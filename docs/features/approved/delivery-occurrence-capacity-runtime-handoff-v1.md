@@ -79,6 +79,18 @@ Structural truth is not silently rewritten. An ordinary correction to scope, dat
 
 If a matching exclusion is introduced after a Session has already materialized, the Session is not deleted, its lifecycle and recurring identity are not changed automatically, and its historical snapshots are not rewritten. The resolver may report the new exclusion, but the existing Session requires a later explicit operational reconciliation or cancellation.
 
+## Bounded consumer extension for TPP-OS
+
+The separately approved `TPP-OS` F0 handoff may extend Delivery's existing Session persistence/service with the parent-spec `OPEN_STUDIO_DISCOVERY` compatibility mode. That extension remains `PLT-DELIVERY` authority. It may make `path_program_id` nullable only behind the explicit mode check, add the exact shared `learning_syllabus_version_id` reference, and add owner service methods needed to create/read a non-recurring discovery Session. TPP-OS/Open Studio code must not insert or update `sessions` directly.
+
+The owner command is exactly a bounded `createOpenStudioDiscoverySession` (name may follow repository convention without changing semantics) with: replay/idempotency evidence, actor/context, `centerId`, `learningSpaceId`, `localDate`, local start/end, `learningSyllabusVersionId`, `optimalConcurrentCapacity`, and `hardConcurrentCapacity`. It accepts no Path ID, Running Class ID, legacy Syllabus ID, Subscription/Enrollment ID, Toppi Enrollment ID, or caller-selected context kind. Core resolves active Center/timezone, converts local times through the existing Delivery time abstraction, requires the Learning Space to belong to the Center, resolves the exact `learning_syllabus_versions` row through the catalog owner contract, requires `PUBLISHED`, and for the TPP-OS use case requires `TOPPI_PROGRAM` with a valid TPP-ENR ProgramCode.
+
+The command always persists `session_context_kind=OPEN_STUDIO_DISCOVERY`, `path_program_id=NULL`, `running_class_id=NULL`, `primary_syllabus_id=NULL`, the exact `learning_syllabus_version_id`, `SCHEDULED` lifecycle, and the supplied positive capacity snapshot with `hard >= optimal`. It uses the existing `delivery.schedule.manage` permission with canonical CENTER scope, one command receipt/idempotency fingerprint, and required Delivery audit in the same finite transaction as Session creation. Same key+payload replays; changed payload conflicts.
+
+The persistence contract is a rebuild-compatible extension of the existing `sessions` table: `session_context_kind TEXT NOT NULL DEFAULT 'HOUSE_PATH' CHECK (...)` and `learning_syllabus_version_id TEXT REFERENCES learning_syllabus_versions(id) ON DELETE RESTRICT`. Rebuild validation must prove all pre-existing rows copy as `HOUSE_PATH` with unchanged IDs and all existing referencing foreign keys remain valid. Discovery rows are admitted only by the explicit mode CHECK; no trigger or default may infer discovery mode from a null Path.
+
+All existing Session rows and behavior remain `HOUSE_PATH`; no House consumer cutover is implied. A discovery Session may not be reused as a TPP-ENR paid-learning `ToppiSession`.
+
 ## Persistence and migration
 
 The Slice A migration implements the reviewed greenfield destructive sequence in the shared plan. Prerequisite rows enforce `MODULE` xor `FAMILY_LEVEL` shape and AND semantics. Syllabus has one non-contradictory Specialty resolution path. Running Class effective changes preserve materialized Session history. Exclusions implement the exact Calendar Exclusion v1 persistence, scope, half-open local-date, and archive contracts above. Do not persist projections absent measured need and later approval.

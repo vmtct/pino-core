@@ -30,7 +30,7 @@ Slices A/B must expose locally integrated Session/capacity, Student/Guardian/Mem
 
 ## Module and ownership boundary
 
-Participation owns Registration, Booking, resolved participation decision, Attendance, Visit, Diary, and Learning Owner relation. It orchestrates but does not own Student/Membership, commercial ledger, Session/capacity, StaffMember, or Policy persistence.
+Participation owns Registration, Booking, resolved participation decision, Attendance, Visit, Diary, and Learning Owner relation. It orchestrates but does not own Student/Membership, commercial ledger, Session/capacity, StaffMember, or Policy persistence. The separately approved `TPP-OS` F0 may extend these owner services only with the persisted-Session-mode discovery branch defined below; TPP-OS never writes Participation/Identity tables directly.
 
 ## Canonical model and contracts
 
@@ -44,13 +44,27 @@ Session Participation is materialized only for resolved actual/discretionary con
 
 Attendance is unique Student/Session, exactly `PRESENT | ABSENT`, optional late/left-early/note, source Participation, submit/correction version/provenance. Visit is a Student/Center check-in/out interval with at most one open row. Diary is unique qualifying Participation/Student/Session obligation and versioned learner-delivery content; Learning Owner is exactly one canonical StaffMember per qualifying Session.
 
+### Bounded `OPEN_STUDIO_DISCOVERY` participation extension
+
+The owner contract branches only from the canonical Delivery Session discriminant; request payload cannot choose the branch. `HOUSE_PATH` retains every existing settlement/promotion/Diary rule unchanged. `OPEN_STUDIO_DISCOVERY` is allowed only for `EXPLORE` Registration/Booking provenance and `NO_SERVICE_UNIT` commercial consequence.
+
+For a confirmed unresolved Registration, the existing first-PRESENT promotion service becomes a discriminated owner operation. Discovery mode atomically: resolves/creates ParentUser and StudentProfile; establishes/reuses active GuardianRelationship; links `registrations.resolved_student_profile_id`; opens/reuses one StudentVisit for the Session Center from trusted arrival/witness provenance; creates one `EXPLORE` SessionParticipation with the Registration source; creates one `PRESENT` Attendance; appends identity/participation/attendance/visit audit plus one command receipt. It creates no `house_memberships`, ClassroomDiary, `session_learning_owners`, Service Unit movement, House Enrollment/Subscription, Toppi Enrollment/LevelPackage, or Toppi Attendance.
+
+The promotion result/receipt is a discriminated union carrying `sessionContextKind`; discovery result has `houseMembershipId=null` and `diaryId=null`. Replay must load the exact Student/Guardian/Visit/Participation/Attendance chain without joining House Membership or Diary. Same key+payload returns the same canonical result; changed payload, a Registration already resolved to another Student, missing/invalid Guardian proof, non-PRESENT/no-show source, or non-discovery Session fails closed.
+
+Canonical result shape is equivalent to `HOUSE_PATH { sessionContextKind, parentUserId, studentProfileId, guardianRelationshipId, houseMembershipId, studentVisitId, participation, attendance, diary } | OPEN_STUDIO_DISCOVERY { sessionContextKind, parentUserId, studentProfileId, guardianRelationshipId, houseMembershipId:null, studentVisitId, participation, attendance, diary:null }`. The request may carry `diary` only as an optional transport field because context is server-resolved: House PRESENT requires it; discovery PRESENT rejects it.
+
+For an already-canonical Student with a confirmed discovery Booking, Participation owns a narrow `settleOpenStudioDiscoveryBookingPresent` command (repository naming may differ without semantic change). It first re-resolves the persisted Session as `OPEN_STUDIO_DISCOVERY`, requires the Booking to be `CONFIRMED`, same Session + Student, and `booking_basis=EXPLORE`, then atomically creates the `EXPLORE` SessionParticipation + `PRESENT` Attendance + audit + command receipt with `NO_SERVICE_UNIT`. It accepts/creates no Diary, Learning Owner, Pass claim, Membership, Subscription/Enrollment, or Toppi paid-learning state. Same idempotency key+payload replays; conflicting Booking/session/student fails closed.
+
+`ParticipationSettlementService.planSettlement` remains an internal finite-transaction primitive and may be composed for discovery PRESENT only after the promotion/attendance owner has verified persisted `OPEN_STUDIO_DISCOVERY`. The generic `settle(PRESENT)` route remains fail-closed without a Diary for House learning and must not become a browser-selectable no-Diary escape hatch.
+
 ### Attendance / Classroom Diary correction closure
 
 Classroom Diary lifecycle is `ACTIVE | VOIDED`. Existing and newly completed Diaries are `ACTIVE`; a `VOIDED` row is preserved historical narrative and is excluded from current PRESENT projections. A normal Diary content correction is allowed only while `ACTIVE`.
 
-An Attendance outcome correction is one idempotent, optimistic-concurrency application transaction over both records. `PRESENT -> ABSENT` requires the matching active Diary and both expected versions, voids that Diary before changing Attendance, and appends `learning.classroom_diary_voided` plus Attendance-correction audit. `ABSENT -> PRESENT` requires a complete Diary payload, changes Attendance first, then either creates the missing active Diary or restores the same voided row with the supplied payload, and appends `learning.classroom_diary_restored` when restoring. A same-status correction may update Attendance metadata but does not change Diary lifecycle.
+Attendance outcome correction also branches by persisted Session context. `HOUSE_PATH` keeps the existing coupled Diary transaction: `PRESENT -> ABSENT` voids the active Diary and `ABSENT -> PRESENT` requires/restores a Diary. `OPEN_STUDIO_DISCOVERY` forbids any Diary payload/version and corrects Attendance only, with optimistic version, reason, audit, and receipt; it never creates/voids/restores a Diary or changes the already-established Student/Guardian/Visit/Registration resolution. A same-status correction remains metadata-only.
 
-Outcome correction never creates another Participation, re-settles a Service Unit or Pass, changes an Open Studio Claim from `CONSUMED`, or reverses identity, Guardian, Membership, Registration resolution, or Visit history. `house_memberships.source_attendance_id` remains immutable causal provenance even if current Attendance truth is later corrected. Database guards reject an active Diary without PRESENT Attendance and reject `PRESENT -> ABSENT` while an active Diary remains.
+Outcome correction never creates another Participation, re-settles a Service Unit or Pass, changes an Open Studio Claim from `CONSUMED`, or reverses identity, Guardian, Membership, Registration resolution, or Visit history. For House mode, `house_memberships.source_attendance_id` remains immutable causal provenance even if current Attendance truth is later corrected. Database guards retain the House active-Diary/PRESENT invariant while discovery rows have no Diary to reconcile.
 
 Commands: submit/confirm/reject/cancel Registration; request/confirm/reject/cancel Booking; resolve Participation; check in/out/correct Visit; submit/correct Attendance; assign/change Learning Owner; complete/correct Diary; settle Attendance; promote qualifying Registration Attendance. Queries: registration/booking status, expected/resolved roster, participation explanation, attendance/visit/diary learner-safe and staff projections.
 
@@ -62,7 +76,8 @@ Slice C creates the target tables after retiring `lead_public_registrations` and
 
 - Public Registration is bounded/rate-protected and cannot read private roster or promote identity.
 - Parent/member requires authenticated Parent + Guardian for existing Student; sibling/guest remains Registration.
-- Staff operations require exact keys: `session.participation.manage`, `session.attendance.submit`, `student.arrival.manage`, `session.evidence.submit`, `session.roster.view`, and where needed `student.profile.view`, each with canonical scope/context.
+- Staff operations require exact keys: `session.participation.manage`, `session.attendance.submit`, `student.arrival.manage`, `session.roster.view`, and where needed `student.profile.view`, each with canonical scope/context. `session.evidence.submit` is additionally required only when a House learning Diary/evidence mutation occurs; discovery first-PRESENT and discovery Attendance correction do not require it because evidence/Diary mutation is forbidden.
+- Session authorization is context-discriminated. `HOUSE_PATH` retains `{ centerId, pathId, runningClassId? }`; `OPEN_STUDIO_DISCOVERY` uses `{ centerId }` only because no canonical House Path exists. GLOBAL/CENTER grants may authorize according to existing permission scope rules; a PATH-only grant cannot match a discovery Session. No Toppi enrollment permission is introduced for Reception/TOS participation.
 - Learning Owner assignment/change is exclusively a BO management action under `session.learning_owner.manage`; TOS may read the canonical owner as a readiness fact but cannot mutate it.
 - Learning Owner status and TOS visibility do not substitute for authorization.
 
@@ -70,9 +85,13 @@ Slice C creates the target tables after retiring `lead_public_registrations` and
 
 Registration/Booking reservation lifecycle, Session occurrence, Attendance fact time, Visit interval, Diary author/completion/correction, and record time remain separate. Center timezone governs local operational date; stored instants are unambiguous. Historical facts survive commercial/guardian/booking changes.
 
+Day-of operational reads also branch by persisted Session context. `sessions/day`, roster, and Arrival Desk must use a left/union projection that can include discovery Sessions without joining `path_programs`; discovery projection carries `sessionContextKind`, Center/time/space, and bounded Program/Syllabus display context from the shared catalog. Arrival Desk exposes `pathProgramId=null` for discovery. Learning-options, Learning Owner, Classroom Diary, and House learning-history evidence commands are not applicable to discovery and fail closed with a stable `PARTICIPATION_EVIDENCE_NOT_APPLICABLE`-class error rather than fabricating a Path or owner.
+
 ## Mutation safety, idempotency, and concurrency
 
-Use shared finite batch boundaries. Booking/Registration confirmation includes final hard-capacity admission. Attendance settlement atomically creates/resolves Participation, Attendance, unit/Pass settlement, Diary obligation, audit, and receipt. First qualifying Registration PRESENT additionally resolves identity/Guardian/Membership and Visit linkage. Retries converge; different payload under the same key conflicts. Check-in never creates Attendance. ABSENT creates no fake Diary narrative.
+Use shared finite batch boundaries. Booking/Registration confirmation includes final hard-capacity admission. House learning Attendance settlement atomically creates/resolves Participation, Attendance, unit/Pass settlement, Diary obligation, audit, and receipt. House first qualifying Registration PRESENT additionally resolves identity/Guardian/Membership and Visit linkage. Discovery first PRESENT instead atomically resolves identity/Guardian/Visit + `EXPLORE` Participation/Attendance with no Membership/Diary. Retries converge; different payload under the same key conflicts. Check-in never creates Attendance. ABSENT creates no fake Diary narrative.
+
+Direct discovery Booking PRESENT uses the same finite atomic writer through its dedicated owner command. The generic `participation/settle` transport must branch on the server-loaded Session: House PRESENT keeps `session.evidence.submit` + Diary requirements; discovery accepts only `EXPLORE` + confirmed Booking and invokes the dedicated no-Diary command under `session.participation.manage` + `session.attendance.submit`. Caller omission of Diary can never turn a House Session into discovery behavior.
 
 ## Audit and provenance
 
@@ -93,7 +112,7 @@ tos:
   footer_items: []
   theme: inherited PINORIA
   primary_action: Visit check-in/out and Session Attendance submission as separate explicit actions
-  capture_requirements: [Visit never implies Attendance, PRESENT requires canonical Session Learning Owner and Syllabus-backed Diary obligation, offline-safe draft UX may not become canonical until server commit]
+  capture_requirements: [Visit never implies Attendance, HOUSE_PATH PRESENT requires canonical Session Learning Owner and Syllabus-backed Diary obligation, OPEN_STUDIO_DISCOVERY PRESENT forbids Diary/Learning Owner and is attendance-only discovery evidence, offline-safe draft UX may not become canonical until server commit]
 bo:
   sidebar_group: Learning
   subnavigation: Participation and Learners
@@ -105,7 +124,7 @@ shared:
 founder_layout_review: APPROVED
 ```
 
-The Founder-approved Team Surface Doctrine now supplies UI authority for this split: Reception/center-wide operational Attendance and Visit actions inherit the `PINORIA` TOS family, while mentor-facing `LOP_HOC` remains pedagogy-only. Canonical Session Learning Owner assignment/change is a BO management queue action and is never a Reception or mentor mutation. `LOP_HOC` may display Attendance as a read-only fact and may own Journal/Evidence/Classroom Diary pedagogy; it must not expose learner Visit check-in/out or Attendance mutation controls. This presentation amendment does not move canonical Attendance, Visit, Diary, Learning Owner, permission, settlement, or audit authority out of Core.
+The Founder-approved Team Surface Doctrine now supplies UI authority for this split: Reception/center-wide operational Attendance and Visit actions inherit the `PINORIA` TOS family, while mentor-facing `LOP_HOC` remains pedagogy-only. `OPEN_STUDIO_DISCOVERY` uses that existing Reception/TOS participation surface with Center resource context only; it does not gain Toppi enrollment permissions or a Toppi conversion action. Canonical Session Learning Owner assignment/change is a BO management queue action for House learning Sessions and is never available for discovery Sessions. `LOP_HOC` may display House Attendance as a read-only fact and may own Journal/Evidence/Classroom Diary pedagogy; it must not expose learner Visit check-in/out or Attendance mutation controls. This presentation amendment does not move canonical Attendance, Visit, Diary, Learning Owner, permission, settlement, or audit authority out of Core.
 
 ## Errors and observability
 
@@ -113,7 +132,7 @@ Use `PARTICIPATION_INVALID_BASIS`, `PARTICIPATION_DUPLICATE`, `ATTENDANCE_DUPLIC
 
 ## Required tests
 
-Cover all Registration sources and DOB precision; sibling/sponsor separation; state machines; regular roster without Booking; every basis and bounded consequence; capacity races; one Attendance; PRESENT/ABSENT settlement; pause/non-delivery cases; open Visit races and multi-Session visit; check-in-not-Attendance; one Learning Owner/Diary obligation; ABSENT no narrative; atomic first-attendance promotion; retries/receipt conflicts; correction history; permission/scope/guardian/public redaction; legacy trigger absence; fresh migration/integrity.
+Cover all existing House cases plus the bounded discovery branch: `OPEN_STUDIO_DISCOVERY` unresolved Registration appears in roster; first PRESENT creates/reuses Parent/Student/active Guardian + Visit + EXPLORE Participation + Attendance atomically; no HouseMembership/Diary/LearningOwner rows are created; result/replay returns null Membership/Diary; missing guardian/non-PRESENT/no-show/conflicting Student fails closed; confirmed existing-Student `EXPLORE` Booking settles PRESENT atomically with no Diary/Pass/Membership and wrong-basis/session/student fails; discovery PRESENT/ABSENT outcome correction needs no evidence permission/Diary and never changes identity; generic no-Diary PRESENT remains denied for House; `sessions/day`/Arrival Desk include discovery with null Path and correct Center resource; Learning Owner/evidence endpoints deny discovery; all `HOUSE_PATH` promotion/Diary/correction/day-of tests remain unchanged; Center-scoped TOS grant works while Path-only grant does not authorize discovery; fresh migration/integrity remains green.
 
 ## Validation commands
 

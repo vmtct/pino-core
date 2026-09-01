@@ -306,6 +306,9 @@ Every runtime/schema slice requires its own ADR/spec where needed, CI, staging v
 
 ## Supersedes / superseded by
 
+Later ADR 0039 supersedes section 13 only for the proven shared child Open Studio discovery invariant across PINO House and Toppi. Toppi paid-learning, enrollment, progression, recurring delivery, and commercial semantics remain domain-owned as defined here and refined by ADR 0038.
+
+
 This ADR does not replace ADR 0029's PINO House learner/delivery ontology. It narrows its scope for the PINO umbrella:
 
 - ADR 0029 `StudentProfile` remains the PINO House learner identity/profile, but is no longer the umbrella/global Person identity.

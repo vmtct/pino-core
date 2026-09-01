@@ -10,7 +10,7 @@ readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Founder-approved shared catalog backbone for teachable learning-unit identity and publication across PINO House and Toppi
 surfaces: pino-core, pino-team-os, pino-web, piner
-related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md, docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-bounded-context.md
+related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md, docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md, docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md
 code_modules:
 ---
 
@@ -27,8 +27,8 @@ The capability intentionally overlaps consumer domains without taking their auth
 - Learner Journey owns progression grammar, checkpoints, prerequisites, assessment, and recognized learner progress.
 - Member Content Access owns protected digital-content entitlement and practice-media access.
 - Delivery owns dated occurrence, Session materialization, and dated Syllabus binding for PINO House.
-- Open Studio owns PLG eligibility, Pass, Listing lifecycle, and participation semantics.
-- Toppi owns Toppi Session, Attendance, Evidence, ProgressionDecision, Specialty, and Toppi Open Studio semantics.
+- Open Studio owns child-learner PLG eligibility, Pass, Listing lifecycle, and the Open Studio-specific discovery/participation contract, including Toppi child discovery under ADR 0039.
+- Toppi owns Toppi Session, Attendance, Evidence, ProgressionDecision, Specialty, Enrollment, Level/Service Unit lifecycle, and post-conversion paid-learning semantics.
 
 ## Intent
 
@@ -94,8 +94,8 @@ Minimum semantics:
 
 `ownerType` v1 is:
 
-- `HOUSE_PATH` — ownerId references a canonical PINO House Path;
-- `TOPPI_PROGRAM` — ownerId references a canonical Toppi Program.
+- `HOUSE_PATH` — ownerId references a canonical PINO House Path opaque ID;
+- `TOPPI_PROGRAM` — ownerId is the canonical stable TPP-ENR `ToppiProgramCode` (`CONFIDENT_COMMUNICATION | LANGUAGE_FOUNDATION`) in v1.
 
 The shared model does not require `path_program_id`, `curriculum_week`, one 12-week cycle, or one global lesson numbering grammar.
 
@@ -164,7 +164,7 @@ Consumers can:
 - Domain-specific payloads do not expand the shared core schema by default.
 - Cross-owner attachment is rejected server-side.
 - Archived Syllabi remain readable for historical references but are excluded from ordinary future authoring/selection.
-- Toppi is a first-class curriculum-owner domain of the shared catalog, while Toppi progression/delivery semantics stay Toppi-owned.
+- Toppi is a first-class curriculum-owner domain of the shared catalog, while Toppi progression/delivery semantics stay Toppi-owned. `TOPPI_PROGRAM` owner validation consumes the stable TPP-ENR ProgramCode contract and does not invent a separate Program ID or lifecycle.
 
 ## Consumer boundaries
 
@@ -186,21 +186,25 @@ Syllabus may reference content context, but Member Content Access decides what p
 
 ### Open Studio
 
-A PINO House Open Studio Listing may reference only a published exact Syllabus version compatible with its Session/domain context.
+An Open Studio Listing may reference only a published exact Syllabus version compatible with its Session/domain context. A Toppi child-discovery Listing resolves a published Syllabus with owner type `TOPPI_PROGRAM`; its ownerId is the stable TPP-ENR `ToppiProgramCode` under ADR 0039.
 
-Open Studio owns experience type, Pass, eligibility, capacity, acquisition, and participation semantics.
+For the separately approved `TPP-OS` consumer migration, Delivery binds that exact published version into an `OPEN_STUDIO_DISCOVERY` Session via `learning_syllabus_version_id`; the Session has no House Path and Open Studio Listing inherits that exact binding rather than fabricating a legacy House `syllabus_id`. This is a bounded new-consumer seam only and does not migrate current House Session/Open Studio rows.
+
+Open Studio owns experience type, Pass, eligibility, child-discovery acquisition, and its Open Studio-specific participation contract while Delivery/Participation retain their underlying capacity/Registration/Booking/Attendance authority.
 
 ### Toppi
 
 Toppi uses the same catalog identity/version model for learning units while retaining ownership of:
 
 - ToppiSession;
-- ToppiAttendance;
+- ToppiAttendance for recurring Toppi delivery;
 - EvidenceObservation;
 - ProgressionDecision / ToppiLevel;
 - Toppi Specialty;
-- Toppi Open Studio;
+- Toppi Enrollment / LevelPackage / Service Unit lifecycle and explicit conversion decision;
 - A/B/C instructional orchestration.
+
+Toppi child Open Studio discovery does not create a parallel Toppi Registration/Open Studio authority; it composes `PLT-OPEN-STUDIO` through the bounded `TPP-OS` integration.
 
 Toppi-specific slides, worksheets, supported blocks, level fit, source unit, and teacher-script structures belong in a Toppi-specific Syllabus profile/module, not the generic catalog row.
 
