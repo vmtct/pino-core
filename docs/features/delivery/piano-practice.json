@@ -7,7 +7,7 @@
   "repositories": {
     "pino-core": {
       "branch": "feat/psp-piano-f0-core",
-      "headSha": "dfe261bba054e3d6571fe759010fdc19fa41c623",
+      "headSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa",
       "mainSha": "e32178f09f035a10da7b928b520f0ec912b461c3",
       "baseMainSha": "e32178f09f035a10da7b928b520f0ec912b461c3"
     }
@@ -41,35 +41,35 @@
       "type": "quality",
       "ref": "npm run verify: PASS (lint, typecheck, governance, migrations, upgrade, boundaries, runtime config, full suite)",
       "repo": "pino-core",
-      "sourceSha": "dfe261bba054e3d6571fe759010fdc19fa41c623"
+      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
     },
     {
       "gate": "coreRuntime.local",
       "type": "governance",
       "ref": "npm run verify:feature-contracts: PASS (52 governance tests)",
       "repo": "pino-core",
-      "sourceSha": "dfe261bba054e3d6571fe759010fdc19fa41c623"
+      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
     },
     {
       "gate": "coreRuntime.local",
       "type": "migration",
       "ref": "npm run verify:migrations:portable: PASS (61 migrations)",
       "repo": "pino-core",
-      "sourceSha": "dfe261bba054e3d6571fe759010fdc19fa41c623"
+      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
     },
     {
       "gate": "coreRuntime.local",
       "type": "focused-tests",
-      "ref": "Composed signed-publication + scoped BO/media regressions: PASS (47 tests)",
+      "ref": "Practice Core + authoring cross-Path media regressions: PASS (22 tests)",
       "repo": "pino-core",
-      "sourceSha": "dfe261bba054e3d6571fe759010fdc19fa41c623"
+      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
     },
     {
       "gate": "coreRuntime.local",
       "type": "full-suite",
-      "ref": "npm test: PASS (103 files, 752 tests)",
+      "ref": "npm test: PASS (103 files, 754 tests)",
       "repo": "pino-core",
-      "sourceSha": "dfe261bba054e3d6571fe759010fdc19fa41c623"
+      "sourceSha": "d9afd7747d5a98bb120dd335fcb3909aa24426fa"
     }
   ],
   "nextGate": "COMPOSED_LOCAL",
