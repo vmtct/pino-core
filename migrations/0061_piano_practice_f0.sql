@@ -8,6 +8,7 @@ CREATE TABLE practice_resources (
   family TEXT NOT NULL CHECK(family IN ('STARTER','JOURNEY','SPECIALTY')),
   title TEXT NOT NULL CHECK(length(trim(title)) BETWEEN 1 AND 200),
   current_published_version_id TEXT REFERENCES practice_resource_versions(id) ON DELETE RESTRICT,
+  last_publish_token TEXT CHECK(last_publish_token IS NULL OR length(last_publish_token)=36),
   revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
   created_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
   created_at TEXT NOT NULL,
@@ -23,15 +24,25 @@ CREATE TABLE practice_resource_versions (
   format_definition TEXT NOT NULL CHECK(format_definition='PIANO_SHEET_176X250_8ROW_V1'),
   status TEXT NOT NULL CHECK(status IN ('DRAFT','PUBLISHED')),
   revision INTEGER NOT NULL DEFAULT 1 CHECK(revision>0),
+  last_mutation_token TEXT NOT NULL CHECK(length(last_mutation_token)=36),
   created_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   published_at TEXT,
   published_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT,
+  publish_audit_event_id TEXT UNIQUE CHECK(publish_audit_event_id IS NULL OR length(publish_audit_event_id)=36),
+  publish_request_id TEXT CHECK(publish_request_id IS NULL OR length(publish_request_id)=36),
+  publish_environment TEXT CHECK(publish_environment IS NULL OR publish_environment IN ('development','staging','production')),
   UNIQUE(resource_id,version_number),
-  CHECK((status='DRAFT' AND published_at IS NULL AND published_by_user_id IS NULL)
-    OR (status='PUBLISHED' AND published_at IS NOT NULL AND published_by_user_id IS NOT NULL))
+  CHECK(
+    (status='DRAFT' AND published_at IS NULL AND published_by_user_id IS NULL
+      AND publish_audit_event_id IS NULL AND publish_request_id IS NULL AND publish_environment IS NULL)
+    OR
+    (status='PUBLISHED' AND published_at IS NOT NULL AND published_by_user_id IS NOT NULL
+      AND publish_audit_event_id IS NOT NULL AND publish_request_id IS NOT NULL AND publish_environment IS NOT NULL)
+  )
 );
+
 CREATE TABLE practice_pages (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
   version_id TEXT NOT NULL REFERENCES practice_resource_versions(id) ON DELETE RESTRICT,
@@ -76,18 +87,21 @@ BEGIN SELECT RAISE(ABORT,'PRACTICE_RESOURCE_CONTEXT_INVALID'); END;
 
 CREATE TRIGGER practice_resource_shape_update BEFORE UPDATE OF path_program_id,piano_repertoire_item_id,family ON practice_resources
 BEGIN SELECT RAISE(ABORT,'PRACTICE_RESOURCE_CONTEXT_IMMUTABLE'); END;
+
 CREATE TRIGGER practice_page_media_insert BEFORE INSERT ON practice_pages WHEN
-  NOT EXISTS(SELECT 1 FROM media_assets WHERE id=NEW.sheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER')
+  NOT EXISTS(SELECT 1 FROM media_assets WHERE id=NEW.sheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER' AND mime_type IN ('image/webp','image/png','image/jpeg'))
   OR (NEW.worksheet_media_asset_id IS NOT NULL AND NOT EXISTS(
-    SELECT 1 FROM media_assets WHERE id=NEW.worksheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER'))
+    SELECT 1 FROM media_assets WHERE id=NEW.worksheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER' AND mime_type IN ('image/webp','image/png','image/jpeg')))
 BEGIN SELECT RAISE(ABORT,'PRACTICE_MEDIA_INVALID'); END;
 
 CREATE TRIGGER practice_page_media_update BEFORE UPDATE OF sheet_media_asset_id,worksheet_media_asset_id ON practice_pages WHEN
-  NOT EXISTS(SELECT 1 FROM media_assets WHERE id=NEW.sheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER')
+  NOT EXISTS(SELECT 1 FROM media_assets WHERE id=NEW.sheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER' AND mime_type IN ('image/webp','image/png','image/jpeg'))
   OR (NEW.worksheet_media_asset_id IS NOT NULL AND NOT EXISTS(
-    SELECT 1 FROM media_assets WHERE id=NEW.worksheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER'))
+    SELECT 1 FROM media_assets WHERE id=NEW.worksheet_media_asset_id AND status='ready' AND delivery_class='PROTECTED_MEMBER' AND mime_type IN ('image/webp','image/png','image/jpeg')))
 BEGIN SELECT RAISE(ABORT,'PRACTICE_MEDIA_INVALID'); END;
 
+CREATE TRIGGER practice_page_version_immutable BEFORE UPDATE OF version_id ON practice_pages WHEN NEW.version_id<>OLD.version_id
+BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 CREATE TRIGGER practice_page_published_insert BEFORE INSERT ON practice_pages WHEN
   (SELECT status FROM practice_resource_versions WHERE id=NEW.version_id)<>'DRAFT'
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
@@ -101,27 +115,84 @@ CREATE TRIGGER practice_page_published_delete BEFORE DELETE ON practice_pages WH
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 
 CREATE TRIGGER practice_version_update_guard BEFORE UPDATE ON practice_resource_versions WHEN NOT (
-  OLD.status='DRAFT' AND NEW.status IN ('DRAFT','PUBLISHED')
+  OLD.status='DRAFT'
   AND NEW.id=OLD.id AND NEW.resource_id=OLD.resource_id AND NEW.version_number=OLD.version_number
+  AND NEW.format_definition=OLD.format_definition
   AND NEW.created_by_user_id=OLD.created_by_user_id AND NEW.created_at=OLD.created_at
   AND NEW.revision=OLD.revision+1
+  AND NEW.last_mutation_token<>OLD.last_mutation_token
+  AND (
+    (NEW.status='DRAFT'
+      AND NEW.published_at IS NULL AND NEW.published_by_user_id IS NULL
+      AND NEW.publish_audit_event_id IS NULL AND NEW.publish_request_id IS NULL AND NEW.publish_environment IS NULL)
+    OR
+    (NEW.status='PUBLISHED'
+      AND NEW.title=OLD.title
+      AND NEW.published_at IS NOT NULL AND NEW.published_by_user_id IS NOT NULL
+      AND NEW.publish_audit_event_id IS NOT NULL AND NEW.publish_request_id IS NOT NULL AND NEW.publish_environment IS NOT NULL
+      AND EXISTS(SELECT 1 FROM practice_pages p WHERE p.version_id=OLD.id)
+      AND (SELECT count(*) FROM practice_pages p WHERE p.version_id=OLD.id)=(SELECT max(page_order) FROM practice_pages p WHERE p.version_id=OLD.id)
+      AND NOT EXISTS(
+        SELECT 1 FROM practice_pages p
+        LEFT JOIN media_assets s ON s.id=p.sheet_media_asset_id
+        LEFT JOIN media_assets w ON w.id=p.worksheet_media_asset_id
+        WHERE p.version_id=OLD.id AND (
+          s.id IS NULL OR s.status<>'ready' OR s.delivery_class<>'PROTECTED_MEMBER' OR s.mime_type NOT IN ('image/webp','image/png','image/jpeg')
+          OR (p.worksheet_media_asset_id IS NOT NULL AND (w.id IS NULL OR w.status<>'ready' OR w.delivery_class<>'PROTECTED_MEMBER' OR w.mime_type NOT IN ('image/webp','image/png','image/jpeg')))
+        )
+      )
+    )
+  )
 )
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
+
+CREATE TRIGGER practice_version_publish_commit AFTER UPDATE OF status ON practice_resource_versions
+WHEN OLD.status='DRAFT' AND NEW.status='PUBLISHED'
+BEGIN
+  INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
+  VALUES(
+    NEW.publish_audit_event_id,NEW.published_at,NEW.publish_request_id,'user',NEW.published_by_user_id,
+    'PRACTICE_RESOURCE_PUBLISHED','practice_resource_version',NEW.id,'succeeded',NEW.publish_environment,
+    json_object(
+      'before',json_object('status','DRAFT','currentPublishedVersionId',(SELECT current_published_version_id FROM practice_resources WHERE id=NEW.resource_id)),
+      'after',json_object('status','PUBLISHED','resourceId',NEW.resource_id,'versionNumber',NEW.version_number,'pageCount',(SELECT count(*) FROM practice_pages WHERE version_id=NEW.id),'currentPublishedVersionId',NEW.id)
+    ),1
+  );
+  UPDATE practice_resources
+  SET title=NEW.title,current_published_version_id=NEW.id,last_publish_token=NEW.last_mutation_token,revision=revision+1,updated_at=NEW.published_at
+  WHERE id=NEW.resource_id;
+END;
+
 CREATE TRIGGER practice_version_delete_guard BEFORE DELETE ON practice_resource_versions
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 
-CREATE TRIGGER practice_resource_pointer_guard BEFORE UPDATE OF current_published_version_id ON practice_resources
-WHEN NEW.current_published_version_id IS NOT NULL AND NOT EXISTS(
-  SELECT 1 FROM practice_resource_versions v WHERE v.id=NEW.current_published_version_id
-    AND v.resource_id=NEW.id AND v.status='PUBLISHED'
+CREATE TRIGGER practice_resource_pointer_guard BEFORE UPDATE OF current_published_version_id,last_publish_token ON practice_resources
+WHEN NEW.current_published_version_id IS NOT NULL AND (
+  NEW.last_publish_token IS NULL
+  OR NOT EXISTS(
+    SELECT 1 FROM practice_resource_versions v WHERE v.id=NEW.current_published_version_id
+      AND v.resource_id=NEW.id AND v.status='PUBLISHED'
+      AND v.last_mutation_token=NEW.last_publish_token AND v.published_at=NEW.updated_at
+  )
+  OR (OLD.current_published_version_id IS NOT NULL AND
+      (SELECT version_number FROM practice_resource_versions WHERE id=NEW.current_published_version_id)
+      <= (SELECT version_number FROM practice_resource_versions WHERE id=OLD.current_published_version_id))
 )
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISH_INVALID'); END;
 
 CREATE TRIGGER practice_resource_delete_guard BEFORE DELETE ON practice_resources
 BEGIN SELECT RAISE(ABORT,'PRACTICE_PUBLISHED_IMMUTABLE'); END;
 
-CREATE TRIGGER practice_media_reference_update BEFORE UPDATE OF status,delivery_class ON media_assets WHEN
-  (NEW.status<>'ready' OR NEW.delivery_class<>'PROTECTED_MEMBER') AND EXISTS(
-    SELECT 1 FROM practice_pages p WHERE p.sheet_media_asset_id=OLD.id OR p.worksheet_media_asset_id=OLD.id
-  )
+CREATE TRIGGER practice_media_reference_update
+BEFORE UPDATE OF provider,bucket,object_key,mime_type,byte_size,width,height,checksum_sha256,status,delivery_class ON media_assets
+WHEN EXISTS(
+  SELECT 1 FROM practice_pages p
+  JOIN practice_resource_versions v ON v.id=p.version_id
+  WHERE v.status='PUBLISHED' AND (p.sheet_media_asset_id=OLD.id OR p.worksheet_media_asset_id=OLD.id)
+) AND (
+  NEW.provider IS NOT OLD.provider OR NEW.bucket IS NOT OLD.bucket OR NEW.object_key IS NOT OLD.object_key
+  OR NEW.mime_type IS NOT OLD.mime_type OR NEW.byte_size IS NOT OLD.byte_size
+  OR NEW.width IS NOT OLD.width OR NEW.height IS NOT OLD.height OR NEW.checksum_sha256 IS NOT OLD.checksum_sha256
+  OR NEW.status IS NOT OLD.status OR NEW.delivery_class IS NOT OLD.delivery_class
+)
 BEGIN SELECT RAISE(ABORT,'PRACTICE_MEDIA_INVALID'); END;

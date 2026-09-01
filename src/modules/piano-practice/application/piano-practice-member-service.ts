@@ -22,9 +22,9 @@ export class PianoPracticeMemberService {
   async mediaAsset(studentId:StudentProfileId,resourceId:PracticeResourceId,pageId:PracticePageId,role:PracticeMediaRole,effectiveAt:string):Promise<CanonicalId<"media_asset">>{
     const detail=await dependencyRead(()=>this.practice.getPublished(resourceId)),version=detail.currentPublished!,page=version.pages.find(value=>value.id===pageId);if(!page)notFound();
     const decision=await dependencyRead(()=>this.access.resolvePianoContentAccess({studentProfileId:studentId,pianoRepertoireItemId:detail.pianoRepertoireItemId,effectiveAt}));
-    if(decision.capabilities.OPEN_VIEWER!=="ALLOWED"||decision.capabilities[page.order===1?"PAGE_1":"LATER_PAGES"]!=="ALLOWED")forbidden();
+    requireViewer(decision.capabilities,version.pages.some(value=>value.order>1));
     if(role==="SHEET")return page.sheetMediaAssetId;
-    if(decision.capabilities.LEFT_HAND_GUIDANCE!=="ALLOWED"||!page.worksheetMediaAssetId)notFound();
+    if(decision.capabilities.RIGHT_HAND_GUIDANCE!=="ALLOWED"||decision.capabilities.LEFT_HAND_GUIDANCE!=="ALLOWED"||!page.worksheetMediaAssetId)notFound();
     return page.worksheetMediaAssetId;
   }
 }

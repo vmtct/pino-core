@@ -4,6 +4,8 @@ import { createRequestContext } from "../src/app/request-context";
 import { PathProgramService } from "../src/modules/catalog/application/path-program-service";
 import { PianoCatalogService } from "../src/modules/catalog/application/piano-catalog-service";
 import type { PianoContentAccessService } from "../src/modules/member-content/application/piano-content-access-service";
+import { MediaAssetService } from "../src/modules/media/application/media-asset-service";
+import { ProtectedMemberMediaUsabilityService } from "../src/modules/media/application/protected-member-media-usability-service";
 import { PianoPracticeMemberService } from "../src/modules/piano-practice/application/piano-practice-member-service";
 import { PianoPracticeService } from "../src/modules/piano-practice/application/piano-practice-service";
 import { DomainError } from "../src/platform/errors/domain-error";
@@ -12,7 +14,9 @@ import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { dispatchPianoPracticeTransport } from "../src/transport/bo/piano-practice-transport";
 import { memberPianoPractice } from "../src/transport/http/routes/member-piano-practice";
 
-const db=env.DB,at="2026-08-31T13:40:00.000Z",context=()=>createRequestContext("development"),paths=new PathProgramService(db),catalog=new PianoCatalogService(db),practice=new PianoPracticeService(db,()=>new Date(at));
+const db=env.DB,at="2026-08-31T13:40:00.000Z",context=()=>createRequestContext("development"),paths=new PathProgramService(db),catalog=new PianoCatalogService(db),mediaAssets=new MediaAssetService(db);
+const objects=new Map<string,{mimeType:string|null}>(),storageGet=vi.fn((key:string)=>Promise.resolve(objects.has(key)?{body:new ReadableStream(),byteSize:null,mimeType:objects.get(key)!.mimeType}:null));
+const protectedMedia=new ProtectedMemberMediaUsabilityService(mediaAssets,{get:storageGet},"pino-member-media-test"),practice=new PianoPracticeService(db,()=>new Date(at),mediaAssets,protectedMedia);
 const allowedAccess:Pick<PianoContentAccessService,"resolvePianoContentAccess">={resolvePianoContentAccess:input=>Promise.resolve({studentProfileId:input.studentProfileId,pianoRepertoireItemId:input.pianoRepertoireItemId,state:"FULL",capabilities:{VIEW_LIBRARY_CARD:"ALLOWED",OPEN_VIEWER:"ALLOWED",PAGE_1:"ALLOWED",LATER_PAGES:"ALLOWED",RIGHT_HAND_GUIDANCE:"ALLOWED",LEFT_HAND_GUIDANCE:"ALLOWED"},recommendedAction:"NONE",policy:null,authorityReasons:["ACTIVE_PATH_SUBSCRIPTION"]})};
 
 describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
@@ -53,7 +57,35 @@ describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
     const fixture=await makeFixture("locked-later"),actor=await makeUser(),resource=await practice.createResource(context(),actor,{pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY",title:"Locked Later"});
     const draft=await practice.replaceDraftPages(context(),actor,resource.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:fixture.sheet1},{sheetMediaAssetId:fixture.sheet2}]});await practice.publish(context(),actor,draft.id,draft.revision);
     const lockedAccess:Pick<PianoContentAccessService,"resolvePianoContentAccess">={resolvePianoContentAccess:input=>allowedAccess.resolvePianoContentAccess(input).then(decision=>({...decision,capabilities:{...decision.capabilities,LATER_PAGES:"LOCKED"}}))};
-    await expect(new PianoPracticeMemberService(practice,lockedAccess).read(createCanonicalId<"student_profile">(),resource.id,at)).rejects.toMatchObject({code:ErrorCode.PracticeForbidden});
+    const member=new PianoPracticeMemberService(practice,lockedAccess),student=createCanonicalId<"student_profile">();
+    await expect(member.read(student,resource.id,at)).rejects.toMatchObject({code:ErrorCode.PracticeForbidden});
+    const published=await practice.getPublished(resource.id);
+    await expect(member.mediaAsset(student,resource.id,published.currentPublished!.pages[0]!.id,"SHEET",at)).rejects.toMatchObject({code:ErrorCode.PracticeForbidden});
+  });
+
+  it("keeps stale dependent writes fenced by the winning mutation token",async()=>{
+    const fixture=await makeFixture("stale-token"),actor=await makeUser(),resource=await practice.createResource(context(),actor,{pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY",title:"Stale Token"});
+    const winner=await practice.replaceDraftPages(context(),actor,resource.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:fixture.sheet1},{sheetMediaAssetId:fixture.sheet2}]});
+    const before=winner.pages.map(page=>page.id),loserToken=createCanonicalId<"practice_mutation">(),loserPage=createCanonicalId<"practice_page">();
+    const results=await db.batch([
+      db.prepare(`UPDATE practice_resource_versions SET revision=revision+1,last_mutation_token=?,updated_at=? WHERE id=? AND status='DRAFT' AND revision=1`).bind(loserToken,at,winner.id),
+      db.prepare(`DELETE FROM practice_pages WHERE version_id=? AND EXISTS(SELECT 1 FROM practice_resource_versions WHERE id=? AND revision=2 AND last_mutation_token=?)`).bind(winner.id,winner.id,loserToken),
+      db.prepare(`INSERT INTO practice_pages(id,version_id,page_order,sheet_media_asset_id,worksheet_media_asset_id,revision,created_at,updated_at) SELECT ?,?,1,?,NULL,1,?,? WHERE EXISTS(SELECT 1 FROM practice_resource_versions WHERE id=? AND revision=2 AND last_mutation_token=?)`).bind(loserPage,winner.id,fixture.sheet3,at,at,winner.id,loserToken),
+    ]);
+    expect(results.map(value=>Number(value.meta.changes??0))).toEqual([0,0,0]);
+    expect((await practice.version(winner.id))!.pages.map(page=>page.id)).toEqual(before);
+  });
+
+  it("DB publish transition couples history, current pointer, audit, and page immutability",async()=>{
+    const fixture=await makeFixture("sql-publish"),actor=await makeUser(),resource=await practice.createResource(context(),actor,{pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY",title:"SQL Publish"});
+    let draft=await practice.replaceDraftPages(context(),actor,resource.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:fixture.sheet1}]});
+    const v1=await practice.publish(context(),actor,draft.id,draft.revision),v2=await practice.ensureDraft(context(),actor,resource.id);
+    draft=await practice.replaceDraftPages(context(),actor,v2.id,{expectedRevision:v2.revision,pages:[{sheetMediaAssetId:fixture.sheet1},{sheetMediaAssetId:fixture.sheet2}]});
+    await expect(db.prepare(`UPDATE practice_pages SET version_id=? WHERE id=?`).bind(v1.currentPublished!.id,draft.pages[1]!.id).run()).rejects.toThrow(/PRACTICE_PUBLISHED_IMMUTABLE/);
+    const token=createCanonicalId<"practice_mutation">(),auditId=createCanonicalId<"audit_event">(),requestId=createCanonicalId<"request">();
+    await db.prepare(`UPDATE practice_resource_versions SET status='PUBLISHED',revision=revision+1,last_mutation_token=?,updated_at=?,published_at=?,published_by_user_id=?,publish_audit_event_id=?,publish_request_id=?,publish_environment='development' WHERE id=? AND revision=?`).bind(token,at,at,actor,auditId,requestId,draft.id,draft.revision).run();
+    expect(await db.prepare(`SELECT current_published_version_id FROM practice_resources WHERE id=?`).bind(resource.id).first()).toMatchObject({current_published_version_id:draft.id});
+    expect(await db.prepare(`SELECT action,subject_id FROM audit_events WHERE id=?`).bind(auditId).first()).toMatchObject({action:"PRACTICE_RESOURCE_PUBLISHED",subject_id:draft.id});
   });
 
   it("fails BO permission closed before querying Practice data",async()=>{
@@ -64,18 +96,21 @@ describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
   it("rejects a cross-Student member read before Practice projection",async()=>{
     const student=createCanonicalId<"student_profile">(),resource=createCanonicalId<"practice_resource">(),read=vi.fn();
     const denied=new DomainError({code:ErrorCode.ParentStudentAccessDenied,message:"denied",category:"forbidden",httpStatus:403});
-    const dependencies={resolver:{resolve:vi.fn(()=>Promise.resolve({principal:{parentUserId:createCanonicalId<"parent_user">()} as never,context:context()})),requireStudent:vi.fn(()=>Promise.reject(denied))},practice:{read,mediaAsset:vi.fn()},mediaAssets:{get:vi.fn()},storage:{get:vi.fn()},bucketIdentity:"pino-member-media-test",clock:()=>new Date(at)};
+    const dependencies={resolver:{resolve:vi.fn(()=>Promise.resolve({principal:{parentUserId:createCanonicalId<"parent_user">()} as never,context:context()})),requireStudent:vi.fn(()=>Promise.reject(denied))},practice:{read,mediaAsset:vi.fn()},protectedMedia:{requireUsable:vi.fn()},clock:()=>new Date(at)};
     const request=new Request(`https://core.invalid/v1/member/students/${student}/piano/practice-resources/${resource}`,{headers:{authorization:"Bearer "+"a".repeat(43)}});
     await expect(memberPianoPractice(request,env,context(),dependencies as never)).rejects.toMatchObject({code:ErrorCode.ParentStudentAccessDenied});
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("rejects unsupported protected media MIME before storage read",async()=>{
-    const student=createCanonicalId<"student_profile">(),resource=createCanonicalId<"practice_resource">(),page=createCanonicalId<"practice_page">(),assetId=createCanonicalId<"media_asset">(),storageGet=vi.fn();
-    const dependencies={resolver:{resolve:vi.fn(()=>Promise.resolve({principal:{parentUserId:createCanonicalId<"parent_user">()} as never,context:context()})),requireStudent:vi.fn(()=>Promise.resolve({id:student,displayName:"Learner"}))},practice:{read:vi.fn(),mediaAsset:vi.fn(()=>Promise.resolve(assetId))},mediaAssets:{get:vi.fn(()=>Promise.resolve({id:assetId,status:"ready",deliveryClass:"PROTECTED_MEMBER",mimeType:"text/html",bucket:"pino-member-media-test",objectKey:"bad.html"}))},storage:{get:storageGet},bucketIdentity:"pino-member-media-test",clock:()=>new Date(at)};
-    const request=new Request(`https://core.invalid/v1/member/students/${student}/piano/practice-resources/${resource}/pages/${page}/media/SHEET`,{headers:{authorization:"Bearer "+"a".repeat(43)}});
-    await expect(memberPianoPractice(request,env,context(),dependencies as never)).rejects.toMatchObject({code:ErrorCode.MemberContentMediaUnavailable});
-    expect(storageGet).not.toHaveBeenCalled();
+  it("rejects wrong-bucket and missing-object media before publish",async()=>{
+    const actor=await makeUser(),fixture=await makeFixture("publish-media");
+    const wrongBucket=await makeMedia("wrong-bucket",{bucket:"other-private-bucket"});
+    const resource=await practice.createResource(context(),actor,{pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY",title:"Publish Media"});
+    let draft=await practice.replaceDraftPages(context(),actor,resource.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:wrongBucket}]});
+    await expect(practice.publish(context(),actor,draft.id,draft.revision)).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid});
+    const missing=await makeMedia("missing-object",{objectExists:false});
+    draft=await practice.replaceDraftPages(context(),actor,draft.id,{expectedRevision:draft.revision,pages:[{sheetMediaAssetId:missing}]});
+    await expect(practice.publish(context(),actor,draft.id,draft.revision)).rejects.toMatchObject({code:ErrorCode.PracticeMediaInvalid});
   });
 
   it("maps unavailable Practice dependencies to a stable retryable failure",async()=>{
@@ -91,6 +126,6 @@ async function makeFixture(prefix:string){
   return{path,item,sheet1,sheet2,sheet3,worksheet1,worksheet3};
 }
 async function makeUser(){const id=createCanonicalId<"access_user">();await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(id,at,at).run();return id;}
-async function makeMedia(prefix:string){const id=createCanonicalId<"media_asset">();await db.prepare(`INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,status,delivery_class,created_at,updated_at) VALUES(?,'r2','pino-member-media-test',?,'image/webp','ready','PROTECTED_MEMBER',?,?)`).bind(id,`${prefix}/${id}.webp`,at,at).run();return id;}
+async function makeMedia(prefix:string,options:{mimeType?:string;bucket?:string;objectExists?:boolean;objectMime?:string|null}={}){const id=createCanonicalId<"media_asset">(),mimeType=options.mimeType??"image/webp",bucket=options.bucket??"pino-member-media-test",objectKey=`${prefix}/${id}.webp`;await db.prepare(`INSERT INTO media_assets(id,provider,bucket,object_key,mime_type,status,delivery_class,created_at,updated_at) VALUES(?,'r2',?,?,?,'ready','PROTECTED_MEMBER',?,?)`).bind(id,bucket,objectKey,mimeType,at,at).run();if(options.objectExists!==false)objects.set(objectKey,{mimeType:options.objectMime===undefined?mimeType:options.objectMime});return id;}
 async function count(sql:string,...values:unknown[]){return Number((await db.prepare(sql).bind(...values).first<{count:number}>())?.count??0);}
 function unique(prefix:string){return`${prefix}-${createCanonicalId().slice(-8)}`.toLowerCase();}

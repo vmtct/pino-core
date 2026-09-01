@@ -2,7 +2,11 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { PianoPracticeCatalogReadService } from "../../modules/catalog/application/piano-practice-catalog-read-service";
+import { MediaAssetService } from "../../modules/media/application/media-asset-service";
+import type { ProtectedMemberMediaStorage } from "../../modules/media/application/protected-member-media-storage";
+import { ProtectedMemberMediaUsabilityService } from "../../modules/media/application/protected-member-media-usability-service";
 import { R2ProtectedMemberMediaIngestStorage } from "../../modules/media/infrastructure/r2/r2-protected-member-media-ingest-storage";
+import { R2ProtectedMemberMediaStorage } from "../../modules/media/infrastructure/r2/r2-protected-member-media-storage";
 import { PianoPracticeCreateService } from "../../modules/piano-practice/application/piano-practice-create-service";
 import { PianoPracticeMediaIngestService } from "../../modules/piano-practice/application/piano-practice-media-ingest-service";
 import { PianoPracticeService } from "../../modules/piano-practice/application/piano-practice-service";
@@ -17,7 +21,7 @@ type Permission="practice.resource.view"|"practice.resource.manage"|"practice.re
 
 export async function dispatchPianoPracticeTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const parsed=parsePath(request.path);if(!parsed.path.startsWith("practice/"))return null;
-  const method=request.method.toUpperCase(),body=objectBody(request.body),service=new PianoPracticeService(env.DB);
+  const method=request.method.toUpperCase(),body=objectBody(request.body),service=practiceService(env);
 
   if(parsed.path==="practice/authoring-context"&&method==="GET"){
     await access.authorizeSurface(principal,"BO",{});
@@ -66,6 +70,7 @@ export async function dispatchPianoPracticeTransport(env:Env,context:RequestCont
   return null;
 }
 
+function practiceService(env:Env){const media=new MediaAssetService(env.DB),storage:ProtectedMemberMediaStorage=env.MEMBER_MEDIA?new R2ProtectedMemberMediaStorage(env.MEMBER_MEDIA):{get:()=>Promise.reject(new Error("MEMBER_MEDIA binding is not configured"))};const usability=new ProtectedMemberMediaUsabilityService(media,storage,env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim()||null);return new PianoPracticeService(env.DB,()=>new Date(),media,usability);}
 async function requiredVersion(service:PianoPracticeService,versionId:PracticeResourceVersionId){const version=await service.version(versionId);if(!version)throw new DomainError({code:ErrorCode.NotFound,message:"Practice version was not found",category:"not_found",httpStatus:404});return version;}
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:Permission,pathProgramId:CanonicalId<"path_program">){const resource={pathId:pathProgramId};await access.authorizeSurface(principal,"BO",resource);try{await access.authorize(principal,permission,resource);}catch(cause){if(cause instanceof DomainError&&cause.code===ErrorCode.AccessPermissionDenied)throw new DomainError({code:ErrorCode.PracticeForbidden,message:"Practice action is forbidden for this Path",category:"forbidden",httpStatus:403,cause});throw cause;}}
 async function canViewPath(access:AccessService,principal:AccessPrincipal,pathProgramId:CanonicalId<"path_program">){try{await access.authorize(principal,"practice.resource.view",{pathId:pathProgramId});return true;}catch(cause){if(cause instanceof DomainError&&cause.code===ErrorCode.AccessPermissionDenied)return false;throw cause;}}
