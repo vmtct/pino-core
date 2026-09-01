@@ -97,6 +97,21 @@ Session lifecycle:
 
 Cancelled/interrupted/replaced Sessions remain historical. Recovery or replacement is a new explicit Session linked by reason/provenance. Near-term TOS operations consume materialized Sessions only; they do not operate directly on projections as though persisted.
 
+### Open Studio discovery compatibility mode
+
+A separately approved child-discovery integration may use the same canonical Session identity without inventing a House Path. Delivery owns the bounded dual-mode contract:
+
+- `session_context_kind = HOUSE_PATH | OPEN_STUDIO_DISCOVERY`; every existing Session is/backfills to `HOUSE_PATH`;
+- `HOUSE_PATH` preserves the current required `path_program_id`, Running Class/legacy Syllabus rules, recurrence, and House commercial semantics unchanged;
+- `OPEN_STUDIO_DISCOVERY` requires `path_program_id = null`, `running_class_id = null`, `running_class_version = null`, `resolver_version = null`, `delivery_topology = null`, and legacy `primary_syllabus_id = null`;
+- `OPEN_STUDIO_DISCOVERY` requires one exact `learning_syllabus_version_id` resolved through the shared Syllabus owner contract plus canonical Center, local/UTC timing, Learning Space, positive optimal capacity, and a hard concurrent capacity not below optimal;
+- the shared Syllabus version is immutable publication truth for the discovery occurrence; Delivery stores only the canonical reference and must not edit catalog state;
+- this mode is non-recurring and cannot establish Subscription, House Enrollment, recurring seat, Service Unit, Toppi Enrollment/LevelPackage, or Toppi-native Session/Attendance authority.
+
+For TPP-OS F0, the referenced shared Syllabus owner must be `TOPPI_PROGRAM`. `PLT-PARTICIPATION` continues to use the ordinary Session ID for Registration/Booking, dated physical demand, `EXPLORE` participation, and Attendance. This compatibility mode is therefore a Delivery-owned consumer seam, not a second occurrence aggregate.
+
+The implementation migration may rebuild `sessions` to relax legacy `path_program_id NOT NULL` only when it preserves every existing row/ID as `HOUSE_PATH`, preserves all foreign-key references, and enforces the mode checks above. No existing House row is converted to discovery mode automatically.
+
 ## Capacity model
 
 Running Class/delivery capacity distinguishes:
