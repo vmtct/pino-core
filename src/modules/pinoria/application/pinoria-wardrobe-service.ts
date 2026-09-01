@@ -127,6 +127,7 @@ export class PinoriaWardrobeService{
     try{
       await new D1AtomicWriter(this.db).commit([
         mutation,
+        this.projectionReconcile(input.studentProfileId,characterId,nextVersion,input.idempotencyKeyHash,at),
         this.conditionalAudit(event,characterId,nextVersion,input.idempotencyKeyHash),
         this.conditionalReceipt(APPLY_SCOPE,input,characterId,result,at,nextVersion),
       ]);
@@ -171,6 +172,9 @@ export class PinoriaWardrobeService{
 
   private receipt(scope:string,input:WardrobeReplayEvidence,subjectId:CanonicalId,result:unknown,at:string){
     return this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,subjectId,JSON.stringify(result),at);
+  }
+  private projectionReconcile(studentProfileId:CanonicalId<"student_profile">,characterId:CanonicalId<"pinoria_character">,version:number,keyHash:string,at:string){
+    return this.db.prepare(`INSERT INTO pinoria_house_projection_stream(center_id,stream_kind,house_event_id,student_profile_id,visit_id,character_id,occurred_at,payload_json,created_at) SELECT v.center_id,'RECONCILE_REQUIRED',NULL,v.student_profile_id,v.id,c.id,?,json_object('reason','LOADOUT_CHANGED','loadoutVersion',l.version,'slots',json_object('HEAD',l.head_variant_id,'BODY',l.body_variant_id,'BACK',l.back_variant_id)),? FROM student_visits v JOIN pinoria_characters c ON c.student_profile_id=v.student_profile_id JOIN pinoria_character_loadouts l ON l.character_id=c.id WHERE v.student_profile_id=? AND v.checked_out_at IS NULL AND c.id=? AND l.version=? AND l.last_command_key_hash=?`).bind(at,at,studentProfileId,characterId,version,keyHash);
   }
   private conditionalAudit(event:ReturnType<typeof createAuditEvent>,characterId:CanonicalId<"pinoria_character">,version:number,keyHash:string){
     return this.db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM pinoria_character_loadouts WHERE character_id=? AND version=? AND last_command_key_hash=?)`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,characterId,version,keyHash);

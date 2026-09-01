@@ -186,3 +186,37 @@ WHEN (NEW.wearable_id<>OLD.wearable_id OR NEW.status<>'ACTIVE') AND EXISTS(
   WHERE l.head_variant_id=OLD.id OR l.body_variant_id=OLD.id OR l.back_variant_id=OLD.id
 )
 BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_CATALOG_IN_USE'); END;
+
+
+-- House presence consumers keep the legacy ARRIVAL/DEPARTURE payload contract. This
+-- additive cursor stream can also carry hidden reconciliation markers when Wardrobe
+-- changes while a learner is present; clients then reload the canonical snapshot.
+CREATE TABLE pinoria_house_projection_stream (
+  sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+  center_id TEXT NOT NULL REFERENCES centers(id) ON DELETE RESTRICT,
+  stream_kind TEXT NOT NULL CHECK(stream_kind IN ('HOUSE_EVENT','RECONCILE_REQUIRED')),
+  house_event_id TEXT REFERENCES pinoria_house_events(id) ON DELETE RESTRICT,
+  student_profile_id TEXT NOT NULL REFERENCES student_profiles(id) ON DELETE RESTRICT,
+  visit_id TEXT NOT NULL REFERENCES student_visits(id) ON DELETE RESTRICT,
+  character_id TEXT NOT NULL REFERENCES pinoria_characters(id) ON DELETE RESTRICT,
+  occurred_at TEXT NOT NULL,
+  payload_json TEXT NOT NULL CHECK(json_valid(payload_json)),
+  created_at TEXT NOT NULL,
+  CHECK((stream_kind='HOUSE_EVENT' AND house_event_id IS NOT NULL) OR (stream_kind='RECONCILE_REQUIRED' AND house_event_id IS NULL))
+);
+CREATE UNIQUE INDEX idx_pinoria_house_projection_event
+  ON pinoria_house_projection_stream(house_event_id) WHERE house_event_id IS NOT NULL;
+CREATE INDEX idx_pinoria_house_projection_center_cursor
+  ON pinoria_house_projection_stream(center_id,sequence);
+CREATE TRIGGER pinoria_house_projection_stream_update_guard
+BEFORE UPDATE ON pinoria_house_projection_stream
+BEGIN SELECT RAISE(ABORT,'PINORIA_HOUSE_PROJECTION_IMMUTABLE'); END;
+CREATE TRIGGER pinoria_house_projection_stream_delete_guard
+BEFORE DELETE ON pinoria_house_projection_stream
+BEGIN SELECT RAISE(ABORT,'PINORIA_HOUSE_PROJECTION_IMMUTABLE'); END;
+
+INSERT INTO pinoria_house_projection_stream(
+  sequence,center_id,stream_kind,house_event_id,student_profile_id,visit_id,character_id,occurred_at,payload_json,created_at
+)
+SELECT sequence,center_id,'HOUSE_EVENT',id,student_profile_id,visit_id,character_id,occurred_at,payload_json,created_at
+FROM pinoria_house_events ORDER BY sequence;

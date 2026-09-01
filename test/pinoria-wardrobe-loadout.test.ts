@@ -120,13 +120,22 @@ describe("Pinoria Wardrobe loadout",()=>{
   it("enforces ownership, slot compatibility, optimistic versioning and exact House projection",async()=>{
     const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Wardrobe Loadout Learner");
     await grant(service,studentProfileId,variants.head);await grant(service,studentProfileId,variants.body);
-    const command=evidence();
+    const house=new PinoriaHouseService(db),beforeApply=await house.snapshot(centerId),command=evidence();
     const applied=await service.apply(context,{...command,studentProfileId,expectedVersion:0,headVariantId:variants.head,bodyVariantId:variants.body,backVariantId:null,appliedByUserId:context.actor.actorId});
     expect(applied.version).toBe(1);expect(applied.slots).toEqual({HEAD:variants.head,BODY:variants.body,BACK:null});
+    await expect(house.events(centerId,beforeApply.cursor)).rejects.toMatchObject({code:"PLATFORM_CONFLICT",details:{reason:"PINORIA_HOUSE_RECONCILE_REQUIRED"}});
     expect(await service.apply(context,{...command,studentProfileId,expectedVersion:0,headVariantId:variants.head,bodyVariantId:variants.body,backVariantId:null,appliedByUserId:context.actor.actorId})).toEqual(applied);
 
-    const snapshot=await new PinoriaHouseService(db).snapshot(centerId),presence=snapshot.learners.find(item=>item.studentProfileId===studentProfileId);
+    const snapshot=await house.snapshot(centerId),presence=snapshot.learners.find(item=>item.studentProfileId===studentProfileId);
+    expect(snapshot.cursor).toBeGreaterThan(beforeApply.cursor);
     expect(presence?.character.loadout).toEqual({version:1,slots:{HEAD:variants.head,BODY:variants.body,BACK:null}});
+    if(!presence)throw new Error("missing Wardrobe presence");
+    await house.checkOut(context,{...evidence(),studentProfileId,centerId,expectedVersion:presence.visit.version,checkedOutAt:"2026-08-31T13:10:00.000Z",actorUserId:context.actor.actorId,reason:"Wardrobe projection regression"});
+    const afterDeparture=await house.snapshot(centerId);
+    await house.checkIn(context,{...evidence(),studentProfileId,centerId,checkedInAt:"2026-08-31T13:20:00.000Z",actorUserId:context.actor.actorId});
+    const arrival=await house.events(centerId,afterDeparture.cursor);
+    expect(arrival.events).toHaveLength(1);
+    expect(arrival.events[0]).toMatchObject({type:"ARRIVAL",payload:{loadout:{version:1,slots:{HEAD:variants.head,BODY:variants.body,BACK:null}}}});
     await expect(service.apply(context,{...evidence(),studentProfileId,expectedVersion:0,headVariantId:variants.head,bodyVariantId:variants.body,backVariantId:null,appliedByUserId:context.actor.actorId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_STALE_VERSION"});
     await expect(service.apply(context,{...evidence(),studentProfileId,expectedVersion:1,headVariantId:variants.head,bodyVariantId:variants.head,backVariantId:null,appliedByUserId:context.actor.actorId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_SLOT_MISMATCH"});
     await expect(service.apply(context,{...evidence(),studentProfileId,expectedVersion:1,headVariantId:variants.head,bodyVariantId:variants.body,backVariantId:variants.back,appliedByUserId:context.actor.actorId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_UNOWNED_VARIANT"});
