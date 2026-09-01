@@ -12,6 +12,21 @@ const ELEVATED_PATH_PATTERNS = [
 
 export const AUDIT_RISKS = Object.freeze(["STANDARD", "ELEVATED", "CRITICAL"]);
 
+const CODEX_QUOTA_PATTERNS = [
+  /insufficient_quota/i,
+  /quota(?: has| is)?(?: been)? (?:exceeded|exhausted)/i,
+  /(?:hit|reached) (?:your )?(?:usage|plan|weekly|monthly|token) limit/i,
+  /usage limit(?: has| is)?(?: been)? (?:reached|exceeded)/i,
+  /(?:credits?|balance).*(?:exhausted|depleted|insufficient)/i,
+];
+
+export function classifyCodexExecutionFailure(output) {
+  const text = String(output || "");
+  return CODEX_QUOTA_PATTERNS.some((pattern) => pattern.test(text))
+    ? "CODEX_QUOTA_EXHAUSTED"
+    : "CODEX_EXECUTION_FAILED";
+}
+
 export function isCanonicalMainRef(value) {
   if (value === undefined || value === null || String(value).trim() === "") return true;
   return ["main", "origin/main", "refs/heads/main"].includes(String(value).trim());
@@ -55,7 +70,7 @@ export function passKindsForRisk(risk) {
 
 export function parseAuditResult(text) {
   const matches = [...String(text).matchAll(/AUDIT_RESULT_JSON:\s*(\{[^\r\n]+\})/g)];
-  if (matches.length === 0) throw new Error("Codex audit did not emit AUDIT_RESULT_JSON");
+  if (matches.length === 0) throw new Error("Audit did not emit AUDIT_RESULT_JSON");
   let parsed;
   try {
     parsed = JSON.parse(matches.at(-1)[1]);
@@ -75,11 +90,80 @@ export function parseAuditResult(text) {
   return parsed;
 }
 
+export function parseManualAuditResult(text, expected) {
+  const matches = [...String(text).matchAll(/MANUAL_AUDIT_CONTEXT_JSON:\s*(\{[^\r\n]+\})/g)];
+  if (matches.length === 0) throw new Error("Manual audit did not emit MANUAL_AUDIT_CONTEXT_JSON");
+  let context;
+  try {
+    context = JSON.parse(matches.at(-1)[1]);
+  } catch (error) {
+    throw new Error(`Invalid MANUAL_AUDIT_CONTEXT_JSON: ${error.message}`);
+  }
+  for (const [key, value] of Object.entries(expected)) {
+    if (context[key] !== value) throw new Error(`Manual audit context mismatch for ${key}`);
+  }
+  return parseAuditResult(text);
+}
+
+export function buildManualAuditPrompt(input) {
+  const manualContext = {
+    repoName: input.repoName,
+    featureCode: input.featureCode,
+    featureId: input.featureId,
+    candidateSha: input.candidateSha,
+    mainSha: input.mainSha,
+    mergeBaseSha: input.mergeBaseSha,
+    authoritySha: input.authoritySha,
+    risk: input.risk,
+    passKind: input.passKind,
+    sourcePatchId: input.sourcePatchId,
+  };
+  const authority = input.authorityPaths.map((path) => `- ${path}`).join("\n");
+  const evidence = input.evidencePaths.length ? input.evidencePaths.map((path) => `- ${path}`).join("\n") : "- none";
+  return `MANUAL INDEPENDENT AUDIT HANDOFF
+
+Open this entire prompt in a fresh ChatGPT conversation or give it to another independent human/agent reviewer. The implementation conversation that produced the candidate MUST NOT answer this audit.
+
+Immutable review identity:
+- repository: ${input.repoName}
+- feature: ${input.featureCode} (${input.featureId})
+- candidate SHA: ${input.candidateSha}
+- target main SHA at handoff: ${input.mainSha}
+- merge-base: ${input.mergeBaseSha}
+- Core authority SHA: ${input.authoritySha}
+- source patch-id: ${input.sourcePatchId}
+- audit risk: ${input.risk}
+- pass: ${input.passKind}
+
+Read-only source locations:
+- target Git repository: ${input.sourceWorktree}
+- canonical Core Git repository: ${input.coreRoot}
+
+Review the immutable Git objects, not mutable branch descriptions. Inspect the candidate with git diff ${input.mergeBaseSha}..${input.candidateSha} and git show at ${input.candidateSha}. Read canonical authority with git show ${input.authoritySha}:<path> from the Core repository. Do not checkout, reset, edit, commit, push, merge, deploy, or mutate either repository. If an exact commit/object cannot be inspected, return HOLD.
+
+Canonical authority paths at the exact authority commit:
+${authority}
+
+Independent reproduction/disproof evidence paths supplied by the builder, if any:
+${evidence}
+
+Do not trust PR descriptions, builder summaries, green CI, or current branch state as proof. Do not use MCP, web search, or remote service state as canonical audit authority. ${passInstruction(input.passKind)}
+
+State the smallest reproducible or source-level proof needed for every P0/P1 candidate. Then end with exactly two machine-readable lines and nothing after them:
+MANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(manualContext)}
+AUDIT_RESULT_JSON: {"verdict":"PASS|HOLD","p0":0,"p1":0,"summary":"short summary"}
+
+PASS is allowed only when no unresolved P0/P1 remains in this pass.`;
+}
+
 export function buildAuditPrompt(input) {
   const authority = input.authorityPaths.map((path) => `- ${path}`).join("\n");
   const evidence = input.evidencePaths.length
     ? input.evidencePaths.map((path) => `- ${path}`).join("\n")
     : "- none";
+  const machineOutput = input.manualContext
+    ? `End with exactly two machine-readable lines and nothing after them:\nMANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(input.manualContext)}\nAUDIT_RESULT_JSON: {"verdict":"PASS|HOLD","p0":0,"p1":0,"summary":"short summary"}`
+    : `End with exactly one machine-readable line and nothing after it:\nAUDIT_RESULT_JSON: {"verdict":"PASS|HOLD","p0":0,"p1":0,"summary":"short summary"}`;
 
   return `Independent PRE-MAIN audit. You are the reviewer, not the implementer.
 
@@ -104,10 +188,9 @@ Audit the actual diff and relevant source. Do not trust PR descriptions, builder
 
 ${passInstruction(input.passKind)}
 
-A Codex finding is a candidate, not automatically confirmed truth. State the smallest reproducible or source-level proof needed for each P0/P1. Findings must cite file/line or exact contract boundary where possible.
+An independent audit finding is a candidate, not automatically confirmed truth. State the smallest reproducible or source-level proof needed for each P0/P1. Findings must cite file/line or exact contract boundary where possible.
 
-End with exactly one machine-readable line and nothing after it:
-AUDIT_RESULT_JSON: {"verdict":"PASS|HOLD","p0":0,"p1":0,"summary":"short summary"}
+${machineOutput}
 
 PASS is allowed only when no unresolved P0/P1 remains in this pass. HOLD whenever at least one unresolved P0/P1 candidate remains.`;
 }

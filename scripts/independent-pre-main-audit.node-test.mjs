@@ -3,8 +3,11 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildAuditPrompt,
+  buildManualAuditPrompt,
+  classifyCodexExecutionFailure,
   inferAuditRisk,
   parseAuditResult,
+  parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
   validateAuditStartSnapshot,
@@ -37,6 +40,36 @@ test("audit result parser fails closed on malformed or contradictory output", ()
     () => parseAuditResult('AUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":1,"summary":"bad"}'),
     /PASS cannot contain/,
   );
+});
+
+test("Codex quota exhaustion is distinguished from generic execution failure", () => {
+  assert.equal(classifyCodexExecutionFailure("You've hit your usage limit. Try again later."), "CODEX_QUOTA_EXHAUSTED");
+  assert.equal(classifyCodexExecutionFailure("insufficient_quota"), "CODEX_QUOTA_EXHAUSTED");
+  assert.equal(classifyCodexExecutionFailure("process exited because executable was missing"), "CODEX_EXECUTION_FAILED");
+});
+
+test("manual audit handoff binds a fresh reviewer to immutable Git context", () => {
+  const input = {
+    repoName: "pino-team-os", featureCode: "PSP-PIANO", featureId: "piano-practice",
+    candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40),
+    authoritySha: "d".repeat(40), sourcePatchId: "patch123", risk: "CRITICAL", passKind: "CONTRACT",
+    sourceWorktree: "C:/PINO/pino-team-os", coreRoot: "C:/PINO/pino-core",
+    authorityPaths: ["docs/features/approved/piano-practice.md"], evidencePaths: [],
+  };
+  const prompt = buildManualAuditPrompt(input);
+  assert.match(prompt, /fresh ChatGPT conversation/i);
+  assert.match(prompt, /implementation conversation.*MUST NOT answer/i);
+  assert.match(prompt, /immutable Git objects/i);
+  assert.match(prompt, /git diff/);
+  assert.doesNotMatch(prompt, /synthetic exact-diff review workspace/i);
+  const context = {
+    repoName: input.repoName, featureCode: input.featureCode, featureId: input.featureId,
+    candidateSha: input.candidateSha, mainSha: input.mainSha, mergeBaseSha: input.mergeBaseSha,
+    authoritySha: input.authoritySha, risk: input.risk, passKind: input.passKind, sourcePatchId: input.sourcePatchId,
+  };
+  const response = `MANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(context)}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`;
+  assert.equal(parseManualAuditResult(response, context).verdict, "PASS");
+  assert.throws(() => parseManualAuditResult(response, { ...context, sourcePatchId: "other" }), /context mismatch/);
 });
 
 test("audit prompt explains synthetic exact-diff semantics and machine verdict", () => {

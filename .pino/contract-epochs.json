@@ -108,6 +108,30 @@
         {
           "repo": "pino-core",
           "prefix": "AGENTS.md"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/verify-codex-audit-only.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/merge-ready.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/merge-queue.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/merge-ready.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/merge-ready.node-test.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "tools/codex-control-plane-runner/"
         }
       ]
     },

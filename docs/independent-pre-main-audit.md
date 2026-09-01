@@ -18,9 +18,12 @@ IMPLEMENT
   -> push immutable candidate SHA
   -> exact-head CI
   -> fresh Codex PRE-MAIN audit
+  -> if Codex quota is exhausted: manual independent-audit handoff
   -> reproduce/disprove any P0/P1 candidate
   -> fix -> new SHA -> fresh Codex audit loop when required
   -> final live drift + exact-head CI check
+  -> MERGE_READY handoff
+  -> Control Tower merge queue
   -> merge gate
 ```
 
@@ -38,10 +41,10 @@ The implementation session:
 4. invokes `npm run audit:pre-main -- --feature <Feature-Code> --worktree <target-worktree>` from canonical `pino-core` governance;
 5. treats the Codex process as the reviewer and itself only as orchestrator/implementer;
 6. reproduces or disproves P0/P1 candidates with deterministic evidence;
-7. fixes confirmed findings, pushes a new SHA, and launches a **fresh** Codex audit again;
+7. fixes confirmed findings, pushes a new SHA, and launches a **fresh** independent audit again;
 8. rechecks target PR head, target `main`, Core authority `main`, and CI before merge.
 
-The builder must not silently replace an unavailable Codex audit with self-review. If the runner cannot obtain an independent result and no fresh human/agent reviewer is available, the material merge gate remains blocked.
+The builder must not silently replace an unavailable Codex audit with self-review. If Codex reports quota/usage exhaustion, the runner emits `MANUAL_AUDIT_REQUIRED` plus exact-context prompts for every required pass. Those prompts must be given to a fresh ChatGPT conversation or another independent human/agent reviewer; the implementation conversation must not answer them. If neither Codex nor a fresh manual reviewer can produce valid evidence, the material merge gate remains blocked.
 
 ## Candidate locking
 
@@ -78,6 +81,12 @@ User-level Codex configuration may still exist on the machine. Its existence doe
 
 The orchestrator verifies after every pass that candidate contents, authority evidence, source worktree HEAD, and source worktree cleanliness were not mutated.
 
+## Codex usage boundary
+
+Codex is reserved for this independent PRE-MAIN reviewer role. Coding agents MUST NOT use Codex to implement, fix, refactor, reproduce findings, operate the Control Tower, prepare releases, or perform production work. Builder-side reproduction uses the active GPT session and ordinary local tooling. Repository verification rejects direct Codex execution outside the canonical PRE-MAIN runner.
+
+When quota exhaustion triggers manual fallback, the implementation session MUST surface the generated prompt verbatim to the Founder so it can be opened in a fresh ChatGPT conversation or handed to another independent reviewer. The implementation conversation must not answer the prompt itself.
+
 ## Token-efficient risk tiers
 
 The default is the smallest independent review that matches the risk.
@@ -107,9 +116,39 @@ Use for migrations/schema, authentication/authorization/permissions, Founder pol
 
 The runner infers a minimum tier from changed paths. The GPT session may escalate risk but must not downgrade below the inferred tier merely to save tokens.
 
+## Manual fallback when Codex quota is exhausted
+
+Codex quota exhaustion is a transport limitation, not permission to weaken the PRE-MAIN gate. The canonical runner distinguishes quota/usage exhaustion from generic execution errors. A generic Codex execution failure remains an error; only recognized quota exhaustion triggers the manual handoff path.
+
+The runner writes one prompt per required risk-tier pass into the audit evidence directory and returns exit code **3** with verdict `HOLD` and reason `CODEX_QUOTA_EXHAUSTED` (or `MANUAL_AUDIT_REQUESTED` when `--manual` is used explicitly). All required passes must be independently reviewed for the final authoritative envelope.
+
+For each prompt:
+
+1. open a **fresh ChatGPT conversation** or give the prompt to another independent human/agent reviewer;
+2. do not paste builder reasoning, prior self-review conclusions, or an expected verdict;
+3. let the reviewer inspect the immutable candidate Git commit and exact Core authority Git commit read-only using the repository paths and SHAs embedded in the prompt;
+4. require the response to end with the exact `MANUAL_AUDIT_CONTEXT_JSON` and `AUDIT_RESULT_JSON` lines requested by the prompt;
+5. save each complete reviewer response to a text file;
+6. rerun the canonical runner with one `--manual-result PASS_KIND=/path/to/result.txt` argument per required pass.
+
+Example for a CRITICAL audit:
+
+```bash
+npm run audit:pre-main -- \
+  --feature PLT-ENTRY \
+  --worktree /path/to/candidate \
+  --manual-result CONTRACT=/path/to/contract.txt \
+  --manual-result ADVERSARIAL=/path/to/adversarial.txt \
+  --manual-result UNGUIDED=/path/to/unguided.txt
+```
+
+Manual results are accepted only when their embedded repository, feature code/id, candidate SHA, target-main SHA, merge-base, Core-authority SHA, risk tier, pass kind, and candidate patch-id exactly match the current audit context. A result from an older SHA or different pass fails closed. After ingesting manual results, the runner still performs the same candidate-equivalence, tamper, remote-head, target-main, and Core-authority drift checks as the Codex path.
+
+Use `--manual` to generate the manual handoff prompts proactively without attempting Codex. This mode itself can never produce PASS; it returns `MANUAL_AUDIT_REQUIRED` until independent results are supplied back through `--manual-result`.
+
 ## Findings are hypotheses until verified
 
-A Codex P0/P1 finding is a candidate finding, not automatic truth.
+An independent P0/P1 audit finding is a candidate finding, not automatic truth.
 
 Before using a finding as a confirmed blocker or dismissing it, the implementation session must obtain deterministic evidence where feasible. Valid confirmation/disproof includes:
 
@@ -143,6 +182,8 @@ Useful options:
 --report <file>                     persist the machine-readable audit envelope
 --codex-version <version>           pin the audited Codex CLI version
 --model <model>                     pin the reviewer model
+--manual                            generate manual independent-audit prompts without launching Codex
+--manual-result PASS_KIND=<file>    ingest one exact-context result from a fresh manual reviewer
 ```
 
 Authoritative merge evidence requires the candidate to be pushed. `--allow-unpushed` and `--offline` are diagnostic/local modes only and cannot produce a merge-authoritative PASS.
@@ -160,6 +201,8 @@ Authoritative merge evidence requires the candidate to be pushed. `--allow-unpus
 - Core authority `main` did not move during the audit;
 - the audit is not running in diagnostic unpushed/offline mode.
 
-`HOLD` means merge must not proceed from this evidence. Findings, drift, mutation/tamper evidence, unavailable independent reviewer, or stale candidate state all produce HOLD.
+`HOLD` means merge must not proceed from this evidence. Findings, drift, mutation/tamper evidence, unavailable independent reviewer, quota-triggered manual handoff awaiting results, or stale candidate state all produce HOLD.
+
+A PRE-MAIN PASS is necessary but is not the dev-session terminal state. The session must still prove live PR/head/main/Core-authority/CI state and persist a `MERGE_READY` handoff for the Control Tower queue. Control Tower revalidates that evidence when reading the queue and has no autonomous merge authority.
 
 A PRE-MAIN PASS does not authorize production. Production remains behind the separate pre-production/release audit and explicit Founder release authority.

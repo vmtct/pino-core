@@ -40,5 +40,20 @@
     "dependencyReadyBoost": 15,
     "foreignCarePenalty": 200,
     "dependencyBlockedPenalty": 150
+  },
+  "codexUsage": {
+    "allowedPurpose": "INDEPENDENT_PRE_MAIN_AUDIT_ONLY",
+    "allowedInvoker": "scripts/independent-pre-main-audit.mjs",
+    "builderUse": "DENY",
+    "fixerUse": "DENY",
+    "controlTowerUse": "DENY",
+    "releaseUse": "DENY",
+    "quotaFallback": "MANUAL_INDEPENDENT_AUDIT"
+  },
+  "devSession": {
+    "terminalGoal": "MERGE_READY",
+    "handoffTarget": "CONTROL_TOWER_MERGE_QUEUE",
+    "autoMerge": false,
+    "mergeExecutionAuthority": "SEPARATE"
   }
 }

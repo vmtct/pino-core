@@ -94,6 +94,10 @@ Risk is token-efficient by default: `STANDARD` uses one contract pass, `ELEVATED
 
 Codex findings are candidate findings until independently reproduced or disproved with deterministic evidence. Confirmed findings require a new candidate SHA and therefore a fresh audit. Disproved findings must carry evidence into a fresh audit. The final authoritative audit has no unresolved P0/P1.
 
+Codex is reserved exclusively for this independent PRE-MAIN reviewer role; builder/fixer/reproduction/Control-Tower/release use is forbidden and CI verifies the invocation allowlist. If Codex quota is exhausted, the runner emits exact-context manual prompts for a fresh external reviewer and remains HOLD until those results are ingested.
+
+The dev-session terminal state is `MERGE_READY`, not audit PASS. After audit PASS, the session revalidates the live open/mergeable PR, exact candidate head, target main, Core authority main, and exact-head CI, persists a PLT-CARE handoff, then exits material scheduling. Control Tower reads and revalidates those handoffs as a merge queue without acquiring merge or production authority.
+
 Detailed execution semantics live in `docs/independent-pre-main-audit.md`.
 
 ## Platform Foundations Review
@@ -128,7 +132,7 @@ Ambiguous feature resolution, missing registry authority, stale checkpoints, una
 
 ## Non-goals
 
-- No autonomous merge queue or autonomous production scheduler.
+- No autonomous merge execution or autonomous production scheduler. Control Tower may maintain a revalidated `MERGE_READY` queue, but the queue itself cannot merge.
 - No planner-owned source of truth or independent workflow database.
 - No replacement for feature specs, handoffs, ADRs, CI, independent audits, or release audits.
 - No inference that `IMPLEMENTED`, merged, planner-ranked, Codex-PASS, or green CI means production.
@@ -155,6 +159,9 @@ Ambiguous feature resolution, missing registry authority, stale checkpoints, una
 - The PRE-MAIN runner proves synthetic exact-diff equivalence, rejects unpushed/offline evidence as merge-authoritative PASS, and fails closed on malformed verdicts, tamper, or live head/main drift.
 - `STANDARD`, `ELEVATED`, and `CRITICAL` risk tiers map to one, two, and three fresh review passes respectively, and explicit risk input cannot downgrade below the inferred minimum.
 - P0/P1 candidates require deterministic confirmation/disproof and a fresh final audit before merge.
+- Direct Codex execution is restricted to the canonical PRE-MAIN runner; quota exhaustion fails over to exact-context manual independent prompts rather than builder self-review.
+- `delivery:merge-ready` accepts only authoritative completed audit evidence plus fresh live PR/main/Core/CI proof and persists a Control Tower handoff in active same-project care.
+- `pino:merge-queue` revalidates each handoff and reports `READY` or `RECHECK_REQUIRED` without performing merge execution.
 - Core `AGENTS.md` requires entry reconciliation before material continuation and same-session orchestration of the independent PRE-MAIN gate before material merge.
 - Team `AGENTS.md` points application work back to the same Core entry authority.
 

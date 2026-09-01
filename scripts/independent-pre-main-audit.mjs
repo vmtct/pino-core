@@ -16,8 +16,11 @@ import { fileURLToPath } from "node:url";
 import {
   AUDIT_RISKS,
   buildAuditPrompt,
+  buildManualAuditPrompt,
+  classifyCodexExecutionFailure,
   inferAuditRisk,
   parseAuditResult,
+  parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
   validateAuditStartSnapshot,
@@ -51,6 +54,7 @@ const requestedRisk = args.risk?.toUpperCase() ?? null;
 if (requestedRisk && !AUDIT_RISKS.includes(requestedRisk)) fail(`Unknown --risk ${args.risk}`);
 const risk = maxRisk(inferredRisk, requestedRisk);
 const passKinds = passKindsForRisk(risk);
+const manualResults = parseManualResultSpecs(args.manualResults ?? [], passKinds);
 
 if (!args.offline && !args.noFetch) git(coreRoot, ["fetch", "origin", "main", "--quiet"]);
 const authorityRef = args.authorityRef ?? "origin/main";
@@ -96,6 +100,8 @@ const plan = {
   requestedRisk,
   risk,
   passKinds,
+  manualMode: Boolean(args.manual),
+  manualResultPasses: [...manualResults.keys()],
   changedPathCount: changedPaths.length,
   changedPaths,
   authorityPaths,
@@ -138,8 +144,10 @@ for (const path of authorityPaths) {
 }
 
 const mirroredEvidencePaths = [];
+const sourceEvidencePaths = [];
 for (const [index, rawPath] of (args.evidence ?? []).entries()) {
   const source = resolve(rawPath);
+  sourceEvidencePaths.push(source);
   if (!existsSync(source) || !statSync(source).isFile()) fail(`Evidence file does not exist: ${source}`);
   const destination = join(authorityDir, "_reproduction-evidence", `${index + 1}-${basename(source)}`);
   mkdirSync(dirname(destination), { recursive: true });
@@ -150,19 +158,66 @@ const authorityHashesBefore = hashTree(authorityDir);
 
 const passResults = [];
 const logPaths = [];
+let manualAudit = null;
+const auditInput = (passKind) => ({
+  repoName,
+  featureCode: feature.featureCode,
+  featureId: feature.featureId,
+  candidateSha,
+  mainSha,
+  mergeBaseSha,
+  authoritySha,
+  risk,
+  passKind,
+  authorityPaths: mirroredAuthorityPaths,
+  evidencePaths: mirroredEvidencePaths,
+});
+const manualAuditInput = (passKind) => ({
+  repoName,
+  featureCode: feature.featureCode,
+  featureId: feature.featureId,
+  candidateSha,
+  mainSha,
+  mergeBaseSha,
+  authoritySha,
+  sourcePatchId,
+  risk,
+  passKind,
+  sourceWorktree: worktree,
+  coreRoot,
+  authorityPaths,
+  evidencePaths: sourceEvidencePaths,
+});
+const materializeManualHandoff = (reason) => {
+  const promptPaths = [];
+  for (const [index, passKind] of passKinds.entries()) {
+    const promptPath = join(auditRoot, `manual-pass-${index + 1}-${passKind.toLowerCase()}.md`);
+    writeFileSync(promptPath, buildManualAuditPrompt(manualAuditInput(passKind)));
+    promptPaths.push({ passKind, promptPath });
+  }
+  return { required: true, reason, requiredPassKinds: passKinds, promptPaths };
+};
+
+if (args.manual) manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
+
 for (const [index, passKind] of passKinds.entries()) {
-  const prompt = buildAuditPrompt({
-    repoName,
-    featureCode: feature.featureCode,
-    featureId: feature.featureId,
-    candidateSha,
-    mainSha,
-    mergeBaseSha,
-    risk,
-    passKind,
-    authorityPaths: mirroredAuthorityPaths,
-    evidencePaths: mirroredEvidencePaths,
-  });
+  if (manualAudit) break;
+  const manualResultPath = manualResults.get(passKind);
+  if (manualResultPath) {
+    const output = readFileSync(manualResultPath, "utf8");
+    const expected = {
+      repoName, featureCode: feature.featureCode, featureId: feature.featureId, candidateSha, mainSha, mergeBaseSha, authoritySha, risk, passKind, sourcePatchId,
+    };
+    const result = parseManualAuditResult(output, expected);
+    const copiedResultPath = join(auditRoot, `manual-result-${index + 1}-${passKind.toLowerCase()}.log`);
+    writeFileSync(copiedResultPath, output);
+    logPaths.push(copiedResultPath);
+    passResults.push({ passKind, reviewer: "MANUAL_EXTERNAL", ...result, logPath: copiedResultPath });
+    if (result.verdict === "HOLD") break;
+    continue;
+  }
+
+  const prompt = buildAuditPrompt(auditInput(passKind));
   const invocation = runCodexReview({
     candidateDir,
     authorityDir,
@@ -174,9 +229,16 @@ for (const [index, passKind] of passKinds.entries()) {
   const logPath = join(auditRoot, `pass-${index + 1}-${passKind.toLowerCase()}.log`);
   writeFileSync(logPath, invocation.output);
   logPaths.push(logPath);
-  if (invocation.status !== 0) fail(`Codex ${passKind} pass failed to execute; inspect ${logPath}`);
+  if (invocation.status !== 0) {
+    const failureKind = classifyCodexExecutionFailure(invocation.output);
+    if (failureKind === "CODEX_QUOTA_EXHAUSTED") {
+      manualAudit = materializeManualHandoff(failureKind);
+      break;
+    }
+    fail(`Codex ${passKind} pass failed to execute; inspect ${logPath}`);
+  }
   const result = parseAuditResult(invocation.output);
-  passResults.push({ passKind, ...result, logPath });
+  passResults.push({ passKind, reviewer: "CODEX", ...result, logPath });
   if (result.verdict === "HOLD") break;
 }
 
@@ -201,15 +263,17 @@ if (!args.offline && remoteMainAfter !== remoteMainStart) staleReasons.push("TAR
 if (!args.offline && remoteHeadAfter !== candidateSha) staleReasons.push("REMOTE_CANDIDATE_HEAD_MOVED_DURING_AUDIT");
 if (!args.offline && authorityRef === "origin/main" && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
 
-const auditHold = passResults.some((result) => result.verdict === "HOLD");
+const auditHold = Boolean(manualAudit?.required) || passResults.some((result) => result.verdict === "HOLD");
 const mergeAuthoritative = !args.offline
   && !args.allowUnpushed
   && remoteHeadStart === candidateSha
   && remoteMainStart === mainSha
   && authorityMainStart === authoritySha;
 const verdict = !auditHold && staleReasons.length === 0 && mergeAuthoritative ? "PASS" : "HOLD";
+const reportPath = join(auditRoot, "audit-report.json");
 const report = {
   verdict,
+  auditState: manualAudit?.required ? "MANUAL_AUDIT_REQUIRED" : "COMPLETED",
   mergeAuthoritative,
   featureCode: feature.featureCode,
   featureId: feature.featureId,
@@ -222,6 +286,7 @@ const report = {
   risk,
   inferredRisk,
   passResults,
+  manualAudit,
   candidateProof: {
     workingTreeEqualsTarget: syntheticUntampered,
     sourcePatchId,
@@ -245,12 +310,15 @@ const report = {
     staleReasons,
   },
   auditRoot,
+  reportPath,
   logPaths,
 };
 
-if (args.report) writeFileSync(resolve(args.report), `${JSON.stringify(report, null, 2)}\n`);
+const reportJson = `${JSON.stringify(report, null, 2)}\n`;
+writeFileSync(reportPath, reportJson);
+if (args.report) writeFileSync(resolve(args.report), reportJson);
 print(report, args.json);
-process.exit(verdict === "PASS" ? 0 : 2);
+process.exit(manualAudit?.required ? 3 : verdict === "PASS" ? 0 : 2);
 
 function collectAuthorityPaths(feature) {
   return [...new Set([
@@ -393,18 +461,40 @@ function print(value, json) {
   else {
     console.log("PINO INDEPENDENT PRE-MAIN AUDIT");
     console.log(`Verdict: ${value.verdict ?? "PLAN"}`);
+    if (value.auditState) console.log(`Audit state: ${value.auditState}`);
     console.log(`Feature: ${value.featureCode} (${value.featureId})`);
     console.log(`Candidate: ${value.candidateSha}`);
     console.log(`Risk: ${value.risk}`);
     if (value.passKinds) console.log(`Passes: ${value.passKinds.join(" -> ")}`);
     if (value.passResults) for (const result of value.passResults) console.log(`${result.passKind}: ${result.verdict} P0=${result.p0} P1=${result.p1} — ${result.summary}`);
     if (value.drift?.staleReasons?.length) console.log(`STALE: ${value.drift.staleReasons.join(", ")}`);
+    if (value.manualAudit?.required) {
+      console.log(`Manual audit required: ${value.manualAudit.reason}`);
+      for (const item of value.manualAudit.promptPaths) console.log(`Manual ${item.passKind} prompt: ${item.promptPath}`);
+    }
     if (value.auditRoot) console.log(`Evidence: ${value.auditRoot}`);
+    if (value.reportPath) console.log(`Audit report: ${value.reportPath}`);
   }
 }
 
+function parseManualResultSpecs(entries, passKinds) {
+  const result = new Map();
+  for (const entry of entries) {
+    const separator = entry.indexOf("=");
+    if (separator <= 0 || separator === entry.length - 1) fail("--manual-result must use PASS_KIND=/path/to/result.txt");
+    const passKind = entry.slice(0, separator).trim().toUpperCase();
+    const rawPath = entry.slice(separator + 1).trim();
+    if (!passKinds.includes(passKind)) fail(`Manual result pass ${passKind} is not required for this audit risk`);
+    if (result.has(passKind)) fail(`Duplicate manual result for ${passKind}`);
+    const source = resolve(rawPath);
+    if (!existsSync(source) || !statSync(source).isFile()) fail(`Manual audit result does not exist: ${source}`);
+    result.set(passKind, source);
+  }
+  return result;
+}
+
 function parseArgs(argv) {
-  const parsed = { evidence: [] };
+  const parsed = { evidence: [], manualResults: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const value = argv[index];
     const next = () => {
@@ -413,6 +503,7 @@ function parseArgs(argv) {
       return result;
     };
     if (value === "--feature") parsed.feature = next();
+    else if (value === "--manual-result") parsed.manualResults.push(next());
     else if (value === "--worktree") parsed.worktree = next();
     else if (value === "--head") parsed.head = next();
     else if (value === "--base") parsed.base = next();
@@ -423,6 +514,7 @@ function parseArgs(argv) {
     else if (value === "--timeout-ms") parsed.timeoutMs = next();
     else if (value === "--evidence") parsed.evidence.push(next());
     else if (value === "--report") parsed.report = next();
+    else if (value === "--manual") parsed.manual = true;
     else if (value === "--allow-unpushed") parsed.allowUnpushed = true;
     else if (value === "--offline") parsed.offline = true;
     else if (value === "--no-fetch") parsed.noFetch = true;

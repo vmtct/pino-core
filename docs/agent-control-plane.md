@@ -56,7 +56,13 @@ A fresh worker that has no useful conversation history should be able to:
 9. resume from the first unproven gate;
 10. persist evidence back to the existing delivery/checkpoint mechanisms.
 
-No session is expected to preserve authoritative context after it expires.
+No session is expected to preserve authoritative context after it expires. For material development, a worker should continue through the first unproven gates until it either blocks legitimately or reaches `MERGE_READY`; only then is the slice handed to the Control Tower merge queue.
+
+## Merge-ready queue
+
+A dev session that has authoritative PRE-MAIN PASS and fresh live merge evidence persists a `MERGE_READY` handoff in its PLT-CARE record with `npm run delivery:merge-ready`. `npm run pino:merge-queue -- --json` reads these handoffs and revalidates PR openness/mergeability, exact candidate head, target `main`, Core authority `main`, and exact-head CI. Stale rows become `RECHECK_REQUIRED`; only fresh rows are `READY`.
+
+The queue is Control Tower scheduling state, not merge execution authority. It never invokes Codex, never edits a slice, never merges a PR, and never authorizes staging or production.
 
 ## Dependency model
 
@@ -79,7 +85,7 @@ Foreign active care blocks duplicate material scheduling. Same-Project care can 
 
 The control plane intentionally stops short of autonomous irreversible actions. Human review/approval remains required for destructive drift, ambiguous canonical authority, Founder-only policy decisions, destructive data mutation, protected-contract collisions classified destructive, and production release.
 
-The planner never merges, rebases, resets, force-pushes, deploys, mutates D1, changes Cloudflare traffic, or creates production authorization.
+The planner and merge queue never merge, rebases, resets, force-pushes, deploys, mutate D1, change Cloudflare traffic, invoke Codex, or create production authorization.
 
 ## Fail-closed behavior
 
