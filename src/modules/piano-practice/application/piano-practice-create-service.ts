@@ -6,7 +6,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { PIANO_PRACTICE_FORMAT_V1, type PracticeFamily } from "../domain/piano-practice";
-import { PianoPracticeService, type PracticeResourceDetail } from "./piano-practice-service";
+import type { PianoPracticeService, PracticeResourceDetail } from "./piano-practice-service";
 
 interface ReceiptRow { request_fingerprint:string;result_json:string }
 

@@ -62,6 +62,6 @@ export class PianoPracticeMediaIngestService {
 }
 
 async function sha256Text(value:string){return sha256Bytes(new TextEncoder().encode(value));}
-async function sha256Bytes(value:ArrayBuffer|Uint8Array){const source=value instanceof Uint8Array?value:new Uint8Array(value),digest=await crypto.subtle.digest("SHA-256",source);return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");}
+async function sha256Bytes(value:ArrayBuffer|Uint8Array){const source:ArrayBuffer=value instanceof ArrayBuffer?value:Uint8Array.from(value).buffer,digest=await crypto.subtle.digest("SHA-256",source);return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");}
 function invalidMedia(message:string):never{throw new DomainError({code:ErrorCode.PracticeMediaInvalid,message,category:"validation",httpStatus:400});}
 function dependencyUnavailable(message:string,cause?:unknown):never{throw new DomainError({code:ErrorCode.PracticeDependencyUnavailable,message,category:"infrastructure",httpStatus:503,retryable:true,...(cause===undefined?{}:{cause})});}
