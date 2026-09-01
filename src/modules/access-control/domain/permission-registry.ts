@@ -4,6 +4,7 @@ const ALL_SCOPES = ["GLOBAL", "CENTER", "PATH", "RUNNING_CLASS"] as const;
 const GLOBAL_ONLY = ["GLOBAL"] as const;
 const CATALOG_SCOPES = ["GLOBAL", "CENTER", "PATH"] as const;
 const LEARNING_CATALOG_SCOPES = ["GLOBAL", "PATH"] as const;
+const PRACTICE_SCOPES = ["GLOBAL", "PATH"] as const;
 const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
@@ -71,6 +72,9 @@ export const PERMISSION_REGISTRY = [
   permission("catalog.learning.view", "catalog", "View learning catalog", "View shared Learning Syllabus catalog metadata and version history within canonical curriculum-owner scope.", "read", "BO", LEARNING_CATALOG_SCOPES),
   permission("catalog.learning.manage", "catalog", "Manage learning catalog", "Manage Path, Specialty, Syllabus, and Piano learning catalog within canonical scope.", "mutation", "BO", CATALOG_SCOPES),
   permission("catalog.learning.publish", "catalog", "Publish learning catalog", "Publish immutable shared Learning Syllabus versions within canonical curriculum-owner scope.", "mutation", "BO", LEARNING_CATALOG_SCOPES),
+  permission("practice.resource.view", "practice", "View Practice resources", "View canonical Piano Practice resources and version history within Path or global scope.", "read", "BO", PRACTICE_SCOPES),
+  permission("practice.resource.manage", "practice", "Manage Practice resources", "Create and edit Piano Practice resource drafts within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
+  permission("practice.resource.publish", "practice", "Publish Practice resources", "Publish immutable Piano Practice resource versions within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
   permission("delivery.schedule.manage", "delivery", "Manage delivery schedule", "Manage Learning Spaces, Running Classes, exclusions, materialization, and dated Session decisions.", "mutation", "BO", ALL_SCOPES),
   permission("learning.policy.manage", "learning", "Manage learning policy", "Manage typed learner and member-content policy through Policy Center.", "mutation", "BO", GLOBAL_ONLY),
   permission("open_studio.manage", "open_studio", "Manage Open Studio", "Manage Open Studio listings, Pass issuance, and bounded operational authority.", "mutation", "BOTH", ALL_SCOPES),

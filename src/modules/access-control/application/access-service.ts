@@ -6,7 +6,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
-import { evaluateFeatureAuthorization, evaluateSurfaceEntitlement } from "../domain/authorization";
+import { evaluateBoSurfaceEntryEntitlement, evaluateFeatureAuthorization, evaluateSurfaceEntitlement } from "../domain/authorization";
 import { getPermissionDefinition, PERMISSION_REGISTRY } from "../domain/permission-registry";
 import type {
   AccessPrincipal,
@@ -79,6 +79,36 @@ export class AccessService {
       });
     }
   }
+
+  async authorizeSurfaceEntry(
+    principal: AccessPrincipal,
+    surface: "BO",
+    at = new Date().toISOString(),
+  ): Promise<void> {
+    if (principal.externalProvider === "cloudflare_access" && principal.staffMemberId) {
+      const credentialState = await readStaffPinCredentialStateCompat(this.db, principal.userId);
+      if (credentialState === "ROTATION_REQUIRED") {
+        throw new DomainError({
+          code: ErrorCode.AccessStaffPinRotationRequired,
+          message: "Staff PIN must be changed after Cloudflare Access login",
+          category: "forbidden",
+          httpStatus: 428,
+        });
+      }
+    }
+    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    const decision = evaluateBoSurfaceEntryEntitlement(grants);
+    if (!decision.allowed) {
+      throw new DomainError({
+        code: ErrorCode.AccessSurfaceDenied,
+        message: "Access to this PINO Team surface is denied",
+        category: "forbidden",
+        httpStatus: 403,
+        details: { surface, reason: decision.reason },
+      });
+    }
+  }
+
 
   async authorize(
     principal: AccessPrincipal,

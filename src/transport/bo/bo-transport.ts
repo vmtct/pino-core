@@ -10,6 +10,7 @@ import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
 import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
 import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
+import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 
 export interface BoAccessRequest {
@@ -41,7 +42,8 @@ export async function executeBoAccessRequest(
     const access = new AccessService(env.DB);
     const principal = await access.resolvePrincipal(identity);
     if (path === "context") {
-      await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
+      if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
+      else await access.authorizeSurfaceEntry(principal, "BO");
 
       return {
         status: 200,
@@ -67,6 +69,8 @@ export async function executeBoAccessRequest(
     if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};
     const syllabus=await dispatchLearningSyllabusTransport(env,actorContext,access,principal,request);
     if(syllabus)return{status:syllabus.status,body:syllabus.body,requestId:context.requestId};
+    const practice=await dispatchPianoPracticeTransport(env,actorContext,access,principal,request);
+    if(practice)return{status:practice.status,body:practice.body,requestId:context.requestId};
     const toppi=await dispatchToppiEnrollmentTransport(env,actorContext,access,principal,request);
     if(toppi)return{status:toppi.status,body:toppi.body,requestId:context.requestId};
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
