@@ -24,11 +24,12 @@ Implementation may add:
 
 1. canonical resolution that marks an Open Studio Listing as Toppi discovery from its published shared Syllabus owner;
 2. bounded public projection fields needed to render Toppi discovery in the existing Open Studio acquisition shell;
-3. immutable discovery/conversion provenance where existing participation/audit records are insufficient;
+3. bounded discovery/conversion provenance interpretation and projections; durable successful source-to-Enrollment provenance is written only through the TPP-ENR owner seam below;
 4. a staff conversion-candidate read;
-5. an idempotent `convertOpenStudioParticipationToToppi` command that delegates to `TPP-ENR`;
-6. pino-web Toppi discovery presentation using existing public Registration/capacity contracts;
-7. pino-team-os BO conversion action inside the existing Toppi workspace using Core authority.
+5. the narrow TPP-ENR owner extension required for atomic creation-source provenance: optional `creationSource` input, source replay/lookup, and owner-owned persistence;
+6. an idempotent `convertOpenStudioParticipationToToppi` command that delegates to that TPP-ENR seam;
+7. pino-web Toppi discovery presentation using existing public Registration/capacity contracts;
+8. pino-team-os BO conversion action inside the existing Toppi workspace using Core authority.
 
 ## Non-goals
 
@@ -55,16 +56,18 @@ Require:
 - `PLT-PARTICIPATION` Registration/Booking/Attendance contract available;
 - `PLT-DELIVERY` Session and hard-capacity contract available;
 - `PLT-MEMBER-AUTH` canonical Student/Guardian contract available;
-- `TPP-ENR` enrollment-create domain contract available;
+- `TPP-ENR` enrollment-create domain contract available; this F0 handoff includes the additive owner-owned `creationSource` seam defined by the TPP-ENR parent spec and must land that seam before the orchestration command;
 - `PLT-ACCESS`, audit, command receipt, Center/time, and error foundations.
 
 ## Module and ownership boundary
 
-`PLT-OPEN-STUDIO`, `PLT-SYLLABUS`, `PLT-PARTICIPATION`, and `TPP-ENR` remain separate owning modules. The integration may introduce a narrow orchestration/service seam in Core, but it must consume owner services/contracts and must not import or mutate foreign persistence directly. Web and Team consume bounded Core transports only.
+`PLT-OPEN-STUDIO`, `PLT-SYLLABUS`, `PLT-PARTICIPATION`, and `TPP-ENR` remain separate owning modules. The integration may introduce a narrow orchestration/service seam in Core, but it must consume owner services/contracts and must not import or mutate foreign persistence directly.
+
+This handoff authorizes exactly one additive change inside the TPP-ENR owner module for this integration: extend the canonical create-DRAFT application/repository contract with optional `creationSource`, an owner-level source replay/lookup, and atomic source persistence. That code remains TPP-ENR authority; TPP-OS orchestration calls the application service and never imports the Toppi repository. Web and Team consume bounded Core transports only.
 
 ## Canonical model and contracts
 
-No new learner, Guardian, Registration, Attendance, Program, Enrollment, LevelPackage, or DeliverySlot aggregate is authorized. The only new durable record permitted is a narrow immutable conversion link if existing audit/provenance cannot enforce one-source-to-one-conversion safely.
+No new learner, Guardian, Registration, Attendance, Program, Enrollment, LevelPackage, or DeliverySlot aggregate is authorized. The only new durable record is the TPP-ENR-owned `toppi_enrollment_creation_sources` provenance row required to make one-source-to-one-conversion atomic and replayable; it is not a TPP-OS aggregate or a duplicate participation record.
 
 Inputs are opaque source participation identity, actor/context, and reviewed placement inputs required by `TPP-ENR`. Outputs are conversion eligibility/reasons and, after successful mutation, canonical Toppi Enrollment/Package identifiers.
 
@@ -73,10 +76,10 @@ A Toppi discovery Listing is recognized only when:
 - the Listing is a valid published Open Studio Listing;
 - its exact published Syllabus version resolves through `PLT-SYLLABUS`;
 - Syllabus owner type is `TOPPI_PROGRAM`;
-- owner ID resolves to an active canonical Toppi Program;
+- owner ID is one canonical TPP-ENR `ToppiProgramCode`; both approved v1 codes are active Programs and no separate Program UUID/row lookup exists;
 - experience type is `KHAM_PHA` in F0.
 
-Do not add duplicate `toppi_program_id` fields to Listing when the Program can be resolved from Syllabus authority.
+Do not add duplicate `toppi_program_id` fields or invent a Program UUID. Resolve the stable ProgramCode from Syllabus authority and validate it through the TPP-ENR domain contract.
 
 Public projection may expose only bounded non-sensitive fields such as discovery kind, public Program label, Listing/session timing, availability state, and public copy/media already authorized by owning surfaces.
 
@@ -97,12 +100,12 @@ The read returns stable reason codes when conversion is not eligible; UI must no
 Inside the authoritative command boundary:
 
 1. re-resolve source participation and Attendance;
-2. re-resolve Syllabus -> Toppi Program;
+2. re-resolve Syllabus -> canonical TPP-ENR ProgramCode;
 3. re-resolve Student + Guardian eligibility;
-4. reject duplicate/conflicting conversion;
-5. invoke the canonical `TPP-ENR` create-DRAFT Enrollment/LevelPackage command;
-6. record conversion lineage and audit only after the delegated command succeeds;
-7. return canonical Enrollment/Package identifiers and current state.
+4. reject a known prior conversion through the TPP-ENR creation-source lookup/replay contract;
+5. invoke the canonical `TPP-ENR` create-DRAFT Enrollment/LevelPackage command with `creationSource = { type: OPEN_STUDIO_PARTICIPATION, sourceRef, sourceFingerprint }` and the same canonical idempotency identity;
+6. inside the TPP-ENR owner transaction, atomically commit the unique source-to-Enrollment link, Enrollment, LevelPackage, +12 PURCHASED movement, command receipt, and required audit;
+7. return canonical Enrollment/Package identifiers and current state. No correctness-critical TPP-OS write occurs after step 6.
 
 No direct Toppi table write is authorized from this integration module.
 
@@ -110,11 +113,18 @@ Same idempotency key + same payload returns the prior canonical result. Same key
 
 ## Persistence and migration
 
-Prefer zero schema change. If a conversion-link table is required, migration is additive, stores no child contact PII, enforces unique source participation and command identity, and can coexist harmlessly with rollback of the orchestration runtime. No backfill or production mutation is authorized.
+F0 requires the additive TPP-ENR-owned `toppi_enrollment_creation_sources` table because one-source-to-one-conversion is correctness-critical and cannot be appended after Enrollment commit. TPP-OS itself owns no durable table. No backfill or production mutation is authorized.
 
-Prefer existing immutable Registration/Participation/Attendance/audit provenance. Add a narrow conversion-link table only if required to enforce one-source-to-one-conversion idempotency and querying.
+Canonical minimum shape:
 
-If added, the table stores opaque source participation identity, resolved Toppi Program, resulting Enrollment/Package identities, actor, command/correlation identity, and record time. It must not duplicate learner contact data, Attendance status, Level progress, or enrollment lifecycle fields.
+- opaque row ID;
+- opaque source type `OPEN_STUDIO_PARTICIPATION`;
+- opaque source reference;
+- request/source fingerprint;
+- resulting Toppi Enrollment and LevelPackage identifiers;
+- actor/correlation and recorded time needed for audit/replay.
+
+The TPP-ENR persistence layer enforces unique `(source_type, source_ref)`, foreign keys only to TPP-ENR-owned Enrollment/LevelPackage rows, and commits this row in the same D1 batch/finite transaction as Enrollment, LevelPackage, +12 PURCHASED movement, command receipt, and required audit. There is no foreign key or direct query from this table to Open Studio/Participation persistence; `source_ref` is opaque provenance. It stores no child contact PII, copied Attendance status, Level progress, or duplicate enrollment lifecycle fields. Rollback of the orchestration runtime leaves canonical Enrollment plus its creation provenance intact.
 
 ## Access and trust boundary
 
@@ -128,11 +138,11 @@ Discovery lifecycle remains owned by Open Studio/Participation. Conversion eligi
 
 ## Mutation safety, idempotency, and concurrency
 
-Conversion is server-authoritative and retry-safe. One source participation can produce at most one successful Toppi conversion. The final check, delegated `TPP-ENR` command, conversion lineage, command receipt, and required audit must not leave contradictory success state. Concurrent attempts for the same source resolve to one canonical result or a stable conflict.
+Conversion is server-authoritative and retry-safe. One source participation can produce at most one successful Toppi conversion. The authoritative success boundary is the single TPP-ENR transaction that commits source uniqueness/lineage, Enrollment, LevelPackage, +12 PURCHASED movement, receipt, and audit together. TPP-OS performs no required durable mutation afterward. If the response is lost after commit, retrying the same idempotency identity and fingerprint replays the canonical result; a changed payload or competing source claim fails closed. Concurrent attempts for the same source resolve to one canonical result or a stable conflict.
 
 ## Audit and provenance
 
-Audit successful conversion and material denial/exception where operationally required. Preserve source Listing/Session/Syllabus, Attendance, Student, Program, resulting Enrollment/Package, actor, Center, reason, time, and correlation.
+Successful conversion audit/provenance is part of the atomic TPP-ENR create transaction and preserves source Listing/Session/Syllabus references, Attendance reference, Student, ProgramCode, resulting Enrollment/Package, actor, Center, reason, time, and correlation. TPP-OS may separately audit material denial/exception where operationally required, but it must not require a second post-success write to establish canonical conversion truth.
 
 ## Policy and configuration implications
 
@@ -181,7 +191,9 @@ Core:
 - duplicate conversion is rejected or replayed idempotently;
 - changed-payload replay conflicts;
 - conflicting active Toppi cycle preserves `TPP-ENR` rules;
-- successful conversion delegates to `TPP-ENR` and records immutable lineage;
+- successful conversion delegates to `TPP-ENR` with creationSource and atomically records immutable lineage with Enrollment/Package/+12/receipt/audit;
+- injected failure before the owner transaction commits leaves no Enrollment and no source link;
+- lost/interrupted response after owner commit replays the same canonical result without a second Enrollment;
 - no direct cross-domain table mutation;
 - child/guardian PII remains bounded in public projections.
 
@@ -208,7 +220,7 @@ Merge order is Core contract/orchestration first, then public Web and BO consume
 
 ## Implementation stop conditions
 
-Stop rather than invent behavior if Syllabus cannot uniquely resolve a Toppi Program, conversion would require fake Student/Guardian identity, `TPP-ENR` lacks a bounded create-DRAFT service seam, the implementation needs direct Toppi table writes, existing Open Studio Registration/capacity contracts cannot represent the discovery participation safely, or implementation would require a TOS conversion action / permission widening not authorized by ADR 0039.
+Stop rather than invent behavior if Syllabus cannot resolve a canonical TPP-ENR ProgramCode, conversion would require fake Student/Guardian identity, `TPP-ENR` lacks the bounded atomic create-DRAFT + creationSource seam defined by its parent spec, implementation would require TPP-OS to write Toppi tables directly or append correctness-critical lineage after Enrollment commit, existing Open Studio Registration/capacity contracts cannot represent the discovery participation safely, or implementation would require a TOS conversion action / permission widening not authorized by ADR 0039.
 
 ## Definition of Done
 

@@ -94,8 +94,8 @@ Minimum semantics:
 
 `ownerType` v1 is:
 
-- `HOUSE_PATH` — ownerId references a canonical PINO House Path;
-- `TOPPI_PROGRAM` — ownerId references a canonical Toppi Program.
+- `HOUSE_PATH` — ownerId references a canonical PINO House Path opaque ID;
+- `TOPPI_PROGRAM` — ownerId is the canonical stable TPP-ENR `ToppiProgramCode` (`CONFIDENT_COMMUNICATION | LANGUAGE_FOUNDATION`) in v1.
 
 The shared model does not require `path_program_id`, `curriculum_week`, one 12-week cycle, or one global lesson numbering grammar.
 
@@ -164,7 +164,7 @@ Consumers can:
 - Domain-specific payloads do not expand the shared core schema by default.
 - Cross-owner attachment is rejected server-side.
 - Archived Syllabi remain readable for historical references but are excluded from ordinary future authoring/selection.
-- Toppi is a first-class curriculum-owner domain of the shared catalog, while Toppi progression/delivery semantics stay Toppi-owned.
+- Toppi is a first-class curriculum-owner domain of the shared catalog, while Toppi progression/delivery semantics stay Toppi-owned. `TOPPI_PROGRAM` owner validation consumes the stable TPP-ENR ProgramCode contract and does not invent a separate Program ID or lifecycle.
 
 ## Consumer boundaries
 
@@ -186,7 +186,7 @@ Syllabus may reference content context, but Member Content Access decides what p
 
 ### Open Studio
 
-An Open Studio Listing may reference only a published exact Syllabus version compatible with its Session/domain context. A Toppi child-discovery Listing resolves a published Syllabus with owner type `TOPPI_PROGRAM` under ADR 0039.
+An Open Studio Listing may reference only a published exact Syllabus version compatible with its Session/domain context. A Toppi child-discovery Listing resolves a published Syllabus with owner type `TOPPI_PROGRAM`; its ownerId is the stable TPP-ENR `ToppiProgramCode` under ADR 0039.
 
 Open Studio owns experience type, Pass, eligibility, child-discovery acquisition, and its Open Studio-specific participation contract while Delivery/Participation retain their underlying capacity/Registration/Booking/Attendance authority.
 

@@ -50,7 +50,7 @@ Create `src/modules/toppi/` with domain/application/infra layers following exist
 
 Toppi may reference StudentProfile, Guardian, Center, Calendar/occurrence, Access, audit, and command-receipt capabilities only through their application/domain contracts. Do not import PINO House persistence adapters or query their tables from Toppi adapters.
 
-Initial canonical IDs are opaque UUIDs.
+Canonical entity IDs are opaque UUIDs. `ToppiProgramCode` is the explicit v1 exception: it is the stable Program identity/owner key defined by the parent spec, not a UUID-backed Program aggregate.
 
 ## V1 domain types
 

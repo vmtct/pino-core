@@ -37,7 +37,7 @@ This slice owns only:
 
 - marking a published Open Studio Listing as Toppi-discovery-capable through canonical Syllabus/owner resolution;
 - projecting Toppi discovery opportunities to the public child-learner acquisition surface;
-- retaining an immutable provenance link from Toppi discovery to owner-controlled Registration/Booking/Attendance facts without duplicating those facts;
+- defining the bounded discovery-to-conversion provenance semantics while owner-controlled Registration/Booking/Attendance remain source truth; the durable successful source-to-Enrollment link is persisted atomically by TPP-ENR, not owned by TPP-OS;
 - deciding whether an attended discovery record is eligible to be offered for Toppi conversion;
 - executing an explicit, idempotent handoff command that asks `TPP-ENR` to create the canonical DRAFT enrollment/package flow.
 
@@ -68,7 +68,7 @@ A public phone/name submission never establishes identity, guardianship, enrollm
 
 ## Discovery semantics
 
-Toppi discovery uses Open Studio `KHAM_PHA` unless a later approved product decision explicitly maps another Open Studio experience type. A Listing must resolve a published shared Syllabus whose owner is a canonical Toppi Program. Client-supplied Program, Level, or Enrollment IDs are not authority.
+Toppi discovery uses Open Studio `KHAM_PHA` unless a later approved product decision explicitly maps another Open Studio experience type. A Listing must resolve a published shared Syllabus whose `TOPPI_PROGRAM` ownerId is one canonical TPP-ENR `ToppiProgramCode`. Both v1 Program codes are active; no separate Program UUID/lifecycle is inferred. Client-supplied Program, Level, or Enrollment IDs are not authority.
 
 The discovery record may retain campaign/source attribution, public landing variant, Listing, Session, Syllabus version, intended Program, Registration/Student participant, Attendance outcome, and correlation ID.
 
@@ -83,7 +83,8 @@ Conversion is an authenticated staff/BO operational decision after qualifying pa
 - resolve exactly one Toppi Program from canonical Syllabus/Listing provenance;
 - reject already-converted source participation;
 - call the existing `TPP-ENR` create-DRAFT contract rather than writing Toppi tables directly;
-- preserve source participation/conversion lineage and command idempotency.
+- pass opaque source participation provenance into the TPP-ENR create contract so source lineage, Enrollment/Package/+12, command receipt, and required audit commit atomically under the Toppi owner boundary;
+- preserve command idempotency so interrupted responses replay the canonical prior result rather than creating a second Enrollment.
 
 The conversion may prefill Program and source context, but Program/Level/DeliverySlot review remains explicit where `TPP-ENR` requires it.
 
@@ -112,11 +113,11 @@ COMPLETE. Discovery Registration/Booking/Attendance keep their existing lifecycl
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
-COMPLETE. One qualifying source participation may create at most one canonical Toppi enrollment cycle through this integration. Retries return the prior conversion result; changed-payload retries conflict.
+COMPLETE. One qualifying source participation may create at most one canonical Toppi enrollment cycle through this integration. TPP-ENR atomically owns the unique opaque creation-source link together with Enrollment/Package/+12/receipt/audit; TPP-OS performs no correctness-critical post-commit write. Retries return the prior conversion result; changed-payload or reused-source conflicts fail closed.
 
 ### F5. Audit and Change Provenance
 
-COMPLETE. Record source Listing/Session/Syllabus, participant, Program, actor, source Attendance, resulting Enrollment/Package IDs, effective/record time, correlation ID, and stable failure reason without unnecessary child PII.
+COMPLETE. Successful conversion provenance records source Listing/Session/Syllabus, participant, Program, actor, source Attendance reference, resulting Enrollment/Package IDs, effective/record time, and correlation inside the atomic TPP-ENR creation transaction without unnecessary child PII. TPP-OS may audit material denied conversion attempts, but no separate post-success audit write is required for correctness.
 
 ### F6. Policy, Configuration, and Decision Ownership
 

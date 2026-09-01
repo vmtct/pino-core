@@ -76,7 +76,7 @@ Required shape:
 
 - `id` opaque UUID;
 - `owner_type`: `HOUSE_PATH | TOPPI_PROGRAM`;
-- `owner_id` opaque owning-domain ID;
+- `owner_id` typed owning-domain key: opaque canonical Path ID for `HOUSE_PATH`; stable TPP-ENR `ToppiProgramCode` for `TOPPI_PROGRAM`;
 - `code` stable normalized code;
 - `lifecycle`: `ACTIVE | ARCHIVED`;
 - `revision` positive integer;
@@ -198,7 +198,7 @@ Explicit deny:
 - stale draft revision;
 - published mutation;
 - archived Syllabus selected for new draft/binding;
-- client-supplied owner identity that cannot be resolved canonically.
+- client-supplied owner identity that cannot be resolved canonically; for `TOPPI_PROGRAM`, any value outside the TPP-ENR ProgramCode contract is denied.
 
 ## Lifecycle and time
 
@@ -313,7 +313,7 @@ Metrics/logs should cover create, publish, archive, conflict, authorization deni
 Core:
 
 - create House Path Syllabus;
-- create Toppi Program Syllabus;
+- create Toppi Program Syllabus using each canonical TPP-ENR ProgramCode and reject unsupported values;
 - owner/code uniqueness;
 - one draft constraint;
 - stale draft edit;
@@ -378,7 +378,7 @@ Rollback of runtime must leave additive tables harmless and preserve all publish
 
 Stop rather than invent behavior when:
 
-- Toppi Program canonical ID/lookup contract cannot be resolved safely;
+- the stable TPP-ENR `ToppiProgramCode` contract is unavailable or would require inventing a second Program identity;
 - Access scope semantics would require pretending Toppi Program is a House Path;
 - existing Media identity cannot safely support the intended reference;
 - migration would require destructive alteration of current `syllabi`;

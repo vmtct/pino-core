@@ -25,6 +25,8 @@ This shared invariant applies only to child learners with Guardian context or bo
 
 Toppi continues to own `ToppiProgram`, `ToppiEnrollment`, Level/Stage, LevelPackage and Service Units, recurring Toppi delivery, Toppi-native Attendance/progression where defined, placement, completion, and renewal.
 
+For Toppi v1, `ToppiProgramCode` (`CONFIDENT_COMMUNICATION | LANGUAGE_FOUNDATION`) is the canonical stable Program owner key. There is no separate mutable Program row, UUID, or lifecycle in v1; both approved codes are canonical active Programs. Shared catalog ownership therefore resolves `TOPPI_PROGRAM.ownerId` by validating that stable code through the TPP-ENR domain contract. A later mutable Program catalog requires a separately approved additive identity migration rather than silently changing owner keys.
+
 A Toppi discovery Listing must resolve its intended Program from a published shared Syllabus owned by `TOPPI_PROGRAM`. Discovery does not infer Level, create Enrollment, consume a Toppi Service Unit, or alter Toppi progression.
 
 Qualifying child discovery may be offered for conversion only after canonical Student + active Guardian truth exists. Enrollment creation remains an explicit Toppi operational decision.
@@ -32,6 +34,8 @@ Qualifying child discovery may be offered for conversion only after canonical St
 ### 3. `TPP-OS` is a bounded integration slice
 
 `TPP-OS` may orchestrate the handoff from canonical Open Studio discovery provenance to the existing `TPP-ENR` create-DRAFT Enrollment contract. It may not become a third owner of Registration, Attendance, identity, capacity, or Toppi enrollment state.
+
+When conversion creates paid-learning state, the durable TPP-ENR owner contract must atomically retain the opaque approved creation-source link in the same transaction as Enrollment, LevelPackage, purchased units, command receipt, and required audit. TPP-OS may validate foreign source facts through owner contracts, but it must not commit Enrollment first and append correctness-critical conversion lineage afterward. A retry after an interrupted response must replay the already-committed canonical TPP-ENR result.
 
 The slice must retire after the reusable seams are proven and durable owners can operate without integration-specific authority.
 
@@ -86,10 +90,11 @@ Rejected. Surface applicability is canonical authorization metadata. TOS support
 2. Registration/Attendance never imply Toppi Enrollment.
 3. `TPP-ENR` is the sole Toppi Enrollment/Level/Service Unit authority.
 4. Shared Open Studio discovery does not make Toppi recurring learning a Platform domain.
-5. Program provenance is server-resolved from canonical published Syllabus ownership.
-6. No direct cross-domain table writes are authorized.
-7. F0 conversion is BO-only under existing permission surface applicability.
-8. `TPP-OS` is retireable integration authority, not a durable mega-domain.
+5. Program provenance is server-resolved from canonical published Syllabus ownership using the stable TPP-ENR `ToppiProgramCode` owner key.
+6. Successful conversion has one atomic TPP-ENR commit boundary that includes creation-source lineage; no post-enrollment correctness write is required from TPP-OS.
+7. No direct cross-domain table writes are authorized.
+8. F0 conversion is BO-only under existing permission surface applicability.
+9. `TPP-OS` is retireable integration authority, not a durable mega-domain.
 
 ## Migration / rollout
 
