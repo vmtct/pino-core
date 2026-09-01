@@ -344,6 +344,7 @@ function mapCommitError(error: unknown): never {
   if (text.includes("PINORIA_WISH_VISIT_CONTEXT_INVALID")) visitContextInvalid();
   if (text.includes("PINORIA_WISH_WALLET_CONFLICT") || text.includes("PINORIA_WISH_PITY_CONFLICT")
     || text.includes("PINORIA_WISH_RESONANCE_CONFLICT") || text.includes("PINORIA_WISH_WARDROBE_CONFLICT")
+    || text.includes("PINORIA_WARDROBE_VARIANT_ALREADY_OWNED")
     || text.includes("UNIQUE constraint failed: pinoria_student_wearables")
     || text.includes("UNIQUE constraint failed: pinoria_student_wearable_variants")
     || text.includes("UNIQUE constraint failed: pinoria_student_bearer_entitlements")) stateConflict();
