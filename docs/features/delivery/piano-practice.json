@@ -3,13 +3,13 @@
   "featureCode": "PSP-PIANO",
   "featureId": "piano-practice",
   "domain": "PINER_SPACE",
-  "stage": "F0_MAIN_INTEGRATED",
+  "stage": "F1_CORE_LOCAL",
   "repositories": {
     "pino-core": {
-      "branch": "main",
-      "headSha": "2870116942f5e57077261ac80f9ed6f41eff0908",
-      "mainSha": "2870116942f5e57077261ac80f9ed6f41eff0908",
-      "baseMainSha": "331aa0a547233f4486858baf6269a5e27904a021"
+      "branch": "feat/psp-piano-f1-repertoire-access",
+      "headSha": "0e5552750bc8b1d6143c266160e255946d2d23d5",
+      "mainSha": "fdff65a761f55a97abf7bae103b6495cf0a798a4",
+      "baseMainSha": "fdff65a761f55a97abf7bae103b6495cf0a798a4"
     },
     "pino-team-os": {
       "branch": "main",
@@ -25,9 +25,9 @@
     }
   },
   "contractEpochs": {
-    "feature-governance": 22,
-    "schema": 5,
-    "auth": 5,
+    "feature-governance": 23,
+    "schema": 6,
+    "auth": 6,
     "workforce": 2,
     "toppi": 3,
     "pinoria": 2,
@@ -41,7 +41,7 @@
   },
   "delivery": {
     "local": "PASS",
-    "main": "PASS",
+    "main": "UNKNOWN",
     "staging": "UNKNOWN",
     "stagingE2E": "UNKNOWN",
     "production": "UNKNOWN",
@@ -49,52 +49,38 @@
   },
   "evidence": [
     {
-      "gate": "coreRuntime.local",
+      "gate": "local",
       "type": "quality",
-      "ref": "bounded current-main reconcile validation PASS: lint, typecheck, feature governance, module boundaries, runtime config, operator compatibility, and git diff checks",
+      "ref": "PSP-PIANO/F1-CORE exact-source validation PASS: lint, typecheck, feature governance (42 features / 69 governance tests), module boundaries, runtime config, operator compatibility, and git diff check",
       "repo": "pino-core",
-      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
-    },
-    {
-      "gate": "coreRuntime.local",
-      "type": "governance",
-      "ref": "npm run verify:feature-contracts: PASS (42 registered features; 67 governance tests)",
-      "repo": "pino-core",
-      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
-    },
-    {
-      "gate": "coreRuntime.local",
-      "type": "migration",
-      "ref": "npm run verify:migrations:portable: PASS (63 migrations); fresh/upgrade chain PASS through 0063 Piano Practice F0 after Syllabus 0061 and Wardrobe 0062",
-      "repo": "pino-core",
-      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
-    },
-    {
-      "gate": "coreRuntime.local",
-      "type": "focused-tests",
-      "ref": "Access registry + Practice Core/authoring PASS (26/26); scoped BO shell + Syllabus access + Practice authoring composition PASS (16/16)",
-      "repo": "pino-core",
-      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
-    },
-    {
-      "gate": "coreRuntime.local",
-      "type": "full-suite",
-      "ref": "npm test: PASS (108 files / 782 tests)",
-      "repo": "pino-core",
-      "sourceSha": "98d6b020c31f72a4d666a9861ee619f529245ec8"
+      "sourceSha": "0e5552750bc8b1d6143c266160e255946d2d23d5"
     },
     {
       "gate": "local",
+      "type": "migration",
+      "ref": "Migration portability PASS (64 migrations); fresh 0001..0064 and representative upgrade paths PASS through Piano Practice F1 repertoire access",
+      "repo": "pino-core",
+      "sourceSha": "0e5552750bc8b1d6143c266160e255946d2d23d5"
+    },
+    {
+      "gate": "local",
+      "type": "full-suite",
+      "ref": "npm test: PASS (109 files / 784 tests)",
+      "repo": "pino-core",
+      "sourceSha": "0e5552750bc8b1d6143c266160e255946d2d23d5"
+    },
+    {
+      "gate": "f0.local",
       "type": "composed-audit",
       "ref": "PSP-PIANO/F0 Core #449 + BO #267 + Piner #75 independently PACKET_GREEN and composed SLICE_GREEN; no unresolved P0/P1"
     },
     {
-      "gate": "main",
+      "gate": "f0.main",
       "type": "post-merge",
       "ref": "POST_MERGE_VERIFIED: Core #449 -> 2870116942f5e57077261ac80f9ed6f41eff0908; Team #267 -> 9487dedebc7da1e19ef8d53b99773a623130e729; Web #75 -> 76bd7537f4e1f273d0a30c9ebeb1472d03428c29"
     }
   ],
-  "nextGate": "F0_STAGING",
+  "nextGate": "F1_BO_PINER",
   "packets": {
     "contractFreeze": {
       "status": "PASS",
@@ -129,6 +115,18 @@
       "candidateSha": "b15a1d081eda336ba4f2aa90034248bcb301cc3c",
       "mergeSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
       "mergeState": "MERGED"
+    },
+    "f1ContractFreeze": {
+      "status": "PASS",
+      "ref": "docs/features/approved/piano-practice-repertoire-access-handoff-v1.md"
+    },
+    "f1CoreAccess": {
+      "code": "PSP-PIANO/F1-CORE",
+      "surface": "pino-core",
+      "status": "PASS",
+      "repo": "vmtct/pino-core",
+      "candidateSha": "0e5552750bc8b1d6143c266160e255946d2d23d5",
+      "mergeState": "LOCAL_VALIDATED"
     }
   }
 }
