@@ -31,7 +31,8 @@ The monitor keeps these concepts separate:
 - canonical Feature Registry readiness and implementation state;
 - PLT-CARE coordination ownership;
 - delivery checkpoint / next-gate evidence;
-- current PR and exact-head CI evidence when GitHub CLI access is available.
+- current PR and exact-head CI evidence when GitHub CLI access is available;
+- PLT-RELEASE risk class, staging requirement, and conservatively proven/missing release evidence.
 
 PR state, mergeability, or green CI never upgrades implementation, merge, staging, or production authority. PLT-ENTRY remains exact execution authority and PLT-RELEASE remains the production boundary.
 

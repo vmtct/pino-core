@@ -152,6 +152,10 @@ function matchesView(row) {
     row.recordedCare?.branch,
     row.recordedCare?.repo,
     row.nextAction,
+    row.release?.riskClass,
+    row.release?.riskLabel,
+    row.release?.stagingRequirement,
+    ...(row.release?.evidence?.missing ?? []),
   ].filter(Boolean).join(" ").toLowerCase();
   return haystack.includes(view.query);
 }
@@ -169,9 +173,31 @@ function renderCard(row) {
   card.append(meta);
 
   const statusGrid = element("div", "status-grid");
-  statusGrid.append(statusCell("Readiness", row.readinessStatus), statusCell("Delivery", row.implementationStatus));
+  statusGrid.append(
+    statusCell("Readiness", row.readinessStatus),
+    statusCell("Delivery", row.implementationStatus),
+    statusCell("Release", "Class " + (row.release?.riskClass ?? "—") + (row.release?.classificationSource === "DEFAULT_FAIL_CLOSED" ? " · Default" : "")),
+    statusCell("Staging", row.release?.stagingRequirement ?? "UNKNOWN"),
+  );
   card.append(statusGrid);
 
+  if (row.release) {
+    const release = element("div", "release-box");
+    const policyLine = element("div", "release-line");
+    policyLine.append(
+      element("span", "release-label", "Release policy"),
+      element("strong", "", row.release.riskLabel + " · " + (row.release.classificationSource === "EXPLICIT" ? "Explicit" : "Default fail-closed")),
+    );
+    release.append(policyLine);
+    const missing = row.release.evidence?.missing ?? [];
+    const missingLine = element("div", "release-line is-wrap");
+    missingLine.append(
+      element("span", "release-label", "Missing"),
+      element("span", "release-missing" + (missing.length ? "" : " is-complete"), missing.length ? missing.map(human).join(" · ") : "None"),
+    );
+    release.append(missingLine);
+    card.append(release);
+  }
   const evidence = element("div", "evidence-row");
   if (row.pr) {
     const pr = element("a", "status-pill is-link", `PR #${row.pr.number} · ${human(row.pr.state)}`);

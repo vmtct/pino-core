@@ -6,6 +6,7 @@ import {
   normalizeRepo,
   selectPlanningProject,
   summarizeCiEvidence,
+  summarizeReleaseEvidence,
   summarizeRows,
 } from "./feature-monitor-lib.mjs";
 
@@ -74,4 +75,17 @@ test("activity and summary keep implementation, PR, care, and CI as separate evi
     ciFail: 0,
     ciPending: 1,
   });
+});
+
+test("release evidence stays conservative and uses canonical staging readiness", () => {
+  const releasePlan = { requiredEvidence: ["EXACT_ARTIFACT", "CI_PASS", "SPEC_CODE_TEST_REVIEW", "FULL_STAGING_E2E", "PRODUCTION_PREFLIGHT", "CONTROLLED_PROMOTION", "PRODUCTION_ROLLBACK_READY", "PRODUCTION_SMOKE"] };
+  const result = summarizeReleaseEvidence({ feature: { readinessStatus: "STAGING_READY", validationEvidencePath: "docs/audit.md" }, releasePlan, checkpoint: null, pr: null });
+  assert.deepEqual(result.proven, ["SPEC_CODE_TEST_REVIEW", "FULL_STAGING_E2E"]);
+  assert.deepEqual(result.missing, ["EXACT_ARTIFACT", "CI_PASS", "PRODUCTION_PREFLIGHT", "CONTROLLED_PROMOTION", "PRODUCTION_ROLLBACK_READY", "PRODUCTION_SMOKE"]);
+});
+test("explicit release checkpoint evidence can close production gates without inference", () => {
+  const releasePlan = { requiredEvidence: ["EXACT_ARTIFACT", "CONTROLLED_PROMOTION", "PRODUCTION_SMOKE"] };
+  const result = summarizeReleaseEvidence({ feature: { readinessStatus: "LOCAL_INTEGRATED" }, releasePlan, checkpoint: { delivery: { production: "PASS", productionE2E: "PASS" }, releaseEvidence: ["EXACT_ARTIFACT"] }, pr: null });
+  assert.deepEqual(result.proven, ["EXACT_ARTIFACT", "CONTROLLED_PROMOTION", "PRODUCTION_SMOKE"]);
+  assert.deepEqual(result.missing, []);
 });
