@@ -129,3 +129,21 @@ BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_BACK_INVALID'); END;
 CREATE TRIGGER pinoria_character_loadout_delete_guard
 BEFORE DELETE ON pinoria_character_loadouts
 BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_LOADOUT_IMMUTABLE'); END;
+
+CREATE TRIGGER pinoria_equipped_wearable_catalog_guard
+BEFORE UPDATE OF slot,status ON pinoria_wearable_items
+WHEN (NEW.slot<>OLD.slot OR NEW.status<>'ACTIVE') AND EXISTS(
+  SELECT 1 FROM pinoria_wearable_variants v
+  JOIN pinoria_character_loadouts l
+    ON l.head_variant_id=v.id OR l.body_variant_id=v.id OR l.back_variant_id=v.id
+  WHERE v.wearable_id=OLD.id
+)
+BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_CATALOG_IN_USE'); END;
+
+CREATE TRIGGER pinoria_equipped_variant_catalog_guard
+BEFORE UPDATE OF wearable_id,status ON pinoria_wearable_variants
+WHEN (NEW.wearable_id<>OLD.wearable_id OR NEW.status<>'ACTIVE') AND EXISTS(
+  SELECT 1 FROM pinoria_character_loadouts l
+  WHERE l.head_variant_id=OLD.id OR l.body_variant_id=OLD.id OR l.back_variant_id=OLD.id
+)
+BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_CATALOG_IN_USE'); END;

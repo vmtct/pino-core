@@ -118,6 +118,6 @@ function projectMetadata<T extends Record<string,unknown>&{metadataJson:string}>
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function notFound():never{throw new DomainError({code:ErrorCode.PinoriaWishBannerUnavailable,message:"Pinoria Wish catalog entry was not found",category:"not_found",httpStatus:404});}
 function mapCatalogWriteError(error:unknown):never{
- const text=String(error);if(text.includes("PINORIA_WISH_CATALOG_STALE_OR_ARCHIVED"))throw new DomainError({code:ErrorCode.PinoriaWishBannerStaleVersion,message:"Pinoria Wish catalog version is stale or archived",category:"conflict",httpStatus:409});
+ const text=String(error);if(text.includes("PINORIA_WARDROBE_CATALOG_IN_USE"))throw new DomainError({code:ErrorCode.PinoriaWishCatalogInUse,message:"Equipped wearable catalog entries cannot be made unavailable or slot-incompatible",category:"conflict",httpStatus:409});if(text.includes("PINORIA_WISH_CATALOG_STALE_OR_ARCHIVED"))throw new DomainError({code:ErrorCode.PinoriaWishBannerStaleVersion,message:"Pinoria Wish catalog version is stale or archived",category:"conflict",httpStatus:409});
  if(text.includes("UNIQUE constraint failed"))invalid("Pinoria Wish catalog key already exists");throw error;
 }

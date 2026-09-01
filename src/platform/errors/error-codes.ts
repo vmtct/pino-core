@@ -77,6 +77,7 @@ export const ErrorCode = {
   PinoriaWishRuleInUse: "PINORIA_WISH_RULE_IN_USE",
   PinoriaWishBannerInvalidState: "PINORIA_WISH_BANNER_INVALID_STATE",
   PinoriaWishBannerStaleVersion: "PINORIA_WISH_BANNER_STALE_VERSION",
+  PinoriaWishCatalogInUse: "PINORIA_WISH_CATALOG_IN_USE",
   PinoriaWishBannerOverlap: "PINORIA_WISH_BANNER_WINDOW_OVERLAP",
   PinoriaWishReleasePhaseUnavailable: "PINORIA_WISH_RELEASE_PHASE_UNAVAILABLE",
   PinoriaWishReleasePhaseInvalidState: "PINORIA_WISH_RELEASE_PHASE_INVALID_STATE",
