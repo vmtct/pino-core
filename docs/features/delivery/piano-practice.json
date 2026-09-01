@@ -3,17 +3,29 @@
   "featureCode": "PSP-PIANO",
   "featureId": "piano-practice",
   "domain": "PINER_SPACE",
-  "stage": "PACKETS_IN_PROGRESS",
+  "stage": "F0_MAIN_INTEGRATED",
   "repositories": {
     "pino-core": {
-      "branch": "feat/psp-piano-f0-core",
-      "headSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae",
-      "mainSha": "331aa0a547233f4486858baf6269a5e27904a021",
+      "branch": "main",
+      "headSha": "2870116942f5e57077261ac80f9ed6f41eff0908",
+      "mainSha": "2870116942f5e57077261ac80f9ed6f41eff0908",
       "baseMainSha": "331aa0a547233f4486858baf6269a5e27904a021"
+    },
+    "pino-team-os": {
+      "branch": "main",
+      "headSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
+      "mainSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
+      "baseMainSha": "94c1c4acbf473844bb2ab6bd681826d05698b13b"
+    },
+    "pino-web": {
+      "branch": "main",
+      "headSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
+      "mainSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
+      "baseMainSha": "37210094295b7b892b2b4f9a7b557778bcb2f918"
     }
   },
   "contractEpochs": {
-    "feature-governance": 20,
+    "feature-governance": 21,
     "schema": 5,
     "auth": 5,
     "workforce": 2,
@@ -28,8 +40,8 @@
     "learner-journey": "IMPLEMENTING"
   },
   "delivery": {
-    "local": "UNKNOWN",
-    "main": "UNKNOWN",
+    "local": "PASS",
+    "main": "PASS",
     "staging": "UNKNOWN",
     "stagingE2E": "UNKNOWN",
     "production": "UNKNOWN",
@@ -70,9 +82,19 @@
       "ref": "npm test: PASS (108 files / 782 tests)",
       "repo": "pino-core",
       "sourceSha": "f2483c3fabcda048264f38a98bd2c6d642a377ae"
+    },
+    {
+      "gate": "local",
+      "type": "composed-audit",
+      "ref": "PSP-PIANO/F0 Core #449 + BO #267 + Piner #75 independently PACKET_GREEN and composed SLICE_GREEN; no unresolved P0/P1"
+    },
+    {
+      "gate": "main",
+      "type": "post-merge",
+      "ref": "POST_MERGE_VERIFIED: Core #449 -> 2870116942f5e57077261ac80f9ed6f41eff0908; Team #267 -> 9487dedebc7da1e19ef8d53b99773a623130e729; Web #75 -> 76bd7537f4e1f273d0a30c9ebeb1472d03428c29"
     }
   ],
-  "nextGate": "COMPOSED_LOCAL",
+  "nextGate": "F0_STAGING",
   "packets": {
     "contractFreeze": {
       "status": "PASS",
@@ -81,17 +103,32 @@
     "coreRuntime": {
       "code": "PSP-PIANO/F0-CORE",
       "surface": "pino-core",
-      "status": "IN_PROGRESS"
+      "status": "PASS",
+      "repo": "vmtct/pino-core",
+      "prNumber": 449,
+      "candidateSha": "2eb781771f1ec5f2032f409f25fb3581cb93184c",
+      "mergeSha": "2870116942f5e57077261ac80f9ed6f41eff0908",
+      "mergeState": "MERGED"
     },
     "boAuthoring": {
       "code": "PSP-PIANO/F0-BO",
       "surface": "pino-team-os:BO",
-      "status": "IN_PROGRESS"
+      "status": "PASS",
+      "repo": "vmtct/pino-team-os",
+      "prNumber": 267,
+      "candidateSha": "b5a647693f2f16f22909f06958989a3a99e0d4f5",
+      "mergeSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
+      "mergeState": "MERGED"
     },
     "pinerPlayer": {
       "code": "PSP-PIANO/F0-PINER",
       "surface": "pino-web:/piner",
-      "status": "NOT_STARTED"
+      "status": "PASS",
+      "repo": "vmtct/pino-web",
+      "prNumber": 75,
+      "candidateSha": "b15a1d081eda336ba4f2aa90034248bcb301cc3c",
+      "mergeSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
+      "mergeState": "MERGED"
     }
   }
 }

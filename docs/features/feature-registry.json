@@ -825,7 +825,7 @@
         "docs/features/approved/piano-practice-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -835,7 +835,7 @@
         "docs/features/approved/tos-access-control.md",
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/piano-practice-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
