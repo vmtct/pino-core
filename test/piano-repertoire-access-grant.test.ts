@@ -45,7 +45,7 @@ describe("PSP-PIANO/F1 explicit repertoire access",()=>{
     const ctx=await dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"GET",path:"practice/repertoire-access/context"});    const paths=(ctx?.body.data as {paths:Array<{id:string}>}).paths;
     expect(paths.some(path=>path.id===a.path)).toBe(true);
     expect(paths.some(path=>path.id===b.path)).toBe(false);
-    const created=await dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"POST",path:"practice/repertoire-access/grants",idempotencyKey:"transport-grant-a",body:{studentProfileId:a.student,pianoRepertoireItemId:a.item,grantReason:"Manual repertoire unlock"}});
+    const created=await dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"POST",path:"practice/repertoire-access/grants",idempotencyKey:"transport-grant-a",body:{studentProfileId:a.student,pianoRepertoireItemId:a.item,validFrom:at,grantReason:"Manual repertoire unlock"}});
     const grantId=(created?.body.data as {id:string}).id;
     expect(created?.status).toBe(201);
     await expect(dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"POST",path:"practice/repertoire-access/grants",idempotencyKey:"transport-grant-b",body:{studentProfileId:a.student,pianoRepertoireItemId:b.item,grantReason:"Forged foreign path"}})).rejects.toMatchObject({code:ErrorCode.PracticeForbidden,httpStatus:403});
