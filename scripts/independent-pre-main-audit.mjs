@@ -19,6 +19,7 @@ import {
   buildManualAuditPrompt,
   classifyCodexExecutionFailure,
   inferAuditRisk,
+  isCanonicalMainRef,
   parseAuditResult,
   parseManualAuditResult,
   passKindsForRisk,
@@ -261,7 +262,7 @@ if (!authorityUntampered) staleReasons.push("AUTHORITY_MIRROR_MUTATED");
 if (!targetCleanAfter || targetHeadAfter !== candidateSha) staleReasons.push("TARGET_WORKTREE_CHANGED");
 if (!args.offline && remoteMainAfter !== remoteMainStart) staleReasons.push("TARGET_MAIN_MOVED_DURING_AUDIT");
 if (!args.offline && remoteHeadAfter !== candidateSha) staleReasons.push("REMOTE_CANDIDATE_HEAD_MOVED_DURING_AUDIT");
-if (!args.offline && authorityRef === "origin/main" && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
+if (!args.offline && isCanonicalMainRef(authorityRef) && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
 
 const auditHold = Boolean(manualAudit?.required) || passResults.some((result) => result.verdict === "HOLD");
 const mergeAuthoritative = !args.offline

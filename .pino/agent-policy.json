@@ -81,6 +81,19 @@
     "terminalGoal": "MERGE_READY",
     "handoffTarget": "CONTROL_TOWER_MERGE_QUEUE",
     "autoMerge": false,
-    "mergeExecutionAuthority": "SEPARATE"
+    "mergeExecutionAuthority": "SEPARATE",
+    "requiredCiChecksByRepository": {
+      "vmtct/pino-core": [
+        "validate"
+      ],
+      "vmtct/pino-team-os": [
+        "validate",
+        "Workers Builds: pino-team-os"
+      ],
+      "vmtct/pino-web": [
+        "build",
+        "Workers Builds: pino-web"
+      ]
+    }
   }
 }

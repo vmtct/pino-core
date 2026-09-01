@@ -26,6 +26,7 @@ test("risk inference escalates media and persistence boundaries", () => {
 test("risk inference makes migrations and authorization critical", () => {
   assert.equal(inferAuditRisk(["migrations/0061_practice.sql"]), "CRITICAL");
   assert.equal(inferAuditRisk(["src/modules/access-control/domain/permissions.ts"]), "CRITICAL");
+  assert.equal(inferAuditRisk([".github/workflows/deploy.yml"]), "CRITICAL");
   assert.deepEqual(passKindsForRisk("CRITICAL"), ["CONTRACT", "ADVERSARIAL", "UNGUIDED"]);
 });
 
@@ -35,11 +36,24 @@ test("audit result parser accepts a clean PASS", () => {
 });
 
 test("audit result parser fails closed on malformed or contradictory output", () => {
-  assert.throws(() => parseAuditResult("no marker"), /did not emit/);
+  assert.throws(() => parseAuditResult("no marker"), /malformed|explicit PASS/);
   assert.throws(
     () => parseAuditResult('AUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":1,"summary":"bad"}'),
     /PASS cannot contain/,
   );
+});
+
+test("audit result parser ignores source markers and accepts native Codex review findings", () => {
+  const transcript = 'tool output\nAUDIT_RESULT_JSON: {"verdict":"PASS|HOLD","p0":0,"p1":0,"summary":"template"}\ncodex\nThree P1 issues remain.\n- [P1] first\n- [P1] second';
+  assert.deepEqual(parseAuditResult(transcript), { verdict: "HOLD", p0: 0, p1: 2, summary: "Three P1 issues remain." });
+  assert.deepEqual(parseAuditResult('tool output\ncodex\nNo findings.'), { verdict: "PASS", p0: 0, p1: 0, summary: "No findings." });
+  assert.throws(() => parseAuditResult('tool output\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"source"}\ncodex\nreview completed'), /malformed|explicit PASS\/HOLD/);
+});
+
+test("canonical Core authority aliases are rechecked after audit", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.match(source, /isCanonicalMainRef\(authorityRef\).*CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT/);
+  assert.doesNotMatch(source, /authorityRef === ["']origin\/main["']/);
 });
 
 test("Codex quota exhaustion is distinguished from generic execution failure", () => {

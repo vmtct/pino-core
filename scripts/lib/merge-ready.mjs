@@ -18,7 +18,7 @@ export function validateMergeReadyAudit(audit, { featureCode, featureId, repo })
   if ((audit?.passResults ?? []).some((item) => item.verdict !== "PASS" || item.p0 !== 0 || item.p1 !== 0)) failures.push("AUDIT_PASS_RESULT_INVALID");
   return failures;
 }
-export function validateMergeReadyLive({ audit, pr, targetMainSha, coreMainSha, checkRuns = [] }) {
+export function validateMergeReadyLive({ audit, pr, targetMainSha, coreMainSha, checkRuns = [], requiredCheckNames = [] }) {
   const blockers = [];
   if (pr?.state !== "open") blockers.push("PR_NOT_OPEN");
   if (pr?.draft) blockers.push("PR_IS_DRAFT");
@@ -28,8 +28,12 @@ export function validateMergeReadyLive({ audit, pr, targetMainSha, coreMainSha, 
   if (targetMainSha !== audit?.mainSha) blockers.push("TARGET_MAIN_MOVED_AFTER_AUDIT");
   if (coreMainSha !== audit?.authoritySha) blockers.push("CORE_AUTHORITY_MOVED_AFTER_AUDIT");
   if (!checkRuns.length) blockers.push("EXACT_HEAD_CI_UNRESOLVED");
-  if (checkRuns.some((item) => item.status !== "completed" || !ALLOWED_CHECK_CONCLUSIONS.has(item.conclusion))) {
-    blockers.push("EXACT_HEAD_CI_NOT_GREEN");
+  if (checkRuns.some((item) => item.status !== "completed" || !ALLOWED_CHECK_CONCLUSIONS.has(item.conclusion))) blockers.push("EXACT_HEAD_CI_NOT_GREEN");
+  if (!requiredCheckNames.length) blockers.push("EXACT_HEAD_CI_POLICY_UNRESOLVED");
+  for (const name of requiredCheckNames) {
+    const matches = checkRuns.filter((item) => item.name === name);
+    if (!matches.length) blockers.push(`REQUIRED_CI_CHECK_MISSING:${name}`);
+    else if (matches.some((item) => item.status !== "completed" || item.conclusion !== "success")) blockers.push(`REQUIRED_CI_CHECK_NOT_GREEN:${name}`);
   }
   return blockers;
 }
@@ -53,7 +57,7 @@ export function buildMergeReadyHandoff({ audit, checkRuns = [], prUrl = null, no
     ciChecks: checkRuns.map((item) => ({ name: item.name, status: item.status, conclusion: item.conclusion })),
   };
 }
-export function evaluateQueuedHandoff({ record, pr, targetMainSha, coreMainSha, checkRuns = [] }) {
+export function evaluateQueuedHandoff({ record, pr, targetMainSha, coreMainSha, checkRuns = [], requiredCheckNames = [] }) {
   const handoff = record?.handoff;
   if (!handoff || handoff.state !== "MERGE_READY") {
     return { queueState: "NOT_QUEUED", blockers: ["MERGE_READY_HANDOFF_MISSING"] };
@@ -63,7 +67,7 @@ export function evaluateQueuedHandoff({ record, pr, targetMainSha, coreMainSha, 
     mainSha: handoff.targetMainSha,
     authoritySha: handoff.authoritySha,
   };
-  const blockers = validateMergeReadyLive({ audit, pr, targetMainSha, coreMainSha, checkRuns });
+  const blockers = validateMergeReadyLive({ audit, pr, targetMainSha, coreMainSha, checkRuns, requiredCheckNames });
   return {
     queueState: blockers.length ? "RECHECK_REQUIRED" : "READY",
     blockers,

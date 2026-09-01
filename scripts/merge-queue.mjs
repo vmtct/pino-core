@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { dirname, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { listCare } from "./slice-care-lib.mjs";
 import { evaluateQueuedHandoff } from "./lib/merge-ready.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
+const controlPolicy = JSON.parse(readFileSync(join(root, ".pino/control-plane-policy.json"), "utf8"));
 let records;
 try { records = listCare({ root, storePath: args.store, offline: false }); }
 catch (error) { fail(`PLT-CARE queue source unavailable: ${error.message}`); }
@@ -48,7 +50,8 @@ for (const record of records) {
     rows.push(baseRow(record, "RECHECK_REQUIRED", [`LIVE_RECHECK_UNAVAILABLE: ${error.message}`]));
     continue;
   }
-  rows.push(evaluateQueuedHandoff({ record, pr, targetMainSha, coreMainSha, checkRuns }));
+  const requiredCheckNames = controlPolicy.devSession?.requiredCiChecksByRepository?.[record.repo] ?? [];
+  rows.push(evaluateQueuedHandoff({ record, pr, targetMainSha, coreMainSha, checkRuns, requiredCheckNames }));
 }
 
 rows.sort((left, right) => {

@@ -1,7 +1,7 @@
 const CRITICAL_PATH_PATTERNS = [
   /^migrations\//i,
   /(^|\/)(auth|authentication|access-control|permission|permissions|policy)(\/|\.|-)/i,
-  /(^|\/)(billing|payment|payments|finance|release|production)(\/|\.|-)/i,
+  /(^|\/)(billing|payment|payments|finance|release|production|deploy|deployment)(\/|\.|-)/i,
   /(migration|schema|destructive|privilege|authorization)/i,
 ];
 
@@ -69,41 +69,63 @@ export function passKindsForRisk(risk) {
 }
 
 export function parseAuditResult(text) {
-  const matches = [...String(text).matchAll(/AUDIT_RESULT_JSON:\s*(\{[^\r\n]+\})/g)];
-  if (matches.length === 0) throw new Error("Audit did not emit AUDIT_RESULT_JSON");
-  let parsed;
-  try {
-    parsed = JSON.parse(matches.at(-1)[1]);
-  } catch (error) {
-    throw new Error(`Invalid AUDIT_RESULT_JSON: ${error.message}`);
+  const finalMessage = extractFinalReviewerMessage(text);
+  const machine = parseFinalTaggedJson(finalMessage, "AUDIT_RESULT_JSON", { required: false });
+  if (machine) return validateAuditResult(machine);
+  const p0 = (finalMessage.match(/\[P0\]/g) ?? []).length;
+  const p1 = (finalMessage.match(/\[P1\]/g) ?? []).length;
+  if (p0 > 0 || p1 > 0) return { verdict: "HOLD", p0, p1, summary: firstSummaryLine(finalMessage) };
+  if (/^(?:no findings\.?|no unresolved p0\/p1(?: findings)?\.?|audit pass(?:ed)?(?: no p0\/p1)?\.?)$/im.test(finalMessage.trim())) {
+    return { verdict: "PASS", p0: 0, p1: 0, summary: firstSummaryLine(finalMessage) };
   }
-  if (!["PASS", "HOLD"].includes(parsed.verdict)) throw new Error("Audit verdict must be PASS or HOLD");
-  for (const key of ["p0", "p1"]) {
-    if (!Number.isInteger(parsed[key]) || parsed[key] < 0) throw new Error(`Audit ${key} must be a non-negative integer`);
-  }
-  if (parsed.verdict === "PASS" && (parsed.p0 > 0 || parsed.p1 > 0)) {
-    throw new Error("PASS cannot contain unresolved P0/P1 findings");
-  }
-  if (typeof parsed.summary !== "string" || parsed.summary.trim() === "") {
-    throw new Error("Audit result summary is required");
-  }
-  return parsed;
+  throw new Error("Audit final reviewer output is malformed or lacks an explicit PASS/HOLD signal");
 }
 
 export function parseManualAuditResult(text, expected) {
-  const matches = [...String(text).matchAll(/MANUAL_AUDIT_CONTEXT_JSON:\s*(\{[^\r\n]+\})/g)];
-  if (matches.length === 0) throw new Error("Manual audit did not emit MANUAL_AUDIT_CONTEXT_JSON");
-  let context;
-  try {
-    context = JSON.parse(matches.at(-1)[1]);
-  } catch (error) {
-    throw new Error(`Invalid MANUAL_AUDIT_CONTEXT_JSON: ${error.message}`);
-  }
+  const lines = nonEmptyLines(String(text));
+  if (lines.length < 2) throw new Error("Manual audit did not emit the required final context/result lines");
+  const context = parseTaggedJsonLine(lines.at(-2), "MANUAL_AUDIT_CONTEXT_JSON");
   for (const [key, value] of Object.entries(expected)) {
     if (context[key] !== value) throw new Error(`Manual audit context mismatch for ${key}`);
   }
-  return parseAuditResult(text);
+  const result = parseTaggedJsonLine(lines.at(-1), "AUDIT_RESULT_JSON");
+  return validateAuditResult(result);
 }
+
+function extractFinalReviewerMessage(text) {
+  const normalized = String(text || "").replace(/\r\n/g, "\n");
+  const lines = normalized.split("\n");
+  let marker = -1;
+  for (let index = 0; index < lines.length; index += 1) if (lines[index].trim() === "codex") marker = index;
+  return (marker >= 0 ? lines.slice(marker + 1) : lines).join("\n").trim();
+}
+
+function parseFinalTaggedJson(text, tag, { required = true } = {}) {
+  const lines = nonEmptyLines(text);
+  const line = lines.at(-1) ?? "";
+  if (!line.startsWith(`${tag}:`)) {
+    if (!required) return null;
+    throw new Error(`Missing final ${tag}`);
+  }
+  return parseTaggedJsonLine(line, tag);
+}
+
+function parseTaggedJsonLine(line, tag) {
+  const match = String(line).match(new RegExp(`^${tag}:\\s*(\\{.*\\})$`));
+  if (!match) throw new Error(`Invalid final ${tag}`);
+  try { return JSON.parse(match[1]); } catch (error) { throw new Error(`Invalid ${tag}: ${error.message}`); }
+}
+
+function validateAuditResult(parsed) {
+  if (!["PASS", "HOLD"].includes(parsed.verdict)) throw new Error("Audit verdict must be PASS or HOLD");
+  for (const key of ["p0", "p1"]) if (!Number.isInteger(parsed[key]) || parsed[key] < 0) throw new Error(`Audit ${key} must be a non-negative integer`);
+  if (parsed.verdict === "PASS" && (parsed.p0 > 0 || parsed.p1 > 0)) throw new Error("PASS cannot contain unresolved P0/P1 findings");
+  if (typeof parsed.summary !== "string" || parsed.summary.trim() === "") throw new Error("Audit result summary is required");
+  return parsed;
+}
+
+function nonEmptyLines(text) { return String(text || "").replace(/\r\n/g, "\n").split("\n").map((line) => line.trim()).filter(Boolean); }
+function firstSummaryLine(text) { return nonEmptyLines(text).find((line) => line !== "codex")?.slice(0, 500) || "Independent review completed."; }
 
 export function buildManualAuditPrompt(input) {
   const manualContext = {

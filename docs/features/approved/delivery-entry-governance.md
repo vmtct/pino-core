@@ -156,9 +156,10 @@ Ambiguous feature resolution, missing registry authority, stale checkpoints, una
 - `pino:control feature` delegates to exact-worktree PLT-ENTRY and preserves human-review, reconcile, care, and implementation-authority boundaries.
 - Unknown dependency requirement vocabulary and unavailable care fail closed.
 - `npm run audit:pre-main` resolves canonical feature authority, locks a clean immutable candidate, derives a risk tier, and launches fresh Codex review process(es) without granting implementation mutation authority.
-- The PRE-MAIN runner proves synthetic exact-diff equivalence, rejects unpushed/offline evidence as merge-authoritative PASS, and fails closed on malformed verdicts, tamper, or live head/main drift.
+- The PRE-MAIN runner proves synthetic exact-diff equivalence, rejects unpushed/offline evidence as merge-authoritative PASS, and fails closed on malformed verdicts, tamper, or live head/main/Core-authority drift. Native Codex review findings are parsed only from the final reviewer output, never from source snippets in the transcript.
 - `STANDARD`, `ELEVATED`, and `CRITICAL` risk tiers map to one, two, and three fresh review passes respectively, and explicit risk input cannot downgrade below the inferred minimum.
 - P0/P1 candidates require deterministic confirmation/disproof and a fresh final audit before merge.
+- `MERGE_READY` requires repository-specific exact-head CI checks from canonical policy; unrelated green checks do not qualify. Deployment/production/release-control changes are CRITICAL audit risk.
 - Direct Codex execution is restricted to the canonical PRE-MAIN runner; quota exhaustion fails over to exact-context manual independent prompts rather than builder self-review.
 - `delivery:merge-ready` accepts only authoritative completed audit evidence plus fresh live PR/main/Core/CI proof and persists a Control Tower handoff in active same-project care.
 - `pino:merge-queue` revalidates each handoff and reports `READY` or `RECHECK_REQUIRED` without performing merge execution.

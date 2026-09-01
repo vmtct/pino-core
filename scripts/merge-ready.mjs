@@ -8,6 +8,7 @@ import { buildMergeReadyHandoff, validateMergeReadyAudit, validateMergeReadyLive
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
 const registry = JSON.parse(readFileSync(join(root, "docs/features/feature-registry.json"), "utf8"));
+const controlPolicy = JSON.parse(readFileSync(join(root, ".pino/control-plane-policy.json"), "utf8"));
 const feature = registry.features.find((item) => item.featureCode === String(args.feature || "").toUpperCase() || item.featureId === args.feature);
 if (!feature) fail("Use --feature <Feature-Code|featureId> with one canonical active feature");
 if (!args.project) fail("MERGE_READY requires --project <Project-Code>");
@@ -40,7 +41,8 @@ if (!args.store) {
   } catch (error) {
     fail(`Live GitHub MERGE_READY evidence unavailable: ${error.message}`);
   }
-  const liveFailures = validateMergeReadyLive({ audit, pr, targetMainSha, coreMainSha, checkRuns });
+  const requiredCheckNames = controlPolicy.devSession?.requiredCiChecksByRepository?.[care.owner.repo] ?? [];
+  const liveFailures = validateMergeReadyLive({ audit, pr, targetMainSha, coreMainSha, checkRuns, requiredCheckNames });
   if (liveFailures.length) fail(`Live evidence is not MERGE_READY: ${liveFailures.join(", ")}`);
 }
 

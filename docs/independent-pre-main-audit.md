@@ -112,7 +112,7 @@ Three fresh passes:
 2. adversarial pass;
 3. unguided senior-review pass.
 
-Use for migrations/schema, authentication/authorization/permissions, Founder policy, money/payment, destructive workflows, production/release authority, or similarly high-blast-radius state machines.
+Use for migrations/schema, authentication/authorization/permissions, Founder policy, money/payment, destructive workflows, deployment/production/release authority, or similarly high-blast-radius state machines. Deployment workflow paths are CRITICAL even when the filename is only `deploy.yml`.
 
 The runner infers a minimum tier from changed paths. The GPT session may escalate risk but must not downgrade below the inferred tier merely to save tokens.
 
@@ -192,6 +192,8 @@ Authoritative merge evidence requires the candidate to be pushed. `--allow-unpus
 
 `PASS` requires all of the following:
 
+- the final Codex reviewer output is parseable as either the explicit machine result or native review output with an unambiguous clean/finding signal; source-code examples inside the transcript are never accepted as verdict markers;
+
 - every required Codex pass returned no unresolved P0/P1;
 - candidate equivalence proof remained valid;
 - audit authority mirror remained unchanged;
@@ -203,6 +205,6 @@ Authoritative merge evidence requires the candidate to be pushed. `--allow-unpus
 
 `HOLD` means merge must not proceed from this evidence. Findings, drift, mutation/tamper evidence, unavailable independent reviewer, quota-triggered manual handoff awaiting results, or stale candidate state all produce HOLD.
 
-A PRE-MAIN PASS is necessary but is not the dev-session terminal state. The session must still prove live PR/head/main/Core-authority/CI state and persist a `MERGE_READY` handoff for the Control Tower queue. Control Tower revalidates that evidence when reading the queue and has no autonomous merge authority.
+A PRE-MAIN PASS is necessary but is not the dev-session terminal state. The session must still prove live PR/head/main/Core-authority/CI state and persist a `MERGE_READY` handoff for the Control Tower queue. Exact-head CI proof requires the repository-specific required check set from canonical policy; unrelated green/skipped checks cannot satisfy this gate. Control Tower revalidates that evidence when reading the queue and has no autonomous merge authority.
 
 A PRE-MAIN PASS does not authorize production. Production remains behind the separate pre-production/release audit and explicit Founder release authority.

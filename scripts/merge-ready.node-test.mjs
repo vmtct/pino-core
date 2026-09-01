@@ -50,25 +50,35 @@ const pr = {
   base: { ref: "main" },
   html_url: "https://github.com/vmtct/pino-core/pull/450",
 };
-const checks = [{ name: "CI", status: "completed", conclusion: "success" }];
+const checks = [{ name: "validate", status: "completed", conclusion: "success" }];
+const requiredChecks = ["validate"];
 
 test("clean authoritative audit can become MERGE_READY", () => {
   assert.deepEqual(validateMergeReadyAudit(baseAudit, {
     featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", repo: "vmtct/pino-core",
   }), []);
-  assert.deepEqual(validateMergeReadyLive({ audit: baseAudit, pr, targetMainSha: sha("b"), coreMainSha: sha("b"), checkRuns: checks }), []);
+  assert.deepEqual(validateMergeReadyLive({ audit: baseAudit, pr, targetMainSha: sha("b"), coreMainSha: sha("b"), checkRuns: checks, requiredCheckNames: requiredChecks }), []);
 });test("MERGE_READY fails closed on moved head/main, conflict, or non-green CI", () => {
   const blockers = validateMergeReadyLive({
     audit: baseAudit,
     pr: { ...pr, mergeable: false, head: { sha: sha("c") } },
     targetMainSha: sha("d"),
     coreMainSha: sha("e"),
-    checkRuns: [{ name: "CI", status: "completed", conclusion: "failure" }],
+    checkRuns: [{ name: "validate", status: "completed", conclusion: "failure" }],
+    requiredCheckNames: requiredChecks,
   });
   for (const expected of [
     "PR_NOT_MERGEABLE", "PR_HEAD_MOVED", "TARGET_MAIN_MOVED_AFTER_AUDIT",
     "CORE_AUTHORITY_MOVED_AFTER_AUDIT", "EXACT_HEAD_CI_NOT_GREEN",
   ]) assert.ok(blockers.includes(expected), expected);
+});
+
+test("MERGE_READY rejects unrelated green checks when required CI is absent", () => {
+  const blockers = validateMergeReadyLive({
+    audit: baseAudit, pr, targetMainSha: sha("b"), coreMainSha: sha("b"),
+    checkRuns: [{ name: "unrelated", status: "completed", conclusion: "success" }], requiredCheckNames: requiredChecks,
+  });
+  assert.ok(blockers.includes("REQUIRED_CI_CHECK_MISSING:validate"));
 });
 
 test("manual independent PASS can be represented without a pending handoff", () => {
@@ -96,10 +106,10 @@ test("manual independent PASS can be represented without a pending handoff", () 
     prNumber: 450,
     handoff,
   };
-  const ready = evaluateQueuedHandoff({ record, pr, targetMainSha: sha("b"), coreMainSha: sha("b"), checkRuns: checks });
+  const ready = evaluateQueuedHandoff({ record, pr, targetMainSha: sha("b"), coreMainSha: sha("b"), checkRuns: checks, requiredCheckNames: requiredChecks });
   assert.equal(ready.queueState, "READY");
   assert.deepEqual(ready.blockers, []);
-  const stale = evaluateQueuedHandoff({ record, pr, targetMainSha: sha("c"), coreMainSha: sha("b"), checkRuns: checks });
+  const stale = evaluateQueuedHandoff({ record, pr, targetMainSha: sha("c"), coreMainSha: sha("b"), checkRuns: checks, requiredCheckNames: requiredChecks });
   assert.equal(stale.queueState, "RECHECK_REQUIRED");
   assert.ok(stale.blockers.includes("TARGET_MAIN_MOVED_AFTER_AUDIT"));
 });
