@@ -1,6 +1,16 @@
 const RISK_ORDER = Object.freeze({ A: 1, B: 2, C: 3 });
 const RELEASE_READY_STATES = new Set(["STAGING_READY", "PROD_READY", "LIVE"]);
 const STAGING_FLOOR = Object.freeze({ A: "NONE", B: "EPHEMERAL_SMOKE", C: "FULL_E2E" });
+const SIGNAL_FLOOR = Object.freeze({
+  STATIC_OR_READ_ONLY: "A",
+  BOUNDED_RUNTIME_MUTATION: "B",
+  MULTI_SURFACE_COMPOSITION: "B",
+  DATABASE_OR_DATA_MIGRATION: "C",
+  AUTHN_OR_AUTHZ: "C",
+  CROSS_RUNTIME: "C",
+  EXTERNAL_INTEGRATION: "C",
+  COMPLEX_BROWSER_JOURNEY: "C"
+});
 const EVIDENCE_FLOOR = Object.freeze({
   A: ["EXACT_ARTIFACT", "CI_PASS", "SPEC_CODE_TEST_REVIEW", "PRODUCTION_ROLLBACK_READY", "PRODUCTION_SMOKE"],
   B: ["EXACT_ARTIFACT", "CI_PASS", "SPEC_CODE_TEST_REVIEW", "EPHEMERAL_STAGING_SMOKE", "PRODUCTION_ROLLBACK_READY", "PRODUCTION_SMOKE"],
@@ -27,8 +37,13 @@ export function validateReleaseRiskPolicy(policy) {
       }
     }
   }
-  for (const [signal, definition] of Object.entries(policy?.signals ?? {})) {
-    if (!RISK_ORDER[definition?.minimumRiskClass]) errors.push(`${signal}: invalid minimumRiskClass`);
+  const policySignals = Object.keys(policy?.signals ?? {});
+  for (const signal of Object.keys(SIGNAL_FLOOR)) {
+    const actual = policy?.signals?.[signal]?.minimumRiskClass;
+    if (actual !== SIGNAL_FLOOR[signal]) errors.push(`${signal}: minimumRiskClass must be ${SIGNAL_FLOOR[signal]}`);
+  }
+  for (const signal of policySignals) {
+    if (!(signal in SIGNAL_FLOOR)) errors.push(`${signal}: unsupported release risk signal`);
   }
   return errors;
 }

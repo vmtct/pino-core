@@ -67,6 +67,12 @@ test("tampering with a Class C safety floor is rejected", () => {
   assert.match(validateReleaseRiskPolicy(weakened).join("\n"), /Class C missing required evidence FULL_STAGING_E2E/);
 });
 
+test("tampering with canonical signal floors is rejected", () => {
+  const weakened = structuredClone(policy);
+  weakened.signals.AUTHN_OR_AUTHZ.minimumRiskClass = "A";
+  assert.match(validateReleaseRiskPolicy(weakened).join("\n"), /AUTHN_OR_AUTHZ: minimumRiskClass must be C/);
+});
+
 test("Class B requires only ephemeral staging smoke", () => {
   const feature = {
     readinessStatus: "LOCAL_INTEGRATED",
