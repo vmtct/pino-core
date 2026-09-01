@@ -128,7 +128,7 @@ function renderProjectFilters() {
   }));
 }
 
-const READINESS_GLOSSARY = [
+const READINESS_GLOSSARY = new Map([
   ["PROPOSAL_ONLY", "Discussion/design may continue; this is not implementation authority."],
   ["RECONSTRUCTED_ONLY", "Documents current behavior; future change still needs approval."],
   ["FOUNDER_REVIEW", "Product or UX decision remains open."],
@@ -140,13 +140,13 @@ const READINESS_GLOSSARY = [
   ["STAGING_READY", "Independent audit and required non-production validation are ready or complete as defined by the feature."],
   ["PROD_READY", "Explicit release gate is complete; production promotion may be requested."],
   ["LIVE", "Production promotion plus verification is recorded."],
-];
+]);
 
-const IMPLEMENTATION_GLOSSARY = [
+const IMPLEMENTATION_GLOSSARY = new Map([
   ["NOT_STARTED", "No implementation is recorded yet. Readiness may still authorize starting the work."],
   ["PARTIAL", "Some implementation exists, but the canonical feature is not recorded as complete."],
   ["IMPLEMENTED", "The canonical implementation is recorded as complete. This does not by itself mean staging-ready, prod-ready, or live."],
-];
+]);
 
 function renderGlossary() {
   if (!view.snapshot) return;
@@ -154,7 +154,7 @@ function renderGlossary() {
   const implementationCounts = countBy(view.snapshot.rows, (row) => row.implementationStatus);
   const details = element("details", "glossary-panel");
   const summary = element("summary", "glossary-summary");
-  summary.append(element("strong", "", "Glossary"), element("span", "", "Status meanings and key distinctions"));
+  summary.append(element("strong", "", "Delivery flow"), element("span", "", "Readiness path, side states, and implementation axis"));
   details.append(summary);
 
   const intro = element("div", "glossary-distinction");
@@ -162,32 +162,90 @@ function renderGlossary() {
     glossaryDistinction("Readiness", "Which delivery gate is authorized or has been reached."),
     glossaryDistinction("Implementation", "How much canonical code/runtime implementation is recorded."),
   );
-  const example = element("p", "glossary-example", "Example: APPROVED_NOT_IMPLEMENTATION_READY means the product decision is approved but coding is not authorized yet; IMPLEMENTING means coding is already active.");
 
-  const grid = element("div", "glossary-grid");
-  grid.append(
-    glossaryGroup("Readiness / delivery gate", READINESS_GLOSSARY, readinessCounts),
-    glossaryGroup("Implementation / code state", IMPLEMENTATION_GLOSSARY, implementationCounts),
+  const main = element("section", "flow-section");
+  main.append(
+    flowHeading("Canonical readiness path", "The normal forward path for material feature delivery. Counts show current registered slices."),
+    flowLane("1 - Define and authorize", [
+      "PROPOSAL_ONLY",
+      "FOUNDER_REVIEW",
+      "APPROVED_NOT_IMPLEMENTATION_READY",
+      "READY_FOR_IMPLEMENTATION",
+    ], READINESS_GLOSSARY, readinessCounts),
+    flowLane("2 - Build and release", [
+      "IMPLEMENTING",
+      "LOCAL_INTEGRATED",
+      "STAGING_READY",
+      "PROD_READY",
+      "LIVE",
+    ], READINESS_GLOSSARY, readinessCounts),
   );
-  details.append(intro, example, grid);
+
+  const side = element("section", "flow-section");
+  side.append(flowHeading("Side states - not extra forward steps", "These states branch from the main path and should not be read as the next numbered stage."));
+  const sideGrid = element("div", "side-state-grid");
+  sideGrid.append(
+    sideState(
+      "READY_WITH_PREREQUISITES",
+      READINESS_GLOSSARY.get("READY_WITH_PREREQUISITES"),
+      readinessCounts.get("READY_WITH_PREREQUISITES") ?? 0,
+      "Hold after technical contract is sound. Once named prerequisites land, continue to READY_FOR_IMPLEMENTATION.",
+    ),
+    sideState(
+      "RECONSTRUCTED_ONLY",
+      READINESS_GLOSSARY.get("RECONSTRUCTED_ONLY"),
+      readinessCounts.get("RECONSTRUCTED_ONLY") ?? 0,
+      "Current-state evidence only. A future material change must re-enter proposal / approval; this is not stage 2 of the main path.",
+    ),
+  );
+  side.append(sideGrid);
+
+  const implementation = element("section", "flow-section implementation-flow-section");
+  implementation.append(
+    flowHeading("Implementation axis", "Read this beside Readiness, not as the same pipeline."),
+    glossaryFlow(["NOT_STARTED", "PARTIAL", "IMPLEMENTED"], IMPLEMENTATION_GLOSSARY, implementationCounts),
+  );
+  const example = element("p", "glossary-example", "Example: READY_FOR_IMPLEMENTATION + NOT_STARTED means coding is authorized but has not started. IMPLEMENTING + PARTIAL means coding is active. LOCAL_INTEGRATED + IMPLEMENTED means implementation is complete and has passed local integrated validation.");
+
+  details.append(intro, main, side, implementation, example);
   ui.glossary.replaceChildren(details);
 }
 
-function glossaryGroup(title, entries, counts) {
-  const section = element("section", "glossary-group");
-  section.append(element("h3", "", title));
-  const list = element("div", "glossary-list");
-  for (const [code, description] of entries) {
-    const item = element("div", "glossary-item");
-    const head = element("div", "glossary-item-head");
-    head.append(element("code", "", code));
-    const count = counts.get(code) ?? 0;
-    if (count) head.append(element("span", "glossary-count", count + (count === 1 ? " slice" : " slices")));
-    item.append(head, element("p", "", description));
-    list.append(item);
-  }
-  section.append(list);
-  return section;
+function flowHeading(title, text) {
+  const head = element("div", "flow-heading");
+  head.append(element("h3", "", title), element("p", "", text));
+  return head;
+}
+
+function flowLane(label, codes, glossary, counts) {
+  const lane = element("div", "flow-lane");
+  lane.append(element("p", "flow-lane-label", label), glossaryFlow(codes, glossary, counts));
+  return lane;
+}
+
+function glossaryFlow(codes, glossary, counts) {
+  const flow = element("div", "status-flow");
+  codes.forEach((code, index) => {
+    flow.append(flowNode(code, glossary.get(code), counts.get(code) ?? 0));
+    if (index < codes.length - 1) flow.append(element("span", "flow-arrow", ""));
+  });
+  return flow;
+}
+
+function flowNode(code, description, count) {
+  const node = element("div", "flow-node" + (count ? " is-present" : ""));
+  const head = element("div", "flow-node-head");
+  head.append(element("code", "", code), element("span", "flow-count", String(count)));
+  node.append(head, element("p", "", description ?? ""));
+  return node;
+}
+
+function sideState(code, description, count, note) {
+  const card = element("article", "side-state" + (count ? " is-present" : ""));
+  const head = element("div", "flow-node-head");
+  head.append(element("code", "", code), element("span", "flow-count", String(count)));
+  card.append(head, element("p", "", description ?? ""), element("small", "", note));
+  return card;
 }
 
 function glossaryDistinction(label, text) {
@@ -354,8 +412,9 @@ function renderEvidenceCompact(row) {
 function statusCode(value, kind) {
   const code = String(value ?? "UNKNOWN");
   const node = element("span", "status-code status-" + kind + " status-value-" + code.toLowerCase(), code);
-  const entry = (kind === "readiness" ? READINESS_GLOSSARY : kind === "implementation" ? IMPLEMENTATION_GLOSSARY : []).find(([item]) => item === code);
-  if (entry) node.title = entry[1];
+  const glossary = kind === "readiness" ? READINESS_GLOSSARY : kind === "implementation" ? IMPLEMENTATION_GLOSSARY : null;
+  const description = glossary?.get(code);
+  if (description) node.title = description;
   return node;
 }
 

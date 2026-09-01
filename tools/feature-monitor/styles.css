@@ -151,15 +151,26 @@ main { width: min(100%, 1180px); margin: 0 auto; padding: 14px 14px calc(28px + 
 .glossary-distinction { display: grid; gap: 8px; padding: 12px; border-top: 1px solid var(--line); background: var(--surface-soft); }
 .glossary-distinction-item { display: grid; grid-template-columns: 96px 1fr; gap: 8px; font-size: 10px; line-height: 1.4; }
 .glossary-distinction-item span { color: var(--muted); }
-.glossary-example { margin: 0; padding: 10px 12px; border-top: 1px solid var(--line); font-size: 10px; line-height: 1.45; }
-.glossary-grid { display: grid; gap: 14px; padding: 12px; border-top: 1px solid var(--line); }
-.glossary-group h3 { margin: 0 0 8px; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
-.glossary-list { display: grid; gap: 7px; }
-.glossary-item { padding: 8px 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
-.glossary-item-head { display: flex; align-items: center; gap: 8px; }
-.glossary-item code { overflow-wrap: anywhere; font-size: 10px; font-weight: 800; }
-.glossary-count { margin-left: auto; color: var(--muted); font-size: 9px; white-space: nowrap; }
-.glossary-item p { margin: 4px 0 0; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.flow-section { padding: 12px; border-top: 1px solid var(--line); }
+.flow-heading { margin-bottom: 10px; }
+.flow-heading h3 { margin: 0; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.flow-heading p { margin: 3px 0 0; color: var(--muted); font-size: 10px; line-height: 1.4; }
+.flow-lane + .flow-lane { margin-top: 10px; }
+.flow-lane-label { margin: 0 0 6px; color: var(--muted); font-size: 9px; font-weight: 800; text-transform: uppercase; letter-spacing: .05em; }
+.status-flow { display: flex; align-items: stretch; gap: 7px; overflow-x: auto; padding-bottom: 4px; }
+.flow-node { flex: 0 0 148px; min-width: 0; padding: 9px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); opacity: .72; }
+.flow-node.is-present, .side-state.is-present { opacity: 1; border-color: #475569; }
+.flow-node-head { display: flex; align-items: flex-start; gap: 6px; }
+.flow-node code, .side-state code { min-width: 0; overflow-wrap: anywhere; font-size: 9px; font-weight: 800; line-height: 1.3; }
+.flow-count { margin-left: auto; min-width: 19px; height: 19px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: 999px; background: var(--surface-soft); color: var(--muted); font-size: 9px; font-weight: 800; }
+.flow-node p, .side-state p { margin: 6px 0 0; color: var(--muted); font-size: 9px; line-height: 1.4; }
+.flow-arrow { flex: 0 0 18px; align-self: center; text-align: center; color: var(--muted); }
+.flow-arrow::after { content: "\2192"; font-size: 17px; }
+.side-state-grid { display: grid; gap: 8px; }
+.side-state { padding: 10px; border: 1px dashed var(--line); border-radius: 10px; background: var(--surface-soft); opacity: .78; }
+.side-state small { display: block; margin-top: 7px; color: #94a3b8; font-size: 9px; line-height: 1.4; }
+.implementation-flow-section .flow-node { flex-basis: 180px; }
+.glossary-example { margin: 0; padding: 10px 12px 12px; border-top: 1px solid var(--line); font-size: 10px; line-height: 1.45; }
 
 .table-host { min-width: 0; }
 .table-scroll { width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
@@ -219,7 +230,7 @@ main { width: min(100%, 1180px); margin: 0 auto; padding: 14px 14px calc(28px + 
   .search-box { grid-row: span 2; }
   .chip-row { padding-top: 0; }
   .project-row { padding-top: 7px; }
-  .glossary-grid { grid-template-columns: 2fr 1fr; }
+  .side-state-grid { grid-template-columns: 1fr 1fr; }
   .slice-detail-grid { grid-template-columns: minmax(0, 1.2fr) minmax(280px, .8fr); }
 }
 
@@ -228,6 +239,9 @@ main { width: min(100%, 1180px); margin: 0 auto; padding: 14px 14px calc(28px + 
 }
 
 @media (max-width: 719px) {
+  .status-flow { flex-direction: column; overflow-x: visible; }
+  .flow-node, .implementation-flow-section .flow-node { flex: 0 0 auto; width: 100%; }
+  .flow-arrow { height: 18px; align-self: center; transform: rotate(90deg); }
   .row-open { min-height: 44px; }
   .table-scroll { margin-inline: -14px; width: calc(100% + 28px); border-left: 0; border-right: 0; border-radius: 0; }
   .slice-table th.col-slice, .slice-table td.col-slice { box-shadow: 1px 0 0 var(--line); }
