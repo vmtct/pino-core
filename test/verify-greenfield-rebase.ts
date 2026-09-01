@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0060_toppi_session_attendance_settlement.sql");
+assert.equal(migrationNames.at(-1), "0061_shared_learning_syllabus_catalog.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -13,6 +13,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 ]));
 
 verifyFreshChain();
+verifySharedLearningSyllabusUpgrade();
 verifyStaffPinRotationUpgrade();
 verifyRitualPermissionRegistryReconcile();
 verifyCompanionReadinessResourceUpgrade();
@@ -25,7 +26,19 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0060 and representative upgrade paths through Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0061 and representative upgrade paths through shared Learning Syllabus catalog, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+
+function verifySharedLearningSyllabusUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0060_toppi_session_attendance_settlement.sql")) db.exec(requiredMigration(name));
+  const pathId = "00000000-0000-7000-8000-000000000061", legacyId = "00000000-0000-7000-8000-000000000062", at = "2026-09-01T00:00:00.000Z";
+  db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)").run(pathId, "upgrade-path", "Upgrade Path", at, at);
+  db.prepare("INSERT INTO syllabi(id,path_program_id,title,publication_status,sort_order,version,created_at,updated_at) VALUES(?,?,?,'PUBLISHED',0,1,?,?)").run(legacyId, pathId, "Legacy remains", at, at);
+  db.exec(requiredMigration("0061_shared_learning_syllabus_catalog.sql"));
+  assert.equal((db.prepare("SELECT title FROM syllabi WHERE id=?").get(legacyId) as { title: string }).title, "Legacy remains");
+  assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='learning_syllabi'").get());
+  db.close();
+}
 
 function verifyStaffPinRotationUpgrade() {
   const db = new DatabaseSync(":memory:");
