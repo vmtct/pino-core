@@ -162,7 +162,7 @@ async function ensureSignatureCatalog(catalog:FounderWishCatalogService,prefix:s
   const bearer=await ensureBearer(catalog,`${prefix}-wish-0058-staging`,`${prefix.toUpperCase()} 0058`,`Keeper ${index}`);
   const set=await ensureSet(catalog,`${prefix}-wish-0058-set`,bearer.id,`${prefix.toUpperCase()} Evidence Set`);
   const head=await ensureWearable(catalog,`${prefix}-wish-0058-head`,"HEADWEAR","MYTHIC",set.id);
-  const wings=await ensureWearable(catalog,`${prefix}-wish-0058-wings`,"WINGS","MYTHIC",set.id);
+  const wings=await ensureWearable(catalog,`${prefix}-wish-0058-wings`,"BACK","MYTHIC",set.id);
   const outfit=await ensureWearable(catalog,`${prefix}-wish-0058-outfit`,"OUTFIT","MYTHIC",set.id);
   return{bearerId:parseCanonicalId<"pinoria_wish_bearer">(bearer.id),setId:parseCanonicalId<"pinoria_wearable_set">(set.id),signature:[head,wings,outfit]};
 }
@@ -179,7 +179,7 @@ async function ensureSet(catalog:FounderWishCatalogService,key:string,bearerId:s
   const created=await catalog.createSet(context,{key,bearerId:parseCanonicalId<"pinoria_wish_bearer">(bearerId),displayName,descriptionText:"Synthetic Wish 0058 staging evidence set.",metadata:{fixture:"wish-0058"}}) as unknown as CatalogItem;
   return catalog.updateSet(context,parseCanonicalId<"pinoria_wearable_set">(created.id),created.version,{bearerId:parseCanonicalId<"pinoria_wish_bearer">(bearerId),displayName,descriptionText:"Synthetic Wish 0058 staging evidence set.",metadata:{fixture:"wish-0058"},status:"ACTIVE"}) as unknown as Promise<CatalogItem>;
 }
-async function ensureWearable(catalog:FounderWishCatalogService,key:string,slot:"HEADWEAR"|"WINGS"|"OUTFIT",rarity:"COMMON"|"RARE"|"MYTHIC",setId:string|null){
+async function ensureWearable(catalog:FounderWishCatalogService,key:string,slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK",rarity:"COMMON"|"RARE"|"MYTHIC",setId:string|null){
   const current=(await catalog.catalog() as unknown as CatalogProjection).wearables.find(item=>item.key===key);
   const typedSet=setId?parseCanonicalId<"pinoria_wearable_set">(setId):null;
   if(current){
@@ -192,7 +192,7 @@ async function ensureWearable(catalog:FounderWishCatalogService,key:string,slot:
 }
 
 async function ensurePools(catalog:FounderWishCatalogService){
-  const off=await ensureWearable(catalog,"wish-0058-staging-off-mythic","WINGS","MYTHIC",null);
+  const off=await ensureWearable(catalog,"wish-0058-staging-off-mythic","BACK","MYTHIC",null);
   const rare=await ensureWearable(catalog,"wish-0058-staging-rare","OUTFIT","RARE",null);
   const common=await ensureWearable(catalog,"wish-0058-staging-common","HEADWEAR","COMMON",null);
   return{

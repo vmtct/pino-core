@@ -7,7 +7,7 @@ export interface WishBannerExperience {
 }
 export interface WishBannerSnapshotItem {
   id:string;key:string;displayName:string;
-  slot:"HEADWEAR"|"WINGS"|"OUTFIT";
+  slot:"HEADWEAR"|"BACK"|"OUTFIT";
   rarity:"COMMON"|"RARE"|"MYTHIC";
   layerAssetKey:string|null;
 }

@@ -74,8 +74,8 @@ async function seedCatalog(prefix:string){
   await db.batch([
     db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version) VALUES(?,?,?,'Keeper','ACTIVE',?,?,1)`).bind(bearerId,`${prefix}-bearer`,`${prefix} Bearer`,at,at),
     db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version) VALUES(?,?,?,?,'ACTIVE',?,?,1)`).bind(setId,`${prefix}-set`,bearerId,`${prefix} Set`,at,at),
-    wearable(head,`${prefix}-head`,"HEADWEAR","MYTHIC",setId,at),wearable(wings,`${prefix}-wings`,"WINGS","MYTHIC",setId,at),wearable(outfit,`${prefix}-outfit`,"OUTFIT","MYTHIC",setId,at),
-    wearable(offId,`${prefix}-off`,"HEADWEAR","MYTHIC",null,at),wearable(rareId,`${prefix}-rare`,"OUTFIT","RARE",null,at),wearable(commonId,`${prefix}-common`,"WINGS","COMMON",null,at),
+    wearable(head,`${prefix}-head`,"HEADWEAR","MYTHIC",setId,at),wearable(wings,`${prefix}-wings`,"BACK","MYTHIC",setId,at),wearable(outfit,`${prefix}-outfit`,"OUTFIT","MYTHIC",setId,at),
+    wearable(offId,`${prefix}-off`,"HEADWEAR","MYTHIC",null,at),wearable(rareId,`${prefix}-rare`,"OUTFIT","RARE",null,at),wearable(commonId,`${prefix}-common`,"BACK","COMMON",null,at),
   ]);
 }
 function wearable(id:string,key:string,slot:string,rarity:string,set:string|null,at:string){return db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?, ?,?,?, 'ACTIVE',?,?,1)`).bind(id,key,key,slot,rarity,set,at,at);}

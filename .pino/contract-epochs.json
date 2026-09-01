@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 18,
+      "epoch": 19,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -97,7 +97,7 @@
     },
     {
       "id": "schema",
-      "epoch": 3,
+      "epoch": 4,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -115,7 +115,7 @@
     },
     {
       "id": "auth",
-      "epoch": 3,
+      "epoch": 4,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -258,7 +258,7 @@
     },
     {
       "id": "pinoria",
-      "epoch": 1,
+      "epoch": 2,
       "domains": [
         "PINORIA"
       ],

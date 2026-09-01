@@ -7,7 +7,7 @@ type Status="DRAFT"|"ACTIVE"|"ARCHIVED";
 type Meta=Record<string,unknown>;
 type Bearer={id:string;key:string;displayName:string;title:string;loreText:string;regionKey:string;heroAssetKey:string;metadata:Meta;status:Status;version:number};
 type SetRow={id:string;key:string;bearerId:string;displayName:string;descriptionText:string;metadata:Meta;status:Status;version:number};
-type Wearable={id:string;key:string;displayName:string;slot:"HEADWEAR"|"WINGS"|"OUTFIT";rarity:"COMMON"|"RARE"|"MYTHIC";setId:string|null;metadata:Meta;status:Status;version:number};
+type Wearable={id:string;key:string;displayName:string;slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK";rarity:"COMMON"|"RARE"|"MYTHIC";setId:string|null;metadata:Meta;status:Status;version:number};
 type Variant={id:string;key:string;wearableId:string;displayName:string;metadata:Meta;status:Status;version:number};
 type Catalog={bearers:Bearer[];sets:SetRow[];wearables:Wearable[];variants:Variant[]};
 type Banner={id:string};
@@ -28,16 +28,20 @@ describe("Founder Pinoria Wish catalog configuration",()=>{
   expect(activeBearer).toMatchObject({status:"ACTIVE",version:2});
   const activeSet=data<SetRow>(await call({method:"PATCH",path:`pinoria/wish/catalog/sets/${prematureSet.id}`,body:{expectedVersion:1,bearerId:bearer.id,displayName:prematureSet.displayName,descriptionText:prematureSet.descriptionText,metadata:{collectionEffectKey:"aerin-complete"},status:"ACTIVE"}}));
   expect(activeSet).toMatchObject({status:"ACTIVE",version:2});
-  const makeWearable=async(key:string,name:string,slot:"HEADWEAR"|"WINGS"|"OUTFIT",rarity:"COMMON"|"RARE"|"MYTHIC",setId:string|null)=>{
+  const makeWearable=async(key:string,name:string,slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK",rarity:"COMMON"|"RARE"|"MYTHIC",setId:string|null)=>{
    const draft=data<Wearable>(await call({method:"POST",path:"pinoria/wish/catalog/wearables",body:{key,displayName:name,slot,rarity,setId,metadata:{layerAssetKey:`pinoria/assets/${key}/v001/layer.png`,flavorText:`Lore ${name}`}}}));
    return data<Wearable>(await call({method:"PATCH",path:`pinoria/wish/catalog/wearables/${draft.id}`,body:{expectedVersion:1,displayName:name,slot,rarity,setId,metadata:draft.metadata,status:"ACTIVE"}}));
   };
   const head=await makeWearable("aerin-bo-crown","Vương Miện Sương","HEADWEAR","MYTHIC",activeSet.id);
-  const wings=await makeWearable("aerin-bo-wings","Cánh Màn Trời","WINGS","MYTHIC",activeSet.id);
+  const wings=await makeWearable("aerin-bo-wings","Cánh Màn Trời","BACK","MYTHIC",activeSet.id);
   const outfit=await makeWearable("aerin-bo-outfit","Áo Người Giữ Trời","OUTFIT","MYTHIC",activeSet.id);
-  const off=await makeWearable("windglass-bo","Cánh Kính Gió","WINGS","MYTHIC",null);
+  const off=await makeWearable("windglass-bo","Cánh Kính Gió","BACK","MYTHIC",null);
   const rare=await makeWearable("dewdrop-bo","Áo Choàng Giọt Sương","OUTFIT","RARE",null);
   const common=await makeWearable("cloud-pin-bo","Trâm Mây","HEADWEAR","COMMON",null);
+  const hair=await makeWearable("hair-bo","Tóc Mây","HEAD/HAIR","COMMON",null);
+  const face=await makeWearable("face-bo","Gương Mặt Mây","FACE","COMMON",null);
+  const legacyWings=await call({method:"POST",path:"pinoria/wish/catalog/wearables",body:{key:"legacy-wings-bo",displayName:"Legacy Wings",slot:"WINGS",rarity:"COMMON",setId:null,metadata:{}}});
+  expect(legacyWings.status).toBe(400);
   expect([head,wings,outfit].map(item=>item.status)).toEqual(["ACTIVE","ACTIVE","ACTIVE"]);
   const variantDraft=data<Variant>(await call({method:"POST",path:"pinoria/wish/catalog/variants",body:{key:"dewdrop-night",wearableId:rare.id,displayName:"Giọt Sương Đêm",metadata:{layerAssetKey:"pinoria/assets/dewdrop-night/v001/layer.png"}}}));
   const variant=data<Variant>(await call({method:"PATCH",path:`pinoria/wish/catalog/variants/${variantDraft.id}`,body:{expectedVersion:1,displayName:variantDraft.displayName,metadata:variantDraft.metadata,status:"ACTIVE"}}));
@@ -46,6 +50,8 @@ describe("Founder Pinoria Wish catalog configuration",()=>{
   expect(catalog.bearers.find(item=>item.id===bearer.id)).toMatchObject({loreText:bearer.loreText,metadata:{codexKey:"aerin"}});
   expect(catalog.sets.find(item=>item.id===activeSet.id)).toMatchObject({metadata:{collectionEffectKey:"aerin-complete"}});
   expect(catalog.variants.find(item=>item.id===variant.id)).toMatchObject({version:2,metadata:{layerAssetKey:"pinoria/assets/dewdrop-night/v001/layer.png"}});
+  expect(catalog.wearables.find(item=>item.id===hair.id)).toMatchObject({slot:"HEAD/HAIR"});
+  expect(catalog.wearables.find(item=>item.id===face.id)).toMatchObject({slot:"FACE"});
   const stale=await call({method:"PATCH",path:`pinoria/wish/catalog/bearers/${bearer.id}`,body:{expectedVersion:1,displayName:bearer.displayName,title:bearer.title,loreText:bearer.loreText,regionKey:bearer.regionKey,heroAssetKey:bearer.heroAssetKey,metadata:bearer.metadata,status:"ACTIVE"}});
   expect(stale).toMatchObject({status:409,body:{error:{code:"PINORIA_WISH_BANNER_STALE_VERSION"}}});
 

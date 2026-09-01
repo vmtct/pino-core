@@ -21,7 +21,7 @@ export const PINORIA_WISH_RULES_V1: WishRules = {
 
 const offBannerMythicPool: readonly WearablePoolEntry[] = [
   wearable("evergreen-moonpetal-circlet", "HEADWEAR", "moonpetal-silver"),
-  wearable("evergreen-windglass-wings", "WINGS", "windglass-dawn"),
+  wearable("evergreen-windglass-wings", "BACK", "windglass-dawn"),
   wearable("evergreen-dawnweave-tunic", "OUTFIT", "dawnweave-ivory"),
   wearable("evergreen-starfern-halo", "HEADWEAR", "starfern-moss"),
   wearable("evergreen-lanternbloom-cloak", "OUTFIT", "lanternbloom-night"),
@@ -32,15 +32,15 @@ const rarePool: readonly WearablePoolEntry[] = [
   wearable("rare-sunset-ribbon", "HEADWEAR", "sunset-ribbon-rose"),
   wearable("rare-little-comet-cape", "OUTFIT", "little-comet-blue"),
   wearable("rare-dewdrop-mantle", "OUTFIT", "dewdrop-mint"),
-  wearable("rare-petal-floaters", "WINGS", "petal-floaters-dawn"),
-  wearable("rare-feather-sprout-wings", "WINGS", "feather-sprout-gold"),
+  wearable("rare-petal-floaters", "BACK", "petal-floaters-dawn"),
+  wearable("rare-feather-sprout-wings", "BACK", "feather-sprout-gold"),
 ];
 
 const commonPool: readonly WearablePoolEntry[] = [
   wearable("common-cloud-pin", "HEADWEAR", "cloud-pin-cream"),
   wearable("common-tiny-laurel-clip", "HEADWEAR", "laurel-clip-sage"),
   wearable("common-soft-bronze-ribbon", "HEADWEAR", "bronze-ribbon-pale"),
-  wearable("common-small-glow-veil", "WINGS", "glow-veil-mist"),
+  wearable("common-small-glow-veil", "BACK", "glow-veil-mist"),
   wearable("common-mist-hem", "OUTFIT", "mist-hem-jade"),
   wearable("common-moss-trim", "OUTFIT", "moss-trim-gold"),
 ];
@@ -50,7 +50,7 @@ export const AERIN_WISH_BANNER_V1: WishBannerDefinition = {
   bearerId: "aerin",
   signatureSet: {
     headwearId: "aerin-crown-of-mist",
-    wingsId: "aerin-skyveil-wings",
+    backId: "aerin-skyveil-wings",
     outfitId: "aerin-keeper-robe",
   },
   offBannerMythicPool,
