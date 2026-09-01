@@ -129,6 +129,18 @@ describe("PSP-PIANO/F0-CORE canonical Practice runtime",()=>{
     }
   });
 
+  it("maps protected-media metadata outages to retryable dependency failures",async()=>{
+    const metadataFailure=new Error("media metadata unavailable");
+    const unavailableMedia=new ProtectedMemberMediaUsabilityService({get:()=>Promise.reject(metadataFailure)},{get:vi.fn()},"pino-member-media-test");
+    await expect(unavailableMedia.requireUsable(createCanonicalId<"media_asset">())).rejects.toMatchObject({code:ErrorCode.MemberContentMediaStorageUnavailable,httpStatus:503,retryable:true});
+    const fixture=await makeFixture("metadata-outage"),actor=await makeUser();
+    const unavailablePractice=new PianoPracticeService(db,()=>new Date(at),mediaAssets,unavailableMedia);
+    const resource=await unavailablePractice.createResource(context(),actor,{pathProgramId:fixture.path,pianoRepertoireItemId:fixture.item,family:"JOURNEY",title:"Metadata Outage"});
+    const draft=await unavailablePractice.replaceDraftPages(context(),actor,resource.draft!.id,{expectedRevision:1,pages:[{sheetMediaAssetId:fixture.sheet1}]});
+    await expect(unavailablePractice.publish(context(),actor,draft.id,draft.revision)).rejects.toMatchObject({code:ErrorCode.PracticeDependencyUnavailable,httpStatus:503,retryable:true});
+  });
+
+
   it("maps unavailable Practice dependencies to a stable retryable failure",async()=>{
     const unavailablePractice={getPublished:()=>Promise.reject(new Error("dependency down"))};
     await expect(new PianoPracticeMemberService(unavailablePractice,allowedAccess).read(createCanonicalId<"student_profile">(),createCanonicalId<"practice_resource">(),at)).rejects.toMatchObject({code:ErrorCode.PracticeDependencyUnavailable,httpStatus:503,retryable:true});

@@ -24,7 +24,7 @@ export async function dispatchPianoPracticeTransport(env:Env,context:RequestCont
   const method=request.method.toUpperCase(),body=objectBody(request.body),service=practiceService(env);
 
   if(parsed.path==="practice/authoring-context"&&method==="GET"){
-    await access.authorizeSurface(principal,"BO",{});
+    await access.authorizeSurfaceEntry(principal,"BO");
     const candidates=await new PianoPracticeCatalogReadService(env.DB).activePaths(),paths=[];
     for(const path of candidates){if(await canViewPath(access,principal,path.id))paths.push(path);}
     return ok({paths});

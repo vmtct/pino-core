@@ -41,7 +41,8 @@ export async function executeBoAccessRequest(
     const access = new AccessService(env.DB);
     const principal = await access.resolvePrincipal(identity);
     if (path === "context") {
-      await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
+      if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
+      else await access.authorizeSurfaceEntry(principal, "BO");
 
       return {
         status: 200,

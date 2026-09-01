@@ -67,15 +67,28 @@ export function evaluateSurfaceEntitlement(
 
   const boDefinition = getPermissionDefinition("team.bo.access");
   if (!boDefinition) return { allowed: false, reason: "PERMISSION_UNKNOWN" };
-  const entryGate = resource.centerId === undefined && resource.pathId === undefined && resource.runningClassId === undefined;
   for (const grant of grants) {
     if (grant.permissionKey !== "team.bo.access") continue;
     if (!boDefinition.allowedScopes.includes(grant.scopeType)) continue;
-    if (!entryGate && !scopeMatches(grant.scopeType, grant.scopeId, resource)) continue;
+    if (!scopeMatches(grant.scopeType, grant.scopeId, resource)) continue;
     return { allowed: true, grant };
   }
   return { allowed: false, reason: "BO_ENTITLEMENT_REQUIRED" };
 }
+
+export function evaluateBoSurfaceEntryEntitlement(
+  grants: readonly EffectiveGrant[],
+): AuthorizationDecision {
+  const boDefinition = getPermissionDefinition("team.bo.access");
+  if (!boDefinition) return { allowed: false, reason: "PERMISSION_UNKNOWN" };
+  for (const grant of grants) {
+    if (grant.permissionKey !== "team.bo.access") continue;
+    if (!boDefinition.allowedScopes.includes(grant.scopeType)) continue;
+    return { allowed: true, grant };
+  }
+  return { allowed: false, reason: "BO_ENTITLEMENT_REQUIRED" };
+}
+
 
 export function scopeMatches(
   scopeType: AccessScopeType,

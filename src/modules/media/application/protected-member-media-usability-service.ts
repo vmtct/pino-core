@@ -21,7 +21,12 @@ export class ProtectedMemberMediaUsabilityService {
   ) {}
 
   async requireUsable(mediaAssetId: CanonicalId<"media_asset">): Promise<UsableProtectedMemberMedia> {
-    const asset = await this.mediaAssets.get(mediaAssetId);
+    let asset: MediaAsset | null;
+    try {
+      asset = await this.mediaAssets.get(mediaAssetId);
+    } catch (cause) {
+      storageUnavailable(cause);
+    }
     if (!asset || asset.status !== "ready" || asset.deliveryClass !== "PROTECTED_MEMBER" || !isAllowedMime(asset.mimeType)) unavailable();
     if (!this.protectedBucketIdentity) storageUnavailable();
     if (asset.bucket !== this.protectedBucketIdentity) unavailable();
