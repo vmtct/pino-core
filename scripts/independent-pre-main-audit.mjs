@@ -304,7 +304,7 @@ for (const [index, passKind] of passKinds.entries()) {
   logPaths.push(logPath);
   if (invocation.status !== 0) {
     const failureKind = classifyCodexExecutionFailure(invocation.output);
-    if (failureKind === "CODEX_QUOTA_EXHAUSTED") {
+    if (["CODEX_QUOTA_EXHAUSTED", "CODEX_AUTH_UNAVAILABLE"].includes(failureKind)) {
       manualAudit = materializeManualHandoff(failureKind);
       break;
     }

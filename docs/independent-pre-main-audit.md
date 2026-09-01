@@ -18,7 +18,7 @@ IMPLEMENT
   -> push immutable candidate SHA
   -> exact-head CI
   -> fresh Codex PRE-MAIN audit
-  -> if Codex quota is exhausted: manual independent-audit handoff
+  -> if Codex quota/auth transport is unavailable: manual independent-audit handoff
   -> reproduce/disprove any P0/P1 candidate
   -> fix -> new SHA -> fresh Codex audit loop when required
   -> final exact PLT-ENTRY + live drift recheck
@@ -42,7 +42,7 @@ The implementation session:
 7. fixes confirmed findings, pushes a new SHA, and launches a **fresh** independent audit again;
 8. rechecks target PR head, target `main`, Core authority `main`, and CI before merge.
 
-The builder must not silently replace an unavailable Codex audit with self-review. If Codex reports quota/usage exhaustion, the runner emits `MANUAL_AUDIT_REQUIRED` plus exact-context prompts for every required pass. Those prompts must be given to a fresh ChatGPT conversation or another independent human/agent reviewer; the implementation conversation must not answer them. If neither Codex nor a fresh manual reviewer can produce valid evidence, the material merge gate remains blocked.
+The builder must not silently replace an unavailable Codex audit with self-review. If Codex reports quota/usage exhaustion or recognized authentication unavailability, the runner emits `MANUAL_AUDIT_REQUIRED` plus exact-context prompts for every required pass. Those prompts must be given to a fresh ChatGPT conversation or another independent human/agent reviewer; the implementation conversation must not answer them. If neither Codex nor a fresh manual reviewer can produce valid evidence, the material merge gate remains blocked.
 
 ## Candidate locking
 
@@ -83,7 +83,7 @@ The orchestrator verifies after every pass that candidate contents, authority ev
 
 Codex is reserved for this independent PRE-MAIN reviewer role. Coding agents MUST NOT use Codex to implement, fix, refactor, reproduce findings, prepare releases, or perform production work. Builder-side reproduction uses the active GPT session and ordinary local tooling. Repository verification rejects direct Codex execution outside the canonical PRE-MAIN runner.
 
-When quota exhaustion triggers manual fallback, the implementation session MUST surface the generated prompt verbatim to the Founder so it can be opened in a fresh ChatGPT conversation or handed to another independent reviewer. When an exact open GitHub PR is available, the prompt instructs the reviewer to post the complete standardized result as a top-level PR Conversation comment. The implementation conversation must not answer the prompt itself and must not ask the Founder to copy/paste a result that can be discovered from the PR.
+When quota exhaustion or recognized Codex authentication unavailability triggers manual fallback, the implementation session MUST surface the generated prompt verbatim to the Founder so it can be opened in a fresh ChatGPT conversation or handed to another independent reviewer. When an exact open GitHub PR is available, the prompt instructs the reviewer to post the complete standardized result as a top-level PR Conversation comment. The implementation conversation must not answer the prompt itself and must not ask the Founder to copy/paste a result that can be discovered from the PR.
 
 ## Token-efficient risk tiers
 
@@ -114,11 +114,11 @@ Use for migrations/schema, authentication/authorization/permissions, Founder pol
 
 The runner infers a minimum tier from changed paths. The GPT session may escalate risk but must not downgrade below the inferred tier merely to save tokens.
 
-## Manual fallback when Codex quota is exhausted
+## Manual fallback when Codex quota/auth transport is unavailable
 
-Codex quota exhaustion is a transport limitation, not permission to weaken the PRE-MAIN gate. The canonical runner distinguishes quota/usage exhaustion from generic execution errors. A generic Codex execution failure remains an error; only recognized quota exhaustion triggers the manual handoff path.
+Codex quota exhaustion or recognized authentication unavailability is a transport limitation, not permission to weaken the PRE-MAIN gate. The canonical runner distinguishes those conditions from generic execution errors. A generic Codex execution failure remains an error; only recognized quota/auth unavailability triggers the manual handoff path.
 
-The runner writes one prompt per required risk-tier pass into the audit evidence directory and returns exit code **3** with verdict `HOLD` and reason `CODEX_QUOTA_EXHAUSTED` (or `MANUAL_AUDIT_REQUESTED` when `--manual` is used explicitly). All required passes must be independently reviewed for the final authoritative envelope.
+The runner writes one prompt per required risk-tier pass into the audit evidence directory and returns exit code **3** with verdict `HOLD` and reason `CODEX_QUOTA_EXHAUSTED` or `CODEX_AUTH_UNAVAILABLE` (or `MANUAL_AUDIT_REQUESTED` when `--manual` is used explicitly). All required passes must be independently reviewed for the final authoritative envelope.
 
 For each prompt:
 

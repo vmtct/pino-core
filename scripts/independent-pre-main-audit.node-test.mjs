@@ -65,6 +65,7 @@ test("canonical Core authority aliases are rechecked after audit", () => {
 test("Codex quota exhaustion is distinguished from generic execution failure", () => {
   assert.equal(classifyCodexExecutionFailure("You've hit your usage limit. Try again later."), "CODEX_QUOTA_EXHAUSTED");
   assert.equal(classifyCodexExecutionFailure("insufficient_quota"), "CODEX_QUOTA_EXHAUSTED");
+  assert.equal(classifyCodexExecutionFailure("401 Unauthorized: Missing bearer or basic authentication in header"), "CODEX_AUTH_UNAVAILABLE");
   assert.equal(classifyCodexExecutionFailure("process exited because executable was missing"), "CODEX_EXECUTION_FAILED");
 });
 

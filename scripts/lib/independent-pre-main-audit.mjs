@@ -20,12 +20,18 @@ const CODEX_QUOTA_PATTERNS = [
   /usage limit(?: has| is)?(?: been)? (?:reached|exceeded)/i,
   /(?:credits?|balance).*(?:exhausted|depleted|insufficient)/i,
 ];
+const CODEX_AUTH_UNAVAILABLE_PATTERNS = [
+  /401 Unauthorized/i,
+  /Missing bearer or basic authentication/i,
+  /authentication (?:is )?required/i,
+  /invalid_api_key/i,
+];
 
 export function classifyCodexExecutionFailure(output) {
   const text = String(output || "");
-  return CODEX_QUOTA_PATTERNS.some((pattern) => pattern.test(text))
-    ? "CODEX_QUOTA_EXHAUSTED"
-    : "CODEX_EXECUTION_FAILED";
+  if (CODEX_QUOTA_PATTERNS.some((pattern) => pattern.test(text))) return "CODEX_QUOTA_EXHAUSTED";
+  if (CODEX_AUTH_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(text))) return "CODEX_AUTH_UNAVAILABLE";
+  return "CODEX_EXECUTION_FAILED";
 }
 
 export function isCanonicalMainRef(value) {
