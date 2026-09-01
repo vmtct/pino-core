@@ -86,7 +86,20 @@ describe("TOS Access Control runtime", () => {
       permissionKeys: ["team.bo.access"],
     });
     await service.assignRole(context(), founder, { userId: staff.userId, roleId: entryRole, scopeType: "GLOBAL", scopeId: null });
+    await expect(service.authorizeSurfaceEntry(staff.principal, "BO")).resolves.toBeUndefined();
     await expect(service.authorizeSurface(staff.principal, "BO", {})).resolves.toBeUndefined();
+  });
+
+  it("lets scoped BO entry grants open the shell without weakening resource scope", async () => {
+    const staff = await createStaffUser("bo-path-entry@pino.invalid");
+    const pathA = createCanonicalId<"path_program">(), pathB = createCanonicalId<"path_program">();
+    const role = await service.createRole(context(), founder, { roleKey: "bo-path-entry-test", displayName: "BO Path entry test", permissionKeys: ["team.bo.access"] });
+    await service.assignRole(context(), founder, { userId: staff.userId, roleId: role, scopeType: "PATH", scopeId: pathA });
+
+    await expect(service.authorizeSurfaceEntry(staff.principal, "BO")).resolves.toBeUndefined();
+    await expect(service.authorizeSurface(staff.principal, "BO", {})).rejects.toMatchObject({ details: { reason: "BO_ENTITLEMENT_REQUIRED" } });
+    await expect(service.authorizeSurface(staff.principal, "BO", { pathId: pathA })).resolves.toBeUndefined();
+    await expect(service.authorizeSurface(staff.principal, "BO", { pathId: pathB })).rejects.toMatchObject({ details: { reason: "BO_ENTITLEMENT_REQUIRED" } });
   });
 
   it("derives TOS entry from active StaffMember proof plus a scoped TOS-applicable grant", async () => {

@@ -24,6 +24,7 @@ beforeAll(async () => {
     externalSubject: "f3-bootstrap-founder",
     email: bootstrap.normalizedEmail,
   };
+
 });
 
 describe("F3 BO delivery bootstrap read projection", () => {
@@ -86,9 +87,21 @@ describe("F3 BO delivery bootstrap read projection", () => {
     const response = await executeBoAccessRequest(env, { method: "GET", path: "delivery/bootstrap-state" }, entryOnly);
     expect(response.status).toBe(403);
   });
+
+  it("does not widen PATH-scoped BO entry into a global bootstrap read", async () => {
+    const pathId = createCanonicalId<"path_program">();
+    const identity = await user("f3-scoped-entry", ["team.bo.access"], "PATH", pathId);
+    const principal = await access.resolvePrincipal(identity);
+    const featureRole = await access.createRole(createRequestContext("development"), founder, {
+      roleKey: `f3-global-feature-${principal.userId.slice(-8)}`, displayName: "F3 global feature", permissionKeys: ["bo.operations.view"],
+    });
+    await access.assignRole(createRequestContext("development"), founder, { userId: principal.userId, roleId: featureRole, scopeType: "GLOBAL", scopeId: null });
+    expect((await executeBoAccessRequest(env, { method: "GET", path: "context" }, identity)).status).toBe(200);
+    expect((await executeBoAccessRequest(env, { method: "GET", path: "delivery/bootstrap-state" }, identity)).status).toBe(403);
+  });
 });
 
-async function user(prefix: string, permissionKeys: string[]): Promise<VerifiedAccessIdentity> {
+async function user(prefix: string, permissionKeys: string[], scopeType: "GLOBAL" | "PATH" = "GLOBAL", scopeId: ReturnType<typeof createCanonicalId> | null = null): Promise<VerifiedAccessIdentity> {
   const userId = createCanonicalId<"access_user">();
   const identityId = createCanonicalId<"access_external_identity">();
   const subject = `${prefix}-${userId}`;
@@ -98,6 +111,6 @@ async function user(prefix: string, permissionKeys: string[]): Promise<VerifiedA
     db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(identityId, userId, subject, email, at, at),
   ]);
   const roleId = await access.createRole(createRequestContext("development"), founder, { roleKey: `${prefix}-${userId.slice(-8)}`, displayName: prefix, permissionKeys });
-  await access.assignRole(createRequestContext("development"), founder, { userId, roleId, scopeType: "GLOBAL", scopeId: null });
+  await access.assignRole(createRequestContext("development"), founder, { userId, roleId, scopeType, scopeId: scopeType === "GLOBAL" ? null : scopeId });
   return { provider: "cloudflare_access", subject, email, issuer: "https://pino.cloudflareaccess.com", audience: ["bo"], expiresAt: 4_102_444_800 };
 }
