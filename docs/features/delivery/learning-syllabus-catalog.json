@@ -7,7 +7,7 @@
   "repositories": {
     "pino-core": {
       "branch": "main",
-      "headSha": "c3f6aa634b55a8cc20e89f03de95bb9012ada57a",
+      "headSha": "f2def90b56103c18ab3c8ec9d99dec8f561070ef",
       "mainSha": "c3f6aa634b55a8cc20e89f03de95bb9012ada57a",
       "baseMainSha": "c3f6aa634b55a8cc20e89f03de95bb9012ada57a"
     },
@@ -42,16 +42,16 @@
     {
       "gate": "local",
       "type": "focused-tests",
-      "ref": "Current Core main focused shared Learning Syllabus suite PASS: 4 files / 26 tests; migration portability PASS: 63 migrations.",
+      "ref": "Exact reconcile evidence head focused shared Learning Syllabus suite PASS: 4 files / 26 tests; migration portability PASS: 63 migrations.",
       "repo": "pino-core",
-      "sourceSha": "c3f6aa634b55a8cc20e89f03de95bb9012ada57a"
+      "sourceSha": "f2def90b56103c18ab3c8ec9d99dec8f561070ef"
     },
     {
       "gate": "main",
       "type": "merged-core",
       "ref": "Core PR #451 merged as 2a3b2548ddf1bfd3224f8c51a5bd0cc6d4532909; shared Learning Syllabus F0 runtime is present in current main ancestry.",
       "repo": "pino-core",
-      "sourceSha": "c3f6aa634b55a8cc20e89f03de95bb9012ada57a"
+      "sourceSha": "f2def90b56103c18ab3c8ec9d99dec8f561070ef"
     },
     {
       "gate": "main",
@@ -65,7 +65,7 @@
       "type": "composed-audit",
       "ref": "Core #451 + Team #268 exact composed candidate previously recorded AUDIT_PASS_NO_P0_P1 with exact-head CI success on both repositories.",
       "repo": "pino-core",
-      "sourceSha": "c3f6aa634b55a8cc20e89f03de95bb9012ada57a"
+      "sourceSha": "f2def90b56103c18ab3c8ec9d99dec8f561070ef"
     }
   ],
   "nextGate": "CONSUMER_HANDOFFS_SEPARATELY_GOVERNED",
