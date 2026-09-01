@@ -53,12 +53,9 @@ export function derivePlannerRow({ feature, featureById, checkpoint = null, care
 
   const implementable = IMPLEMENTABLE_READINESS.has(feature.readinessStatus);
   const integrated = INTEGRATED_READINESS.has(feature.readinessStatus);
-  const mergeReady = careRecord?.state === "ACTIVE" && careRecord?.handoff?.state === "MERGE_READY";
   let nextAction = "AUDIT_OR_RECONCILE";
   let materialCandidate = false;
-  if (mergeReady) {
-    nextAction = "CONTROL_TOWER_MERGE_QUEUE";
-  } else if (["PROPOSAL_ONLY", "APPROVED_NOT_IMPLEMENTATION_READY", "READY_WITH_PREREQUISITES"].includes(feature.readinessStatus)) {
+  if (["PROPOSAL_ONLY", "APPROVED_NOT_IMPLEMENTATION_READY", "READY_WITH_PREREQUISITES"].includes(feature.readinessStatus)) {
     nextAction = "SPEC_OR_PREREQUISITE_WORK";
   } else if (feature.readinessStatus === "RECONSTRUCTED_ONLY" || feature.featureKind === "LEGACY_SNAPSHOT") {
     nextAction = "READ_ONLY_RECONCILE";
@@ -107,7 +104,6 @@ export function derivePlannerRow({ feature, featureById, checkpoint = null, care
     dependencies,
     blockers,
     checkpoint: checkpoint ? { stage: checkpoint.stage ?? null, nextGate: checkpoint.nextGate ?? null } : null,
-    mergeReady,
     nextAction,
     materialCandidate,
     requiresEntryGate: true,

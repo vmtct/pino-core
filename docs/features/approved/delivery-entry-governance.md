@@ -84,62 +84,45 @@ A feature may persist a checkpoint under `docs/features/delivery/`. Checkpoints 
 
 Missing checkpoint data is `UNKNOWN`, not PASS. Checkpoints must never authorize production deployment by themselves.
 
-## Independent PRE-MAIN orchestration
-
-After material implementation is verified, pushed to an immutable candidate SHA, and exact-head CI is green, the active GPT implementation session must attempt the independent PRE-MAIN audit itself instead of asking the Founder to create a second review conversation merely for isolation.
-
-The builder may orchestrate but may not serve as the reviewer. `npm run audit:pre-main -- --feature <Feature-Code> --worktree <path>` launches fresh Codex reviewer process(es) over an exact-diff disposable workspace, mirrors canonical Core authority, denies mutation authority, and fails closed when the candidate, target main, Core authority main, or audit evidence moves.
-
-Risk is token-efficient by default: `STANDARD` uses one contract pass, `ELEVATED` adds an adversarial pass, and `CRITICAL` adds a third unguided pass. The runner infers a minimum tier from changed paths; the builder may escalate but cannot downgrade below that minimum.
-
-Codex findings are candidate findings until independently reproduced or disproved with deterministic evidence. Confirmed findings require a new candidate SHA and therefore a fresh audit. Disproved findings must carry evidence into a fresh audit. The final authoritative audit has no unresolved P0/P1.
-
-Codex is reserved exclusively for this independent PRE-MAIN reviewer role; builder/fixer/reproduction/Control-Tower/release use is forbidden and CI verifies the invocation allowlist. If Codex quota is exhausted, the runner emits exact-context manual prompts for a fresh external reviewer and remains HOLD until those results are ingested.
-
-The dev-session terminal state is `MERGE_READY`, not audit PASS. After audit PASS, the session revalidates the live open/mergeable PR, exact candidate head, target main, Core authority main, and exact-head CI, persists a PLT-CARE handoff, then exits material scheduling. Control Tower reads and revalidates those handoffs as a merge queue without acquiring merge or production authority.
-
-Detailed execution semantics live in `docs/independent-pre-main-audit.md`.
-
 ## Platform Foundations Review
 
 ### F1. Domain Authority and Canonical Identity
 
-Core feature governance owns `featureId`, `featureCode`, and `domain`. Application repositories consume this authority and do not create conflicting local feature identities. The control-plane planner and independent-audit runner only derive views from these identities.
+Core feature governance owns `featureId`, `featureCode`, and `domain`. Application repositories consume this authority and do not create conflicting local feature identities. The control-plane planner only derives views from these identities.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-This feature is developer/governance tooling and grants no runtime permission. It must not treat a feature code, checkpoint, planner score, queue position, Codex verdict, or audit workspace as authorization to access protected environments.
+This feature is developer/governance tooling and grants no runtime permission. It must not treat a feature code, checkpoint, planner score, or queue position as authorization to access protected environments.
 
 ### F3. Lifecycle and Time
 
-Delivery, planning, and audit status are point-in-time evidence. Remote-main movement, dependency movement, care activity, changed candidate HEAD, changed authority evidence, or changed release artifacts invalidate assumptions that depend on the old state. Exact material execution always re-enters through current PLT-ENTRY state.
+Delivery and planning status are point-in-time evidence. Remote-main movement, dependency movement, care activity, or changed release artifacts invalidate assumptions that depend on the old state. Exact material execution always re-enters through current PLT-ENTRY state.
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
-Entry and planning commands are read-only by default. Optional checkpoint initialization is explicit and bounded to governance files. The planner never resets, stashes, merges, rebases, deploys, mutates D1, or changes production traffic. The PRE-MAIN runner may create disposable local audit workspaces and npm/Codex cache state, but it must not mutate the source candidate, canonical authority source, remote Git state, D1/R2, Cloudflare, or production. Post-run tamper checks fail closed.
+Entry and planning commands are read-only by default. Optional checkpoint initialization is explicit and bounded to governance files. The planner never resets, stashes, merges, rebases, deploys, mutates D1, or changes production traffic.
 
 ### F5. Audit and Change Provenance
 
-Git commits, PRs, CI runs, release evidence, checkpoint evidence, Project care, exact-entry results, exact candidate SHA, merge-base, Codex pass logs, candidate-equivalence proof, and end-of-audit drift checks remain attributable. Planner and auditor outputs are derivations, not durable authority substitutes.
+Git commits, PRs, CI runs, release evidence, checkpoint evidence, Project care, and exact-entry results remain attributable. Planner outputs are derivations, not durable evidence substitutes.
 
 ### F6. Policy, Configuration, and Decision Ownership
 
-Feature naming, dependency requirement interpretation, entry behavior, audit risk tiers, Codex version/model pins, and scheduling heuristics are engineering-governance invariants/configuration, not Founder Policy Center business policy.
+Feature naming, dependency requirement interpretation, entry behavior, and scheduling heuristics are engineering-governance invariants/configuration, not Founder Policy Center business policy.
 
 ### F7. Errors, Observability, and Operational Failure
 
-Ambiguous feature resolution, missing registry authority, stale checkpoints, unavailable care, missing remote state, invalid Project identities, unknown dependency requirement vocabulary, invalid domain/code mappings, unavailable independent Codex execution, malformed audit verdicts, audit tamper, unpushed candidate state, or main/head movement fail closed with explicit diagnostics.
+Ambiguous feature resolution, missing registry authority, stale checkpoints, unavailable care, missing remote state, invalid Project identities, unknown dependency requirement vocabulary, and invalid domain/code mappings fail closed with explicit diagnostics.
 
 ## Non-goals
 
-- No autonomous merge execution or autonomous production scheduler. Control Tower may maintain a revalidated `MERGE_READY` queue, but the queue itself cannot merge.
+- No autonomous merge queue or autonomous production scheduler.
 - No planner-owned source of truth or independent workflow database.
 - No replacement for feature specs, handoffs, ADRs, CI, independent audits, or release audits.
-- No inference that `IMPLEMENTED`, merged, planner-ranked, Codex-PASS, or green CI means production.
+- No inference that `IMPLEMENTED`, merged, planner-ranked, or green CI means production.
 - No use of migration numbers or PR numbers as feature identity.
 - No requirement that the Founder provide technical identifiers in ordinary instructions.
 - No requirement that an AI session remain alive to preserve authoritative delivery context.
-- No requirement that the Founder manually open a second ChatGPT conversation when the implementation session can spawn a valid fresh independent reviewer process itself.
 
 ## Acceptance criteria
 
@@ -155,17 +138,9 @@ Ambiguous feature resolution, missing registry authority, stale checkpoints, una
 - Every planner selection requires the exact PLT-ENTRY gate before action.
 - `pino:control feature` delegates to exact-worktree PLT-ENTRY and preserves human-review, reconcile, care, and implementation-authority boundaries.
 - Unknown dependency requirement vocabulary and unavailable care fail closed.
-- `npm run audit:pre-main` resolves canonical feature authority, locks a clean immutable candidate, derives a risk tier, and launches fresh Codex review process(es) without granting implementation mutation authority.
-- The PRE-MAIN runner proves synthetic exact-diff equivalence, rejects unpushed/offline evidence as merge-authoritative PASS, and fails closed on malformed verdicts, tamper, or live head/main/Core-authority drift. Native Codex review findings are parsed only from the final reviewer output, never from source snippets in the transcript.
-- `STANDARD`, `ELEVATED`, and `CRITICAL` risk tiers map to one, two, and three fresh review passes respectively, and explicit risk input cannot downgrade below the inferred minimum.
-- P0/P1 candidates require deterministic confirmation/disproof and a fresh final audit before merge.
-- `MERGE_READY` requires repository-specific exact-head CI checks from canonical policy; unrelated green checks do not qualify. Deployment/production/release-control changes are CRITICAL audit risk.
-- Direct Codex execution is restricted to the canonical PRE-MAIN runner; quota exhaustion fails over to exact-context manual independent prompts rather than builder self-review.
-- `delivery:merge-ready` accepts only authoritative completed audit evidence plus fresh live PR/main/Core/CI proof and persists a Control Tower handoff in active same-project care.
-- `pino:merge-queue` revalidates each handoff and reports `READY` or `RECHECK_REQUIRED` without performing merge execution.
-- Core `AGENTS.md` requires entry reconciliation before material continuation and same-session orchestration of the independent PRE-MAIN gate before material merge.
+- Core `AGENTS.md` requires entry reconciliation before material continuation work.
 - Team `AGENTS.md` points application work back to the same Core entry authority.
 
 ## Rollout
 
-Land this as governance/tooling only. It does not mutate D1, Cloudflare, staging, or production. Existing feature work remains valid; workers may adopt global planning and same-session independent Codex audit without changing the exact entry, merge, staging, or release authority boundaries.
+Land this as governance/tooling only. It does not mutate D1, Cloudflare, staging, or production. Existing feature work remains valid; workers may adopt global planning without changing the exact entry, audit, merge, or release boundaries.

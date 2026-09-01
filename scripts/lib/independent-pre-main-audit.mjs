@@ -53,6 +53,55 @@ export function validateAuditStartSnapshot(input) {
   return failures;
 }
 
+export function missingCanonicalAuthorityPaths(paths, objectExists) {
+  return paths.filter((path) => !objectExists(path));
+}
+
+export function normalizePreMainEntrySnapshot(entry) {
+  return {
+    featureCode: entry?.featureCode ?? null,
+    featureId: entry?.featureId ?? null,
+    repository: {
+      name: entry?.repository?.name ?? null,
+      headSha: entry?.repository?.headSha ?? null,
+      remoteMainSha: entry?.repository?.remoteMainSha ?? null,
+      mergeBaseSha: entry?.repository?.mergeBaseSha ?? null,
+      fetchState: entry?.repository?.fetchState ?? null,
+      dirty: entry?.repository?.dirty ?? null,
+    },
+    care: {
+      status: entry?.care?.status ?? null,
+      relation: entry?.care?.relation ?? null,
+      materialEditGuard: entry?.care?.materialEditGuard ?? null,
+      ownerProjectCode: entry?.care?.owner?.projectCode ?? null,
+      ownerRepo: entry?.care?.owner?.repo ?? null,
+      ownerBranch: entry?.care?.owner?.branch ?? null,
+      ownerPrNumber: entry?.care?.owner?.prNumber ?? null,
+      currentProjectCode: entry?.care?.currentProject?.projectCode ?? null,
+    },
+    drift: { level: entry?.drift?.level ?? null, action: entry?.drift?.action ?? null },
+    needsReconcile: entry?.needsReconcile === true,
+  };
+}
+
+export function validatePreMainEntrySnapshot(entry, expected) {
+  const failures = [];
+  const normalized = normalizePreMainEntrySnapshot(entry);
+  if (normalized.featureCode !== expected.featureCode || normalized.featureId !== expected.featureId) failures.push("ENTRY_FEATURE_MISMATCH");
+  if (normalized.repository.name !== expected.repoName) failures.push("ENTRY_REPOSITORY_MISMATCH");
+  if (normalized.repository.headSha !== expected.candidateSha) failures.push("ENTRY_HEAD_MISMATCH");
+  if (normalized.repository.remoteMainSha !== expected.mainSha) failures.push("ENTRY_MAIN_MISMATCH");
+  if (normalized.repository.mergeBaseSha !== expected.mergeBaseSha) failures.push("ENTRY_MERGE_BASE_MISMATCH");
+  if (normalized.repository.dirty !== false) failures.push("ENTRY_WORKTREE_DIRTY");
+  if (!expected.offline && normalized.repository.fetchState !== "PASS") failures.push("ENTRY_FETCH_NOT_PASS");
+  if (normalized.drift.action !== "CONTINUE") failures.push("ENTRY_DRIFT_NOT_CLEAR");
+  if (!expected.offline && normalized.needsReconcile) failures.push("ENTRY_RECONCILE_REQUIRED");
+  if (!expected.offline && normalized.care.materialEditGuard !== "PASS") failures.push("ENTRY_CARE_NOT_CLEAR");
+  if (!expected.offline && expected.projectCode && normalized.care.currentProjectCode !== expected.projectCode) failures.push("ENTRY_PROJECT_MISMATCH");
+  if (!expected.offline && expected.projectCode && normalized.care.relation !== "OWNED_BY_THIS_PROJECT") failures.push("ENTRY_CARE_NOT_OWNED_BY_PROJECT");
+  return failures;
+}
+
 export function inferAuditRisk(paths = []) {
   const normalized = paths.map((path) => String(path).replaceAll("\\", "/"));
   if (normalized.some((path) => CRITICAL_PATH_PATTERNS.some((pattern) => pattern.test(path)))) return "CRITICAL";
@@ -139,6 +188,7 @@ export function buildManualAuditPrompt(input) {
     risk: input.risk,
     passKind: input.passKind,
     sourcePatchId: input.sourcePatchId,
+    entryFingerprint: input.entryFingerprint,
   };
   const authority = input.authorityPaths.map((path) => `- ${path}`).join("\n");
   const evidence = input.evidencePaths.length ? input.evidencePaths.map((path) => `- ${path}`).join("\n") : "- none";
@@ -154,6 +204,7 @@ Immutable review identity:
 - merge-base: ${input.mergeBaseSha}
 - Core authority SHA: ${input.authoritySha}
 - source patch-id: ${input.sourcePatchId}
+- exact PLT-ENTRY fingerprint: ${input.entryFingerprint}
 - audit risk: ${input.risk}
 - pass: ${input.passKind}
 
@@ -195,6 +246,7 @@ Candidate proof supplied by the orchestrator:
 - candidate SHA: ${input.candidateSha}
 - current canonical main at audit start: ${input.mainSha}
 - PR merge-base: ${input.mergeBaseSha}
+- exact PLT-ENTRY fingerprint: ${input.entryFingerprint}
 - audit risk: ${input.risk}
 - pass: ${input.passKind}
 

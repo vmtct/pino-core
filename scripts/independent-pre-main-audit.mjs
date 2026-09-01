@@ -20,11 +20,14 @@ import {
   classifyCodexExecutionFailure,
   inferAuditRisk,
   isCanonicalMainRef,
+  missingCanonicalAuthorityPaths,
+  normalizePreMainEntrySnapshot,
   parseAuditResult,
   parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
   validateAuditStartSnapshot,
+  validatePreMainEntrySnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
 
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -64,9 +67,13 @@ const registry = JSON.parse(git(coreRoot, ["show", `${authoritySha}:docs/feature
 const feature = resolveFeature(registry.features ?? [], args.feature);
 if (!feature) fail("Use --feature <Feature-Code|featureId> to select one canonical feature");
 
-const authorityPaths = collectAuthorityPaths(feature).filter((path) =>
+const authorityPaths = collectAuthorityPaths(feature);
+const missingAuthorityPaths = missingCanonicalAuthorityPaths(authorityPaths, (path) =>
   git(coreRoot, ["cat-file", "-e", `${authoritySha}:${path}`], { optional: true }) !== null,
 );
+if (missingAuthorityPaths.length) fail(`Canonical authority is incomplete at ${authoritySha}: ${missingAuthorityPaths.join(", ")}`);
+const projectCode = String(args.project ?? process.env.PINO_PROJECT_CODE ?? "").trim().toUpperCase();
+if (!projectCode) fail("PRE-MAIN audit requires --project <Project-Code> so the exact PLT-ENTRY care/drift gate can be bound to the candidate");
 
 const remoteMainStart = args.offline ? mainSha : lsRemote(worktree, "refs/heads/main");
 const remoteHeadStart = branch === "DETACHED" || args.offline ? null : lsRemote(worktree, `refs/heads/${branch}`);
@@ -84,11 +91,19 @@ const startSnapshotFailures = validateAuditStartSnapshot({
   authoritySha,
   authorityMainSha: authorityMainStart,
 });
-if (startSnapshotFailures.length) fail(`PRE-MAIN start snapshot is not merge-authoritative: ${startSnapshotFailures.join(", ")}`);
+if (startSnapshotFailures.length) fail(`PRE-MAIN start snapshot is not authoritative: ${startSnapshotFailures.join(", ")}`);
+
+const entryExpected = { featureCode: feature.featureCode, featureId: feature.featureId, repoName, candidateSha, mainSha, mergeBaseSha, projectCode, offline: Boolean(args.offline) };
+const entryGateStart = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, offline: Boolean(args.offline) });
+const entryStartFailures = validatePreMainEntrySnapshot(entryGateStart, entryExpected);
+if (entryStartFailures.length) fail(`PRE-MAIN exact PLT-ENTRY gate is not clear: ${entryStartFailures.join(", ")}`);
+const entrySnapshotStart = normalizePreMainEntrySnapshot(entryGateStart);
+const entryFingerprint = fingerprint(entrySnapshotStart);
 
 const plan = {
   featureCode: feature.featureCode,
   featureId: feature.featureId,
+  projectCode,
   repoName,
   worktree,
   branch,
@@ -106,6 +121,7 @@ const plan = {
   changedPathCount: changedPaths.length,
   changedPaths,
   authorityPaths,
+  entryGate: { fingerprint: entryFingerprint, snapshot: entrySnapshotStart },
   remoteHeadStart,
   remoteMainStart,
 };
@@ -168,6 +184,7 @@ const auditInput = (passKind) => ({
   mainSha,
   mergeBaseSha,
   authoritySha,
+  entryFingerprint,
   risk,
   passKind,
   authorityPaths: mirroredAuthorityPaths,
@@ -182,6 +199,7 @@ const manualAuditInput = (passKind) => ({
   mergeBaseSha,
   authoritySha,
   sourcePatchId,
+  entryFingerprint,
   risk,
   passKind,
   sourceWorktree: worktree,
@@ -207,7 +225,7 @@ for (const [index, passKind] of passKinds.entries()) {
   if (manualResultPath) {
     const output = readFileSync(manualResultPath, "utf8");
     const expected = {
-      repoName, featureCode: feature.featureCode, featureId: feature.featureId, candidateSha, mainSha, mergeBaseSha, authoritySha, risk, passKind, sourcePatchId,
+      repoName, featureCode: feature.featureCode, featureId: feature.featureId, candidateSha, mainSha, mergeBaseSha, authoritySha, risk, passKind, sourcePatchId, entryFingerprint,
     };
     const result = parseManualAuditResult(output, expected);
     const copiedResultPath = join(auditRoot, `manual-result-${index + 1}-${passKind.toLowerCase()}.log`);
@@ -255,8 +273,14 @@ const targetCleanAfter = !git(worktree, ["status", "--porcelain"]);
 const remoteMainAfter = args.offline ? remoteMainStart : lsRemote(worktree, "refs/heads/main");
 const remoteHeadAfter = branch === "DETACHED" || args.offline ? remoteHeadStart : lsRemote(worktree, `refs/heads/${branch}`);
 const authorityMainAfter = args.offline ? authorityMainStart : lsRemote(coreRoot, "refs/heads/main");
+const entryGateAfter = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, offline: Boolean(args.offline) });
+const entryAfterFailures = validatePreMainEntrySnapshot(entryGateAfter, entryExpected);
+const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
+const entryFingerprintAfter = fingerprint(entrySnapshotAfter);
 
 const staleReasons = [];
+for (const failure of entryAfterFailures) staleReasons.push(`ENTRY_GATE_INVALID_AFTER_AUDIT:${failure}`);
+if (entryFingerprintAfter !== entryFingerprint) staleReasons.push("ENTRY_GATE_CHANGED_DURING_AUDIT");
 if (!syntheticUntampered || !syntheticStatusStable || !syntheticPatchStable) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
 if (!authorityUntampered) staleReasons.push("AUTHORITY_MIRROR_MUTATED");
 if (!targetCleanAfter || targetHeadAfter !== candidateSha) staleReasons.push("TARGET_WORKTREE_CHANGED");
@@ -265,19 +289,20 @@ if (!args.offline && remoteHeadAfter !== candidateSha) staleReasons.push("REMOTE
 if (!args.offline && isCanonicalMainRef(authorityRef) && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
 
 const auditHold = Boolean(manualAudit?.required) || passResults.some((result) => result.verdict === "HOLD");
-const mergeAuthoritative = !args.offline
+const auditAuthoritative = !args.offline
   && !args.allowUnpushed
   && remoteHeadStart === candidateSha
   && remoteMainStart === mainSha
   && authorityMainStart === authoritySha;
-const verdict = !auditHold && staleReasons.length === 0 && mergeAuthoritative ? "PASS" : "HOLD";
+const verdict = !auditHold && staleReasons.length === 0 && auditAuthoritative ? "PASS" : "HOLD";
 const reportPath = join(auditRoot, "audit-report.json");
 const report = {
   verdict,
   auditState: manualAudit?.required ? "MANUAL_AUDIT_REQUIRED" : "COMPLETED",
-  mergeAuthoritative,
+  auditAuthoritative,
   featureCode: feature.featureCode,
   featureId: feature.featureId,
+  projectCode,
   repoName,
   branch,
   candidateSha,
@@ -288,6 +313,7 @@ const report = {
   inferredRisk,
   passResults,
   manualAudit,
+  entryGate: { projectCode, start: entrySnapshotStart, startFingerprint: entryFingerprint, after: entrySnapshotAfter, afterFingerprint: entryFingerprintAfter, afterFailures: entryAfterFailures },
   candidateProof: {
     workingTreeEqualsTarget: syntheticUntampered,
     sourcePatchId,
@@ -320,6 +346,18 @@ writeFileSync(reportPath, reportJson);
 if (args.report) writeFileSync(resolve(args.report), reportJson);
 print(report, args.json);
 process.exit(manualAudit?.required ? 3 : verdict === "PASS" ? 0 : 2);
+
+function runEntryGate({ featureCode, projectCode, worktree, offline }) {
+  const parts = [join(coreRoot, "scripts", "delivery-entry.mjs"), "--feature", featureCode, "--project", projectCode, "--worktree", worktree, "--json"];
+  if (offline) parts.push("--offline");
+  const result = spawnSync(process.execPath, parts, { encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+  if (result.error || result.status !== 0) fail(`Exact PLT-ENTRY execution failed: ${result.stderr || result.error?.message || "unknown error"}`);
+  try { return JSON.parse(result.stdout); } catch (error) { fail(`Exact PLT-ENTRY output is not JSON: ${error.message}`); }
+}
+
+function fingerprint(value) {
+  return createHash("sha256").update(JSON.stringify(value)).digest("hex");
+}
 
 function collectAuthorityPaths(feature) {
   return [...new Set([
@@ -506,6 +544,7 @@ function parseArgs(argv) {
     if (value === "--feature") parsed.feature = next();
     else if (value === "--manual-result") parsed.manualResults.push(next());
     else if (value === "--worktree") parsed.worktree = next();
+    else if (value === "--project") parsed.project = next();
     else if (value === "--head") parsed.head = next();
     else if (value === "--base") parsed.base = next();
     else if (value === "--authority-ref") parsed.authorityRef = next();

@@ -127,23 +127,3 @@ test("exact entry normalization preserves human and reconcile gates", () => {
   assert.equal(normalizeExactEntry({ drift: { action: "AGENT_RECONCILE" }, care: { materialEditGuard: "PASS" } }).decision, "RECONCILE_REQUIRED");
   assert.equal(normalizeExactEntry({ drift: { action: "CONTINUE" }, care: { materialEditGuard: "PASS" }, implementationAuthority: { status: "AUTHORIZED" } }).decision, "IMPLEMENTATION_ALLOWED");
 });
-
-test("MERGE_READY care exits dev scheduling and enters Control Tower queue", () => {
-  const row = derivePlannerRow({
-    feature: baseFeature,
-    featureById: new Map(),
-    project,
-    policy,
-    careRecord: {
-      state: "ACTIVE",
-      projectCode: "PRJ-WFM",
-      projectName: "Workforce",
-      leaseHours: 12,
-      lastHeartbeatAt: new Date().toISOString(),
-      handoff: { state: "MERGE_READY", candidateSha: "a".repeat(40) },
-    },
-  });
-  assert.equal(row.mergeReady, true);
-  assert.equal(row.nextAction, "CONTROL_TOWER_MERGE_QUEUE");
-  assert.equal(row.materialCandidate, false);
-});

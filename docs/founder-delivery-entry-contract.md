@@ -262,14 +262,6 @@ Green CI does not replace this audit.
 
 Docs-only, prototype-only, diagnostics-only, and clearly non-material tooling PRs may be exempt from the full spec/code/test audit, but the PR/reviewer should record the exemption reason.
 
-## Dev-session terminal state and Control Tower handoff
-
-For material implementation, the executing dev session owns delivery until `MERGE_READY`. “Implementation complete”, green CI, or PRE-MAIN PASS alone are intermediate evidence, not the terminal session state. `MERGE_READY` requires an immutable PR head, authoritative independent audit PASS, live target-main/Core-authority match, mergeable open PR, and exact-head green CI. The session persists this evidence into the active PLT-CARE record and hands the slice to the Control Tower merge queue.
-
-The Control Tower queue is scheduling/serialization metadata only. It revalidates live PR/head/main/Core-authority/CI state and demotes stale entries to recheck; it does not auto-merge, grant production authority, or replace the explicit merge/release boundary.
-
-Codex is allowed only as the independent PRE-MAIN reviewer transport. It must not be used as builder, fixer, Control Tower worker, or release worker. If Codex quota is exhausted, use the manual independent-audit handoff defined by `docs/independent-pre-main-audit.md`.
-
 ## Main is not production authority
 
 Merge to `main` means the canonical repository accepted the implementation/history. It does not mean the feature is production-ready.

@@ -1,6 +1,6 @@
 # Independent PRE-MAIN Audit Standard
 
-Status: Founder-approved delivery governance standard, 2026-08-31.
+Status: operational implementation guide subordinate to the canonical Founder delivery-entry contract.
 
 ## Purpose
 
@@ -21,10 +21,8 @@ IMPLEMENT
   -> if Codex quota is exhausted: manual independent-audit handoff
   -> reproduce/disprove any P0/P1 candidate
   -> fix -> new SHA -> fresh Codex audit loop when required
-  -> final live drift + exact-head CI check
-  -> MERGE_READY handoff
-  -> Control Tower merge queue
-  -> merge gate
+  -> final exact PLT-ENTRY + live drift recheck
+  -> existing merge gate
 ```
 
 Green CI is necessary evidence but answers a different question. CI asks whether automated checks pass. Independent audit asks whether correctness, security, authority, or approved-contract holes remain that current tests did not catch.
@@ -38,7 +36,7 @@ The implementation session:
 1. runs the canonical PLT-ENTRY/drift gate;
 2. verifies the candidate worktree is clean and pushed at an immutable SHA;
 3. confirms exact-head CI evidence;
-4. invokes `npm run audit:pre-main -- --feature <Feature-Code> --worktree <target-worktree>` from canonical `pino-core` governance;
+4. invokes `npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <target-worktree>` from canonical `pino-core` governance;
 5. treats the Codex process as the reviewer and itself only as orchestrator/implementer;
 6. reproduces or disproves P0/P1 candidates with deterministic evidence;
 7. fixes confirmed findings, pushes a new SHA, and launches a **fresh** independent audit again;
@@ -83,7 +81,7 @@ The orchestrator verifies after every pass that candidate contents, authority ev
 
 ## Codex usage boundary
 
-Codex is reserved for this independent PRE-MAIN reviewer role. Coding agents MUST NOT use Codex to implement, fix, refactor, reproduce findings, operate the Control Tower, prepare releases, or perform production work. Builder-side reproduction uses the active GPT session and ordinary local tooling. Repository verification rejects direct Codex execution outside the canonical PRE-MAIN runner.
+Codex is reserved for this independent PRE-MAIN reviewer role. Coding agents MUST NOT use Codex to implement, fix, refactor, reproduce findings, prepare releases, or perform production work. Builder-side reproduction uses the active GPT session and ordinary local tooling. Repository verification rejects direct Codex execution outside the canonical PRE-MAIN runner.
 
 When quota exhaustion triggers manual fallback, the implementation session MUST surface the generated prompt verbatim to the Founder so it can be opened in a fresh ChatGPT conversation or handed to another independent reviewer. The implementation conversation must not answer the prompt itself.
 
@@ -136,6 +134,7 @@ Example for a CRITICAL audit:
 ```bash
 npm run audit:pre-main -- \
   --feature PLT-ENTRY \
+  --project PRJ-PLT \
   --worktree /path/to/candidate \
   --manual-result CONTRACT=/path/to/contract.txt \
   --manual-result ADVERSARIAL=/path/to/adversarial.txt \
@@ -169,6 +168,7 @@ From canonical `pino-core` governance:
 ```bash
 npm run audit:pre-main -- \
   --feature PSP-PIANO \
+  --project PRJ-PSP \
   --worktree /path/to/pino-team-os \
   --json
 ```
@@ -176,6 +176,7 @@ npm run audit:pre-main -- \
 Useful options:
 
 ```text
+--project <Project-Code>             bind audit to a fresh exact-worktree PLT-ENTRY decision
 --risk STANDARD|ELEVATED|CRITICAL   escalate the inferred minimum risk
 --evidence <file>                   supply reproduction/disproof evidence to the fresh reviewer
 --plan                              resolve candidate/risk/authority without launching Codex
@@ -186,7 +187,7 @@ Useful options:
 --manual-result PASS_KIND=<file>    ingest one exact-context result from a fresh manual reviewer
 ```
 
-Authoritative merge evidence requires the candidate to be pushed. `--allow-unpushed` and `--offline` are diagnostic/local modes only and cannot produce a merge-authoritative PASS.
+Authoritative PRE-MAIN evidence requires the candidate to be pushed and the exact PLT-ENTRY gate to be clear. `--allow-unpushed` and `--offline` are diagnostic/local modes only and cannot produce a merge-authoritative PASS.
 
 ## Verdict semantics
 
@@ -194,6 +195,8 @@ Authoritative merge evidence requires the candidate to be pushed. `--allow-unpus
 
 - the final Codex reviewer output is parseable as either the explicit machine result or native review output with an unambiguous clean/finding signal; source-code examples inside the transcript are never accepted as verdict markers;
 
+- every configured canonical authority path exists at the exact authority SHA;
+- a fresh exact-worktree PLT-ENTRY result is bound to the candidate and has no unresolved CONTRACT/DESTRUCTIVE/care blocker;
 - every required Codex pass returned no unresolved P0/P1;
 - candidate equivalence proof remained valid;
 - audit authority mirror remained unchanged;
@@ -205,6 +208,6 @@ Authoritative merge evidence requires the candidate to be pushed. `--allow-unpus
 
 `HOLD` means merge must not proceed from this evidence. Findings, drift, mutation/tamper evidence, unavailable independent reviewer, quota-triggered manual handoff awaiting results, or stale candidate state all produce HOLD.
 
-A PRE-MAIN PASS is necessary but is not the dev-session terminal state. The session must still prove live PR/head/main/Core-authority/CI state and persist a `MERGE_READY` handoff for the Control Tower queue. Exact-head CI proof requires the repository-specific required check set from canonical policy; unrelated green/skipped checks cannot satisfy this gate. Control Tower revalidates that evidence when reading the queue and has no autonomous merge authority.
+A PRE-MAIN PASS is audit evidence only. It does not create a queue position or merge authority. Before merge, the normal delivery boundary must still recheck the live PR/head/main state and required exact-head CI; any new material movement requires current PLT-ENTRY reconciliation.
 
 A PRE-MAIN PASS does not authorize production. Production remains behind the separate pre-production/release audit and explicit Founder release authority.

@@ -5,7 +5,7 @@ This executor is intentionally retired.
 Codex usage in PINO delivery is now restricted to the canonical independent PRE-MAIN audit runner:
 
 ```text
-npm run audit:pre-main -- --feature <Feature-Code> --worktree <path>
+npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <path>
 ```
 
 Do not use Codex for implementation, fixing, planning, Control Tower dispatch, release execution, or production work. The active GPT development session remains the builder; Codex is reserved as a fresh read-only reviewer. When Codex quota is exhausted, use the manual independent-audit handoff defined in `docs/independent-pre-main-audit.md`.

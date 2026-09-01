@@ -144,17 +144,6 @@ export function heartbeatCare({ root, feature, projectCode, repo = null, branch 
   return writeCareRecord({ config, record: updated, issueNumber: current.issueNumber, storePath, close: false });
 }
 
-export function setCareHandoff({ root, feature, projectCode, handoff, storePath = null, now = new Date() }) {
-  const config = loadCareConfig(root);
-  const project = resolveProject(config, projectCode);
-  if (!project) throw new Error(`Unknown Project-Code ${projectCode}`);
-  const current = readCareRecord({ config, featureCode: feature.featureCode, storePath, offline: false });
-  const record = current.record;
-  if (!record || record.state !== "ACTIVE") throw new Error(`${feature.featureCode} has no active care claim.`);
-  if (record.projectCode !== project.projectCode) throw new Error(`${feature.featureCode} is owned by ${record.projectCode}; ${project.projectCode} cannot update its handoff.`);
-  const updated = { ...record, handoff, lastHeartbeatAt: now.toISOString() };
-  return writeCareRecord({ config, record: updated, issueNumber: current.issueNumber, storePath, close: false });
-}
 export function releaseCare({ root, feature, projectCode, founderApproved = false, reason = null, storePath = null, now = new Date() }) {
   const config = loadCareConfig(root);
   const project = resolveProject(config, projectCode);

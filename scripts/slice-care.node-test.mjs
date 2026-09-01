@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { careIssuesEndpoint, claimCare, heartbeatCare, inspectCare, releaseCare, setCareHandoff, waitForCareMutation } from "./slice-care-lib.mjs";
+import { careIssuesEndpoint, claimCare, heartbeatCare, inspectCare, releaseCare, waitForCareMutation } from "./slice-care-lib.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const feature = { featureCode: "PSP-HOME", featureId: "piner-home-scene", domain: "PINER_SPACE" };
@@ -120,14 +120,4 @@ test("retired feature cannot receive slice care", () => {
   const result = spawnSync(process.execPath, [script, "status", "--feature", "PLT-SESSION-LEGACY", "--offline"], { cwd: root, encoding: "utf8" });
   assert.equal(result.status, 2);
   assert.match(result.stderr, /RETIRED and cannot be cared for/);
-});
-
-test("same-project care can persist a MERGE_READY handoff", () => {
-  const path = store();
-  claimCare({ root, feature, projectCode: "PRJ-PSP", repo: "vmtct/pino-team-os", branch: "feat/PSP-HOME", prNumber: 321, storePath: path });
-  setCareHandoff({ root, feature, projectCode: "PRJ-PSP", handoff: { state: "MERGE_READY", candidateSha: "a".repeat(40) }, storePath: path });
-  const active = inspectCare({ root, feature, projectCode: "PRJ-PSP", storePath: path });
-  assert.equal(active.owner.projectCode, "PRJ-PSP");
-  const stored = JSON.parse(readFileSync(path, "utf8"));
-  assert.equal(stored.records[feature.featureCode].handoff.state, "MERGE_READY");
 });

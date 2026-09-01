@@ -6,11 +6,14 @@ import {
   buildManualAuditPrompt,
   classifyCodexExecutionFailure,
   inferAuditRisk,
+  missingCanonicalAuthorityPaths,
+  normalizePreMainEntrySnapshot,
   parseAuditResult,
   parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
   validateAuditStartSnapshot,
+  validatePreMainEntrySnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
 
 test("risk inference keeps ordinary feature work single-pass", () => {
@@ -66,7 +69,7 @@ test("manual audit handoff binds a fresh reviewer to immutable Git context", () 
   const input = {
     repoName: "pino-team-os", featureCode: "PSP-PIANO", featureId: "piano-practice",
     candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40),
-    authoritySha: "d".repeat(40), sourcePatchId: "patch123", risk: "CRITICAL", passKind: "CONTRACT",
+    authoritySha: "d".repeat(40), sourcePatchId: "patch123", entryFingerprint: "entry123", risk: "CRITICAL", passKind: "CONTRACT",
     sourceWorktree: "C:/PINO/pino-team-os", coreRoot: "C:/PINO/pino-core",
     authorityPaths: ["docs/features/approved/piano-practice.md"], evidencePaths: [],
   };
@@ -79,7 +82,7 @@ test("manual audit handoff binds a fresh reviewer to immutable Git context", () 
   const context = {
     repoName: input.repoName, featureCode: input.featureCode, featureId: input.featureId,
     candidateSha: input.candidateSha, mainSha: input.mainSha, mergeBaseSha: input.mergeBaseSha,
-    authoritySha: input.authoritySha, risk: input.risk, passKind: input.passKind, sourcePatchId: input.sourcePatchId,
+    authoritySha: input.authoritySha, risk: input.risk, passKind: input.passKind, sourcePatchId: input.sourcePatchId, entryFingerprint: input.entryFingerprint,
   };
   const response = `MANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(context)}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`;
   assert.equal(parseManualAuditResult(response, context).verdict, "PASS");
@@ -94,6 +97,7 @@ test("audit prompt explains synthetic exact-diff semantics and machine verdict",
     candidateSha: "a".repeat(40),
     mainSha: "b".repeat(40),
     mergeBaseSha: "c".repeat(40),
+    entryFingerprint: "entry123",
     risk: "ELEVATED",
     passKind: "ADVERSARIAL",
     authorityPaths: ["C:/audit/authority/spec.md"],
@@ -128,4 +132,24 @@ test("Codex launcher avoids Windows .cmd shell execution", () => {
   assert.deepEqual(resolveCodexLauncher({ platform: "win32", nodeExecPath: "C:/node/node.exe", npxCliPath: "C:/node/node_modules/npm/bin/npx-cli.js" }), { executable: "C:/node/node.exe", prefixArgs: ["C:/node/node_modules/npm/bin/npx-cli.js"] });
   assert.deepEqual(resolveCodexLauncher({ platform: "linux", nodeExecPath: "/usr/bin/node", npxCliPath: null }), { executable: "npx", prefixArgs: [] });
   assert.throws(() => resolveCodexLauncher({ platform: "win32", nodeExecPath: "C:/node/node.exe", npxCliPath: null }), /requires direct node/);
+});
+
+test("configured canonical authority paths fail closed when an object is missing", () => {
+  assert.deepEqual(missingCanonicalAuthorityPaths(["spec.md", "handoff.md"], (path) => path === "spec.md"), ["handoff.md"]);
+});
+
+test("exact PLT-ENTRY snapshot blocks unresolved semantic drift and foreign care", () => {
+  const entry = {
+    featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance",
+    repository: { name: "pino-core", headSha: "a".repeat(40), remoteMainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40), fetchState: "PASS", dirty: false },
+    care: { status: "ACTIVE", relation: "OWNED_BY_THIS_PROJECT", materialEditGuard: "PASS", owner: { projectCode: "PRJ-PLT", repo: "vmtct/pino-core", branch: "chore/test", prNumber: 450 }, currentProject: { projectCode: "PRJ-PLT" } },
+    drift: { level: "SAFE", action: "CONTINUE" }, needsReconcile: false,
+  };
+  const expected = { featureCode: entry.featureCode, featureId: entry.featureId, repoName: "pino-core", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40), projectCode: "PRJ-PLT", offline: false };
+  assert.deepEqual(validatePreMainEntrySnapshot(entry, expected), []);
+  assert.ok(validatePreMainEntrySnapshot({ ...entry, drift: { level: "CONTRACT", action: "AGENT_RECONCILE" }, needsReconcile: true }, expected).includes("ENTRY_DRIFT_NOT_CLEAR"));
+  assert.ok(validatePreMainEntrySnapshot({ ...entry, drift: { level: "DESTRUCTIVE", action: "HUMAN_REVIEW" }, needsReconcile: true }, expected).includes("ENTRY_DRIFT_NOT_CLEAR"));
+  const foreign = { ...entry, care: { ...entry.care, relation: "OWNED_BY_OTHER_PROJECT", materialEditGuard: "BLOCK", currentProject: { projectCode: "PRJ-PLT" } }, needsReconcile: true };
+  assert.ok(validatePreMainEntrySnapshot(foreign, expected).includes("ENTRY_CARE_NOT_CLEAR"));
+  assert.equal(normalizePreMainEntrySnapshot(entry).care.ownerProjectCode, "PRJ-PLT");
 });
