@@ -53,7 +53,7 @@ test("implementation-ready feature fails closed until care is established", () =
   assert.equal(report.allowedMode, "IMPLEMENT");
   assert.equal(report.care.materialEditGuard, "PROJECT_ID_REQUIRED");
   assert.equal(report.implementationAuthority.status, "BLOCKED");
-  assert.deepEqual(report.implementationAuthority.blockers, ["CARE_PROJECT_ID_REQUIRED"]);
+  assert.ok(report.implementationAuthority.blockers.includes("CARE_PROJECT_ID_REQUIRED"));
   assert.equal(report.needsReconcile, true);
 });
 

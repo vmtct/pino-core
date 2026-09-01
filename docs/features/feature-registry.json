@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-08-31-v6",
+  "governanceVersion": "2026-08-31-v7",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -23,7 +23,7 @@
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
         },
         {
-          "featureId": "syllabus-current",
+          "featureId": "learning-syllabus-catalog",
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
         },
         {
@@ -1214,28 +1214,44 @@
       "featureKind": "PRODUCT_CAPABILITY"
     },
     {
-      "featureId": "syllabus-current",
-      "title": "Legacy Snapshot — Syllabus",
-      "specPath": "docs/features/current/syllabus.md",
-      "supplementalPaths": [],
-      "specStatus": "SUPERSEDED",
-      "implementationStatus": "IMPLEMENTED",
-      "governanceMode": "HISTORICAL_SUPERSEDED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [],
+      "featureId": "learning-syllabus-catalog",
+      "title": "Shared Learning Syllabus Catalog",
+      "specPath": "docs/features/approved/shared-learning-syllabus-catalog.md",
+      "supplementalPaths": [
+        "docs/features/current/syllabus.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/shared-learning-syllabus-catalog.md",
+        "docs/features/current/syllabus.md",
+        "docs/features/approved/learner-journey.md",
+        "docs/features/approved/member-content-access.md",
+        "docs/features/approved/delivery-occurrence-capacity.md",
+        "docs/features/approved/open-studio-plg.md",
+        "docs/platform-foundations.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
       "surfaces": [
         "pino-core",
         "pino-team-os",
-        "pino-web"
+        "pino-web",
+        "piner"
       ],
-      "featureCode": "PLT-SYLLABUS-LEGACY",
+      "featureCode": "PLT-SYLLABUS",
       "domain": "PLATFORM",
-      "featureKind": "LEGACY_SNAPSHOT",
-      "scopeNote": "Historical syllabus snapshot with no one-to-one canonical replacement. New syllabus behavior requires a new canonical feature."
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "Shared teachable-unit catalog identity/version/publication backbone. Domain-specific pedagogy, delivery, progression, entitlement, participation, and Open Studio semantics remain with their owning features."
     },
     {
       "featureId": "pinoria-house-rollout",

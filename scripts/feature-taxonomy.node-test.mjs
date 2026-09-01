@@ -56,7 +56,7 @@ test('retired feature identities are excluded from active delivery authority and
   const activeCodes = new Set(registry.features.map((feature) => feature.featureCode));
   assert.equal(registry.features.length, 41);
   assert.equal(byCode.get('PLT-RELEASE')?.featureKind, 'GOVERNANCE');
-  assert.equal(retiredRegistry.retiredFeatures.length, 10);
+  assert.equal(retiredRegistry.retiredFeatures.length, 11);
   for (const feature of retiredRegistry.retiredFeatures) {
     assert.equal(activeIds.has(feature.featureId), false, feature.featureId);
     assert.equal(activeCodes.has(feature.featureCode), false, feature.featureCode);
