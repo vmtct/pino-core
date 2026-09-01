@@ -43,6 +43,14 @@ async function grant(service:PinoriaWardrobeService,studentProfileId:CanonicalId
   return service.grant(context,{...key,studentProfileId,variantId,provenance:"STAFF_GRANT",sourceReference:`wardrobe-test-${variantId}`,grantedByUserId:context.actor.actorId});
 }
 
+function beforeFirstBatch(before:()=>Promise<void>):D1Database{
+  let pending=true;
+  return {
+    prepare:db.prepare.bind(db),
+    batch:async(statements:D1PreparedStatement[])=>{if(pending){pending=false;await before();}return db.batch(statements);},
+  } as unknown as D1Database;
+}
+
 describe("Pinoria Wardrobe ownership",()=>{
   it("grants bounded variants idempotently and advances Wish collection concurrency",async()=>{
     const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Wardrobe Grant Learner"),command=evidence();
@@ -61,6 +69,36 @@ describe("Pinoria Wardrobe ownership",()=>{
   });
 });
 
+describe("Pinoria Wardrobe commit-time constraints",()=>{
+  it("rechecks grant policy and learner state inside the atomic write",async()=>{
+    const policyLearner=await learner("Wardrobe Grant Policy Race"),policyVariant=createCanonicalId<"pinoria_wearable_variant">();
+    await db.batch([...wearable(policyVariant,"wardrobe-grant-policy-race","HEADWEAR","COMMON")]);
+    const policyService=new PinoriaWardrobeService(beforeFirstBatch(async()=>{await db.prepare(`UPDATE pinoria_wearable_variants SET metadata_json='{}' WHERE id=?`).bind(policyVariant).run();}));
+    await expect(grant(policyService,policyLearner,policyVariant)).rejects.toMatchObject({code:"PINORIA_WARDROBE_GRANT_NOT_ALLOWED"});
+    expect((await db.prepare(`SELECT COUNT(*) count FROM pinoria_manual_wearable_variant_grants WHERE student_profile_id=? AND variant_id=?`).bind(policyLearner,policyVariant).first<{count:number}>())?.count).toBe(0);
+
+    const inactiveLearner=await learner("Wardrobe Grant Learner Race"),inactiveVariant=createCanonicalId<"pinoria_wearable_variant">();
+    await db.batch([...wearable(inactiveVariant,"wardrobe-grant-learner-race","HEADWEAR","COMMON")]);
+    const inactiveService=new PinoriaWardrobeService(beforeFirstBatch(async()=>{await db.prepare(`UPDATE student_profiles SET status='INACTIVE' WHERE id=?`).bind(inactiveLearner).run();}));
+    await expect(grant(inactiveService,inactiveLearner,inactiveVariant)).rejects.toMatchObject({code:"PINORIA_WARDROBE_LEARNER_UNAVAILABLE"});
+  });
+
+  it("rechecks loadout catalog and learner state inside the atomic write",async()=>{
+    const catalogLearner=await learner("Wardrobe Loadout Catalog Race"),catalogVariant=createCanonicalId<"pinoria_wearable_variant">();
+    await db.batch([...wearable(catalogVariant,"wardrobe-loadout-catalog-race","HEADWEAR","COMMON")]);
+    const stableService=new PinoriaWardrobeService(db);await grant(stableService,catalogLearner,catalogVariant);
+    const catalogService=new PinoriaWardrobeService(beforeFirstBatch(async()=>{await db.prepare(`UPDATE pinoria_wearable_variants SET status='ARCHIVED' WHERE id=?`).bind(catalogVariant).run();}));
+    await expect(catalogService.apply(context,{...evidence(),studentProfileId:catalogLearner,expectedVersion:0,headVariantId:catalogVariant,bodyVariantId:null,backVariantId:null,appliedByUserId:context.actor.actorId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_CATALOG_UNAVAILABLE"});
+    expect((await stableService.projection(catalogLearner))?.version).toBe(0);
+
+    const learnerRace=await learner("Wardrobe Loadout Learner Race"),learnerVariant=createCanonicalId<"pinoria_wearable_variant">();
+    await db.batch([...wearable(learnerVariant,"wardrobe-loadout-learner-race","HEADWEAR","COMMON")]);
+    const learnerStable=new PinoriaWardrobeService(db);await grant(learnerStable,learnerRace,learnerVariant);
+    const learnerService=new PinoriaWardrobeService(beforeFirstBatch(async()=>{await db.prepare(`UPDATE student_profiles SET status='INACTIVE' WHERE id=?`).bind(learnerRace).run();}));
+    await expect(learnerService.apply(context,{...evidence(),studentProfileId:learnerRace,expectedVersion:0,headVariantId:learnerVariant,bodyVariantId:null,backVariantId:null,appliedByUserId:context.actor.actorId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_LEARNER_UNAVAILABLE"});
+    expect((await learnerStable.projection(learnerRace))?.version).toBe(0);
+  });
+});
 describe("Pinoria Wardrobe catalog integrity",()=>{
   it("blocks catalog edits that would invalidate an equipped loadout",async()=>{
     const service=new PinoriaWardrobeService(db),catalog=new FounderWishCatalogService(db),studentProfileId=await learner("Wardrobe Catalog Guard Learner");

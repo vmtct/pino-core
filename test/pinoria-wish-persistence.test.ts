@@ -197,6 +197,7 @@ describe("Pinoria Wish persistence",()=>{
     const learner=await student("Wish Manual Wardrobe Learner");
     const actor=createCanonicalId<"access_user">();
     await db.batch([
+      db.prepare(`UPDATE pinoria_wearable_variants SET metadata_json='{"wardrobeMvpGrantable":true}' WHERE id=?`).bind(pool.commonVariant),
       db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(actor,at,at),
       db.prepare(`INSERT INTO pinoria_manual_wearable_variant_grants(student_profile_id,variant_id,acquisition_provenance,source_reference,granted_by_user_id,granted_at,wardrobe_version_before) VALUES(?,?,'STAFF_GRANT','wish-manual-reconcile',?,?,0)`).bind(learner,pool.commonVariant,actor,at),
       db.prepare(`INSERT INTO pinoria_wardrobe_state(student_profile_id,version,created_at,updated_at) VALUES(?,1,?,?)`).bind(learner,at,at),

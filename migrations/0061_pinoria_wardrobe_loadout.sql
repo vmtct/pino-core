@@ -17,6 +17,21 @@ CREATE TABLE pinoria_manual_wearable_variant_grants (
 CREATE INDEX idx_pinoria_manual_variant_grants_student
   ON pinoria_manual_wearable_variant_grants(student_profile_id,granted_at,variant_id);
 
+CREATE TRIGGER pinoria_manual_variant_grant_learner_guard
+BEFORE INSERT ON pinoria_manual_wearable_variant_grants
+WHEN NOT EXISTS(SELECT 1 FROM student_profiles s WHERE s.id=NEW.student_profile_id AND s.status='ACTIVE')
+BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_LEARNER_UNAVAILABLE'); END;
+
+CREATE TRIGGER pinoria_manual_variant_grant_catalog_guard
+BEFORE INSERT ON pinoria_manual_wearable_variant_grants
+WHEN NOT EXISTS(
+  SELECT 1 FROM pinoria_wearable_variants v
+  JOIN pinoria_wearable_items w ON w.id=v.wearable_id
+  WHERE v.id=NEW.variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'
+    AND w.rarity='COMMON' AND json_extract(v.metadata_json,'$.wardrobeMvpGrantable')=1
+)
+BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_GRANT_NOT_ALLOWED'); END;
+
 CREATE TRIGGER pinoria_manual_variant_grant_state_guard
 BEFORE INSERT ON pinoria_manual_wearable_variant_grants
 WHEN NOT (
@@ -72,6 +87,18 @@ WHEN NOT EXISTS(
 )
 BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_CHARACTER_MISMATCH'); END;
 
+CREATE TRIGGER pinoria_character_loadout_insert_learner_guard
+BEFORE INSERT ON pinoria_character_loadouts
+WHEN NOT EXISTS(SELECT 1 FROM student_profiles s WHERE s.id=NEW.student_profile_id AND s.status='ACTIVE')
+BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_LEARNER_UNAVAILABLE'); END;
+
+CREATE TRIGGER pinoria_character_loadout_insert_catalog_guard
+BEFORE INSERT ON pinoria_character_loadouts
+WHEN (NEW.head_variant_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=NEW.head_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'))
+  OR (NEW.body_variant_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=NEW.body_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'))
+  OR (NEW.back_variant_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=NEW.back_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'))
+BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_CATALOG_UNAVAILABLE'); END;
+
 CREATE TRIGGER pinoria_character_loadout_head_guard
 BEFORE INSERT ON pinoria_character_loadouts
 WHEN NEW.head_variant_id IS NOT NULL AND NOT (
@@ -102,6 +129,18 @@ WHEN NEW.character_id<>OLD.character_id
   OR NEW.created_at<>OLD.created_at
   OR NEW.version<>OLD.version+1
 BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_LOADOUT_IMMUTABLE_IDENTITY'); END;
+
+CREATE TRIGGER pinoria_character_loadout_update_learner_guard
+BEFORE UPDATE ON pinoria_character_loadouts
+WHEN NOT EXISTS(SELECT 1 FROM student_profiles s WHERE s.id=NEW.student_profile_id AND s.status='ACTIVE')
+BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_LEARNER_UNAVAILABLE'); END;
+
+CREATE TRIGGER pinoria_character_loadout_update_catalog_guard
+BEFORE UPDATE ON pinoria_character_loadouts
+WHEN (NEW.head_variant_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=NEW.head_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'))
+  OR (NEW.body_variant_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=NEW.body_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'))
+  OR (NEW.back_variant_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=NEW.back_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'))
+BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_CATALOG_UNAVAILABLE'); END;
 
 CREATE TRIGGER pinoria_character_loadout_update_head_guard
 BEFORE UPDATE ON pinoria_character_loadouts
