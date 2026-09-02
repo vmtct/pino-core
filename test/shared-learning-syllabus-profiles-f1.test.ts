@@ -75,4 +75,16 @@ describe("PLT-SYLLABUS F1 profiles substrate",()=>{
   expect(await service.publishedVersion(created.currentDraft!.id)).toBeNull();
   expect(await service.profileAttachment(created.currentDraft!.id)).toMatchObject({state:"DRAFT",revision:1});
  });
+
+ it("rolls back the losing adapter finalization under concurrent publish",async()=>{
+  let calls=0;const waiting:Array<()=>void>=[];
+  const service=new LearningSyllabusService(db,()=>new Date("2026-09-02T03:33:00.000Z"),{LITTLE_PINER:{preparePublication:async()=>{const n=++calls;await new Promise<void>(resolve=>{waiting.push(resolve);if(waiting.length===2)waiting.splice(0).forEach(done=>done());});return{statements:[db.prepare(`INSERT INTO syllabus_f1_adapter_effects(effect_key,effect_value) VALUES(?,?)`).bind(`race-effect-${n}`,"committed")],auditMetadata:null};}}});
+  const created=await service.createSyllabus(context(),{...replay(),actorUserId:actor,owner:{type:"HOUSE_CURRICULUM",id:ownerId},code:"lp-adapter-race",draft:draft("LP adapter race")});
+  await service.createProfileAttachment(created.currentDraft!.id,{actorUserId:actor,profileKind:"LITTLE_PINER"});
+  const outcomes=await Promise.allSettled([service.publishSyllabusDraft(context(),created.syllabus.id,{...replay(),actorUserId:actor,expectedRevision:1}),service.publishSyllabusDraft(context(),created.syllabus.id,{...replay(),actorUserId:actor,expectedRevision:1})]);
+  expect(outcomes.filter(result=>result.status==="fulfilled")).toHaveLength(1);
+  expect(outcomes.filter(result=>result.status==="rejected")).toHaveLength(1);
+  const effects=await db.prepare(`SELECT effect_key FROM syllabus_f1_adapter_effects WHERE effect_key LIKE 'race-effect-%' ORDER BY effect_key`).all<{effect_key:string}>();
+  expect(effects.results).toHaveLength(1);
+ });
 });
