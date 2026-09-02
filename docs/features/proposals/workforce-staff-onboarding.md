@@ -32,6 +32,7 @@ The BO management flow adds one bounded action for an authorized administrator t
 Security and ownership invariants:
 
 - the administrator must have `access.user.manage`; BO visibility is not authorization;
+- effective Founder targets remain protected; Staff PIN reset is not a Founder recovery control;
 - the reset target must resolve to an active Access User explicitly linked to an active canonical StaffMember and a canonical Cloudflare login identity;
 - Manager/Founder never supplies or chooses the Staff member's replacement PIN;
 - reset requires an idempotency key and durable replay evidence; same key + same request is safe to retry, while replay must never re-disclose the temporary PIN;
