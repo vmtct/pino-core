@@ -3,7 +3,7 @@ title: Shared Learning Syllabus Catalog Runtime Handoff v1
 document_type: IMPLEMENTATION_HANDOFF
 feature_id: learning-syllabus-catalog
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Shared Learning Syllabus Catalog feature spec
