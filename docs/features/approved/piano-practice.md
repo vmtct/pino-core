@@ -4,9 +4,9 @@ feature_id: piano-practice
 feature_kind: EXPERIENCE_SLICE
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved Piano Practice resource, access, submission, and authoring contract
 surfaces: piner, pino-core, pino-team-os
