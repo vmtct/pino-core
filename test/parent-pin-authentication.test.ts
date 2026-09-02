@@ -193,7 +193,9 @@ describe("Parent PIN issuance, authentication, and change", () => {
     const resetRequest = { method: "POST", path: `identity/parents/${f.parentId}/pin/reset`, body: {}, idempotencyKey: "parent-pin-reset-replay" };
     const firstReset = await dispatchLearnerDeliveryControlPlane({ DB: db, APP_ENV: "development", PARENT_PIN_PEPPER: PEPPER } as Env, context, access, principal, resetRequest);
     const replayedReset = await dispatchLearnerDeliveryControlPlane({ DB: db, APP_ENV: "development", PARENT_PIN_PEPPER: PEPPER } as Env, context, access, principal, resetRequest);
-    expect(replayedReset.body.data).toEqual(firstReset.body.data);
+    expect(firstReset.body.data).toMatchObject({ command: "RESET_PARENT_PIN", credentialVersion: 2, replayed: false });
+    expect((firstReset.body.data as { temporaryPin: string | null }).temporaryPin).toMatch(/^\d{6}$/);
+    expect(replayedReset.body.data).toMatchObject({ command: "RESET_PARENT_PIN", credentialVersion: 2, temporaryPin: null, replayed: true });
     expect((firstReset.body.data as { credentialVersion: number }).credentialVersion).toBe(2);
     expect(Number((await db.prepare("SELECT count(*) count FROM audit_events WHERE action='identity.parent_pin_reset' AND subject_id=?").bind(f.parentId).first<{count:number}>())?.count ?? 0)).toBe(1);
     expect(Number((await db.prepare("SELECT count(*) count FROM command_receipts WHERE command_scope='identity.parent_pin.reset' AND subject_id=?").bind(f.parentId).first<{count:number}>())?.count ?? 0)).toBe(1);
