@@ -1228,10 +1228,11 @@
       "title": "Shared Learning Syllabus Catalog",
       "specPath": "docs/features/approved/shared-learning-syllabus-catalog.md",
       "supplementalPaths": [
-        "docs/features/current/syllabus.md"
+        "docs/features/current/syllabus.md",
+        "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -1244,8 +1245,8 @@
         "docs/platform-foundations.md",
         "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
-      "readinessStatus": "LOCAL_INTEGRATED",
-      "handoffPath": "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v1.md",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -1262,7 +1263,7 @@
       "featureCode": "PLT-SYLLABUS",
       "domain": "PLATFORM",
       "featureKind": "PRODUCT_CAPABILITY",
-      "scopeNote": "Shared teachable-unit catalog identity/version/publication backbone. Domain-specific pedagogy, delivery, progression, entitlement, participation, and Open Studio semantics remain with their owning features.",
+      "scopeNote": "Shared teachable-unit catalog identity/version/publication backbone. F1 adds neutral House curriculum ownership, typed profile attachment lifecycle/applicability, and atomic profile-aware publication substrate; domain pedagogy and consumer semantics remain with owning features.",
       "overlapsWithFeatureIds": [
         "toppi-open-studio-acquisition"
       ]

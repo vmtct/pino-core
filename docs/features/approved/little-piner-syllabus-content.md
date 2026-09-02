@@ -22,7 +22,19 @@ code_modules:
 
 It owns **one canonical A+B+C bundle authored once**. It does not split Little Piner Art and Little Piner Piano into separate content authorities.
 
-The parent Syllabus must resolve a compatible Little Piner `HOUSE_PATH` curriculum-owner context. This slice does not invent a second Little Piner Path identity.
+The parent Syllabus resolves the Founder-approved neutral curriculum owner `HOUSE_CURRICULUM / little-piner`. Existing Delivery Paths `little-piner-art` and `little-piner-piano` both map to that owner; neither Path owns the shared A+B+C lineage and no new delivery Path is invented.
+
+## Founder ownership decision - 2026-09-02
+
+Canonical ownership is frozen as **one neutral Little Piner curriculum owner**:
+
+- owner kind: `HOUSE_CURRICULUM`;
+- owner key: `little-piner`;
+- one Syllabus/version lineage and one A+B+C profile per exact version;
+- `little-piner-art` and `little-piner-piano` remain distinct Delivery Paths mapped to this owner;
+- stored Delivery Path chooses projection only: Art -> A+B, Piano -> B+C.
+
+No existing Path is promoted to content owner, no duplicate profile/version lineage is permitted, and no new delivery Path `little-piner` is created. The shared Syllabus owner-kind/mapping extension remains a technical implementation prerequisite; this decision does not by itself grant runtime authority.
 
 ## Intent
 
@@ -93,7 +105,7 @@ The local workspace never writes D1 directly. Save/review/publish must cross Cor
 
 ## Domain rules
 
-- `PLT-SYLLABUS` owns shared Syllabus identity/version/publication.
+- `PLT-SYLLABUS` owns shared Syllabus identity/version/publication and the neutral `HOUSE_CURRICULUM / little-piner` owner identity once the approved owner-model extension is implemented.
 - `PSP-LP-SYL` owns only the Little Piner A+B+C profile semantics.
 - `PSP-ART-SYL` does not own Little Piner Block A or B.
 - `PSP-PIANO-SYL` does not own Little Piner Block B or C.
@@ -162,7 +174,7 @@ COMPLETE at product-contract level. Stable failures cover missing/stale parent D
 
 ## Technical Readiness
 
-`APPROVED_NOT_IMPLEMENTATION_READY`. Ownership and product semantics are Founder-approved; runtime handoff remains closed until the shared `PLT-SYLLABUS` backbone is `LOCAL_INTEGRATED` and the exact profile DTO/commands, media-reference validation, Practice Page relation, TOS Session+Workforce projection contract, and composed tests are frozen.
+`APPROVED_NOT_IMPLEMENTATION_READY`. Ownership and product semantics are Founder-approved, including the neutral `HOUSE_CURRICULUM / little-piner` mapping. `PLT-SYLLABUS/F1-PROFILES` is the approved platform continuation that will materialize the owner/mapping, profile-attachment lifecycle, and atomic publish substrate. This child handoff remains closed until F1 is locally integrated and the exact Little Piner payload/commands, Media/Practice adapters, Delivery/TOS projection contract, and composed tests are frozen.
 
 A future handoff may split Core authoring/publish and TOS read projection into bounded packets while preserving this single owner and A+B+C contract.
 

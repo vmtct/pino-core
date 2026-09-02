@@ -124,7 +124,7 @@ COMPLETE at requirements level. Stable failures must cover incompatible Path, st
 
 ## Technical Readiness
 
-`APPROVED_NOT_IMPLEMENTATION_READY`. The PianoHouse content shape and foundation boundary are approved, but runtime handoff remains blocked until `PLT-SYLLABUS` reaches the required runtime state. `PSP-LP-SYL` remains the separate Little Piner owner and must not be folded into this slice.
+`APPROVED_NOT_IMPLEMENTATION_READY`. The PianoHouse content shape and foundation boundary are approved. Runtime handoff remains blocked until `PLT-SYLLABUS/F1-PROFILES` is locally integrated and the PianoHouse payload/read adapter is frozen against the existing PSP-PIANO published Practice Page contract. `PSP-LP-SYL` remains the separate Little Piner owner and must not be folded into this slice.
 
 ## Related
 
