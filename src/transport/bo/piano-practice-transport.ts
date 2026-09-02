@@ -3,6 +3,10 @@ import type { AccessService } from "../../modules/access-control/application/acc
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { PianoPracticeCatalogReadService } from "../../modules/catalog/application/piano-practice-catalog-read-service";
 import { PianoCatalogService } from "../../modules/catalog/application/piano-catalog-service";
+import { PianoProgressService } from "../../modules/learning-progress/application/piano-progress-service";
+import { MemberContentMembershipReader } from "../../modules/membership/application/member-content-membership-reader";
+import { PianoContentAccessService } from "../../modules/member-content/application/piano-content-access-service";
+import { PolicyResolver } from "../../modules/policy-center/application/policy-resolver";
 import { MemberContentAuthorityService } from "../../modules/member-content/application/member-content-authority-service";
 import { MediaAssetService } from "../../modules/media/application/media-asset-service";
 import type { ProtectedMemberMediaStorage } from "../../modules/media/application/protected-member-media-storage";
@@ -41,8 +45,10 @@ export async function dispatchPianoPracticeTransport(env:Env,context:RequestCont
   if(parsed.path==="practice/repertoire-access"&&method==="GET"){
     const studentProfileId=id<"student_profile">(parsed.query.get("studentProfileId")),pathProgramId=id<"path_program">(parsed.query.get("pathProgramId")),effectiveAt=canonicalInstant(parsed.query.get("effectiveAt")??new Date().toISOString());
     await authorize(access,principal,"practice.repertoire_access.manage",pathProgramId);
-    const authority=new MemberContentAuthorityService(env.DB);
-    return ok({studentProfileId,pathProgramId,effectiveAt,activeGrants:await authority.activeRepertoireGrantsForPath(studentProfileId,pathProgramId,effectiveAt),history:await authority.repertoireAccessHistory(studentProfileId,pathProgramId)});
+    const catalog=new PianoCatalogService(env.DB),authority=new MemberContentAuthorityService(env.DB),resolver=new PianoContentAccessService(catalog,new PianoProgressService(env.DB,catalog),new MemberContentMembershipReader(env.DB),authority,new PolicyResolver(env.DB));
+    const path=(await new PianoPracticeCatalogReadService(env.DB).activePaths()).find(value=>value.id===pathProgramId);if(!path)notFound("Path Program");
+    const effectiveAccess=[];for(const item of path.repertoireItems.filter(value=>value.status==="PUBLISHED")){const decision=await resolver.resolvePianoContentAccess({studentProfileId,pianoRepertoireItemId:item.id,effectiveAt});effectiveAccess.push({pianoRepertoireItemId:item.id,state:decision.state,capabilities:decision.capabilities,recommendedAction:decision.recommendedAction,authorityReasons:decision.authorityReasons});}
+    return ok({studentProfileId,pathProgramId,effectiveAt,activeGrants:await authority.activeRepertoireGrantsForPath(studentProfileId,pathProgramId,effectiveAt),history:await authority.repertoireAccessHistory(studentProfileId,pathProgramId),effectiveAccess});
   }
   if(parsed.path==="practice/repertoire-access/grants"&&method==="POST"){
     const studentProfileId=id<"student_profile">(body.studentProfileId),pianoRepertoireItemId=id<"piano_repertoire_item">(body.pianoRepertoireItemId),catalog=new PianoCatalogService(env.DB),item=await catalog.getItem(pianoRepertoireItemId);

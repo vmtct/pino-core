@@ -50,7 +50,7 @@ describe("PSP-PIANO/F1 explicit repertoire access",()=>{
     expect(created?.status).toBe(201);
     await expect(dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"POST",path:"practice/repertoire-access/grants",idempotencyKey:"transport-grant-b",body:{studentProfileId:a.student,pianoRepertoireItemId:b.item,grantReason:"Forged foreign path"}})).rejects.toMatchObject({code:ErrorCode.PracticeForbidden,httpStatus:403});
     const state=await dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"GET",path:`practice/repertoire-access?studentProfileId=${a.student}&pathProgramId=${a.path}&effectiveAt=2026-09-01T15:30:00.000Z`});
-    expect(state?.body.data).toMatchObject({studentProfileId:a.student,pathProgramId:a.path,activeGrants:[{id:grantId}],history:[{id:grantId}]});
+    expect(state?.body.data).toMatchObject({studentProfileId:a.student,pathProgramId:a.path,activeGrants:[{id:grantId}],history:[{id:grantId}],effectiveAccess:[{pianoRepertoireItemId:a.item,state:"FULL",recommendedAction:"NONE",authorityReasons:["REPERTOIRE_ACCESS_GRANT"]}]});
     const revoked=await dispatchPianoPracticeTransport(env,context(),access as never,principal as never,{method:"POST",path:`practice/repertoire-access/grants/${grantId}/revoke`,body:{reason:"Access no longer required"}});
     expect(revoked?.body.data).toMatchObject({id:grantId,revokeReason:"Access no longer required"});
     expect(authorize).toHaveBeenCalledWith(expect.anything(),"practice.repertoire_access.manage",{pathId:a.path});
