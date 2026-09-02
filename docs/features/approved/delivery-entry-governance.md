@@ -39,7 +39,7 @@ For material repository work, including continuation intent, an agent must:
 5. compare checkpoint Git assumptions with current remote state;
 6. classify drift as `NONE`, `SAFE`, `CONTRACT`, or `DESTRUCTIVE`, reconciling only when the classification requires it;
 7. determine the allowed work mode from canonical readiness;
-8. resume at the first gate that is not independently proven.
+8. resume at the first gate that is not independently proven within the current role boundary. An implementation/builder session stops at `DEV_HANDOFF_READY`; it does not consume the later PRE-MAIN audit or merge gates.
 
 If resolution is ambiguous, the tool must fail closed and show candidates rather than invent ownership.
 
@@ -77,6 +77,12 @@ Remote-main movement is classified before material continuation:
 Machine-readable ownership and epoch authority live under `.pino/`. Contract epochs must increase when their watched contract paths change; CI enforces this on pull requests. A delivery checkpoint may snapshot epochs so a resumed session can detect semantic movement without scanning unrelated commits first.
 
 The entry tool remains read-only. “Automatic reconcile” means the agent owns the reconcile workflow for `CONTRACT` drift without asking the Founder merely because `main` moved; it does not mean silently reset, stash, merge, rebase, or deploy. Only `DESTRUCTIVE` or genuinely ambiguous state requires Founder/human intervention.
+
+## Builder terminal and Merge Tower handoff
+
+For material implementation, PLT-ENTRY exposes a role boundary rather than letting one long-lived builder session consume the entire delivery path. The builder terminal is `DEV_HANDOFF_READY`: approved implementation complete, required local verification complete, immutable candidate pushed, exact-head CI requested/proven, and handoff evidence recorded.
+
+Authoritative PRE-MAIN review is downstream integration work. GPT under `PLT-MERGE` refreshes current `main`, reconciles relevant drift, binds the exact candidate + main + merge-base context, and re-proves candidate CI when the candidate/context changes. Codex may be invoked only as the fresh independent reviewer inside that PRE-MAIN audit. Codex MUST NOT implement, fix findings/bugs, reconcile, restack/rebase, edit evidence, orchestrate merge, or perform release work.
 
 ## Delivery checkpoint
 

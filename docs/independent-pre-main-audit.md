@@ -4,9 +4,9 @@ Status: operational implementation guide subordinate to the canonical Founder de
 
 ## Purpose
 
-A material implementation must not use the builder's own reasoning context as its only PRE-MAIN review. The implementation session may orchestrate the review, but the reviewer must be a fresh independent agent/process over an immutable candidate.
+A material implementation must not use the builder's own reasoning context as its PRE-MAIN authority. The builder ends at `DEV_HANDOFF_READY`; the authoritative PRE-MAIN review is orchestrated by GPT under `PLT-MERGE` over an immutable candidate after current-main reconciliation.
 
-The canonical requirement is provider-neutral: a fresh independent reviewer over immutable evidence. The current automated default adapter is Codex CLI, launched from the shell by the active GPT implementation session. Codex is transport, not audit authority; an equivalent fresh ChatGPT, human, or future reviewer adapter is valid when it satisfies the same evidence contract.
+The canonical requirement is provider-neutral: a fresh independent reviewer over immutable evidence. The current automated default adapter is Codex CLI. Codex is restricted to the reviewer process itself: it must not implement, fix bugs/findings, reconcile or restack branches, edit evidence, orchestrate merges, or perform release work. Codex is transport, not audit authority; an equivalent fresh ChatGPT, human, or future reviewer adapter is valid when it satisfies the same evidence contract.
 
 Independence means **fresh context + separate reviewer role + immutable candidate proof + no implementation mutation authority**. It does not require a different model vendor. Builder and auditor may both run GPT-5.6 Sol as long as the auditor is a fresh process/context that did not author the slice.
 
@@ -17,6 +17,9 @@ IMPLEMENT
   -> local verification
   -> push immutable candidate SHA
   -> exact-head CI
+  -> DEV_HANDOFF_READY -> builder stops
+  -> GPT Merge Tower refreshes current main + reconciles candidate
+  -> exact candidate CI in reconciled context
   -> fresh independent PRE-MAIN audit (`--reviewer AUTO` by default)
   -> AUTO currently tries the Codex adapter first
   -> if the automated adapter is unavailable: exact-context fresh-review handoff
@@ -28,20 +31,20 @@ IMPLEMENT
 
 Green CI is necessary evidence but answers a different question. CI asks whether automated checks pass. Independent audit asks whether correctness, security, authority, or approved-contract holes remain that current tests did not catch.
 
-## Mandatory same-session behavior
+## Merge Tower ownership
 
-When a GPT implementation session reaches PRE-MAIN for material work, it MUST attempt the independent audit itself before asking the Founder to create another review chat.
+When a GPT implementation session reaches `DEV_HANDOFF_READY`, it MUST stop. It may run non-authoritative development review for defect discovery, but it MUST NOT create or claim authoritative PRE-MAIN evidence.
 
-The implementation session:
+The GPT Merge Tower session/process:
 
-1. runs the canonical PLT-ENTRY/drift gate;
-2. verifies the candidate worktree is clean and pushed at an immutable SHA;
-3. confirms exact-head CI evidence;
-4. from a **separate clean canonical `pino-core` checkout at current `origin/main`**, invokes `npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <target-worktree>`; the target candidate checkout is review data, never the executable governance root;
-5. treats the selected fresh reviewer as independent and itself only as orchestrator/implementer;
-6. reproduces or disproves P0/P1 candidates with deterministic evidence;
-7. fixes confirmed findings, pushes a new SHA, and launches a **fresh** independent audit again;
-8. rechecks target PR head, target `main`, Core authority `main`, and CI before merge.
+1. refreshes canonical target `main` and runs the exact PLT-ENTRY/drift gate;
+2. reconciles relevant drift before review and binds the resulting immutable candidate SHA;
+3. verifies the candidate worktree is clean and pushed and requires exact candidate CI;
+4. from a **separate clean canonical `pino-core` checkout at current `origin/main`**, invokes `npm run audit:pre-main -- --execution-authority PLT_MERGE --feature <Feature-Code> --project <Project-Code> --worktree <target-worktree>`; the target candidate checkout is review data, never the executable governance root;
+5. invokes Codex only as the fresh independent reviewer; GPT remains the sole implementation/fix/reconcile/orchestration actor;
+6. returns confirmed findings to GPT implementation, which produces a new candidate SHA;
+7. launches a fresh audit when candidate/context changes materially;
+8. rechecks target PR head, target `main`, Core authority `main`, and CI immediately before `MERGE_READY`/merge.
 
 The builder must never replace an unavailable independent reviewer with self-review. In `AUTO` mode the runner currently tries the Codex adapter first. If that adapter reports quota/usage exhaustion or recognized authentication unavailability, the runner emits `MANUAL_AUDIT_REQUIRED` plus exact-context prompts for every required pass. Those prompts must be given to a fresh ChatGPT conversation or another independent human/agent reviewer; the implementation conversation must not answer them. If no fresh independent reviewer can produce valid evidence, the material merge gate remains blocked.
 
@@ -145,6 +148,7 @@ Example for a CRITICAL audit:
 
 ```bash
 npm run audit:pre-main -- \
+  --execution-authority PLT_MERGE \
   --feature PLT-ENTRY \
   --project PRJ-PLT \
   --worktree /path/to/candidate \
@@ -179,6 +183,7 @@ From canonical `pino-core` governance:
 
 ```bash
 npm run audit:pre-main -- \
+  --execution-authority PLT_MERGE \
   --feature PSP-PIANO \
   --project PRJ-PSP \
   --worktree /path/to/pino-team-os \

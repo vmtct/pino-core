@@ -87,6 +87,20 @@
       "localResultFile": {
         "authoritative": false
       }
+    },
+    "authoritativeOwner": "PLT_MERGE",
+    "builderAuthoritativeUse": "DENY",
+    "developmentReviewAuthority": "NON_AUTHORITATIVE_ONLY",
+    "codexHardLimit": {
+      "implementation": "DENY",
+      "bugFix": "DENY",
+      "findingFix": "DENY",
+      "reconcile": "DENY",
+      "restackOrRebase": "DENY",
+      "evidenceEdit": "DENY",
+      "mergeOrchestration": "DENY",
+      "release": "DENY",
+      "independentPreMainReview": "ALLOW"
     }
   }
 }

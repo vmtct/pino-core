@@ -26,9 +26,16 @@ const ELEVATED_PATH_PATTERNS = [
 
 export const AUDIT_RISKS = Object.freeze(["STANDARD", "ELEVATED", "CRITICAL"]);
 export const REVIEWER_MODES = Object.freeze(["AUTO", "CODEX", "MANUAL"]);
+export const AUTHORITATIVE_PRE_MAIN_OWNER = "PLT_MERGE";
 export const MANUAL_AUDIT_COMMENT_MARKER = "PINO_PRE_MAIN_AUDIT_V1";
 export const DURABLE_HOLD_STATUS_MARKER = "PINO_PRE_MAIN_HOLD_V1";
 export const TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS = Object.freeze(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+export function validateAuditExecutionAuthority({ authoritative, executionAuthority }) {
+  if (!authoritative) return [];
+  const authority = String(executionAuthority ?? "").trim().toUpperCase().replaceAll("-", "_");
+  return authority === AUTHORITATIVE_PRE_MAIN_OWNER ? [] : ["AUTHORITATIVE_PRE_MAIN_REQUIRES_PLT_MERGE"];
+}
 
 export function normalizeGitHubLogin(value) {
   const login = String(value ?? "").trim().replace(/^@/, "");

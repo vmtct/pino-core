@@ -18,7 +18,8 @@
     "fetchRemote": true,
     "safeDriftMayContinueWithoutSync": true,
     "contractDriftRequiresAgentReconcile": true,
-    "destructiveOrAmbiguousDriftRequiresHuman": true
+    "destructiveOrAmbiguousDriftRequiresHuman": true,
+    "builderTerminalState": "DEV_HANDOFF_READY"
   },
   "sharedPrefixesByRepository": {
     "pino-core": [
@@ -83,6 +84,20 @@
         "releaseUse": "DENY",
         "unavailableFallback": "MANUAL_INDEPENDENT_AUDIT"
       }
+    },
+    "authoritativeOwner": "PLT_MERGE",
+    "builderAuthoritativeUse": "DENY",
+    "developmentReviewAuthority": "NON_AUTHORITATIVE_ONLY",
+    "codexHardLimit": {
+      "implementation": "DENY",
+      "bugFix": "DENY",
+      "findingFix": "DENY",
+      "reconcile": "DENY",
+      "restackOrRebase": "DENY",
+      "evidenceEdit": "DENY",
+      "mergeOrchestration": "DENY",
+      "release": "DENY",
+      "independentPreMainReview": "ALLOW"
     }
   }
 }

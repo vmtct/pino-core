@@ -28,8 +28,12 @@ IDEA
   -> TECHNICAL READINESS
   -> READY_FOR_IMPLEMENTATION HANDOFF
   -> IMPLEMENTATION
-  -> LOCAL INTEGRATED
+  -> DEV VERIFY + EXACT-HEAD CI
+  -> DEV_HANDOFF_READY  [builder terminal]
+  -> MERGE TOWER: refresh main + reconcile + candidate CI
   -> INDEPENDENT SPEC/CODE/TEST AUDIT
+  -> MERGE_READY
+  -> MAIN INTEGRATED
   -> STAGING when risk warrants
   -> PROD READY
   -> PRODUCTION + VERIFICATION
@@ -246,7 +250,11 @@ For a material cross-repository feature, the Core registry remains the canonical
 
 ## Independent audit gate
 
-Before a material feature is marked `STAGING_READY` or `PROD_READY`, a fresh reviewer/agent should compare:
+`DEV_HANDOFF_READY` is the terminal state for implementation sessions. It means the implementation is complete enough to hand to integration governance; it is not `MERGE_READY` and carries no merge authority.
+
+`PLT-MERGE` owns the authoritative PRE-MAIN sequence: GPT refreshes canonical `main`, classifies/reconciles drift, binds the exact candidate SHA and merge-base, and re-proves candidate CI when needed. Only then may the independent reviewer adapter run. Main drift does not automatically force a full re-audit; GPT first classifies whether accepted audit evidence is still valid.
+
+Before a material feature is marked `MERGE_READY`, `STAGING_READY`, or `PROD_READY`, a fresh reviewer/agent should compare:
 
 ```text
 APPROVED SPEC

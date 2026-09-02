@@ -35,6 +35,7 @@ import {
   passKindsForRisk,
   resolveCodexLauncher,
   summarizeCandidateAuthorIdentities,
+  validateAuditExecutionAuthority,
   validateAuditStartSnapshot,
   validateManualReviewerBinding,
   validateOrchestratorTrust,
@@ -81,6 +82,8 @@ const passKinds = passKindsForRisk(risk);
 const manualResults = parseManualResultSpecs(args.manualResults ?? [], passKinds);
 
 const authoritativeRun = !args.offline && !args.allowUnpushed;
+const executionAuthorityFailures = validateAuditExecutionAuthority({ authoritative: authoritativeRun, executionAuthority: args.executionAuthority ?? process.env.PINO_PRE_MAIN_EXECUTION_AUTHORITY });
+if (executionAuthorityFailures.length) fail(`PRE-MAIN execution authority is not valid: ${executionAuthorityFailures.join(", ")}`);
 const coreRemoteUrl = git(coreRoot, ["remote", "get-url", "origin"], { optional: true });
 const coreRepoFullName = parseGitHubRepoFullName(coreRemoteUrl);
 const coreRunnerHead = git(coreRoot, ["rev-parse", "HEAD"]);
@@ -753,6 +756,7 @@ function parseArgs(argv) {
       return result;
     };
     if (value === "--feature") parsed.feature = next();
+    else if (value === "--execution-authority") parsed.executionAuthority = next();
     else if (value === "--manual-result") parsed.manualResults.push(next());
     else if (value === "--manual-reviewer") parsed.manualReviewer = next();
     else if (value === "--worktree") parsed.worktree = next();

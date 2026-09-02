@@ -21,12 +21,21 @@ import {
   passKindsForRisk,
   resolveCodexLauncher,
   summarizeCandidateAuthorIdentities,
+  validateAuditExecutionAuthority,
   validateAuditStartSnapshot,
   validateManualReviewerBinding,
   validateOrchestratorTrust,
   validatePreMainEntrySnapshot,
   MANUAL_AUDIT_COMMENT_MARKER,
 } from "./lib/independent-pre-main-audit.mjs";
+
+test("authoritative PRE-MAIN is owned by PLT-MERGE while diagnostic review remains available", () => {
+  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: true, executionAuthority: "PLT_MERGE" }), []);
+  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: true, executionAuthority: "plt-merge" }), []);
+  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: true, executionAuthority: "PLT_ENTRY" }), ["AUTHORITATIVE_PRE_MAIN_REQUIRES_PLT_MERGE"]);
+  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: true }), ["AUTHORITATIVE_PRE_MAIN_REQUIRES_PLT_MERGE"]);
+  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: false }), []);
+});
 
 test("risk inference keeps ordinary feature work single-pass", () => {
   assert.equal(inferAuditRisk(["app/bo/practice/page.tsx", "lib/practice/types.ts"]), "STANDARD");
