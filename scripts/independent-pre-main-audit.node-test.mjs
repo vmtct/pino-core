@@ -92,6 +92,9 @@ test("structured PASS cannot override textual P0/P1 findings", () => {
     'P1: auth bypass remains',
     'P1 auth bypass remains',
     '### P0 - privilege escalation remains',
+    'There is an unresolved P1 authentication bypass.',
+    'Finding P0: remote code execution remains.',
+    'Severity: P1 - authorization can be bypassed.',
   ]) {
     assert.throws(
       () => parseAuditResult(`${finding}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`),
