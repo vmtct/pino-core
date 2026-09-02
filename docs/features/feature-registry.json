@@ -6,16 +6,19 @@
       "featureId": "bo-operational-read-plane",
       "title": "BO Operational Read Plane",
       "specPath": "docs/features/approved/bo-operational-read-plane.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v1.md",
+        "docs/features/approved/bo-operational-read-plane-surface-f1.md"
+      ],
       "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/bo-operational-read-plane.md"
       ],
-      "readinessStatus": "LOCAL_INTEGRATED",
-      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v1.md",
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -41,7 +44,8 @@
       ],
       "featureCode": "PLT-BO",
       "domain": "PLATFORM",
-      "featureKind": "FOUNDATION"
+      "featureKind": "FOUNDATION",
+      "scopeNote": "F0 owns the canonical operational read plane. Founder-approved F1 owns BO shell/IA presentation composition only; feature data, commands, validation and permissions remain with their canonical owners."
     },
     {
       "featureId": "afterwork-experience",

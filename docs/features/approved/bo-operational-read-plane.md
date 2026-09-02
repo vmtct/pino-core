@@ -4,9 +4,9 @@ document_type: FEATURE_SPEC
 feature_id: bo-operational-read-plane
 feature_kind: FOUNDATION
 spec_status: APPROVED
-implementation_status: IMPLEMENTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: LOCAL_INTEGRATED
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved Wave 2B-1 implementation authority
 surfaces: pino-core, pino-team-os
