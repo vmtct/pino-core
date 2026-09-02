@@ -4,7 +4,7 @@ import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
-import {StaffPinService} from "../src/modules/access-control/application/staff-pin-service";
+import {prepareNewStaffPinCredential,StaffPinService} from "../src/modules/access-control/application/staff-pin-service";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {PinoriaHouseService} from "../src/modules/pinoria/application/pinoria-house-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
@@ -30,7 +30,7 @@ beforeAll(async()=>{
 describe("PINO House rollout",()=>{
   it("configures a six-digit staff PIN and resolves an opaque session",async()=>{
     const pins=new StaffPinService(db,"test-pepper-that-is-at-least-thirty-two-characters",()=>new Date(at));
-    await pins.configure(context,access,founder,{userId,pin:"246810"});
+    const credential=await prepareNewStaffPinCredential(db,userId,"frontdesk@pino.invalid","246810","test-pepper-that-is-at-least-thirty-two-characters",at,"ACTIVE"); await db.batch([credential.statement]);
     const login=await pins.login(context,{loginIdentifier:"FRONTDESK@PINO.INVALID",pin:"246810"});
     expect(login.token).not.toContain("246810");expect(await pins.resolve(login.token)).toMatchObject({userId,staffMemberId:staffId,externalProvider:"staff_pin"});
     await pins.revoke(login.token);await expect(pins.resolve(login.token)).rejects.toMatchObject({code:"ACCESS_STAFF_PIN_SESSION_INVALID"});

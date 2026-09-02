@@ -4,9 +4,9 @@ document_type: FEATURE_SPEC
 feature_id: workforce-staff-onboarding
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: IMPLEMENTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: STAGING_READY
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved direct implementation authority
 surfaces: pino-core, pino-team-os
@@ -16,11 +16,39 @@ code_modules: workforce, access-control, BO administration
 
 # Workforce Staff Onboarding
 
+## Bounded Staff PIN reset extension — 2026-09-02
+
+Founder-approved extension of the existing WFM-ONB credential lifecycle. This reopens the slice from the prior `IMPLEMENTED / STAGING_READY` checkpoint to `PARTIAL / IMPLEMENTING`; the 2026-08-31 staging evidence remains historical evidence for v1 and does not prove this extension.
+
+The BO management flow adds one bounded action for an authorized administrator to reset the PIN of an existing active Staff-linked Access User:
+
+1. the administrator selects the Staff user and confirms **Reset PIN**;
+2. Core, never the administrator, generates a six-digit temporary PIN;
+3. the winning command response may disclose that temporary PIN exactly once;
+4. the prior Staff PIN becomes invalid immediately and active Staff-PIN sessions are revoked;
+5. the credential moves to `ROTATION_REQUIRED`;
+6. the Staff member uses the existing self-service PIN change flow to choose a distinct official PIN before normal Staff-PIN login resumes.
+
+Security and ownership invariants:
+
+- the administrator must have `access.user.manage`; BO visibility is not authorization;
+- effective Founder targets remain protected; Staff PIN reset is not a Founder recovery control;
+- the reset target must resolve to an active Access User explicitly linked to an active canonical StaffMember and a canonical Cloudflare login identity;
+- Manager/Founder never supplies or chooses the Staff member's replacement PIN;
+- reset requires an idempotency key and durable replay evidence; same key + same request is safe to retry, while replay must never re-disclose the temporary PIN;
+- same key + different target/fingerprint is a conflict;
+- PIN verifier material remains salted/peppered; plaintext temporary PIN is never persisted in D1 receipts or audit;
+- reset, session revocation, audit evidence, and durable command receipt must commit atomically or fail closed;
+- WFM-STAFF continues to own Staff record/profile semantics; WFM-ONB owns bootstrap/reset/activation credential lifecycle composition;
+- no new public Core ingress, identity system, role semantics, or Cloudflare Access policy is introduced.
+
+The intended BO UX is Staff selection → reset confirmation → one-time temporary PIN reveal/copy state. It must not expose a free-form “set PIN for Staff” field.
+
 ## Staging readiness checkpoint — 2026-08-31
 
-Fresh current-main reconciliation confirms the full v1 implementation is present across Core and Team and has passed the required non-production validation. The staging-readiness audit records no unresolved P0/P1 drift.
+Fresh current-main reconciliation confirmed the full v1 implementation across Core and Team and passed the required non-production validation at that checkpoint. The staging-readiness audit recorded no unresolved P0/P1 drift.
 
-The canonical state is now `IMPLEMENTED` / `STAGING_READY`. This does **not** authorize production migration, deployment, real Staff provisioning, or Cloudflare Access policy changes. `PROD_READY` remains a separate explicit release gate.
+That checkpoint established `IMPLEMENTED` / `STAGING_READY` for v1 only. The 2026-09-02 bounded Staff PIN reset extension supersedes that readiness state until fresh implementation and staging evidence are produced. It never authorized production migration, deployment, real Staff provisioning, or Cloudflare Access policy changes.
 
 ## Implementation checkpoint — 2026-08-26
 
@@ -223,6 +251,10 @@ Private diagnostics carry correlation/request ID and avoid unnecessary PII. Aggr
 - Unauthorized/Founder-escalating attempts are denied server-side.
 - No Notion runtime access and no public Core admin route are introduced.
 - Direct rollout requires normal `PROD_READY` evidence and explicit production promotion; there is no pilot product gate.
+- Authorized BO admin can reset an active Staff-linked user's PIN without supplying the replacement PIN.
+- A successful reset invalidates the prior PIN, revokes active Staff-PIN sessions, returns a temporary PIN only on the winning response, and leaves the credential `ROTATION_REQUIRED`.
+- Replay of the same successful reset never re-discloses the temporary PIN; changed-target replay with the same idempotency key conflicts.
+- Staff must use the existing self-service rotation flow before normal Staff-PIN login resumes.
 
 ## Non-goals
 
@@ -234,6 +266,7 @@ Private diagnostics carry correlation/request ID and avoid unnecessary PII. Aggr
 - scheduling, payroll, compensation, or employment-policy changes;
 - Cloudflare Access provider reconfiguration;
 - creating a Founder StaffMember;
+- Manager/Founder choosing or directly setting another Staff member's official PIN;
 - production deployment as part of implementation merge.
 
 ## Technical Readiness
@@ -249,7 +282,8 @@ Implementation authority is bounded as follows:
 5. Preserve current first-login Cloudflare subject binding rather than adding invitation tokens or another authentication mechanism.
 6. Add Core tests for authorization, zero-role denial, Founder protection, atomic rollback, duplicate email/link, idempotent replay, replay mismatch, concurrency conflict, and later access provisioning.
 7. Add Team OS BO UI only against the new private Core contract; no direct Team D1 mutation.
-8. Direct rollout is permitted only after independent audit, `PROD_READY`, explicit production release, and live verification.
+8. Extend the existing coordinator/receipt model with the bounded Staff PIN reset command; reuse the existing Staff self-rotation endpoint rather than inventing a second activation mechanism.
+9. Direct rollout is permitted only after independent audit, fresh staging evidence for the extension, `PROD_READY`, explicit production release, and live verification.
 
 No unresolved Founder/business decision remains. If implementation uncovers a new product/security semantic not covered here, Implementation agent must stop and return to Founder review.
 
@@ -268,4 +302,4 @@ No unresolved Founder/business decision remains. If implementation uncovers a ne
 
 ## Registry update requirement
 
-Register `workforce-staff-onboarding` as `APPROVED`, foundation review `COMPLETE`, readiness `READY_FOR_IMPLEMENTATION`, with the subordinate runtime handoff referenced by the registry.
+Register `workforce-staff-onboarding` as `APPROVED`, foundation review `COMPLETE`, readiness `IMPLEMENTING` while this bounded extension is under implementation, with the subordinate runtime handoff referenced by the registry.
