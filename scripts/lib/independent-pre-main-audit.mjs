@@ -393,7 +393,8 @@ function countTextualFindings(text) {
     const bracketed = line.match(/\[(P[01])\]/i);
     const lineSeverity = line.match(/^(?:[-*+]\s*|#{1,6}\s*)?(?:\*{1,2})?(P[01])(?:\*{1,2})?(?=(?:\s*[:-]\s*|\s+(?!\/)\S))/i);
     const inlineSeverity = line.match(/\bunresolved\s+(P[01])\b(?!\s*\/)|\bfinding\s+(P[01])\b(?=\s*[:—-]|\s+\S)|\bseverity\s*:\s*(P[01])\b/i);
-    const severity = (bracketed?.[1] ?? lineSeverity?.[1] ?? inlineSeverity?.slice(1).find(Boolean))?.toUpperCase();
+    const predicateSeverity = line.match(/\b(?:is|remains|rated|classified(?:\s+as)?|treated\s+as)\s+(?:still\s+)?(?:an?\s+)?(P[01])\b(?!\s*\/)/i);
+    const severity = (bracketed?.[1] ?? lineSeverity?.[1] ?? inlineSeverity?.slice(1).find(Boolean) ?? predicateSeverity?.[1])?.toUpperCase();
     if (severity === "P0") counts.p0 += 1;
     if (severity === "P1") counts.p1 += 1;
   }
