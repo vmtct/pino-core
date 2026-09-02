@@ -67,6 +67,21 @@ test("audit result parser fails closed on malformed or contradictory output", ()
   );
 });
 
+test("native Codex review JSON produces bounded PASS/HOLD without trusting embedded examples", () => {
+  const clean = { findings: [], overall_correctness: "patch is correct", overall_explanation: "No blocking findings.", overall_confidence_score: 0.98 };
+  assert.deepEqual(parseAuditResult(JSON.stringify(clean)), { verdict: "PASS", p0: 0, p1: 0, summary: "No blocking findings." });
+
+  const p1 = { findings: [{ title: "[P1] auth bypass remains", body: "proof", confidence_score: 0.99, priority: 1 }], overall_correctness: "patch is incorrect", overall_explanation: "One blocker remains.", overall_confidence_score: 0.99 };
+  assert.deepEqual(parseAuditResult(JSON.stringify(p1)), { verdict: "HOLD", p0: 0, p1: 1, summary: "One blocker remains." });
+
+  const p2 = { findings: [{ title: "[P2] minor issue", body: "non-blocking", confidence_score: 0.9, priority: 2 }], overall_correctness: "patch is incorrect", overall_explanation: "Only non-blocking findings remain.", overall_confidence_score: 0.9 };
+  assert.deepEqual(parseAuditResult(JSON.stringify(p2)), { verdict: "PASS", p0: 0, p1: 0, summary: "Only non-blocking findings remain." });
+
+  assert.throws(() => parseAuditResult(JSON.stringify({ ...clean, overall_correctness: "patch is incorrect" })), /contradicts overall_correctness/);
+  assert.throws(() => parseAuditResult(JSON.stringify({ ...p1, findings: [{ ...p1.findings[0], priority: 2 }] })), /priority contradicts/);
+  assert.throws(() => parseAuditResult(`example source\n${JSON.stringify(clean)}`), /malformed|explicit PASS\/HOLD/);
+});
+
 test("structured PASS cannot override textual P0/P1 findings", () => {
   for (const finding of [
     '- [P1] auth bypass remains',

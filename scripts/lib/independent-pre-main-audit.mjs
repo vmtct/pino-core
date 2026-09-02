@@ -187,6 +187,8 @@ export function parseAuditResult(text) {
   const lines = nonEmptyLines(finalMessage);
   const machine = parseFinalTaggedJson(finalMessage, "AUDIT_RESULT_JSON", { required: false });
   if (machine) return validateStructuredAuditResult(machine, lines.slice(0, -1).join("\n"));
+  const nativeCodex = parseNativeCodexReviewResult(finalMessage);
+  if (nativeCodex) return nativeCodex;
   const { p0, p1 } = countTextualFindings(finalMessage);
   if (p0 > 0 || p1 > 0) return { verdict: "HOLD", p0, p1, summary: firstSummaryLine(finalMessage) };
   if (/^(?:no findings\.?|no unresolved p0\/p1(?: findings)?\.?|audit pass(?:ed)?(?: no p0\/p1)?\.?)$/im.test(finalMessage.trim())) {
@@ -204,6 +206,37 @@ export function parseManualAuditResult(text, expected) {
   }
   const result = parseTaggedJsonLine(lines.at(-1), "AUDIT_RESULT_JSON");
   return validateStructuredAuditResult(result, lines.slice(0, -2).join("\n"));
+}
+
+function parseNativeCodexReviewResult(text) {
+  const raw = String(text ?? "").trim();
+  if (!raw.startsWith("{") || !raw.endsWith("}")) return null;
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch { return null; }
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") return null;
+  if (!("findings" in parsed) && !("overall_correctness" in parsed)) return null;
+  if (!Array.isArray(parsed.findings)) throw new Error("Native Codex review findings must be an array");
+  const correctness = String(parsed.overall_correctness ?? "").trim().toLowerCase();
+  if (!["patch is correct", "patch is incorrect"].includes(correctness)) throw new Error("Native Codex review overall_correctness is invalid");
+
+  let p0 = 0;
+  let p1 = 0;
+  for (const finding of parsed.findings) {
+    if (!finding || Array.isArray(finding) || typeof finding !== "object") throw new Error("Native Codex review finding is invalid");
+    const title = String(finding.title ?? "").trim();
+    const titlePriority = title.match(/^\[P([0-3])\]/i)?.[1];
+    const numericPriority = Number.isInteger(finding.priority) && finding.priority >= 0 && finding.priority <= 3 ? finding.priority : null;
+    const severity = titlePriority == null ? numericPriority : Number(titlePriority);
+    if (severity == null) throw new Error("Native Codex review finding lacks a valid priority");
+    if (numericPriority != null && titlePriority != null && numericPriority !== Number(titlePriority)) throw new Error("Native Codex review finding priority contradicts its title");
+    if (severity === 0) p0 += 1;
+    if (severity === 1) p1 += 1;
+  }
+
+  if (parsed.findings.length === 0 && correctness !== "patch is correct") throw new Error("Native Codex clean review contradicts overall_correctness");
+  if (parsed.findings.length > 0 && correctness === "patch is correct") throw new Error("Native Codex findings contradict overall_correctness");
+  const summary = String(parsed.overall_explanation ?? "").trim() || (p0 > 0 || p1 > 0 ? "Native Codex review found unresolved P0/P1 findings." : "Native Codex review found no unresolved P0/P1 findings.");
+  return { verdict: p0 > 0 || p1 > 0 ? "HOLD" : "PASS", p0, p1, summary };
 }
 
 export function collectGitHubManualAuditResults(comments, expectedContexts, { reviewerLogin, prAuthorLogin, candidateAuthorLogins = [], unresolvedCandidateAuthorCount = 0, allowedAssociations = TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS } = {}) {
