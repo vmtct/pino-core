@@ -7,13 +7,13 @@
   "repositories": {
     "pino-core": {
       "branch": "feat/psp-piano-f1-repertoire-access",
-      "headSha": "4059c027016e76b74abada1810e87e92bf758126",
+      "headSha": "3c8016da2867c636960508674083f309ed93bc7b",
       "mainSha": "cf4d0e9d925b77a68bd56dd6d0e8754722a7c936",
       "baseMainSha": "cf4d0e9d925b77a68bd56dd6d0e8754722a7c936"
     },
     "pino-team-os": {
       "branch": "feat/psp-piano-f1-repertoire-access-bo",
-      "headSha": "94562760168b3c0b22a69243bad1601074df9ee7",
+      "headSha": "972a589bfba43c1da5b77608d633317f562be7d8",
       "mainSha": "ab922b1c0c430365c8fc314f7db6f451840ce872",
       "baseMainSha": "ab922b1c0c430365c8fc314f7db6f451840ce872"
     },
@@ -53,21 +53,21 @@
       "type": "quality",
       "ref": "PSP-PIANO/F1-CORE exact-source validation PASS after audit fixes and PLT-TOS governance restack: source-agnostic MEMBER DTO, cross-authority Practice discovery, revoke provenance serialization, lint/typecheck, feature governance (46 features / 69 governance tests), module/runtime checks, migrations, greenfield rebase, and full regressions",
       "repo": "pino-core",
-      "sourceSha": "4059c027016e76b74abada1810e87e92bf758126"
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
     },
     {
       "gate": "local",
       "type": "migration",
       "ref": "Migration portability PASS (64 migrations); fresh 0001..0064 and representative upgrade paths PASS through Piano Practice F1 repertoire access",
       "repo": "pino-core",
-      "sourceSha": "4059c027016e76b74abada1810e87e92bf758126"
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
     },
     {
       "gate": "local",
       "type": "full-suite",
       "ref": "npm run verify: PASS; npm test PASS (109 files / 787 tests)",
       "repo": "pino-core",
-      "sourceSha": "4059c027016e76b74abada1810e87e92bf758126"
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
     },
     {
       "gate": "f0.local",
@@ -98,7 +98,21 @@
       "type": "current-main-reconcile",
       "ref": "Post-WFM/PLT-TOS current-main reconcile preserves F1 runtime semantics while serializing feature-governance 28→29, schema 5→6, auth 6→7, workforce=3; Core runtime source remains 4059c027 and downstream consumers require exact-current-main revalidation before merge",
       "repo": "pino-core",
-      "sourceSha": "4059c027016e76b74abada1810e87e92bf758126"
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
+    },
+    {
+      "gate": "local",
+      "type": "exact-head-ci",
+      "ref": "Current-main composed Core F1 source exact-head GitHub CI run 33606341286 SUCCESS; runtime/migration/test F1 blobs are byte-identical to independently audited source 4059c027",
+      "repo": "pino-core",
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
+    },
+    {
+      "gate": "local",
+      "type": "bo-current-main-reconcile",
+      "ref": "Team F1 current-main reconcile 972a589: typecheck PASS; focused BO read/write/host 44/44 PASS; production build PASS; PR Validation and Workers build SUCCESS",
+      "repo": "pino-team-os",
+      "sourceSha": "972a589bfba43c1da5b77608d633317f562be7d8"
     }
   ],
   "nextGate": "PRE_MAIN_AUDIT",
@@ -146,7 +160,7 @@
       "surface": "pino-core",
       "status": "PASS",
       "repo": "vmtct/pino-core",
-      "candidateSha": "4059c027016e76b74abada1810e87e92bf758126",
+      "candidateSha": "3c8016da2867c636960508674083f309ed93bc7b",
       "mergeState": "OPEN",
       "prNumber": 462
     },
@@ -156,7 +170,7 @@
       "status": "PASS",
       "repo": "vmtct/pino-team-os",
       "prNumber": 272,
-      "candidateSha": "94562760168b3c0b22a69243bad1601074df9ee7",
+      "candidateSha": "972a589bfba43c1da5b77608d633317f562be7d8",
       "mergeState": "OPEN"
     },
     "f1PinerAccess": {
