@@ -15,13 +15,17 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AUDIT_RISKS,
+  DURABLE_HOLD_STATUS_MARKER,
   buildAuditPrompt,
+  buildDurableHoldStatus,
   buildManualAuditContext,
   buildManualAuditPrompt,
   classifyCodexExecutionFailure,
+  collectDurableGitHubHoldResults,
   collectGitHubManualAuditResults,
   inferAuditRisk,
   isCanonicalMainRef,
+  mergeGitHubManualAuditResults,
   missingCanonicalAuthorityPaths,
   normalizePreMainEntrySnapshot,
   normalizeReviewerMode,
@@ -265,7 +269,7 @@ if (prCommentMode) {
   const hold = passKinds.map((passKind) => githubManualResults.get(passKind)).find((result) => result?.verdict === "HOLD");
   if (hold) {
     const logPath = join(auditRoot, `manual-pr-result-${hold.passKind.toLowerCase()}-hold.log`);
-    writeFileSync(logPath, hold.body);
+    writeFileSync(logPath, githubManualResultEvidence(hold));
     logPaths.push(logPath);
     const { body, ...result } = hold;
     passResults.push({ ...result, logPath });
@@ -277,7 +281,7 @@ for (const [index, passKind] of passKinds.entries()) {
   const githubResult = githubManualResults.get(passKind);
   if (githubResult) {
     const logPath = join(auditRoot, `manual-pr-result-${index + 1}-${passKind.toLowerCase()}.log`);
-    writeFileSync(logPath, githubResult.body);
+    writeFileSync(logPath, githubManualResultEvidence(githubResult));
     logPaths.push(logPath);
     const { body, ...result } = githubResult;
     passResults.push({ ...result, logPath });
@@ -583,6 +587,11 @@ function resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainS
   return { repoFullName, prNumber: pr.number, prUrl: pr.url, headSha: pr.headRefOid, baseSha: pr.baseRefOid, prAuthorLogin: pr.author?.login ?? null, candidateAuthorLogins, unresolvedCandidateAuthorCount };
 }
 
+function githubManualResultEvidence(result) {
+  if (typeof result?.body === "string" && result.body.trim()) return result.body;
+  return `${DURABLE_HOLD_STATUS_MARKER}\n${JSON.stringify(result, null, 2)}\n`;
+}
+
 function fetchPullRequestComments(prTransport) {
   const endpoint = `repos/${prTransport.repoFullName}/issues/${prTransport.prNumber}/comments`;
   const result = spawnSync("gh", ["api", endpoint, "--paginate", "--slurp"], { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024 });
@@ -590,11 +599,45 @@ function fetchPullRequestComments(prTransport) {
   try { return JSON.parse(result.stdout).flat(); } catch (error) { fail(`PR audit comments are not valid JSON: ${error.message}`); }
 }
 
+function fetchCommitStatuses(prTransport) {
+  const endpoint = `repos/${prTransport.repoFullName}/commits/${prTransport.headSha}/statuses`;
+  const result = spawnSync("gh", ["api", endpoint, "--paginate", "--slurp"], { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024 });
+  if (result.error || result.status !== 0) fail(`Failed to fetch durable PRE-MAIN HOLD statuses: ${result.stderr || result.error?.message || "unknown error"}`);
+  try { return JSON.parse(result.stdout).flat(); } catch (error) { fail(`Commit statuses are not valid JSON: ${error.message}`); }
+}
+
+function persistGitHubManualHoldAnchors({ prTransport, expectedContexts, commentResults, statuses }) {
+  const currentStatuses = [...(statuses ?? [])];
+  for (const result of commentResults.values()) {
+    if (result.verdict !== "HOLD") continue;
+    const expected = expectedContexts.find((context) => context.passKind === result.passKind);
+    if (!expected) fail(`Accepted manual HOLD has no expected audit context for ${result.passKind}`);
+    const anchor = buildDurableHoldStatus(expected, result);
+    const alreadyAnchored = currentStatuses.some((status) => String(status?.context ?? "") === anchor.context
+      && ["failure", "error"].includes(String(status?.state ?? "").toLowerCase())
+      && String(status?.description ?? "").startsWith(DURABLE_HOLD_STATUS_MARKER));
+    if (alreadyAnchored) continue;
+    const endpoint = `repos/${prTransport.repoFullName}/statuses/${prTransport.headSha}`;
+    const payload = { state: anchor.state, context: anchor.context, description: anchor.description };
+    if (anchor.target_url) payload.target_url = anchor.target_url;
+    const created = spawnSync("gh", ["api", "-X", "POST", endpoint, "--input", "-"], {
+      input: JSON.stringify(payload), encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024,
+    });
+    if (created.error || created.status !== 0) fail(`Failed to persist accepted PRE-MAIN HOLD durably: ${created.stderr || created.error?.message || "unknown error"}`);
+    try { currentStatuses.unshift(JSON.parse(created.stdout)); } catch (error) { fail(`Created durable HOLD status is not valid JSON: ${error.message}`); }
+  }
+  return currentStatuses;
+}
+
 function pollGitHubManualAuditResults({ prTransport, expectedContexts, manualReviewerLogin, timeoutMs }) {
   const deadline = Date.now() + Math.max(0, timeoutMs);
   let results = new Map();
   do {
-    results = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins, unresolvedCandidateAuthorCount: prTransport.unresolvedCandidateAuthorCount });
+    const commentResults = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins, unresolvedCandidateAuthorCount: prTransport.unresolvedCandidateAuthorCount });
+    let statuses = fetchCommitStatuses(prTransport);
+    statuses = persistGitHubManualHoldAnchors({ prTransport, expectedContexts, commentResults, statuses });
+    const durableHolds = collectDurableGitHubHoldResults(statuses, expectedContexts);
+    results = mergeGitHubManualAuditResults(commentResults, durableHolds);
     const values = [...results.values()];
     if (values.some((item) => item.verdict === "HOLD") || results.size === expectedContexts.length) return results;
     if (Date.now() >= deadline) return results;

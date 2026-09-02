@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 const CRITICAL_PATH_PATTERNS = [
   /^migrations\//i,
   /(^|\/)(auth|authentication|access-control|permission|permissions|policy)(\/|\.|-)/i,
@@ -25,6 +27,7 @@ const ELEVATED_PATH_PATTERNS = [
 export const AUDIT_RISKS = Object.freeze(["STANDARD", "ELEVATED", "CRITICAL"]);
 export const REVIEWER_MODES = Object.freeze(["AUTO", "CODEX", "MANUAL"]);
 export const MANUAL_AUDIT_COMMENT_MARKER = "PINO_PRE_MAIN_AUDIT_V1";
+export const DURABLE_HOLD_STATUS_MARKER = "PINO_PRE_MAIN_HOLD_V1";
 export const TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS = Object.freeze(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 export function normalizeGitHubLogin(value) {
@@ -241,6 +244,62 @@ export function collectGitHubManualAuditResults(comments, expectedContexts, { re
       if (candidate.verdict === "HOLD" || (candidate.githubCommentId ?? 0) > (previous.githubCommentId ?? 0)) results.set(passKind, candidate);
     }
   }
+  return results;
+}
+
+export function durableHoldStatusContext(expected) {
+  const context = buildManualAuditContext(expected);
+  const digest = createHash("sha256").update(JSON.stringify(context)).digest("hex");
+  return `pino/pre-main-hold/${String(context.passKind).toLowerCase()}/${digest.slice(0, 32)}`;
+}
+
+export function buildDurableHoldStatus(expected, result) {
+  if (result?.verdict !== "HOLD") throw new Error("Only accepted HOLD results may create durable HOLD status anchors");
+  const p0 = Number.isInteger(result.p0) && result.p0 >= 0 ? result.p0 : 0;
+  const p1 = Number.isInteger(result.p1) && result.p1 >= 0 ? result.p1 : 0;
+  const commentId = Number(result.githubCommentId ?? 0) || 0;
+  const reviewer = normalizeGitHubLogin(result.githubAuthor) ?? "unknown";
+  return {
+    state: "failure",
+    context: durableHoldStatusContext(expected),
+    description: `${DURABLE_HOLD_STATUS_MARKER} p0=${p0} p1=${p1} comment=${commentId || "n/a"} reviewer=${reviewer}`,
+    target_url: result.githubUrl ?? null,
+  };
+}
+
+export function collectDurableGitHubHoldResults(statuses, expectedContexts) {
+  const results = new Map();
+  for (const expected of expectedContexts ?? []) {
+    const statusContext = durableHoldStatusContext(expected);
+    const anchor = (statuses ?? []).find((status) => {
+      const state = String(status?.state ?? "").toLowerCase();
+      return String(status?.context ?? "") === statusContext
+        && ["failure", "error"].includes(state)
+        && String(status?.description ?? "").startsWith(DURABLE_HOLD_STATUS_MARKER);
+    });
+    if (!anchor) continue;
+    const counts = String(anchor.description ?? "").match(/\bp0=(\d+)\s+p1=(\d+)\b/i);
+    const p0 = counts ? Number(counts[1]) : 0;
+    const p1 = counts ? Number(counts[2]) : 1;
+    results.set(expected.passKind, {
+      passKind: expected.passKind,
+      reviewer: "MANUAL_CHATGPT_GITHUB_DURABLE_HOLD",
+      verdict: "HOLD",
+      p0,
+      p1,
+      summary: "A previously accepted exact-context HOLD is durably anchored on this candidate SHA.",
+      githubStatusId: Number(anchor?.id ?? 0) || null,
+      githubStatusContext: statusContext,
+      githubStatusCreatedAt: anchor?.created_at ?? null,
+      githubUrl: anchor?.target_url ?? null,
+    });
+  }
+  return results;
+}
+
+export function mergeGitHubManualAuditResults(commentResults, durableHoldResults) {
+  const results = new Map(commentResults ?? []);
+  for (const [passKind, hold] of durableHoldResults ?? []) results.set(passKind, hold);
   return results;
 }
 

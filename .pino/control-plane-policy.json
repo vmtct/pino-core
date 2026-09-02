@@ -67,6 +67,7 @@
           "COLLABORATOR"
         ],
         "holdDominatesSameContext": true,
+        "acceptedHoldPersistence": "APPEND_ONLY_COMMIT_STATUS",
         "requireNonCandidateAuthors": true,
         "requireResolvedCandidateAuthors": true
       },

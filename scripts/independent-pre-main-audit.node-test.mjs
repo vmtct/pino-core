@@ -3,11 +3,15 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import {
   buildAuditPrompt,
+  buildDurableHoldStatus,
   buildManualAuditContext,
   buildManualAuditPrompt,
   classifyCodexExecutionFailure,
+  collectDurableGitHubHoldResults,
   collectGitHubManualAuditResults,
+  durableHoldStatusContext,
   inferAuditRisk,
+  mergeGitHubManualAuditResults,
   missingCanonicalAuthorityPaths,
   normalizePreMainEntrySnapshot,
   normalizeReviewerMode,
@@ -205,6 +209,36 @@ test("PR comment ingestion accepts only bound trusted non-author evidence and HO
   assert.equal(collectGitHubManualAuditResults(malformedBot, [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder" }).size, 0);
   assert.equal(collectGitHubManualAuditResults(comments, [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["builder"], unresolvedCandidateAuthorCount: 1 }).size, 0);
 });
+
+test("accepted exact-context HOLD remains blocking after the same GitHub comment is edited to PASS", () => {
+  const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), risk: "CRITICAL", passKind: "CONTRACT", sourcePatchId: "patch", entryFingerprint: "entry" };
+  const ctx = buildManualAuditContext(base);
+  const body = (verdict, p1, summary) => MANUAL_AUDIT_COMMENT_MARKER + "\nreview\nMANUAL_AUDIT_CONTEXT_JSON: " + JSON.stringify(ctx) + "\nAUDIT_RESULT_JSON: " + JSON.stringify({ verdict, p0: 0, p1, summary });
+  const holdComment = { id: 42, user: { login: "reviewer-a" }, author_association: "COLLABORATOR", body: body("HOLD", 1, "blocker"), html_url: "https://github.test/comment/42" };
+  const accepted = collectGitHubManualAuditResults([holdComment], [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["builder"] });
+  assert.equal(accepted.get("CONTRACT").verdict, "HOLD");
+  const anchor = buildDurableHoldStatus(ctx, accepted.get("CONTRACT"));
+  assert.equal(anchor.context, durableHoldStatusContext(ctx));
+  assert.notEqual(anchor.context, durableHoldStatusContext({ ...ctx, mainSha: "c".repeat(40) }));
+
+  const editedComment = { ...holdComment, body: body("PASS", 0, "edited pass") };
+  const mutableOnly = collectGitHubManualAuditResults([editedComment], [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["builder"] });
+  assert.equal(mutableOnly.get("CONTRACT").verdict, "PASS");
+  const durable = collectDurableGitHubHoldResults([{ id: 99, ...anchor, created_at: "2026-09-02T00:00:00Z" }], [ctx]);
+  const merged = mergeGitHubManualAuditResults(mutableOnly, durable);
+  assert.equal(merged.get("CONTRACT").verdict, "HOLD");
+  assert.equal(merged.get("CONTRACT").p1, 1);
+  assert.equal(merged.get("CONTRACT").githubStatusId, 99);
+});
+
+test("PR-comment transport persists accepted HOLD before relying on mutable comment state", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.match(source, /commits\/\$\{prTransport\.headSha\}\/statuses/);
+  assert.match(source, /statuses\/\$\{prTransport\.headSha\}/);
+  assert.match(source, /persistGitHubManualHoldAnchors\([\s\S]*collectDurableGitHubHoldResults/);
+  assert.match(source, /writeFileSync\(logPath, githubManualResultEvidence\(/);
+});
+
 test("audit prompt explains synthetic exact-diff semantics and machine verdict", () => {
   const prompt = buildAuditPrompt({
     repoName: "pino-team-os",
