@@ -85,15 +85,17 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
     const officialPin = onboard.initialPin === "135790" ? "246810" : "135790";
     await pins.rotateOwn(context(), cloudflarePrincipal, { currentPin: onboard.initialPin!, pin: officialPin });
     const oldSession = await pins.login(context(), { loginIdentifier: email, pin: officialPin });
+    const manager = await createAdminActor(createCanonicalId<"center">());
+    const resetService = new StaffOnboardingService(db, undefined, TEST_STAFF_PIN_PEPPER);
     const command: StaffOnboardingCommand = { commandType: "RESET_STAFF_PIN", idempotencyKey: key(), userId: onboard.userId! };
-    const reset = await execute(command);
+    const reset = await resetService.execute(manager.context, manager.principal, command);
     expect(reset).toMatchObject({ commandType: "RESET_STAFF_PIN", staffMemberId: onboard.staffMemberId, userId: onboard.userId, assignmentIds: [], accessState: "PIN_RESET_REQUIRED", staffPinState: "ROTATION_REQUIRED" });
     expect(reset.initialPin).toMatch(/^\d{6}$/);
     expect(reset.initialPin).not.toBe(officialPin);
     await expect(pins.login(context(), { loginIdentifier: email, pin: officialPin })).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_INVALID_CREDENTIALS" });
     await expect(pins.resolve(oldSession.token)).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_SESSION_INVALID" });
     await expect(pins.login(context(), { loginIdentifier: email, pin: reset.initialPin! })).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_ROTATION_REQUIRED" });
-    const replay = await execute(command);
+    const replay = await resetService.execute(manager.context, manager.principal, command);
     expect(replay).not.toHaveProperty("initialPin");
     expect(replay.staffPinState).toBe("ROTATION_REQUIRED");
     expect(await auditCount("ACCESS_STAFF_PIN_RESET", onboard.userId!)).toBe(1);
@@ -102,7 +104,16 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
     await pins.rotateOwn(context(), cloudflarePrincipal, { currentPin: reset.initialPin!, pin: nextOfficialPin });
     await expect(pins.login(context(), { loginIdentifier: email, pin: reset.initialPin! })).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_INVALID_CREDENTIALS" });
     expect((await pins.login(context(), { loginIdentifier: email, pin: nextOfficialPin })).principal.userId).toBe(onboard.userId);
-    expect((await execute(command)).staffPinState).toBe("ACTIVE");
+    expect((await resetService.execute(manager.context, manager.principal, command)).staffPinState).toBe("ACTIVE");
+  });
+
+  it("rejects Manager reset for an effective Founder target", async () => {
+    const onboard = await execute(withAccess(key(), uniqueEmail("pin-reset-founder"), [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]));
+    const founderRole = await db.prepare(`SELECT id FROM access_roles WHERE role_key='founder'`).first<{ id: string }>();
+    await access.assignRole(context(), founder, { userId: onboard.userId!, roleId: parseCanonicalId<"access_role">(founderRole!.id), scopeType: "GLOBAL", scopeId: null });
+    const manager = await createAdminActor(createCanonicalId<"center">());
+    const command: StaffOnboardingCommand = { commandType: "RESET_STAFF_PIN", idempotencyKey: key(), userId: onboard.userId! };
+    await expect(new StaffOnboardingService(db, undefined, TEST_STAFF_PIN_PEPPER).execute(manager.context, manager.principal, command)).rejects.toMatchObject({ code: "ACCESS_PROTECTED_FOUNDER" });
   });
 
   it("discloses a reset PIN once under same-key concurrency", async () => {
