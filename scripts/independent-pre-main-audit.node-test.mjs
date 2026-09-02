@@ -80,6 +80,8 @@ test("native Codex review JSON produces bounded PASS/HOLD without trusting embed
   assert.deepEqual(parseAuditResult(JSON.stringify(p2)), { verdict: "PASS", p0: 0, p1: 0, summary: "Only non-blocking findings remain." });
 
   assert.throws(() => parseAuditResult(JSON.stringify({ ...clean, overall_correctness: "patch is incorrect" })), /contradicts overall_correctness/);
+  assert.throws(() => parseAuditResult(JSON.stringify({ ...clean, overall_explanation: "[P1] Authorization bypass remains." })), /under-reports P0\/P1/);
+  assert.throws(() => parseAuditResult(JSON.stringify({ ...p1, overall_explanation: "[P1] first blocker remains\n[P1] second blocker remains" })), /under-reports P0\/P1/);
   assert.throws(() => parseAuditResult(JSON.stringify({ ...p1, findings: [{ ...p1.findings[0], priority: 2 }] })), /priority contradicts/);
   assert.throws(() => parseAuditResult(`example source\n${JSON.stringify(clean)}`), /malformed|explicit PASS\/HOLD/);
 });
