@@ -38,49 +38,63 @@
       "type": "quality",
       "ref": "npm run verify: PASS including lint, typecheck, governance, migration portability, greenfield upgrades, module/runtime config, operator compatibility and full Vitest suite",
       "repo": "pino-core",
-      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
+      "historicalSourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     },
     {
       "gate": "f1Profiles.local",
       "type": "focused-tests",
       "ref": "Shared Learning Syllabus F0+F1 catalog/access/audit/profile substrate PASS (4 files / 23 tests), including missing-adapter fail-closed, adapter-finalization rollback, and concurrent publish losing-adapter rollback",
       "repo": "pino-core",
-      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
+      "historicalSourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     },
     {
       "gate": "f1Profiles.local",
       "type": "full-suite",
       "ref": "npm test via npm run verify: PASS (110 files / 806 tests)",
       "repo": "pino-core",
-      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
+      "historicalSourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     },
     {
       "gate": "f1Profiles.local",
       "type": "migration",
       "ref": "65 migrations portable; fresh 0001..0065 and populated F0 Syllabus upgrade PASS with foreign_key_check=0 and no temporary-table references",
       "repo": "pino-core",
-      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
+      "historicalSourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     },
     {
       "gate": "f1Profiles.local",
       "type": "governance",
       "ref": "Feature governance PASS (46 registered features; 75 governance tests); exact-base reconcile PASS through main 58b9e09 with schema contract epoch 6 -> 7",
       "repo": "pino-core",
-      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
+      "historicalSourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     },
     {
       "gate": "main",
       "type": "merged-f1-profiles",
       "ref": "Core PR #477 merged exact audited candidate 07dd2dca6769b09ee7dcfd0800605dbc8452a19e as e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f; F1 profile substrate is present in canonical main ancestry.",
       "repo": "pino-core",
-      "sourceSha": "e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f"
+      "historicalSourceSha": "e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f"
     },
     {
       "gate": "main",
       "type": "pre-main-audit-ci",
       "ref": "PR #477 exact-head CI SUCCESS (run 33619735847) and independent PRE-MAIN AUDIT_PASS_NO_P0_P1 with P0=0/P1=0 on candidate 07dd2dca6769b09ee7dcfd0800605dbc8452a19e.",
       "repo": "pino-core",
-      "sourceSha": "07dd2dca6769b09ee7dcfd0800605dbc8452a19e"
+      "historicalSourceSha": "07dd2dca6769b09ee7dcfd0800605dbc8452a19e"
+    },
+    {
+      "gate": "local",
+      "type": "post-merge-reconcile-verify",
+      "ref": "Post-merge F1 reconcile candidate 16a437f02a1b2944564b00ac2cef6d87c1db4ec7: exact-head CI SUCCESS (run 33623810820) and fresh independent AUDIT_PASS_NO_P0_P1, P0=0/P1=0; runtime tree remains the already-audited PR #477 merge tree while this packet changes governance/checkpoint state only.",
+      "repo": "pino-core",
+      "sourceSha": "16a437f02a1b2944564b00ac2cef6d87c1db4ec7"
+    },
+    {
+      "gate": "main",
+      "type": "post-merge-reconcile-merge-readiness",
+      "ref": "PR #481 exact candidate 16a437f02a1b2944564b00ac2cef6d87c1db4ec7 is CLEAN + MERGEABLE against audited main e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f; exact-head CI SUCCESS and independent packet audit PASS. Final checkpoint-only refresh does not alter runtime/governance semantics.",
+      "repo": "pino-core",
+      "sourceSha": "16a437f02a1b2944564b00ac2cef6d87c1db4ec7"
     }
   ],
   "nextGate": "CONSUMER_HANDOFFS_SEPARATELY_GOVERNED",
