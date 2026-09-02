@@ -138,7 +138,7 @@ COMPLETE at requirements level. Stable failures must cover incompatible Path, st
 
 ## Technical Readiness
 
-`APPROVED_NOT_IMPLEMENTATION_READY`. The ArtChitect content shape and foundation boundary are approved, but runtime handoff remains blocked until `PLT-SYLLABUS` reaches the required runtime state, and `PSP-LP-SYL` remains the separate Little Piner owner.
+`APPROVED_NOT_IMPLEMENTATION_READY`. The ArtChitect content shape and foundation boundary are approved. Runtime handoff remains blocked until `PLT-SYLLABUS/F1-PROFILES` is locally integrated and the Art-specific payload/authoring/read adapters are frozen. `PSP-LP-SYL` remains the separate Little Piner owner.
 
 ## Related
 
