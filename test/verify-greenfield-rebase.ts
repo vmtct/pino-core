@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0064_piano_repertoire_access_grants.sql");
+assert.equal(migrationNames.at(-1), "0065_shared_learning_syllabus_profiles_f1.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -14,6 +14,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 
 verifyFreshChain();
 verifySharedLearningSyllabusUpgrade();
+verifySharedLearningSyllabusProfilesF1Upgrade();
 verifyStaffPinRotationUpgrade();
 verifyRitualPermissionRegistryReconcile();
 verifyCompanionReadinessResourceUpgrade();
@@ -26,7 +27,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0064 and representative upgrade paths through Piano Practice F1 repertoire access and F0, shared Learning Syllabus catalog, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0065 and representative upgrade paths through Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifySharedLearningSyllabusUpgrade() {
   const db = new DatabaseSync(":memory:");
@@ -37,6 +38,24 @@ function verifySharedLearningSyllabusUpgrade() {
   db.exec(requiredMigration("0061_shared_learning_syllabus_catalog.sql"));
   assert.equal((db.prepare("SELECT title FROM syllabi WHERE id=?").get(legacyId) as { title: string }).title, "Legacy remains");
   assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='learning_syllabi'").get());
+  db.close();
+}
+
+function verifySharedLearningSyllabusProfilesF1Upgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0064_piano_repertoire_access_grants.sql")) db.exec(requiredMigration(name));
+  const id=(n:number)=>`00000000-0000-7000-8000-${String(n).padStart(12,"0")}`;
+  const at="2026-09-02T00:00:00.000Z",user=id(964001),path=id(964002),syllabus=id(964003),version=id(964004);
+  db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(user,at,at);
+  db.prepare("INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,'F1 Upgrade Path','ACTIVE',?,?,1)").run(path,"f1-upgrade-path",at,at);
+  db.prepare("INSERT INTO learning_syllabi(id,owner_type,owner_id,code,lifecycle,revision,created_by_user_id,created_at) VALUES(?,'HOUSE_PATH',?,?,'ACTIVE',1,?,?)").run(syllabus,path,"f1-preserved",user,at);
+  db.prepare("INSERT INTO learning_syllabus_versions(id,syllabus_id,version_number,state,title,tags_json,revision,created_by_user_id,created_at,updated_at) VALUES(?,?,1,'DRAFT','Preserved','[]',1,?,?,?)").run(version,syllabus,user,at,at);
+  db.exec(requiredMigration("0065_shared_learning_syllabus_profiles_f1.sql"));
+  assert.deepEqual({...db.prepare("SELECT owner_type ownerType,owner_id ownerId,code FROM learning_syllabi WHERE id=?").get(syllabus) as object},{ownerType:"HOUSE_PATH",ownerId:path,code:"f1-preserved"});
+  assert.equal((db.prepare("SELECT syllabus_id syllabusId FROM learning_syllabus_versions WHERE id=?").get(version) as {syllabusId:string}).syllabusId,syllabus);
+  assert.equal((db.prepare("SELECT COUNT(*) count FROM learning_curriculum_path_mappings").get() as {count:number}).count,2);
+  assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
+  assert.equal((db.prepare("SELECT COUNT(*) count FROM sqlite_master WHERE sql LIKE '%learning_syllabi_f1%'").get() as {count:number}).count,0);
   db.close();
 }
 

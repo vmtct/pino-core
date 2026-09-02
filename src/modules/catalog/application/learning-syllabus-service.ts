@@ -9,20 +9,46 @@ import { findToppiProgramById, TOPPI_PROGRAM_DEFINITIONS } from "../../toppi/dom
 import { MediaAssetService } from "../../media/application/media-asset-service";
 import type {
   LearningSyllabus, LearningSyllabusDraftInput, LearningSyllabusId, LearningSyllabusOwner,
-  LearningSyllabusVersion, LearningSyllabusVersionId,
+  LearningSyllabusProfileAttachment, LearningSyllabusProfileKind, LearningSyllabusVersion, LearningSyllabusVersionId,
 } from "../domain/shared-learning-syllabus";
 
 interface ReplayEvidence { idempotencyKeyHash: string; requestFingerprint: string }
-interface SyllabusRow { id:string;owner_type:"HOUSE_PATH"|"TOPPI_PROGRAM";owner_id:string;code:string;lifecycle:"ACTIVE"|"ARCHIVED";revision:number;created_by_user_id:string;created_at:string;archived_by_user_id:string|null;archived_at:string|null;archive_reason:string|null }
+interface SyllabusRow { id:string;owner_type:"HOUSE_PATH"|"TOPPI_PROGRAM"|"HOUSE_CURRICULUM";owner_id:string;code:string;lifecycle:"ACTIVE"|"ARCHIVED";revision:number;created_by_user_id:string;created_at:string;archived_by_user_id:string|null;archived_at:string|null;archive_reason:string|null }
 interface VersionRow { id:string;syllabus_id:string;version_number:number;state:"DRAFT"|"PUBLISHED";title:string;short_description:string|null;public_description:string|null;tags_json:string;thumbnail_media_id:string|null;cover_media_id:string|null;source_type:string|null;source_ref:string|null;provenance_json:string|null;revision:number;created_by_user_id:string;created_at:string;updated_at:string;published_by_user_id:string|null;published_at:string|null }
 interface ReceiptRow { request_fingerprint:string;result_json:string }
+interface ProfileAttachmentRow { syllabus_version_id:string;profile_kind:LearningSyllabusProfileKind;state:"DRAFT"|"FROZEN";revision:number;created_by_user_id:string;created_at:string;frozen_by_user_id:string|null;frozen_at:string|null }
 
 export interface LearningSyllabusDetail { syllabus: LearningSyllabus; versions: LearningSyllabusVersion[]; currentDraft: LearningSyllabusVersion|null; latestPublished: LearningSyllabusVersion|null }
 export interface LearningSyllabusSummary { syllabus: LearningSyllabus; currentDraftVersionNumber:number|null; latestPublishedVersionNumber:number|null; latestPublishedTitle:string|null }
-export interface LearningSyllabusOwnerCatalog { housePaths:Array<{id:string;code:string;displayName:string;status:string}>; toppiPrograms:Array<{id:string;code:string}> }
+export interface LearningSyllabusOwnerCatalog { housePaths:Array<{id:string;code:string;displayName:string;status:string}>; houseCurricula:Array<{id:string;code:string;lifecycle:string}>; toppiPrograms:Array<{id:string;code:string}> }
+export interface LearningSyllabusProfilePublicationPlan { statements:D1PreparedStatement[]; auditMetadata:Readonly<Record<string,unknown>>|null }
+export interface LearningSyllabusProfilePublishAdapter { preparePublication(input:{syllabus:LearningSyllabus;version:LearningSyllabusVersion;attachment:LearningSyllabusProfileAttachment}):Promise<LearningSyllabusProfilePublicationPlan> }
+export type LearningSyllabusProfileAdapters = Partial<Record<LearningSyllabusProfileKind,LearningSyllabusProfilePublishAdapter>>;
 export class LearningSyllabusService {
   private readonly media: MediaAssetService;
-  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()) { this.media=new MediaAssetService(db); }
+  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date(),private readonly profileAdapters:LearningSyllabusProfileAdapters={}) { this.media=new MediaAssetService(db); }
+
+  async curriculumOwnerForPath(pathId:CanonicalId<"path_program">):Promise<{id:CanonicalId<"learning_curriculum_owner">;code:string}|null>{
+    const row=await this.db.prepare(`SELECT o.id,o.code FROM learning_curriculum_path_mappings m JOIN learning_curriculum_owners o ON o.id=m.curriculum_owner_id AND o.lifecycle='ACTIVE' WHERE m.path_program_id=?`).bind(pathId).first<{id:string;code:string}>();
+    return row?{id:parseCanonicalId<"learning_curriculum_owner">(row.id),code:row.code}:null;
+  }
+
+  async profileApplicability(owner:LearningSyllabusOwner):Promise<LearningSyllabusProfileKind|null>{
+    if(owner.type==='TOPPI_PROGRAM')return null;
+    if(owner.type==='HOUSE_CURRICULUM'){const row=await this.db.prepare(`SELECT code FROM learning_curriculum_owners WHERE id=? AND lifecycle='ACTIVE'`).bind(owner.id).first<{code:string}>();if(!row)ownerInvalid();return row.code==='little-piner'?'LITTLE_PINER':null;}
+    if(await this.curriculumOwnerForPath(owner.id))ownerInvalid();
+    const row=await this.db.prepare(`SELECT code FROM path_programs WHERE id=? AND status='ACTIVE'`).bind(owner.id).first<{code:string}>();if(!row)ownerInvalid();
+    if(row.code==='artchitect')return'ARTCHITECT';if(row.code==='pianohouse')return'PIANOHOUSE';return null;
+  }
+
+  async profileAttachment(versionId:LearningSyllabusVersionId):Promise<LearningSyllabusProfileAttachment|null>{const row=await this.db.prepare(`SELECT * FROM learning_syllabus_profile_attachments WHERE syllabus_version_id=?`).bind(versionId).first<ProfileAttachmentRow>();return row?mapProfileAttachment(row):null;}
+
+  async createProfileAttachment(versionId:LearningSyllabusVersionId,input:{actorUserId:CanonicalId<"access_user">;profileKind:LearningSyllabusProfileKind}):Promise<LearningSyllabusProfileAttachment>{
+    const existing=await this.profileAttachment(versionId);if(existing){if(existing.profileKind!==input.profileKind)profileKindMismatch();return existing;}
+    const version=await this.requiredVersion(versionId);if(version.state!=='DRAFT')profileImmutable();const syllabus=await this.requiredSyllabus(version.syllabusId),required=await this.profileApplicability(syllabus.owner);if(!required||required!==input.profileKind)profileKindMismatch();const at=this.clock().toISOString();
+    try{await this.db.prepare(`INSERT INTO learning_syllabus_profile_attachments(syllabus_version_id,profile_kind,state,revision,created_by_user_id,created_at) VALUES(?,?,'DRAFT',1,?,?)`).bind(versionId,input.profileKind,input.actorUserId,at).run();}catch(error){mapSyllabusError(error);}
+    return (await this.profileAttachment(versionId))!;
+  }
 
   async createSyllabus(context:RequestContext,input:ReplayEvidence&{actorUserId:CanonicalId<"access_user">;owner:LearningSyllabusOwner;code:string;draft:LearningSyllabusDraftInput}):Promise<LearningSyllabusDetail>{
     validateReplay(input);const replay=await this.replay<{syllabusId:string}>("catalog.learning_syllabus.create",input);if(replay)return this.detail(parseCanonicalId<"learning_syllabus">(replay.syllabusId));
@@ -44,14 +70,16 @@ export class LearningSyllabusService {
 
   async publishSyllabusDraft(context:RequestContext,id:LearningSyllabusId,input:ReplayEvidence&{actorUserId:CanonicalId<"access_user">;expectedRevision:number}):Promise<LearningSyllabusVersion>{
     validateReplay(input);const scope="catalog.learning_syllabus.publish",replayed=await this.replay<{versionId:string}>(scope,input);if(replayed)return this.requiredPublishedVersion(parseCanonicalId<"learning_syllabus_version">(replayed.versionId));
-    const syllabus=await this.requiredSyllabus(id);active(syllabus);const draft=await this.currentDraft(id);if(!draft)publishInvalid();if(draft.revision!==input.expectedRevision)stale();const priorPublished=await this.latestPublished(id),at=this.clock().toISOString();
-    const event=createAuditEvent(context,"catalog.syllabus.version_published","learning_syllabus_version",draft.id,{syllabusId:id,ownerType:syllabus.owner.type,ownerId:syllabus.owner.id,versionNumber:draft.versionNumber,priorPublishedVersionId:priorPublished?.id??null,priorPublishedVersionNumber:priorPublished?.versionNumber??null,beforeVersionState:"DRAFT",resultingVersionState:"PUBLISHED",sourceType:draft.sourceType,sourceRef:draft.sourceRef,provenance:draft.provenance},{type:"user",id:input.actorUserId},at);
-    const statements=[
-      this.db.prepare(`UPDATE learning_syllabus_versions SET state='PUBLISHED',published_by_user_id=?,published_at=?,revision=revision+1,updated_at=? WHERE id=? AND state='DRAFT' AND revision=?`).bind(input.actorUserId,at,at,draft.id,input.expectedRevision),
-      conditionalAudit(this.db,event,`EXISTS(SELECT 1 FROM learning_syllabus_versions WHERE id=? AND state='PUBLISHED' AND published_at=?)`,[draft.id,at]),
-      conditionalReceipt(this.db,scope,input,draft.id,{versionId:draft.id},at,`EXISTS(SELECT 1 FROM learning_syllabus_versions WHERE id=? AND state='PUBLISHED' AND published_at=?)`,[draft.id,at]),
-    ];
-    try{const results=await new D1AtomicWriter(this.db).commit(statements);if(Number(results[0]?.meta.changes??0)!==1)stale();}catch(error){const raced=await this.replay<{versionId:string}>(scope,input);if(raced)return this.requiredPublishedVersion(parseCanonicalId<"learning_syllabus_version">(raced.versionId));mapSyllabusError(error);}
+    const syllabus=await this.requiredSyllabus(id);active(syllabus);const draft=await this.currentDraft(id);if(!draft)publishInvalid();if(draft.revision!==input.expectedRevision)stale();
+    const requiredKind=await this.profileApplicability(syllabus.owner),attachment=requiredKind?await this.profileAttachment(draft.id):null;
+    if(requiredKind&&!attachment)profileRequired();if(requiredKind&&attachment?.profileKind!==requiredKind)profileKindMismatch();if(attachment&&attachment.state!=="DRAFT")profileImmutable();
+    const plan=requiredKind?await this.prepareProfilePublication(requiredKind,{syllabus,version:draft,attachment:attachment!}):{statements:[],auditMetadata:null};
+    const priorPublished=await this.latestPublished(id),at=this.clock().toISOString();
+    const event=createAuditEvent(context,"catalog.syllabus.version_published","learning_syllabus_version",draft.id,{syllabusId:id,ownerType:syllabus.owner.type,ownerId:syllabus.owner.id,versionNumber:draft.versionNumber,priorPublishedVersionId:priorPublished?.id??null,priorPublishedVersionNumber:priorPublished?.versionNumber??null,beforeVersionState:"DRAFT",resultingVersionState:"PUBLISHED",profileKind:attachment?.profileKind??null,profileRevision:attachment?.revision??null,profileAdapterAudit:plan.auditMetadata,sourceType:draft.sourceType,sourceRef:draft.sourceRef,provenance:draft.provenance},{type:"user",id:input.actorUserId},at);
+    const profileFreeze=attachment?this.db.prepare(`UPDATE learning_syllabus_profile_attachments SET state='FROZEN',revision=revision+1,frozen_by_user_id=?,frozen_at=? WHERE syllabus_version_id=? AND state='DRAFT' AND revision=?`).bind(input.actorUserId,at,draft.id,attachment.revision):null;
+    const publish=this.db.prepare(`UPDATE learning_syllabus_versions SET state='PUBLISHED',published_by_user_id=?,published_at=?,revision=revision+1,updated_at=? WHERE id=? AND state='DRAFT' AND revision=?`).bind(input.actorUserId,at,at,draft.id,input.expectedRevision);
+    const statements=[...(profileFreeze?[profileFreeze]:[]),...plan.statements,publish,conditionalAudit(this.db,event,`EXISTS(SELECT 1 FROM learning_syllabus_versions WHERE id=? AND state='PUBLISHED' AND published_at=?)`,[draft.id,at]),conditionalReceipt(this.db,scope,input,draft.id,{versionId:draft.id},at,`EXISTS(SELECT 1 FROM learning_syllabus_versions WHERE id=? AND state='PUBLISHED' AND published_at=?)`,[draft.id,at])];
+    try{const results=await new D1AtomicWriter(this.db).commit(statements),publishIndex=(profileFreeze?1:0)+plan.statements.length;if(profileFreeze&&Number(results[0]?.meta.changes??0)!==1)profileStale();if(Number(results[publishIndex]?.meta.changes??0)!==1)stale();}catch(error){const raced=await this.replay<{versionId:string}>(scope,input);if(raced)return this.requiredPublishedVersion(parseCanonicalId<"learning_syllabus_version">(raced.versionId));mapSyllabusError(error);}
     return this.requiredPublishedVersion(draft.id);
   }
 
@@ -73,8 +101,9 @@ export class LearningSyllabusService {
     return{syllabus,versions,currentDraft:versions.find(v=>v.state==='DRAFT')??null,latestPublished:versions.find(v=>v.state==='PUBLISHED')??null};
   }
   async ownerCatalog():Promise<LearningSyllabusOwnerCatalog>{
-    const rows=(await this.db.prepare(`SELECT id,code,display_name displayName,status FROM path_programs WHERE status='ACTIVE' ORDER BY display_name,id`).all<{id:string;code:string;displayName:string;status:string}>()).results;
-    return{housePaths:rows,toppiPrograms:TOPPI_PROGRAM_DEFINITIONS.map(program=>({id:program.id,code:program.code}))};
+    const housePaths=(await this.db.prepare(`SELECT p.id,p.code,p.display_name displayName,p.status FROM path_programs p WHERE p.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM learning_curriculum_path_mappings m WHERE m.path_program_id=p.id) ORDER BY p.display_name,p.id`).all<{id:string;code:string;displayName:string;status:string}>()).results;
+    const houseCurricula=(await this.db.prepare(`SELECT id,code,lifecycle FROM learning_curriculum_owners WHERE lifecycle='ACTIVE' ORDER BY code,id`).all<{id:string;code:string;lifecycle:string}>()).results;
+    return{housePaths,houseCurricula,toppiPrograms:TOPPI_PROGRAM_DEFINITIONS.map(program=>({id:program.id,code:program.code}))};
   }
   async list(owner?:LearningSyllabusOwner):Promise<LearningSyllabusSummary[]>{
     const rows=owner?(await this.db.prepare(`SELECT * FROM learning_syllabi WHERE owner_type=? AND owner_id=? ORDER BY code,id LIMIT 100`).bind(owner.type,owner.id).all<SyllabusRow>()).results:(await this.db.prepare(`SELECT * FROM learning_syllabi ORDER BY owner_type,owner_id,code,id LIMIT 100`).all<SyllabusRow>()).results;
@@ -89,7 +118,18 @@ export class LearningSyllabusService {
   private async requiredPublishedVersion(id:LearningSyllabusVersionId):Promise<LearningSyllabusVersion>{const value=await this.publishedVersion(id);if(!value)notFound();return value;}
   private async currentDraft(id:LearningSyllabusId):Promise<LearningSyllabusVersion|null>{const row=await this.db.prepare(`SELECT * FROM learning_syllabus_versions WHERE syllabus_id=? AND state='DRAFT'`).bind(id).first<VersionRow>();return row?mapVersion(row):null;}
   private async latestPublished(id:LearningSyllabusId):Promise<LearningSyllabusVersion|null>{const row=await this.db.prepare(`SELECT * FROM learning_syllabus_versions WHERE syllabus_id=? AND state='PUBLISHED' ORDER BY version_number DESC LIMIT 1`).bind(id).first<VersionRow>();return row?mapVersion(row):null;}
-  private async requireOwner(owner:LearningSyllabusOwner):Promise<void>{if(owner.type==='TOPPI_PROGRAM'){if(!findToppiProgramById(owner.id))ownerInvalid();return;}const row=await this.db.prepare(`SELECT 1 ok FROM path_programs WHERE id=? AND status='ACTIVE'`).bind(owner.id).first();if(!row)ownerInvalid();}
+  private async requireOwner(owner:LearningSyllabusOwner):Promise<void>{
+    if(owner.type==='TOPPI_PROGRAM'){if(!findToppiProgramById(owner.id))ownerInvalid();return;}
+    if(owner.type==='HOUSE_CURRICULUM'){const row=await this.db.prepare(`SELECT 1 ok FROM learning_curriculum_owners WHERE id=? AND lifecycle='ACTIVE'`).bind(owner.id).first();if(!row)ownerInvalid();return;}
+    const row=await this.db.prepare(`SELECT 1 ok FROM path_programs p WHERE p.id=? AND p.status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM learning_curriculum_path_mappings m WHERE m.path_program_id=p.id)`).bind(owner.id).first();if(!row)ownerInvalid();
+  }
+  private async prepareProfilePublication(kind:LearningSyllabusProfileKind,input:{syllabus:LearningSyllabus;version:LearningSyllabusVersion;attachment:LearningSyllabusProfileAttachment}):Promise<LearningSyllabusProfilePublicationPlan>{
+    const adapter=this.profileAdapters[kind];if(!adapter)profileDependencyUnavailable();
+    const plan=await adapter.preparePublication(input);
+    if(!plan||!Array.isArray(plan.statements)||plan.statements.length>20)profileDependencyUnavailable();
+    const auditMetadata=plan.auditMetadata??null;try{if(auditMetadata!==null&&JSON.stringify(auditMetadata).length>4000)profileDependencyUnavailable();}catch{profileDependencyUnavailable();}
+    return{statements:plan.statements,auditMetadata};
+  }
   private async normalizeDraft(input:LearningSyllabusDraftInput){const tags=normalizeTags(input.tags??[]),thumbnailMediaId=input.thumbnailMediaId??null,coverMediaId=input.coverMediaId??null;await this.requirePublicMedia(thumbnailMediaId,coverMediaId);const provenance=input.provenance??null;if(provenance!==null&&JSON.stringify(provenance).length>4000)invalid("provenance");return{title:requiredText(input.title,"title",200),shortDescription:optionalText(input.shortDescription,500),publicDescription:optionalText(input.publicDescription,4000),tags,thumbnailMediaId,coverMediaId,sourceType:optionalText(input.sourceType,64),sourceRef:optionalText(input.sourceRef,500),provenance};}
   private async requirePublicMedia(...ids:Array<CanonicalId<"media_asset">|null>){for(const id of ids){if(!id)continue;const asset=await this.media.get(id);if(!asset||asset.status!=='ready'||asset.deliveryClass!=='PUBLIC')mediaUnavailable();}}
   private async replay<T>(scope:string,input:ReplayEvidence):Promise<T|null>{const row=await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope,input.idempotencyKeyHash).first<ReceiptRow>();if(!row)return null;if(row.request_fingerprint!==input.requestFingerprint)idempotencyConflict();return JSON.parse(row.result_json) as T;}
@@ -100,14 +140,15 @@ function versionAsDraftInput(value:LearningSyllabusVersion){return normalizedDra
 function receipt(db:D1Database,scope:string,input:ReplayEvidence,subjectId:CanonicalId,result:Record<string,unknown>,at:string){return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,subjectId,JSON.stringify(result),at);}
 function conditionalReceipt(db:D1Database,scope:string,input:ReplayEvidence,subjectId:CanonicalId,result:Record<string,unknown>,at:string,predicate:string,args:unknown[]){return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE ${predicate}`).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,subjectId,JSON.stringify(result),at,...args);}
 function conditionalAudit(db:D1Database,event:ReturnType<typeof createAuditEvent>,predicate:string,args:unknown[]){return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,...args);}
-function mapSyllabus(row:SyllabusRow):LearningSyllabus{return{id:parseCanonicalId<"learning_syllabus">(row.id),owner:row.owner_type==='HOUSE_PATH'?{type:'HOUSE_PATH',id:parseCanonicalId<"path_program">(row.owner_id)}:{type:'TOPPI_PROGRAM',id:parseCanonicalId<"toppi_program">(row.owner_id)},code:row.code,lifecycle:row.lifecycle,revision:row.revision,createdByUserId:parseCanonicalId<"access_user">(row.created_by_user_id),createdAt:row.created_at,archivedByUserId:row.archived_by_user_id?parseCanonicalId<"access_user">(row.archived_by_user_id):null,archivedAt:row.archived_at,archiveReason:row.archive_reason};}
+function mapSyllabus(row:SyllabusRow):LearningSyllabus{const owner:LearningSyllabusOwner=row.owner_type==='HOUSE_PATH'?{type:'HOUSE_PATH',id:parseCanonicalId<"path_program">(row.owner_id)}:row.owner_type==='TOPPI_PROGRAM'?{type:'TOPPI_PROGRAM',id:parseCanonicalId<"toppi_program">(row.owner_id)}:{type:'HOUSE_CURRICULUM',id:parseCanonicalId<"learning_curriculum_owner">(row.owner_id)};return{id:parseCanonicalId<"learning_syllabus">(row.id),owner,code:row.code,lifecycle:row.lifecycle,revision:row.revision,createdByUserId:parseCanonicalId<"access_user">(row.created_by_user_id),createdAt:row.created_at,archivedByUserId:row.archived_by_user_id?parseCanonicalId<"access_user">(row.archived_by_user_id):null,archivedAt:row.archived_at,archiveReason:row.archive_reason};}
+function mapProfileAttachment(row:ProfileAttachmentRow):LearningSyllabusProfileAttachment{return{syllabusVersionId:parseCanonicalId<"learning_syllabus_version">(row.syllabus_version_id),profileKind:row.profile_kind,state:row.state,revision:row.revision,createdByUserId:parseCanonicalId<"access_user">(row.created_by_user_id),createdAt:row.created_at,frozenByUserId:row.frozen_by_user_id?parseCanonicalId<"access_user">(row.frozen_by_user_id):null,frozenAt:row.frozen_at};}
 function mapVersion(row:VersionRow):LearningSyllabusVersion{return{id:parseCanonicalId<"learning_syllabus_version">(row.id),syllabusId:parseCanonicalId<"learning_syllabus">(row.syllabus_id),versionNumber:row.version_number,state:row.state,title:row.title,shortDescription:row.short_description,publicDescription:row.public_description,tags:JSON.parse(row.tags_json) as string[],thumbnailMediaId:row.thumbnail_media_id?parseCanonicalId<"media_asset">(row.thumbnail_media_id):null,coverMediaId:row.cover_media_id?parseCanonicalId<"media_asset">(row.cover_media_id):null,sourceType:row.source_type,sourceRef:row.source_ref,provenance:row.provenance_json?JSON.parse(row.provenance_json) as Record<string,unknown>:null,revision:row.revision,createdByUserId:parseCanonicalId<"access_user">(row.created_by_user_id),createdAt:row.created_at,updatedAt:row.updated_at,publishedByUserId:row.published_by_user_id?parseCanonicalId<"access_user">(row.published_by_user_id):null,publishedAt:row.published_at};}
 function normalizedCode(value:string){const code=value.trim().toLowerCase();if(!/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(code)||code.length>64)invalid("code");return code;}
 function requiredText(value:string,field:string,max:number){if(typeof value!=='string')invalid(field);const text=value.trim();if(!text||text.length>max)invalid(field);return text;}
 function optionalText(value:string|null|undefined,max:number){if(value===null||value===undefined||!value.trim())return null;const text=value.trim();if(text.length>max)invalid("text");return text;}
 function normalizeTags(values:readonly string[]){if(values.length>20)invalid("tags");const tags=values.map(value=>requiredText(value,"tag",64));if(new Set(tags).size!==tags.length)invalid("tags");if(JSON.stringify(tags).length>2000)invalid("tags");return tags;}
 function validateReplay(input:ReplayEvidence){if(!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash)||!/^[0-9a-f]{64}$/.test(input.requestFingerprint))invalid("idempotency");}
-function mapSyllabusError(error:unknown):never{const message=String(error);if(message.includes('SYLLABUS_OWNER_INVALID'))ownerInvalid();if(message.includes('SYLLABUS_ARCHIVED'))archived();if(message.includes('SYLLABUS_PUBLISHED_IMMUTABLE'))publishedImmutable();if(message.includes('SYLLABUS_DRAFT_CONFLICT'))draftConflict();if(message.includes('SYLLABUS_MEDIA_UNAVAILABLE'))mediaUnavailable();if(message.includes('UNIQUE constraint failed: learning_syllabi.owner_type'))codeConflict();if(message.includes('idx_learning_syllabus_one_draft'))draftConflict();throw error;}
+function mapSyllabusError(error:unknown):never{const message=String(error);if(message.includes('SYLLABUS_PROFILE_REQUIRED'))profileRequired();if(message.includes('SYLLABUS_PROFILE_KIND_MISMATCH'))profileKindMismatch();if(message.includes('SYLLABUS_PROFILE_PUBLISHED_IMMUTABLE'))profileImmutable();if(message.includes('SYLLABUS_OWNER_INVALID'))ownerInvalid();if(message.includes('SYLLABUS_ARCHIVED'))archived();if(message.includes('SYLLABUS_PUBLISHED_IMMUTABLE'))publishedImmutable();if(message.includes('SYLLABUS_DRAFT_CONFLICT'))draftConflict();if(message.includes('SYLLABUS_MEDIA_UNAVAILABLE'))mediaUnavailable();if(message.includes('UNIQUE constraint failed: learning_syllabi.owner_type'))codeConflict();if(message.includes('idx_learning_syllabus_one_draft'))draftConflict();throw error;}
 function invalid(field:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message:"Learning Syllabus request contains invalid data",category:"validation",httpStatus:400,details:{field}});}
 function notFound():never{throw new DomainError({code:ErrorCode.SyllabusNotFound,message:"Learning Syllabus was not found",category:"not_found",httpStatus:404});}
 function ownerInvalid():never{throw new DomainError({code:ErrorCode.SyllabusOwnerInvalid,message:"Learning Syllabus owner is invalid",category:"conflict",httpStatus:409});}
@@ -119,4 +160,9 @@ function archived():never{throw new DomainError({code:ErrorCode.SyllabusArchived
 function stale():never{throw new DomainError({code:ErrorCode.SyllabusStaleRevision,message:"Learning Syllabus revision is stale",category:"conflict",httpStatus:409});}
 function idempotencyConflict():never{throw new DomainError({code:ErrorCode.SyllabusIdempotencyConflict,message:"Idempotency key was reused with a different Learning Syllabus request",category:"conflict",httpStatus:409});}
 function mediaUnavailable():never{throw new DomainError({code:ErrorCode.CatalogMediaDeliveryClassMismatch,message:"Learning Syllabus media must be ready for PUBLIC delivery",category:"conflict",httpStatus:409});}
+function profileRequired():never{throw new DomainError({code:ErrorCode.SyllabusProfileRequired,message:"Learning Syllabus requires a compatible content profile before publication",category:"conflict",httpStatus:409});}
+function profileKindMismatch():never{throw new DomainError({code:ErrorCode.SyllabusProfileKindMismatch,message:"Learning Syllabus profile kind does not match canonical applicability",category:"conflict",httpStatus:409});}
+function profileStale():never{throw new DomainError({code:ErrorCode.SyllabusProfileStaleRevision,message:"Learning Syllabus profile revision is stale",category:"conflict",httpStatus:409});}
+function profileDependencyUnavailable():never{throw new DomainError({code:ErrorCode.SyllabusProfileDependencyUnavailable,message:"Learning Syllabus profile validator is unavailable",category:"infrastructure",httpStatus:503,retryable:true});}
+function profileImmutable():never{throw new DomainError({code:ErrorCode.SyllabusProfilePublishedImmutable,message:"Published Learning Syllabus profile is immutable",category:"conflict",httpStatus:409});}
 function active(value:LearningSyllabus){if(value.lifecycle!=='ACTIVE')archived();}
