@@ -124,6 +124,8 @@ export const ErrorCode = {
   MemberContentPreviewConflict: "MEMBER_CONTENT_PREVIEW_CONFLICT",
   MemberContentPreviewInvalidTarget: "MEMBER_CONTENT_PREVIEW_INVALID_TARGET",
   MemberContentPremiumGrantInvalidScope: "MEMBER_CONTENT_PREMIUM_GRANT_INVALID_SCOPE",
+  MemberContentRepertoireGrantInvalidTarget: "MEMBER_CONTENT_REPERTOIRE_GRANT_INVALID_TARGET",
+  MemberContentRepertoireGrantConflict: "MEMBER_CONTENT_REPERTOIRE_GRANT_CONFLICT",
   MemberContentPolicyNotConfigured: "MEMBER_CONTENT_POLICY_NOT_CONFIGURED",
   MemberContentMediaUnavailable: "MEMBER_CONTENT_MEDIA_UNAVAILABLE",
   MemberContentMediaStorageUnavailable: "MEMBER_CONTENT_MEDIA_STORAGE_UNAVAILABLE",

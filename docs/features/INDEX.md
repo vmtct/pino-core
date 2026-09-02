@@ -2,7 +2,7 @@
 
 > Generated from `docs/features/feature-registry.json`. Do not edit by hand.
 
-Governance version: **2026-09-01-v2**
+Governance version: **2026-09-01-v3**
 
 | Code | Domain | Kind | Feature | Spec | Implementation | Readiness | Handoff | Scope relations |
 |---|---|---|---|---|---|---|---|---|
@@ -40,7 +40,7 @@ Governance version: **2026-09-01-v2**
 | `PSP-HOME` | PINER_SPACE | EXPERIENCE_SLICE | `piner-home-scene` — Piner Home Scene | [APPROVED](./approved/piner-home-scene.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/piner-home-scene-f0-read-runtime-handoff-v1.md) | child of PSP-MEMBER |
 | `PSP-LP-SYL` | PINER_SPACE | PRODUCT_CAPABILITY | `little-piner-syllabus-content` — Little Piner Syllabus Content | [APPROVED](./approved/little-piner-syllabus-content.md) | NOT_STARTED | **APPROVED_NOT_IMPLEMENTATION_READY** | NOT_READY | child of PLT-SYLLABUS |
 | `PSP-MEMBER` | PINER_SPACE | EXPERIENCE_SLICE | `piner-member-experience` — Piner Member Experience | [APPROVED](./approved/piner-member-experience.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/piner-member-experience-f0-consumer-runtime-handoff-v1.md) | — |
-| `PSP-PIANO` | PINER_SPACE | EXPERIENCE_SLICE | `piano-practice` — Piano Practice | [APPROVED](./approved/piano-practice.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/piano-practice-runtime-handoff-v1.md) | — |
+| `PSP-PIANO` | PINER_SPACE | EXPERIENCE_SLICE | `piano-practice` — Piano Practice | [APPROVED](./approved/piano-practice.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/piano-practice-repertoire-access-handoff-v1.md) | — |
 | `PSP-PIANO-SYL` | PINER_SPACE | PRODUCT_CAPABILITY | `piano-syllabus-content` — Piano Syllabus Content | [APPROVED](./approved/piano-syllabus-content.md) | NOT_STARTED | **APPROVED_NOT_IMPLEMENTATION_READY** | NOT_READY | child of PLT-SYLLABUS |
 | `TPP-ENR` | TOPPI | PRODUCT_CAPABILITY | `toppi-enrollment-management` — Toppi Enrollment Management | [APPROVED](./approved/toppi-enrollment-management.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/toppi-enrollment-management-runtime-handoff-v2.md) | overlap: TPP-OS |
 | `TPP-OS` | TOPPI | INTEGRATION_SLICE | `toppi-open-studio-acquisition` — Toppi Open Studio Acquisition Integration | [APPROVED](./approved/toppi-open-studio-acquisition.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/toppi-open-studio-acquisition-runtime-handoff-v1.md) | overlap: PLT-DELIVERY, PLT-SYLLABUS, PLT-OPEN-STUDIO, PLT-PARTICIPATION, TPP-ENR |

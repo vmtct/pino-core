@@ -14,6 +14,8 @@ import {MemberContentReadService} from "../../../modules/member-content/applicat
 import {PianoContentAccessService} from "../../../modules/member-content/application/piano-content-access-service";
 import {OpenStudioMemberPassReader} from "../../../modules/open-studio/application/open-studio-member-pass-reader";
 import {PolicyResolver} from "../../../modules/policy-center/application/policy-resolver";
+import {PianoPracticeService} from "../../../modules/piano-practice/application/piano-practice-service";
+import {PracticePublicationCertificateService} from "../../../modules/piano-practice/application/practice-publication-certificate";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../../platform/ids/canonical-id";
@@ -34,7 +36,7 @@ export async function memberContentReads(request:Request,env:Env,context:Request
   noQuery(url);return json(await services.reads.openStudioPasses(student.id,effectiveAt));
 }
 
-function defaults(env:Env):MemberContentReadDependencies{const clock=()=>new Date(),auth=new ParentAuthService(env.DB,{deliver:()=>Promise.reject(new Error("Member read routes do not deliver OTP"))},clock),students=new ParentStudentAccessService(env.DB),catalog=new PianoCatalogService(env.DB),progress=new PianoProgressService(env.DB,catalog),access=new PianoContentAccessService(catalog,progress,new MemberContentMembershipReader(env.DB),new MemberContentAuthorityService(env.DB),new PolicyResolver(env.DB));return{resolver:new MemberPrincipalResolver(auth,students),reads:new MemberContentReadService(env.DB,new PathProgramService(env.DB),catalog,new SyllabusService(env.DB),progress,access,new HouseMembershipService(env.DB),new OpenStudioMemberPassReader(env.DB)),clock};}
+function defaults(env:Env):MemberContentReadDependencies{const clock=()=>new Date(),auth=new ParentAuthService(env.DB,{deliver:()=>Promise.reject(new Error("Member read routes do not deliver OTP"))},clock),students=new ParentStudentAccessService(env.DB),catalog=new PianoCatalogService(env.DB),progress=new PianoProgressService(env.DB,catalog),authority=new MemberContentAuthorityService(env.DB),access=new PianoContentAccessService(catalog,progress,new MemberContentMembershipReader(env.DB),authority,new PolicyResolver(env.DB)),practice=new PianoPracticeService(env.DB,clock,undefined,undefined,new PracticePublicationCertificateService(env.PRACTICE_PUBLICATION_HMAC_KEY_V1));return{resolver:new MemberPrincipalResolver(auth,students),reads:new MemberContentReadService(env.DB,new PathProgramService(env.DB),catalog,new SyllabusService(env.DB),progress,access,new HouseMembershipService(env.DB),new OpenStudioMemberPassReader(env.DB),practice,authority),clock};}
 function exactQuery(url:URL,keys:string[]){const actual=[...url.searchParams.keys()];if(actual.length!==keys.length||actual.some(key=>!keys.includes(key)))invalid("Query parameters are invalid");}
 function noQuery(url:URL){exactQuery(url,[]);}
 function queryId<T extends string>(url:URL,key:string){const value=url.searchParams.get(key);if(!value)invalid(`${key} is required`);return canonicalId<T>(value);}
