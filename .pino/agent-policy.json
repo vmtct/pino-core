@@ -85,8 +85,12 @@
         "unavailableFallback": "MANUAL_INDEPENDENT_AUDIT"
       }
     },
-    "authoritativeOwner": "PLT_MERGE",
-    "builderAuthoritativeUse": "DENY",
+    "mergeAuthorityOwner": "PLT_MERGE",
+    "runnerMergeAuthority": "DENY",
+    "callerAssertedExecutionAuthority": "DENY",
+    "exactHeadCiRequired": true,
+    "onlineTargetBase": "LIVE_MAIN_ONLY",
+    "builderMergeAuthority": "DENY",
     "developmentReviewAuthority": "NON_AUTHORITATIVE_ONLY",
     "codexHardLimit": {
       "implementation": "DENY",

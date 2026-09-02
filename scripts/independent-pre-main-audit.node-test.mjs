@@ -20,6 +20,7 @@ import {
   parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
+  selectExactHeadCiRun,
   summarizeCandidateAuthorIdentities,
   validateAuditExecutionAuthority,
   validateAuditStartSnapshot,
@@ -29,12 +30,11 @@ import {
   MANUAL_AUDIT_COMMENT_MARKER,
 } from "./lib/independent-pre-main-audit.mjs";
 
-test("authoritative PRE-MAIN is owned by PLT-MERGE while diagnostic review remains available", () => {
-  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: true, executionAuthority: "PLT_MERGE" }), []);
-  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: true, executionAuthority: "plt-merge" }), []);
-  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: true, executionAuthority: "PLT_ENTRY" }), ["AUTHORITATIVE_PRE_MAIN_REQUIRES_PLT_MERGE"]);
-  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: true }), ["AUTHORITATIVE_PRE_MAIN_REQUIRES_PLT_MERGE"]);
-  assert.deepEqual(validateAuditExecutionAuthority({ authoritative: false }), []);
+test("PRE-MAIN rejects caller-asserted merge authority instead of treating a CLI string as a credential", () => {
+  assert.deepEqual(validateAuditExecutionAuthority({ executionAuthority: "PLT_MERGE" }), ["CALLER_ASSERTED_PRE_MAIN_AUTHORITY_UNSUPPORTED"]);
+  assert.deepEqual(validateAuditExecutionAuthority({ executionAuthority: "plt-merge" }), ["CALLER_ASSERTED_PRE_MAIN_AUTHORITY_UNSUPPORTED"]);
+  assert.deepEqual(validateAuditExecutionAuthority({ executionAuthority: "" }), []);
+  assert.deepEqual(validateAuditExecutionAuthority({}), []);
 });
 
 test("risk inference keeps ordinary feature work single-pass", () => {
@@ -219,6 +219,8 @@ test("manual reviewer binding rejects self-review and malformed GitHub identitie
 test("candidate author identity resolution fails closed on missing or malformed GitHub logins", () => {
   assert.deepEqual(summarizeCandidateAuthorIdentities([{ authors: [{ login: "builder" }, { login: "coauthor" }] }, { authors: [{ login: "builder" }] }]), { candidateAuthorLogins: ["builder", "coauthor"], unresolvedCandidateAuthorCount: 0 });
   assert.deepEqual(summarizeCandidateAuthorIdentities([{ authors: [{ login: "builder" }, { login: null }, { login: "bad login" }] }]), { candidateAuthorLogins: ["builder"], unresolvedCandidateAuthorCount: 2 });
+  assert.deepEqual(summarizeCandidateAuthorIdentities([{ authors: [] }]), { candidateAuthorLogins: [], unresolvedCandidateAuthorCount: 1 });
+  assert.deepEqual(summarizeCandidateAuthorIdentities([{}]), { candidateAuthorLogins: [], unresolvedCandidateAuthorCount: 1 });
 });
 
 test("PR comment ingestion accepts only bound trusted non-author evidence and HOLD dominates later PASS", () => {
@@ -332,6 +334,24 @@ test("start snapshot fails closed when canonical remote evidence is missing or m
   assert.deepEqual(validateAuditStartSnapshot({ ...base, authorityMainSha: "d".repeat(40) }), ["CORE_AUTHORITY_SNAPSHOT_MISMATCH"]);
 });
 
+test("exact-head CI selection requires the latest CI run for the exact candidate to be completed successfully", () => {
+  const sha = "a".repeat(40);
+  assert.equal(selectExactHeadCiRun([], sha).reason, "EXACT_HEAD_CI_MISSING");
+  assert.equal(selectExactHeadCiRun([{ id: 1, run_number: 1, name: "CI", head_sha: sha, status: "in_progress", conclusion: null }], sha).reason, "EXACT_HEAD_CI_PENDING");
+  assert.equal(selectExactHeadCiRun([{ id: 2, run_number: 2, name: "CI", head_sha: sha, status: "completed", conclusion: "failure" }], sha).reason, "EXACT_HEAD_CI_NOT_SUCCESS");
+  const selected = selectExactHeadCiRun([{ id: 3, run_number: 3, name: "CI", head_sha: sha, status: "completed", conclusion: "success" }, { id: 4, run_number: 4, name: "other", head_sha: sha, status: "completed", conclusion: "success" }], sha);
+  assert.equal(selected.ok, true);
+  assert.equal(selected.run.id, 3);
+  assert.equal(selectExactHeadCiRun([{ id: 5, run_number: 5, name: "CI", head_sha: "b".repeat(40), status: "completed", conclusion: "success" }], sha).reason, "EXACT_HEAD_CI_MISSING");
+});
+
+test("online PRE-MAIN hard-binds target base to canonical live main and exact-head CI", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.ok(source.includes("if (!args.offline && !isCanonicalMainRef(args.base))"));
+  assert.ok(source.includes("fetchExactHeadCiEvidence({ repoFullName, candidateSha })"));
+  assert.match(source, /EXACT_HEAD_CI_NOT_GREEN_AFTER_AUDIT/);
+});
+
 test("authoritative orchestrator is pinned to clean canonical Core authority", () => {
   const authoritySha = "a".repeat(40);
   const trusted = { authoritative: true, expectedRepoFullName: "vmtct/pino-core", actualRepoFullName: "vmtct/pino-core", runnerHeadSha: authoritySha, authoritySha, runnerClean: true };
@@ -363,7 +383,8 @@ test("orchestrator uses the exact GitHub parser before and after review", () => 
 test("file-only manual results remain non-authoritative", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
   assert.match(source, /manualResults\.size > 0.*UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT/s);
-  assert.match(source, /auditAuthoritative = authoritativeRun[\s\S]*manualResults\.size === 0/);
+  assert.match(source, /auditContextTrusted = authoritativeRun[\s\S]*manualResults\.size === 0/);
+  assert.match(source, /mergeAuthority: "EXTERNAL_PLT_MERGE_ONLY"/);
   assert.match(source, /--manual-reviewer/);
 });
 

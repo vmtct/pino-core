@@ -31,10 +31,9 @@ export const MANUAL_AUDIT_COMMENT_MARKER = "PINO_PRE_MAIN_AUDIT_V1";
 export const DURABLE_HOLD_STATUS_MARKER = "PINO_PRE_MAIN_HOLD_V1";
 export const TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS = Object.freeze(["OWNER", "MEMBER", "COLLABORATOR"]);
 
-export function validateAuditExecutionAuthority({ authoritative, executionAuthority }) {
-  if (!authoritative) return [];
-  const authority = String(executionAuthority ?? "").trim().toUpperCase().replaceAll("-", "_");
-  return authority === AUTHORITATIVE_PRE_MAIN_OWNER ? [] : ["AUTHORITATIVE_PRE_MAIN_REQUIRES_PLT_MERGE"];
+export function validateAuditExecutionAuthority({ executionAuthority }) {
+  const authority = String(executionAuthority ?? "").trim();
+  return authority ? ["CALLER_ASSERTED_PRE_MAIN_AUTHORITY_UNSUPPORTED"] : [];
 }
 
 export function normalizeGitHubLogin(value) {
@@ -60,7 +59,9 @@ export function summarizeCandidateAuthorIdentities(commits = []) {
   const logins = new Set();
   let unresolvedCandidateAuthorCount = 0;
   for (const commit of commits ?? []) {
-    for (const author of commit?.authors ?? []) {
+    const authors = Array.isArray(commit?.authors) ? commit.authors : [];
+    if (authors.length === 0) unresolvedCandidateAuthorCount += 1;
+    for (const author of authors) {
       let login = null;
       try { login = normalizeGitHubLogin(author?.login); } catch { login = null; }
       if (!login) unresolvedCandidateAuthorCount += 1;
@@ -111,11 +112,21 @@ export function resolveCodexLauncher({ platform, nodeExecPath, npxCliPath }) {
   return { executable: "npx", prefixArgs: [] };
 }
 
+export function selectExactHeadCiRun(runs = [], candidateSha, workflowName = "CI") {
+  const matching = (runs ?? []).filter((run) => String(run?.head_sha ?? "") === candidateSha && String(run?.name ?? "") === workflowName)
+    .sort((a, b) => Number(b?.run_number ?? b?.id ?? 0) - Number(a?.run_number ?? a?.id ?? 0));
+  const latest = matching[0];
+  if (!latest) return { ok: false, reason: "EXACT_HEAD_CI_MISSING", run: null };
+  if (latest.status !== "completed") return { ok: false, reason: "EXACT_HEAD_CI_PENDING", run: latest };
+  if (latest.conclusion !== "success") return { ok: false, reason: "EXACT_HEAD_CI_NOT_SUCCESS", run: latest };
+  return { ok: true, reason: null, run: latest };
+}
+
 export function validateAuditStartSnapshot(input) {
   if (input.offline) return [];
   const failures = [];
   if (!input.remoteMainSha) failures.push("TARGET_MAIN_UNRESOLVED");
-  if (isCanonicalMainRef(input.baseRef) && input.remoteMainSha && input.mainSha !== input.remoteMainSha) failures.push("TARGET_MAIN_SNAPSHOT_MISMATCH");
+  if (input.remoteMainSha && input.mainSha !== input.remoteMainSha) failures.push("TARGET_MAIN_SNAPSHOT_MISMATCH");
   if (!input.allowUnpushed && input.remoteHeadSha !== input.candidateSha) failures.push("REMOTE_CANDIDATE_NOT_LOCKED");
   if (isCanonicalMainRef(input.authorityRef)) {
     if (!input.authorityMainSha) failures.push("CORE_AUTHORITY_MAIN_UNRESOLVED");

@@ -21,7 +21,7 @@ Parent spec authority wins if this handoff conflicts with it.
 ## Scope
 
 - make `DEV_HANDOFF_READY` the builder terminal;
-- gate merge-authoritative `audit:pre-main` behind `PLT_MERGE` execution authority;
+- make `audit:pre-main` an exact-context evidence producer with no caller-asserted merge credential; PLT-MERGE owns merge authority externally;
 - preserve exact candidate/main/merge-base/CI binding and final freshness checks;
 - keep Codex reviewer-only while GPT owns all implementation and integration work.
 ## Non-goals
@@ -50,7 +50,7 @@ No business schema or migration. F0 changes repository governance, policy JSON, 
 
 ## Access and trust boundary
 
-Engineering trust-zone only. Queue position, CI, or audit PASS never grants runtime permission. Authoritative PRE-MAIN requires the canonical clean Core authority checkout plus explicit `PLT_MERGE` execution authority. Codex receives read-only review data and no mutation authority.
+Engineering trust-zone only. Queue position, CI, or audit PASS never grants runtime permission or merge authority. Online PRE-MAIN requires a canonical clean Core authority checkout, live target main, pushed exact candidate, and exact-head successful CI. Caller-supplied `PLT_MERGE` authority claims are rejected; PLT-MERGE ownership is external workflow governance. Codex receives read-only review data and no mutation authority.
 
 ## Lifecycle and time
 
@@ -73,12 +73,12 @@ NOT_APPLICABLE. This slice is engineering governance/tooling and creates no TOS/
 
 ## Errors and observability
 
-Fail closed with stable diagnostics for wrong/missing execution authority, stale main, unresolved destructive drift, missing exact candidate CI, changed audit context, or unavailable independent reviewer. Do not convert these states into PASS by fallback.
+Fail closed with stable diagnostics for caller-asserted merge authority, stale/non-canonical target main, unresolved destructive drift, missing/pending/failed exact candidate CI, changed audit context, unresolved candidate-author identity, or unavailable independent reviewer. Do not convert these states into PASS by fallback.
 
 ## Required tests
 
-- authoritative PRE-MAIN accepts only `PLT_MERGE` execution authority;
-- diagnostic/offline review remains non-authoritative;
+- PRE-MAIN rejects caller-asserted merge authority and reports `EXTERNAL_PLT_MERGE_ONLY` as the merge owner;
+- online PRE-MAIN requires canonical live main plus exact-head CI success; diagnostic/offline review remains non-merge-authoritative;
 - Codex direct execution remains restricted to the independent audit runner;
 - policy files deny Codex development/fix/reconcile/restack/evidence/merge/release use;
 - feature-governance registry/index validation passes.

@@ -34,6 +34,7 @@ import {
   parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
+  selectExactHeadCiRun,
   summarizeCandidateAuthorIdentities,
   validateAuditExecutionAuthority,
   validateAuditStartSnapshot,
@@ -68,6 +69,7 @@ const candidateSha = git(worktree, ["rev-parse", args.head ?? "HEAD"]);
 const worktreeHead = git(worktree, ["rev-parse", "HEAD"]);
 if (candidateSha !== worktreeHead) fail(`Candidate ${candidateSha} is not the checked-out immutable HEAD ${worktreeHead}`);
 
+if (!args.offline && !isCanonicalMainRef(args.base)) fail("Online PRE-MAIN requires canonical target main ref origin/main; use --offline for historical diagnostics");
 if (!args.offline && !args.noFetch) git(worktree, ["fetch", "origin", "main", "--quiet"]);
 const mainSha = git(worktree, ["rev-parse", args.base ?? "origin/main"]);
 const mergeBaseSha = git(worktree, ["merge-base", candidateSha, mainSha]);
@@ -82,8 +84,8 @@ const passKinds = passKindsForRisk(risk);
 const manualResults = parseManualResultSpecs(args.manualResults ?? [], passKinds);
 
 const authoritativeRun = !args.offline && !args.allowUnpushed;
-const executionAuthorityFailures = validateAuditExecutionAuthority({ authoritative: authoritativeRun, executionAuthority: args.executionAuthority ?? process.env.PINO_PRE_MAIN_EXECUTION_AUTHORITY });
-if (executionAuthorityFailures.length) fail(`PRE-MAIN execution authority is not valid: ${executionAuthorityFailures.join(", ")}`);
+const executionAuthorityFailures = validateAuditExecutionAuthority({ executionAuthority: args.executionAuthority ?? process.env.PINO_PRE_MAIN_EXECUTION_AUTHORITY });
+if (executionAuthorityFailures.length) fail("PRE-MAIN does not accept caller-asserted merge authority; PLT-MERGE ownership is enforced by the external merge-tower workflow, not a CLI credential");
 const coreRemoteUrl = git(coreRoot, ["remote", "get-url", "origin"], { optional: true });
 const coreRepoFullName = parseGitHubRepoFullName(coreRemoteUrl);
 const coreRunnerHead = git(coreRoot, ["rev-parse", "HEAD"]);
@@ -130,6 +132,8 @@ const startSnapshotFailures = validateAuditStartSnapshot({
   authorityMainSha: authorityMainStart,
 });
 if (startSnapshotFailures.length) fail(`PRE-MAIN start snapshot is not authoritative: ${startSnapshotFailures.join(", ")}`);
+const ciEvidenceStart = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha }) : null;
+if (authoritativeRun && !ciEvidenceStart?.ok) fail(`PRE-MAIN exact-head CI is not green: ${ciEvidenceStart?.reason ?? "EXACT_HEAD_CI_UNRESOLVED"}`);
 
 const entryExpected = { featureCode: feature.featureCode, featureId: feature.featureId, repoName, candidateSha, mainSha, mergeBaseSha, projectCode, offline: Boolean(args.offline) };
 const entryGateStart = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, offline: Boolean(args.offline) });
@@ -172,6 +176,7 @@ const plan = {
   risk,
   passKinds,
   reviewerProtocol: { kind: "INDEPENDENT_PRE_MAIN", mode: reviewerMode, automatedAdapter: automatedReviewerAdapter },
+  exactHeadCi: { start: ciEvidenceStart },
   manualMode: reviewerMode === "MANUAL",
   manualResultPasses: [...manualResults.keys()],
   prCommentMode,
@@ -420,6 +425,7 @@ const entryGateAfter = runEntryGate({ featureCode: feature.featureCode, projectC
 const entryAfterFailures = validatePreMainEntrySnapshot(entryGateAfter, entryExpected);
 const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
 const entryFingerprintAfter = fingerprint(entrySnapshotAfter);
+const ciEvidenceAfter = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha }) : null;
 
 const staleReasons = [];
 if (manualResults.size > 0) staleReasons.push("UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT");
@@ -433,9 +439,12 @@ if (!targetCleanAfter || targetHeadAfter !== candidateSha) staleReasons.push("TA
 if (!args.offline && remoteMainAfter !== remoteMainStart) staleReasons.push("TARGET_MAIN_MOVED_DURING_AUDIT");
 if (!args.offline && remoteHeadAfter !== candidateSha) staleReasons.push("REMOTE_CANDIDATE_HEAD_MOVED_DURING_AUDIT");
 if (!args.offline && isCanonicalMainRef(authorityRef) && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
+if (authoritativeRun && !ciEvidenceAfter?.ok) staleReasons.push(`EXACT_HEAD_CI_NOT_GREEN_AFTER_AUDIT:${ciEvidenceAfter?.reason ?? "UNRESOLVED"}`);
 
 const auditHold = Boolean(manualAudit?.required) || passResults.some((result) => result.verdict === "HOLD");
-const auditAuthoritative = authoritativeRun
+const auditContextTrusted = authoritativeRun
+  && ciEvidenceStart?.ok === true
+  && ciEvidenceAfter?.ok === true
   && manualResults.size === 0
   && coreRepoFullName === CANONICAL_CORE_REPO
   && coreRunnerClean
@@ -443,12 +452,13 @@ const auditAuthoritative = authoritativeRun
   && remoteHeadStart === candidateSha
   && remoteMainStart === mainSha
   && authorityMainStart === authoritySha;
-const verdict = !auditHold && staleReasons.length === 0 && auditAuthoritative ? "PASS" : "HOLD";
+const verdict = !auditHold && staleReasons.length === 0 && auditContextTrusted ? "PASS" : "HOLD";
 const reportPath = join(auditRoot, "audit-report.json");
 const report = {
   verdict,
   auditState: manualAudit?.required ? "MANUAL_AUDIT_REQUIRED" : "COMPLETED",
-  auditAuthoritative,
+  auditContextTrusted,
+  mergeAuthority: "EXTERNAL_PLT_MERGE_ONLY",
   featureCode: feature.featureCode,
   featureId: feature.featureId,
   projectCode,
@@ -471,6 +481,7 @@ const report = {
   risk,
   inferredRisk,
   reviewerProtocol: { kind: "INDEPENDENT_PRE_MAIN", mode: reviewerMode, automatedAdapter: automatedReviewerAdapter },
+  exactHeadCi: { start: ciEvidenceStart, after: ciEvidenceAfter },
   passResults,
   manualAudit,
   prTransport,
@@ -652,6 +663,17 @@ function maxRisk(inferred, requested) {
   if (!requested) return inferred;
   const rank = new Map(AUDIT_RISKS.map((value, index) => [value, index]));
   return rank.get(requested) > rank.get(inferred) ? requested : inferred;
+}
+
+function fetchExactHeadCiEvidence({ repoFullName, candidateSha }) {
+  if (!repoFullName) return { ok: false, reason: "TARGET_REPOSITORY_UNRESOLVED", run: null };
+  const endpoint = `repos/${repoFullName}/actions/runs?head_sha=${encodeURIComponent(candidateSha)}&event=pull_request&per_page=100`;
+  const result = spawnSync("gh", ["api", endpoint], { encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
+  if (result.error || result.status !== 0) return { ok: false, reason: "EXACT_HEAD_CI_QUERY_FAILED", run: null };
+  let payload;
+  try { payload = JSON.parse(result.stdout); } catch { return { ok: false, reason: "EXACT_HEAD_CI_RESPONSE_INVALID", run: null }; }
+  const selected = selectExactHeadCiRun(payload?.workflow_runs ?? [], candidateSha, "CI");
+  return selected.ok ? { ok: true, reason: null, run: { id: selected.run.id, runNumber: selected.run.run_number, status: selected.run.status, conclusion: selected.run.conclusion, headSha: selected.run.head_sha, name: selected.run.name, htmlUrl: selected.run.html_url ?? null } } : selected;
 }
 
 function resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) {

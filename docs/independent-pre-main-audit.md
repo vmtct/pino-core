@@ -40,7 +40,7 @@ The GPT Merge Tower session/process:
 1. refreshes canonical target `main` and runs the exact PLT-ENTRY/drift gate;
 2. reconciles relevant drift before review and binds the resulting immutable candidate SHA;
 3. verifies the candidate worktree is clean and pushed and requires exact candidate CI;
-4. from a **separate clean canonical `pino-core` checkout at current `origin/main`**, invokes `npm run audit:pre-main -- --execution-authority PLT_MERGE --feature <Feature-Code> --project <Project-Code> --worktree <target-worktree>`; the target candidate checkout is review data, never the executable governance root;
+4. from a **separate clean canonical `pino-core` checkout at current `origin/main`**, invokes `npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <target-worktree>`; the runner rejects caller-asserted merge authority, hard-binds online review to live target main, verifies exact-head CI, and treats the target candidate checkout as review data rather than executable governance root;
 5. invokes Codex only as the fresh independent reviewer; GPT remains the sole implementation/fix/reconcile/orchestration actor;
 6. returns confirmed findings to GPT implementation, which produces a new candidate SHA;
 7. launches a fresh audit when candidate/context changes materially;
@@ -50,9 +50,9 @@ The builder must never replace an unavailable independent reviewer with self-rev
 
 ## Orchestrator trust root
 
-An authoritative automated audit is executable governance, so the runner cannot trust the candidate copy of itself. The process that executes `scripts/independent-pre-main-audit.mjs` MUST come from a clean canonical Core checkout whose `origin` is an exact supported `github.com` transport for `vmtct/pino-core` (HTTPS or GitHub SSH only), whose `HEAD` equals the captured Core `authoritySha`, and whose `authoritySha` is current canonical `origin/main`. Local/file remotes, lookalike hosts, or URLs that merely contain `github.com/vmtct/pino-core` are rejected. Those conditions are checked before review and the runner trust root is rechecked after review.
+Online exact-context audit evidence is executable governance, so the runner cannot trust the candidate copy of itself. The process that executes `scripts/independent-pre-main-audit.mjs` MUST come from a clean canonical Core checkout whose `origin` is an exact supported `github.com` transport for `vmtct/pino-core` (HTTPS or GitHub SSH only), whose `HEAD` equals the captured Core `authoritySha`, and whose `authoritySha` is current canonical `origin/main`. Local/file remotes, lookalike hosts, or URLs that merely contain `github.com/vmtct/pino-core` are rejected. Those conditions are checked before review and the runner trust root is rechecked after review.
 
-Running the command from the candidate branch is therefore non-authoritative by construction when that branch differs from canonical Core authority. `--offline` and `--allow-unpushed` remain diagnostic modes and may exercise candidate runner code, but they cannot produce merge-authoritative PASS evidence. A change that introduces or modifies the audit runner itself must be bootstrapped by a fresh external independent review for that PR; after merge, the new runner becomes eligible to serve as canonical authority for later candidates.
+Running the command from the candidate branch is therefore untrusted by construction when that branch differs from canonical Core authority. `--offline` and `--allow-unpushed` remain diagnostic modes and may exercise candidate runner code, but they cannot produce merge-eligible exact-context PASS evidence. The runner never authenticates a PLT-MERGE caller; merge authority remains external to the runner. A change that introduces or modifies the audit runner itself must be bootstrapped by a fresh external independent review for that PR; after merge, the new runner becomes eligible to serve as canonical authority for later candidates.
 
 ## Candidate locking
 
@@ -148,7 +148,6 @@ Example for a CRITICAL audit:
 
 ```bash
 npm run audit:pre-main -- \
-  --execution-authority PLT_MERGE \
   --feature PLT-ENTRY \
   --project PRJ-PLT \
   --worktree /path/to/candidate \
@@ -183,7 +182,6 @@ From canonical `pino-core` governance:
 
 ```bash
 npm run audit:pre-main -- \
-  --execution-authority PLT_MERGE \
   --feature PSP-PIANO \
   --project PRJ-PSP \
   --worktree /path/to/pino-team-os \

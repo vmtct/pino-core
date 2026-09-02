@@ -33,7 +33,7 @@ GPT owns integration orchestration: selecting the candidate, refreshing Git stat
 
 Codex has one permitted role only: fresh independent PRE-MAIN reviewer. Codex MUST NOT implement product/runtime changes, fix bugs or audit findings, reconcile/restack/rebase branches, resolve conflicts, edit candidate evidence, choose merge order, orchestrate Merge Tower, deploy, or perform release work.
 
-`audit:pre-main` may produce merge-authoritative evidence only when invoked under `PLT_MERGE` execution authority. Diagnostic/offline review remains non-authoritative.
+`audit:pre-main` produces exact-context independent review evidence only; it never authenticates or grants merge authority. Caller-supplied `PLT_MERGE` execution-authority claims are rejected. PLT-MERGE remains the external workflow owner that accepts fresh evidence, rechecks live main/CI, and performs merge.
 
 ## Merge freshness invariant
 
@@ -62,8 +62,8 @@ Merge sequencing and reviewer restrictions are engineering invariants, not Found
 Ambiguous candidate identity, stale main, unresolved destructive drift, missing exact-head CI, unavailable independent review, or changed audit context fail closed.
 ## Acceptance criteria
 
-- implementation agents stop at `DEV_HANDOFF_READY` and do not claim authoritative PRE-MAIN evidence;
-- authoritative PRE-MAIN execution requires `PLT_MERGE` authority;
+- implementation agents stop at `DEV_HANDOFF_READY` and do not claim merge authority;
+- PRE-MAIN runner rejects caller-asserted merge authority, hard-binds online review to live main, and requires exact-head CI success;
 - GPT performs all implementation, bug/finding fixes, reconcile/restack/rebase, evidence repair, merge sequencing, and merge orchestration;
 - Codex invocation is restricted to the independent PRE-MAIN reviewer adapter;
 - Merge Tower refreshes current main before authoritative audit and rechecks freshness immediately before merge;
