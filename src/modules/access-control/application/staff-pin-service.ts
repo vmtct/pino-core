@@ -43,6 +43,7 @@ interface SessionRow {
   login_identifier: string;
   user_status: string;
   staff_member_id: string | null;
+  version: number;
 }
 
 export async function deriveBootstrapStaffPin(
@@ -287,14 +288,17 @@ export class StaffPinService {
     if (!token) sessionInvalid();
     const tokenHash = await sha256(token);
     const at = this.clock().toISOString();
-    const row = await this.db.prepare(`SELECT s.id,s.user_id,s.token_hash,s.expires_at,s.revoked_at,c.login_identifier,u.status user_status,u.staff_member_id
+    const row = await this.db.prepare(`SELECT s.id,s.user_id,s.token_hash,s.expires_at,s.revoked_at,s.version,c.login_identifier,u.status user_status,u.staff_member_id
       FROM access_staff_pin_sessions s JOIN access_staff_pin_credentials c ON c.user_id=s.user_id JOIN access_users u ON u.id=s.user_id WHERE s.token_hash=?`)
       .bind(tokenHash).first<SessionRow>();
     if (!row || row.revoked_at || row.expires_at <= at || row.user_status !== "active" || !row.staff_member_id) sessionInvalid();
     if ((await readStaffPinCredentialStateCompat(this.db, row.user_id)) !== "ACTIVE") sessionInvalid();
     await new StaffMemberService(this.db).requireStatus(parseCanonicalId<"staff_member">(row.staff_member_id), "active");
-    await this.db.prepare(`UPDATE access_staff_pin_sessions SET last_used_at=?,version=version+1 WHERE id=? AND revoked_at IS NULL AND expires_at>?`)
-      .bind(at, row.id, at).run();
+    const touched = await this.writer.commit([
+      this.db.prepare(`UPDATE access_staff_pin_sessions SET last_used_at=?,version=version+1 WHERE id=? AND version=? AND revoked_at IS NULL AND expires_at>?`)
+        .bind(at, row.id, row.version, at),
+    ]);
+    if (Number(touched[0]?.meta.changes ?? 0) !== 1) sessionInvalid();
     return toPrincipal(row);
   }
 
