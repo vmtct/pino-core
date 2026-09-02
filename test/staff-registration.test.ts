@@ -148,8 +148,8 @@ describe("WFM-ONB staff self-registration", () => {
   });
 });
 function submission(displayLabel: string, email: string, mobile = "0900000000") {
-  const front = new Uint8Array([1, 2, 3, 4]).buffer as ArrayBuffer;
-  const back = new Uint8Array([5, 6, 7, 8]).buffer as ArrayBuffer;
+  const front = new Uint8Array([1, 2, 3, 4]).buffer;
+  const back = new Uint8Array([5, 6, 7, 8]).buffer;
   return {
     displayLabel, email, mobile, dateOfBirth: "1995-05-15", currentAddress: "Can Tho, Viet Nam",
     governmentIdNumber: "079123456789", bankName: "Vietcombank", bankAccountNumber: "1234567890",
