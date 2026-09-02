@@ -312,6 +312,13 @@ test("GitHub repository parser accepts only exact github.com transports", () => 
   assert.equal(parseGitHubRepoFullName("https://github.com/vmtct/pino-core/extra"), null);
 });
 
+test("orchestrator uses the exact GitHub parser before and after review", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /detectRepoFullName/);
+  assert.match(source, /const coreRepoFullName = parseGitHubRepoFullName\(coreRemoteUrl\)/);
+  assert.match(source, /const coreRepoFullNameAfter = parseGitHubRepoFullName\(/);
+});
+
 
 test("file-only manual results remain non-authoritative", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");

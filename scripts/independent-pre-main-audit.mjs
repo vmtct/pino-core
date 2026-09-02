@@ -394,7 +394,7 @@ const remoteHeadAfter = branch === "DETACHED" || args.offline ? remoteHeadStart 
 const authorityMainAfter = args.offline ? authorityMainStart : lsRemote(coreRoot, "refs/heads/main");
 const coreRunnerHeadAfter = git(coreRoot, ["rev-parse", "HEAD"]);
 const coreRunnerCleanAfter = !git(coreRoot, ["status", "--porcelain"]);
-const coreRepoFullNameAfter = detectRepoFullName(git(coreRoot, ["remote", "get-url", "origin"], { optional: true }));
+const coreRepoFullNameAfter = parseGitHubRepoFullName(git(coreRoot, ["remote", "get-url", "origin"], { optional: true }));
 const entryGateAfter = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, offline: Boolean(args.offline) });
 const entryAfterFailures = validatePreMainEntrySnapshot(entryGateAfter, entryExpected);
 const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
