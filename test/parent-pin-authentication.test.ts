@@ -10,6 +10,7 @@ import type { AccessPrincipal } from "../src/modules/access-control/domain/types
 import { PARENT_PIN_PBKDF2_ITERATIONS } from "../src/modules/identity/domain/parent-pin";
 import { LocalParentOtpDeliveryAdapter } from "../src/modules/identity/infrastructure/otp/local-parent-otp-delivery-adapter";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { ErrorCode } from "../src/platform/errors/error-codes";
 import { parentMemberAuth, type ParentMemberAuthDependencies } from "../src/transport/http/routes/parent-member-auth";
 import { dispatchLearnerDeliveryControlPlane } from "../src/transport/bo/learner-delivery-control-plane";
 
@@ -189,6 +190,14 @@ describe("Parent PIN issuance, authentication, and change", () => {
     expect(result.status).toBe(201);
     expect(result.body.data).toMatchObject({ command: "ISSUE_INITIAL_PARENT_PIN" });
     expect(authorize).toHaveBeenCalledWith(principal, "identity.parent_pin.manage", {});
+    const resetRequest = { method: "POST", path: `identity/parents/${f.parentId}/pin/reset`, body: {}, idempotencyKey: "parent-pin-reset-replay" };
+    const firstReset = await dispatchLearnerDeliveryControlPlane({ DB: db, APP_ENV: "development", PARENT_PIN_PEPPER: PEPPER } as Env, context, access, principal, resetRequest);
+    const replayedReset = await dispatchLearnerDeliveryControlPlane({ DB: db, APP_ENV: "development", PARENT_PIN_PEPPER: PEPPER } as Env, context, access, principal, resetRequest);
+    expect(replayedReset.body.data).toEqual(firstReset.body.data);
+    expect((firstReset.body.data as { credentialVersion: number }).credentialVersion).toBe(2);
+    expect(Number((await db.prepare("SELECT count(*) count FROM audit_events WHERE action='identity.parent_pin_reset' AND subject_id=?").bind(f.parentId).first<{count:number}>())?.count ?? 0)).toBe(1);
+    expect(Number((await db.prepare("SELECT count(*) count FROM command_receipts WHERE command_scope='identity.parent_pin.reset' AND subject_id=?").bind(f.parentId).first<{count:number}>())?.count ?? 0)).toBe(1);
+    await expect(dispatchLearnerDeliveryControlPlane({ DB: db, APP_ENV: "development", PARENT_PIN_PEPPER: PEPPER } as Env, context, access, principal, { method: "POST", path: `identity/parents/${f.parentId}/pin/reset`, body: {} })).rejects.toMatchObject({ code: ErrorCode.InvalidInput });
     expect((await f.request(`/identity/parents/${f.parentId}/pin/reset`, post({}))).status).toBe(404);
   });
 });
