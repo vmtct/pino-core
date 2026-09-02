@@ -3,7 +3,7 @@ title: Shared Learning Syllabus Catalog Runtime Handoff v2 — F1 Profiles
 document_type: IMPLEMENTATION_HANDOFF
 feature_id: learning-syllabus-catalog
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Bounded F1 continuation subordinate to the approved Shared Learning Syllabus Catalog spec

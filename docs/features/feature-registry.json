@@ -1,21 +1,24 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-09-01-v2",
+  "governanceVersion": "2026-09-01-v3",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
       "title": "BO Operational Read Plane",
       "specPath": "docs/features/approved/bo-operational-read-plane.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v1.md",
+        "docs/features/approved/bo-operational-read-plane-surface-f1.md"
+      ],
       "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/bo-operational-read-plane.md"
       ],
-      "readinessStatus": "LOCAL_INTEGRATED",
-      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v1.md",
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -41,7 +44,8 @@
       ],
       "featureCode": "PLT-BO",
       "domain": "PLATFORM",
-      "featureKind": "FOUNDATION"
+      "featureKind": "FOUNDATION",
+      "scopeNote": "F0 owns the canonical operational read plane. Founder-approved F1 owns BO shell/IA presentation composition only; feature data, commands, validation and permissions remain with their canonical owners."
     },
     {
       "featureId": "afterwork-experience",
@@ -859,7 +863,8 @@
       "specPath": "docs/features/approved/piano-practice.md",
       "supplementalPaths": [
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md",
-        "docs/features/approved/piano-practice-runtime-handoff-v1.md"
+        "docs/features/approved/piano-practice-runtime-handoff-v1.md",
+        "docs/features/approved/piano-practice-repertoire-access-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -873,7 +878,7 @@
         "docs/features/intakes/piner-cluster-issue-12-2026-08-18.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/piano-practice-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/piano-practice-repertoire-access-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -1033,10 +1038,11 @@
       "title": "Delivery Calendar Occurrence and Capacity",
       "specPath": "docs/features/approved/delivery-occurrence-capacity.md",
       "supplementalPaths": [
-        "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md"
+        "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
+        "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -1046,8 +1052,8 @@
         "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
         "docs/platform-foundations.md"
       ],
-      "readinessStatus": "LOCAL_INTEGRATED",
-      "handoffPath": "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -1069,6 +1075,10 @@
         {
           "featureId": "policy-center",
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "learning-syllabus-catalog",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
         }
       ],
       "surfaces": [
@@ -1269,7 +1279,7 @@
         "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -1282,7 +1292,7 @@
         "docs/platform-foundations.md",
         "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [

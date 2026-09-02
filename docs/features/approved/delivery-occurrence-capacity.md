@@ -4,9 +4,9 @@ feature_id: delivery-occurrence-capacity
 feature_kind: FOUNDATION
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: IMPLEMENTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: LOCAL_INTEGRATED
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Founder-approved greenfield Running Class, occurrence resolution, Session lifecycle, calendar exclusion, and capacity contract
 surfaces: pino-core, pino-team-os, piner, pino-web
@@ -270,7 +270,7 @@ Current learner/delivery rows may be erased in the later approved rebase. Center
 
 ## Technical readiness
 
-`LOCAL_INTEGRATED`. The registered runtime handoff is implemented in Core through the greenfield migrations, deterministic resolver, Learning Space/topology/Bridge model, Calendar Exclusions, Session materialization and snapshots, concurrent interval-capacity projection, permissions, typed Policy, transactional/idempotent commands, audit, and tests. Application UI, remote migration execution, staging, and production remain separate release work.
+`READY_FOR_IMPLEMENTATION` for the bounded F2 House shared-Syllabus binding continuation in `delivery-occurrence-capacity-runtime-handoff-v2.md`. The v1 runtime remains locally integrated and preserved; F2 adds only dated `HOUSE_PATH` Session -> exact published shared SyllabusVersion binding required by the separately governed PINO House syllabus-content consumers. It does not reopen v1 occurrence/capacity semantics or authorize TOS content projection, local authoring, Media ingestion, discovery-mode Session changes, staging, or production.
 
 ## Technical materialization amendments
 
@@ -285,5 +285,6 @@ Current learner/delivery rows may be erased in the later approved rebase. Center
 
 ## Related implementation authority
 
-- `docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md`
+- `docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v2.md` ? active bounded F2 continuation
+- `docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md` ? completed predecessor
 - `docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md`

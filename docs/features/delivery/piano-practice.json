@@ -3,31 +3,31 @@
   "featureCode": "PSP-PIANO",
   "featureId": "piano-practice",
   "domain": "PINER_SPACE",
-  "stage": "F0_MAIN_INTEGRATED",
+  "stage": "F1_COMPOSED_LOCAL",
   "repositories": {
     "pino-core": {
-      "branch": "main",
-      "headSha": "2870116942f5e57077261ac80f9ed6f41eff0908",
-      "mainSha": "2870116942f5e57077261ac80f9ed6f41eff0908",
-      "baseMainSha": "331aa0a547233f4486858baf6269a5e27904a021"
+      "branch": "feat/psp-piano-f1-repertoire-access",
+      "headSha": "3c8016da2867c636960508674083f309ed93bc7b",
+      "mainSha": "cf4d0e9d925b77a68bd56dd6d0e8754722a7c936",
+      "baseMainSha": "cf4d0e9d925b77a68bd56dd6d0e8754722a7c936"
     },
     "pino-team-os": {
-      "branch": "main",
-      "headSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
-      "mainSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
-      "baseMainSha": "94c1c4acbf473844bb2ab6bd681826d05698b13b"
+      "branch": "feat/psp-piano-f1-repertoire-access-bo",
+      "headSha": "972a589bfba43c1da5b77608d633317f562be7d8",
+      "mainSha": "ab922b1c0c430365c8fc314f7db6f451840ce872",
+      "baseMainSha": "ab922b1c0c430365c8fc314f7db6f451840ce872"
     },
     "pino-web": {
-      "branch": "main",
-      "headSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
+      "branch": "feat/psp-piano-f1-repertoire-access-piner",
+      "headSha": "025ee22a7efb3f2de8a0829ba94b791e8c4b607e",
       "mainSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
-      "baseMainSha": "37210094295b7b892b2b4f9a7b557778bcb2f918"
+      "baseMainSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29"
     }
   },
   "contractEpochs": {
-    "feature-governance": 28,
-    "schema": 5,
-    "auth": 6,
+    "feature-governance": 29,
+    "schema": 6,
+    "auth": 7,
     "workforce": 3,
     "toppi": 3,
     "pinoria": 2,
@@ -41,7 +41,7 @@
   },
   "delivery": {
     "local": "PASS",
-    "main": "PASS",
+    "main": "UNKNOWN",
     "staging": "UNKNOWN",
     "stagingE2E": "UNKNOWN",
     "production": "UNKNOWN",
@@ -49,52 +49,73 @@
   },
   "evidence": [
     {
-      "gate": "coreRuntime.local",
+      "gate": "local",
       "type": "quality",
-      "ref": "bounded current-main reconcile validation PASS: lint, typecheck, feature governance, module boundaries, runtime config, operator compatibility, and git diff checks",
+      "ref": "PSP-PIANO/F1-CORE exact-source validation PASS after audit fixes and PLT-TOS governance restack: source-agnostic MEMBER DTO, cross-authority Practice discovery, revoke provenance serialization, lint/typecheck, feature governance (46 features / 69 governance tests), module/runtime checks, migrations, greenfield rebase, and full regressions",
       "repo": "pino-core",
-      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
-    },
-    {
-      "gate": "coreRuntime.local",
-      "type": "governance",
-      "ref": "npm run verify:feature-contracts: PASS (45 registered features; 69 governance tests)",
-      "repo": "pino-core",
-      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
-    },
-    {
-      "gate": "coreRuntime.local",
-      "type": "migration",
-      "ref": "npm run verify:migrations:portable: PASS (63 migrations); fresh/upgrade chain PASS through 0063 Piano Practice F0 after Syllabus 0061 and Wardrobe 0062",
-      "repo": "pino-core",
-      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
-    },
-    {
-      "gate": "coreRuntime.local",
-      "type": "focused-tests",
-      "ref": "Access registry + Practice Core/authoring PASS (26/26); scoped BO shell + Syllabus access + Practice authoring composition PASS (16/16)",
-      "repo": "pino-core",
-      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
-    },
-    {
-      "gate": "coreRuntime.local",
-      "type": "full-suite",
-      "ref": "npm test: PASS (108 files / 782 tests)",
-      "repo": "pino-core",
-      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
     },
     {
       "gate": "local",
+      "type": "migration",
+      "ref": "Migration portability PASS (64 migrations); fresh 0001..0064 and representative upgrade paths PASS through Piano Practice F1 repertoire access",
+      "repo": "pino-core",
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
+    },
+    {
+      "gate": "local",
+      "type": "full-suite",
+      "ref": "npm run verify: PASS; npm test PASS (109 files / 787 tests)",
+      "repo": "pino-core",
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
+    },
+    {
+      "gate": "f0.local",
       "type": "composed-audit",
       "ref": "PSP-PIANO/F0 Core #449 + BO #267 + Piner #75 independently PACKET_GREEN and composed SLICE_GREEN; no unresolved P0/P1"
     },
     {
-      "gate": "main",
+      "gate": "f0.main",
       "type": "post-merge",
       "ref": "POST_MERGE_VERIFIED: Core #449 -> 2870116942f5e57077261ac80f9ed6f41eff0908; Team #267 -> 9487dedebc7da1e19ef8d53b99773a623130e729; Web #75 -> 76bd7537f4e1f273d0a30c9ebeb1472d03428c29"
+    },
+    {
+      "gate": "local",
+      "type": "client-quality",
+      "ref": "PSP-PIANO/F1-PINER source-agnostic MEMBER consumer PASS: typecheck, focused seam tests 21/21, clean production build, and clean exported-artifact Playwright Piano Practice composition 1/1",
+      "repo": "pino-web",
+      "sourceSha": "025ee22a7efb3f2de8a0829ba94b791e8c4b607e"
+    },
+    {
+      "gate": "local",
+      "type": "bo-quality",
+      "ref": "PSP-PIANO/F1-BO after PLT-TOS Team restack: focused Practice/host-boundary tests 42/42 PASS; full Team tests 214/214 PASS; typecheck, lint (0 errors / 17 existing warnings), production build, and git diff check PASS",
+      "repo": "pino-team-os",
+      "sourceSha": "94562760168b3c0b22a69243bad1601074df9ee7"
+    },
+    {
+      "gate": "local",
+      "type": "current-main-reconcile",
+      "ref": "Post-WFM/PLT-TOS current-main reconcile preserves F1 runtime semantics while serializing feature-governance 28→29, schema 5→6, auth 6→7, workforce=3; Core runtime source remains 4059c027 and downstream consumers require exact-current-main revalidation before merge",
+      "repo": "pino-core",
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
+    },
+    {
+      "gate": "local",
+      "type": "exact-head-ci",
+      "ref": "Current-main composed Core F1 source exact-head GitHub CI run 33606341286 SUCCESS; runtime/migration/test F1 blobs are byte-identical to independently audited source 4059c027",
+      "repo": "pino-core",
+      "sourceSha": "3c8016da2867c636960508674083f309ed93bc7b"
+    },
+    {
+      "gate": "local",
+      "type": "bo-current-main-reconcile",
+      "ref": "Team F1 current-main reconcile 972a589: typecheck PASS; focused BO read/write/host 44/44 PASS; production build PASS; PR Validation and Workers build SUCCESS",
+      "repo": "pino-team-os",
+      "sourceSha": "972a589bfba43c1da5b77608d633317f562be7d8"
     }
   ],
-  "nextGate": "F0_STAGING",
+  "nextGate": "PRE_MAIN_AUDIT",
   "packets": {
     "contractFreeze": {
       "status": "PASS",
@@ -129,6 +150,37 @@
       "candidateSha": "b15a1d081eda336ba4f2aa90034248bcb301cc3c",
       "mergeSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
       "mergeState": "MERGED"
+    },
+    "f1ContractFreeze": {
+      "status": "PASS",
+      "ref": "docs/features/approved/piano-practice-repertoire-access-handoff-v1.md"
+    },
+    "f1CoreAccess": {
+      "code": "PSP-PIANO/F1-CORE",
+      "surface": "pino-core",
+      "status": "PASS",
+      "repo": "vmtct/pino-core",
+      "candidateSha": "3c8016da2867c636960508674083f309ed93bc7b",
+      "mergeState": "OPEN",
+      "prNumber": 462
+    },
+    "f1BoAccess": {
+      "code": "PSP-PIANO/F1-BO",
+      "surface": "pino-team-os:BO",
+      "status": "PASS",
+      "repo": "vmtct/pino-team-os",
+      "prNumber": 272,
+      "candidateSha": "972a589bfba43c1da5b77608d633317f562be7d8",
+      "mergeState": "OPEN"
+    },
+    "f1PinerAccess": {
+      "code": "PSP-PIANO/F1-PINER",
+      "surface": "pino-web:/piner",
+      "status": "PASS",
+      "repo": "vmtct/pino-web",
+      "prNumber": 77,
+      "candidateSha": "025ee22a7efb3f2de8a0829ba94b791e8c4b607e",
+      "mergeState": "OPEN"
     }
   }
 }

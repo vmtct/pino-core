@@ -10,8 +10,10 @@ import { resolveReleasePlan } from "./lib/release-risk.mjs";
 import { listCare, loadCareConfig } from "./slice-care-lib.mjs";
 import {
   buildActivity,
+  extractCanonicalUseCase,
   monitorAttentionReasons,
   normalizeRepo,
+  packetPhase,
   selectPlanningProject,
   summarizeCiEvidence,
   summarizeReleaseEvidence,
@@ -101,11 +103,16 @@ async function buildSnapshot() {
   }
 
   const prRefs = [];
-  for (const record of careByFeature.values()) {
-    const repo = normalizeRepo(record.repo);
-    if (!repo || !record.prNumber) continue;
-    const key = `${repo}#${record.prNumber}`;
-    if (!prRefs.some((item) => item.key === key)) prRefs.push({ key, repo, prNumber: Number(record.prNumber) });
+  const addPrRef = (repoValue, prNumberValue) => {
+    const repo = normalizeRepo(repoValue);
+    const prNumber = Number(prNumberValue);
+    if (!repo || !Number.isInteger(prNumber) || prNumber <= 0) return;
+    const key = `${repo}#${prNumber}`;
+    if (!prRefs.some((item) => item.key === key)) prRefs.push({ key, repo, prNumber });
+  };
+  for (const record of careByFeature.values()) addPrRef(record.repo, record.prNumber);
+  for (const checkpoint of checkpoints.values()) {
+    for (const packet of Object.values(checkpoint.packets ?? {})) addPrRef(packet?.repo, packet?.prNumber);
   }
 
   const prEvidenceByKey = new Map();
@@ -138,6 +145,29 @@ async function buildSnapshot() {
     const prKey = repo && recordedCare?.prNumber ? `${repo}#${recordedCare.prNumber}` : null;
     const pr = prKey ? prEvidenceByKey.get(prKey) ?? null : null;
     const checkpoint = checkpoints.get(feature.featureId) ?? null;
+    const packetPrs = Object.values(checkpoint?.packets ?? {}).filter((packet) => packet?.repo && packet?.prNumber).map((packet) => {
+      const packetRepo = normalizeRepo(packet.repo);
+      const packetNumber = Number(packet.prNumber);
+      const live = prEvidenceByKey.get(`${packetRepo}#${packetNumber}`) ?? null;
+      return {
+        phase: packetPhase(packet.code),
+        code: packet.code ?? null,
+        surface: packet.surface ?? null,
+        packetStatus: packet.status ?? null,
+        mergeState: packet.mergeState ?? null,
+        candidateSha: packet.candidateSha ?? null,
+        mergeSha: packet.mergeSha ?? null,
+        repo: packetRepo,
+        number: packetNumber,
+        ...(live ?? {
+          state: packet.mergeState === "MERGED" ? "closed" : "unknown",
+          merged: packet.mergeState === "MERGED",
+          mergedAt: null,
+          url: `https://github.com/${packetRepo}/pull/${packetNumber}`,
+          ci: { state: "UNKNOWN", total: 0, passed: 0, pending: 0, failed: 0 },
+        }),
+      };
+    });
     const releasePlan = resolveReleasePlan(feature, releaseRiskPolicy);
     const releaseEvidence = summarizeReleaseEvidence({ feature, releasePlan, checkpoint, pr });
     const row = {
@@ -146,6 +176,8 @@ async function buildSnapshot() {
       recordedCare: recordedCare ? compactCare(recordedCare) : null,
       pr,
       release: { ...releasePlan, evidence: releaseEvidence },
+      packetPrs,
+      useCase: loadCanonicalUseCase(feature.specPath),
     };
     row.attentionReasons = monitorAttentionReasons(row, row.recordedCare, pr);
     row.activity = buildActivity(row);
@@ -163,7 +195,7 @@ async function buildSnapshot() {
           : "UNAVAILABLE";
 
   return {
-    schemaVersion: 2,
+    schemaVersion: 4,
     generatedAt: new Date().toISOString(),
     cacheAgeMs: 0,
     authority: {
@@ -178,6 +210,17 @@ async function buildSnapshot() {
     summary: summarizeRows(rows),
     rows,
   };
+}
+
+function loadCanonicalUseCase(specPath) {
+  if (!specPath) return null;
+  const specFile = join(root, specPath);
+  if (!existsSync(specFile)) return null;
+  try {
+    return extractCanonicalUseCase(readFileSync(specFile, "utf8"), specPath);
+  } catch {
+    return null;
+  }
 }
 
 function loadCheckpoints() {
@@ -208,6 +251,8 @@ async function fetchPrEvidence(repo, prNumber) {
     repo,
     number: Number(prNumber),
     state: String(pr?.state ?? "unknown").toLowerCase(),
+    merged: Boolean(pr?.merged_at),
+    mergedAt: pr?.merged_at ?? null,
     draft: Boolean(pr?.draft),
     url: pr?.html_url ?? `https://github.com/${repo}/pull/${prNumber}`,
     branch: pr?.head?.ref ?? null,
