@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { LearningSyllabusService } from "../src/modules/catalog/application/learning-syllabus-service";
+import { PathProgramService } from "../src/modules/catalog/application/path-program-service";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
 const db=env.DB;
@@ -9,6 +10,7 @@ let actor:CanonicalId<"access_user">;
 let ownerId:CanonicalId<"learning_curriculum_owner">;
 let artPath:CanonicalId<"path_program">;
 let pianoPath:CanonicalId<"path_program">;
+let artchitectPath:CanonicalId<"path_program">;
 let seq=7000;
 const context=()=>({...createRequestContext("development"),actor:{actorType:"user" as const,actorId:actor,subject:"syllabus-f1",email:"syllabus-f1@pino.invalid"}});
 const replay=()=>{const n=seq++;return{idempotencyKeyHash:n.toString(16).padStart(64,"0"),requestFingerprint:(n+20000).toString(16).padStart(64,"0")};};
@@ -20,7 +22,8 @@ beforeAll(async()=>{
  const owner=await db.prepare(`SELECT id FROM learning_curriculum_owners WHERE code='little-piner'`).first<{id:string}>();
  const art=await db.prepare(`SELECT id FROM path_programs WHERE code='little-piner-art'`).first<{id:string}>();
  const piano=await db.prepare(`SELECT id FROM path_programs WHERE code='little-piner-piano'`).first<{id:string}>();
- ownerId=parseCanonicalId<"learning_curriculum_owner">(owner!.id);artPath=parseCanonicalId<"path_program">(art!.id);pianoPath=parseCanonicalId<"path_program">(piano!.id);
+ const artchitect=await db.prepare(`SELECT id FROM path_programs WHERE code='artchitect'`).first<{id:string}>();
+ ownerId=parseCanonicalId<"learning_curriculum_owner">(owner!.id);artPath=parseCanonicalId<"path_program">(art!.id);pianoPath=parseCanonicalId<"path_program">(piano!.id);artchitectPath=parseCanonicalId<"path_program">(artchitect!.id);
  await db.exec(`CREATE TABLE IF NOT EXISTS syllabus_f1_adapter_effects(effect_key TEXT PRIMARY KEY,effect_value TEXT NOT NULL)`);
 });
 describe("PLT-SYLLABUS F1 profiles substrate",()=>{
@@ -36,6 +39,15 @@ describe("PLT-SYLLABUS F1 profiles substrate",()=>{
  it("rejects mapped Little Piner Paths as direct syllabus owners",async()=>{
   const service=new LearningSyllabusService(db);
   await expect(service.createSyllabus(context(),{...replay(),actorUserId:actor,owner:{type:"HOUSE_PATH",id:artPath},code:"mapped-path-denied",draft:draft("Denied")})).rejects.toMatchObject({code:"SYLLABUS_OWNER_INVALID"});
+ });
+
+ it("keeps profile-bearing Path applicability stable once syllabus history exists",async()=>{
+  const service=new LearningSyllabusService(db),paths=new PathProgramService(db);
+  const created=await service.createSyllabus(context(),{...replay(),actorUserId:actor,owner:{type:"HOUSE_PATH",id:artchitectPath},code:"art-applicability-stable",draft:draft("Art applicability")});
+  const current=await paths.get(artchitectPath);expect(current?.code).toBe("artchitect");
+  await expect(paths.update(context(),artchitectPath,{code:"artchitect-renamed",displayName:current!.displayName,status:current!.status,expectedVersion:current!.version})).rejects.toThrow(/SYLLABUS_PROFILE_APPLICABILITY_IMMUTABLE/);
+  expect((await paths.get(artchitectPath))?.code).toBe("artchitect");
+  await expect(service.publishSyllabusDraft(context(),created.syllabus.id,{...replay(),actorUserId:actor,expectedRevision:1})).rejects.toMatchObject({code:"SYLLABUS_PROFILE_REQUIRED"});
  });
 
  it("fails closed with zero writes when the child adapter is absent",async()=>{

@@ -78,6 +78,11 @@ BEGIN SELECT RAISE(ABORT,'SYLLABUS_OWNER_INVALID'); END;
 CREATE TRIGGER learning_syllabus_mapped_path_owner_insert_guard BEFORE INSERT ON learning_syllabi
 WHEN NEW.owner_type='HOUSE_PATH' AND EXISTS(SELECT 1 FROM learning_curriculum_path_mappings WHERE path_program_id=NEW.owner_id)
 BEGIN SELECT RAISE(ABORT,'SYLLABUS_OWNER_INVALID'); END;
+CREATE TRIGGER learning_syllabus_profile_path_code_stable BEFORE UPDATE OF code ON path_programs
+WHEN OLD.code<>NEW.code
+  AND (OLD.code IN ('artchitect','pianohouse') OR NEW.code IN ('artchitect','pianohouse'))
+  AND EXISTS(SELECT 1 FROM learning_syllabi s WHERE s.owner_type='HOUSE_PATH' AND s.owner_id=OLD.id)
+BEGIN SELECT RAISE(ABORT,'SYLLABUS_PROFILE_APPLICABILITY_IMMUTABLE'); END;
 CREATE TRIGGER learning_syllabus_identity_immutable BEFORE UPDATE OF owner_type,owner_id,code,created_by_user_id,created_at ON learning_syllabi
 BEGIN SELECT RAISE(ABORT,'SYLLABUS_CROSS_OWNER_DENIED'); END;
 CREATE TRIGGER learning_syllabus_archived_immutable BEFORE UPDATE ON learning_syllabi WHEN OLD.lifecycle='ARCHIVED'
