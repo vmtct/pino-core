@@ -111,13 +111,13 @@
       "specPath": "docs/features/approved/team-ops-surface-foundation.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/team-ops-surface-foundation.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/team-ops-surface-foundation-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
@@ -1482,7 +1482,7 @@
         "docs/features/audits/workforce-staff-onboarding-staging-readiness-audit-2026-08-31.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -1494,7 +1494,7 @@
         "docs/features/approved/tos-access-control.md",
         "docs/adr/0025-greenfield-workforce-identity-and-staff-records.md"
       ],
-      "readinessStatus": "STAGING_READY",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/workforce-staff-onboarding-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [

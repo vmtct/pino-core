@@ -8,14 +8,14 @@
     "pino-core": {
       "branch": "feat/psp-piano-f1-repertoire-access",
       "headSha": "4059c027016e76b74abada1810e87e92bf758126",
-      "mainSha": "de4ad123cc7505ddac8950c563bbfedfff7d558d",
-      "baseMainSha": "de4ad123cc7505ddac8950c563bbfedfff7d558d"
+      "mainSha": "cf4d0e9d925b77a68bd56dd6d0e8754722a7c936",
+      "baseMainSha": "cf4d0e9d925b77a68bd56dd6d0e8754722a7c936"
     },
     "pino-team-os": {
       "branch": "feat/psp-piano-f1-repertoire-access-bo",
       "headSha": "94562760168b3c0b22a69243bad1601074df9ee7",
-      "mainSha": "f13efccab4962d7a7766be6828dc28fdc75543ef",
-      "baseMainSha": "f13efccab4962d7a7766be6828dc28fdc75543ef"
+      "mainSha": "ab922b1c0c430365c8fc314f7db6f451840ce872",
+      "baseMainSha": "ab922b1c0c430365c8fc314f7db6f451840ce872"
     },
     "pino-web": {
       "branch": "feat/psp-piano-f1-repertoire-access-piner",
@@ -25,10 +25,10 @@
     }
   },
   "contractEpochs": {
-    "feature-governance": 27,
+    "feature-governance": 29,
     "schema": 6,
-    "auth": 6,
-    "workforce": 2,
+    "auth": 7,
+    "workforce": 3,
     "toppi": 3,
     "pinoria": 2,
     "piner-space": 1
@@ -92,6 +92,13 @@
       "ref": "PSP-PIANO/F1-BO after PLT-TOS Team restack: focused Practice/host-boundary tests 42/42 PASS; full Team tests 214/214 PASS; typecheck, lint (0 errors / 17 existing warnings), production build, and git diff check PASS",
       "repo": "pino-team-os",
       "sourceSha": "94562760168b3c0b22a69243bad1601074df9ee7"
+    },
+    {
+      "gate": "local",
+      "type": "current-main-reconcile",
+      "ref": "Post-WFM/PLT-TOS current-main reconcile preserves F1 runtime semantics while serializing feature-governance 28→29, schema 5→6, auth 6→7, workforce=3; Core runtime source remains 4059c027 and downstream consumers require exact-current-main revalidation before merge",
+      "repo": "pino-core",
+      "sourceSha": "4059c027016e76b74abada1810e87e92bf758126"
     }
   ],
   "nextGate": "PRE_MAIN_AUDIT",

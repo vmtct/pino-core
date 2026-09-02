@@ -3,7 +3,7 @@ title: Team Ops Surface Foundation F0 Handoff v1
 document_type: IMPLEMENTATION_HANDOFF
 feature_id: team-ops-surface-foundation
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Implementation handoff subordinate to the approved Team Ops Surface Foundation spec
@@ -153,6 +153,10 @@ Stop if implementation requires a new global app family, more than five contextu
 ## Definition of Done
 
 Core registry/spec/handoff are canonical and internally valid; Team implementation is based on current main; focused and full validations pass; exact Team SHA has independent spec/code/test audit with no unresolved P0/P1; PR is merge-ready; no production mutation occurred.
+
+## Completion evidence
+
+`PLT-TOS/F0-TEAM` completed source/local integration through pino-team-os PR #274: audited exact candidate `b4dfd825b69c30ea5964d9f1402ffc7cdc4fdc52`, audited Team base `9487dedebc7da1e19ef8d53b99773a623130e729`, exact-head CI and Workers Build PASS, 213/213 Team tests plus typecheck/build PASS, independent `AUDIT_PASS_NO_P0_P1`, and merged Team main `f13efccab4962d7a7766be6828dc28fdc75543ef`. This completion does not satisfy or bypass the Class C production release gates.
 
 ## Independent audit
 

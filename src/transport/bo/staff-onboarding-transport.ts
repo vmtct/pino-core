@@ -52,6 +52,17 @@ export async function dispatchStaffOnboardingTransport(
     }
     invalid("Staff record management requires GET or POST");
   }
+  const pinResetMatch = path.match(/^access\/users\/([0-9a-f-]{36})\/staff-pin\/reset$/);
+  if (pinResetMatch) {
+    if (method !== "POST") invalid("Staff PIN reset requires POST");
+    const body = object(request.body);
+    if (Object.keys(body).length !== 0) invalid("Staff PIN reset does not accept a Manager-supplied PIN or other body fields");
+    const idempotencyKey = request.idempotencyKey?.trim();
+    if (!idempotencyKey) invalid("Idempotency-Key is required");
+    const command: StaffOnboardingCommand = { commandType: "RESET_STAFF_PIN", idempotencyKey, userId: parseCanonicalId<"access_user">(pinResetMatch[1]!) };
+    const result = await new StaffOnboardingService(env.DB, undefined, env.STAFF_PIN_PEPPER).execute(context, principal, command);
+    return { status: 200, body: { data: result } };
+  }
   if (path !== "workforce/staff-onboarding") return null;
   if (method !== "POST") invalid("Staff onboarding requires POST");
   const body = object(request.body);

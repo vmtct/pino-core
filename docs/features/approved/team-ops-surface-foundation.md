@@ -4,9 +4,9 @@ document_type: FEATURE_SPEC
 feature_id: team-ops-surface-foundation
 feature_kind: FOUNDATION
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved Team Surface Doctrine v1 plus explicit Founder canonicalization approval on 2026-09-02
 surfaces: pino-core, pino-team-os
@@ -21,6 +21,12 @@ code_modules: pino-team-os/app/components/tos-shell, pino-team-os/app
 Make the Founder-approved Team Ops information architecture and mobile shell a canonical platform foundation so later Workforce, Learning, Tasks, and Pinoria increments extend stable business app families instead of appending global routes feature-by-feature.
 
 `PLT-TOS` owns presentation composition only. It does not own domain truth, permissions, persistence, task semantics, Attendance, learning evidence, or Pinoria business rules.
+
+## F0 implementation evidence
+
+F0 is locally integrated in `pino-team-os` through PR #274. The independently audited implementation candidate was `b4dfd825b69c30ea5964d9f1402ffc7cdc4fdc52` on Team main `9487dedebc7da1e19ef8d53b99773a623130e729`; exact-head GitHub validation and Workers Build checks passed, the full Team suite passed 213/213 tests plus typecheck/build, and the merge produced Team main `f13efccab4962d7a7766be6828dc28fdc75543ef`. Independent PRE-MAIN review returned `AUDIT_PASS_NO_P0_P1`.
+
+This evidence closes source/local integration only. The Class C `AUTHN_OR_AUTHZ` release contract still requires full staging E2E, production preflight, controlled promotion, rollback readiness, production smoke, and explicit production authorization. The known Classroom Visit/Attendance responsibility debt remains outside F0 and is not represented as fixed.
 
 ## F0 approved behavior
 
