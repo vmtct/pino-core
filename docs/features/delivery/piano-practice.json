@@ -7,7 +7,7 @@
   "repositories": {
     "pino-core": {
       "branch": "feat/psp-piano-f1-repertoire-access",
-      "headSha": "0e5552750bc8b1d6143c266160e255946d2d23d5",
+      "headSha": "401541f39add892cae86ef45ec2f8e0241f8ce05",
       "mainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a",
       "baseMainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a"
     },
@@ -51,23 +51,23 @@
     {
       "gate": "local",
       "type": "quality",
-      "ref": "PSP-PIANO/F1-CORE exact-source validation PASS: lint, typecheck, feature governance (42 features / 69 governance tests), module boundaries, runtime config, operator compatibility, and git diff check",
+      "ref": "PSP-PIANO/F1-CORE exact-source validation PASS: lint, typecheck, feature governance (45 features / 69 governance tests), module boundaries, runtime config, operator compatibility, and git diff check",
       "repo": "pino-core",
-      "sourceSha": "0e5552750bc8b1d6143c266160e255946d2d23d5"
+      "sourceSha": "401541f39add892cae86ef45ec2f8e0241f8ce05"
     },
     {
       "gate": "local",
       "type": "migration",
       "ref": "Migration portability PASS (64 migrations); fresh 0001..0064 and representative upgrade paths PASS through Piano Practice F1 repertoire access",
       "repo": "pino-core",
-      "sourceSha": "0e5552750bc8b1d6143c266160e255946d2d23d5"
+      "sourceSha": "401541f39add892cae86ef45ec2f8e0241f8ce05"
     },
     {
       "gate": "local",
       "type": "full-suite",
-      "ref": "npm test: PASS (109 files / 784 tests)",
+      "ref": "npm test: PASS (109 files / 785 tests)",
       "repo": "pino-core",
-      "sourceSha": "0e5552750bc8b1d6143c266160e255946d2d23d5"
+      "sourceSha": "401541f39add892cae86ef45ec2f8e0241f8ce05"
     },
     {
       "gate": "f0.local",
@@ -125,7 +125,7 @@
       "surface": "pino-core",
       "status": "PASS",
       "repo": "vmtct/pino-core",
-      "candidateSha": "0e5552750bc8b1d6143c266160e255946d2d23d5",
+      "candidateSha": "401541f39add892cae86ef45ec2f8e0241f8ce05",
       "mergeState": "OPEN",
       "prNumber": 462
     },
