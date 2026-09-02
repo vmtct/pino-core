@@ -97,6 +97,38 @@ export async function prepareNewStaffPinCredential(
   return { statement, loginIdentifierHash: await sha256(normalized) };
 }
 
+export async function prepareStaffPinResetCredential(
+  db: D1Database,
+  userId: CanonicalId<"access_user">,
+  loginIdentifier: string,
+  pin: string,
+  pepper: string,
+  at: string,
+): Promise<{ statements: D1PreparedStatement[]; loginIdentifierHash: string; credentialVersion: number }> {
+  if (pepper.length < 32 || !(await staffPinRotationSchemaAvailable(db))) configurationUnavailable();
+  const normalized = loginIdentifier.trim().toLowerCase();
+  const normalizedPin = validPin(pin);
+  const current = await db.prepare(`SELECT version FROM access_staff_pin_credentials WHERE user_id=?`)
+    .bind(userId).first<{ version: number }>();
+  if (!current) notConfigured();
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const encodedHash = base64url(await derive(userId, normalizedPin, pepper, salt));
+  const encodedSalt = base64url(salt);
+  const credentialVersion = current.version + 1;
+  const credentialUpdate = db.prepare(`UPDATE access_staff_pin_credentials SET
+    login_identifier=?,pin_hash=?,pin_salt=?,pepper_version=1,failed_attempt_count=0,locked_until=NULL,
+    configured_at=?,updated_at=?,version=version+1,credential_state='ROTATION_REQUIRED',bootstrap_issued_at=?,activated_at=NULL
+    WHERE user_id=? AND version=?`).bind(normalized, encodedHash, encodedSalt, at, at, at, userId, current.version);
+  const commitGuard = db.prepare(`INSERT INTO access_staff_pin_credentials(
+    user_id,login_identifier,pin_hash,pin_salt,pepper_version,failed_attempt_count,locked_until,configured_at,updated_at,version,credential_state,bootstrap_issued_at,activated_at
+  ) SELECT ?,?,?,?,2,0,NULL,?,?,1,'ROTATION_REQUIRED',?,NULL WHERE NOT EXISTS (
+    SELECT 1 FROM access_staff_pin_credentials WHERE user_id=? AND version=? AND pin_hash=? AND credential_state='ROTATION_REQUIRED' AND bootstrap_issued_at=?
+  )`).bind(userId, normalized, "x".repeat(43), "x".repeat(22), at, at, at, userId, credentialVersion, encodedHash, at);
+  const revokeSessions = db.prepare(`UPDATE access_staff_pin_sessions SET revoked_at=?,revocation_reason='Staff PIN reset',version=version+1 WHERE user_id=? AND revoked_at IS NULL`)
+    .bind(at, userId);
+  return { statements: [credentialUpdate, commitGuard, revokeSessions], loginIdentifierHash: await sha256(normalized), credentialVersion };
+}
+
 export class StaffPinService {
   constructor(
     private readonly db: D1Database,
