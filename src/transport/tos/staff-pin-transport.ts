@@ -4,14 +4,12 @@ import {StaffPinService} from "../../modules/access-control/application/staff-pi
 import type {VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
-import {parseCanonicalId} from "../../platform/ids/canonical-id";
 
 export interface StaffPinResponse{status:number;body:unknown;requestId:string}
 
 export async function loginStaffPin(env:Env,input:{loginIdentifier:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>({status:200,data:await service(env).login(context,input)}));}
 export async function getStaffPinStatus(env:Env,identity:VerifiedAccessIdentity):Promise<StaffPinResponse>{return respond(env,async()=>{const access=new AccessService(env.DB),principal=await access.resolvePrincipal(identity);return{status:200,data:await service(env).status(principal)};});}
 export async function rotateStaffPin(env:Env,identity:VerifiedAccessIdentity,input:{currentPin:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>{const access=new AccessService(env.DB),principal=await access.resolvePrincipal(identity);return{status:200,data:await service(env).rotateOwn(context,principal,input)};});}
-export async function configureStaffPin(env:Env,identity:VerifiedAccessIdentity,input:{userId:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>{const access=new AccessService(env.DB),principal=await access.resolvePrincipal(identity);return{status:200,data:await service(env).configure(context,access,principal,{userId:parseCanonicalId<"access_user">(input.userId),pin:input.pin})};});}
 export async function logoutStaffPin(env:Env,token:string):Promise<StaffPinResponse>{return respond(env,async()=>{await service(env).revoke(token);return{status:204,data:null};});}
 
 function service(env:Env){const pepper=env.STAFF_PIN_PEPPER;if(typeof pepper!=="string"||pepper.length<32)throw new DomainError({code:ErrorCode.AccessStaffPinConfigurationUnavailable,message:"Staff PIN authentication is unavailable",category:"infrastructure",httpStatus:503});return new StaffPinService(env.DB,pepper);}
