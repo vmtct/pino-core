@@ -37,13 +37,19 @@ The implementation session:
 1. runs the canonical PLT-ENTRY/drift gate;
 2. verifies the candidate worktree is clean and pushed at an immutable SHA;
 3. confirms exact-head CI evidence;
-4. invokes `npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <target-worktree>` from canonical `pino-core` governance;
+4. from a **separate clean canonical `pino-core` checkout at current `origin/main`**, invokes `npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <target-worktree>`; the target candidate checkout is review data, never the executable governance root;
 5. treats the selected fresh reviewer as independent and itself only as orchestrator/implementer;
 6. reproduces or disproves P0/P1 candidates with deterministic evidence;
 7. fixes confirmed findings, pushes a new SHA, and launches a **fresh** independent audit again;
 8. rechecks target PR head, target `main`, Core authority `main`, and CI before merge.
 
 The builder must never replace an unavailable independent reviewer with self-review. In `AUTO` mode the runner currently tries the Codex adapter first. If that adapter reports quota/usage exhaustion or recognized authentication unavailability, the runner emits `MANUAL_AUDIT_REQUIRED` plus exact-context prompts for every required pass. Those prompts must be given to a fresh ChatGPT conversation or another independent human/agent reviewer; the implementation conversation must not answer them. If no fresh independent reviewer can produce valid evidence, the material merge gate remains blocked.
+
+## Orchestrator trust root
+
+An authoritative automated audit is executable governance, so the runner cannot trust the candidate copy of itself. The process that executes `scripts/independent-pre-main-audit.mjs` MUST come from a clean canonical Core checkout whose `origin` resolves exactly to `vmtct/pino-core`, whose `HEAD` equals the captured Core `authoritySha`, and whose `authoritySha` is current canonical `origin/main`. Those conditions are checked before review and the runner trust root is rechecked after review.
+
+Running the command from the candidate branch is therefore non-authoritative by construction when that branch differs from canonical Core authority. `--offline` and `--allow-unpushed` remain diagnostic modes and may exercise candidate runner code, but they cannot produce merge-authoritative PASS evidence. A change that introduces or modifies the audit runner itself must be bootstrapped by a fresh external independent review for that PR; after merge, the new runner becomes eligible to serve as canonical authority for later candidates.
 
 ## Candidate locking
 

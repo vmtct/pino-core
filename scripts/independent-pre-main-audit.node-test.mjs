@@ -22,6 +22,7 @@ import {
   summarizeCandidateAuthorIdentities,
   validateAuditStartSnapshot,
   validateManualReviewerBinding,
+  validateOrchestratorTrust,
   validatePreMainEntrySnapshot,
   MANUAL_AUDIT_COMMENT_MARKER,
 } from "./lib/independent-pre-main-audit.mjs";
@@ -290,11 +291,21 @@ test("start snapshot fails closed when canonical remote evidence is missing or m
   assert.deepEqual(validateAuditStartSnapshot({ ...base, authorityMainSha: "d".repeat(40) }), ["CORE_AUTHORITY_SNAPSHOT_MISMATCH"]);
 });
 
+test("authoritative orchestrator is pinned to clean canonical Core authority", () => {
+  const authoritySha = "a".repeat(40);
+  const trusted = { authoritative: true, expectedRepoFullName: "vmtct/pino-core", actualRepoFullName: "vmtct/pino-core", runnerHeadSha: authoritySha, authoritySha, runnerClean: true };
+  assert.deepEqual(validateOrchestratorTrust(trusted), []);
+  assert.deepEqual(validateOrchestratorTrust({ ...trusted, actualRepoFullName: "attacker/pino-core" }), ["CORE_AUTHORITY_REPOSITORY_MISMATCH"]);
+  assert.deepEqual(validateOrchestratorTrust({ ...trusted, runnerClean: false }), ["CORE_AUDIT_RUNNER_DIRTY"]);
+  assert.deepEqual(validateOrchestratorTrust({ ...trusted, runnerHeadSha: "b".repeat(40) }), ["CORE_AUDIT_RUNNER_NOT_PINNED_TO_AUTHORITY"]);
+  assert.deepEqual(validateOrchestratorTrust({ ...trusted, authoritative: false, actualRepoFullName: "attacker/pino-core", runnerClean: false }), []);
+});
+
 
 test("file-only manual results remain non-authoritative", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
   assert.match(source, /manualResults\.size > 0.*UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT/s);
-  assert.match(source, /auditAuthoritative = !args\.offline[\s\S]*manualResults\.size === 0/);
+  assert.match(source, /auditAuthoritative = authoritativeRun[\s\S]*manualResults\.size === 0/);
   assert.match(source, /--manual-reviewer/);
 });
 

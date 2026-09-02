@@ -117,6 +117,15 @@ export function validateAuditStartSnapshot(input) {
   return failures;
 }
 
+export function validateOrchestratorTrust(input) {
+  if (!input.authoritative) return [];
+  const failures = [];
+  if (input.actualRepoFullName !== input.expectedRepoFullName) failures.push("CORE_AUTHORITY_REPOSITORY_MISMATCH");
+  if (!input.runnerClean) failures.push("CORE_AUDIT_RUNNER_DIRTY");
+  if (!input.runnerHeadSha || input.runnerHeadSha !== input.authoritySha) failures.push("CORE_AUDIT_RUNNER_NOT_PINNED_TO_AUTHORITY");
+  return failures;
+}
+
 export function missingCanonicalAuthorityPaths(paths, objectExists) {
   return paths.filter((path) => !objectExists(path));
 }

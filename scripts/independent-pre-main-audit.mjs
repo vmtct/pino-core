@@ -36,9 +36,11 @@ import {
   summarizeCandidateAuthorIdentities,
   validateAuditStartSnapshot,
   validateManualReviewerBinding,
+  validateOrchestratorTrust,
   validatePreMainEntrySnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
 
+const CANONICAL_CORE_REPO = "vmtct/pino-core";
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
 let reviewerMode;
@@ -77,9 +79,24 @@ const risk = maxRisk(inferredRisk, requestedRisk);
 const passKinds = passKindsForRisk(risk);
 const manualResults = parseManualResultSpecs(args.manualResults ?? [], passKinds);
 
+const authoritativeRun = !args.offline && !args.allowUnpushed;
+const coreRemoteUrl = git(coreRoot, ["remote", "get-url", "origin"], { optional: true });
+const coreRepoFullName = detectRepoFullName(coreRemoteUrl);
+const coreRunnerHead = git(coreRoot, ["rev-parse", "HEAD"]);
+const coreRunnerClean = !git(coreRoot, ["status", "--porcelain"]);
 if (!args.offline && !args.noFetch) git(coreRoot, ["fetch", "origin", "main", "--quiet"]);
 const authorityRef = args.authorityRef ?? "origin/main";
+if (authoritativeRun && !isCanonicalMainRef(authorityRef)) fail("Authoritative PRE-MAIN requires canonical Core authority ref origin/main");
 const authoritySha = git(coreRoot, ["rev-parse", authorityRef]);
+const orchestratorTrustFailures = validateOrchestratorTrust({
+  authoritative: authoritativeRun,
+  expectedRepoFullName: CANONICAL_CORE_REPO,
+  actualRepoFullName: coreRepoFullName,
+  runnerHeadSha: coreRunnerHead,
+  authoritySha,
+  runnerClean: coreRunnerClean,
+});
+if (orchestratorTrustFailures.length) fail(`PRE-MAIN orchestrator trust root is not authoritative: ${orchestratorTrustFailures.join(", ")}`);
 const registry = JSON.parse(git(coreRoot, ["show", `${authoritySha}:docs/features/feature-registry.json`]));
 const feature = resolveFeature(registry.features ?? [], args.feature);
 if (!feature) fail("Use --feature <Feature-Code|featureId> to select one canonical feature");
@@ -138,6 +155,14 @@ const plan = {
   mergeBaseSha,
   authoritySha,
   authorityRef,
+  orchestratorTrust: {
+    expectedRepoFullName: CANONICAL_CORE_REPO,
+    actualRepoFullName: coreRepoFullName,
+    runnerHeadSha: coreRunnerHead,
+    runnerClean: coreRunnerClean,
+    pinnedToAuthority: coreRunnerHead === authoritySha,
+    authoritativeRun,
+  },
   inferredRisk,
   requestedRisk,
   risk,
@@ -366,6 +391,9 @@ const targetCleanAfter = !git(worktree, ["status", "--porcelain"]);
 const remoteMainAfter = args.offline ? remoteMainStart : lsRemote(worktree, "refs/heads/main");
 const remoteHeadAfter = branch === "DETACHED" || args.offline ? remoteHeadStart : lsRemote(worktree, `refs/heads/${branch}`);
 const authorityMainAfter = args.offline ? authorityMainStart : lsRemote(coreRoot, "refs/heads/main");
+const coreRunnerHeadAfter = git(coreRoot, ["rev-parse", "HEAD"]);
+const coreRunnerCleanAfter = !git(coreRoot, ["status", "--porcelain"]);
+const coreRepoFullNameAfter = detectRepoFullName(git(coreRoot, ["remote", "get-url", "origin"], { optional: true }));
 const entryGateAfter = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, offline: Boolean(args.offline) });
 const entryAfterFailures = validatePreMainEntrySnapshot(entryGateAfter, entryExpected);
 const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
@@ -378,15 +406,18 @@ if (entryFingerprintAfter !== entryFingerprint) staleReasons.push("ENTRY_GATE_CH
 if (!syntheticUntampered || !syntheticStatusStable || !syntheticPatchStable) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
 if (!authorityUntampered) staleReasons.push("AUTHORITY_MIRROR_MUTATED");
 if (!reviewerInstructionsUntampered || !reviewerWorkspaceCleanAfter) staleReasons.push("REVIEWER_INSTRUCTION_WORKSPACE_MUTATED");
+if (authoritativeRun && (coreRepoFullNameAfter !== CANONICAL_CORE_REPO || coreRunnerHeadAfter !== authoritySha || !coreRunnerCleanAfter)) staleReasons.push("CORE_AUDIT_RUNNER_TRUST_ROOT_CHANGED");
 if (!targetCleanAfter || targetHeadAfter !== candidateSha) staleReasons.push("TARGET_WORKTREE_CHANGED");
 if (!args.offline && remoteMainAfter !== remoteMainStart) staleReasons.push("TARGET_MAIN_MOVED_DURING_AUDIT");
 if (!args.offline && remoteHeadAfter !== candidateSha) staleReasons.push("REMOTE_CANDIDATE_HEAD_MOVED_DURING_AUDIT");
 if (!args.offline && isCanonicalMainRef(authorityRef) && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
 
 const auditHold = Boolean(manualAudit?.required) || passResults.some((result) => result.verdict === "HOLD");
-const auditAuthoritative = !args.offline
-  && !args.allowUnpushed
+const auditAuthoritative = authoritativeRun
   && manualResults.size === 0
+  && coreRepoFullName === CANONICAL_CORE_REPO
+  && coreRunnerClean
+  && coreRunnerHead === authoritySha
   && remoteHeadStart === candidateSha
   && remoteMainStart === mainSha
   && authorityMainStart === authoritySha;
@@ -405,6 +436,16 @@ const report = {
   mainSha,
   mergeBaseSha,
   authoritySha,
+  orchestratorTrust: {
+    expectedRepoFullName: CANONICAL_CORE_REPO,
+    actualRepoFullName: coreRepoFullName,
+    actualRepoFullNameAfter: coreRepoFullNameAfter,
+    runnerHeadSha: coreRunnerHead,
+    runnerHeadShaAfter: coreRunnerHeadAfter,
+    runnerClean: coreRunnerClean,
+    runnerCleanAfter: coreRunnerCleanAfter,
+    pinnedToAuthority: coreRunnerHead === authoritySha,
+  },
   risk,
   inferredRisk,
   reviewerProtocol: { kind: "INDEPENDENT_PRE_MAIN", mode: reviewerMode, automatedAdapter: automatedReviewerAdapter },
