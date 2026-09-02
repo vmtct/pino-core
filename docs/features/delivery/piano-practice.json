@@ -53,35 +53,35 @@
       "type": "quality",
       "ref": "bounded current-main reconcile validation PASS: lint, typecheck, feature governance, module boundaries, runtime config, operator compatibility, and git diff checks",
       "repo": "pino-core",
-      "sourceSha": "744b163f1012fa34b71d788592a7cb83857bf738"
+      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
     },
     {
       "gate": "coreRuntime.local",
       "type": "governance",
       "ref": "npm run verify:feature-contracts: PASS (45 registered features; 69 governance tests)",
       "repo": "pino-core",
-      "sourceSha": "744b163f1012fa34b71d788592a7cb83857bf738"
+      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
     },
     {
       "gate": "coreRuntime.local",
       "type": "migration",
       "ref": "npm run verify:migrations:portable: PASS (63 migrations); fresh/upgrade chain PASS through 0063 Piano Practice F0 after Syllabus 0061 and Wardrobe 0062",
       "repo": "pino-core",
-      "sourceSha": "744b163f1012fa34b71d788592a7cb83857bf738"
+      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
     },
     {
       "gate": "coreRuntime.local",
       "type": "focused-tests",
       "ref": "Access registry + Practice Core/authoring PASS (26/26); scoped BO shell + Syllabus access + Practice authoring composition PASS (16/16)",
       "repo": "pino-core",
-      "sourceSha": "744b163f1012fa34b71d788592a7cb83857bf738"
+      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
     },
     {
       "gate": "coreRuntime.local",
       "type": "full-suite",
       "ref": "npm test: PASS (108 files / 782 tests)",
       "repo": "pino-core",
-      "sourceSha": "744b163f1012fa34b71d788592a7cb83857bf738"
+      "sourceSha": "f604322146ff511464f48f7b8f08dab068df1adc"
     },
     {
       "gate": "local",
