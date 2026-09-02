@@ -3,9 +3,13 @@ import type { CanonicalId } from "../../../platform/ids/canonical-id";
 
 export type LearningSyllabusId = CanonicalId<"learning_syllabus">;
 export type LearningSyllabusVersionId = CanonicalId<"learning_syllabus_version">;
+export type LearningCurriculumOwnerId = CanonicalId<"learning_curriculum_owner">;
 export type LearningSyllabusOwner =
   | { type: "HOUSE_PATH"; id: CanonicalId<"path_program"> }
-  | { type: "TOPPI_PROGRAM"; id: ToppiProgramId };
+  | { type: "TOPPI_PROGRAM"; id: ToppiProgramId }
+  | { type: "HOUSE_CURRICULUM"; id: LearningCurriculumOwnerId };
+export type LearningSyllabusProfileKind = "ARTCHITECT" | "PIANOHOUSE" | "LITTLE_PINER";
+export type LearningSyllabusProfileState = "DRAFT" | "FROZEN";
 export type LearningSyllabusLifecycle = "ACTIVE" | "ARCHIVED";
 export type LearningSyllabusVersionState = "DRAFT" | "PUBLISHED";
 
@@ -41,6 +45,17 @@ export interface LearningSyllabusVersion {
   updatedAt: string;
   publishedByUserId: CanonicalId<"access_user"> | null;
   publishedAt: string | null;
+}
+
+export interface LearningSyllabusProfileAttachment {
+  syllabusVersionId: LearningSyllabusVersionId;
+  profileKind: LearningSyllabusProfileKind;
+  state: LearningSyllabusProfileState;
+  revision: number;
+  createdByUserId: CanonicalId<"access_user">;
+  createdAt: string;
+  frozenByUserId: CanonicalId<"access_user"> | null;
+  frozenAt: string | null;
 }
 
 export interface LearningSyllabusDraftInput {
