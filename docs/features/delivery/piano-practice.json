@@ -25,10 +25,10 @@
     }
   },
   "contractEpochs": {
-    "feature-governance": 26,
+    "feature-governance": 28,
     "schema": 5,
-    "auth": 5,
-    "workforce": 2,
+    "auth": 6,
+    "workforce": 3,
     "toppi": 3,
     "pinoria": 2,
     "piner-space": 1

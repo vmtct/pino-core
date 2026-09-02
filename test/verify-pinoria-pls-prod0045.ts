@@ -46,7 +46,7 @@ class SqlitePrepared {
   bind(...args:unknown[]){return new SqlitePrepared(this.db,this.sql,args);}
   first<T>():T|null{return (this.db.prepare(this.sql).get(...this.values()) as T|undefined) ?? null;}
   all<T>():D1Result<T>{return {success:true,results:this.db.prepare(this.sql).all(...this.values()) as T[],meta:{} as D1Meta & Record<string, unknown>};}
-  run():D1Result{this.db.prepare(this.sql).run(...this.values());return {success:true,results:[],meta:{} as D1Meta & Record<string, unknown>};}
+  run():D1Result{const result=this.db.prepare(this.sql).run(...this.values());return {success:true,results:[],meta:{changes:Number(result.changes)} as D1Meta & Record<string, unknown>};}
   private values():SQLInputValue[]{return this.args as SQLInputValue[];}
 }
 
@@ -91,14 +91,14 @@ sqlite.prepare(`INSERT INTO access_role_permissions(role_id,permission_id,grante
 sqlite.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,effective_until,status,created_at,created_by_user_id,removed_at,removed_by_user_id) VALUES(?,?,?,'GLOBAL',NULL,?,NULL,'active',?,?,NULL,NULL)`).run(managerAssignmentId,managerUserId,managerRoleId,at,at,managerUserId);
 sqlite.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,effective_until,status,created_at,created_by_user_id,removed_at,removed_by_user_id) VALUES(?,?,?,'GLOBAL',NULL,?,NULL,'active',?,?,NULL,NULL)`).run(staffAssignmentId,staffUserId,staffRoleId,at,at,managerUserId);
 
-const managerPrincipal: AccessPrincipal = { userId: managerUserId, staffMemberId: null, externalProvider: "cloudflare_access", externalSubject: "prod0045-manager", email: "prod0045-manager@pino.invalid" };
 const staffPrincipal: AccessPrincipal = { userId: staffUserId, staffMemberId, externalProvider: "cloudflare_access", externalSubject: "prod0045-staff-subject", email: staffEmail };
 const access = new AccessService(db);
 await access.authorizeSurface(staffPrincipal,"BO",{});
 const pepper = "prod0045-staff-pin-pepper-32-bytes-minimum";
 const staffPins = new StaffPinService(db,pepper,()=>new Date(at));
 assert.equal((await staffPins.status(staffPrincipal)).state,"NOT_CONFIGURED");
-await staffPins.configure(context,access,managerPrincipal,{userId:staffUserId,pin:"123456"});
+const activeCredential = await prepareNewStaffPinCredential(db,staffUserId,staffEmail,"123456",pepper,at,"ACTIVE");
+await db.batch([activeCredential.statement]);
 assert.equal((await staffPins.status(staffPrincipal)).state,"ACTIVE");
 const login = await staffPins.login(context,{loginIdentifier:staffEmail,pin:"123456"});
 assert.equal(login.principal.userId,staffUserId);

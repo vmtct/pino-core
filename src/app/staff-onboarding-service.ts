@@ -7,7 +7,7 @@ import {
   type StaffAccessAssignmentInput,
 } from "../modules/access-control/application/staff-access-provisioning";
 import type { AccessPrincipal } from "../modules/access-control/domain/types";
-import { deriveBootstrapStaffPin, prepareNewStaffPinCredential } from "../modules/access-control/application/staff-pin-service";
+import { deriveBootstrapStaffPin, prepareNewStaffPinCredential, prepareStaffPinResetCredential } from "../modules/access-control/application/staff-pin-service";
 import { readStaffPinCredentialStateCompat } from "../modules/access-control/application/staff-pin-schema";
 import {
   prepareActiveStaffMemberCommitGuard,
@@ -19,7 +19,7 @@ import { createAuditEvent } from "../platform/audit/audit-factory";
 import { AuditRepository } from "../platform/audit/audit-repository";
 import { DomainError } from "../platform/errors/domain-error";
 import { ErrorCode } from "../platform/errors/error-codes";
-import { createCanonicalId, isCanonicalId, type CanonicalId } from "../platform/ids/canonical-id";
+import { createCanonicalId, isCanonicalId, parseCanonicalId, type CanonicalId } from "../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../platform/persistence/atomic-writer";
 import type { AtomicWriter } from "../platform/persistence/atomic-writer";
 import { commandReplayEvidence } from "../transport/command-replay-evidence";
@@ -27,7 +27,8 @@ import { commandReplayEvidence } from "../transport/command-replay-evidence";
 export type StaffOnboardingCommand =
   | { commandType: "ONBOARD_STAFF_RECORD_ONLY"; idempotencyKey: string; staff: { displayLabel: string } & StaffProfileInput }
   | { commandType: "ONBOARD_STAFF_WITH_ACCESS"; idempotencyKey: string; staff: { displayLabel: string } & StaffProfileInput; email: string; assignments: StaffAccessAssignmentInput[] }
-  | { commandType: "PROVISION_ACCESS_FOR_STAFF"; idempotencyKey: string; staffMemberId: CanonicalId<"staff_member">; email: string; assignments: StaffAccessAssignmentInput[] };
+  | { commandType: "PROVISION_ACCESS_FOR_STAFF"; idempotencyKey: string; staffMemberId: CanonicalId<"staff_member">; email: string; assignments: StaffAccessAssignmentInput[] }
+  | { commandType: "RESET_STAFF_PIN"; idempotencyKey: string; userId: CanonicalId<"access_user"> };
 
 export interface StaffOnboardingResult {
   commandType: StaffOnboardingCommand["commandType"];
@@ -35,7 +36,7 @@ export interface StaffOnboardingResult {
   userId?: CanonicalId<"access_user">;
   externalIdentityId?: CanonicalId<"access_external_identity">;
   assignmentIds: CanonicalId<"access_role_assignment">[];
-  accessState: "NOT_PROVISIONED" | "PROVISIONED_AWAITING_LOGIN";
+  accessState: "NOT_PROVISIONED" | "PROVISIONED_AWAITING_LOGIN" | "PIN_RESET_REQUIRED";
   staffPinState?: "ROTATION_REQUIRED" | "ACTIVE";
   initialPin?: string;
 }
@@ -49,6 +50,14 @@ interface ReceiptRow {
   created_by_user_id: string;
 }
 
+interface StaffPinResetReceiptRow {
+  command_scope: string;
+  request_fingerprint: string;
+  subject_id: string;
+  result_json: string;
+}
+
+const STAFF_PIN_RESET_RECEIPT_SCOPE = "workforce.staff-pin.reset";
 export class StaffOnboardingService {
   private readonly access: AccessService;
 
@@ -59,8 +68,10 @@ export class StaffOnboardingService {
   async execute(context: RequestContext, principal: AccessPrincipal, command: StaffOnboardingCommand): Promise<StaffOnboardingResult> {
     validateCommandShape(command);
     await this.access.authorizeSurface(principal, "BO", {});
-    if (command.commandType !== "PROVISION_ACCESS_FOR_STAFF") await this.access.authorize(principal, "staff.record.create", {});
-    if (command.commandType !== "ONBOARD_STAFF_RECORD_ONLY") {
+    if (command.commandType !== "PROVISION_ACCESS_FOR_STAFF" && command.commandType !== "RESET_STAFF_PIN") await this.access.authorize(principal, "staff.record.create", {});
+    if (command.commandType === "RESET_STAFF_PIN") {
+      await this.access.authorize(principal, "access.user.manage", {});
+    } else if (command.commandType !== "ONBOARD_STAFF_RECORD_ONLY") {
       if (command.assignments.length === 0) roleRequired();
       await this.access.authorize(principal, "access.user.manage", {});
       for (const assignment of command.assignments) {
@@ -71,15 +82,41 @@ export class StaffOnboardingService {
     const fingerprintBody = canonicalFingerprintBody(command);
     const evidence = await commandReplayEvidence({
       method: "POST",
-      path: "workforce/staff-onboarding",
+      path: command.commandType === "RESET_STAFF_PIN" ? `access/users/${command.userId}/staff-pin/reset` : "workforce/staff-onboarding",
       idempotencyKey: command.idempotencyKey,
       body: { actorUserId: principal.userId, ...fingerprintBody },
     });
-    const receipt = await this.findReceipt(evidence.idempotencyKeyHash);
-    if (receipt) return this.replayReceipt(receipt, evidence.requestFingerprint, command.commandType, principal.userId);
+    if (command.commandType === "RESET_STAFF_PIN") {
+      const receipt = await this.findStaffPinResetReceipt(evidence.idempotencyKeyHash);
+      if (receipt) return this.replayStaffPinResetReceipt(receipt, evidence.requestFingerprint, command.userId);
+    } else {
+      const receipt = await this.findReceipt(evidence.idempotencyKeyHash);
+      if (receipt) return this.replayReceipt(receipt, evidence.requestFingerprint, command.commandType, principal.userId);
+    }
 
     const at = new Date().toISOString();
-    const staffMemberId = command.commandType === "PROVISION_ACCESS_FOR_STAFF" ? command.staffMemberId : createCanonicalId<"staff_member">();
+    if (command.commandType === "RESET_STAFF_PIN") {
+      const founderTarget = await this.db.prepare(`SELECT 1 present FROM access_role_assignments a JOIN access_roles r ON r.id=a.role_id
+        WHERE a.user_id=? AND a.status='active' AND r.status='active' AND r.role_key='founder'
+          AND a.scope_type='GLOBAL' AND a.scope_id IS NULL AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1`)
+        .bind(command.userId, at, at).first<{ present: number }>();
+      if (founderTarget) fail(ErrorCode.AccessProtectedFounder, "Founder Staff PIN reset is protected", 403, "forbidden");
+    }
+    let resetTarget: { staffMemberId: CanonicalId<"staff_member">; externalIdentityId: CanonicalId<"access_external_identity">; normalizedEmail: string } | null = null;
+    if (command.commandType === "RESET_STAFF_PIN") {
+      const targetRows = await this.db.prepare(`SELECT u.status userStatus,u.staff_member_id staffMemberId,i.id externalIdentityId,i.normalized_email normalizedEmail
+        FROM access_users u JOIN access_user_external_identities i ON i.user_id=u.id AND i.provider='cloudflare_access' WHERE u.id=?`)
+        .bind(command.userId).all<{ userStatus: string; staffMemberId: string | null; externalIdentityId: string; normalizedEmail: string }>();
+      const row = targetRows.results.length === 1 ? targetRows.results[0] : null;
+      if (!row || row.userStatus !== "active" || !row.staffMemberId) fail(ErrorCode.WorkforceStaffOnboardingConflict, "Reset target must be an active Staff-linked Access User", 409, "conflict");
+      resetTarget = { staffMemberId: parseCanonicalId<"staff_member">(row.staffMemberId), externalIdentityId: parseCanonicalId<"access_external_identity">(row.externalIdentityId), normalizedEmail: normalizeStaffAccessEmail(row.normalizedEmail) };
+      try { await requireActiveStaffMember(this.db, resetTarget.staffMemberId); }
+      catch (cause) {
+        if (String(cause).includes("INACTIVE")) fail(ErrorCode.WorkforceStaffMemberInactive, "StaffMember is inactive", 409, "conflict");
+        fail(ErrorCode.WorkforceStaffMemberNotFound, "StaffMember not found", 404, "not_found");
+      }
+    }
+    const staffMemberId = command.commandType === "PROVISION_ACCESS_FOR_STAFF" ? command.staffMemberId : command.commandType === "RESET_STAFF_PIN" ? resetTarget!.staffMemberId : createCanonicalId<"staff_member">();
     if (command.commandType === "PROVISION_ACCESS_FOR_STAFF") {
       try { await requireActiveStaffMember(this.db, staffMemberId); }
       catch (cause) {
@@ -89,13 +126,24 @@ export class StaffOnboardingService {
     }
 
     const statements: D1PreparedStatement[] = [];
-    if (command.commandType !== "PROVISION_ACCESS_FOR_STAFF") {
+    if (command.commandType !== "PROVISION_ACCESS_FOR_STAFF" && command.commandType !== "RESET_STAFF_PIN") {
       statements.push(...prepareStaffRecordCreation(this.db, context, principal, command.staff, staffMemberId, at).statements);
     }
 
     let result: StaffOnboardingResult;
     if (command.commandType === "ONBOARD_STAFF_RECORD_ONLY") {
       result = { commandType: command.commandType, staffMemberId, assignmentIds: [], accessState: "NOT_PROVISIONED" };
+    } else if (command.commandType === "RESET_STAFF_PIN") {
+      const pepper = this.staffPinPepper ?? "";
+      const initialPin = await deriveBootstrapStaffPin(command.userId, command.idempotencyKey, pepper);
+      const credential = await prepareStaffPinResetCredential(this.db, command.userId, staffMemberId, resetTarget!.externalIdentityId, resetTarget!.normalizedEmail, initialPin, pepper, at);
+      statements.push(prepareActiveStaffMemberCommitGuard(this.db, staffMemberId), ...credential.statements);
+      statements.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(
+        context, "ACCESS_STAFF_PIN_RESET", "access_user", command.userId,
+        { loginIdentifierHash: credential.loginIdentifierHash, credentialVersion: credential.credentialVersion },
+        { type: "user", id: principal.userId }, at,
+      )));
+      result = { commandType: command.commandType, staffMemberId, userId: command.userId, externalIdentityId: resetTarget!.externalIdentityId, assignmentIds: [], accessState: "PIN_RESET_REQUIRED", staffPinState: "ROTATION_REQUIRED", initialPin: credential.temporaryPin };
     } else {
       const ids = {
         userId: createCanonicalId<"access_user">(),
@@ -135,7 +183,7 @@ export class StaffOnboardingService {
     }
 
     const aggregateContext: RequestContext = { requestId: context.requestId, environment: context.environment };
-    const aggregateAction = command.commandType === "PROVISION_ACCESS_FOR_STAFF" ? "WORKFORCE_STAFF_ACCESS_PROVISIONED" : "WORKFORCE_STAFF_ONBOARDED";
+    const aggregateAction = command.commandType === "PROVISION_ACCESS_FOR_STAFF" ? "WORKFORCE_STAFF_ACCESS_PROVISIONED" : command.commandType === "RESET_STAFF_PIN" ? "WORKFORCE_STAFF_PIN_RESET" : "WORKFORCE_STAFF_ONBOARDED";
     statements.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(
       aggregateContext,
       aggregateAction,
@@ -151,21 +199,52 @@ export class StaffOnboardingService {
       { type: "user", id: principal.userId },
       at,
     )));
-    statements.push(this.db.prepare(`INSERT INTO workforce_staff_onboarding_commands(id,idempotency_key_hash,request_fingerprint,command_type,status,result_json,created_at,created_by_user_id,request_id) VALUES(?,?,?,?,'success',?,?,?,?)`)
-      .bind(createCanonicalId<"workforce_staff_onboarding_command">(), evidence.idempotencyKeyHash, evidence.requestFingerprint, command.commandType, JSON.stringify(storedResult(result)), at, principal.userId, context.requestId));
+    if (command.commandType === "RESET_STAFF_PIN") {
+      statements.push(this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(createCanonicalId(), STAFF_PIN_RESET_RECEIPT_SCOPE, evidence.idempotencyKeyHash, evidence.requestFingerprint, command.userId, JSON.stringify(storedResult(result)), at));
+    } else {
+      statements.push(this.db.prepare(`INSERT INTO workforce_staff_onboarding_commands(id,idempotency_key_hash,request_fingerprint,command_type,status,result_json,created_at,created_by_user_id,request_id) VALUES(?,?,?,?,'success',?,?,?,?)`)
+        .bind(createCanonicalId<"workforce_staff_onboarding_command">(), evidence.idempotencyKeyHash, evidence.requestFingerprint, command.commandType, JSON.stringify(storedResult(result)), at, principal.userId, context.requestId));
+    }
 
     try {
       await this.writer.commit(statements);
       return result;
     } catch (cause) {
-      const raced = await this.findReceipt(evidence.idempotencyKeyHash);
-      if (raced) return this.replayReceipt(raced, evidence.requestFingerprint, command.commandType, principal.userId);
+      if (command.commandType === "RESET_STAFF_PIN") {
+        const raced = await this.findStaffPinResetReceipt(evidence.idempotencyKeyHash);
+        if (raced) return this.replayStaffPinResetReceipt(raced, evidence.requestFingerprint, command.userId);
+      } else {
+        const raced = await this.findReceipt(evidence.idempotencyKeyHash);
+        if (raced) return this.replayReceipt(raced, evidence.requestFingerprint, command.commandType, principal.userId);
+      }
       const message = String(cause).toLowerCase();
       if (message.includes("unique") || message.includes("constraint") || message.includes("foreign key")) {
         fail(ErrorCode.WorkforceStaffOnboardingConflict, "Staff onboarding conflicts with canonical state", 409, "conflict", cause);
       }
       fail(ErrorCode.DatabaseUnavailable, "Staff onboarding persistence is unavailable", 503, "infrastructure", cause);
     }
+  }
+
+  private async findStaffPinResetReceipt(idempotencyKeyHash: string): Promise<StaffPinResetReceiptRow | null> {
+    return this.db.prepare(`SELECT command_scope,request_fingerprint,subject_id,result_json FROM command_receipts
+      WHERE command_scope=? AND idempotency_key_hash=?`)
+      .bind(STAFF_PIN_RESET_RECEIPT_SCOPE, idempotencyKeyHash).first<StaffPinResetReceiptRow>();
+  }
+
+  private async replayStaffPinResetReceipt(receipt: StaffPinResetReceiptRow, fingerprint: string, userId: CanonicalId<"access_user">): Promise<StaffOnboardingResult> {
+    if (receipt.request_fingerprint !== fingerprint || receipt.subject_id !== userId || receipt.command_scope !== STAFF_PIN_RESET_RECEIPT_SCOPE) {
+      fail(ErrorCode.WorkforceStaffOnboardingIdempotencyConflict, "Idempotency key was already used for a different command", 409, "conflict");
+    }
+    let result: StaffOnboardingResult;
+    try { result = parseStoredResult(receipt.result_json); } catch { receiptIntegrity(); }
+    if (result.commandType !== "RESET_STAFF_PIN" || result.userId !== userId || result.accessState !== "PIN_RESET_REQUIRED" || result.assignmentIds.length !== 0 || !result.externalIdentityId) receiptIntegrity();
+    const graph = await this.db.prepare(`SELECT u.staff_member_id staffMemberId,i.user_id identityUserId FROM access_users u JOIN access_user_external_identities i ON i.id=? AND i.provider='cloudflare_access' WHERE u.id=?`)
+      .bind(result.externalIdentityId, userId).first<{ staffMemberId: string | null; identityUserId: string }>();
+    if (!graph || graph.staffMemberId !== result.staffMemberId || graph.identityUserId !== userId) receiptIntegrity();
+    const credentialState = await readStaffPinCredentialStateCompat(this.db, userId);
+    if (!credentialState) receiptIntegrity();
+    return { ...result, staffPinState: credentialState };
   }
 
   private async findReceipt(idempotencyKeyHash: string): Promise<ReceiptRow | null> {
@@ -209,27 +288,30 @@ export class StaffOnboardingService {
 
 function canonicalFingerprintBody(command: StaffOnboardingCommand): Readonly<Record<string, unknown>> {
   if (command.commandType === "ONBOARD_STAFF_RECORD_ONLY") return { commandType: command.commandType, staff: command.staff };
+  if (command.commandType === "RESET_STAFF_PIN") return { commandType: command.commandType, userId: command.userId };
   if (command.commandType === "PROVISION_ACCESS_FOR_STAFF") return { commandType: command.commandType, staffMemberId: command.staffMemberId, email: normalizeStaffAccessEmail(command.email), assignments: command.assignments };
   return { commandType: command.commandType, staff: command.staff, email: normalizeStaffAccessEmail(command.email), assignments: command.assignments };
 }
 
 function validateCommandShape(command: StaffOnboardingCommand): void {
   if (!command || typeof command !== "object") invalid("Staff onboarding command is required");
-  if (!(["ONBOARD_STAFF_RECORD_ONLY", "ONBOARD_STAFF_WITH_ACCESS", "PROVISION_ACCESS_FOR_STAFF"] as const).includes(command.commandType)) invalid("Unsupported staff onboarding command");
+  if (!(["ONBOARD_STAFF_RECORD_ONLY", "ONBOARD_STAFF_WITH_ACCESS", "PROVISION_ACCESS_FOR_STAFF", "RESET_STAFF_PIN"] as const).includes(command.commandType)) invalid("Unsupported staff onboarding command");
   if (typeof command.idempotencyKey !== "string" || !command.idempotencyKey.trim()) invalid("Idempotency-Key is required");
   if (command.commandType === "PROVISION_ACCESS_FOR_STAFF") {
     if (!isCanonicalId(command.staffMemberId)) invalid("A canonical StaffMember ID is required");
+  } else if (command.commandType === "RESET_STAFF_PIN") {
+    if (!isCanonicalId(command.userId)) invalid("A canonical Access User ID is required");
   } else if (!command.staff || typeof command.staff !== "object") invalid("Staff input is required");
-  if (command.commandType !== "ONBOARD_STAFF_RECORD_ONLY" && !Array.isArray(command.assignments)) invalid("Role assignments are required");
+  if (command.commandType !== "ONBOARD_STAFF_RECORD_ONLY" && command.commandType !== "RESET_STAFF_PIN" && !Array.isArray(command.assignments)) invalid("Role assignments are required");
 }
 
 function parseStoredResult(value: string): StaffOnboardingResult {
   const result = JSON.parse(value) as Partial<StaffOnboardingResult>;
-  if (!result || !(["ONBOARD_STAFF_RECORD_ONLY", "ONBOARD_STAFF_WITH_ACCESS", "PROVISION_ACCESS_FOR_STAFF"] as const).includes(result.commandType!)) throw new Error();
+  if (!result || !(["ONBOARD_STAFF_RECORD_ONLY", "ONBOARD_STAFF_WITH_ACCESS", "PROVISION_ACCESS_FOR_STAFF", "RESET_STAFF_PIN"] as const).includes(result.commandType!)) throw new Error();
   if (!result.staffMemberId || !isCanonicalId(result.staffMemberId) || !Array.isArray(result.assignmentIds) || result.assignmentIds.some((id) => typeof id !== "string" || !isCanonicalId(id))) throw new Error();
   if (result.userId !== undefined && !isCanonicalId(result.userId)) throw new Error();
   if (result.externalIdentityId !== undefined && !isCanonicalId(result.externalIdentityId)) throw new Error();
-  if (result.accessState !== "NOT_PROVISIONED" && result.accessState !== "PROVISIONED_AWAITING_LOGIN") throw new Error();
+  if (result.accessState !== "NOT_PROVISIONED" && result.accessState !== "PROVISIONED_AWAITING_LOGIN" && result.accessState !== "PIN_RESET_REQUIRED") throw new Error();
   if (result.staffPinState !== undefined && result.staffPinState !== "ROTATION_REQUIRED" && result.staffPinState !== "ACTIVE") throw new Error();
   if (result.initialPin !== undefined) throw new Error();
   return result as StaffOnboardingResult;

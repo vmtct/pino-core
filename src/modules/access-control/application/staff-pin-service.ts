@@ -5,8 +5,8 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import type { AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { AccessPrincipal } from "../domain/types";
-import type { AccessService } from "./access-service";
 import { StaffMemberService } from "../../workforce/application/staff-member-service";
 import { readStaffPinCredentialStateCompat, staffPinRotationSchemaAvailable } from "./staff-pin-schema";
 
@@ -43,6 +43,7 @@ interface SessionRow {
   login_identifier: string;
   user_status: string;
   staff_member_id: string | null;
+  version: number;
 }
 
 export async function deriveBootstrapStaffPin(
@@ -97,11 +98,64 @@ export async function prepareNewStaffPinCredential(
   return { statement, loginIdentifierHash: await sha256(normalized) };
 }
 
+export async function prepareStaffPinResetCredential(
+  db: D1Database,
+  userId: CanonicalId<"access_user">,
+  staffMemberId: CanonicalId<"staff_member">,
+  externalIdentityId: CanonicalId<"access_external_identity">,
+  loginIdentifier: string,
+  pin: string,
+  pepper: string,
+  at: string,
+): Promise<{ statements: D1PreparedStatement[]; loginIdentifierHash: string; credentialVersion: number; temporaryPin: string }> {
+  if (pepper.length < 32 || !(await staffPinRotationSchemaAvailable(db))) configurationUnavailable();
+  const normalized = loginIdentifier.trim().toLowerCase();
+  const normalizedPin = validPin(pin);
+  const current = await db.prepare(`SELECT version,pin_hash,pin_salt FROM access_staff_pin_credentials WHERE user_id=?`)
+    .bind(userId).first<{ version: number; pin_hash: string; pin_salt: string }>();
+  if (!current) notConfigured();
+  const candidateMatchesCurrent = constantTime(
+    await derive(userId, normalizedPin, pepper, fromBase64url(current.pin_salt)),
+    fromBase64url(current.pin_hash),
+  );
+  const temporaryPin = candidateMatchesCurrent ? nextStaffPin(normalizedPin) : normalizedPin;
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const encodedHash = base64url(await derive(userId, temporaryPin, pepper, salt));
+  const encodedSalt = base64url(salt);
+  const credentialVersion = current.version + 1;
+  const credentialUpdate = db.prepare(`UPDATE access_staff_pin_credentials SET
+    login_identifier=?,pin_hash=?,pin_salt=?,pepper_version=1,failed_attempt_count=0,locked_until=NULL,
+    configured_at=?,updated_at=?,version=version+1,credential_state='ROTATION_REQUIRED',bootstrap_issued_at=?,activated_at=NULL
+    WHERE user_id=? AND version=?
+      AND EXISTS (
+        SELECT 1 FROM access_users u JOIN access_user_external_identities i
+          ON i.id=? AND i.user_id=u.id AND i.provider='cloudflare_access' AND i.normalized_email=?
+        WHERE u.id=? AND u.status='active' AND u.staff_member_id=?
+      )
+      AND (SELECT count(*) FROM access_user_external_identities ci WHERE ci.user_id=? AND ci.provider='cloudflare_access')=1
+      AND NOT EXISTS (
+        SELECT 1 FROM access_role_assignments a JOIN access_roles r ON r.id=a.role_id
+        WHERE a.user_id=? AND a.status='active' AND r.status='active' AND r.role_key='founder'
+          AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
+          AND julianday(a.effective_from)<=julianday('now') AND (a.effective_until IS NULL OR julianday(a.effective_until)>julianday('now'))
+      )`).bind(normalized, encodedHash, encodedSalt, at, at, at, userId, current.version,
+        externalIdentityId, normalized, userId, staffMemberId, userId, userId);
+  const commitGuard = prepareCredentialStateGuard(db, userId, credentialVersion, encodedHash, true, "ROTATION_REQUIRED");
+  const revokeSessions = db.prepare(`UPDATE access_staff_pin_sessions SET revoked_at=?,revocation_reason='Staff PIN reset',version=version+1 WHERE user_id=? AND revoked_at IS NULL`)
+    .bind(at, userId);
+  return {
+    statements: [credentialUpdate, commitGuard, revokeSessions],
+    loginIdentifierHash: await sha256(normalized),
+    credentialVersion,
+    temporaryPin,
+  };
+}
 export class StaffPinService {
   constructor(
     private readonly db: D1Database,
     private readonly pepper: string,
     private readonly clock: () => Date = () => new Date(),
+    private readonly writer: AtomicWriter = new D1AtomicWriter(db),
   ) {
     if (pepper.length < 32) configurationUnavailable();
   }
@@ -145,6 +199,8 @@ export class StaffPinService {
 
     const salt = crypto.getRandomValues(new Uint8Array(16));
     const hash = await derive(principal.userId, pin, this.pepper, salt);
+    const encodedHash = base64url(hash);
+    const encodedSalt = base64url(salt);
     const at = this.clock().toISOString();
     const version = row.version + 1;
     const rotationSchema = await staffPinRotationSchemaAvailable(this.db);
@@ -152,10 +208,11 @@ export class StaffPinService {
     const credentialUpdate = rotationSchema
       ? this.db.prepare(`UPDATE access_staff_pin_credentials SET
         pin_hash=?,pin_salt=?,failed_attempt_count=0,locked_until=NULL,updated_at=?,version=version+1,credential_state='ACTIVE',activated_at=?
-        WHERE user_id=? AND version=?`).bind(base64url(hash), base64url(salt), at, at, principal.userId, row.version)
+        WHERE user_id=? AND version=?`).bind(encodedHash, encodedSalt, at, at, principal.userId, row.version)
       : this.db.prepare(`UPDATE access_staff_pin_credentials SET
         pin_hash=?,pin_salt=?,failed_attempt_count=0,locked_until=NULL,updated_at=?,version=version+1
-        WHERE user_id=? AND version=?`).bind(base64url(hash), base64url(salt), at, principal.userId, row.version);
+        WHERE user_id=? AND version=?`).bind(encodedHash, encodedSalt, at, principal.userId, row.version);
+    const credentialGuard = prepareCredentialStateGuard(this.db, principal.userId, version, encodedHash, rotationSchema, "ACTIVE");
     const event = createAuditEvent(
       context,
       action,
@@ -165,67 +222,16 @@ export class StaffPinService {
       { type: "user", id: principal.userId },
       at,
     );
-    await new D1AtomicWriter(this.db).commit([
-      credentialUpdate,
-      this.db.prepare(`UPDATE access_staff_pin_sessions SET revoked_at=?,revocation_reason='PIN credential changed',version=version+1 WHERE user_id=? AND revoked_at IS NULL`)
-        .bind(at, principal.userId),
-      new AuditRepository(this.db).prepareAppend(event),
-    ]);
+    try {
+      await this.writer.commit([credentialUpdate, credentialGuard,
+        this.db.prepare(`UPDATE access_staff_pin_sessions SET revoked_at=?,revocation_reason='PIN credential changed',version=version+1 WHERE user_id=? AND revoked_at IS NULL`).bind(at, principal.userId),
+        new AuditRepository(this.db).prepareAppend(event),
+      ]);
+    } catch (cause) {
+      if (credentialGuardRejected(cause)) invalidCredentials();
+      throw cause;
+    }
     return { userId: principal.userId, loginIdentifier: row.login_identifier, state: "ACTIVE", version };
-  }
-
-  async configure(
-    context: RequestContext,
-    access: AccessService,
-    principal: AccessPrincipal,
-    input: { userId: CanonicalId<"access_user">; pin: string },
-  ): Promise<{ userId: CanonicalId<"access_user">; loginIdentifier: string; version: number }> {
-    await access.authorize(principal, "access.user.manage", {});
-    const pin = validPin(input.pin);
-    const target = await this.db.prepare(`SELECT u.id,u.status,u.staff_member_id,e.normalized_email FROM access_users u
-      JOIN access_user_external_identities e ON e.user_id=u.id AND e.provider='cloudflare_access' WHERE u.id=?`)
-      .bind(input.userId).first<{ id: string; status: string; staff_member_id: string | null; normalized_email: string }>();
-    if (!target || target.status !== "active" || !target.staff_member_id) invalidCredentials();
-    await new StaffMemberService(this.db).requireStatus(parseCanonicalId<"staff_member">(target.staff_member_id), "active");
-    const loginIdentifier = target.normalized_email.trim().toLowerCase();
-    const salt = crypto.getRandomValues(new Uint8Array(16));
-    const hash = await derive(input.userId, pin, this.pepper, salt);
-    const at = this.clock().toISOString();
-    const current = await this.db.prepare(`SELECT version FROM access_staff_pin_credentials WHERE user_id=?`)
-      .bind(input.userId).first<{ version: number }>();
-    const version = (current?.version ?? 0) + 1;
-    const rotationSchema = await staffPinRotationSchemaAvailable(this.db);
-    const credentialUpsert = rotationSchema
-      ? this.db.prepare(`INSERT INTO access_staff_pin_credentials(
-        user_id,login_identifier,pin_hash,pin_salt,pepper_version,failed_attempt_count,locked_until,configured_at,updated_at,version,credential_state,bootstrap_issued_at,activated_at
-      ) VALUES(?,?,?,?,1,0,NULL,?,?,1,'ACTIVE',NULL,?)
-      ON CONFLICT(user_id) DO UPDATE SET
-        login_identifier=excluded.login_identifier,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,failed_attempt_count=0,locked_until=NULL,
-        configured_at=excluded.configured_at,updated_at=excluded.updated_at,version=access_staff_pin_credentials.version+1,credential_state='ACTIVE',bootstrap_issued_at=NULL,activated_at=excluded.activated_at`)
-        .bind(input.userId, loginIdentifier, base64url(hash), base64url(salt), at, at, at)
-      : this.db.prepare(`INSERT INTO access_staff_pin_credentials(
-        user_id,login_identifier,pin_hash,pin_salt,pepper_version,failed_attempt_count,locked_until,configured_at,updated_at,version
-      ) VALUES(?,?,?,?,1,0,NULL,?,?,1)
-      ON CONFLICT(user_id) DO UPDATE SET
-        login_identifier=excluded.login_identifier,pin_hash=excluded.pin_hash,pin_salt=excluded.pin_salt,pepper_version=1,failed_attempt_count=0,locked_until=NULL,
-        configured_at=excluded.configured_at,updated_at=excluded.updated_at,version=access_staff_pin_credentials.version+1`)
-        .bind(input.userId, loginIdentifier, base64url(hash), base64url(salt), at, at);
-    const event = createAuditEvent(
-      context,
-      "ACCESS_STAFF_PIN_CONFIGURED",
-      "access_user",
-      input.userId,
-      { loginIdentifierHash: await sha256(loginIdentifier), credentialVersion: version },
-      { type: "user", id: principal.userId },
-      at,
-    );
-    await new D1AtomicWriter(this.db).commit([
-      credentialUpsert,
-      this.db.prepare(`UPDATE access_staff_pin_sessions SET revoked_at=?,revocation_reason='PIN credential changed',version=version+1 WHERE user_id=? AND revoked_at IS NULL`)
-        .bind(at, input.userId),
-      new AuditRepository(this.db).prepareAppend(event),
-    ]);
-    return { userId: input.userId, loginIdentifier, version };
   }
 
   async login(
@@ -252,7 +258,10 @@ export class StaffPinService {
     const sessionId = createCanonicalId<"staff_pin_session">();
     const expiresAt = new Date(Date.parse(at) + SESSION_MS).toISOString();
     const principal = toPrincipal(row);
-    await new D1AtomicWriter(this.db).commit([
+    const rotationSchema = await staffPinRotationSchemaAvailable(this.db);
+    const credentialGuard = prepareCredentialStateGuard(this.db, row.user_id, row.version, row.pin_hash, rotationSchema, "ACTIVE");
+    try {
+      await this.writer.commit([
       this.db.prepare(`UPDATE access_staff_pin_credentials SET failed_attempt_count=0,locked_until=NULL,updated_at=? WHERE user_id=? AND version=?`)
         .bind(at, row.user_id, row.version),
       this.db.prepare(`INSERT INTO access_staff_pin_sessions(id,user_id,token_hash,issued_at,expires_at,last_used_at,revoked_at,revocation_reason,created_at,version) VALUES(?,?,?,?,?,?,NULL,NULL,?,1)`)
@@ -266,7 +275,12 @@ export class StaffPinService {
         { type: "user", id: parseCanonicalId<"access_user">(row.user_id) },
         at,
       )),
-    ]);
+        credentialGuard,
+      ]);
+    } catch (cause) {
+      if (credentialGuardRejected(cause)) invalidCredentials();
+      throw cause;
+    }
     return { token, expiresAt, principal };
   }
 
@@ -274,13 +288,17 @@ export class StaffPinService {
     if (!token) sessionInvalid();
     const tokenHash = await sha256(token);
     const at = this.clock().toISOString();
-    const row = await this.db.prepare(`SELECT s.id,s.user_id,s.token_hash,s.expires_at,s.revoked_at,c.login_identifier,u.status user_status,u.staff_member_id
+    const row = await this.db.prepare(`SELECT s.id,s.user_id,s.token_hash,s.expires_at,s.revoked_at,s.version,c.login_identifier,u.status user_status,u.staff_member_id
       FROM access_staff_pin_sessions s JOIN access_staff_pin_credentials c ON c.user_id=s.user_id JOIN access_users u ON u.id=s.user_id WHERE s.token_hash=?`)
       .bind(tokenHash).first<SessionRow>();
     if (!row || row.revoked_at || row.expires_at <= at || row.user_status !== "active" || !row.staff_member_id) sessionInvalid();
+    if ((await readStaffPinCredentialStateCompat(this.db, row.user_id)) !== "ACTIVE") sessionInvalid();
     await new StaffMemberService(this.db).requireStatus(parseCanonicalId<"staff_member">(row.staff_member_id), "active");
-    await this.db.prepare(`UPDATE access_staff_pin_sessions SET last_used_at=?,version=version+1 WHERE id=? AND revoked_at IS NULL AND expires_at>?`)
-      .bind(at, row.id, at).run();
+    const touched = await this.writer.commit([
+      this.db.prepare(`UPDATE access_staff_pin_sessions SET last_used_at=?,version=version+1 WHERE id=? AND version=? AND revoked_at IS NULL AND expires_at>?`)
+        .bind(at, row.id, row.version, at),
+    ]);
+    if (Number(touched[0]?.meta.changes ?? 0) !== 1) sessionInvalid();
     return toPrincipal(row);
   }
 
@@ -308,6 +326,18 @@ export class StaffPinService {
     await this.db.prepare(`UPDATE access_staff_pin_credentials SET failed_attempt_count=?,locked_until=?,updated_at=?,version=version+1 WHERE user_id=? AND version=?`)
       .bind(next, until, at, row.user_id, row.version).run();
   }
+}
+
+function nextStaffPin(pin: string): string { return ((Number(pin) + 1) % 1_000_000).toString().padStart(6, "0"); }
+
+function prepareCredentialStateGuard(db: D1Database, userId: string, expectedVersion: number, expectedPinHash: string, rotationSchema: boolean, expectedState: StaffPinCredentialState): D1PreparedStatement {
+  const predicate = rotationSchema ? "user_id=? AND version=? AND pin_hash=? AND credential_state=?" : "user_id=? AND version=? AND pin_hash=?";
+  const statement = db.prepare(`UPDATE access_staff_pin_credentials SET pepper_version=2 WHERE user_id=? AND NOT EXISTS (SELECT 1 FROM access_staff_pin_credentials WHERE ${predicate})`);
+  return rotationSchema ? statement.bind(userId, userId, expectedVersion, expectedPinHash, expectedState) : statement.bind(userId, userId, expectedVersion, expectedPinHash);
+}
+function credentialGuardRejected(cause: unknown): boolean {
+  const message = String(cause).toLowerCase();
+  return message.includes("pepper_version");
 }
 
 function toPrincipal(row: { user_id: string; staff_member_id: string | null; login_identifier: string }): AccessPrincipal {
