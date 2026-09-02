@@ -46,7 +46,7 @@ class SqlitePrepared {
   bind(...args:unknown[]){return new SqlitePrepared(this.db,this.sql,args);}
   first<T>():T|null{return (this.db.prepare(this.sql).get(...this.values()) as T|undefined) ?? null;}
   all<T>():D1Result<T>{return {success:true,results:this.db.prepare(this.sql).all(...this.values()) as T[],meta:{} as D1Meta & Record<string, unknown>};}
-  run():D1Result{this.db.prepare(this.sql).run(...this.values());return {success:true,results:[],meta:{} as D1Meta & Record<string, unknown>};}
+  run():D1Result{const result=this.db.prepare(this.sql).run(...this.values());return {success:true,results:[],meta:{changes:Number(result.changes)} as D1Meta & Record<string, unknown>};}
   private values():SQLInputValue[]{return this.args as SQLInputValue[];}
 }
 

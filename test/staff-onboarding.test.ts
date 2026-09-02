@@ -260,6 +260,32 @@ describe("Founder-approved Workforce Staff Onboarding v1", () => {
     await expect(setupPins.login(context(), { loginIdentifier: email, pin: resetPin })).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_ROTATION_REQUIRED" });
   });
 
+  it("does not resolve a Staff-PIN session after a concurrent reset revokes it", async () => {
+    const email = uniqueEmail("pin-reset-resolve-race");
+    const onboard = await execute(withAccess(key(), email, [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]));
+    const cloudflarePrincipal = await access.resolvePrincipal(identity(`resolve-race-${suffix()}`, email));
+    const setupPins = new StaffPinService(db, TEST_STAFF_PIN_PEPPER);
+    const officialPin = onboard.initialPin === "918273" ? "827364" : "918273";
+    await setupPins.rotateOwn(context(), cloudflarePrincipal, { currentPin: onboard.initialPin!, pin: officialPin });
+    const login = await setupPins.login(context(), { loginIdentifier: email, pin: officialPin });
+    const manager = await createAdminActor(createCanonicalId<"center">());
+    const resetService = new StaffOnboardingService(db, undefined, TEST_STAFF_PIN_PEPPER);
+    let resetPin = "";
+    let injected = false;
+    const writer: AtomicWriter = { commit: async (statements) => {
+      if (!injected) {
+        injected = true;
+        const reset = await resetService.execute(manager.context, manager.principal, { commandType: "RESET_STAFF_PIN", idempotencyKey: key(), userId: onboard.userId! });
+        resetPin = reset.initialPin ?? "";
+      }
+      return db.batch(statements);
+    } };
+    const racingPins = new StaffPinService(db, TEST_STAFF_PIN_PEPPER, () => new Date(), writer);
+    await expect(racingPins.resolve(login.token)).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_SESSION_INVALID" });
+    expect(resetPin).toMatch(/^\d{6}$/);
+    await expect(setupPins.resolve(login.token)).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_SESSION_INVALID" });
+  });
+
   it("exposes reset through the bounded BO route and rejects Manager-supplied PIN fields", async () => {
     const email = uniqueEmail("pin-reset-transport");
     const onboard = await execute(withAccess(key(), email, [{ roleId: staffRoleId, scopeType: "GLOBAL", scopeId: null }]));
