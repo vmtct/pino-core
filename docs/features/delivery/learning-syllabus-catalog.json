@@ -7,7 +7,7 @@
   "repositories": {
     "pino-core": {
       "branch": "feat/plt-syllabus-f1-profiles",
-      "headSha": "f413e9cce9467555ed66229449f6805358a69521",
+      "headSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252",
       "mainSha": "58b9e09a4b3ae908bc11f8e19321fce818c2e328",
       "baseMainSha": "58b9e09a4b3ae908bc11f8e19321fce818c2e328"
     }
@@ -38,35 +38,35 @@
       "type": "quality",
       "ref": "npm run verify: PASS including lint, typecheck, governance, migration portability, greenfield upgrades, module/runtime config, operator compatibility and full Vitest suite",
       "repo": "pino-core",
-      "sourceSha": "f413e9cce9467555ed66229449f6805358a69521"
+      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     },
     {
       "gate": "f1Profiles.local",
       "type": "focused-tests",
-      "ref": "Shared Learning Syllabus F0+F1 catalog/access/audit/profile substrate PASS (4 files / 22 tests), including missing-adapter fail-closed, adapter-finalization rollback, and concurrent publish losing-adapter rollback",
+      "ref": "Shared Learning Syllabus F0+F1 catalog/access/audit/profile substrate PASS (4 files / 23 tests), including missing-adapter fail-closed, adapter-finalization rollback, and concurrent publish losing-adapter rollback",
       "repo": "pino-core",
-      "sourceSha": "f413e9cce9467555ed66229449f6805358a69521"
+      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     },
     {
       "gate": "f1Profiles.local",
       "type": "full-suite",
-      "ref": "npm test via npm run verify: PASS (110 files / 805 tests)",
+      "ref": "npm test via npm run verify: PASS (110 files / 806 tests)",
       "repo": "pino-core",
-      "sourceSha": "f413e9cce9467555ed66229449f6805358a69521"
+      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     },
     {
       "gate": "f1Profiles.local",
       "type": "migration",
       "ref": "65 migrations portable; fresh 0001..0065 and populated F0 Syllabus upgrade PASS with foreign_key_check=0 and no temporary-table references",
       "repo": "pino-core",
-      "sourceSha": "f413e9cce9467555ed66229449f6805358a69521"
+      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     },
     {
       "gate": "f1Profiles.local",
       "type": "governance",
       "ref": "Feature governance PASS (46 registered features; 75 governance tests); exact-base reconcile PASS through main 58b9e09 with schema contract epoch 6 -> 7",
       "repo": "pino-core",
-      "sourceSha": "f413e9cce9467555ed66229449f6805358a69521"
+      "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
     }
   ],
   "nextGate": "MAIN",
