@@ -14,6 +14,7 @@ import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
 import { dispatchPinoriaWardCatalogTransport } from "./pinoria-ward-catalog-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
+import { dispatchWebCmsTransport } from "./web-cms-transport";
 
 export interface BoAccessRequest {
   method: string;
@@ -77,6 +78,8 @@ export async function executeBoAccessRequest(
     if(practice)return{status:practice.status,body:practice.body,requestId:context.requestId};
     const wardCatalog=await dispatchPinoriaWardCatalogTransport(env,actorContext,access,principal,request);
     if(wardCatalog)return{status:wardCatalog.status,body:wardCatalog.body,requestId:context.requestId};
+    const webCms=await dispatchWebCmsTransport(env,actorContext,access,principal,request);
+    if(webCms)return{status:webCms.status,body:webCms.body,requestId:context.requestId};
     const toppi=await dispatchToppiEnrollmentTransport(env,actorContext,access,principal,request);
     if(toppi)return{status:toppi.status,body:toppi.body,requestId:context.requestId};
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);

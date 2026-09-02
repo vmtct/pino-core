@@ -4,9 +4,9 @@ feature_id: public-web-editorial-cms
 feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved multi-site public editorial copy and media publication contract
 surfaces: pino-core, pino-team-os, pino-web, toppi, pino-afterwork
