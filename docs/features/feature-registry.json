@@ -1550,6 +1550,40 @@
       }
     },
     {
+      "featureId": "workforce-internal-training",
+      "title": "Workforce Internal Training",
+      "specPath": "docs/features/approved/workforce-internal-training.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/workforce-internal-training.md"
+      ],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": "docs/features/approved/workforce-internal-training-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "workforce-staff-records",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "WFM-TRAIN",
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "Owns Staff internal learning, assessment, sign-off and qualification truth only. Does not own onboarding, policy authority, learner syllabus, Access grants, Classroom Diary/Attendance/Evidence, Shift assignment or timekeeping semantics."
+    },
+    {
       "featureId": "toppi-enrollment-management",
       "title": "Toppi Enrollment Management",
       "specPath": "docs/features/approved/toppi-enrollment-management.md",

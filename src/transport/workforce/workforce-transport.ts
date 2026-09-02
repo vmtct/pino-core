@@ -14,12 +14,13 @@ import { R2PrivateStaffDocumentStorage } from "../../modules/workforce/infrastru
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
+import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { staffPinService } from "../tos/staff-pin-transport";
 
-export interface WorkforceRequest { method: string; path: string; body?: unknown }
+export interface WorkforceRequest { method: string; path: string; body?: unknown; idempotencyKey?: string }
 export interface WorkforceResponse { status: number; body: unknown; requestId: string }
 
 export async function executeWorkforceRequest(env: Env, request: WorkforceRequest, identity: VerifiedAccessIdentity): Promise<WorkforceResponse> {
@@ -53,7 +54,13 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) }, new R2PrivateStaffDocumentStorage(env.STAFF_DOCUMENTS));
   const shifts = shiftService(env, access);
   const timekeeping = timekeepingService(env, access);
+  const training = new WorkforceInternalTrainingService(env.DB, access);
 
+  if (path === "training/self" && method === "GET") return { data: await training.listSelf(principal) };
+  const trainingLesson = path.match(/^training\/assignments\/([0-9a-f-]{36})\/lessons\/complete$/);
+  if (trainingLesson && method === "POST") return { data: await training.completeLesson(context, principal, parseCanonicalId<"workforce_training_assignment">(trainingLesson[1]!), { lessonKey: stringField(input.lessonKey), replay: await trainingReplay(request, input) }) };
+  const trainingAssessment = path.match(/^training\/assignments\/([0-9a-f-]{36})\/assessment$/);
+  if (trainingAssessment && method === "POST") return { data: await training.submitAssessment(context, principal, parseCanonicalId<"workforce_training_assignment">(trainingAssessment[1]!), { score: boundedIntegerField(input.score, 0, 100), replay: await trainingReplay(request, input) }) };
   if (path === "context" && method === "GET") return contextProjection(env.DB, principal);
   if (path === "profile" && method === "GET") return { data: selfProfileProjection(await staff.getSelfProfile(principal)) };
   if (path === "profile" && method === "PATCH") {
@@ -148,4 +155,11 @@ function objectBody(value: unknown): Record<string, unknown> { if (value === und
 function stringField(value: unknown): string { if (typeof value !== "string" || !value.trim()) invalid("Required string is missing"); return value.trim(); }
 function optionalStringField(value: unknown): string | null { if (value === null) return null; if (typeof value !== "string") invalid("Optional string must be a string or null"); return value.trim() || null; }
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
+async function trainingReplay(request:WorkforceRequest,body:Record<string,unknown>){
+  const key=request.idempotencyKey; if(typeof key!=="string"||!key.trim())invalid("Idempotency-Key is required");
+  const path=request.path.replace(/^\/+|\/+$/g,"");
+  return {idempotencyKeyHash:await trainingSha256(key.trim()),requestFingerprint:await trainingSha256(JSON.stringify({method:request.method.toUpperCase(),path,body}))};
+}
+async function trainingSha256(value:string){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));return Array.from(new Uint8Array(digest),(byte)=>byte.toString(16).padStart(2,"0")).join("");}
+function boundedIntegerField(value:unknown,min:number,max:number):number{if(!Number.isSafeInteger(value)||Number(value)<min||Number(value)>max)invalid("Expected bounded integer");return Number(value);}
 function invalid(message: string): never { throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 }); }

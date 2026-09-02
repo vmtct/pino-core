@@ -32,6 +32,11 @@ export const PERMISSION_REGISTRY = [
   permission("workforce.assignment.assign", "workforce", "Assign workforce", "Create or change workforce assignments.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.shift_template.manage", "workforce", "Manage shift templates", "Create and activate or deactivate operational Shift Templates.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.policy.manage", "workforce", "Manage workforce policy", "Manage canonical Workforce policy through the approved policy boundary.", "mutation", "BO", GLOBAL_ONLY),
+  permission("workforce.training.view_self", "workforce", "View own training", "View assigned internal training and qualification state for the authenticated StaffMember.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.training.progress_self", "workforce", "Progress own training", "Record own lesson completion and assessment attempts for assigned internal training.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
+  permission("workforce.training.view", "workforce", "View internal training", "View Staff internal training catalog, assignments, progress, sign-off and qualification state.", "read", "BO", ALL_SCOPES),
+  permission("workforce.training.manage", "workforce", "Manage internal training", "Author, publish and assign Staff internal training modules.", "mutation", "BO", ALL_SCOPES),
+  permission("workforce.training.signoff", "workforce", "Sign off internal training", "Confirm supervised Staff training completion and resulting qualification.", "mutation", "BO", ALL_SCOPES),
 
   permission("staff.record.view", "staff", "View staff records", "View an authorized staff operational record.", "read", "BO", ALL_SCOPES),
   permission("staff.record.create", "staff", "Create staff records", "Create a native canonical StaffMember record.", "mutation", "BO", ALL_SCOPES),
