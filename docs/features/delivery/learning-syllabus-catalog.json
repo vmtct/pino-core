@@ -3,19 +3,13 @@
   "featureCode": "PLT-SYLLABUS",
   "featureId": "learning-syllabus-catalog",
   "domain": "PLATFORM",
-  "stage": "LOCAL_INTEGRATED",
+  "stage": "F1_ENTRY",
   "repositories": {
     "pino-core": {
-      "branch": "main",
-      "headSha": "4ada7bac88d679ab92c4dd109618dc531b43eaee",
-      "mainSha": "c3f6aa634b55a8cc20e89f03de95bb9012ada57a",
-      "baseMainSha": "c3f6aa634b55a8cc20e89f03de95bb9012ada57a"
-    },
-    "pino-team-os": {
-      "branch": "main",
-      "headSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
-      "mainSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
-      "baseMainSha": "1362a22b5ca8020857d32f51bae6805254c824be"
+      "branch": "feat/syllabus-content-technical-handoff",
+      "headSha": "d9593e075d9ed6a0e13fd93f919ce9ed513c4a33",
+      "mainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a",
+      "baseMainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a"
     }
   },
   "contractEpochs": {
@@ -31,59 +25,36 @@
     "tos-access-control": "READY_FOR_IMPLEMENTATION"
   },
   "delivery": {
-    "local": "PASS",
-    "main": "PASS",
+    "local": "UNKNOWN",
+    "main": "UNKNOWN",
     "staging": "UNKNOWN",
     "stagingE2E": "UNKNOWN",
     "production": "UNKNOWN",
     "productionE2E": "UNKNOWN"
   },
-  "evidence": [
-    {
-      "gate": "local",
-      "type": "focused-tests",
-      "ref": "Exact reconcile evidence head focused shared Learning Syllabus suite PASS: 4 files / 26 tests; migration portability PASS: 63 migrations.",
-      "repo": "pino-core",
-      "sourceSha": "4ada7bac88d679ab92c4dd109618dc531b43eaee"
-    },
-    {
-      "gate": "main",
-      "type": "merged-core",
-      "ref": "Core PR #451 merged as 2a3b2548ddf1bfd3224f8c51a5bd0cc6d4532909; shared Learning Syllabus F0 runtime is present in current main ancestry.",
-      "repo": "pino-core",
-      "sourceSha": "4ada7bac88d679ab92c4dd109618dc531b43eaee"
-    },
-    {
-      "gate": "main",
-      "type": "merged-team-bo",
-      "ref": "Team OS PR #268 merged as 1362a22b5ca8020857d32f51bae6805254c824be; current Team main 9487dedebc7da1e19ef8d53b99773a623130e729 retains the BO Syllabus desk in ancestry.",
-      "repo": "pino-team-os",
-      "sourceSha": "9487dedebc7da1e19ef8d53b99773a623130e729"
-    },
-    {
-      "gate": "main",
-      "type": "composed-audit",
-      "ref": "Core #451 + Team #268 exact composed candidate previously recorded AUDIT_PASS_NO_P0_P1 with exact-head CI success on both repositories.",
-      "repo": "pino-core",
-      "sourceSha": "4ada7bac88d679ab92c4dd109618dc531b43eaee"
-    }
-  ],
-  "nextGate": "CONSUMER_HANDOFFS_SEPARATELY_GOVERNED",
+  "evidence": [],
+  "nextGate": "LOCAL",
+  "predecessor": {
+    "phase": "F0",
+    "status": "LOCAL_INTEGRATED",
+    "corePr": 451,
+    "teamPr": 268,
+    "note": "F0 evidence remains historical provenance in handoff v1 and merged history; active F1 gates start fresh."
+  },
   "packets": {
-    "coreRuntime": {
-      "code": "PLT-SYLLABUS/F0-CORE",
+    "f0CatalogBackbone": {
+      "code": "PLT-SYLLABUS/F0",
+      "status": "PASS"
+    },
+    "f1Profiles": {
+      "code": "PLT-SYLLABUS/F1-PROFILES",
       "surface": "pino-core",
-      "status": "PASS"
-    },
-    "boAuthoring": {
-      "code": "PLT-SYLLABUS/F0-BO",
-      "surface": "pino-team-os:BO",
-      "status": "PASS"
-    },
-    "consumerCutover": {
-      "code": "PLT-SYLLABUS/CONSUMERS",
-      "surface": "Delivery/Open Studio/Journey/content profiles",
       "status": "NOT_STARTED"
+    },
+    "consumerIntegrations": {
+      "code": "PLT-SYLLABUS/CONSUMERS",
+      "surface": "Delivery/TOS/local authoring/domain adapters",
+      "status": "BLOCKED"
     }
   }
 }
