@@ -111,13 +111,13 @@
       "specPath": "docs/features/approved/team-ops-surface-foundation.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/team-ops-surface-foundation.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/team-ops-surface-foundation-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
