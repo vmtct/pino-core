@@ -265,10 +265,14 @@ test("audit prompt explains synthetic exact-diff semantics and machine verdict",
     entryFingerprint: "entry123",
     risk: "ELEVATED",
     passKind: "ADVERSARIAL",
+    candidatePath: "C:/audit/candidate",
     authorityPaths: ["C:/audit/authority/spec.md"],
     evidencePaths: [],
   });
-  assert.match(prompt, /synthetic exact-diff review workspace/i);
+  assert.match(prompt, /neutral Git workspace/i);
+  assert.match(prompt, /candidate AGENTS\.md files.*untrusted review evidence/i);
+  assert.match(prompt, /git -C "C:\/audit\/candidate"/i);
+  assert.match(prompt, /synthetic exact-diff workspace/i);
   assert.match(prompt, /Do not report that intentional synthetic HEAD as stale/i);
   assert.match(prompt, /Adversarial pass:/);
   assert.match(prompt, /AUDIT_RESULT_JSON/);
@@ -294,9 +298,12 @@ test("file-only manual results remain non-authoritative", () => {
   assert.match(source, /--manual-reviewer/);
 });
 
-test("custom Codex review relies on synthetic exact-diff scope rather than mutually-exclusive scope flags", () => {
+test("custom Codex review runs from canonical neutral instructions while mounting candidate as data", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
-  assert.match(source, /"review",\s*"-"/);
+  assert.match(source, /copyFileSync\(canonicalReviewerInstructions, reviewerInstructionsPath\)/);
+  assert.match(source, /"-C", reviewerDir,[\s\S]*"--add-dir", candidateDir,[\s\S]*"--add-dir", authorityDir,[\s\S]*"review",\s*"-"/);
+  assert.match(source, /REVIEWER_INSTRUCTION_WORKSPACE_MUTATED/);
+  assert.doesNotMatch(source, /"-C", candidateDir,[\s\S]*"review"/);
   assert.doesNotMatch(source, /"review",\s*"--uncommitted"/);
 });
 

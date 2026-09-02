@@ -164,7 +164,9 @@ if (args.plan) {
 const auditRoot = mkdtempSync(join(tmpdir(), "pino-pre-main-audit-"));
 const candidateDir = join(auditRoot, "candidate");
 const authorityDir = join(auditRoot, "authority");
+const reviewerDir = join(auditRoot, "reviewer");
 mkdirSync(authorityDir, { recursive: true });
+mkdirSync(reviewerDir, { recursive: true });
 
 runGit(["clone", "--shared", "--no-checkout", worktree, candidateDir]);
 git(candidateDir, ["checkout", "--detach", candidateSha, "--quiet"]);
@@ -202,6 +204,15 @@ for (const [index, rawPath] of (args.evidence ?? []).entries()) {
   mirroredEvidencePaths.push(destination);
 }
 const authorityHashesBefore = hashTree(authorityDir);
+const canonicalReviewerInstructions = join(authorityDir, "AGENTS.md");
+if (!existsSync(canonicalReviewerInstructions)) fail("Canonical reviewer instructions are missing from the authority mirror");
+const reviewerInstructionsPath = join(reviewerDir, "AGENTS.md");
+copyFileSync(canonicalReviewerInstructions, reviewerInstructionsPath);
+runGit(["init", "--quiet", reviewerDir]);
+git(reviewerDir, ["add", "AGENTS.md"]);
+git(reviewerDir, ["-c", "user.name=PINO PRE-MAIN Authority", "-c", "user.email=pre-main-audit@pino.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "Pin canonical reviewer instructions"]);
+const reviewerInstructionsBefore = readFileSync(reviewerInstructionsPath);
+if (git(reviewerDir, ["status", "--porcelain"])) fail("Neutral reviewer workspace must start clean");
 
 const passResults = [];
 const logPaths = [];
@@ -217,6 +228,7 @@ const auditInput = (passKind) => ({
   entryFingerprint,
   risk,
   passKind,
+  candidatePath: candidateDir,
   authorityPaths: mirroredAuthorityPaths,
   evidencePaths: mirroredEvidencePaths,
 });
@@ -316,6 +328,7 @@ for (const [index, passKind] of passKinds.entries()) {
 
   const prompt = buildAuditPrompt(auditInput(passKind));
   const invocation = runCodexReview({
+    reviewerDir,
     candidateDir,
     authorityDir,
     prompt,
@@ -346,6 +359,8 @@ const syntheticPatchAfter = git(candidateDir, ["diff", "--binary"]);
 const syntheticPatchIdAfter = patchId(syntheticPatchAfter, candidateDir);
 const syntheticPatchStable = syntheticPatchIdAfter === sourcePatchId;
 const authorityUntampered = sameHashMaps(authorityHashesBefore, hashTree(authorityDir));
+const reviewerInstructionsUntampered = readFileSync(reviewerInstructionsPath).equals(reviewerInstructionsBefore);
+const reviewerWorkspaceCleanAfter = !git(reviewerDir, ["status", "--porcelain"]);
 const targetHeadAfter = git(worktree, ["rev-parse", "HEAD"]);
 const targetCleanAfter = !git(worktree, ["status", "--porcelain"]);
 const remoteMainAfter = args.offline ? remoteMainStart : lsRemote(worktree, "refs/heads/main");
@@ -362,6 +377,7 @@ for (const failure of entryAfterFailures) staleReasons.push(`ENTRY_GATE_INVALID_
 if (entryFingerprintAfter !== entryFingerprint) staleReasons.push("ENTRY_GATE_CHANGED_DURING_AUDIT");
 if (!syntheticUntampered || !syntheticStatusStable || !syntheticPatchStable) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
 if (!authorityUntampered) staleReasons.push("AUTHORITY_MIRROR_MUTATED");
+if (!reviewerInstructionsUntampered || !reviewerWorkspaceCleanAfter) staleReasons.push("REVIEWER_INSTRUCTION_WORKSPACE_MUTATED");
 if (!targetCleanAfter || targetHeadAfter !== candidateSha) staleReasons.push("TARGET_WORKTREE_CHANGED");
 if (!args.offline && remoteMainAfter !== remoteMainStart) staleReasons.push("TARGET_MAIN_MOVED_DURING_AUDIT");
 if (!args.offline && remoteHeadAfter !== candidateSha) staleReasons.push("REMOTE_CANDIDATE_HEAD_MOVED_DURING_AUDIT");
@@ -406,6 +422,8 @@ const report = {
   },
   tamperProof: {
     authorityUntampered,
+    reviewerInstructionsUntampered,
+    reviewerWorkspaceCleanAfter,
     targetCleanAfter,
     targetHeadAfter,
   },
@@ -459,7 +477,7 @@ function resolveFeature(features, explicit) {
   return features.find((feature) => feature.featureCode === normalized || feature.featureId === explicit) ?? null;
 }
 
-function runCodexReview({ candidateDir, authorityDir, prompt, codexVersion, codexModel, timeoutMs }) {
+function runCodexReview({ reviewerDir, candidateDir, authorityDir, prompt, codexVersion, codexModel, timeoutMs }) {
   const windowsNpxCli = process.platform === "win32"
     ? join(dirname(process.execPath), "node_modules", "npm", "bin", "npx-cli.js")
     : null;
@@ -478,7 +496,8 @@ function runCodexReview({ candidateDir, authorityDir, prompt, codexVersion, code
     "-s", "read-only",
     "-a", "never",
     "-m", codexModel,
-    "-C", candidateDir,
+    "-C", reviewerDir,
+    "--add-dir", candidateDir,
     "--add-dir", authorityDir,
     "review",
     "-",

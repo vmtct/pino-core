@@ -57,6 +57,13 @@
         "unavailableFallback": "MANUAL_INDEPENDENT_AUDIT"
       }
     },
+    "automatedReviewerTrust": {
+      "processWorkspace": "CANONICAL_AUTHORITY_NEUTRAL",
+      "instructionSource": "EXACT_CORE_AUTHORITY_AGENTS",
+      "candidateInstructionFiles": "UNTRUSTED_REVIEW_DATA",
+      "candidateMount": "READ_ONLY",
+      "verifyInstructionWorkspaceUntampered": true
+    },
     "manualReviewerTrust": {
       "githubComment": {
         "binding": "EXPLICIT_GITHUB_LOGIN",

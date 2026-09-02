@@ -58,9 +58,11 @@ Before an authoritative PRE-MAIN audit:
 - the PR merge-base is recorded;
 - any movement during the audit makes the evidence stale and the audit returns HOLD.
 
-The canonical runner uses a disposable synthetic review workspace for portability. It checks out the exact candidate contents, moves synthetic `HEAD` to the recorded merge-base, marks added candidate files intent-to-add, and proves the resulting uncommitted diff is equivalent to the immutable candidate before and after automated reviewer runs. Synthetic `HEAD` is therefore an implementation detail of the review engine, not the candidate identity.
+The canonical runner uses a disposable synthetic candidate workspace for portability. It checks out the exact candidate contents, moves synthetic `HEAD` to the recorded merge-base, marks added candidate files intent-to-add, and proves the resulting uncommitted diff is equivalent to the immutable candidate before and after automated reviewer runs. Synthetic `HEAD` is therefore an implementation detail of the review engine, not the candidate identity.
 
-Because Codex CLI scoped review flags (`--uncommitted`, `--base`, `--commit`) are mutually exclusive with custom review instructions in the pinned CLI family, governance-specific passes use a bare custom `codex review` against this synthetic exact-diff workspace. The workspace equivalence proof, not a Codex scope flag, is the authoritative scope lock.
+The automated reviewer itself does **not** run with that candidate tree as its process working directory. It starts in a separate clean neutral Git workspace whose `AGENTS.md` is copied from the exact canonical Core authority SHA. The synthetic candidate and authority mirror are mounted read-only as review data. Candidate-controlled `AGENTS.md` or other instruction-shaped files are evidence to inspect, never reviewer instructions. The runner verifies the pinned reviewer instruction file and neutral workspace stay unchanged through the pass.
+
+Because Codex CLI scoped review flags (`--uncommitted`, `--base`, `--commit`) are mutually exclusive with custom review instructions in the pinned CLI family, governance-specific passes use a bare custom `codex review` from that neutral workspace and instruct the reviewer to inspect the mounted synthetic exact-diff tree with explicit paths. The synthetic workspace equivalence proof, not a Codex scope flag, is the authoritative scope lock.
 
 When a platform supports direct exact-head read-only inspection reliably, an equivalent detached exact-head reviewer is also valid. Exact-diff proof is the required invariant.
 
