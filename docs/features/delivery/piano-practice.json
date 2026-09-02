@@ -8,24 +8,24 @@
     "pino-core": {
       "branch": "feat/psp-piano-f1-repertoire-access",
       "headSha": "0e5552750bc8b1d6143c266160e255946d2d23d5",
-      "mainSha": "fdff65a761f55a97abf7bae103b6495cf0a798a4",
-      "baseMainSha": "fdff65a761f55a97abf7bae103b6495cf0a798a4"
+      "mainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a",
+      "baseMainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a"
     },
     "pino-team-os": {
-      "branch": "main",
-      "headSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
+      "branch": "feat/psp-piano-f1-repertoire-access-bo",
+      "headSha": "2a77b200abf3ae73bfc7df696b50594f297dfa17",
       "mainSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
-      "baseMainSha": "94c1c4acbf473844bb2ab6bd681826d05698b13b"
+      "baseMainSha": "9487dedebc7da1e19ef8d53b99773a623130e729"
     },
     "pino-web": {
-      "branch": "main",
-      "headSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
+      "branch": "feat/psp-piano-f1-repertoire-access-piner",
+      "headSha": "d139ad69d4380722e76498b8dce8217167e387f8",
       "mainSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
-      "baseMainSha": "37210094295b7b892b2b4f9a7b557778bcb2f918"
+      "baseMainSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29"
     }
   },
   "contractEpochs": {
-    "feature-governance": 23,
+    "feature-governance": 25,
     "schema": 6,
     "auth": 6,
     "workforce": 2,
@@ -132,16 +132,20 @@
     "f1BoAccess": {
       "code": "PSP-PIANO/F1-BO",
       "surface": "pino-team-os:BO",
-      "status": "NOT_STARTED",
+      "status": "PASS",
       "repo": "vmtct/pino-team-os",
-      "mergeState": "NOT_STARTED"
+      "prNumber": 272,
+      "candidateSha": "2a77b200abf3ae73bfc7df696b50594f297dfa17",
+      "mergeState": "OPEN"
     },
     "f1PinerAccess": {
       "code": "PSP-PIANO/F1-PINER",
       "surface": "pino-web:/piner",
-      "status": "NOT_STARTED",
+      "status": "PASS",
       "repo": "vmtct/pino-web",
-      "mergeState": "NOT_STARTED"
+      "prNumber": 77,
+      "candidateSha": "d139ad69d4380722e76498b8dce8217167e387f8",
+      "mergeState": "OPEN"
     }
   }
 }

@@ -4,14 +4,14 @@ feature_id: learning-syllabus-catalog
 feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved shared catalog backbone for teachable learning-unit identity and publication across PINO House and Toppi
 surfaces: pino-core, pino-team-os, pino-web, piner
 related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md, docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md, docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md
-code_modules:
+code_modules: src/modules/catalog; src/transport/bo/learning-syllabus-transport.ts
 ---
 
 # Shared Learning Syllabus Catalog
@@ -21,6 +21,12 @@ code_modules:
 `PLT-SYLLABUS` is a shared Platform `PRODUCT_CAPABILITY`.
 
 It supersedes the historical `PLT-SYLLABUS-LEGACY` snapshot as the canonical authority for future Syllabus behavior. The legacy document remains historical evidence only.
+
+## Bounded runtime implementation status
+
+F0 Core and Team BO runtime are merged and locally integrated. Canonical main contains migration `0061_shared_learning_syllabus_catalog.sql`, the shared catalog domain/application service, governed BO transport, and the Team OS `Learning → Syllabus` authoring desk.
+
+The integrated F0 proves stable Syllabus identity, DRAFT/PUBLISHED version lifecycle, create/save/publish/archive/read contracts, catalog permissions, immutable publication/history, audit provenance, and bounded owner-scoped BO authoring. It does **not** authorize consumer cutover, domain-specific content profiles, production deployment, or reinterpretation of legacy Session syllabus fields.
 
 The capability intentionally overlaps consumer domains without taking their authority:
 
@@ -43,8 +49,9 @@ A Syllabus answers “what learning unit is this?” It does not attempt to mode
 Examples:
 
 - Toppi: a Syllabus may later compose slides, worksheet, teacher script, block usage, and level-fit through a Toppi-specific profile.
-- Artchitect / Little Piner Art: a Syllabus may later compose a lesson-plan timeline, materials, demo references, and output targets.
-- Piano: a Syllabus may later compose sheet music, practice pages, technique targets, fingering, accompaniment, and performance notes.
+- ArtChitect: an exact SyllabusVersion composes one structured rich-content document, Họa cụ tags, and worksheet Media references through `PSP-ART-SYL`.
+- PianoHouse: an exact SyllabusVersion relates to one exact published PSP-PIANO Practice Page through `PSP-PIANO-SYL`; Practice retains Sheet/Worksheet/media authority.
+- Little Piner: an exact SyllabusVersion composes one interdisciplinary A+B+C bundle through `PSP-LP-SYL`; TOS projects A+B or B+C from canonical Session curriculum/Path + authorized Workforce/Access context without duplicating Block B.
 
 The shared catalog stays thin enough that these specializations can evolve independently without creating a nullable mega-schema.
 
