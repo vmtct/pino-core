@@ -33,7 +33,7 @@ This reconciliation records evidence only; it does not promote any child feature
 | 2. Typed-profile publish composition | **SATISFIED** | Core PR #477 locally integrates exact-owner profile applicability, required-profile fail-closed publication, and an atomic parent/profile publish coordinator with concurrent losing-writer rollback coverage. |
 | 3. Local authoring authentication/origin | **OPEN** | Canonical BO/TOS principals and Access scopes exist, but no approved localhost/browser-origin token or CORS contract exists for the local authoring workspace. |
 | 4. Worksheet Media library/ingestion | **OPEN** | Generic Media identity/storage exists and ADR 0008 keeps ingestion trusted/internal. Piano protected-media ingest is domain-specific and must not be reused as an Art/Little Piner worksheet CMS by convention. |
-| 5. House Delivery exact-version binding | **OPEN** | Exact `learning_syllabus_version_id` binding is approved for `OPEN_STUDIO_DISCOVERY`; ordinary `HOUSE_PATH` Sessions and current TOS learning reads still use legacy `primary_syllabus_id`. |
+| 5. House Delivery exact-version binding | **F2 AUTHORIZED / IMPLEMENTATION OPEN** | `PLT-DELIVERY/F2-HOUSE-SYLLABUS-BINDING` is the bounded continuation: persist one exact published shared SyllabusVersion on ordinary `HOUSE_PATH` Sessions, including neutral Little Piner owner mapping, while legacy `primary_syllabus_id` remains compatibility state. TOS projection remains separately gated. |
 | 6. Exact published Practice Page validation | **AVAILABLE** | Current `PSP-PIANO` owner runtime exposes exact Practice Resource version/page identity and fail-closed published-version resolution. Child code can validate the exact resource/version/page without copying media. |
 | 7. Little Piner parent ownership | **SATISFIED** | Core PR #477 locally integrates the neutral `HOUSE_CURRICULUM / little-piner` owner plus explicit fail-closed mappings from `little-piner-art` and `little-piner-piano`; the delivery Paths remain distinct identities. |
 
@@ -197,7 +197,7 @@ For an applicable House Path:
 2. **Profile applicability + publish coordinator — SATISFIED:** Core PR #477 implements owner-side typed-profile applicability plus atomic parent/profile publication, including bypass prevention and concurrent losing-writer rollback.
 3. **Local authoring trust boundary:** freeze browser origin, credential/token, CORS/CSRF, actor mapping, and server authorization contract.
 4. **Worksheet Media trust boundary:** freeze a trusted internal ingestion/library selection contract under Media authority.
-5. **House Delivery binding:** approve and implement the ordinary `HOUSE_PATH` Session -> exact published shared SyllabusVersion seam consumed by TOS.
+5. **House Delivery binding - F2 AUTHORIZED / IMPLEMENTATION OPEN:** implement `PLT-DELIVERY/F2-HOUSE-SYLLABUS-BINDING` so ordinary `HOUSE_PATH` Sessions persist one exact published shared SyllabusVersion before TOS content consumers rely on it.
 6. **Practice Page seam:** owner-service contract is available; the handoff must name and test the exact fail-closed validation adapter rather than create a second Practice model.
 7. **Little Piner neutral owner implementation — SATISFIED:** Core PR #477 implements `HOUSE_CURRICULUM / little-piner` plus explicit fail-closed mappings from `little-piner-art` and `little-piner-piano`; no client-side aliasing or cross-owner attachment is required.
 

@@ -1038,10 +1038,11 @@
       "title": "Delivery Calendar Occurrence and Capacity",
       "specPath": "docs/features/approved/delivery-occurrence-capacity.md",
       "supplementalPaths": [
-        "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md"
+        "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
+        "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -1051,8 +1052,8 @@
         "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
         "docs/platform-foundations.md"
       ],
-      "readinessStatus": "LOCAL_INTEGRATED",
-      "handoffPath": "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -1074,6 +1075,10 @@
         {
           "featureId": "policy-center",
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "learning-syllabus-catalog",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
         }
       ],
       "surfaces": [
