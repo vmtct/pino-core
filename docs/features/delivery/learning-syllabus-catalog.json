@@ -13,7 +13,7 @@
     }
   },
   "contractEpochs": {
-    "feature-governance": 23,
+    "feature-governance": 24,
     "schema": 5,
     "auth": 5,
     "workforce": 2,
