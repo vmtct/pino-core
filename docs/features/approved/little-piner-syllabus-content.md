@@ -174,7 +174,7 @@ COMPLETE at product-contract level. Stable failures cover missing/stale parent D
 
 ## Technical Readiness
 
-`APPROVED_NOT_IMPLEMENTATION_READY`. Ownership and product semantics are Founder-approved, including the neutral `HOUSE_CURRICULUM / little-piner` mapping. Runtime handoff remains closed until that owner-model/mapping extension plus the exact profile DTO/commands, media-reference validation, Practice Page relation, TOS Session+Workforce projection contract, and composed tests are frozen.
+`APPROVED_NOT_IMPLEMENTATION_READY`. Ownership and product semantics are Founder-approved, including the neutral `HOUSE_CURRICULUM / little-piner` mapping. `PLT-SYLLABUS/F1-PROFILES` is the approved platform continuation that will materialize the owner/mapping, profile-attachment lifecycle, and atomic publish substrate. This child handoff remains closed until F1 is locally integrated and the exact Little Piner payload/commands, Media/Practice adapters, Delivery/TOS projection contract, and composed tests are frozen.
 
 A future handoff may split Core authoring/publish and TOS read projection into bounded packets while preserving this single owner and A+B+C contract.
 

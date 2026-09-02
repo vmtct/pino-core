@@ -35,7 +35,7 @@ This reconciliation records evidence only; it does not promote any child feature
 | 4. Worksheet Media library/ingestion | **OPEN** | Generic Media identity/storage exists and ADR 0008 keeps ingestion trusted/internal. Piano protected-media ingest is domain-specific and must not be reused as an Art/Little Piner worksheet CMS by convention. |
 | 5. House Delivery exact-version binding | **OPEN** | Exact `learning_syllabus_version_id` binding is approved for `OPEN_STUDIO_DISCOVERY`; ordinary `HOUSE_PATH` Sessions and current TOS learning reads still use legacy `primary_syllabus_id`. |
 | 6. Exact published Practice Page validation | **AVAILABLE** | Current `PSP-PIANO` owner runtime exposes exact Practice Resource version/page identity and fail-closed published-version resolution. Child code can validate the exact resource/version/page without copying media. |
-| 7. Little Piner parent ownership | **FOUNDER DECIDED / IMPLEMENTATION OPEN** | Founder decision: one neutral `HOUSE_CURRICULUM` owner with canonical key `little-piner` owns the shared Syllabus/A+B+C profile. Existing `little-piner-art` and `little-piner-piano` Paths remain Delivery identities and map to that curriculum owner; the owner-kind + mapping seam is not implemented yet. |
+| 7. Little Piner parent ownership | **F1 AUTHORIZED / IMPLEMENTATION OPEN** | Founder decision is frozen and `PLT-SYLLABUS/F1-PROFILES` is the approved platform continuation for the neutral `HOUSE_CURRICULUM / little-piner` owner plus explicit Path mapping. The seam is not locally integrated yet. |
 
 Until all remaining OPEN implementation rows are resolved, all three feature handoffs remain `NOT_READY`.
 
@@ -52,7 +52,7 @@ Founder approval on 2026-09-02 freezes the canonical ownership shape:
 
 This decision explicitly rejects the other candidate shapes: neither existing Path becomes the content owner, the A+B+C profile is not duplicated across two Path-owned versions, and no new delivery Path named `little-piner` is introduced.
 
-The technical handoff must extend the shared Syllabus owner model and mapping seam fail-closed. Until that implementation exists, clients must not emulate the mapping, attach across owners, or infer the curriculum owner from display names.
+`PLT-SYLLABUS/F1-PROFILES` owns the shared owner-model and mapping implementation fail-closed. Until F1 is locally integrated, clients must not emulate the mapping, attach across owners, or infer the curriculum owner from display names.
 
 Non-negotiable behavior:
 
@@ -199,7 +199,7 @@ For an applicable House Path:
 4. **Worksheet Media trust boundary:** freeze a trusted internal ingestion/library selection contract under Media authority.
 5. **House Delivery binding:** approve and implement the ordinary `HOUSE_PATH` Session -> exact published shared SyllabusVersion seam consumed by TOS.
 6. **Practice Page seam:** owner-service contract is available; the handoff must name and test the exact fail-closed validation adapter rather than create a second Practice model.
-7. **Little Piner neutral owner implementation:** Founder decision is SATISFIED. Implement `HOUSE_CURRICULUM / little-piner` plus an explicit fail-closed mapping from `little-piner-art` and `little-piner-piano`; no client-side aliasing or cross-owner attachment.
+7. **Little Piner neutral owner implementation:** Founder decision is SATISFIED and implementation authority is assigned to `PLT-SYLLABUS/F1-PROFILES`. F1 must implement `HOUSE_CURRICULUM / little-piner` plus explicit fail-closed mappings from `little-piner-art` and `little-piner-piano`; no client-side aliasing or cross-owner attachment.
 
 Until blockers 2-5 and the technical implementation in blocker 7 are closed, and blocker 6 is frozen into the exact handoff/tests, all three feature handoffs remain `NOT_READY` and registry readiness remains `APPROVED_NOT_IMPLEMENTATION_READY`.
 
