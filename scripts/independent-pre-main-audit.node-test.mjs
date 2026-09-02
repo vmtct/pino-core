@@ -62,13 +62,25 @@ test("audit result parser fails closed on malformed or contradictory output", ()
 });
 
 test("structured PASS cannot override textual P0/P1 findings", () => {
-  assert.throws(
-    () => parseAuditResult('- [P1] auth bypass remains\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}'),
-    /contradicts textual P0\/P1/,
-  );
+  for (const finding of [
+    '- [P1] auth bypass remains',
+    'P1: auth bypass remains',
+    'P1 auth bypass remains',
+    '### P0 - privilege escalation remains',
+  ]) {
+    assert.throws(
+      () => parseAuditResult(`${finding}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`),
+      /contradicts textual P0\/P1/,
+      finding,
+    );
+  }
   assert.deepEqual(
     parseAuditResult('- [P1] auth bypass remains\nAUDIT_RESULT_JSON: {"verdict":"HOLD","p0":0,"p1":1,"summary":"hold"}'),
     { verdict: "HOLD", p0: 0, p1: 1, summary: "hold" },
+  );
+  assert.deepEqual(
+    parseAuditResult('No unresolved P0/P1 findings remain.\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}'),
+    { verdict: "PASS", p0: 0, p1: 0, summary: "clean" },
   );
 });
 
@@ -122,8 +134,10 @@ test("manual audit handoff binds a fresh reviewer to immutable Git context", () 
   };
   const response = `MANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(context)}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`;
   assert.equal(parseManualAuditResult(response, context).verdict, "PASS");
-  const contradictory = `- [P1] unresolved auth bypass\nMANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(context)}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`;
-  assert.throws(() => parseManualAuditResult(contradictory, context), /contradicts textual P0\/P1/);
+  for (const finding of ['- [P1] unresolved auth bypass', 'P1: unresolved auth bypass', 'P1 unresolved auth bypass']) {
+    const contradictory = `${finding}\nMANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(context)}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`;
+    assert.throws(() => parseManualAuditResult(contradictory, context), /contradicts textual P0\/P1/, finding);
+  }
   assert.throws(() => parseManualAuditResult(response, { ...context, sourcePatchId: "other" }), /context mismatch/);
 });
 
@@ -141,6 +155,7 @@ test("manual audit prompt routes fresh reviewer output to the exact PR comment w
   assert.match(prompt, /Do not commit or push an audit-result file/i);
   assert.match(prompt, /vmtct\/pino-core/);
   assert.match(prompt, /#450/);
+  assert.match(prompt, /PowerShell text pipeline/);
 });
 
 test("PR comment ingestion accepts only exact-context audit records and keeps newest matching pass", () => {

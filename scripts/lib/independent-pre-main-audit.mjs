@@ -221,10 +221,17 @@ function parseTaggedJsonLine(line, tag) {
 }
 
 function countTextualFindings(text) {
-  return {
-    p0: (String(text).match(/\[P0\]/g) ?? []).length,
-    p1: (String(text).match(/\[P1\]/g) ?? []).length,
-  };
+  const counts = { p0: 0, p1: 0 };
+  for (const rawLine of String(text || "").replace(/\r\n/g, "\n").split("\n")) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const bracketed = line.match(/\[(P[01])\]/i);
+    const lineSeverity = line.match(/^(?:[-*+]\s*|#{1,6}\s*)?(?:\*{1,2})?(P[01])(?:\*{1,2})?(?=(?:\s*[:-]\s*|\s+(?!\/)\S))/i);
+    const severity = (bracketed?.[1] ?? lineSeverity?.[1])?.toUpperCase();
+    if (severity === "P0") counts.p0 += 1;
+    if (severity === "P1") counts.p1 += 1;
+  }
+  return counts;
 }
 
 function validateStructuredAuditResult(parsed, reviewerText) {
@@ -283,6 +290,7 @@ Immutable review identity:
 - merge-base: ${input.mergeBaseSha}
 - Core authority SHA: ${input.authoritySha}
 - source patch-id: ${input.sourcePatchId}
+- patch-id note: this value is computed from raw git diff --binary bytes by the canonical orchestrator. On Windows, do not verify it through a PowerShell text pipeline because PowerShell can transcode the diff and produce a different patch-id; use byte-preserving stdin if independently recomputing it.
 - exact PLT-ENTRY fingerprint: ${input.entryFingerprint}
 - audit risk: ${input.risk}
 - pass: ${input.passKind}
