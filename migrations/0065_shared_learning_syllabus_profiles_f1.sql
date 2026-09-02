@@ -2,6 +2,22 @@
 PRAGMA foreign_keys = OFF;
 PRAGMA legacy_alter_table = ON;
 
+-- Fail before any F1 schema mutation if either mapped Path already owns F0 Syllabus history.
+-- Selecting an existing conflicting row back into the same primary key is a zero-write assertion:
+-- no conflict selects zero rows; a conflict aborts on learning_syllabi.id uniqueness.
+INSERT INTO learning_syllabi(
+  id,owner_type,owner_id,code,lifecycle,revision,created_by_user_id,created_at,
+  archived_by_user_id,archived_at,archive_reason
+)
+SELECT id,owner_type,owner_id,code,lifecycle,revision,created_by_user_id,created_at,
+  archived_by_user_id,archived_at,archive_reason
+FROM learning_syllabi
+WHERE owner_type='HOUSE_PATH' AND owner_id IN (
+  '01a03c6e-cc58-7d81-ac8e-aa15cdc52a9c',
+  '01a03c6e-cc58-7175-bec5-b518313a1584'
+)
+LIMIT 1;
+
 CREATE TABLE learning_curriculum_owners (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
   code TEXT NOT NULL UNIQUE CHECK(length(code) BETWEEN 1 AND 64 AND code=lower(trim(code)) AND code NOT GLOB '*[^a-z0-9_-]*'),

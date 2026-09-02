@@ -15,6 +15,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 verifyFreshChain();
 verifySharedLearningSyllabusUpgrade();
 verifySharedLearningSyllabusProfilesF1Upgrade();
+verifySharedLearningSyllabusProfilesF1MappedPathConflict();
 verifyStaffPinRotationUpgrade();
 verifyRitualPermissionRegistryReconcile();
 verifyCompanionReadinessResourceUpgrade();
@@ -56,6 +57,20 @@ function verifySharedLearningSyllabusProfilesF1Upgrade() {
   assert.equal((db.prepare("SELECT COUNT(*) count FROM learning_curriculum_path_mappings").get() as {count:number}).count,2);
   assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
   assert.equal((db.prepare("SELECT COUNT(*) count FROM sqlite_master WHERE sql LIKE '%learning_syllabi_f1%'").get() as {count:number}).count,0);
+  db.close();
+}
+
+function verifySharedLearningSyllabusProfilesF1MappedPathConflict() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0064_piano_repertoire_access_grants.sql")) db.exec(requiredMigration(name));
+  const user="00000000-0000-7000-8000-000000964101",syllabus="00000000-0000-7000-8000-000000964102",version="00000000-0000-7000-8000-000000964103";
+  const artPath="01a03c6e-cc58-7d81-ac8e-aa15cdc52a9c",at="2026-09-02T00:00:00.000Z";
+  db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").run(user,at,at);
+  db.prepare("INSERT INTO learning_syllabi(id,owner_type,owner_id,code,lifecycle,revision,created_by_user_id,created_at) VALUES(?,'HOUSE_PATH',?,'legacy-lp-art','ACTIVE',1,?,?)").run(syllabus,artPath,user,at);
+  db.prepare("INSERT INTO learning_syllabus_versions(id,syllabus_id,version_number,state,title,tags_json,revision,created_by_user_id,created_at,updated_at) VALUES(?,?,1,'DRAFT','Legacy LP Art','[]',1,?,?,?)").run(version,syllabus,user,at,at);
+  assert.throws(()=>db.exec(requiredMigration("0065_shared_learning_syllabus_profiles_f1.sql")),/UNIQUE constraint failed: learning_syllabi\./);
+  assert.deepEqual({...db.prepare("SELECT owner_type ownerType,owner_id ownerId FROM learning_syllabi WHERE id=?").get(syllabus) as object},{ownerType:"HOUSE_PATH",ownerId:artPath});
+  assert.equal((db.prepare("SELECT COUNT(*) count FROM sqlite_master WHERE name IN ('learning_curriculum_owners','learning_curriculum_path_mappings','learning_syllabus_profile_attachments')").get() as {count:number}).count,0);
   db.close();
 }
 
