@@ -3,11 +3,11 @@
   "featureCode": "PSP-PIANO",
   "featureId": "piano-practice",
   "domain": "PINER_SPACE",
-  "stage": "F1_CORE_LOCAL",
+  "stage": "F1_COMPOSED_LOCAL",
   "repositories": {
     "pino-core": {
       "branch": "feat/psp-piano-f1-repertoire-access",
-      "headSha": "1fc02a48def91ad82b71b7d0afa440cc5ebd76ce",
+      "headSha": "b67d6dc6123f3023376a167d2e35f8854fc7434e",
       "mainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a",
       "baseMainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a"
     },
@@ -19,7 +19,7 @@
     },
     "pino-web": {
       "branch": "feat/psp-piano-f1-repertoire-access-piner",
-      "headSha": "d139ad69d4380722e76498b8dce8217167e387f8",
+      "headSha": "025ee22a7efb3f2de8a0829ba94b791e8c4b607e",
       "mainSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29",
       "baseMainSha": "76bd7537f4e1f273d0a30c9ebeb1472d03428c29"
     }
@@ -51,23 +51,23 @@
     {
       "gate": "local",
       "type": "quality",
-      "ref": "PSP-PIANO/F1-CORE exact-source validation PASS after revoke-provenance concurrency fix: lint, typecheck, feature governance (45 features / 69 governance tests), module boundaries, runtime config, operator compatibility, focused race coverage, and git diff check",
+      "ref": "PSP-PIANO/F1-CORE exact-source validation PASS after independent audit fixes: source-agnostic MEMBER DTO, cross-authority Practice discovery, revoke provenance serialization, lint/typecheck, feature governance (45 features / 69 governance tests), module/runtime checks, and focused regressions",
       "repo": "pino-core",
-      "sourceSha": "1fc02a48def91ad82b71b7d0afa440cc5ebd76ce"
+      "sourceSha": "b67d6dc6123f3023376a167d2e35f8854fc7434e"
     },
     {
       "gate": "local",
       "type": "migration",
-      "ref": "Migration portability PASS (64 migrations); fresh 0001..0064 and representative upgrade paths PASS through Piano Practice F1 repertoire access with terminal revoke audit provenance",
+      "ref": "Migration portability PASS (64 migrations); fresh 0001..0064 and representative upgrade paths PASS through Piano Practice F1 repertoire access",
       "repo": "pino-core",
-      "sourceSha": "1fc02a48def91ad82b71b7d0afa440cc5ebd76ce"
+      "sourceSha": "b67d6dc6123f3023376a167d2e35f8854fc7434e"
     },
     {
       "gate": "local",
       "type": "full-suite",
-      "ref": "npm test: PASS (109 files / 786 tests)",
+      "ref": "npm run verify: PASS; npm test PASS (109 files / 787 tests)",
       "repo": "pino-core",
-      "sourceSha": "1fc02a48def91ad82b71b7d0afa440cc5ebd76ce"
+      "sourceSha": "b67d6dc6123f3023376a167d2e35f8854fc7434e"
     },
     {
       "gate": "f0.local",
@@ -78,9 +78,16 @@
       "gate": "f0.main",
       "type": "post-merge",
       "ref": "POST_MERGE_VERIFIED: Core #449 -> 2870116942f5e57077261ac80f9ed6f41eff0908; Team #267 -> 9487dedebc7da1e19ef8d53b99773a623130e729; Web #75 -> 76bd7537f4e1f273d0a30c9ebeb1472d03428c29"
+    },
+    {
+      "gate": "local",
+      "type": "client-quality",
+      "ref": "PSP-PIANO/F1-PINER source-agnostic MEMBER consumer PASS: typecheck, focused seam tests 21/21, clean production build, and clean exported-artifact Playwright Piano Practice composition 1/1",
+      "repo": "pino-web",
+      "sourceSha": "025ee22a7efb3f2de8a0829ba94b791e8c4b607e"
     }
   ],
-  "nextGate": "F1_BO_PINER",
+  "nextGate": "PRE_MAIN_AUDIT",
   "packets": {
     "contractFreeze": {
       "status": "PASS",
@@ -125,7 +132,7 @@
       "surface": "pino-core",
       "status": "PASS",
       "repo": "vmtct/pino-core",
-      "candidateSha": "1fc02a48def91ad82b71b7d0afa440cc5ebd76ce",
+      "candidateSha": "b67d6dc6123f3023376a167d2e35f8854fc7434e",
       "mergeState": "OPEN",
       "prNumber": 462
     },
@@ -144,7 +151,7 @@
       "status": "PASS",
       "repo": "vmtct/pino-web",
       "prNumber": 77,
-      "candidateSha": "d139ad69d4380722e76498b8dce8217167e387f8",
+      "candidateSha": "025ee22a7efb3f2de8a0829ba94b791e8c4b607e",
       "mergeState": "OPEN"
     }
   }
