@@ -3,18 +3,18 @@
   "featureCode": "PLT-SYLLABUS",
   "featureId": "learning-syllabus-catalog",
   "domain": "PLATFORM",
-  "stage": "F1_ENTRY",
+  "stage": "F1_LOCAL",
   "repositories": {
     "pino-core": {
       "branch": "feat/plt-syllabus-f1-profiles",
-      "headSha": "4ca2ed4d681b252341cfbab36daae0897755676f",
+      "headSha": "cf28c5fd67764453743835e5aebbb493c27e6c6c",
       "mainSha": "4ca2ed4d681b252341cfbab36daae0897755676f",
       "baseMainSha": "4ca2ed4d681b252341cfbab36daae0897755676f"
     }
   },
   "contractEpochs": {
     "feature-governance": 24,
-    "schema": 5,
+    "schema": 6,
     "auth": 5,
     "workforce": 2,
     "toppi": 3,
@@ -25,15 +25,51 @@
     "tos-access-control": "READY_FOR_IMPLEMENTATION"
   },
   "delivery": {
-    "local": "UNKNOWN",
+    "local": "PASS",
     "main": "UNKNOWN",
     "staging": "UNKNOWN",
     "stagingE2E": "UNKNOWN",
     "production": "UNKNOWN",
     "productionE2E": "UNKNOWN"
   },
-  "evidence": [],
-  "nextGate": "LOCAL",
+  "evidence": [
+    {
+      "gate": "local",
+      "type": "quality",
+      "ref": "npm run verify: PASS including lint, typecheck, governance, migration portability, greenfield upgrades, module/runtime config, operator compatibility and full Vitest suite",
+      "repo": "pino-core",
+      "sourceSha": "cf28c5fd67764453743835e5aebbb493c27e6c6c"
+    },
+    {
+      "gate": "f1Profiles.local",
+      "type": "focused-tests",
+      "ref": "Shared Learning Syllabus F0+F1 catalog/access/audit/profile substrate PASS (4 files / 21 tests), including missing-adapter fail-closed and adapter-finalization transaction rollback",
+      "repo": "pino-core",
+      "sourceSha": "cf28c5fd67764453743835e5aebbb493c27e6c6c"
+    },
+    {
+      "gate": "f1Profiles.local",
+      "type": "full-suite",
+      "ref": "npm test via npm run verify: PASS (109 files / 789 tests)",
+      "repo": "pino-core",
+      "sourceSha": "cf28c5fd67764453743835e5aebbb493c27e6c6c"
+    },
+    {
+      "gate": "f1Profiles.local",
+      "type": "migration",
+      "ref": "64 migrations portable; fresh 0001..0064 and populated F0 Syllabus upgrade PASS with foreign_key_check=0 and no temporary-table references",
+      "repo": "pino-core",
+      "sourceSha": "cf28c5fd67764453743835e5aebbb493c27e6c6c"
+    },
+    {
+      "gate": "f1Profiles.local",
+      "type": "governance",
+      "ref": "Feature governance PASS (45 registered features; 69 governance tests); exact-base drift protocol PASS with schema contract epoch 5 -> 6",
+      "repo": "pino-core",
+      "sourceSha": "cf28c5fd67764453743835e5aebbb493c27e6c6c"
+    }
+  ],
+  "nextGate": "MAIN",
   "predecessor": {
     "phase": "F0",
     "status": "LOCAL_INTEGRATED",
@@ -49,7 +85,7 @@
     "f1Profiles": {
       "code": "PLT-SYLLABUS/F1-PROFILES",
       "surface": "pino-core",
-      "status": "NOT_STARTED"
+      "status": "PASS"
     },
     "consumerIntegrations": {
       "code": "PLT-SYLLABUS/CONSUMERS",
