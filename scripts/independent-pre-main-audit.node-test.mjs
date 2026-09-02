@@ -16,6 +16,7 @@ import {
   passKindsForRisk,
   resolveCodexLauncher,
   validateAuditStartSnapshot,
+  validateManualReviewerBinding,
   validatePreMainEntrySnapshot,
   MANUAL_AUDIT_COMMENT_MARKER,
 } from "./lib/independent-pre-main-audit.mjs";
@@ -147,7 +148,8 @@ test("manual audit prompt routes fresh reviewer output to the exact PR comment w
     candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40),
     sourcePatchId: "patch", entryFingerprint: "entry", risk: "CRITICAL", passKind: "CONTRACT",
     sourceWorktree: "C:/PINO/core", coreRoot: "C:/PINO/core", authorityPaths: ["AGENTS.md"], evidencePaths: [],
-    prTransport: { repoFullName: "vmtct/pino-core", prNumber: 450, prUrl: "https://github.com/vmtct/pino-core/pull/450" },
+    prTransport: { repoFullName: "vmtct/pino-core", prNumber: 450, prUrl: "https://github.com/vmtct/pino-core/pull/450", prAuthorLogin: "builder", candidateAuthorLogins: ["builder", "coauthor"] },
+    manualReviewerLogin: "reviewer-a",
   };
   const prompt = buildManualAuditPrompt(input);
   assert.match(prompt, /top-level PR Conversation comment/i);
@@ -155,24 +157,44 @@ test("manual audit prompt routes fresh reviewer output to the exact PR comment w
   assert.match(prompt, /Do not commit or push an audit-result file/i);
   assert.match(prompt, /vmtct\/pino-core/);
   assert.match(prompt, /#450/);
+  assert.match(prompt, /@reviewer-a/);
+  assert.match(prompt, /PR author: @builder/);
+  assert.match(prompt, /candidate commit authors: @builder, @coauthor/);
   assert.match(prompt, /PowerShell text pipeline/);
 });
 
-test("PR comment ingestion accepts only exact-context audit records and keeps newest matching pass", () => {
+test("manual reviewer binding rejects self-review and malformed GitHub identities", () => {
+  assert.equal(validateManualReviewerBinding({ reviewerLogin: "@reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["coauthor"] }), "reviewer-a");
+  assert.throws(() => validateManualReviewerBinding({ reviewerLogin: null, prAuthorLogin: "builder" }), /requires --manual-reviewer/);
+  assert.throws(() => validateManualReviewerBinding({ reviewerLogin: "reviewer-a", prAuthorLogin: null }), /resolved PR author/);
+  assert.throws(() => validateManualReviewerBinding({ reviewerLogin: "builder", prAuthorLogin: "builder" }), /must differ from the PR and candidate implementation authors/);
+  assert.throws(() => validateManualReviewerBinding({ reviewerLogin: "coauthor", prAuthorLogin: "builder", candidateAuthorLogins: ["coauthor"] }), /must differ from the PR and candidate implementation authors/);
+  assert.throws(() => validateManualReviewerBinding({ reviewerLogin: "bad login", prAuthorLogin: "builder" }), /Invalid GitHub reviewer login/);
+});
+
+test("PR comment ingestion accepts only bound trusted non-author evidence and HOLD dominates later PASS", () => {
   const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), risk: "CRITICAL", passKind: "CONTRACT", sourcePatchId: "patch", entryFingerprint: "entry" };
   const ctx = buildManualAuditContext(base);
   const body = (context, verdict, summary) => MANUAL_AUDIT_COMMENT_MARKER + "\nreview\nMANUAL_AUDIT_CONTEXT_JSON: " + JSON.stringify(context) + "\nAUDIT_RESULT_JSON: " + JSON.stringify({ verdict, p0: 0, p1: verdict === "HOLD" ? 1 : 0, summary });
   const comments = [
-    { id: 1, user: { login: "vmtct" }, body: body({ ...ctx, candidateSha: "c".repeat(40) }, "PASS", "stale"), html_url: "old" },
-    { id: 2, user: { login: "vmtct" }, body: body(ctx, "PASS", "first"), html_url: "first" },
-    { id: 3, user: { login: "vmtct" }, body: "not an audit comment" },
-    { id: 4, user: { login: "vmtct" }, body: body(ctx, "HOLD", "new hold"), html_url: "new" },
+    { id: 1, user: { login: "reviewer-a" }, author_association: "COLLABORATOR", body: body({ ...ctx, candidateSha: "c".repeat(40) }, "PASS", "stale"), html_url: "old" },
+    { id: 2, user: { login: "attacker" }, author_association: "NONE", body: body(ctx, "PASS", "forged"), html_url: "forged" },
+    { id: 3, user: { login: "builder" }, author_association: "OWNER", body: body(ctx, "PASS", "self"), html_url: "self" },
+    { id: 4, user: { login: "reviewer-a" }, author_association: "COLLABORATOR", body: body(ctx, "PASS", "first"), html_url: "first" },
+    { id: 5, user: { login: "reviewer-a" }, author_association: "NONE", body: body(ctx, "PASS", "untrusted association"), html_url: "none" },
+    { id: 6, user: { login: "reviewer-a" }, author_association: "COLLABORATOR", body: body(ctx, "HOLD", "hold wins"), html_url: "hold" },
+    { id: 7, user: { login: "reviewer-a" }, author_association: "COLLABORATOR", body: body(ctx, "PASS", "later pass cannot erase hold"), html_url: "later" },
   ];
-  const found = collectGitHubManualAuditResults(comments, [ctx]);
+  const found = collectGitHubManualAuditResults(comments, [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["builder"] });
   assert.equal(found.size, 1);
-  assert.equal(found.get("CONTRACT").githubCommentId, 4);
+  assert.equal(found.get("CONTRACT").githubCommentId, 6);
   assert.equal(found.get("CONTRACT").verdict, "HOLD");
-  assert.equal(found.get("CONTRACT").summary, "new hold");
+  assert.equal(found.get("CONTRACT").summary, "hold wins");
+  assert.equal(found.get("CONTRACT").githubAuthor, "reviewer-a");
+  assert.equal(found.get("CONTRACT").githubAuthorAssociation, "COLLABORATOR");
+  assert.equal(collectGitHubManualAuditResults(comments, [ctx]).size, 0);
+  const malformedBot = [{ id: 8, user: { login: "github-actions[bot]" }, author_association: "NONE", body: body(ctx, "PASS", "bot") }];
+  assert.equal(collectGitHubManualAuditResults(malformedBot, [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder" }).size, 0);
 });
 test("audit prompt explains synthetic exact-diff semantics and machine verdict", () => {
   const prompt = buildAuditPrompt({
@@ -206,6 +228,13 @@ test("start snapshot fails closed when canonical remote evidence is missing or m
   assert.deepEqual(validateAuditStartSnapshot({ ...base, authorityMainSha: "d".repeat(40) }), ["CORE_AUTHORITY_SNAPSHOT_MISMATCH"]);
 });
 
+
+test("file-only manual results remain non-authoritative", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.match(source, /manualResults\.size > 0.*UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT/s);
+  assert.match(source, /auditAuthoritative = !args\.offline[\s\S]*manualResults\.size === 0/);
+  assert.match(source, /--manual-reviewer/);
+});
 
 test("custom Codex review relies on synthetic exact-diff scope rather than mutually-exclusive scope flags", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");

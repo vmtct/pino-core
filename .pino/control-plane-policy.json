@@ -56,6 +56,22 @@
         "releaseUse": "DENY",
         "unavailableFallback": "MANUAL_INDEPENDENT_AUDIT"
       }
+    },
+    "manualReviewerTrust": {
+      "githubComment": {
+        "binding": "EXPLICIT_GITHUB_LOGIN",
+        "requireNonPrAuthor": true,
+        "allowedAuthorAssociations": [
+          "OWNER",
+          "MEMBER",
+          "COLLABORATOR"
+        ],
+        "holdDominatesSameContext": true,
+        "requireNonCandidateAuthors": true
+      },
+      "localResultFile": {
+        "authoritative": false
+      }
     }
   }
 }

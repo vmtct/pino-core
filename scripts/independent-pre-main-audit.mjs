@@ -30,6 +30,7 @@ import {
   passKindsForRisk,
   resolveCodexLauncher,
   validateAuditStartSnapshot,
+  validateManualReviewerBinding,
   validatePreMainEntrySnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
 
@@ -114,6 +115,11 @@ const prTransport = !args.offline && repoFullName && branch !== "DETACHED"
   ? resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha })
   : null;
 if (prCommentMode && !prTransport) fail("PR-comment audit ingestion requires an open GitHub PR whose head/base exactly match the current audit context");
+let manualReviewerLogin = null;
+if (prCommentMode) {
+  try { manualReviewerLogin = validateManualReviewerBinding({ reviewerLogin: args.manualReviewer, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins }); }
+  catch (error) { fail(error.message); }
+}
 
 const plan = {
   featureCode: feature.featureCode,
@@ -135,6 +141,7 @@ const plan = {
   manualMode: reviewerMode === "MANUAL",
   manualResultPasses: [...manualResults.keys()],
   prCommentMode,
+  manualReviewerLogin,
   prTransport,
   changedPathCount: changedPaths.length,
   changedPaths,
@@ -225,6 +232,7 @@ const manualAuditInput = (passKind) => ({
   authorityPaths,
   evidencePaths: sourceEvidencePaths,
   prTransport,
+  manualReviewerLogin,
 });
 const materializeManualHandoff = (reason) => {
   const promptPaths = [];
@@ -242,6 +250,7 @@ if (prCommentMode) {
   githubManualResults = pollGitHubManualAuditResults({
     prTransport,
     expectedContexts,
+    manualReviewerLogin,
     timeoutMs: prPollSeconds > 0 ? prPollSeconds * 1000 : 0,
   });
   const available = [...githubManualResults.values()];
@@ -343,6 +352,7 @@ const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
 const entryFingerprintAfter = fingerprint(entrySnapshotAfter);
 
 const staleReasons = [];
+if (manualResults.size > 0) staleReasons.push("UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT");
 for (const failure of entryAfterFailures) staleReasons.push(`ENTRY_GATE_INVALID_AFTER_AUDIT:${failure}`);
 if (entryFingerprintAfter !== entryFingerprint) staleReasons.push("ENTRY_GATE_CHANGED_DURING_AUDIT");
 if (!syntheticUntampered || !syntheticStatusStable || !syntheticPatchStable) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
@@ -355,6 +365,7 @@ if (!args.offline && isCanonicalMainRef(authorityRef) && authorityMainAfter !== 
 const auditHold = Boolean(manualAudit?.required) || passResults.some((result) => result.verdict === "HOLD");
 const auditAuthoritative = !args.offline
   && !args.allowUnpushed
+  && manualResults.size === 0
   && remoteHeadStart === candidateSha
   && remoteMainStart === mainSha
   && authorityMainStart === authoritySha;
@@ -562,12 +573,13 @@ function detectRepoFullName(remoteUrl) {
 }
 
 function resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) {
-  const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefOid,baseRefOid"], { encoding: "utf8", timeout: 30_000, maxBuffer: 4 * 1024 * 1024 });
+  const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefOid,baseRefOid,author,commits"], { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
   if (result.error || result.status !== 0) return null;
   let pr;
   try { pr = JSON.parse(result.stdout); } catch { return null; }
   if (pr.state !== "OPEN" || pr.headRefOid !== candidateSha || pr.baseRefOid !== mainSha) return null;
-  return { repoFullName, prNumber: pr.number, prUrl: pr.url, headSha: pr.headRefOid, baseSha: pr.baseRefOid };
+  const candidateAuthorLogins = [...new Set((pr.commits ?? []).flatMap((commit) => (commit.authors ?? []).map((author) => author?.login).filter(Boolean)))];
+  return { repoFullName, prNumber: pr.number, prUrl: pr.url, headSha: pr.headRefOid, baseSha: pr.baseRefOid, prAuthorLogin: pr.author?.login ?? null, candidateAuthorLogins };
 }
 
 function fetchPullRequestComments(prTransport) {
@@ -577,11 +589,11 @@ function fetchPullRequestComments(prTransport) {
   try { return JSON.parse(result.stdout).flat(); } catch (error) { fail(`PR audit comments are not valid JSON: ${error.message}`); }
 }
 
-function pollGitHubManualAuditResults({ prTransport, expectedContexts, timeoutMs }) {
+function pollGitHubManualAuditResults({ prTransport, expectedContexts, manualReviewerLogin, timeoutMs }) {
   const deadline = Date.now() + Math.max(0, timeoutMs);
   let results = new Map();
   do {
-    results = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts);
+    results = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins });
     const values = [...results.values()];
     if (values.some((item) => item.verdict === "HOLD") || results.size === expectedContexts.length) return results;
     if (Date.now() >= deadline) return results;
@@ -647,6 +659,7 @@ function parseArgs(argv) {
     };
     if (value === "--feature") parsed.feature = next();
     else if (value === "--manual-result") parsed.manualResults.push(next());
+    else if (value === "--manual-reviewer") parsed.manualReviewer = next();
     else if (value === "--worktree") parsed.worktree = next();
     else if (value === "--project") parsed.project = next();
     else if (value === "--head") parsed.head = next();

@@ -25,6 +25,24 @@ const ELEVATED_PATH_PATTERNS = [
 export const AUDIT_RISKS = Object.freeze(["STANDARD", "ELEVATED", "CRITICAL"]);
 export const REVIEWER_MODES = Object.freeze(["AUTO", "CODEX", "MANUAL"]);
 export const MANUAL_AUDIT_COMMENT_MARKER = "PINO_PRE_MAIN_AUDIT_V1";
+export const TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS = Object.freeze(["OWNER", "MEMBER", "COLLABORATOR"]);
+
+export function normalizeGitHubLogin(value) {
+  const login = String(value ?? "").trim().replace(/^@/, "");
+  if (!login) return null;
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$/.test(login)) throw new Error(`Invalid GitHub reviewer login ${value}`);
+  return login;
+}
+
+export function validateManualReviewerBinding({ reviewerLogin, prAuthorLogin, candidateAuthorLogins = [] }) {
+  const reviewer = normalizeGitHubLogin(reviewerLogin);
+  if (!reviewer) throw new Error("PR-comment manual audit ingestion requires --manual-reviewer <GitHub-login>");
+  const prAuthor = normalizeGitHubLogin(prAuthorLogin);
+  if (!prAuthor) throw new Error("PR-comment manual audit ingestion requires a resolved PR author");
+  const implementationAuthors = new Set([prAuthor, ...(candidateAuthorLogins ?? []).map((value) => normalizeGitHubLogin(value)).filter(Boolean)].map((value) => value.toLowerCase()));
+  if (implementationAuthors.has(reviewer.toLowerCase())) throw new Error("Manual audit reviewer must differ from the PR and candidate implementation authors");
+  return reviewer;
+}
 
 export function normalizeReviewerMode(value, { manualAlias = false } = {}) {
   const mode = String(value ?? (manualAlias ? "MANUAL" : "AUTO")).trim().toUpperCase();
@@ -169,12 +187,20 @@ export function parseManualAuditResult(text, expected) {
   return validateStructuredAuditResult(result, lines.slice(0, -2).join("\n"));
 }
 
-export function collectGitHubManualAuditResults(comments, expectedContexts) {
+export function collectGitHubManualAuditResults(comments, expectedContexts, { reviewerLogin, prAuthorLogin, candidateAuthorLogins = [], allowedAssociations = TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS } = {}) {
   const results = new Map();
+  let boundReviewer;
+  try { boundReviewer = validateManualReviewerBinding({ reviewerLogin, prAuthorLogin, candidateAuthorLogins }); } catch { return results; }
+  const trustedAssociations = new Set((allowedAssociations ?? []).map((value) => String(value).trim().toUpperCase()).filter(Boolean));
   for (const comment of comments ?? []) {
     const body = String(comment?.body ?? "");
     const lines = nonEmptyLines(body);
     if (lines[0] !== MANUAL_AUDIT_COMMENT_MARKER) continue;
+    let githubAuthor;
+    try { githubAuthor = normalizeGitHubLogin(comment?.user?.login); } catch { continue; }
+    const association = String(comment?.author_association ?? "").trim().toUpperCase();
+    if (!githubAuthor || githubAuthor.toLowerCase() !== boundReviewer.toLowerCase()) continue;
+    if (!trustedAssociations.has(association)) continue;
     for (const expected of expectedContexts ?? []) {
       let parsed;
       try { parsed = parseManualAuditResult(body, expected); } catch { continue; }
@@ -184,13 +210,19 @@ export function collectGitHubManualAuditResults(comments, expectedContexts) {
         reviewer: "MANUAL_CHATGPT_GITHUB",
         ...parsed,
         githubCommentId: Number(comment?.id ?? 0) || null,
-        githubAuthor: comment?.user?.login ?? null,
+        githubAuthor,
+        githubAuthorAssociation: association,
         githubCreatedAt: comment?.created_at ?? null,
         githubUrl: comment?.html_url ?? null,
         body,
       };
       const previous = results.get(passKind);
-      if (!previous || (candidate.githubCommentId ?? 0) > (previous.githubCommentId ?? 0)) results.set(passKind, candidate);
+      if (!previous) { results.set(passKind, candidate); continue; }
+      if (previous.verdict === "HOLD") {
+        if (candidate.verdict === "HOLD" && (candidate.githubCommentId ?? 0) > (previous.githubCommentId ?? 0)) results.set(passKind, candidate);
+        continue;
+      }
+      if (candidate.verdict === "HOLD" || (candidate.githubCommentId ?? 0) > (previous.githubCommentId ?? 0)) results.set(passKind, candidate);
     }
   }
   return results;
@@ -275,7 +307,8 @@ export function buildManualAuditContext(input) {
 
 export function buildManualAuditPrompt(input) {
   const manualContext = buildManualAuditContext(input);
-  const prTransport = input.prTransport ? `\nGitHub audit transport:\n- repository: ${input.prTransport.repoFullName}\n- pull request: #${input.prTransport.prNumber} (${input.prTransport.prUrl})\n\nWhen the review is complete, use the connected GitHub capability to post the COMPLETE review as a top-level PR Conversation comment. Do not commit or push an audit-result file to the candidate branch. The first non-empty line of the PR comment MUST be exactly:\n${MANUAL_AUDIT_COMMENT_MARKER}\n\nThe final two non-empty lines of that same PR comment MUST be the exact MANUAL_AUDIT_CONTEXT_JSON and AUDIT_RESULT_JSON lines requested below. After posting, you may show the same result in chat. If GitHub posting is unavailable, do not mutate the branch; report that limitation in chat instead.\n` : "";
+  const reviewerBinding = input.manualReviewerLogin ? `- bound reviewer GitHub login: @${input.manualReviewerLogin}\n- the PR comment MUST be authored by that exact GitHub account, which must differ from the PR author and every candidate commit author and have OWNER/MEMBER/COLLABORATOR association.\n` : "- reviewer GitHub identity is not yet bound. The implementation session must rerun ingestion with --manual-reviewer <GitHub-login>; an unbound PR comment is never authoritative.\n";
+  const prTransport = input.prTransport ? `\nGitHub audit transport:\n- repository: ${input.prTransport.repoFullName}\n- pull request: #${input.prTransport.prNumber} (${input.prTransport.prUrl})\n- PR author: @${input.prTransport.prAuthorLogin ?? "unknown"}\n- candidate commit authors: ${(input.prTransport.candidateAuthorLogins ?? []).map((login) => `@${login}`).join(", ") || "unknown"}\n${reviewerBinding}\nWhen the review is complete, use the connected GitHub capability to post the COMPLETE review as a top-level PR Conversation comment. Do not commit or push an audit-result file to the candidate branch. The first non-empty line of the PR comment MUST be exactly:\n${MANUAL_AUDIT_COMMENT_MARKER}\n\nThe final two non-empty lines of that same PR comment MUST be the exact MANUAL_AUDIT_CONTEXT_JSON and AUDIT_RESULT_JSON lines requested below. After posting, you may show the same result in chat. If GitHub posting is unavailable, do not mutate the branch; report that limitation in chat instead.\n` : "\nLocal result-file transport is unauthenticated evidence only and cannot by itself produce a merge-authoritative PASS.\n";
   const authority = input.authorityPaths.map((path) => `- ${path}`).join("\n");
   const evidence = input.evidencePaths.length ? input.evidencePaths.map((path) => `- ${path}`).join("\n") : "- none";
   return `MANUAL INDEPENDENT AUDIT HANDOFF
