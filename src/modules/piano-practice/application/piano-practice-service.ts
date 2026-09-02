@@ -121,6 +121,9 @@ export class PianoPracticeService {
   async getPublished(resourceId:PracticeResourceId):Promise<PracticeResourceDetail>{
     const detail=await this.requireDetail(resourceId);if(!detail.currentPublished)notFound("Published Practice resource");return detail;
   }
+  async publishedForPianoRepertoireItem(pianoRepertoireItemId:CanonicalId<"piano_repertoire_item">):Promise<PracticeResourceDetail|null>{
+    const row=await this.db.prepare(`SELECT * FROM practice_resources WHERE piano_repertoire_item_id=?`).bind(pianoRepertoireItemId).first<ResourceRow>();if(!row)return null;const detail=await this.detailFromRow(row);return detail.currentPublished?detail:null;
+  }
 
   async publishedMediaSeal(resourceId:PracticeResourceId,pageId:CanonicalId<"practice_page">,role:"SHEET"|"WORKSHEET"):Promise<PracticePublicationMediaSeal>{
     const row=await this.db.prepare(`SELECT * FROM practice_resources WHERE id=?`).bind(resourceId).first<ResourceRow>();if(!row)notFound("Practice resource");
