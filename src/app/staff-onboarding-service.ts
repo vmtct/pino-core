@@ -57,6 +57,7 @@ interface StaffPinResetReceiptRow {
   result_json: string;
 }
 
+const STAFF_PIN_RESET_RECEIPT_SCOPE = "workforce.staff-pin.reset";
 export class StaffOnboardingService {
   private readonly access: AccessService;
 
@@ -129,14 +130,12 @@ export class StaffOnboardingService {
     }
 
     let result: StaffOnboardingResult;
-    let resetCredentialVersion: number | null = null;
     if (command.commandType === "ONBOARD_STAFF_RECORD_ONLY") {
       result = { commandType: command.commandType, staffMemberId, assignmentIds: [], accessState: "NOT_PROVISIONED" };
     } else if (command.commandType === "RESET_STAFF_PIN") {
       const pepper = this.staffPinPepper ?? "";
       const initialPin = await deriveBootstrapStaffPin(command.userId, command.idempotencyKey, pepper);
       const credential = await prepareStaffPinResetCredential(this.db, command.userId, resetTarget!.normalizedEmail, initialPin, pepper, at);
-      resetCredentialVersion = credential.credentialVersion;
       statements.push(prepareActiveStaffMemberCommitGuard(this.db, staffMemberId), ...credential.statements);
       statements.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(
         context, "ACCESS_STAFF_PIN_RESET", "access_user", command.userId,
@@ -200,9 +199,8 @@ export class StaffOnboardingService {
       at,
     )));
     if (command.commandType === "RESET_STAFF_PIN") {
-      if (!resetCredentialVersion) receiptIntegrity();
       statements.push(this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`)
-        .bind(createCanonicalId(), `workforce.staff-pin.reset.v${resetCredentialVersion}`, evidence.idempotencyKeyHash, evidence.requestFingerprint, command.userId, JSON.stringify(storedResult(result)), at));
+        .bind(createCanonicalId(), STAFF_PIN_RESET_RECEIPT_SCOPE, evidence.idempotencyKeyHash, evidence.requestFingerprint, command.userId, JSON.stringify(storedResult(result)), at));
     } else {
       statements.push(this.db.prepare(`INSERT INTO workforce_staff_onboarding_commands(id,idempotency_key_hash,request_fingerprint,command_type,status,result_json,created_at,created_by_user_id,request_id) VALUES(?,?,?,?,'success',?,?,?,?)`)
         .bind(createCanonicalId<"workforce_staff_onboarding_command">(), evidence.idempotencyKeyHash, evidence.requestFingerprint, command.commandType, JSON.stringify(storedResult(result)), at, principal.userId, context.requestId));
@@ -228,15 +226,13 @@ export class StaffOnboardingService {
   }
 
   private async findStaffPinResetReceipt(idempotencyKeyHash: string): Promise<StaffPinResetReceiptRow | null> {
-    const rows = await this.db.prepare(`SELECT command_scope,request_fingerprint,subject_id,result_json FROM command_receipts
-      WHERE command_scope LIKE 'workforce.staff-pin.reset.v%' AND idempotency_key_hash=? ORDER BY completed_at,id LIMIT 2`)
-      .bind(idempotencyKeyHash).all<StaffPinResetReceiptRow>();
-    if (rows.results.length > 1) receiptIntegrity();
-    return rows.results[0] ?? null;
+    return this.db.prepare(`SELECT command_scope,request_fingerprint,subject_id,result_json FROM command_receipts
+      WHERE command_scope=? AND idempotency_key_hash=?`)
+      .bind(STAFF_PIN_RESET_RECEIPT_SCOPE, idempotencyKeyHash).first<StaffPinResetReceiptRow>();
   }
 
   private async replayStaffPinResetReceipt(receipt: StaffPinResetReceiptRow, fingerprint: string, userId: CanonicalId<"access_user">): Promise<StaffOnboardingResult> {
-    if (receipt.request_fingerprint !== fingerprint || receipt.subject_id !== userId || !/^workforce\.staff-pin\.reset\.v[1-9]\d*$/.test(receipt.command_scope)) {
+    if (receipt.request_fingerprint !== fingerprint || receipt.subject_id !== userId || receipt.command_scope !== STAFF_PIN_RESET_RECEIPT_SCOPE) {
       fail(ErrorCode.WorkforceStaffOnboardingIdempotencyConflict, "Idempotency key was already used for a different command", 409, "conflict");
     }
     let result: StaffOnboardingResult;
