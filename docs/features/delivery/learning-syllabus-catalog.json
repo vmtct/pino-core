@@ -6,10 +6,10 @@
   "stage": "F1_ENTRY",
   "repositories": {
     "pino-core": {
-      "branch": "feat/syllabus-content-technical-handoff",
-      "headSha": "d9593e075d9ed6a0e13fd93f919ce9ed513c4a33",
-      "mainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a",
-      "baseMainSha": "ac9728b4535de36956d2f822fdd1a7b4b691224a"
+      "branch": "feat/plt-syllabus-f1-profiles",
+      "headSha": "4ca2ed4d681b252341cfbab36daae0897755676f",
+      "mainSha": "4ca2ed4d681b252341cfbab36daae0897755676f",
+      "baseMainSha": "4ca2ed4d681b252341cfbab36daae0897755676f"
     }
   },
   "contractEpochs": {
