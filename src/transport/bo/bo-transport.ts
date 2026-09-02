@@ -12,6 +12,7 @@ import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
+import { dispatchWebCmsTransport } from "./web-cms-transport";
 
 export interface BoAccessRequest {
   method: string;
@@ -71,6 +72,8 @@ export async function executeBoAccessRequest(
     if(syllabus)return{status:syllabus.status,body:syllabus.body,requestId:context.requestId};
     const practice=await dispatchPianoPracticeTransport(env,actorContext,access,principal,request);
     if(practice)return{status:practice.status,body:practice.body,requestId:context.requestId};
+    const webCms=await dispatchWebCmsTransport(env,actorContext,access,principal,request);
+    if(webCms)return{status:webCms.status,body:webCms.body,requestId:context.requestId};
     const toppi=await dispatchToppiEnrollmentTransport(env,actorContext,access,principal,request);
     if(toppi)return{status:toppi.status,body:toppi.body,requestId:context.requestId};
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);

@@ -3,7 +3,7 @@ title: Public Web Editorial CMS Runtime Handoff v1
 document_type: IMPLEMENTATION_HANDOFF
 feature_id: public-web-editorial-cms
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Bounded F0 implementation subordinate to the approved Public Web Editorial CMS spec
