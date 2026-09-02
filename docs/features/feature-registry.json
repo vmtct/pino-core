@@ -106,6 +106,36 @@
       "featureKind": "FOUNDATION"
     },
     {
+      "featureId": "team-ops-surface-foundation",
+      "title": "Team Ops Surface Foundation",
+      "specPath": "docs/features/approved/team-ops-surface-foundation.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/team-ops-surface-foundation.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/team-ops-surface-foundation-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PLT-TOS",
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION",
+      "scopeNote": "Owns TOS presentation IA/shell invariants only; does not own domain truth, permissions, persistence, or feature semantics."
+    },
+    {
       "featureId": "center-identity",
       "title": "Canonical Center Identity",
       "specPath": "docs/features/approved/center-identity.md",
