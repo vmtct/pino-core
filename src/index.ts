@@ -7,7 +7,7 @@ import { executeWorkforcePlanningRequest, type WorkforcePlanningRequest, type Wo
 import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
 import { executeBoAccessRequest, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
 import {executeTosLearningRequest,executeTosLearningStaffPinRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
-import {configureStaffPin,getStaffPinStatus,loginStaffPin,logoutStaffPin,rotateStaffPin,type StaffPinResponse} from "./transport/tos/staff-pin-transport";
+import {getStaffPinStatus,loginStaffPin,logoutStaffPin,rotateStaffPin,type StaffPinResponse} from "./transport/tos/staff-pin-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
 import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wish-tv-reveal-service";
 import {PinoriaTvPresentationService} from "./modules/pinoria/application/pinoria-tv-presentation-service";
@@ -57,7 +57,6 @@ export class StaffPinControlPlane extends WorkerEntrypoint<Env>{
   async login(input:{loginIdentifier:string;pin:string}):Promise<StaffPinResponse>{return loginStaffPin(this.env,input);}
   async status(identity:VerifiedAccessIdentity):Promise<StaffPinResponse>{return getStaffPinStatus(this.env,identity);}
   async rotate(identity:VerifiedAccessIdentity,input:{currentPin:string;pin:string}):Promise<StaffPinResponse>{return rotateStaffPin(this.env,identity,input);}
-  async configure(identity:VerifiedAccessIdentity,input:{userId:string;pin:string}):Promise<StaffPinResponse>{return configureStaffPin(this.env,identity,input);}
   async logout(token:string):Promise<StaffPinResponse>{return logoutStaffPin(this.env,token);}
 }
 

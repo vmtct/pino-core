@@ -104,9 +104,10 @@ export class StaffOnboardingService {
     }
     let resetTarget: { staffMemberId: CanonicalId<"staff_member">; externalIdentityId: CanonicalId<"access_external_identity">; normalizedEmail: string } | null = null;
     if (command.commandType === "RESET_STAFF_PIN") {
-      const row = await this.db.prepare(`SELECT u.status userStatus,u.staff_member_id staffMemberId,i.id externalIdentityId,i.normalized_email normalizedEmail
-        FROM access_users u JOIN access_user_external_identities i ON i.user_id=u.id AND i.provider='cloudflare_access' WHERE u.id=? LIMIT 1`)
-        .bind(command.userId).first<{ userStatus: string; staffMemberId: string | null; externalIdentityId: string; normalizedEmail: string }>();
+      const targetRows = await this.db.prepare(`SELECT u.status userStatus,u.staff_member_id staffMemberId,i.id externalIdentityId,i.normalized_email normalizedEmail
+        FROM access_users u JOIN access_user_external_identities i ON i.user_id=u.id AND i.provider='cloudflare_access' WHERE u.id=?`)
+        .bind(command.userId).all<{ userStatus: string; staffMemberId: string | null; externalIdentityId: string; normalizedEmail: string }>();
+      const row = targetRows.results.length === 1 ? targetRows.results[0] : null;
       if (!row || row.userStatus !== "active" || !row.staffMemberId) fail(ErrorCode.WorkforceStaffOnboardingConflict, "Reset target must be an active Staff-linked Access User", 409, "conflict");
       resetTarget = { staffMemberId: parseCanonicalId<"staff_member">(row.staffMemberId), externalIdentityId: parseCanonicalId<"access_external_identity">(row.externalIdentityId), normalizedEmail: normalizeStaffAccessEmail(row.normalizedEmail) };
       try { await requireActiveStaffMember(this.db, resetTarget.staffMemberId); }
@@ -135,14 +136,14 @@ export class StaffOnboardingService {
     } else if (command.commandType === "RESET_STAFF_PIN") {
       const pepper = this.staffPinPepper ?? "";
       const initialPin = await deriveBootstrapStaffPin(command.userId, command.idempotencyKey, pepper);
-      const credential = await prepareStaffPinResetCredential(this.db, command.userId, resetTarget!.normalizedEmail, initialPin, pepper, at);
+      const credential = await prepareStaffPinResetCredential(this.db, command.userId, staffMemberId, resetTarget!.externalIdentityId, resetTarget!.normalizedEmail, initialPin, pepper, at);
       statements.push(prepareActiveStaffMemberCommitGuard(this.db, staffMemberId), ...credential.statements);
       statements.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(
         context, "ACCESS_STAFF_PIN_RESET", "access_user", command.userId,
         { loginIdentifierHash: credential.loginIdentifierHash, credentialVersion: credential.credentialVersion },
         { type: "user", id: principal.userId }, at,
       )));
-      result = { commandType: command.commandType, staffMemberId, userId: command.userId, externalIdentityId: resetTarget!.externalIdentityId, assignmentIds: [], accessState: "PIN_RESET_REQUIRED", staffPinState: "ROTATION_REQUIRED", initialPin };
+      result = { commandType: command.commandType, staffMemberId, userId: command.userId, externalIdentityId: resetTarget!.externalIdentityId, assignmentIds: [], accessState: "PIN_RESET_REQUIRED", staffPinState: "ROTATION_REQUIRED", initialPin: credential.temporaryPin };
     } else {
       const ids = {
         userId: createCanonicalId<"access_user">(),
