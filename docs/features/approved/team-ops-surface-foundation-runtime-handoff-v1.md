@@ -140,7 +140,7 @@ Core governance: `npm run features:index`, `npm run verify:feature-contracts`, t
 
 ## Release risk classification
 
-**Class A / LOW** under `PLT-RELEASE`: source-only presentation/navigation change with no schema, data, authentication/authorization, external integration, or cross-runtime contract mutation. Exact artifact, green CI, independent review, rollback readiness, and production smoke remain mandatory. A production deploy is never implied by merge.
+**Class C / HIGH** under `PLT-RELEASE`: F0 adds `/tasks` to the protected TOS staff-session perimeter, so the release carries the canonical `AUTHN_OR_AUTHZ` risk signal even though the page itself is presentation-only. Full staging E2E, production preflight, controlled promotion, exact artifact, green CI, independent review, rollback readiness, and production smoke are mandatory. A production deploy is never implied by merge.
 
 ## Rollout and rollback safety
 

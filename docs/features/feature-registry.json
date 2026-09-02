@@ -133,7 +133,14 @@
       "featureCode": "PLT-TOS",
       "domain": "PLATFORM",
       "featureKind": "FOUNDATION",
-      "scopeNote": "Owns TOS presentation IA/shell invariants only; does not own domain truth, permissions, persistence, or feature semantics."
+      "scopeNote": "Owns TOS presentation IA/shell invariants only; does not own domain truth, permissions, persistence, or feature semantics.",
+      "releasePolicy": {
+        "riskClass": "C",
+        "riskSignals": [
+          "AUTHN_OR_AUTHZ"
+        ],
+        "rationale": "F0 adds the new /tasks route to the protected TOS staff-session perimeter; authentication/authorization boundary movement is a canonical Class C signal even though the page itself is presentation-only."
+      }
     },
     {
       "featureId": "center-identity",
