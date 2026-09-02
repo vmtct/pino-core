@@ -29,6 +29,7 @@ import {
   parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
+  summarizeCandidateAuthorIdentities,
   validateAuditStartSnapshot,
   validateManualReviewerBinding,
   validatePreMainEntrySnapshot,
@@ -117,7 +118,7 @@ const prTransport = !args.offline && repoFullName && branch !== "DETACHED"
 if (prCommentMode && !prTransport) fail("PR-comment audit ingestion requires an open GitHub PR whose head/base exactly match the current audit context");
 let manualReviewerLogin = null;
 if (prCommentMode) {
-  try { manualReviewerLogin = validateManualReviewerBinding({ reviewerLogin: args.manualReviewer, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins }); }
+  try { manualReviewerLogin = validateManualReviewerBinding({ reviewerLogin: args.manualReviewer, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins, unresolvedCandidateAuthorCount: prTransport.unresolvedCandidateAuthorCount }); }
   catch (error) { fail(error.message); }
 }
 
@@ -578,8 +579,8 @@ function resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainS
   let pr;
   try { pr = JSON.parse(result.stdout); } catch { return null; }
   if (pr.state !== "OPEN" || pr.headRefOid !== candidateSha || pr.baseRefOid !== mainSha) return null;
-  const candidateAuthorLogins = [...new Set((pr.commits ?? []).flatMap((commit) => (commit.authors ?? []).map((author) => author?.login).filter(Boolean)))];
-  return { repoFullName, prNumber: pr.number, prUrl: pr.url, headSha: pr.headRefOid, baseSha: pr.baseRefOid, prAuthorLogin: pr.author?.login ?? null, candidateAuthorLogins };
+  const { candidateAuthorLogins, unresolvedCandidateAuthorCount } = summarizeCandidateAuthorIdentities(pr.commits ?? []);
+  return { repoFullName, prNumber: pr.number, prUrl: pr.url, headSha: pr.headRefOid, baseSha: pr.baseRefOid, prAuthorLogin: pr.author?.login ?? null, candidateAuthorLogins, unresolvedCandidateAuthorCount };
 }
 
 function fetchPullRequestComments(prTransport) {
@@ -593,7 +594,7 @@ function pollGitHubManualAuditResults({ prTransport, expectedContexts, manualRev
   const deadline = Date.now() + Math.max(0, timeoutMs);
   let results = new Map();
   do {
-    results = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins });
+    results = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins, unresolvedCandidateAuthorCount: prTransport.unresolvedCandidateAuthorCount });
     const values = [...results.values()];
     if (values.some((item) => item.verdict === "HOLD") || results.size === expectedContexts.length) return results;
     if (Date.now() >= deadline) return results;

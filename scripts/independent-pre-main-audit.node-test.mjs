@@ -15,6 +15,7 @@ import {
   parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
+  summarizeCandidateAuthorIdentities,
   validateAuditStartSnapshot,
   validateManualReviewerBinding,
   validatePreMainEntrySnapshot,
@@ -170,6 +171,13 @@ test("manual reviewer binding rejects self-review and malformed GitHub identitie
   assert.throws(() => validateManualReviewerBinding({ reviewerLogin: "builder", prAuthorLogin: "builder" }), /must differ from the PR and candidate implementation authors/);
   assert.throws(() => validateManualReviewerBinding({ reviewerLogin: "coauthor", prAuthorLogin: "builder", candidateAuthorLogins: ["coauthor"] }), /must differ from the PR and candidate implementation authors/);
   assert.throws(() => validateManualReviewerBinding({ reviewerLogin: "bad login", prAuthorLogin: "builder" }), /Invalid GitHub reviewer login/);
+  assert.throws(() => validateManualReviewerBinding({ reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["coauthor"], unresolvedCandidateAuthorCount: 1 }), /every candidate commit author to resolve/);
+  assert.throws(() => validateManualReviewerBinding({ reviewerLogin: "reviewer-a", prAuthorLogin: "builder", unresolvedCandidateAuthorCount: -1 }), /resolution state is invalid/);
+});
+
+test("candidate author identity resolution fails closed on missing or malformed GitHub logins", () => {
+  assert.deepEqual(summarizeCandidateAuthorIdentities([{ authors: [{ login: "builder" }, { login: "coauthor" }] }, { authors: [{ login: "builder" }] }]), { candidateAuthorLogins: ["builder", "coauthor"], unresolvedCandidateAuthorCount: 0 });
+  assert.deepEqual(summarizeCandidateAuthorIdentities([{ authors: [{ login: "builder" }, { login: null }, { login: "bad login" }] }]), { candidateAuthorLogins: ["builder"], unresolvedCandidateAuthorCount: 2 });
 });
 
 test("PR comment ingestion accepts only bound trusted non-author evidence and HOLD dominates later PASS", () => {
@@ -195,6 +203,7 @@ test("PR comment ingestion accepts only bound trusted non-author evidence and HO
   assert.equal(collectGitHubManualAuditResults(comments, [ctx]).size, 0);
   const malformedBot = [{ id: 8, user: { login: "github-actions[bot]" }, author_association: "NONE", body: body(ctx, "PASS", "bot") }];
   assert.equal(collectGitHubManualAuditResults(malformedBot, [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder" }).size, 0);
+  assert.equal(collectGitHubManualAuditResults(comments, [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["builder"], unresolvedCandidateAuthorCount: 1 }).size, 0);
 });
 test("audit prompt explains synthetic exact-diff semantics and machine verdict", () => {
   const prompt = buildAuditPrompt({

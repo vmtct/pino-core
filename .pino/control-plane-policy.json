@@ -67,7 +67,8 @@
           "COLLABORATOR"
         ],
         "holdDominatesSameContext": true,
-        "requireNonCandidateAuthors": true
+        "requireNonCandidateAuthors": true,
+        "requireResolvedCandidateAuthors": true
       },
       "localResultFile": {
         "authoritative": false

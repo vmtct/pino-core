@@ -34,14 +34,30 @@ export function normalizeGitHubLogin(value) {
   return login;
 }
 
-export function validateManualReviewerBinding({ reviewerLogin, prAuthorLogin, candidateAuthorLogins = [] }) {
+export function validateManualReviewerBinding({ reviewerLogin, prAuthorLogin, candidateAuthorLogins = [], unresolvedCandidateAuthorCount = 0 }) {
   const reviewer = normalizeGitHubLogin(reviewerLogin);
   if (!reviewer) throw new Error("PR-comment manual audit ingestion requires --manual-reviewer <GitHub-login>");
   const prAuthor = normalizeGitHubLogin(prAuthorLogin);
   if (!prAuthor) throw new Error("PR-comment manual audit ingestion requires a resolved PR author");
+  if (!Number.isInteger(unresolvedCandidateAuthorCount) || unresolvedCandidateAuthorCount < 0) throw new Error("Manual audit candidate-author resolution state is invalid");
+  if (unresolvedCandidateAuthorCount > 0) throw new Error("PR-comment manual audit ingestion requires every candidate commit author to resolve to a GitHub login");
   const implementationAuthors = new Set([prAuthor, ...(candidateAuthorLogins ?? []).map((value) => normalizeGitHubLogin(value)).filter(Boolean)].map((value) => value.toLowerCase()));
   if (implementationAuthors.has(reviewer.toLowerCase())) throw new Error("Manual audit reviewer must differ from the PR and candidate implementation authors");
   return reviewer;
+}
+
+export function summarizeCandidateAuthorIdentities(commits = []) {
+  const logins = new Set();
+  let unresolvedCandidateAuthorCount = 0;
+  for (const commit of commits ?? []) {
+    for (const author of commit?.authors ?? []) {
+      let login = null;
+      try { login = normalizeGitHubLogin(author?.login); } catch { login = null; }
+      if (!login) unresolvedCandidateAuthorCount += 1;
+      else logins.add(login);
+    }
+  }
+  return { candidateAuthorLogins: [...logins], unresolvedCandidateAuthorCount };
 }
 
 export function normalizeReviewerMode(value, { manualAlias = false } = {}) {
@@ -187,10 +203,10 @@ export function parseManualAuditResult(text, expected) {
   return validateStructuredAuditResult(result, lines.slice(0, -2).join("\n"));
 }
 
-export function collectGitHubManualAuditResults(comments, expectedContexts, { reviewerLogin, prAuthorLogin, candidateAuthorLogins = [], allowedAssociations = TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS } = {}) {
+export function collectGitHubManualAuditResults(comments, expectedContexts, { reviewerLogin, prAuthorLogin, candidateAuthorLogins = [], unresolvedCandidateAuthorCount = 0, allowedAssociations = TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS } = {}) {
   const results = new Map();
   let boundReviewer;
-  try { boundReviewer = validateManualReviewerBinding({ reviewerLogin, prAuthorLogin, candidateAuthorLogins }); } catch { return results; }
+  try { boundReviewer = validateManualReviewerBinding({ reviewerLogin, prAuthorLogin, candidateAuthorLogins, unresolvedCandidateAuthorCount }); } catch { return results; }
   const trustedAssociations = new Set((allowedAssociations ?? []).map((value) => String(value).trim().toUpperCase()).filter(Boolean));
   for (const comment of comments ?? []) {
     const body = String(comment?.body ?? "");
