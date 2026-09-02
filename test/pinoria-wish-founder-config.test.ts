@@ -177,9 +177,9 @@ async function seedCatalog(){
     db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version) VALUES(?,'aerin-founder','Aerin','Skykeeper','ACTIVE',?,?,1)`).bind(bearerId,at,at),
     db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version) VALUES(?,'aerin-founder-set',?,'Aerin Founder Set','ACTIVE',?,?,1)`).bind(setId,bearerId,at,at),
     wearable(signature[0]!,"aerin-founder-head","Crown of Mist","HEADWEAR","MYTHIC",setId),
-    wearable(signature[1]!,"aerin-founder-wings","Skyveil Wings","WINGS","MYTHIC",setId),
+    wearable(signature[1]!,"aerin-founder-wings","Skyveil Wings","BACK","MYTHIC",setId),
     wearable(signature[2]!,"aerin-founder-outfit","Keeper Robe","OUTFIT","MYTHIC",setId),
-    wearable(off,"founder-off","Windglass Wings","WINGS","MYTHIC",null),
+    wearable(off,"founder-off","Windglass Wings","BACK","MYTHIC",null),
     wearable(rare,"founder-rare","Dewdrop Mantle","OUTFIT","RARE",null),
     wearable(common,"founder-common","Cloud Pin","HEADWEAR","COMMON",null),
   ]);

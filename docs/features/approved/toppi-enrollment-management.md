@@ -10,7 +10,7 @@ readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved Toppi enrollment, level-package, placement, and renewal contract
 surfaces: pino-core, pino-team-os, piner
-related_adrs: docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md, docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md
+related_adrs: docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md, docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md, docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md
 code_modules: src/modules/toppi, src/transport/bo
 ---
 
@@ -50,6 +50,8 @@ Toppi references canonical `StudentProfile`; it does not create a duplicate Topp
 ### Programs and Levels
 
 Programs are exactly `CONFIDENT_COMMUNICATION` and `LANGUAGE_FOUNDATION` in v1. Each has independent Levels 1..10 and a derived ProgramStage. Level 1..5 derives InstructionalBand `FOUNDATION`; Level 6..10 derives `DEVELOPMENT`.
+
+`ToppiProgramCode` is the canonical stable Program identity/owner key in v1. Both approved codes are active Programs; there is no separate Program UUID, mutable Program row, or independent lifecycle to resolve. TPP-ENR exposes this as a pure owner-resolution domain contract: the current `ToppiProgramCode` + `parseToppiProgram` contract accepts exactly the approved codes and rejects every other value, so no D1 Program lookup is required in v1. Owner consumers such as shared Syllabus must use that contract rather than invent a second Program identity. A future mutable Program catalog must introduce an explicit additive identity/compatibility decision rather than reinterpret existing ProgramCode provenance.
 ### Enrollment, package, placement
 
 Canonical separation:
@@ -118,7 +120,7 @@ founder_layout_review: APPROVED
 
 ### F1. Domain Authority and Canonical Identity
 
-COMPLETE. Shared `StudentProfile` and GuardianRelationship remain canonical learner/family identity. The Toppi module owns ToppiEnrollment, ToppiLevelPackage, ToppiEnrollmentPlacement, ToppiDeliverySlot, unit-progress records, renewal linkage, and Toppi-specific projections.
+COMPLETE. Shared `StudentProfile` and GuardianRelationship remain canonical learner/family identity. The Toppi module owns ToppiEnrollment, ToppiLevelPackage, ToppiEnrollmentPlacement, ToppiDeliverySlot, unit-progress records, renewal linkage, Toppi-specific projections, and bounded opaque Enrollment-creation provenance attached to those owner records. Source-domain Participation/Attendance facts remain with their source owners and are never copied into Toppi as new authority.
 
 Existing PINO House Subscription/Enrollment persistence is not imported or queried directly by Toppi. Shared CalendarExclusion/Center contracts are consumed through owning boundaries.
 
@@ -138,6 +140,8 @@ COMPLETE. Package, placement, pause, completion, successor preparation, mandator
 COMPLETE. Create, activate, transfer, renew, pause/resume, cancel, and correction commands require idempotency and optimistic revision or equivalent stale-write protection.
 
 Transactions must atomically preserve package/enrollment/placement state, capacity invariants, unit movement/source uniqueness where applicable, and required audit. Retried commands return the prior canonical outcome rather than duplicate records.
+
+`CreateToppiEnrollment` supports bounded optional creation provenance supplied by an approved integration. TPP-OS F0 requires this seam; its only new source type is `OPEN_STUDIO_PARTICIPATION`, carrying an opaque source reference and request/source fingerprint, not copied Attendance or learner PII. When present, TPP-ENR owns a unique source-to-Enrollment link and commits that link in the same D1 transaction as Enrollment, LevelPackage, +12 PURCHASED movement, command receipt, and required audit. Same idempotency identity + same payload replays the canonical result; a reused source with conflicting fingerprint/payload fails closed. TPP-ENR does not decide discovery eligibility or query Open Studio persistence through this seam.
 
 ### F5. Audit and Change Provenance
 
@@ -198,7 +202,7 @@ Logs and audit redact unnecessary child/guardian PII. Correlation/request IDs jo
 - WeeklyUnit/A-B-C authoring or TOS classroom execution;
 - competency Assessment/Mid/Final reporting;
 - Specialty/intensive participation;
-- trial/acquisition cutover from Toppi web;
+- discovery eligibility, Registration/Attendance interpretation, or conversion-candidate orchestration inside TPP-ENR; child-learner discovery is integrated through TPP-OS/PLT-OPEN-STUDIO, while TPP-ENR may retain only the bounded opaque creation provenance attached atomically to canonical Enrollment creation;
 - parent payment/invoice accounting;
 - parent-facing Piner Space Toppi UI beyond shared identity direction;
 - production migration or activation as part of the governance change.
@@ -210,9 +214,12 @@ Implementation must be additive from current `main`, use a dedicated Toppi modul
 
 The first runtime slice may create/read/manage Enrollment, LevelPackage, DeliverySlot, and EnrollmentPlacement with initial 12-unit purchased balance/projection. Attendance-driven unit settlement, mandatory-break auto-activation, and other downstream features may land as later slices behind the same canonical contract, but must not invent conflicting semantics.
 
+The approved `TPP-OS` F0 integration may extend the existing create-DRAFT service/repository only with the owner-owned optional `creationSource` seam defined above and its additive source-provenance persistence. That extension remains TPP-ENR authority and does not move Open Studio eligibility, Registration, Attendance, or conversion-candidate decisions into the Toppi module.
+
 ## Related
 
 - `docs/adr/0038-shared-child-learner-and-toppi-enrollment-v1.md`
+- `docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md`
 - `docs/features/approved/toppi-enrollment-management-runtime-handoff-v1.md`
 - `docs/features/approved/member-authentication.md`
 - `docs/features/approved/delivery-occurrence-capacity.md`

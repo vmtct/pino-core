@@ -176,8 +176,8 @@ function bannerSelect(){
   return `SELECT b.id,b.rules_version,b.definition_snapshot_json,b.definition_hash,p.phase_key,b.featured_slot,b.release_role FROM pinoria_wish_banners b LEFT JOIN pinoria_wish_release_phases p ON p.id=b.release_phase_id`;
 }
 
-function signaturePieceIds(set:{headwearId:string;wingsId:string;outfitId:string}) {
-  return [set.headwearId,set.wingsId,set.outfitId];
+function signaturePieceIds(set:{headwearId:string;backId:string;outfitId:string}) {
+  return [set.headwearId,set.backId,set.outfitId];
 }
 
 function bannerUnavailable():never {

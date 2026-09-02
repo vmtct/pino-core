@@ -139,36 +139,18 @@ describe("F1C3B1 contextual protected-media resolver", () => {
   });
 });
 
-describe("F1C3B1 MEMBER protected-media HTTP", () => {
-  it("streams the body with private security headers and no range, CORS, ETag, or provider metadata", async () => {
-    const stream = body();
-    const dependencies = routeDependencies(stream);
+describe("F1C3B1 legacy MEMBER protected-media HTTP", () => {
+  it("retires the legacy Syllabus Practice media route after canonical F0 cutover", async () => {
+    const dependencies = routeDependencies(body());
     const response = await call(routePath("SHEET"), dependencies);
-    expect(response.status).toBe(200);
-    expect(response.body).toBe(stream);
-    expect(response.headers.get("content-type")).toBe("image/webp");
-    expect(response.headers.get("content-length")).toBe("4");
-    expect(response.headers.get("cache-control")).toBe("private, no-store");
-    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
-    for (const header of ["accept-ranges", "content-range", "etag", "access-control-allow-origin", "content-disposition", "x-r2-request-id"]) expect(response.headers.get(header)).toBeNull();
-  });
-
-  it("authenticates before application resolution and exposes no raw MediaAsset route", async () => {
-    const dependencies = routeDependencies(body());
-    vi.mocked(dependencies.resolver.resolve).mockRejectedValueOnce(new DomainError({ code: ErrorCode.ParentAuthSessionInvalid, message: "Member authentication is required", category: "unauthorized", httpStatus: 401 }));
-    expect((await call(routePath("SHEET"), dependencies)).status).toBe(401);
+    expect(response.status).toBe(404);
+    expect(dependencies.resolver.resolve).not.toHaveBeenCalled();
     expect(dependencies.media.get).not.toHaveBeenCalled();
-    expect(await memberProtectedPracticeMedia(new Request(`https://core.test/v1/member/media/${sheetId}`), env, createRequestContext("development"), dependencies)).toBeNull();
   });
 
-  it("allows GET only and rejects caller-supplied query authority", async () => {
+  it("still exposes no raw MediaAsset route", async () => {
     const dependencies = routeDependencies(body());
-    expect((await call(routePath("SHEET"), dependencies, "HEAD")).status).toBe(405);
-    expect((await call(`${routePath("SHEET")}?mediaAssetId=${sheetId}`, dependencies)).status).toBe(400);
-    const ranged = await call(routePath("SHEET"), routeDependencies(body()), "GET", { range: "bytes=0-1" });
-    expect(ranged.status).toBe(200);
-    expect(ranged.headers.get("content-range")).toBeNull();
-    expect(ranged.headers.get("accept-ranges")).toBeNull();
+    expect(await memberProtectedPracticeMedia(new Request(`https://core.test/v1/member/media/${sheetId}`), env, createRequestContext("development"), dependencies)).toBeNull();
   });
 });
 
@@ -228,7 +210,7 @@ function body(): ReadableStream {
 }
 
 function mediaObject(mimeType: string): ProtectedMemberMediaObject {
-  return { body: body(), byteSize: 4, mimeType };
+  return { body: body(), byteSize: 4, mimeType, etag: "test-etag", version: "test-version" };
 }
 
 function routeDependencies(stream: ReadableStream): MemberProtectedPracticeMediaDependencies {

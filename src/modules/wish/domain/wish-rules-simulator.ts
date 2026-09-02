@@ -4,10 +4,10 @@ import type { WishBannerDefinition, WishRules, WishState } from "./wish-types";
 
 const SIM_BANNER:WishBannerDefinition={
   id:"economy-simulation",familyId:"ECONOMY_SIM",bearerId:"simulation-bearer",
-  signatureSet:{headwearId:"signature-head",wingsId:"signature-wings",outfitId:"signature-outfit"},
+  signatureSet:{headwearId:"signature-head",backId:"signature-wings",outfitId:"signature-outfit"},
   offBannerMythicPool:[{wearableId:"off-mythic",slot:"HEADWEAR",variantIds:[]}],
   rarePool:[{wearableId:"rare-item",slot:"OUTFIT",variantIds:[]}],
-  commonPool:[{wearableId:"common-item",slot:"WINGS",variantIds:[]}],
+  commonPool:[{wearableId:"common-item",slot:"BACK",variantIds:[]}],
   resonanceUnlockIds:{},
 };
 

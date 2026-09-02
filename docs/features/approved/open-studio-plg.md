@@ -10,7 +10,7 @@ readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved greenfield universal Open Studio PLG, Pass, guest, and eligibility contract
 surfaces: pino-core, piner, pino-web, pino-team-os
-related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md
+related_adrs: docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0030-piano-member-content-and-delivery-topology.md, docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md
 code_modules:
 ---
 
@@ -18,11 +18,13 @@ code_modules:
 
 ## Intent
 
-Define Open Studio as PINO's universal product-led growth surface across the full learner/family lifecycle without inheriting the current mock Explore, Trial, premium-home, or session-access-offer model.
+Define Open Studio as PINO's universal child-learner product-led growth surface across the learner/family lifecycle without inheriting the current mock Explore, Trial, premium-home, or session-access-offer model.
 
 Doctrine:
 
-> Open Studio creates governed discovery across FREE, PREMIUM, and SPECIALTY; it is not the Free product layer and it never replaces regular Enrollment-driven learning.
+> Open Studio creates governed discovery for child learners with Guardian context across FREE, PREMIUM, and SPECIALTY; it is not the Free product layer, it never replaces regular Enrollment-driven learning, and it does not serve adult/Afterwork acquisition.
+
+Audience invariant: Open Studio serves a child Student with canonical Guardian context, or a bounded pre-canonical child guest/sibling Registration that may later establish canonical Student/Guardian relationships. Adult participants and Afterwork are outside this feature.
 
 ## Boundary
 
@@ -30,7 +32,7 @@ This feature owns Open Studio experience classification, Open Studio Pass entitl
 
 It consumes House Membership, Subscription/Specialty relationships, Path, projected/materialized delivery, discretionary Booking/Registration, participation basis, Attendance, capacity, age/fit, Policy Center, and campaign context from owning domains.
 
-It does not own regular Premium learning, Subscription Service Units, money/credit, general Session lifecycle, canonical Student/Parent identity, Attendance status, curriculum progression, or application presentation/CMS.
+It does not own regular Premium learning, Subscription Service Units, money/credit, general Session lifecycle, canonical Student/Parent identity, Attendance status, curriculum progression, application presentation/CMS, adult participant acquisition, or Afterwork booking/payment semantics. Toppi child discovery may consume this capability through an approved bounded integration; canonical Toppi Enrollment remains owned by TPP-ENR.
 
 ## Product depth and experience types
 
@@ -96,7 +98,7 @@ Bring-a-Friend is a distinct Open Studio Pass class:
 - intended for a new guest;
 - may allow `KHAM_PHA`, `CAO_CAP`, or `CHUYEN_DE` under Policy.
 
-The guest remains Registration/pre-canonical until qualifying Attendance promotes Student/Guardian/Free House Membership. Sponsorship does not establish guardianship or authenticated Student authorization.
+The guest remains Registration/pre-canonical until qualifying Attendance invokes the canonical Session-context promotion branch. `HOUSE_PATH` promotes Student/Guardian/Free House Membership; separately approved `OPEN_STUDIO_DISCOVERY` promotes shared Student/Guardian only and must not create House Membership. Sponsorship does not establish guardianship or authenticated Student authorization.
 
 Sibling participation uses Registration for the actual sibling. It must not reuse or mutate the current Student identity merely because the Parent is authenticated.
 
@@ -107,7 +109,7 @@ Sibling participation uses Registration for the actual sibling. It must not reus
 - Pass reservation/consumption, participation confirmation, and temporary capacity admission must be transactionally consistent where applicable.
 - A temporary dated seat never sells or releases another Student's recurring Enrollment seat.
 - Hard capacity is authoritative. Pass availability or eligibility cannot bypass `HARD_BLOCKED`.
-- Booking confirmation/check-in does not create House Membership; qualifying Attendance may invoke the canonical promotion contract.
+- Booking confirmation/check-in does not create House Membership; qualifying Attendance may invoke the canonical persisted-Session-context promotion contract. Only `HOUSE_PATH` promotion may create Free House Membership; `OPEN_STUDIO_DISCOVERY` may not.
 
 ## Legacy exclusion
 
@@ -159,9 +161,9 @@ Generic command receipts remain shared infrastructure and must be decoupled from
 
 ## Audit and provenance
 
-Material events include Pass issue/reserve/consume/release/expiry/revocation where material, Bring-a-Friend sponsorship, eligibility/access decision where needed, Booking/Registration lifecycle through owning features, Specialty exposure, exception authorization, and qualifying identity/Membership promotion.
+Material events include Pass issue/reserve/consume/release/expiry/revocation where material, Bring-a-Friend sponsorship, eligibility/access decision where needed, Booking/Registration lifecycle through owning features, Specialty exposure, exception authorization, and qualifying identity promotion; House Membership promotion is recorded only for the `HOUSE_PATH` branch.
 
-Audit/provenance records actor/system source, owner/sponsor/intended participant reference, House/Path/experience/Specialty, Pass class, occurrence/Session, Policy/campaign version, capacity/commercial consequence, effective and record time, reason, and correlation ID. Public/member projections exclude unnecessary guest/child and internal policy data.
+Audit/provenance records actor/system source, owner/sponsor/intended participant reference, House/Path where applicable, experience/Specialty, Pass class where applicable, occurrence/Session, Policy/campaign version, capacity/commercial consequence, effective and record time, reason, and correlation ID. Public/member projections exclude unnecessary guest/child and internal policy data.
 
 ## Policy and configuration classification
 
@@ -202,7 +204,7 @@ Operational metrics should cover opportunity/eligibility decisions, Pass issuanc
 
 ### F1. Domain Authority and Canonical Identity
 
-COMPLETE. Open Studio owns Pass and PLG eligibility/exposure facts; canonical Student/Parent/House Membership/Subscription/Specialty/Path/Session/Booking/Registration/Attendance/capacity/Policy remain owning-domain references.
+COMPLETE. Open Studio owns Pass and PLG eligibility/exposure facts; canonical Student/Parent/House Membership/Subscription/Specialty/Path where applicable/Session/Booking/Registration/Attendance/capacity/Policy remain owning-domain references.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
@@ -244,6 +246,8 @@ COMPLETE at product-contract level. Stable failures, metrics, privacy/redaction,
 ## Non-goals
 
 - final pricing/checkout or campaign-content UX;
+- adult/Afterwork acquisition, booking, payment, or identity lifecycle;
+- canonical Toppi Enrollment/Level/Service Unit semantics;
 - regular Premium learning implementation;
 - detailed Specialty product ontology beyond required linkage;
 - generic entitlement/currency platform;
@@ -262,7 +266,7 @@ Current mock Open Studio and learner/delivery rows may be erased in the later ap
 
 ## Technical materialization amendments
 
-- `OpenStudioListing` references Session, Syllabus, experience type, booking window, and lifecycle; it does not duplicate Path or Specialty IDs resolvable from Syllabus.
+- `OpenStudioListing` always references one canonical Delivery Session. Existing `HOUSE_PATH` listings retain the current legacy `syllabus_id`/Path compatibility rule. A separately approved `OPEN_STUDIO_DISCOVERY` listing uses a Session whose exact shared `learning_syllabus_version_id` is already bound by Delivery; for that mode legacy `syllabus_id` is null and the Listing must not invent or duplicate a House Path/Syllabus reference. Open Studio resolves the exact shared version through `PLT-SYLLABUS` and validates the intended discovery owner before publish. House Path-scoped Pass/member opportunity semantics remain `HOUSE_PATH`-only unless a later explicit policy/product decision broadens them; cold public Registration remains the default Toppi discovery acquisition route.
 - `CHUYEN_DE` requires Syllabus to resolve Specialty Module through Piano repertoire or direct non-repertoire linkage.
 - Pass classes are exactly `MONTHLY_PATH | BRING_A_FRIEND`. Owner/sponsor and intended participant are distinct.
 - Cold public acquisition creates Registration and capacity reservation only; it creates no fake Member or Pass before qualifying Attendance.

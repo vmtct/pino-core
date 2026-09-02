@@ -13,12 +13,11 @@ Before changing architecture or business behavior, read:
 5. `docs/feature-governance.md`
 6. `docs/features/feature-taxonomy.md`
 7. `docs/founder-delivery-entry-contract.md`
-8. `docs/independent-pre-main-audit.md`
-9. `docs/features/feature-registry.json` and `docs/features/INDEX.md`
-10. the relevant feature spec in `docs/features/`
-11. relevant accepted ADRs in `docs/adr/`
-12. the referenced implementation handoff when the registry says `READY_FOR_IMPLEMENTATION`
-13. relevant module source, migrations, and tests
+8. `docs/features/feature-registry.json` and `docs/features/INDEX.md`
+9. the relevant feature spec in `docs/features/`
+10. relevant accepted ADRs in `docs/adr/`
+11. the referenced implementation handoff when the registry says `READY_FOR_IMPLEMENTATION`
+12. relevant module source, migrations, and tests
 
 For the current Team Platform implementation sequence, also read `docs/founder-product-decisions-2026-08-20.md`. It is the Founder-approved reconciliation amendment for Founder participation in TOS, the confirmed Workforce business baseline, Policy Center placement in BO, and the later Learning / Journal / Achievement review gate. Where older wording conflicts with that amendment, stop and reconcile rather than following the stale wording.
 
@@ -31,11 +30,6 @@ Before introducing or changing Founder-configurable business policy, policy effe
 When the Founder/ChatGPT instruction says to build locally, continue/reuse an existing branch, take a prototype forward, prepare work for main/production, or fix a bug that may change material semantics, apply `docs/founder-delivery-entry-contract.md` before material runtime edits. A pre-governance branch is evidence, not authority, and requires Legacy Branch Intake before material reuse.
 
 For material continuation intent (`continue`, `tiếp tục`, `triển`, `ok triển`, `finish`, or equivalent), conversation history is non-authoritative. Run `npm run pino:resume` (alias of `delivery:enter`) before material edits, resolve the canonical `featureCode` + `featureId`, and obey the Drift Protocol result. `NONE` continues; `SAFE` continues without forcing a sync; `CONTRACT` must be reconciled by the coding agent in the same work session and the gate rerun; `DESTRUCTIVE` or genuinely ambiguous state requires human review. Do not ask the Founder to reconcile merely because `main` advanced. Resume from the first unproven delivery gate only after the entry result permits it.
-
-After material implementation is verified, pushed to an immutable candidate SHA, and exact-head CI is green, the same GPT implementation session MUST attempt the provider-neutral independent PRE-MAIN gate itself with `npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <path>`. The builder session may orchestrate the audit but must not act as the independent reviewer. The runner selects a fresh reviewer adapter over exact-diff evidence; `AUTO` currently tries Codex first, while fresh ChatGPT/human review remains a valid independent transport rather than a weaker authority. If the automated adapter is unavailable, use the runner-produced exact-context handoff prompts. When the prompt identifies an open GitHub PR, the fresh reviewer posts the complete standardized result as a top-level PR Conversation comment; on resume the dev session MUST self-discover it with `--from-pr-comments` or bounded `--poll-pr-comments <seconds>` before asking the Founder to copy/paste results. Use `--manual-result` only when PR-comment transport is unavailable; never answer those prompts in the implementation conversation. Confirmed findings require a new SHA and a fresh audit. If no fresh independent reviewer can produce valid evidence, the material merge remains blocked. Follow `docs/independent-pre-main-audit.md`.
-
-Reviewer provider is not canonical authority: the independent PRE-MAIN protocol is. The current automated default adapter is Codex, and Codex remains audit-only: do not invoke it as builder, fixer, implementation worker, reproduction worker, Control Tower worker, or release worker. `npm run verify:reviewer-adapters` enforces the registered adapter boundary; its current Codex-specific subcheck is `verify:codex-audit-only`.
-
 
 For a fresh session, broad continuation request, or control-tower question where the target slice is not already unambiguous, run `npm run pino:next -- --project <Project-Code> --json` before choosing work. Treat its ranking as advisory only: select a candidate consistent with the Founder intent, then run the exact PLT-ENTRY gate on the intended worktree before any material action. Do not ask the Founder to recover branch, PR, SHA, or checkpoint plumbing that the control plane can resolve.
 
@@ -182,7 +176,8 @@ For architecture-affecting or business-behavior work:
 12. record a new ADR when decision rationale changes;
 13. run `npm run verify` including the feature-contract gate;
 14. push an immutable candidate, require exact-head CI, and run the provider-neutral independent PRE-MAIN standard (`AUTO` currently selects Codex as the automated default adapter, with exact-context fresh-review fallback when that adapter is unavailable) before a material implementation PR merges to canonical `main`;
-15. perform a separate pre-production release audit against the exact release candidate before production promotion.
+15. before release planning, run `npm run release:plan -- --feature <FEATURE_CODE>` and satisfy the PLT-RELEASE Class A/B/C evidence path;
+16. perform a separate pre-production release audit against the exact release candidate before production promotion.
 
 Green CI is necessary validation evidence but does not replace the independent pre-main audit. Merge to `main` does not imply `PROD_READY`.
 

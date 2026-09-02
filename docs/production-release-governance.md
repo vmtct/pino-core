@@ -6,6 +6,16 @@
 
 A production Core release is allowed only through `.github/workflows/core-production-release.yml` and only after explicit Founder approval. The release operator deploys one exact commit; it never selects an implicit latest build.
 
+## Risk-class release path
+
+Before production release planning, resolve the feature through `npm run release:plan -- --feature <FEATURE_CODE>`. The resulting Class A/B/C evidence is additive to the exact-SHA production boundary below.
+
+- Class A: no staging requirement; release may proceed from reviewed/validated source to explicit production promotion and smoke.
+- Class B: ephemeral staging smoke must pass for the exact release candidate or an evidence-equivalent immutable artifact.
+- Class C: full staging E2E and production preflight must pass before controlled promotion.
+
+Unclassified features resolve to Class C and must be explicitly classified before `PROD_READY`/`LIVE`. Production release remains explicit even for Class A. A planned off-hours maintenance window may reduce availability risk, but it never replaces exact artifact identity, rollback readiness, or post-release smoke.
+
 ## Current repository constraint
 
 The repository is private and the current GitHub repository/plan combination does not provide enforceable branch protection or repository rulesets for `main`. `main` therefore cannot currently rely on GitHub-hosted required checks to block a direct push.

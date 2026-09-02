@@ -136,7 +136,7 @@ function presentationInput(value:unknown){return normalizeWishBannerExperience(v
 function stringField(value:unknown):string{if(typeof value!=="string")invalid("Required string field is invalid");return value;}
 function optionalObject(value:unknown):Record<string,unknown>|undefined{return value===undefined?undefined:objectBody(value);}
 function catalogStatus(value:unknown):"DRAFT"|"ACTIVE"|"ARCHIVED"{const status=requiredString(value);if(status!=="DRAFT"&&status!=="ACTIVE"&&status!=="ARCHIVED")invalid("Catalog status is invalid");return status;}
-function wearableSlot(value:unknown):"HEADWEAR"|"WINGS"|"OUTFIT"{const slot=requiredString(value);if(slot!=="HEADWEAR"&&slot!=="WINGS"&&slot!=="OUTFIT")invalid("Wearable slot is invalid");return slot;}
+function wearableSlot(value:unknown):"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"{const slot=requiredString(value);if(!["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"].includes(slot))invalid("Wearable slot is invalid");return slot as "HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK";}
 function wearableRarity(value:unknown):"COMMON"|"RARE"|"MYTHIC"{const rarity=requiredString(value);if(rarity!=="COMMON"&&rarity!=="RARE"&&rarity!=="MYTHIC")invalid("Wearable rarity is invalid");return rarity;}
 function objectBody(value:unknown):Record<string,unknown>{if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function requiredString(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
