@@ -13,6 +13,7 @@ import {
   extractCanonicalUseCase,
   monitorAttentionReasons,
   normalizeRepo,
+  packetPhase,
   selectPlanningProject,
   summarizeCiEvidence,
   summarizeReleaseEvidence,
@@ -144,6 +145,29 @@ async function buildSnapshot() {
     const prKey = repo && recordedCare?.prNumber ? `${repo}#${recordedCare.prNumber}` : null;
     const pr = prKey ? prEvidenceByKey.get(prKey) ?? null : null;
     const checkpoint = checkpoints.get(feature.featureId) ?? null;
+    const packetPrs = Object.values(checkpoint?.packets ?? {}).filter((packet) => packet?.repo && packet?.prNumber).map((packet) => {
+      const packetRepo = normalizeRepo(packet.repo);
+      const packetNumber = Number(packet.prNumber);
+      const live = prEvidenceByKey.get(`${packetRepo}#${packetNumber}`) ?? null;
+      return {
+        phase: packetPhase(packet.code),
+        code: packet.code ?? null,
+        surface: packet.surface ?? null,
+        packetStatus: packet.status ?? null,
+        mergeState: packet.mergeState ?? null,
+        candidateSha: packet.candidateSha ?? null,
+        mergeSha: packet.mergeSha ?? null,
+        repo: packetRepo,
+        number: packetNumber,
+        ...(live ?? {
+          state: packet.mergeState === "MERGED" ? "closed" : "unknown",
+          merged: packet.mergeState === "MERGED",
+          mergedAt: null,
+          url: `https://github.com/${packetRepo}/pull/${packetNumber}`,
+          ci: { state: "UNKNOWN", total: 0, passed: 0, pending: 0, failed: 0 },
+        }),
+      };
+    });
     const releasePlan = resolveReleasePlan(feature, releaseRiskPolicy);
     const releaseEvidence = summarizeReleaseEvidence({ feature, releasePlan, checkpoint, pr });
     const row = {
@@ -152,6 +176,8 @@ async function buildSnapshot() {
       recordedCare: recordedCare ? compactCare(recordedCare) : null,
       pr,
       release: { ...releasePlan, evidence: releaseEvidence },
+      packetPrs,
+      useCase: loadCanonicalUseCase(feature.specPath),
     };
     row.attentionReasons = monitorAttentionReasons(row, row.recordedCare, pr);
     row.activity = buildActivity(row);
@@ -169,7 +195,7 @@ async function buildSnapshot() {
           : "UNAVAILABLE";
 
   return {
-    schemaVersion: 3,
+    schemaVersion: 4,
     generatedAt: new Date().toISOString(),
     cacheAgeMs: 0,
     authority: {

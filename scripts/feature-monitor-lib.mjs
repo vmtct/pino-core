@@ -15,6 +15,11 @@ export function normalizeRepo(repo, defaultOwner = "vmtct") {
   return normalized.includes("/") ? normalized : `${defaultOwner}/${normalized}`;
 }
 
+export function packetPhase(code) {
+  const match = String(code ?? "").match(/(?:^|\/)(F\d+)(?:-|$)/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
 export function summarizeCiEvidence(statusPayload = null, checkRunsPayload = null) {
   const statuses = Array.isArray(statusPayload?.statuses) ? statusPayload.statuses : [];
   const checks = Array.isArray(checkRunsPayload?.check_runs) ? checkRunsPayload.check_runs : [];

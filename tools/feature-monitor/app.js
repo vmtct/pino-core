@@ -293,6 +293,8 @@ function matchesView(row) {
     row.featureCode, row.featureId, row.title, row.domain, row.readinessStatus, row.implementationStatus,
     row.recordedCare?.branch, row.recordedCare?.repo, row.nextAction, row.useCase?.purpose, row.useCase?.audience,
     ...(row.packetPrs ?? []).flatMap((packet) => [packet.code, packet.repo, packet.number, packet.number ? "#" + packet.number : null, packet.packetStatus, packet.mergeState]),
+    row.release?.riskClass, row.release?.riskLabel, row.release?.stagingRequirement,
+    ...(row.release?.evidence?.missing ?? []),
     ...(row.useCase?.actors ?? []), ...(row.useCase?.flow ?? []), ...(row.useCase?.outcomes ?? []),
   ].filter(Boolean).join(" ").toLowerCase();
   return haystack.includes(view.query);
@@ -383,6 +385,12 @@ function renderDeliveryDetail(row) {
   appendDetailPair(list, "Domain / kind", row.domain + " / " + human(row.featureKind));
   appendDetailPair(list, "Readiness", row.readinessStatus);
   appendDetailPair(list, "Implementation", row.implementationStatus);
+  if (row.release) {
+    appendDetailPair(list, "Release", "Class " + (row.release.riskClass ?? "-") + " / " + (row.release.riskLabel ?? "UNKNOWN"));
+    appendDetailPair(list, "Staging", row.release.stagingRequirement ?? "UNKNOWN");
+    const missingRelease = row.release.evidence?.missing ?? [];
+    appendDetailPair(list, "Release missing", missingRelease.length ? missingRelease.join(", ") : "None");
+  }
   if (row.checkpoint?.stage) appendDetailPair(list, "Checkpoint", row.checkpoint.stage);
   if (row.checkpoint?.nextGate) appendDetailPair(list, "Next gate", row.checkpoint.nextGate);
   if (row.nextAction) appendDetailPair(list, "Planner", row.nextAction);
@@ -402,7 +410,10 @@ function renderEvidenceCompact(row) {
   if (row.packetPrs?.length) {
     const merged = row.packetPrs.filter(packetMerged).length;
     const open = row.packetPrs.filter((packet) => packet.state === "open").length;
-    const parts = [row.packetPrs.length + " packets"];
+    const phaseCount = new Set(row.packetPrs.map((packet) => packet.phase).filter(Boolean)).size;
+    const parts = [];
+    if (phaseCount) parts.push(phaseCount + (phaseCount === 1 ? " phase" : " phases"));
+    parts.push(row.packetPrs.length + " packets");
     if (merged) parts.push(merged + " merged");
     if (open) parts.push(open + " open");
     wrap.append(element("span", "packet-summary", parts.join(" · ")));
@@ -422,20 +433,51 @@ function renderEvidenceCompact(row) {
 
 function renderPacketList(packets) {
   const section = element("section", "packet-section");
-  section.append(element("span", "use-case-label", "Delivery packets"));
-  const list = element("div", "packet-list");
-  for (const packet of packets) {
-    const row = element("div", "packet-row");
-    const identity = element("div", "packet-identity");
-    identity.append(element("strong", "", packet.code ?? "Packet"), element("span", "", packet.repo ?? "-"));
-    const link = element("a", "table-link", "#" + packet.number);
-    link.href = packet.url; link.target = "_blank"; link.rel = "noreferrer";
-    const state = element("span", "packet-state" + (packetMerged(packet) ? " is-merged" : ""), packetMerged(packet) ? "MERGED" : String(packet.state ?? packet.mergeState ?? "UNKNOWN").toUpperCase());
-    row.append(identity, link, state, statusCode(packet.ci?.state ?? "UNKNOWN", "ci"));
-    list.append(row);
+  section.append(element("span", "use-case-label", "Delivery phases"));
+  const groups = groupPacketsByPhase(packets);
+  const list = element("div", "phase-list");
+  for (const group of groups) {
+    const phase = element("section", "phase-group");
+    const merged = group.packets.filter(packetMerged).length;
+    const header = element("div", "phase-header");
+    header.append(
+      element("strong", "phase-code", group.phase ?? "Unphased"),
+      element("span", "phase-summary", group.packets.length + " packets | " + merged + " merged"),
+    );
+    phase.append(header);
+    const packetList = element("div", "packet-list");
+    for (const packet of group.packets) {
+      const row = element("div", "packet-row");
+      const identity = element("div", "packet-identity");
+      identity.append(element("strong", "", packet.code ?? "Packet"), element("span", "", packet.surface ?? packet.repo ?? "-"));
+      const link = element("a", "table-link", packet.number ? "PR #" + packet.number : "No PR");
+      if (packet.url) { link.href = packet.url; link.target = "_blank"; link.rel = "noreferrer"; }
+      const state = element("span", "packet-state" + (packetMerged(packet) ? " is-merged" : ""), packetMerged(packet) ? "MERGED" : String(packet.state ?? packet.mergeState ?? "UNKNOWN").toUpperCase());
+      row.append(identity, link, state, statusCode(packet.ci?.state ?? "UNKNOWN", "ci"));
+      packetList.append(row);
+    }
+    phase.append(packetList);
+    list.append(phase);
   }
   section.append(list);
   return section;
+}
+
+function groupPacketsByPhase(packets) {
+  const groups = new Map();
+  for (const packet of packets ?? []) {
+    const key = packet.phase ?? null;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(packet);
+  }
+  return [...groups.entries()]
+    .map(([phase, group]) => ({ phase, packets: group }))
+    .sort((a, b) => phaseOrder(a.phase) - phaseOrder(b.phase) || String(a.phase ?? "ZZZ").localeCompare(String(b.phase ?? "ZZZ")));
+}
+
+function phaseOrder(phase) {
+  const match = String(phase ?? "").match(/^F(\d+)$/);
+  return match ? Number(match[1]) : Number.MAX_SAFE_INTEGER;
 }
 
 function packetMerged(packet) { return Boolean(packet?.merged) || packet?.mergeState === "MERGED"; }

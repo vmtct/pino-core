@@ -215,6 +215,11 @@ main { width: min(100%, 1180px); margin: 0 auto; padding: 14px 14px calc(28px + 
 .detail-list dt { color: var(--muted); font-weight: 750; }
 .detail-list dd { margin: 0; overflow-wrap: anywhere; }
 .packet-section { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.phase-list { display: grid; gap: 10px; margin-top: 8px; }
+.phase-group { padding: 9px; border: 1px solid var(--line); border-radius: 11px; background: #fff; }
+.phase-header { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
+.phase-code { font-size: 11px; letter-spacing: .04em; }
+.phase-summary { color: var(--muted); font-size: 9px; font-weight: 750; }
 .packet-list { display: grid; gap: 6px; margin-top: 7px; }
 .packet-row { display: grid; grid-template-columns: minmax(170px, 1fr) auto auto auto; gap: 8px; align-items: center; padding: 7px 8px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface-soft); font-size: 9px; }
 .packet-identity { min-width: 0; }

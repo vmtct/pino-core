@@ -5,6 +5,7 @@ import {
   extractCanonicalUseCase,
   monitorAttentionReasons,
   normalizeRepo,
+  packetPhase,
   selectPlanningProject,
   summarizeCiEvidence,
   summarizeReleaseEvidence,
@@ -16,6 +17,13 @@ test("normalizes care repository names without inventing another owner", () => {
   assert.equal(normalizeRepo("vmtct/pino-team-os.git"), "vmtct/pino-team-os");
   assert.equal(normalizeRepo("https://github.com/vmtct/toppi.git"), "vmtct/toppi");
   assert.equal(normalizeRepo(null), null);
+});
+
+test("packet phase is derived only from canonical F packet codes", () => {
+  assert.equal(packetPhase("PSP-PIANO/F0-CORE"), "F0");
+  assert.equal(packetPhase("PSP-PIANO/F12-PINER"), "F12");
+  assert.equal(packetPhase("PSP-PIANO/CORE"), null);
+  assert.equal(packetPhase(null), null);
 });
 
 test("CI evidence reports failure before pending and never implies release authority", () => {
