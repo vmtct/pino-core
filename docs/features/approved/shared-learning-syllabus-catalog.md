@@ -4,9 +4,9 @@ feature_id: learning-syllabus-catalog
 feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: IMPLEMENTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: LOCAL_INTEGRATED
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Founder-approved shared catalog backbone for teachable learning-unit identity and publication across PINO House and Toppi
 surfaces: pino-core, pino-team-os, pino-web, piner
@@ -24,9 +24,11 @@ It supersedes the historical `PLT-SYLLABUS-LEGACY` snapshot as the canonical aut
 
 ## Bounded runtime implementation status
 
-F0 Core and Team BO runtime are merged and locally integrated. Canonical main contains migration `0061_shared_learning_syllabus_catalog.sql`, the shared catalog domain/application service, governed BO transport, and the Team OS `Learning → Syllabus` authoring desk.
+F0 Core and Team BO runtime are merged and locally integrated. Canonical main contains migration `0061_shared_learning_syllabus_catalog.sql`, the shared catalog domain/application service, governed BO transport, and the Team OS `Learning -> Syllabus` authoring desk.
 
-The integrated F0 proves stable Syllabus identity, DRAFT/PUBLISHED version lifecycle, create/save/publish/archive/read contracts, catalog permissions, immutable publication/history, audit provenance, and bounded owner-scoped BO authoring. It does **not** authorize consumer cutover, domain-specific content profiles, production deployment, or reinterpretation of legacy Session syllabus fields.
+The integrated F0 proves stable Syllabus identity, DRAFT/PUBLISHED version lifecycle, create/save/publish/archive/read contracts, catalog permissions, immutable publication/history, audit provenance, and bounded owner-scoped BO authoring.
+
+Founder-approved continuation `F1-PROFILES` is implementation-ready under `shared-learning-syllabus-catalog-runtime-handoff-v2.md`. F1 extends the same platform authority with neutral House curriculum ownership, profile attachment lifecycle/applicability, and atomic profile-aware publication. It still does **not** authorize Delivery/TOS consumer cutover, local-authoring authentication, generic Media CMS behavior, production deployment, or domain pedagogy ownership.
 
 The capability intentionally overlaps consumer domains without taking their authority:
 
@@ -99,10 +101,14 @@ Minimum semantics:
 - revision;
 - create/archive provenance.
 
-`ownerType` v1 is:
+F0 owner types are:
 
-- `HOUSE_PATH` — ownerId references a canonical PINO House Path opaque ID;
-- `TOPPI_PROGRAM` — ownerId is the canonical stable TPP-ENR `ToppiProgramCode` (`CONFIDENT_COMMUNICATION | LANGUAGE_FOUNDATION`) in v1.
+- `HOUSE_PATH` - ownerId references a canonical PINO House Path opaque ID;
+- `TOPPI_PROGRAM` - ownerId is the canonical stable TPP-ENR `ToppiProgramCode` (`CONFIDENT_COMMUNICATION | LANGUAGE_FOUNDATION`).
+
+F1 adds:
+
+- `HOUSE_CURRICULUM` - ownerId references a canonical neutral curriculum-owner opaque ID. The first approved owner has stable code `little-piner`; the two existing Little Piner delivery Paths map explicitly to that owner and remain distinct delivery identities.
 
 The shared model does not require `path_program_id`, `curriculum_week`, one 12-week cycle, or one global lesson numbering grammar.
 
@@ -414,6 +420,6 @@ Consumer cutover from legacy `syllabi` references to exact shared Syllabus versi
 
 ## Technical readiness
 
-`READY_FOR_IMPLEMENTATION` for the bounded F0 catalog backbone defined in `shared-learning-syllabus-catalog-runtime-handoff-v1.md`.
+`READY_FOR_IMPLEMENTATION` for the bounded F1 Profiles continuation defined in `shared-learning-syllabus-catalog-runtime-handoff-v2.md`.
 
-Later domain-profile and consumer-cutover increments require their own bounded handoff/reconcile against this parent authority.
+F0 is the completed locally integrated predecessor and remains preserved in `shared-learning-syllabus-catalog-runtime-handoff-v1.md`. F1 does not make the three domain content slices implementation-ready by itself; they remain separately governed and may proceed only after this platform substrate is locally integrated. Delivery/TOS/local-authoring integrations remain later bounded handoffs under their owning features.
