@@ -1,0 +1,533 @@
+import type { RequestContext } from "./request-context";
+import { AccessService } from "../modules/access-control/application/access-service";
+import {
+  normalizeStaffAccessEmail,
+  prepareStaffAccessProvisioning,
+  staffAccessScopeResource,
+  type StaffAccessAssignmentInput,
+} from "../modules/access-control/application/staff-access-provisioning";
+import type { AccessPrincipal } from "../modules/access-control/domain/types";
+import { deriveBootstrapStaffPin, prepareNewStaffPinCredential } from "../modules/access-control/application/staff-pin-service";
+import { readStaffPinCredentialStateCompat } from "../modules/access-control/application/staff-pin-schema";
+import { prepareActiveStaffMemberCommitGuard, prepareStaffRecordCreation } from "../modules/workforce/application/staff-record-creation";
+import { createAuditEvent } from "../platform/audit/audit-factory";
+import { AuditRepository } from "../platform/audit/audit-repository";
+import { DomainError } from "../platform/errors/domain-error";
+import { ErrorCode } from "../platform/errors/error-codes";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../platform/ids/canonical-id";
+import { D1AtomicWriter } from "../platform/persistence/atomic-writer";
+import { commandReplayEvidence } from "../transport/command-replay-evidence";
+import { encryptStaffRegistrationPii } from "./staff-registration-pii";
+
+export interface StaffRegistrationDocumentInput {
+  fileName: string;
+  mimeType: "image/jpeg" | "image/png" | "image/webp";
+  byteSize: number;
+  body: ArrayBuffer;
+}
+
+export interface StaffRegistrationSubmissionInput {
+  displayLabel: string;
+  email: string;
+  mobile: string;
+  dateOfBirth: string;
+  currentAddress: string;
+  governmentIdNumber: string;
+  bankName: string;
+  bankAccountNumber: string;
+  bankAccountHolder: string;
+  bankBranch: string | null;
+  governmentIdFront: StaffRegistrationDocumentInput;
+  governmentIdBack: StaffRegistrationDocumentInput;
+}
+
+export interface StaffRegistrationIntakeState {
+  enabled: boolean;
+  updatedAt: string | null;
+  updatedByUserId: CanonicalId<"access_user"> | null;
+  version: number;
+}
+
+export interface StaffRegistrationRequest {
+  id: CanonicalId<"workforce_staff_registration_request">;
+  status: "PENDING";
+  displayLabel: string;
+  email: string;
+  mobile: string | null;
+  governmentIdLast4: string;
+  bankAccountLast4: string;
+  documents: { front: boolean; back: boolean };
+  submittedAt: string;
+  version: number;
+}
+
+export interface StaffRegistrationApprovalResult {
+  registrationRequestId: CanonicalId<"workforce_staff_registration_request">;
+  status: "APPROVED";
+  staffMemberId: CanonicalId<"staff_member">;
+  userId: CanonicalId<"access_user">;
+  externalIdentityId: CanonicalId<"access_external_identity">;
+  assignmentIds: CanonicalId<"access_role_assignment">[];
+  accessState: "PROVISIONED_AWAITING_LOGIN";
+  staffPinState: "ROTATION_REQUIRED" | "ACTIVE";
+  initialPin?: string;
+}
+
+export interface StaffRegistrationRejectionResult {
+  registrationRequestId: CanonicalId<"workforce_staff_registration_request">;
+  status: "REJECTED";
+}
+
+interface RegistrationRow {
+  id: string;
+  status: string;
+  display_label: string;
+  email_normalized: string;
+  mobile: string | null;
+  government_id_last4: string;
+  bank_account_last4: string;
+  government_id_front_ready: number;
+  government_id_back_ready: number;
+  submitted_at: string;
+  version: number;
+}
+
+interface ReviewReceiptRow {
+  registration_request_id: string;
+  command_type: "APPROVE" | "REJECT";
+  idempotency_key_hash: string;
+  request_fingerprint: string;
+  result_json: string;
+  created_by_user_id: string;
+}
+
+export class StaffRegistrationService {
+  private readonly access: AccessService;
+
+  constructor(
+    private readonly db: D1Database,
+    private readonly staffPinPepper?: string,
+    private readonly registrationPiiKey?: string,
+    private readonly documentBucket?: R2Bucket,
+  ) {
+    this.access = new AccessService(db);
+  }
+
+  async intakeState(): Promise<StaffRegistrationIntakeState> {
+    const row = await this.db.prepare(`SELECT enabled,updated_at,updated_by_user_id,version
+      FROM workforce_staff_registration_intake_settings WHERE singleton_key='staff_registration_intake'`)
+      .first<{ enabled: number; updated_at: string; updated_by_user_id: string | null; version: number }>();
+    if (!row) return { enabled: false, updatedAt: null, updatedByUserId: null, version: 0 };
+    return { enabled: row.enabled === 1, updatedAt: row.updated_at, updatedByUserId: row.updated_by_user_id ? parseCanonicalId<"access_user">(row.updated_by_user_id) : null, version: row.version };
+  }
+
+  async getIntakeSettings(principal: AccessPrincipal): Promise<StaffRegistrationIntakeState> {
+    await this.access.authorizeSurface(principal, "BO", {});
+    await this.access.authorize(principal, "staff.record.view", {});
+    return this.intakeState();
+  }
+
+  async setIntakeEnabled(context: RequestContext, principal: AccessPrincipal, enabled: boolean): Promise<StaffRegistrationIntakeState> {
+    if (typeof enabled !== "boolean") fail(ErrorCode.InvalidInput, "enabled must be boolean", 400, "validation");
+    await this.access.authorizeSurface(principal, "BO", {});
+    await this.access.authorize(principal, "staff.record.create", {});
+    await this.access.authorize(principal, "access.user.manage", {});
+    const at = new Date().toISOString();
+    await new D1AtomicWriter(this.db).commit([
+      this.db.prepare(`INSERT INTO workforce_staff_registration_intake_settings(singleton_key,enabled,updated_at,updated_by_user_id,version)
+        VALUES('staff_registration_intake',?,?,?,1)
+        ON CONFLICT(singleton_key) DO UPDATE SET enabled=excluded.enabled,updated_at=excluded.updated_at,updated_by_user_id=excluded.updated_by_user_id,version=workforce_staff_registration_intake_settings.version+1`)
+        .bind(enabled ? 1 : 0, at, principal.userId),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_REGISTRATION_INTAKE_TOGGLED", "workforce_staff_registration_intake", null, { enabled }, { type: "user", id: principal.userId }, at)),
+    ]);
+    return this.intakeState();
+  }
+
+  async submitPublic(context: RequestContext, input: StaffRegistrationSubmissionInput): Promise<{ status: "PENDING" }> {
+    if (!(await this.intakeState()).enabled) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration is closed", 403, "forbidden");
+    const displayLabel = requiredText(input.displayLabel, "displayLabel", 160);
+    const email = normalizeStaffAccessEmail(input.email);
+    const mobile = requiredText(input.mobile, "mobile", 64);
+    const dateOfBirth = dateText(input.dateOfBirth);
+    const currentAddress = requiredText(input.currentAddress, "currentAddress", 500);
+    const governmentIdNumber = digits(input.governmentIdNumber, "governmentIdNumber", 9, 12);
+    const bankName = requiredText(input.bankName, "bankName", 120);
+    const bankAccountNumber = accountText(input.bankAccountNumber);
+    const bankAccountHolder = requiredText(input.bankAccountHolder, "bankAccountHolder", 160);
+    const bankBranch = optionalText(input.bankBranch, 160);
+    validateRegistrationDocument(input.governmentIdFront);
+    validateRegistrationDocument(input.governmentIdBack);
+    const existing = await this.db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE pending_email_key=? LIMIT 1`)
+      .bind(email).first<{ id: string }>();
+    if (existing) return { status: "PENDING" };
+    if (!this.registrationPiiKey || !this.documentBucket) fail(ErrorCode.DatabaseUnavailable, "Staff registration secure storage is unavailable", 503, "infrastructure");
+
+    const id = createCanonicalId<"workforce_staff_registration_request">();
+    const frontDocumentId = createCanonicalId<"workforce_staff_registration_document">();
+    const backDocumentId = createCanonicalId<"workforce_staff_registration_document">();
+    const at = new Date().toISOString();
+    const piiCiphertext = await encryptStaffRegistrationPii({ dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey);
+    const uploadedObjectKeys: string[] = [];
+    try {
+      const front = await prepareRegistrationDocument(this.documentBucket, id, frontDocumentId, "front", input.governmentIdFront);
+      uploadedObjectKeys.push(front.objectKey);
+      const back = await prepareRegistrationDocument(this.documentBucket, id, backDocumentId, "back", input.governmentIdBack);
+      uploadedObjectKeys.push(back.objectKey);
+      await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(`INSERT INTO workforce_staff_registration_requests(
+          id,status,display_label,email_normalized,mobile,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,submitted_at,version
+        ) VALUES(?,'PENDING',?,?,?,?,1,?,?,?,?,1)`).bind(id, displayLabel, email, mobile, piiCiphertext, governmentIdNumber.slice(-4), bankAccountNumber.slice(-4), email, at),
+        registrationDocumentInsert(this.db, id, frontDocumentId, "front", input.governmentIdFront, front, at),
+        registrationDocumentInsert(this.db, id, backDocumentId, "back", input.governmentIdBack, back, at),
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_REGISTRATION_SUBMITTED", "workforce_staff_registration_request", id, { status: "PENDING", governmentIdStored: true, bankingStored: true }, undefined, at)),
+      ]);
+      return { status: "PENDING" };
+    } catch (cause) {
+      await Promise.allSettled(uploadedObjectKeys.map((objectKey) => this.documentBucket!.delete(objectKey)));
+      const raced = await this.db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE pending_email_key=? LIMIT 1`)
+        .bind(email).first<{ id: string }>();
+      if (raced) return { status: "PENDING" };
+      fail(ErrorCode.DatabaseUnavailable, "Staff registration intake is unavailable", 503, "infrastructure", cause);
+    }
+  }
+
+  async listPending(principal: AccessPrincipal): Promise<StaffRegistrationRequest[]> {
+    await this.access.authorizeSurface(principal, "BO", {});
+    await this.access.authorize(principal, "staff.record.view", {});
+    const rows = await this.db.prepare(`SELECT r.id,r.status,r.display_label,r.email_normalized,r.mobile,
+        r.government_id_last4,r.bank_account_last4,r.submitted_at,r.version,
+        EXISTS(SELECT 1 FROM workforce_staff_registration_documents d WHERE d.registration_request_id=r.id AND d.side='front') AS government_id_front_ready,
+        EXISTS(SELECT 1 FROM workforce_staff_registration_documents d WHERE d.registration_request_id=r.id AND d.side='back') AS government_id_back_ready
+      FROM workforce_staff_registration_requests r WHERE r.status='PENDING' ORDER BY r.submitted_at,r.id`)
+      .all<RegistrationRow>();
+    return rows.results.map(mapPending);
+  }
+
+  async approve(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    requestId: CanonicalId<"workforce_staff_registration_request">,
+    input: { idempotencyKey: string; assignments: StaffAccessAssignmentInput[] },
+  ): Promise<StaffRegistrationApprovalResult> {
+    if (!Array.isArray(input.assignments) || input.assignments.length === 0) {
+      fail(ErrorCode.WorkforceStaffAccessRoleRequired, "At least one explicit role is required", 400, "validation");
+    }
+    await this.access.authorizeSurface(principal, "BO", {});
+    await this.access.authorize(principal, "staff.record.create", {});
+    await this.access.authorize(principal, "access.user.manage", {});
+    for (const assignment of input.assignments) {
+      await this.access.authorize(principal, "access.role.assign", staffAccessScopeResource(assignment.scopeType, assignment.scopeId));
+    }
+
+    const evidence = await commandReplayEvidence({
+      method: "POST",
+      path: `workforce/staff-registration-requests/${requestId}/approve`,
+      idempotencyKey: input.idempotencyKey,
+      body: { actorUserId: principal.userId, registrationRequestId: requestId, assignments: input.assignments },
+    });
+    const replay = await this.findReceipt(evidence.idempotencyKeyHash);
+    if (replay) return this.replayApproval(replay, evidence.requestFingerprint, principal.userId, requestId);
+
+    const request = await this.pending(requestId);
+    const at = new Date().toISOString();
+    const staffMemberId = createCanonicalId<"staff_member">();
+    const userId = createCanonicalId<"access_user">();
+    const externalIdentityId = createCanonicalId<"access_external_identity">();
+    const assignmentIds = input.assignments.map(() => createCanonicalId<"access_role_assignment">());
+    const staff = prepareStaffRecordCreation(this.db, context, principal, {
+      displayLabel: request.displayLabel,
+      email: request.email,
+      ...(request.mobile ? { mobile: request.mobile } : {}),
+    }, staffMemberId, at);
+    const access = await prepareStaffAccessProvisioning(this.db, context, principal, {
+      staffMemberId,
+      email: request.email,
+      assignments: input.assignments,
+    }, { userId, externalIdentityId, assignmentIds }, at);
+    const pepper = this.staffPinPepper ?? "";
+    const initialPin = await deriveBootstrapStaffPin(userId, input.idempotencyKey, pepper);
+    const credential = await prepareNewStaffPinCredential(this.db, userId, access.normalizedEmail, initialPin, pepper, at, "ROTATION_REQUIRED");
+    const result: StaffRegistrationApprovalResult = {
+      registrationRequestId: requestId,
+      status: "APPROVED",
+      staffMemberId,
+      userId,
+      externalIdentityId,
+      assignmentIds,
+      accessState: "PROVISIONED_AWAITING_LOGIN",
+      staffPinState: "ROTATION_REQUIRED",
+      initialPin,
+    };
+
+    const statements: D1PreparedStatement[] = [
+      ...staff.statements,
+      prepareActiveStaffMemberCommitGuard(this.db, staffMemberId),
+      ...access.statements,
+      credential.statement,
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(
+        context,
+        "ACCESS_STAFF_PIN_BOOTSTRAP_ISSUED",
+        "access_user",
+        userId,
+        { loginIdentifierHash: credential.loginIdentifierHash, credentialVersion: 1 },
+        { type: "user", id: principal.userId },
+        at,
+      )),
+      this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, storedApproval(result), principal.userId, context.requestId, at),
+      this.db.prepare(`UPDATE workforce_staff_registration_requests SET
+        status='APPROVED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,
+        approved_staff_member_id=?,approved_access_user_id=?,version=version+1
+        WHERE id=? AND status='PENDING'`)
+        .bind(at, principal.userId, staffMemberId, userId, requestId),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(
+        context,
+        "WORKFORCE_STAFF_REGISTRATION_APPROVED",
+        "workforce_staff_registration_request",
+        requestId,
+        { staffMemberId, userId, assignmentIds },
+        { type: "user", id: principal.userId },
+        at,
+      )),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(
+        { requestId: context.requestId, environment: context.environment },
+        "WORKFORCE_STAFF_ONBOARDED",
+        "staff_member",
+        staffMemberId,
+        { commandType: "APPROVE_STAFF_REGISTRATION_WITH_ACCESS", registrationRequestId: requestId, userId, assignmentIds },
+        { type: "user", id: principal.userId },
+        at,
+      )),
+    ];
+
+    try {
+      await new D1AtomicWriter(this.db).commit(statements);
+      return result;
+    } catch (cause) {
+      const raced = await this.findReceipt(evidence.idempotencyKeyHash);
+      if (raced) return this.replayApproval(raced, evidence.requestFingerprint, principal.userId, requestId);
+      return this.throwReviewedOrPersistenceConflict(requestId, cause);
+    }
+  }
+
+  async reject(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    requestId: CanonicalId<"workforce_staff_registration_request">,
+    input: { idempotencyKey: string; reason: string },
+  ): Promise<StaffRegistrationRejectionResult> {
+    await this.access.authorizeSurface(principal, "BO", {});
+    await this.access.authorize(principal, "staff.record.create", {});
+    const reason = requiredText(input.reason, "reason", 500);
+    const evidence = await commandReplayEvidence({
+      method: "POST",
+      path: `workforce/staff-registration-requests/${requestId}/reject`,
+      idempotencyKey: input.idempotencyKey,
+      body: { actorUserId: principal.userId, registrationRequestId: requestId, reason },
+    });
+    const replay = await this.findReceipt(evidence.idempotencyKeyHash);
+    if (replay) return this.replayRejection(replay, evidence.requestFingerprint, principal.userId, requestId);
+    await this.pending(requestId);
+
+    const at = new Date().toISOString();
+    const result: StaffRegistrationRejectionResult = { registrationRequestId: requestId, status: "REJECTED" };
+    try {
+      await new D1AtomicWriter(this.db).commit([
+        this.reviewReceiptGuard(requestId, "REJECT", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),
+        this.db.prepare(`UPDATE workforce_staff_registration_requests SET
+          status='REJECTED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,rejection_reason=?,version=version+1
+          WHERE id=? AND status='PENDING'`).bind(at, principal.userId, reason, requestId),
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(
+          context,
+          "WORKFORCE_STAFF_REGISTRATION_REJECTED",
+          "workforce_staff_registration_request",
+          requestId,
+          { reason },
+          { type: "user", id: principal.userId },
+          at,
+        )),
+      ]);
+      return result;
+    } catch (cause) {
+      const raced = await this.findReceipt(evidence.idempotencyKeyHash);
+      if (raced) return this.replayRejection(raced, evidence.requestFingerprint, principal.userId, requestId);
+      return this.throwReviewedOrPersistenceConflict(requestId, cause);
+    }
+  }
+
+  private async pending(id: CanonicalId<"workforce_staff_registration_request">): Promise<StaffRegistrationRequest> {
+    const row = await this.db.prepare(`SELECT id,status,display_label,email_normalized,mobile,submitted_at,version
+      FROM workforce_staff_registration_requests WHERE id=?`).bind(id).first<RegistrationRow>();
+    if (!row) fail(ErrorCode.WorkforceStaffOnboardingConflict, "Staff registration request was not found", 404, "not_found");
+    if (row.status !== "PENDING") fail(ErrorCode.WorkforceStaffOnboardingConflict, "Staff registration request is already reviewed", 409, "conflict");
+    return mapPending(row);
+  }
+
+  private reviewReceiptGuard(
+    requestId: CanonicalId<"workforce_staff_registration_request">,
+    commandType: "APPROVE" | "REJECT",
+    idempotencyKeyHash: string,
+    requestFingerprint: string,
+    result: unknown,
+    actorUserId: CanonicalId<"access_user">,
+    requestContextId: CanonicalId<"request">,
+    at: string,
+  ): D1PreparedStatement {
+    return this.db.prepare(`INSERT INTO workforce_staff_registration_review_commands(
+      id,registration_request_id,command_type,idempotency_key_hash,request_fingerprint,result_json,created_by_user_id,request_id,created_at
+    ) VALUES(?,(SELECT id FROM workforce_staff_registration_requests WHERE id=? AND status='PENDING'),?,?,?,?,?,?,?)`)
+      .bind(createCanonicalId<"workforce_staff_registration_review_command">(), requestId, commandType, idempotencyKeyHash, requestFingerprint, JSON.stringify(result), actorUserId, requestContextId, at);
+  }
+
+  private async findReceipt(idempotencyKeyHash: string): Promise<ReviewReceiptRow | null> {
+    return this.db.prepare(`SELECT registration_request_id,command_type,idempotency_key_hash,request_fingerprint,result_json,created_by_user_id
+      FROM workforce_staff_registration_review_commands WHERE idempotency_key_hash=?`)
+      .bind(idempotencyKeyHash).first<ReviewReceiptRow>();
+  }
+
+  private async replayApproval(
+    receipt: ReviewReceiptRow,
+    fingerprint: string,
+    actorUserId: CanonicalId<"access_user">,
+    requestId: CanonicalId<"workforce_staff_registration_request">,
+  ): Promise<StaffRegistrationApprovalResult> {
+    this.validateReceipt(receipt, "APPROVE", fingerprint, actorUserId, requestId);
+    const result = JSON.parse(receipt.result_json) as StaffRegistrationApprovalResult;
+    if (result.status !== "APPROVED" || result.registrationRequestId !== requestId || !result.userId || !result.staffMemberId) receiptIntegrity();
+    const state = await readStaffPinCredentialStateCompat(this.db, result.userId);
+    if (!state) receiptIntegrity();
+    return { ...result, staffPinState: state };
+  }
+
+  private replayRejection(
+    receipt: ReviewReceiptRow,
+    fingerprint: string,
+    actorUserId: CanonicalId<"access_user">,
+    requestId: CanonicalId<"workforce_staff_registration_request">,
+  ): StaffRegistrationRejectionResult {
+    this.validateReceipt(receipt, "REJECT", fingerprint, actorUserId, requestId);
+    const result = JSON.parse(receipt.result_json) as StaffRegistrationRejectionResult;
+    if (result.status !== "REJECTED" || result.registrationRequestId !== requestId) receiptIntegrity();
+    return result;
+  }
+
+  private validateReceipt(
+    receipt: ReviewReceiptRow,
+    commandType: "APPROVE" | "REJECT",
+    fingerprint: string,
+    actorUserId: CanonicalId<"access_user">,
+    requestId: CanonicalId<"workforce_staff_registration_request">,
+  ): void {
+    if (receipt.command_type !== commandType || receipt.request_fingerprint !== fingerprint
+      || receipt.created_by_user_id !== actorUserId || receipt.registration_request_id !== requestId) {
+      fail(ErrorCode.WorkforceStaffOnboardingIdempotencyConflict, "Idempotency key was already used for a different registration review", 409, "conflict");
+    }
+  }
+
+  private async throwReviewedOrPersistenceConflict(
+    requestId: CanonicalId<"workforce_staff_registration_request">,
+    cause: unknown,
+  ): Promise<never> {
+    const reviewed = await this.db.prepare(`SELECT command_type FROM workforce_staff_registration_review_commands WHERE registration_request_id=?`)
+      .bind(requestId).first<{ command_type: string }>();
+    if (reviewed) fail(ErrorCode.WorkforceStaffOnboardingConflict, "Staff registration request is already reviewed", 409, "conflict", cause);
+    const text = String(cause).toLowerCase();
+    if (text.includes("unique") || text.includes("constraint") || text.includes("foreign key")) {
+      fail(ErrorCode.WorkforceStaffOnboardingConflict, "Staff registration approval conflicts with canonical state", 409, "conflict", cause);
+    }
+    fail(ErrorCode.DatabaseUnavailable, "Staff registration persistence is unavailable", 503, "infrastructure", cause);
+  }
+}
+
+function mapPending(row: RegistrationRow): StaffRegistrationRequest {
+  return {
+    id: parseCanonicalId<"workforce_staff_registration_request">(row.id),
+    status: "PENDING",
+    displayLabel: row.display_label,
+    email: row.email_normalized,
+    mobile: row.mobile,
+    governmentIdLast4: row.government_id_last4,
+    bankAccountLast4: row.bank_account_last4,
+    documents: { front: row.government_id_front_ready === 1, back: row.government_id_back_ready === 1 },
+    submittedAt: row.submitted_at,
+    version: row.version,
+  };
+}
+
+function storedApproval(result: StaffRegistrationApprovalResult): Omit<StaffRegistrationApprovalResult, "initialPin"> {
+  const stored = { ...result };
+  delete stored.initialPin;
+  return stored;
+}
+
+function requiredText(value: unknown, field: string, max: number): string {
+  if (typeof value !== "string") invalid(`${field} is required`);
+  const result = value.trim();
+  if (!result || result.length > max) invalid(`${field} is invalid`);
+  return result;
+}
+
+function optionalText(value: unknown, max: number): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") invalid("mobile is invalid");
+  const result = value.trim();
+  if (!result || result.length > max) invalid("mobile is invalid");
+  return result;
+}
+
+function dateText(value: unknown): string {
+  const result = requiredText(value, "dateOfBirth", 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(result)) invalid("dateOfBirth is invalid");
+  return result;
+}
+
+function digits(value: unknown, field: string, min: number, max: number): string {
+  const result = requiredText(value, field, max);
+  if (!new RegExp(`^\\d{${min},${max}}$`).test(result)) invalid(`${field} is invalid`);
+  return result;
+}
+
+function accountText(value: unknown): string {
+  const result = requiredText(value, "bankAccountNumber", 34).replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9.-]{4,34}$/.test(result)) invalid("bankAccountNumber is invalid");
+  return result;
+}
+
+function validateRegistrationDocument(input: StaffRegistrationDocumentInput): void {
+  if (!input || typeof input !== "object") invalid("government ID document is required");
+  if (!(["image/jpeg", "image/png", "image/webp"] as const).includes(input.mimeType)) invalid("government ID document type is invalid");
+  if (!Number.isInteger(input.byteSize) || input.byteSize < 1 || input.byteSize > 5 * 1024 * 1024 || input.body.byteLength !== input.byteSize) invalid("government ID document size is invalid");
+  if (!input.fileName?.trim() || input.fileName.trim().length > 180) invalid("government ID document name is invalid");
+}
+
+async function prepareRegistrationDocument(bucket: R2Bucket, requestId: string, documentId: string, side: "front" | "back", input: StaffRegistrationDocumentInput) {
+  const extension = input.mimeType === "image/jpeg" ? "jpg" : input.mimeType === "image/png" ? "png" : "webp";
+  const objectKey = `staff-registration/${requestId}/government-id/${documentId}-${side}.${extension}`;
+  const digest = await crypto.subtle.digest("SHA-256", input.body);
+  const sha256 = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const object = await bucket.put(objectKey, input.body, { httpMetadata: { contentType: input.mimeType, cacheControl: "private, no-store" }, customMetadata: { sha256 } });
+  return { objectKey, sha256, byteSize: object.size, etag: object.httpEtag };
+}
+
+function registrationDocumentInsert(db: D1Database, requestId: string, documentId: string, side: "front" | "back", input: StaffRegistrationDocumentInput, stored: { objectKey: string; sha256: string; byteSize: number; etag: string }, at: string): D1PreparedStatement {
+  return db.prepare(`INSERT INTO workforce_staff_registration_documents(
+    id,registration_request_id,document_kind,side,object_key,mime_type,byte_size,sha256,etag,original_file_name,created_at
+  ) VALUES(?,?,'government_id',?,?,?,?,?,?,?,?)`).bind(documentId, requestId, side, stored.objectKey, input.mimeType, stored.byteSize, stored.sha256, stored.etag, input.fileName.trim(), at);
+}
+
+function receiptIntegrity(): never {
+  fail(ErrorCode.WorkforceStaffOnboardingReceiptIntegrity, "Stored registration review receipt failed integrity validation", 500, "internal");
+}
+
+function invalid(message: string): never {
+  fail(ErrorCode.InvalidInput, message, 400, "validation");
+}
+
+function fail(
+  code: (typeof ErrorCode)[keyof typeof ErrorCode],
+  message: string,
+  httpStatus: number,
+  category: "validation" | "not_found" | "conflict" | "forbidden" | "infrastructure" | "internal",
+  cause?: unknown,
+): never {
+  throw new DomainError({ code, message, httpStatus, category, cause });
+}
