@@ -7,13 +7,13 @@
   "repositories": {
     "pino-core": {
       "branch": "feat/psp-piano-f1-repertoire-access",
-      "headSha": "1b9ea39a4cd4968cd4b9ab37b2fb3e1d9836c961",
+      "headSha": "4059c027016e76b74abada1810e87e92bf758126",
       "mainSha": "de4ad123cc7505ddac8950c563bbfedfff7d558d",
       "baseMainSha": "de4ad123cc7505ddac8950c563bbfedfff7d558d"
     },
     "pino-team-os": {
       "branch": "feat/psp-piano-f1-repertoire-access-bo",
-      "headSha": "2a77b200abf3ae73bfc7df696b50594f297dfa17",
+      "headSha": "94562760168b3c0b22a69243bad1601074df9ee7",
       "mainSha": "f13efccab4962d7a7766be6828dc28fdc75543ef",
       "baseMainSha": "f13efccab4962d7a7766be6828dc28fdc75543ef"
     },
@@ -51,23 +51,23 @@
     {
       "gate": "local",
       "type": "quality",
-      "ref": "PSP-PIANO/F1-CORE exact-source validation PASS after audit fixes and PLT-SYLLABUS governance restack: source-agnostic MEMBER DTO, cross-authority Practice discovery, revoke provenance serialization, lint/typecheck, feature governance (45 features / 69 governance tests), module/runtime checks, and focused regressions",
+      "ref": "PSP-PIANO/F1-CORE exact-source validation PASS after audit fixes and PLT-TOS governance restack: source-agnostic MEMBER DTO, cross-authority Practice discovery, revoke provenance serialization, lint/typecheck, feature governance (46 features / 69 governance tests), module/runtime checks, migrations, greenfield rebase, and full regressions",
       "repo": "pino-core",
-      "sourceSha": "1b9ea39a4cd4968cd4b9ab37b2fb3e1d9836c961"
+      "sourceSha": "4059c027016e76b74abada1810e87e92bf758126"
     },
     {
       "gate": "local",
       "type": "migration",
       "ref": "Migration portability PASS (64 migrations); fresh 0001..0064 and representative upgrade paths PASS through Piano Practice F1 repertoire access",
       "repo": "pino-core",
-      "sourceSha": "1b9ea39a4cd4968cd4b9ab37b2fb3e1d9836c961"
+      "sourceSha": "4059c027016e76b74abada1810e87e92bf758126"
     },
     {
       "gate": "local",
       "type": "full-suite",
       "ref": "npm run verify: PASS; npm test PASS (109 files / 787 tests)",
       "repo": "pino-core",
-      "sourceSha": "1b9ea39a4cd4968cd4b9ab37b2fb3e1d9836c961"
+      "sourceSha": "4059c027016e76b74abada1810e87e92bf758126"
     },
     {
       "gate": "f0.local",
@@ -85,6 +85,13 @@
       "ref": "PSP-PIANO/F1-PINER source-agnostic MEMBER consumer PASS: typecheck, focused seam tests 21/21, clean production build, and clean exported-artifact Playwright Piano Practice composition 1/1",
       "repo": "pino-web",
       "sourceSha": "025ee22a7efb3f2de8a0829ba94b791e8c4b607e"
+    },
+    {
+      "gate": "local",
+      "type": "bo-quality",
+      "ref": "PSP-PIANO/F1-BO after PLT-TOS Team restack: focused Practice/host-boundary tests 42/42 PASS; full Team tests 214/214 PASS; typecheck, lint (0 errors / 17 existing warnings), production build, and git diff check PASS",
+      "repo": "pino-team-os",
+      "sourceSha": "94562760168b3c0b22a69243bad1601074df9ee7"
     }
   ],
   "nextGate": "PRE_MAIN_AUDIT",
@@ -132,7 +139,7 @@
       "surface": "pino-core",
       "status": "PASS",
       "repo": "vmtct/pino-core",
-      "candidateSha": "1b9ea39a4cd4968cd4b9ab37b2fb3e1d9836c961",
+      "candidateSha": "4059c027016e76b74abada1810e87e92bf758126",
       "mergeState": "OPEN",
       "prNumber": 462
     },
@@ -142,7 +149,7 @@
       "status": "PASS",
       "repo": "vmtct/pino-team-os",
       "prNumber": 272,
-      "candidateSha": "2a77b200abf3ae73bfc7df696b50594f297dfa17",
+      "candidateSha": "94562760168b3c0b22a69243bad1601074df9ee7",
       "mergeState": "OPEN"
     },
     "f1PinerAccess": {
