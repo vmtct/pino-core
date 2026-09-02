@@ -8,14 +8,14 @@
     "pino-core": {
       "branch": "feat/psp-piano-f1-repertoire-access",
       "headSha": "1b9ea39a4cd4968cd4b9ab37b2fb3e1d9836c961",
-      "mainSha": "4ca2ed4d681b252341cfbab36daae0897755676f",
-      "baseMainSha": "4ca2ed4d681b252341cfbab36daae0897755676f"
+      "mainSha": "de4ad123cc7505ddac8950c563bbfedfff7d558d",
+      "baseMainSha": "de4ad123cc7505ddac8950c563bbfedfff7d558d"
     },
     "pino-team-os": {
       "branch": "feat/psp-piano-f1-repertoire-access-bo",
       "headSha": "2a77b200abf3ae73bfc7df696b50594f297dfa17",
-      "mainSha": "9487dedebc7da1e19ef8d53b99773a623130e729",
-      "baseMainSha": "9487dedebc7da1e19ef8d53b99773a623130e729"
+      "mainSha": "f13efccab4962d7a7766be6828dc28fdc75543ef",
+      "baseMainSha": "f13efccab4962d7a7766be6828dc28fdc75543ef"
     },
     "pino-web": {
       "branch": "feat/psp-piano-f1-repertoire-access-piner",
@@ -25,7 +25,7 @@
     }
   },
   "contractEpochs": {
-    "feature-governance": 26,
+    "feature-governance": 27,
     "schema": 6,
     "auth": 6,
     "workforce": 2,
