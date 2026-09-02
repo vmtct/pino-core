@@ -30,12 +30,12 @@ This reconciliation records evidence only; it does not promote any child feature
 | Gate | Current assessment | Evidence / remaining work |
 | --- | --- | --- |
 | 1. Shared Syllabus backbone | **SATISFIED** | `PLT-SYLLABUS` is canonical `IMPLEMENTED / LOCAL_INTEGRATED` on `main` after PR #465 merged as `4072727`. Child readiness may now evaluate the remaining profile, trust-boundary, Delivery, and Little Piner ownership gates without a parent-merge dependency. |
-| 2. Typed-profile publish composition | **OPEN** | Generic `PLT-SYLLABUS` publish can still publish a `HOUSE_PATH` DRAFT without invoking a required child profile validator. The handoff must define profile applicability and one owner-side atomic publish coordinator. |
+| 2. Typed-profile publish composition | **SATISFIED** | Core PR #477 locally integrates exact-owner profile applicability, required-profile fail-closed publication, and an atomic parent/profile publish coordinator with concurrent losing-writer rollback coverage. |
 | 3. Local authoring authentication/origin | **OPEN** | Canonical BO/TOS principals and Access scopes exist, but no approved localhost/browser-origin token or CORS contract exists for the local authoring workspace. |
 | 4. Worksheet Media library/ingestion | **OPEN** | Generic Media identity/storage exists and ADR 0008 keeps ingestion trusted/internal. Piano protected-media ingest is domain-specific and must not be reused as an Art/Little Piner worksheet CMS by convention. |
 | 5. House Delivery exact-version binding | **OPEN** | Exact `learning_syllabus_version_id` binding is approved for `OPEN_STUDIO_DISCOVERY`; ordinary `HOUSE_PATH` Sessions and current TOS learning reads still use legacy `primary_syllabus_id`. |
 | 6. Exact published Practice Page validation | **AVAILABLE** | Current `PSP-PIANO` owner runtime exposes exact Practice Resource version/page identity and fail-closed published-version resolution. Child code can validate the exact resource/version/page without copying media. |
-| 7. Little Piner parent ownership | **F1 AUTHORIZED / IMPLEMENTATION OPEN** | Founder decision is frozen and `PLT-SYLLABUS/F1-PROFILES` is the approved platform continuation for the neutral `HOUSE_CURRICULUM / little-piner` owner plus explicit Path mapping. The seam is not locally integrated yet. |
+| 7. Little Piner parent ownership | **SATISFIED** | Core PR #477 locally integrates the neutral `HOUSE_CURRICULUM / little-piner` owner plus explicit fail-closed mappings from `little-piner-art` and `little-piner-piano`; the delivery Paths remain distinct identities. |
 
 Until all remaining OPEN implementation rows are resolved, all three feature handoffs remain `NOT_READY`.
 
@@ -194,14 +194,14 @@ For an applicable House Path:
 ## Explicit blockers before a handoff can become READY
 
 1. **Parent canonicalization — SATISFIED:** `PLT-SYLLABUS` is canonical `IMPLEMENTED / LOCAL_INTEGRATED` on `main` after PR #465 (`4072727`).
-2. **Profile applicability + publish coordinator:** define the owner-side typed-profile applicability resolver and atomic parent/profile publish seam.
+2. **Profile applicability + publish coordinator — SATISFIED:** Core PR #477 implements owner-side typed-profile applicability plus atomic parent/profile publication, including bypass prevention and concurrent losing-writer rollback.
 3. **Local authoring trust boundary:** freeze browser origin, credential/token, CORS/CSRF, actor mapping, and server authorization contract.
 4. **Worksheet Media trust boundary:** freeze a trusted internal ingestion/library selection contract under Media authority.
 5. **House Delivery binding:** approve and implement the ordinary `HOUSE_PATH` Session -> exact published shared SyllabusVersion seam consumed by TOS.
 6. **Practice Page seam:** owner-service contract is available; the handoff must name and test the exact fail-closed validation adapter rather than create a second Practice model.
-7. **Little Piner neutral owner implementation:** Founder decision is SATISFIED and implementation authority is assigned to `PLT-SYLLABUS/F1-PROFILES`. F1 must implement `HOUSE_CURRICULUM / little-piner` plus explicit fail-closed mappings from `little-piner-art` and `little-piner-piano`; no client-side aliasing or cross-owner attachment.
+7. **Little Piner neutral owner implementation — SATISFIED:** Core PR #477 implements `HOUSE_CURRICULUM / little-piner` plus explicit fail-closed mappings from `little-piner-art` and `little-piner-piano`; no client-side aliasing or cross-owner attachment is required.
 
-Until blockers 2-5 and the technical implementation in blocker 7 are closed, and blocker 6 is frozen into the exact handoff/tests, all three feature handoffs remain `NOT_READY` and registry readiness remains `APPROVED_NOT_IMPLEMENTATION_READY`.
+With blockers 2 and 7 closed by PLT-SYLLABUS/F1, blockers 3-6 remain. Until those trust-boundary, Delivery binding, and exact child-adapter contracts are frozen into each exact handoff/tests, all three feature handoffs remain `NOT_READY` and registry readiness remains `APPROVED_NOT_IMPLEMENTATION_READY`.
 
 ## Required composed tests for a future handoff
 

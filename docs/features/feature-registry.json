@@ -1274,7 +1274,7 @@
         "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -1287,7 +1287,7 @@
         "docs/platform-foundations.md",
         "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/shared-learning-syllabus-catalog-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [

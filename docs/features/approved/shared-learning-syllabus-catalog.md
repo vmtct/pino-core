@@ -4,9 +4,9 @@ feature_id: learning-syllabus-catalog
 feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved shared catalog backbone for teachable learning-unit identity and publication across PINO House and Toppi
 surfaces: pino-core, pino-team-os, pino-web, piner
@@ -28,7 +28,7 @@ F0 Core and Team BO runtime are merged and locally integrated. Canonical main co
 
 The integrated F0 proves stable Syllabus identity, DRAFT/PUBLISHED version lifecycle, create/save/publish/archive/read contracts, catalog permissions, immutable publication/history, audit provenance, and bounded owner-scoped BO authoring.
 
-Founder-approved continuation `F1-PROFILES` is implementation-ready under `shared-learning-syllabus-catalog-runtime-handoff-v2.md`. F1 extends the same platform authority with neutral House curriculum ownership, profile attachment lifecycle/applicability, and atomic profile-aware publication. It still does **not** authorize Delivery/TOS consumer cutover, local-authoring authentication, generic Media CMS behavior, production deployment, or domain pedagogy ownership.
+Founder-approved continuation `F1-PROFILES` is merged and locally integrated through Core PR #477. Canonical main now includes neutral House curriculum ownership, exact-version typed profile attachment lifecycle/applicability, fail-closed adapter registration, and atomic profile-aware publication. This still does **not** authorize Delivery/TOS consumer cutover, local-authoring authentication, generic Media CMS behavior, production deployment, or domain pedagogy ownership.
 
 The capability intentionally overlaps consumer domains without taking their authority:
 
@@ -420,6 +420,6 @@ Consumer cutover from legacy `syllabi` references to exact shared Syllabus versi
 
 ## Technical readiness
 
-`READY_FOR_IMPLEMENTATION` for the bounded F1 Profiles continuation defined in `shared-learning-syllabus-catalog-runtime-handoff-v2.md`.
+`LOCAL_INTEGRATED` for the bounded F1 Profiles continuation defined in `shared-learning-syllabus-catalog-runtime-handoff-v2.md`.
 
-F0 is the completed locally integrated predecessor and remains preserved in `shared-learning-syllabus-catalog-runtime-handoff-v1.md`. F1 does not make the three domain content slices implementation-ready by itself; they remain separately governed and may proceed only after this platform substrate is locally integrated. Delivery/TOS/local-authoring integrations remain later bounded handoffs under their owning features.
+F0 remains the completed predecessor in `shared-learning-syllabus-catalog-runtime-handoff-v1.md`; F1 is now also locally integrated. The three domain content slices remain separately governed and are not made implementation-ready solely by this parent merge: each must still freeze its own payload/adapters and satisfy the remaining Delivery/TOS/local-authoring trust-boundary gates under the owning features.

@@ -3,17 +3,17 @@
   "featureCode": "PLT-SYLLABUS",
   "featureId": "learning-syllabus-catalog",
   "domain": "PLATFORM",
-  "stage": "F1_LOCAL",
+  "stage": "LOCAL_INTEGRATED",
   "repositories": {
     "pino-core": {
-      "branch": "feat/plt-syllabus-f1-profiles",
-      "headSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252",
-      "mainSha": "58b9e09a4b3ae908bc11f8e19321fce818c2e328",
+      "branch": "main",
+      "headSha": "e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f",
+      "mainSha": "e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f",
       "baseMainSha": "58b9e09a4b3ae908bc11f8e19321fce818c2e328"
     }
   },
   "contractEpochs": {
-    "feature-governance": 30,
+    "feature-governance": 31,
     "schema": 7,
     "auth": 7,
     "workforce": 3,
@@ -26,7 +26,7 @@
   },
   "delivery": {
     "local": "PASS",
-    "main": "UNKNOWN",
+    "main": "PASS",
     "staging": "UNKNOWN",
     "stagingE2E": "UNKNOWN",
     "production": "UNKNOWN",
@@ -67,9 +67,23 @@
       "ref": "Feature governance PASS (46 registered features; 75 governance tests); exact-base reconcile PASS through main 58b9e09 with schema contract epoch 6 -> 7",
       "repo": "pino-core",
       "sourceSha": "60c3e6dc1e5cb9d0645ee12cda7f62cdbe500252"
+    },
+    {
+      "gate": "main",
+      "type": "merged-f1-profiles",
+      "ref": "Core PR #477 merged exact audited candidate 07dd2dca6769b09ee7dcfd0800605dbc8452a19e as e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f; F1 profile substrate is present in canonical main ancestry.",
+      "repo": "pino-core",
+      "sourceSha": "e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f"
+    },
+    {
+      "gate": "main",
+      "type": "pre-main-audit-ci",
+      "ref": "PR #477 exact-head CI SUCCESS (run 33619735847) and independent PRE-MAIN AUDIT_PASS_NO_P0_P1 with P0=0/P1=0 on candidate 07dd2dca6769b09ee7dcfd0800605dbc8452a19e.",
+      "repo": "pino-core",
+      "sourceSha": "07dd2dca6769b09ee7dcfd0800605dbc8452a19e"
     }
   ],
-  "nextGate": "MAIN",
+  "nextGate": "CONSUMER_HANDOFFS_SEPARATELY_GOVERNED",
   "predecessor": {
     "phase": "F0",
     "status": "LOCAL_INTEGRATED",
