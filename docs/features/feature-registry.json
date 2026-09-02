@@ -6,7 +6,9 @@
       "featureId": "bo-operational-read-plane",
       "title": "BO Operational Read Plane",
       "specPath": "docs/features/approved/bo-operational-read-plane.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/bo-operational-read-plane-surface-f1-prototype.md"
+      ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
@@ -41,7 +43,8 @@
       ],
       "featureCode": "PLT-BO",
       "domain": "PLATFORM",
-      "featureKind": "FOUNDATION"
+      "featureKind": "FOUNDATION",
+      "scopeNote": "F0 owns the canonical operational read plane. F1 exploration extends PLT-BO toward a canonical BO shell/IA presentation foundation; production shell replacement remains Founder-review-gated."
     },
     {
       "featureId": "afterwork-experience",
