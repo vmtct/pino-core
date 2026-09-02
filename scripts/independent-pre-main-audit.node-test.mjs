@@ -37,6 +37,17 @@ test("risk inference makes migrations and authorization critical", () => {
   assert.deepEqual(passKindsForRisk("CRITICAL"), ["CONTRACT", "ADVERSARIAL", "UNGUIDED"]);
 });
 
+test("risk inference cannot under-tier canonical audit and delivery governance", () => {
+  for (const path of [
+    "scripts/independent-pre-main-audit.mjs",
+    "scripts/lib/independent-pre-main-audit.mjs",
+    "docs/founder-delivery-entry-contract.md",
+    ".pino/control-plane-policy.json",
+    "AGENTS.md",
+    ".github/workflows/ci.yml",
+  ]) assert.equal(inferAuditRisk([path]), "CRITICAL", path);
+});
+
 test("audit result parser accepts a clean PASS", () => {
   const result = parseAuditResult('notes\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}\n');
   assert.deepEqual(result, { verdict: "PASS", p0: 0, p1: 0, summary: "clean" });
@@ -47,6 +58,17 @@ test("audit result parser fails closed on malformed or contradictory output", ()
   assert.throws(
     () => parseAuditResult('AUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":1,"summary":"bad"}'),
     /PASS cannot contain/,
+  );
+});
+
+test("structured PASS cannot override textual P0/P1 findings", () => {
+  assert.throws(
+    () => parseAuditResult('- [P1] auth bypass remains\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}'),
+    /contradicts textual P0\/P1/,
+  );
+  assert.deepEqual(
+    parseAuditResult('- [P1] auth bypass remains\nAUDIT_RESULT_JSON: {"verdict":"HOLD","p0":0,"p1":1,"summary":"hold"}'),
+    { verdict: "HOLD", p0: 0, p1: 1, summary: "hold" },
   );
 });
 
@@ -100,6 +122,8 @@ test("manual audit handoff binds a fresh reviewer to immutable Git context", () 
   };
   const response = `MANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(context)}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`;
   assert.equal(parseManualAuditResult(response, context).verdict, "PASS");
+  const contradictory = `- [P1] unresolved auth bypass\nMANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(context)}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`;
+  assert.throws(() => parseManualAuditResult(contradictory, context), /contradicts textual P0\/P1/);
   assert.throws(() => parseManualAuditResult(response, { ...context, sourcePatchId: "other" }), /context mismatch/);
 });
 

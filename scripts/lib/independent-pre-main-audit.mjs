@@ -5,6 +5,18 @@ const CRITICAL_PATH_PATTERNS = [
   /(migration|schema|destructive|privilege|authorization)/i,
 ];
 
+const CRITICAL_GOVERNANCE_PATH_PATTERNS = [
+  /^\.github\/workflows\//i,
+  /^\.pino\/(agent-policy|control-plane-policy|contract-epochs|domain-ownership)\.json$/i,
+  /^AGENTS\.md$/i,
+  /^docs\/(founder-delivery-entry-contract|feature-governance|independent-pre-main-audit|production-release-governance)\.md$/i,
+  /^docs\/release-risk-policy\.json$/i,
+  /^scripts\/(delivery-entry|control-plane|independent-pre-main-audit|release-plan|verify-drift-protocol|verify-feature-contracts)\.mjs$/i,
+  /^scripts\/lib\/(control-plane|drift-protocol|independent-pre-main-audit|release-risk)\.mjs$/i,
+  /^scripts\/verify-codex-audit-only\.mjs$/i,
+  /^tools\/codex-control-plane-runner\//i,
+];
+
 const ELEVATED_PATH_PATTERNS = [
   /(^|\/)(media|storage|r2|d1|transaction|transport|api|routes?)(\/|\.|-)/i,
   /(idempot|concurr|state-machine|lifecycle|persistence|atomic)/i,
@@ -119,6 +131,7 @@ export function validatePreMainEntrySnapshot(entry, expected) {
 
 export function inferAuditRisk(paths = []) {
   const normalized = paths.map((path) => String(path).replaceAll("\\", "/"));
+  if (normalized.some((path) => CRITICAL_GOVERNANCE_PATH_PATTERNS.some((pattern) => pattern.test(path)))) return "CRITICAL";
   if (normalized.some((path) => CRITICAL_PATH_PATTERNS.some((pattern) => pattern.test(path)))) return "CRITICAL";
   if (normalized.some((path) => ELEVATED_PATH_PATTERNS.some((pattern) => pattern.test(path)))) return "ELEVATED";
   return "STANDARD";
@@ -134,10 +147,10 @@ export function passKindsForRisk(risk) {
 
 export function parseAuditResult(text) {
   const finalMessage = extractFinalReviewerMessage(text);
+  const lines = nonEmptyLines(finalMessage);
   const machine = parseFinalTaggedJson(finalMessage, "AUDIT_RESULT_JSON", { required: false });
-  if (machine) return validateAuditResult(machine);
-  const p0 = (finalMessage.match(/\[P0\]/g) ?? []).length;
-  const p1 = (finalMessage.match(/\[P1\]/g) ?? []).length;
+  if (machine) return validateStructuredAuditResult(machine, lines.slice(0, -1).join("\n"));
+  const { p0, p1 } = countTextualFindings(finalMessage);
   if (p0 > 0 || p1 > 0) return { verdict: "HOLD", p0, p1, summary: firstSummaryLine(finalMessage) };
   if (/^(?:no findings\.?|no unresolved p0\/p1(?: findings)?\.?|audit pass(?:ed)?(?: no p0\/p1)?\.?)$/im.test(finalMessage.trim())) {
     return { verdict: "PASS", p0: 0, p1: 0, summary: firstSummaryLine(finalMessage) };
@@ -153,7 +166,7 @@ export function parseManualAuditResult(text, expected) {
     if (context[key] !== value) throw new Error(`Manual audit context mismatch for ${key}`);
   }
   const result = parseTaggedJsonLine(lines.at(-1), "AUDIT_RESULT_JSON");
-  return validateAuditResult(result);
+  return validateStructuredAuditResult(result, lines.slice(0, -2).join("\n"));
 }
 
 export function collectGitHubManualAuditResults(comments, expectedContexts) {
@@ -205,6 +218,25 @@ function parseTaggedJsonLine(line, tag) {
   const match = String(line).match(new RegExp(`^${tag}:\\s*(\\{.*\\})$`));
   if (!match) throw new Error(`Invalid final ${tag}`);
   try { return JSON.parse(match[1]); } catch (error) { throw new Error(`Invalid ${tag}: ${error.message}`); }
+}
+
+function countTextualFindings(text) {
+  return {
+    p0: (String(text).match(/\[P0\]/g) ?? []).length,
+    p1: (String(text).match(/\[P1\]/g) ?? []).length,
+  };
+}
+
+function validateStructuredAuditResult(parsed, reviewerText) {
+  const result = validateAuditResult(parsed);
+  const textual = countTextualFindings(reviewerText);
+  if (result.verdict === "PASS" && (textual.p0 > 0 || textual.p1 > 0)) {
+    throw new Error("Structured PASS contradicts textual P0/P1 findings");
+  }
+  if (result.p0 < textual.p0 || result.p1 < textual.p1) {
+    throw new Error("Structured audit result under-reports textual P0/P1 findings");
+  }
+  return result;
 }
 
 function validateAuditResult(parsed) {
