@@ -8,7 +8,9 @@
       "specPath": "docs/features/approved/bo-operational-read-plane.md",
       "supplementalPaths": [
         "docs/features/approved/bo-operational-read-plane-runtime-handoff-v1.md",
-        "docs/features/approved/bo-operational-read-plane-surface-f1.md"
+        "docs/features/approved/bo-operational-read-plane-surface-f1.md",
+        "docs/features/approved/bo-operational-read-plane-school-students-f2.md",
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v2.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -18,7 +20,7 @@
         "docs/features/approved/bo-operational-read-plane.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v2.md",
+      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v3.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -45,7 +47,7 @@
       "featureCode": "PLT-BO",
       "domain": "PLATFORM",
       "featureKind": "FOUNDATION",
-      "scopeNote": "F0 owns the canonical operational read plane. Founder-approved F1 owns BO shell/IA presentation composition only; feature data, commands, validation and permissions remain with their canonical owners."
+      "scopeNote": "F0 owns the canonical operational read plane. F1 owns BO shell/IA presentation composition. Founder-approved F2 adds SCHOOL as a manager composition responsibility and materializes Students; feature data, commands, validation and permissions remain with canonical owners."
     },
     {
       "featureId": "afterwork-experience",
