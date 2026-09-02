@@ -4,6 +4,7 @@ import { executeFounderRequest, type FounderRequest, type FounderResponse } from
 import { createRequestContext, type FounderActorContext } from "./app/request-context";
 import { executeWorkforceRequest,executeWorkforceStaffPinRequest, type WorkforceRequest, type WorkforceResponse } from "./transport/workforce/workforce-transport";
 import { executeWorkforcePlanningRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
+import { executeWorkforceTrainingRequest, type WorkforceTrainingRequest, type WorkforceTrainingResponse } from "./transport/workforce/workforce-training-transport";
 import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
 import { executeBoAccessRequest, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
 import {executeTosLearningRequest,executeTosLearningStaffPinRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
@@ -39,6 +40,9 @@ export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
   async executeWithStaffPin(request:WorkforceRequest,token:string):Promise<WorkforceResponse>{return executeWorkforceStaffPinRequest(this.env,request,token);}
   async executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity): Promise<WorkforcePlanningResponse> {
     return executeWorkforcePlanningRequest(this.env, request, identity);
+  }
+  async executeTraining(request: WorkforceTrainingRequest, identity: VerifiedAccessIdentity): Promise<WorkforceTrainingResponse> {
+    return executeWorkforceTrainingRequest(this.env, request, identity);
   }
 }
 

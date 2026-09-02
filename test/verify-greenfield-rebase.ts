@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0065_shared_learning_syllabus_profiles_f1.sql");
+assert.equal(migrationNames.at(-1), "0067_workforce_internal_training_f0.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -28,7 +28,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0065 and representative upgrade paths through Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0067 and representative upgrade paths through Workforce Internal Training F0, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifySharedLearningSyllabusUpgrade() {
   const db = new DatabaseSync(":memory:");
@@ -122,6 +122,8 @@ function verifyFreshChain() {
   assertF1C3B1Boundary(db);
   assertStudentYearOnlyBoundary(db);
   assertStaffOnboardingReceiptBoundary(db);
+  for (const table of ["workforce_training_modules","workforce_training_module_versions","workforce_training_assignments","workforce_training_lesson_completions","workforce_training_assessment_results","workforce_training_signoffs","workforce_staff_qualifications"]) assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table), table);
+  assert.equal(db.prepare("PRAGMA foreign_key_check").all().length, 0);
   db.close();
 }
 

@@ -52,6 +52,7 @@ Governance version: **2026-09-01-v3**
 | `WFM-SHIFT` | WORKFORCE | PRODUCT_CAPABILITY | `workforce-shift-operations` — Workforce Shift Operations | [APPROVED](./approved/workforce-shift-operations.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/workforce-shift-operations-runtime-handoff-v1.md) | overlap: WFM-CUT, WFM-SCHED |
 | `WFM-STAFF` | WORKFORCE | PRODUCT_CAPABILITY | `workforce-staff-records` — Workforce Staff Records | [APPROVED](./approved/workforce-staff-records.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/workforce-staff-records-runtime-handoff-v1.md) | overlap: WFM-CUT |
 | `WFM-TIME` | WORKFORCE | PRODUCT_CAPABILITY | `workforce-timekeeping` — Workforce Timekeeping | [APPROVED](./approved/workforce-timekeeping.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/workforce-timekeeping-runtime-handoff-v1.md) | overlap: WFM-CUT |
+| `WFM-TRAIN` | WORKFORCE | PRODUCT_CAPABILITY | `workforce-internal-training` — Workforce Internal Training | [APPROVED](./approved/workforce-internal-training.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/workforce-internal-training-runtime-handoff-v1.md) | — |
 
 ## Delivery rule
 
