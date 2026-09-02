@@ -289,10 +289,22 @@ const materializeManualHandoff = (reason) => {
   }
   return { required: true, reason, requiredPassKinds: passKinds, promptPaths, transport: prTransport ? { kind: "GITHUB_PR_COMMENT", ...prTransport } : { kind: "LOCAL_RESULT_FILE" } };
 };
+const expectedAuditContexts = passKinds.map((passKind) => buildManualAuditContext(manualAuditInput(passKind)));
+const statusTransport = authoritativeRun && repoFullName ? { repoFullName, headSha: candidateSha } : null;
+if (statusTransport) {
+  const durable = collectDurableGitHubHoldResults(fetchCommitStatuses(statusTransport), expectedAuditContexts);
+  const priorHold = passKinds.map((passKind) => durable.get(passKind)).find((result) => result?.verdict === "HOLD");
+  if (priorHold) {
+    const logPath = join(auditRoot, `durable-result-${priorHold.passKind.toLowerCase()}-hold.log`);
+    writeFileSync(logPath, githubManualResultEvidence(priorHold));
+    logPaths.push(logPath);
+    passResults.push({ ...priorHold, logPath });
+  }
+}
 
 let githubManualResults = new Map();
-if (prCommentMode) {
-  const expectedContexts = passKinds.map((passKind) => buildManualAuditContext(manualAuditInput(passKind)));
+if (prCommentMode && !passResults.some((result) => result.verdict === "HOLD")) {
+  const expectedContexts = expectedAuditContexts;
   githubManualResults = pollGitHubManualAuditResults({
     prTransport,
     expectedContexts,
@@ -377,7 +389,13 @@ for (const [index, passKind] of passKinds.entries()) {
     fail(`Codex ${passKind} pass failed to execute; inspect ${logPath}`);
   }
   const result = parseAuditResult(invocation.output);
-  passResults.push({ passKind, reviewer: "CODEX", ...result, logPath });
+  const recordedResult = { passKind, reviewer: "CODEX", ...result, logPath };
+  passResults.push(recordedResult);
+  if (result.verdict === "HOLD" && statusTransport) {
+    const expected = expectedAuditContexts.find((context) => context.passKind === passKind);
+    const statuses = persistDurableHoldAnchors({ prTransport: statusTransport, expectedContexts: [expected], holdResults: new Map([[passKind, recordedResult]]), statuses: fetchCommitStatuses(statusTransport) });
+    if (!collectDurableGitHubHoldResults(statuses, [expected]).has(passKind)) fail(`Accepted ${passKind} HOLD was not durably anchored`);
+  }
   if (result.verdict === "HOLD") break;
 }
 
@@ -665,12 +683,12 @@ function fetchCommitStatuses(prTransport) {
   try { return JSON.parse(result.stdout).flat(); } catch (error) { fail(`Commit statuses are not valid JSON: ${error.message}`); }
 }
 
-function persistGitHubManualHoldAnchors({ prTransport, expectedContexts, commentResults, statuses }) {
+function persistDurableHoldAnchors({ prTransport, expectedContexts, holdResults, statuses }) {
   const currentStatuses = [...(statuses ?? [])];
-  for (const result of commentResults.values()) {
+  for (const result of holdResults.values()) {
     if (result.verdict !== "HOLD") continue;
     const expected = expectedContexts.find((context) => context.passKind === result.passKind);
-    if (!expected) fail(`Accepted manual HOLD has no expected audit context for ${result.passKind}`);
+    if (!expected) fail(`Accepted HOLD has no expected audit context for ${result.passKind}`);
     const anchor = buildDurableHoldStatus(expected, result);
     const alreadyAnchored = currentStatuses.some((status) => String(status?.context ?? "") === anchor.context
       && ["failure", "error"].includes(String(status?.state ?? "").toLowerCase())
@@ -694,7 +712,7 @@ function pollGitHubManualAuditResults({ prTransport, expectedContexts, manualRev
   do {
     const commentResults = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins, unresolvedCandidateAuthorCount: prTransport.unresolvedCandidateAuthorCount });
     let statuses = fetchCommitStatuses(prTransport);
-    statuses = persistGitHubManualHoldAnchors({ prTransport, expectedContexts, commentResults, statuses });
+    statuses = persistDurableHoldAnchors({ prTransport, expectedContexts, holdResults: commentResults, statuses });
     const durableHolds = collectDurableGitHubHoldResults(statuses, expectedContexts);
     results = mergeGitHubManualAuditResults(commentResults, durableHolds);
     const values = [...results.values()];

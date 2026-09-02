@@ -268,11 +268,31 @@ test("accepted exact-context HOLD remains blocking after the same GitHub comment
   assert.equal(merged.get("CONTRACT").githubStatusId, 99);
 });
 
+test("automated Codex HOLD is candidate-monotonic across audit context movement", () => {
+  const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), risk: "CRITICAL", passKind: "CONTRACT", sourcePatchId: "patch", entryFingerprint: "entry" };
+  const ctx = buildManualAuditContext(base);
+  const anchor = buildDurableHoldStatus(ctx, { passKind: "CONTRACT", reviewer: "CODEX", verdict: "HOLD", p0: 0, p1: 1, summary: "blocking automated review" });
+  assert.match(anchor.description, /reviewer=CODEX/);
+  const moved = { ...ctx, mainSha: "c".repeat(40), mergeBaseSha: "c".repeat(40), authoritySha: "c".repeat(40), entryFingerprint: "entry-moved" };
+  const durable = collectDurableGitHubHoldResults([{ id: 100, ...anchor, created_at: "2026-09-02T00:00:00Z" }], [moved]);
+  assert.equal(durable.get("CONTRACT").verdict, "HOLD");
+  assert.equal(durable.get("CONTRACT").p1, 1);
+  assert.equal(durable.get("CONTRACT").githubStatusContext, anchor.context);
+  assert.notEqual(anchor.context, durableHoldStatusContext(moved));
+});
+
+test("automated reviewer HOLD is durably persisted and checked before rerun", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.match(source, /statusTransport[\s\S]*collectDurableGitHubHoldResults\(fetchCommitStatuses/);
+  assert.match(source, /parseAuditResult\(invocation\.output\)[\s\S]*persistDurableHoldAnchors/);
+  assert.match(source, /Accepted \$\{passKind\} HOLD was not durably anchored/);
+});
+
 test("PR-comment transport persists accepted HOLD before relying on mutable comment state", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
   assert.match(source, /commits\/\$\{prTransport\.headSha\}\/statuses/);
   assert.match(source, /statuses\/\$\{prTransport\.headSha\}/);
-  assert.match(source, /persistGitHubManualHoldAnchors\([\s\S]*collectDurableGitHubHoldResults/);
+  assert.match(source, /persistDurableHoldAnchors\([\s\S]*collectDurableGitHubHoldResults/);
   assert.match(source, /writeFileSync\(logPath, githubManualResultEvidence\(/);
 });
 

@@ -62,7 +62,7 @@ GPT owns all branch mutation and conflict resolution. Only one candidate may occ
 
 ## Audit and provenance
 
-Every authoritative review records immutable candidate/main/merge-base/authority/patch/entry context. Accepted HOLD remains monotonic for the same exact context; remediation requires a new candidate SHA.
+Every authoritative review records immutable candidate/main/merge-base/authority/patch/entry context. Accepted HOLD remains monotonic for the candidate SHA; changing main or other audit-context fields cannot clear it, and remediation requires a new candidate SHA.
 
 ## Policy and configuration implications
 

@@ -323,7 +323,7 @@ export function buildDurableHoldStatus(expected, result) {
   const p0 = Number.isInteger(result.p0) && result.p0 >= 0 ? result.p0 : 0;
   const p1 = Number.isInteger(result.p1) && result.p1 >= 0 ? result.p1 : 0;
   const commentId = Number(result.githubCommentId ?? 0) || 0;
-  const reviewer = normalizeGitHubLogin(result.githubAuthor) ?? "unknown";
+  const reviewer = normalizeGitHubLogin(result.githubAuthor) ?? (String(result.reviewer ?? "unknown").trim().replace(/\s+/g, "_").slice(0, 32) || "unknown");
   return {
     state: "failure",
     context: durableHoldStatusContext(expected),
@@ -336,9 +336,11 @@ export function collectDurableGitHubHoldResults(statuses, expectedContexts) {
   const results = new Map();
   for (const expected of expectedContexts ?? []) {
     const statusContext = durableHoldStatusContext(expected);
+    const candidateWidePrefix = "pino/pre-main-hold/" + String(expected.passKind).toLowerCase() + "/";
     const anchor = (statuses ?? []).find((status) => {
       const state = String(status?.state ?? "").toLowerCase();
-      return String(status?.context ?? "") === statusContext
+      const context = String(status?.context ?? "");
+      return (context === statusContext || context.startsWith(candidateWidePrefix))
         && ["failure", "error"].includes(state)
         && String(status?.description ?? "").startsWith(DURABLE_HOLD_STATUS_MARKER);
     });
@@ -352,9 +354,9 @@ export function collectDurableGitHubHoldResults(statuses, expectedContexts) {
       verdict: "HOLD",
       p0,
       p1,
-      summary: "A previously accepted exact-context HOLD is durably anchored on this candidate SHA.",
+      summary: "A previously accepted HOLD is durably anchored on this candidate SHA; remediation requires a new candidate SHA.",
       githubStatusId: Number(anchor?.id ?? 0) || null,
-      githubStatusContext: statusContext,
+      githubStatusContext: anchor?.context ?? statusContext,
       githubStatusCreatedAt: anchor?.created_at ?? null,
       githubUrl: anchor?.target_url ?? null,
     });

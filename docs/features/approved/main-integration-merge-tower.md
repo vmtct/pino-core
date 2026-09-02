@@ -53,7 +53,7 @@ All merge evidence is point-in-time. Candidate/main movement triggers freshness 
 Only one candidate may occupy the final audit-to-merge critical section for a repository at a time. Main movement invalidates that critical section until freshness is re-established.
 
 ### F5. Audit and Change Provenance
-Every authoritative review binds immutable Git/context evidence. Accepted HOLD evidence remains monotonic for the same exact context.
+Every authoritative review binds immutable Git/context evidence. Accepted HOLD evidence remains monotonic for the candidate SHA; changing main or other audit-context fields cannot clear a confirmed HOLD, and remediation requires a new candidate SHA.
 
 ### F6. Policy, Configuration, and Decision Ownership
 Merge sequencing and reviewer restrictions are engineering invariants, not Founder business policy.
