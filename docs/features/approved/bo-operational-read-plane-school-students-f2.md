@@ -73,7 +73,7 @@ The approved workspace is desktop-first split view with responsive stacking:
 
 ## Data and KPI rule
 
-Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data.
+Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data. The existing `GET learners` read contract may accept a non-negative `offset` in addition to its bounded `limit <= 200`; this is read pagination only, not a new route or business authority. Team must continue paging until a short page is returned, reject a non-advancing page, and derive full-directory KPIs only after that bounded sequence completes.
 
 Student-level directory KPIs may use fields already present in the canonical learner directory projection, such as total profiles, active learners, House Member count and learners without an active Subscription.
 
@@ -94,7 +94,7 @@ Examples:
 
 `authorizeBoShell` remains unchanged. Child APIs keep their existing permission checks. Navigation visibility never grants command authority.
 
-No schema migration, Core runtime endpoint, D1 mutation, deployment or production release is authorized by this increment.
+No schema migration, new Core route, D1 mutation, deployment or production release is authorized by this increment. A bounded `offset` extension to the existing learner-directory GET is authorized solely to prevent silent directory truncation.
 
 ## Acceptance criteria
 
@@ -102,6 +102,7 @@ No schema migration, Core runtime endpoint, D1 mutation, deployment or productio
 - Existing learner and delivery routes retain their canonical URLs and authorization boundaries.
 - Students runtime contains no hard-coded production learner snapshot.
 - Student directory and selected lifecycle use existing private Core-backed BO facades.
+- A directory larger than 200 Students is assembled from bounded pages without silent truncation; a non-advancing page fails visibly.
 - Cross-domain context is presented without moving its authority into PLT-BO.
 - Desktop and mobile Playwright smoke prove no horizontal overflow and usable split/stack layouts.
 - Existing TOS composition remains unchanged.
