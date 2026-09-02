@@ -30,6 +30,7 @@ import {
   normalizePreMainEntrySnapshot,
   normalizeReviewerMode,
   parseAuditResult,
+  parseGitHubRepoFullName,
   parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
@@ -59,8 +60,8 @@ if (!git(worktree, ["rev-parse", "--git-dir"], { optional: true })) fail(`Not a 
 if (git(worktree, ["status", "--porcelain"])) fail("PRE-MAIN audit requires a clean immutable candidate worktree");
 
 const remoteUrl = git(worktree, ["remote", "get-url", "origin"], { optional: true });
-const repoFullName = detectRepoFullName(remoteUrl);
-const repoName = detectRepoName(remoteUrl) ?? "unknown";
+const repoFullName = parseGitHubRepoFullName(remoteUrl);
+const repoName = repoFullName?.split("/")[1] ?? "unknown";
 const branch = git(worktree, ["branch", "--show-current"], { optional: true }) || "DETACHED";
 const candidateSha = git(worktree, ["rev-parse", args.head ?? "HEAD"]);
 const worktreeHead = git(worktree, ["rev-parse", "HEAD"]);
@@ -81,7 +82,7 @@ const manualResults = parseManualResultSpecs(args.manualResults ?? [], passKinds
 
 const authoritativeRun = !args.offline && !args.allowUnpushed;
 const coreRemoteUrl = git(coreRoot, ["remote", "get-url", "origin"], { optional: true });
-const coreRepoFullName = detectRepoFullName(coreRemoteUrl);
+const coreRepoFullName = parseGitHubRepoFullName(coreRemoteUrl);
 const coreRunnerHead = git(coreRoot, ["rev-parse", "HEAD"]);
 const coreRunnerClean = !git(coreRoot, ["status", "--porcelain"]);
 if (!args.offline && !args.noFetch) git(coreRoot, ["fetch", "origin", "main", "--quiet"]);
@@ -632,11 +633,6 @@ function maxRisk(inferred, requested) {
   return rank.get(requested) > rank.get(inferred) ? requested : inferred;
 }
 
-function detectRepoFullName(remoteUrl) {
-  const match = String(remoteUrl || "").match(/(?:github\.com[:/])([^/]+)\/([^/.]+)(?:\.git)?$/i);
-  return match ? `${match[1]}/${match[2]}` : null;
-}
-
 function resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) {
   const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefOid,baseRefOid,author,commits"], { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
   if (result.error || result.status !== 0) return null;
@@ -708,11 +704,6 @@ function pollGitHubManualAuditResults({ prTransport, expectedContexts, manualRev
 function sleepSync(ms) {
   if (ms <= 0) return;
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-}
-
-function detectRepoName(remoteUrl) {
-  const match = String(remoteUrl || "").match(/(?:github\.com[:/])[^/]+\/([^/.]+)(?:\.git)?$/i);
-  return match?.[1] ?? null;
 }
 
 function print(value, json) {

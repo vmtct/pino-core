@@ -126,6 +126,20 @@ export function validateOrchestratorTrust(input) {
   return failures;
 }
 
+export function parseGitHubRepoFullName(remoteUrl) {
+  const raw = String(remoteUrl ?? "").trim();
+  const patterns = [
+    /^https:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i,
+    /^git@github\.com:([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?$/i,
+    /^ssh:\/\/git@github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/i,
+  ];
+  for (const pattern of patterns) {
+    const match = raw.match(pattern);
+    if (match) return `${match[1]}/${match[2]}`;
+  }
+  return null;
+}
+
 export function missingCanonicalAuthorityPaths(paths, objectExists) {
   return paths.filter((path) => !objectExists(path));
 }

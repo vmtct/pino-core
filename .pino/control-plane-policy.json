@@ -59,6 +59,7 @@
     },
     "automatedReviewerTrust": {
       "orchestratorRepository": "vmtct/pino-core",
+      "orchestratorRemoteTransport": "EXACT_GITHUB_COM_ONLY",
       "orchestratorSource": "EXACT_CORE_AUTHORITY_MAIN",
       "requireCleanOrchestratorWorktree": true,
       "requireOrchestratorHeadEqualsAuthoritySha": true,

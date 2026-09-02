@@ -16,6 +16,7 @@ import {
   normalizePreMainEntrySnapshot,
   normalizeReviewerMode,
   parseAuditResult,
+  parseGitHubRepoFullName,
   parseManualAuditResult,
   passKindsForRisk,
   resolveCodexLauncher,
@@ -299,6 +300,16 @@ test("authoritative orchestrator is pinned to clean canonical Core authority", (
   assert.deepEqual(validateOrchestratorTrust({ ...trusted, runnerClean: false }), ["CORE_AUDIT_RUNNER_DIRTY"]);
   assert.deepEqual(validateOrchestratorTrust({ ...trusted, runnerHeadSha: "b".repeat(40) }), ["CORE_AUDIT_RUNNER_NOT_PINNED_TO_AUTHORITY"]);
   assert.deepEqual(validateOrchestratorTrust({ ...trusted, authoritative: false, actualRepoFullName: "attacker/pino-core", runnerClean: false }), []);
+});
+
+test("GitHub repository parser accepts only exact github.com transports", () => {
+  assert.equal(parseGitHubRepoFullName("https://github.com/vmtct/pino-core.git"), "vmtct/pino-core");
+  assert.equal(parseGitHubRepoFullName("git@github.com:vmtct/pino-core.git"), "vmtct/pino-core");
+  assert.equal(parseGitHubRepoFullName("ssh://git@github.com/vmtct/pino-core.git"), "vmtct/pino-core");
+  assert.equal(parseGitHubRepoFullName("https://evil.invalid/github.com/vmtct/pino-core.git"), null);
+  assert.equal(parseGitHubRepoFullName("file:///C:/tmp/github.com/vmtct/pino-core.git"), null);
+  assert.equal(parseGitHubRepoFullName("https://github.com.evil.invalid/vmtct/pino-core.git"), null);
+  assert.equal(parseGitHubRepoFullName("https://github.com/vmtct/pino-core/extra"), null);
 });
 
 
