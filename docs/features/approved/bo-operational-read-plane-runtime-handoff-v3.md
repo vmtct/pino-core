@@ -78,7 +78,7 @@ The Founder-reviewed D1 snapshot is UX evidence only and must not ship as runtim
 
 ## Persistence, lifecycle and concurrency
 
-NOT_APPLICABLE to F1 presentation. No domain state or lifecycle is introduced and no persistence changes are authorized.
+NOT_APPLICABLE to F2 presentation. No domain state or lifecycle is introduced and no persistence changes are authorized.
 
 ## Errors and observability
 
@@ -98,7 +98,7 @@ The shell must not mask child-page loading/error states, service request IDs, au
 
 ## Release classification
 
-F1 is source/presentation-only and does not itself change authentication, authorization, domain mutation, schema or production configuration. Production promotion remains governed by `PLT-RELEASE`; merge or green CI never implies release authorization.
+F2 is source/presentation-only and does not itself change authentication, authorization, domain mutation, schema or production configuration. Production promotion remains governed by `PLT-RELEASE`; merge or green CI never implies release authorization.
 
 ## Rollout and rollback
 
@@ -124,7 +124,7 @@ No business lifecycle is introduced. Route active state reflects the current req
 
 ## Mutation safety, idempotency, and concurrency
 
-NOT_APPLICABLE to F1 shell composition. Existing child feature commands retain their own idempotency, optimistic concurrency and transaction contracts.
+NOT_APPLICABLE to F2 composition. Existing child feature commands retain their own idempotency, optimistic concurrency and transaction contracts.
 
 ## Audit and provenance
 
@@ -133,7 +133,7 @@ No domain audit event is emitted for navigation. Core governance history, exact 
 
 `INVARIANT`: responsibility-oriented BO groups, contextual subnavigation, TOS/BO separation, presentation-not-authorization and no prototype data as production truth.
 
-`POLICY`: NOT_APPLICABLE. F1 creates no Founder-configurable business policy.
+`POLICY`: NOT_APPLICABLE. F2 creates no Founder-configurable business policy.
 
 `DEPLOYMENT_CONFIG`: BO host, Cloudflare Access, service bindings and release settings are unchanged.
 
