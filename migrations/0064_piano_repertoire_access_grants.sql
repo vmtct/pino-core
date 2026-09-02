@@ -13,9 +13,10 @@ CREATE TABLE piano_repertoire_access_grants (
   revoked_at TEXT,
   revoked_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT,
   revoke_reason TEXT CHECK(revoke_reason IS NULL OR length(trim(revoke_reason)) BETWEEN 1 AND 500),
+  revoke_audit_event_id TEXT CHECK(revoke_audit_event_id IS NULL OR (length(revoke_audit_event_id)=36 AND lower(revoke_audit_event_id)=revoke_audit_event_id AND substr(revoke_audit_event_id,15,1)='7')),
   created_at TEXT NOT NULL,
-  CHECK((revoked_at IS NULL AND revoked_by_user_id IS NULL AND revoke_reason IS NULL)
-    OR (revoked_at IS NOT NULL AND revoked_by_user_id IS NOT NULL AND revoke_reason IS NOT NULL AND revoked_at>=granted_at))
+  CHECK((revoked_at IS NULL AND revoked_by_user_id IS NULL AND revoke_reason IS NULL AND revoke_audit_event_id IS NULL)
+    OR (revoked_at IS NOT NULL AND revoked_by_user_id IS NOT NULL AND revoke_reason IS NOT NULL AND revoke_audit_event_id IS NOT NULL AND revoked_at>=granted_at))
 );
 CREATE INDEX idx_piano_repertoire_access_resolution
   ON piano_repertoire_access_grants(student_profile_id,piano_repertoire_item_id,valid_from,valid_until_exclusive,revoked_at);
@@ -42,7 +43,7 @@ BEGIN SELECT RAISE(ABORT,'MEMBER_CONTENT_REPERTOIRE_GRANT_CONFLICT'); END;
 CREATE TRIGGER piano_repertoire_access_update_guard
 BEFORE UPDATE ON piano_repertoire_access_grants WHEN NOT(
   OLD.revoked_at IS NULL AND NEW.revoked_at IS NOT NULL
-  AND NEW.revoked_by_user_id IS NOT NULL AND NEW.revoke_reason IS NOT NULL
+  AND NEW.revoked_by_user_id IS NOT NULL AND NEW.revoke_reason IS NOT NULL AND NEW.revoke_audit_event_id IS NOT NULL
   AND NEW.id=OLD.id AND NEW.student_profile_id=OLD.student_profile_id
   AND NEW.piano_repertoire_item_id=OLD.piano_repertoire_item_id
   AND NEW.valid_from=OLD.valid_from AND NEW.valid_until_exclusive IS OLD.valid_until_exclusive

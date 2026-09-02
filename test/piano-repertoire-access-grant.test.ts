@@ -37,6 +37,21 @@ describe("PSP-PIANO/F1 explicit repertoire access",()=>{
     await expect(authority.grantRepertoireAccess(context(),grantInput(f,"i3","rp3"))).resolves.toMatchObject({pianoRepertoireItemId:f.item});
   });
 
+  it("serializes concurrent revoke provenance to the one terminal winner",async()=>{
+    const f=await fixture("revoke-race"),otherUser=createCanonicalId<"access_user">(),authority=new MemberContentAuthorityService(db,()=>new Date(at));
+    await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(otherUser,at,at).run();
+    const grant=await authority.grantRepertoireAccess(context(),grantInput(f,"r1","rf1"));
+    const [left,right]=await Promise.all([
+      authority.revokeRepertoireAccess(context(),grant.id,{revokedAt:"2026-09-01T16:00:00.001Z",revokedByUserId:f.user,reason:"First concurrent revoke"}),
+      authority.revokeRepertoireAccess(context(),grant.id,{revokedAt:"2026-09-01T16:00:00.002Z",revokedByUserId:otherUser,reason:"Second concurrent revoke"}),
+    ]);
+    expect(left.id).toBe(grant.id);expect(right.id).toBe(grant.id);
+    const row=await db.prepare(`SELECT revoked_by_user_id,revoke_reason,revoke_audit_event_id FROM piano_repertoire_access_grants WHERE id=?`).bind(grant.id).first<{revoked_by_user_id:string;revoke_reason:string;revoke_audit_event_id:string}>();
+    const audits=(await db.prepare(`SELECT id,payload_json FROM audit_events WHERE action='member_content.repertoire_access_revoked' AND subject_id=?`).bind(grant.id).all<{id:string;payload_json:string}>()).results;
+    expect(audits).toHaveLength(1);expect(audits[0]?.id).toBe(row?.revoke_audit_event_id);
+    expect(JSON.parse(audits[0]!.payload_json)).toMatchObject({revokedByUserId:row?.revoked_by_user_id,reason:row?.revoke_reason});
+  });
+
   it("scopes BO grant and revoke from canonical repertoire context rather than caller input",async()=>{
     const a=await fixture("transport-a"),b=await fixture("transport-b"),principal={userId:a.user};
     const denied=()=>Promise.reject(new DomainError({code:ErrorCode.AccessPermissionDenied,message:"denied",category:"forbidden",httpStatus:403}));
