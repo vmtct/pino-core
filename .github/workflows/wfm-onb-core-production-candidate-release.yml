@@ -9,7 +9,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: wfm-onb-core-production-candidate-release
+  group: pino-core-production
   cancel-in-progress: false
 
 jobs:
