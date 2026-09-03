@@ -63,7 +63,7 @@ Ambiguous candidate identity, stale main, unresolved destructive drift, missing 
 ## Acceptance criteria
 
 - implementation agents stop at `DEV_HANDOFF_READY` and do not claim merge authority;
-- PRE-MAIN runner rejects caller-asserted merge authority, hard-binds online review to live main, and requires exact-head CI success;
+- PRE-MAIN runner rejects caller-asserted merge authority, hard-binds online review to live main, and requires exact-head CI success from the configured canonical workflow identity/path and exact PR/main context;
 - GPT performs all implementation, bug/finding fixes, reconcile/restack/rebase, evidence repair, merge sequencing, and merge orchestration;
 - Codex invocation is restricted to the independent PRE-MAIN reviewer adapter;
 - Merge Tower refreshes current main before authoritative audit and rechecks freshness immediately before merge;

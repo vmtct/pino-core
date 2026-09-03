@@ -112,11 +112,21 @@ export function resolveCodexLauncher({ platform, nodeExecPath, npxCliPath }) {
   return { executable: "npx", prefixArgs: [] };
 }
 
-export function selectExactHeadCiRun(runs = [], candidateSha, workflowName = "CI") {
-  const matching = (runs ?? []).filter((run) => String(run?.head_sha ?? "") === candidateSha && String(run?.name ?? "") === workflowName)
-    .sort((a, b) => Number(b?.run_number ?? b?.id ?? 0) - Number(a?.run_number ?? a?.id ?? 0));
+export function selectExactHeadCiRun(runs = [], expected = {}) {
+  const matching = (runs ?? []).filter((run) => {
+    const pr = (run?.pull_requests ?? []).find((item) => Number(item?.number) === Number(expected.prNumber));
+    return String(run?.head_sha ?? "") === expected.candidateSha
+      && Number(run?.workflow_id) === Number(expected.workflowId)
+      && String(run?.path ?? "") === expected.workflowPath
+      && String(run?.event ?? "") === "pull_request"
+      && String(run?.repository?.full_name ?? "") === expected.repoFullName
+      && String(run?.head_repository?.full_name ?? "") === expected.repoFullName
+      && String(pr?.head?.sha ?? "") === expected.candidateSha
+      && String(pr?.base?.ref ?? "") === "main"
+      && String(pr?.base?.sha ?? "") === expected.mainSha;
+  }).sort((a, b) => Number(b?.run_number ?? b?.id ?? 0) - Number(a?.run_number ?? a?.id ?? 0));
   const latest = matching[0];
-  if (!latest) return { ok: false, reason: "EXACT_HEAD_CI_MISSING", run: null };
+  if (!latest) return { ok: false, reason: "EXACT_HEAD_CI_PROVENANCE_MISMATCH", run: null };
   if (latest.status !== "completed") return { ok: false, reason: "EXACT_HEAD_CI_PENDING", run: latest };
   if (latest.conclusion !== "success") return { ok: false, reason: "EXACT_HEAD_CI_NOT_SUCCESS", run: latest };
   return { ok: true, reason: null, run: latest };

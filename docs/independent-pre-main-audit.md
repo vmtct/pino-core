@@ -39,7 +39,7 @@ The GPT Merge Tower session/process:
 
 1. refreshes canonical target `main` and runs the exact PLT-ENTRY/drift gate;
 2. reconciles relevant drift before review and binds the resulting immutable candidate SHA;
-3. verifies the candidate worktree is clean and pushed and requires exact candidate CI;
+3. verifies the candidate worktree is clean and pushed and requires exact candidate CI from the canonical workflow identity/path configured by current Core authority, bound to the exact open PR and audited `main` SHA;
 4. from a **separate clean canonical `pino-core` checkout at current `origin/main`**, invokes `npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <target-worktree>`; the runner rejects caller-asserted merge authority, hard-binds online review to live target main, verifies exact-head CI, and treats the target candidate checkout as review data rather than executable governance root;
 5. invokes Codex only as the fresh independent reviewer; GPT remains the sole implementation/fix/reconcile/orchestration actor;
 6. returns confirmed findings to GPT implementation, which produces a new candidate SHA;
@@ -65,7 +65,8 @@ Before an authoritative PRE-MAIN audit:
 - the remote branch must point at the same candidate SHA;
 - canonical target `main` and Core authority `main` are captured at audit start;
 - the PR merge-base is recorded;
-- any movement during the audit makes the evidence stale and the audit returns HOLD.
+- exact-head CI provenance is bound to the canonical workflow ID/path, target repository, exact PR number/head, and `main` base ref/SHA; a same-name workflow is never sufficient; a candidate that changes the configured canonical CI workflow must use an external bootstrap path rather than self-proving CI;
+- PR retargeting or any candidate/main movement during the audit makes the evidence stale and the audit returns HOLD.
 
 The canonical runner uses a disposable synthetic candidate workspace for portability. It checks out the exact candidate contents, moves synthetic `HEAD` to the recorded merge-base, marks added candidate files intent-to-add, and proves the resulting uncommitted diff is equivalent to the immutable candidate before and after automated reviewer runs. Synthetic `HEAD` is therefore an implementation detail of the review engine, not the candidate identity.
 
@@ -221,6 +222,7 @@ Authoritative PRE-MAIN evidence requires the candidate to be pushed and the exac
 - audit authority mirror remained unchanged;
 - source worktree remained clean at the same candidate SHA;
 - remote candidate branch still equals that SHA;
+- the exact PR still targets `main` at the audited main SHA and canonical exact-head CI provenance remains green;
 - target `main` did not move during the audit;
 - Core authority `main` did not move during the audit;
 - the audit is not running in diagnostic unpushed/offline mode.

@@ -104,8 +104,12 @@ const orchestratorTrustFailures = validateOrchestratorTrust({
 });
 if (orchestratorTrustFailures.length) fail(`PRE-MAIN orchestrator trust root is not authoritative: ${orchestratorTrustFailures.join(", ")}`);
 const registry = JSON.parse(git(coreRoot, ["show", `${authoritySha}:docs/features/feature-registry.json`]));
+const controlPlanePolicy = JSON.parse(git(coreRoot, ["show", `${authoritySha}:.pino/control-plane-policy.json`]));
 const feature = resolveFeature(registry.features ?? [], args.feature);
 if (!feature) fail("Use --feature <Feature-Code|featureId> to select one canonical feature");
+const canonicalCiWorkflowPath = controlPlanePolicy?.independentPreMainAudit?.exactHeadCiWorkflowByRepository?.[repoName] ?? null;
+if (authoritativeRun && !canonicalCiWorkflowPath) fail(`No canonical exact-head CI workflow is configured for ${repoName}`);
+if (authoritativeRun && changedPaths.includes(canonicalCiWorkflowPath)) fail("Candidate modifies the canonical CI workflow; exact-head CI must be bootstrapped externally rather than self-proven");
 
 const authorityPaths = collectAuthorityPaths(feature);
 const missingAuthorityPaths = missingCanonicalAuthorityPaths(authorityPaths, (path) =>
@@ -132,7 +136,11 @@ const startSnapshotFailures = validateAuditStartSnapshot({
   authorityMainSha: authorityMainStart,
 });
 if (startSnapshotFailures.length) fail(`PRE-MAIN start snapshot is not authoritative: ${startSnapshotFailures.join(", ")}`);
-const ciEvidenceStart = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha }) : null;
+const prTransport = !args.offline && repoFullName && branch !== "DETACHED"
+  ? resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha })
+  : null;
+if (authoritativeRun && !prTransport) fail("Online PRE-MAIN requires an exact open GitHub PR targeting canonical main");
+const ciEvidenceStart = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport, workflowPath: canonicalCiWorkflowPath }) : null;
 if (authoritativeRun && !ciEvidenceStart?.ok) fail(`PRE-MAIN exact-head CI is not green: ${ciEvidenceStart?.reason ?? "EXACT_HEAD_CI_UNRESOLVED"}`);
 
 const entryExpected = { featureCode: feature.featureCode, featureId: feature.featureId, repoName, candidateSha, mainSha, mergeBaseSha, projectCode, offline: Boolean(args.offline) };
@@ -141,9 +149,6 @@ const entryStartFailures = validatePreMainEntrySnapshot(entryGateStart, entryExp
 if (entryStartFailures.length) fail(`PRE-MAIN exact PLT-ENTRY gate is not clear: ${entryStartFailures.join(", ")}`);
 const entrySnapshotStart = normalizePreMainEntrySnapshot(entryGateStart);
 const entryFingerprint = fingerprint(entrySnapshotStart);
-const prTransport = !args.offline && repoFullName && branch !== "DETACHED"
-  ? resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha })
-  : null;
 if (prCommentMode && !prTransport) fail("PR-comment audit ingestion requires an open GitHub PR whose head/base exactly match the current audit context");
 let manualReviewerLogin = null;
 if (prCommentMode) {
@@ -425,7 +430,8 @@ const entryGateAfter = runEntryGate({ featureCode: feature.featureCode, projectC
 const entryAfterFailures = validatePreMainEntrySnapshot(entryGateAfter, entryExpected);
 const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
 const entryFingerprintAfter = fingerprint(entrySnapshotAfter);
-const ciEvidenceAfter = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha }) : null;
+const prTransportAfter = authoritativeRun ? resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) : prTransport;
+const ciEvidenceAfter = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport: prTransportAfter, workflowPath: canonicalCiWorkflowPath }) : null;
 
 const staleReasons = [];
 if (manualResults.size > 0) staleReasons.push("UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT");
@@ -438,6 +444,7 @@ if (authoritativeRun && (coreRepoFullNameAfter !== CANONICAL_CORE_REPO || coreRu
 if (!targetCleanAfter || targetHeadAfter !== candidateSha) staleReasons.push("TARGET_WORKTREE_CHANGED");
 if (!args.offline && remoteMainAfter !== remoteMainStart) staleReasons.push("TARGET_MAIN_MOVED_DURING_AUDIT");
 if (!args.offline && remoteHeadAfter !== candidateSha) staleReasons.push("REMOTE_CANDIDATE_HEAD_MOVED_DURING_AUDIT");
+if (authoritativeRun && (!prTransportAfter || prTransportAfter.prNumber !== prTransport?.prNumber)) staleReasons.push("PR_CONTEXT_MOVED_DURING_AUDIT");
 if (!args.offline && isCanonicalMainRef(authorityRef) && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
 if (authoritativeRun && !ciEvidenceAfter?.ok) staleReasons.push(`EXACT_HEAD_CI_NOT_GREEN_AFTER_AUDIT:${ciEvidenceAfter?.reason ?? "UNRESOLVED"}`);
 
@@ -665,23 +672,30 @@ function maxRisk(inferred, requested) {
   return rank.get(requested) > rank.get(inferred) ? requested : inferred;
 }
 
-function fetchExactHeadCiEvidence({ repoFullName, candidateSha }) {
+function fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport, workflowPath }) {
   if (!repoFullName) return { ok: false, reason: "TARGET_REPOSITORY_UNRESOLVED", run: null };
-  const endpoint = `repos/${repoFullName}/actions/runs?head_sha=${encodeURIComponent(candidateSha)}&event=pull_request&per_page=100`;
+  if (!prTransport?.prNumber || !workflowPath) return { ok: false, reason: "EXACT_HEAD_CI_PROVENANCE_UNRESOLVED", run: null };
+  const workflowFile = basename(workflowPath);
+  const workflowResult = spawnSync("gh", ["api", `repos/${repoFullName}/actions/workflows/${encodeURIComponent(workflowFile)}`], { encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
+  if (workflowResult.error || workflowResult.status !== 0) return { ok: false, reason: "CANONICAL_CI_WORKFLOW_QUERY_FAILED", run: null };
+  let workflow;
+  try { workflow = JSON.parse(workflowResult.stdout); } catch { return { ok: false, reason: "CANONICAL_CI_WORKFLOW_RESPONSE_INVALID", run: null }; }
+  if (!Number.isInteger(workflow?.id) || workflow.path !== workflowPath || workflow.state !== "active") return { ok: false, reason: "CANONICAL_CI_WORKFLOW_MISMATCH", run: null };
+  const endpoint = `repos/${repoFullName}/actions/workflows/${workflow.id}/runs?head_sha=${encodeURIComponent(candidateSha)}&event=pull_request&per_page=100`;
   const result = spawnSync("gh", ["api", endpoint], { encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
   if (result.error || result.status !== 0) return { ok: false, reason: "EXACT_HEAD_CI_QUERY_FAILED", run: null };
   let payload;
   try { payload = JSON.parse(result.stdout); } catch { return { ok: false, reason: "EXACT_HEAD_CI_RESPONSE_INVALID", run: null }; }
-  const selected = selectExactHeadCiRun(payload?.workflow_runs ?? [], candidateSha, "CI");
-  return selected.ok ? { ok: true, reason: null, run: { id: selected.run.id, runNumber: selected.run.run_number, status: selected.run.status, conclusion: selected.run.conclusion, headSha: selected.run.head_sha, name: selected.run.name, htmlUrl: selected.run.html_url ?? null } } : selected;
+  const selected = selectExactHeadCiRun(payload?.workflow_runs ?? [], { repoFullName, candidateSha, mainSha, prNumber: prTransport.prNumber, workflowId: workflow.id, workflowPath });
+  return selected.ok ? { ok: true, reason: null, workflow: { id: workflow.id, path: workflow.path, name: workflow.name ?? null }, run: { id: selected.run.id, runNumber: selected.run.run_number, status: selected.run.status, conclusion: selected.run.conclusion, headSha: selected.run.head_sha, name: selected.run.name, path: selected.run.path, workflowId: selected.run.workflow_id, htmlUrl: selected.run.html_url ?? null } } : selected;
 }
 
 function resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) {
-  const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefOid,baseRefOid,author,commits"], { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
+  const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefName,headRefOid,baseRefName,baseRefOid,author,commits"], { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
   if (result.error || result.status !== 0) return null;
   let pr;
   try { pr = JSON.parse(result.stdout); } catch { return null; }
-  if (pr.state !== "OPEN" || pr.headRefOid !== candidateSha || pr.baseRefOid !== mainSha) return null;
+  if (pr.state !== "OPEN" || pr.headRefName !== branch || pr.headRefOid !== candidateSha || pr.baseRefName !== "main" || pr.baseRefOid !== mainSha) return null;
   const { candidateAuthorLogins, unresolvedCandidateAuthorCount } = summarizeCandidateAuthorIdentities(pr.commits ?? []);
   return { repoFullName, prNumber: pr.number, prUrl: pr.url, headSha: pr.headRefOid, baseSha: pr.baseRefOid, prAuthorLogin: pr.author?.login ?? null, candidateAuthorLogins, unresolvedCandidateAuthorCount };
 }

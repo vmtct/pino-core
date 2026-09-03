@@ -105,6 +105,11 @@
       "mergeOrchestration": "DENY",
       "release": "DENY",
       "independentPreMainReview": "ALLOW"
+    },
+    "exactHeadCiWorkflowByRepository": {
+      "pino-core": ".github/workflows/ci.yml",
+      "pino-team-os": ".github/workflows/pr-validation.yml",
+      "pino-web": ".github/workflows/ci.yml"
     }
   }
 }

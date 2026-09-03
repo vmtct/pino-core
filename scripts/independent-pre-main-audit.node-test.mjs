@@ -334,21 +334,32 @@ test("start snapshot fails closed when canonical remote evidence is missing or m
   assert.deepEqual(validateAuditStartSnapshot({ ...base, authorityMainSha: "d".repeat(40) }), ["CORE_AUTHORITY_SNAPSHOT_MISMATCH"]);
 });
 
-test("exact-head CI selection requires the latest CI run for the exact candidate to be completed successfully", () => {
+test("exact-head CI selection binds canonical workflow identity and exact PR/main context", () => {
   const sha = "a".repeat(40);
-  assert.equal(selectExactHeadCiRun([], sha).reason, "EXACT_HEAD_CI_MISSING");
-  assert.equal(selectExactHeadCiRun([{ id: 1, run_number: 1, name: "CI", head_sha: sha, status: "in_progress", conclusion: null }], sha).reason, "EXACT_HEAD_CI_PENDING");
-  assert.equal(selectExactHeadCiRun([{ id: 2, run_number: 2, name: "CI", head_sha: sha, status: "completed", conclusion: "failure" }], sha).reason, "EXACT_HEAD_CI_NOT_SUCCESS");
-  const selected = selectExactHeadCiRun([{ id: 3, run_number: 3, name: "CI", head_sha: sha, status: "completed", conclusion: "success" }, { id: 4, run_number: 4, name: "other", head_sha: sha, status: "completed", conclusion: "success" }], sha);
-  assert.equal(selected.ok, true);
-  assert.equal(selected.run.id, 3);
-  assert.equal(selectExactHeadCiRun([{ id: 5, run_number: 5, name: "CI", head_sha: "b".repeat(40), status: "completed", conclusion: "success" }], sha).reason, "EXACT_HEAD_CI_MISSING");
+  const mainSha = "b".repeat(40);
+  const expected = { repoFullName: "vmtct/pino-core", candidateSha: sha, mainSha, prNumber: 450, workflowId: 333442995, workflowPath: ".github/workflows/ci.yml" };
+  const run = (overrides = {}) => ({ id: 3, run_number: 3, name: "CI", workflow_id: 333442995, path: ".github/workflows/ci.yml", event: "pull_request", head_sha: sha, status: "completed", conclusion: "success", repository: { full_name: "vmtct/pino-core" }, head_repository: { full_name: "vmtct/pino-core" }, pull_requests: [{ number: 450, head: { sha }, base: { ref: "main", sha: mainSha } }], ...overrides });
+  assert.equal(selectExactHeadCiRun([], expected).reason, "EXACT_HEAD_CI_PROVENANCE_MISMATCH");
+  assert.equal(selectExactHeadCiRun([run({ status: "in_progress", conclusion: null })], expected).reason, "EXACT_HEAD_CI_PENDING");
+  assert.equal(selectExactHeadCiRun([run({ conclusion: "failure" })], expected).reason, "EXACT_HEAD_CI_NOT_SUCCESS");
+  assert.equal(selectExactHeadCiRun([run()], expected).ok, true);
+  assert.equal(selectExactHeadCiRun([run({ workflow_id: 999 })], expected).reason, "EXACT_HEAD_CI_PROVENANCE_MISMATCH");
+  assert.equal(selectExactHeadCiRun([run({ path: ".github/workflows/fake.yml" })], expected).reason, "EXACT_HEAD_CI_PROVENANCE_MISMATCH");
+  assert.equal(selectExactHeadCiRun([run({ pull_requests: [{ number: 451, head: { sha }, base: { ref: "main", sha: mainSha } }] })], expected).reason, "EXACT_HEAD_CI_PROVENANCE_MISMATCH");
+  assert.equal(selectExactHeadCiRun([run({ pull_requests: [{ number: 450, head: { sha }, base: { ref: "release", sha: mainSha } }] })], expected).reason, "EXACT_HEAD_CI_PROVENANCE_MISMATCH");
+  assert.equal(selectExactHeadCiRun([run({ pull_requests: [{ number: 450, head: { sha }, base: { ref: "main", sha: "c".repeat(40) } }] })], expected).reason, "EXACT_HEAD_CI_PROVENANCE_MISMATCH");
+  assert.equal(selectExactHeadCiRun([run({ repository: { full_name: "attacker/pino-core" } })], expected).reason, "EXACT_HEAD_CI_PROVENANCE_MISMATCH");
 });
 
 test("online PRE-MAIN hard-binds target base to canonical live main and exact-head CI", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
   assert.ok(source.includes("if (!args.offline && !isCanonicalMainRef(args.base))"));
-  assert.ok(source.includes("fetchExactHeadCiEvidence({ repoFullName, candidateSha })"));
+  assert.ok(source.includes("fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport"));
+  assert.match(source, /actions\/workflows\/\$\{workflow\.id\}\/runs/);
+  assert.match(source, /workflow_id/);
+  assert.match(source, /PR_CONTEXT_MOVED_DURING_AUDIT/);
+  assert.match(source, /Candidate modifies the canonical CI workflow/);
+  assert.match(source, /exactHeadCiWorkflowByRepository/);
   assert.match(source, /EXACT_HEAD_CI_NOT_GREEN_AFTER_AUDIT/);
 });
 

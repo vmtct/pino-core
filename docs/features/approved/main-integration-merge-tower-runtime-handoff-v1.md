@@ -50,7 +50,7 @@ No business schema or migration. F0 changes repository governance, policy JSON, 
 
 ## Access and trust boundary
 
-Engineering trust-zone only. Queue position, CI, or audit PASS never grants runtime permission or merge authority. Online PRE-MAIN requires a canonical clean Core authority checkout, live target main, pushed exact candidate, and exact-head successful CI. Caller-supplied `PLT_MERGE` authority claims are rejected; PLT-MERGE ownership is external workflow governance. Codex receives read-only review data and no mutation authority.
+Engineering trust-zone only. Queue position, CI, or audit PASS never grants runtime permission or merge authority. Online PRE-MAIN requires a canonical clean Core authority checkout, live target main, pushed exact candidate, and exact-head successful CI from the canonical workflow identity/path bound to the exact open PR and audited main SHA. Caller-supplied `PLT_MERGE` authority claims are rejected; PLT-MERGE ownership is external workflow governance. Codex receives read-only review data and no mutation authority.
 
 ## Lifecycle and time
 
@@ -78,7 +78,7 @@ Fail closed with stable diagnostics for caller-asserted merge authority, stale/n
 ## Required tests
 
 - PRE-MAIN rejects caller-asserted merge authority and reports `EXTERNAL_PLT_MERGE_ONLY` as the merge owner;
-- online PRE-MAIN requires canonical live main plus exact-head CI success; diagnostic/offline review remains non-merge-authoritative;
+- online PRE-MAIN requires canonical live main plus exact-head CI success from the configured canonical workflow identity/path and exact PR/main context; diagnostic/offline review remains non-merge-authoritative;
 - Codex direct execution remains restricted to the independent audit runner;
 - policy files deny Codex development/fix/reconcile/restack/evidence/merge/release use;
 - feature-governance registry/index validation passes.
@@ -100,13 +100,13 @@ Governance/tooling only. Rollback is a normal code revert before any dependent M
 
 ## Implementation stop conditions
 
-Stop rather than invent merge authority when candidate/main identity is ambiguous, destructive drift is unresolved, exact candidate CI is missing, review evidence cannot bind to current context, or another merge moves main inside the final critical section.
+Stop rather than invent merge authority when candidate/main identity is ambiguous, destructive drift is unresolved, exact candidate CI is missing, review evidence cannot bind to current context, or another merge moves main inside the final critical section. A candidate that changes its configured canonical CI workflow cannot use that self-modified workflow to prove its own exact-head CI; it requires an external bootstrap path.
 
 ## Definition of Done
 
 - Core governance recognizes PLT-MERGE as canonical integration owner;
 - builder contract ends at `DEV_HANDOFF_READY`;
-- authoritative PRE-MAIN requires `PLT_MERGE`;
+- merge eligibility requires external `PLT-MERGE` acceptance of trusted exact-context PRE-MAIN evidence; the runner itself grants no merge authority;
 - GPT owns all implementation/fix/reconcile/orchestration work;
 - Codex is technically restricted to independent PRE-MAIN review;
 - exact focused tests, feature governance, full verify, and CI are green;
