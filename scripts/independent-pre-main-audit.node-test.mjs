@@ -452,6 +452,11 @@ test("Codex boundary verifier catches package, PowerShell, and dynamic child-pro
   assert.ok(findCodexInvocationViolations("scripts/join.mjs", joinSource).length > 0);
   assert.ok(findCodexInvocationViolations("tools/run.cmd", 'set tool=codex.cmd\n%tool% exec -').length > 0);
   assert.ok(findCodexInvocationViolations("tools/run.ps1", '$a="co";\n$b="dex";\n$tool=$a + $b;\nStart-Process $tool -ArgumentList "exec"').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/import-alias.mjs", 'import { spawn as launch } from "node:child_process"; launch("codex", ["exec"]);').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/assigned-alias.mjs", 'import { spawn } from "node:child_process"; const launch=spawn; launch("codex", ["exec"]);').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/chained-alias.mjs", 'import { exec as run } from "node:child_process"; const a=run; const b=a; b("codex review -");').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/require-alias.cjs", 'const { spawn: launch } = require("node:child_process"); launch("codex.cmd", ["exec"]);').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/late-alias.mjs", 'import { spawn } from "node:child_process"; let launch; launch=spawn; launch("codex", ["exec"]);').length > 0);
   assert.deepEqual(findCodexInvocationViolations("scripts/safe.mjs", 'console.error("Codex is reviewer-only policy text");'), []);
 });
 

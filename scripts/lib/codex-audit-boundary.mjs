@@ -30,13 +30,14 @@ function inspectJavaScriptLike(path, source) {
   const scriptKind = path.endsWith(".tsx") ? ts.ScriptKind.TSX : path.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS;
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, scriptKind);
   const constants = collectStaticValues(file);
+  const childExecAliases = collectChildProcessAliases(file);
   const violations = [];
   if (/@openai\/codex/i.test(source)) violations.push("Codex npm package is outside PRE-MAIN audit scope");
 
   walk(file, (node) => {
     if (!ts.isCallExpression(node)) return;
-    const callName = calledFunctionName(node.expression);
-    if (!CHILD_EXEC_NAMES.has(callName)) return;
+    const callName = resolveChildProcessCallName(node.expression, childExecAliases);
+    if (!callName) return;
     const command = evaluateStatic(node.arguments[0], constants);
     if (typeof command !== "string") return;
     if (["exec", "execSync"].includes(callName)) {
@@ -91,10 +92,68 @@ function evaluateStatic(node, constants) {
   return null;
 }
 
-function calledFunctionName(expression) {
-  if (ts.isIdentifier(expression)) return expression.text;
-  if (ts.isPropertyAccessExpression(expression)) return expression.name.text;
-  return "";
+function collectChildProcessAliases(file) {
+  const aliases = new Map([...CHILD_EXEC_NAMES].map((name) => [name, name]));
+  const assignments = [];
+  walk(file, (node) => {
+    if (ts.isImportDeclaration(node) && isChildProcessModuleName(node.moduleSpecifier?.text)) {
+      const bindings = node.importClause?.namedBindings;
+      if (bindings && ts.isNamedImports(bindings)) {
+        for (const element of bindings.elements) {
+          const imported = element.propertyName?.text ?? element.name.text;
+          if (CHILD_EXEC_NAMES.has(imported)) aliases.set(element.name.text, imported);
+        }
+      }
+    }
+    if (ts.isVariableDeclaration(node) && node.initializer) {
+      if (ts.isIdentifier(node.name)) assignments.push({ name: node.name.text, expression: node.initializer });
+      if (ts.isObjectBindingPattern(node.name) && isChildProcessModuleExpression(node.initializer)) {
+        for (const element of node.name.elements) {
+          if (!ts.isIdentifier(element.name)) continue;
+          const imported = ts.isIdentifier(element.propertyName) ? element.propertyName.text : element.name.text;
+          if (CHILD_EXEC_NAMES.has(imported)) aliases.set(element.name.text, imported);
+        }
+      }
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(node.left)) {
+      assignments.push({ name: node.left.text, expression: node.right });
+    }
+  });
+  for (let round = 0; round < assignments.length + 2; round += 1) {
+    let changed = false;
+    for (const assignment of assignments) {
+      const target = resolveChildProcessCallName(assignment.expression, aliases);
+      if (!target || aliases.get(assignment.name) === target) continue;
+      aliases.set(assignment.name, target);
+      changed = true;
+    }
+    if (!changed) break;
+  }
+  return aliases;
+}
+
+function resolveChildProcessCallName(expression, aliases) {
+  if (!expression) return null;
+  if (ts.isParenthesizedExpression(expression)) return resolveChildProcessCallName(expression.expression, aliases);
+  if (ts.isIdentifier(expression)) return aliases.get(expression.text) ?? null;
+  if (ts.isPropertyAccessExpression(expression)) return CHILD_EXEC_NAMES.has(expression.name.text) ? expression.name.text : null;
+  if (ts.isElementAccessExpression(expression) && ts.isStringLiteralLike(expression.argumentExpression)) {
+    return CHILD_EXEC_NAMES.has(expression.argumentExpression.text) ? expression.argumentExpression.text : null;
+  }
+  return null;
+}
+
+function isChildProcessModuleExpression(expression) {
+  return ts.isCallExpression(expression)
+    && ts.isIdentifier(expression.expression)
+    && expression.expression.text === "require"
+    && expression.arguments.length === 1
+    && ts.isStringLiteralLike(expression.arguments[0])
+    && isChildProcessModuleName(expression.arguments[0].text);
+}
+
+function isChildProcessModuleName(value) {
+  return ["node:child_process", "child_process"].includes(String(value ?? ""));
 }
 
 function walk(node, visit) {
