@@ -203,8 +203,10 @@ if (args.plan) {
 const auditRoot = mkdtempSync(join(tmpdir(), "pino-pre-main-audit-"));
 const candidateDir = join(auditRoot, "candidate");
 const authorityDir = join(auditRoot, "authority");
+const evidenceDir = join(auditRoot, "untrusted-evidence");
 const reviewerDir = join(auditRoot, "reviewer");
 mkdirSync(authorityDir, { recursive: true });
+mkdirSync(evidenceDir, { recursive: true });
 mkdirSync(reviewerDir, { recursive: true });
 
 runGit(["clone", "--shared", "--no-checkout", worktree, candidateDir]);
@@ -231,18 +233,18 @@ for (const path of authorityPaths) {
   mirroredAuthorityPaths.push(destination);
 }
 
-const mirroredEvidencePaths = [];
+const untrustedEvidencePaths = [];
 const sourceEvidencePaths = [];
 for (const [index, rawPath] of (args.evidence ?? []).entries()) {
   const source = resolve(rawPath);
   sourceEvidencePaths.push(source);
   if (!existsSync(source) || !statSync(source).isFile()) fail(`Evidence file does not exist: ${source}`);
-  const destination = join(authorityDir, "_reproduction-evidence", `${index + 1}-${basename(source)}`);
-  mkdirSync(dirname(destination), { recursive: true });
+  const destination = join(evidenceDir, `${index + 1}-${basename(source)}`);
   copyFileSync(source, destination);
-  mirroredEvidencePaths.push(destination);
+  untrustedEvidencePaths.push(destination);
 }
 const authorityHashesBefore = hashTree(authorityDir);
+const evidenceHashesBefore = hashTree(evidenceDir);
 const canonicalReviewerInstructions = join(authorityDir, "AGENTS.md");
 if (!existsSync(canonicalReviewerInstructions)) fail("Canonical reviewer instructions are missing from the authority mirror");
 const reviewerInstructionsPath = join(reviewerDir, "AGENTS.md");
@@ -269,7 +271,7 @@ const auditInput = (passKind) => ({
   passKind,
   candidatePath: candidateDir,
   authorityPaths: mirroredAuthorityPaths,
-  evidencePaths: mirroredEvidencePaths,
+  evidencePaths: untrustedEvidencePaths,
 });
 const manualAuditInput = (passKind) => ({
   repoName,
@@ -382,6 +384,7 @@ for (const [index, passKind] of passKinds.entries()) {
     reviewerDir,
     candidateDir,
     authorityDir,
+    evidenceDir,
     prompt,
     codexVersion,
     codexModel,
@@ -418,6 +421,7 @@ const syntheticPatchAfter = git(candidateDir, ["diff", "--binary"]);
 const syntheticPatchIdAfter = patchId(syntheticPatchAfter, candidateDir);
 const syntheticPatchStable = syntheticPatchIdAfter === sourcePatchId;
 const authorityUntampered = sameHashMaps(authorityHashesBefore, hashTree(authorityDir));
+const evidenceUntampered = sameHashMaps(evidenceHashesBefore, hashTree(evidenceDir));
 const reviewerInstructionsUntampered = readFileSync(reviewerInstructionsPath).equals(reviewerInstructionsBefore);
 const reviewerWorkspaceCleanAfter = !git(reviewerDir, ["status", "--porcelain"]);
 const targetHeadAfter = git(worktree, ["rev-parse", "HEAD"]);
@@ -441,6 +445,7 @@ for (const failure of entryAfterFailures) staleReasons.push(`ENTRY_GATE_INVALID_
 if (entryFingerprintAfter !== entryFingerprint) staleReasons.push("ENTRY_GATE_CHANGED_DURING_AUDIT");
 if (!syntheticUntampered || !syntheticStatusStable || !syntheticPatchStable) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
 if (!authorityUntampered) staleReasons.push("AUTHORITY_MIRROR_MUTATED");
+if (!evidenceUntampered) staleReasons.push("UNTRUSTED_EVIDENCE_MUTATED");
 if (!reviewerInstructionsUntampered || !reviewerWorkspaceCleanAfter) staleReasons.push("REVIEWER_INSTRUCTION_WORKSPACE_MUTATED");
 if (authoritativeRun && (coreRepoFullNameAfter !== CANONICAL_CORE_REPO || coreRunnerHeadAfter !== authoritySha || !coreRunnerCleanAfter)) staleReasons.push("CORE_AUDIT_RUNNER_TRUST_ROOT_CHANGED");
 if (!targetCleanAfter || targetHeadAfter !== candidateSha) staleReasons.push("TARGET_WORKTREE_CHANGED");
@@ -505,6 +510,7 @@ const report = {
   },
   tamperProof: {
     authorityUntampered,
+    evidenceUntampered,
     reviewerInstructionsUntampered,
     reviewerWorkspaceCleanAfter,
     targetCleanAfter,

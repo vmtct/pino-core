@@ -6,14 +6,14 @@ import { fileURLToPath } from "node:url";
 const here = dirname(fileURLToPath(import.meta.url));
 export const CODEX_AUDIT_RESULT_SCHEMA_PATH = resolve(here, "..", "contracts", "pre-main-audit-result-v2.schema.json");
 
-export function runCanonicalCodexReview({ reviewerDir, candidateDir, authorityDir, prompt, codexVersion, codexModel, timeoutMs, outputLastMessagePath }) {
+export function runCanonicalCodexReview({ reviewerDir, candidateDir, authorityDir, evidenceDir, prompt, codexVersion, codexModel, timeoutMs, outputLastMessagePath }) {
   if (!/^\d+\.\d+\.\d+$/.test(String(codexVersion ?? ""))) throw new Error("Canonical Codex version must be an exact semver");
   if (!/^[A-Za-z0-9._-]+$/.test(String(codexModel ?? ""))) throw new Error("Canonical Codex model identifier is invalid");
   const commonArgs = [
     "-y", `@openai/codex@${codexVersion}`, "exec",
-    "--ephemeral", "--ignore-user-config", "--ignore-rules", "-s", "read-only",
-    "-m", codexModel, "-C", reviewerDir, "--add-dir", candidateDir, "--add-dir", authorityDir,
-    "--output-last-message", outputLastMessagePath, "review", "--output-schema", CODEX_AUDIT_RESULT_SCHEMA_PATH, "-",
+    "--ephemeral", "-s", "read-only",
+    "-m", codexModel, "-C", reviewerDir, "--add-dir", candidateDir, "--add-dir", authorityDir, "--add-dir", evidenceDir,
+    "--output-last-message", outputLastMessagePath, "--output-schema", CODEX_AUDIT_RESULT_SCHEMA_PATH, "-",
   ];
   let result;
   if (process.platform === "win32") {

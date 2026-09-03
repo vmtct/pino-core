@@ -70,9 +70,9 @@ Before an authoritative PRE-MAIN audit:
 
 The canonical runner uses a disposable synthetic candidate workspace for portability. It checks out the exact candidate contents, moves synthetic `HEAD` to the recorded merge-base, marks added candidate files intent-to-add, and proves the resulting uncommitted diff is equivalent to the immutable candidate before and after automated reviewer runs. Synthetic `HEAD` is therefore an implementation detail of the review engine, not the candidate identity.
 
-The automated reviewer itself does **not** run with that candidate tree as its process working directory. It starts in a separate clean neutral Git workspace whose `AGENTS.md` is copied from the exact canonical Core authority SHA. The synthetic candidate and authority mirror are mounted read-only as review data. Candidate-controlled `AGENTS.md` or other instruction-shaped files are evidence to inspect, never reviewer instructions. The runner verifies the pinned reviewer instruction file and neutral workspace stay unchanged through the pass.
+The automated reviewer itself does **not** run with that candidate tree as its process working directory. It starts in a separate clean neutral Git workspace whose `AGENTS.md` is copied from the exact canonical Core authority SHA. The synthetic candidate and authority mirror are mounted read-only as review data. Builder-supplied reproduction/disproof files, when present, are mounted in a third `untrusted-evidence` boundary and are never copied into the canonical authority mirror. Candidate-controlled `AGENTS.md`, builder evidence, or other instruction-shaped files are evidence to inspect, never reviewer instructions. The runner separately hashes candidate/authority/evidence inputs and verifies the pinned reviewer instruction file and neutral workspace stay unchanged through the pass.
 
-Because Codex CLI scoped review flags (`--uncommitted`, `--base`, `--commit`) are mutually exclusive with custom review instructions in the pinned CLI family, governance-specific passes use a bare custom `codex review` from that neutral workspace and instruct the reviewer to inspect the mounted synthetic exact-diff tree with explicit paths. The synthetic workspace equivalence proof, not a Codex scope flag, is the authoritative scope lock.
+Governance-specific passes use plain schema-bound `codex exec` from the neutral reviewer workspace rather than the native `review` subcommand. In Codex CLI 0.152.1, the native review transport can still emit review prose even when `--output-schema` is supplied, which is incompatible with the canonical typed-result parser. The reviewer is therefore instructed to inspect the mounted synthetic exact-diff tree with explicit paths, while `codex exec --output-schema` owns only the final response shape. The synthetic workspace equivalence proof, not a Codex scope flag, is the authoritative scope lock.
 
 When a platform supports direct exact-head read-only inspection reliably, an equivalent detached exact-head reviewer is also valid. Exact-diff proof is the required invariant.
 
@@ -88,7 +88,7 @@ Each pass requires a fresh reviewer context/process. For the current Codex autom
 - must emit a machine-readable `PASS` or `HOLD` result;
 - cannot merge, push, deploy, mutate D1/R2, or change production traffic.
 
-Provider-specific user configuration may still exist on the machine. Its existence does not grant audit authority. MCP/network data is not accepted as canonical audit evidence by this standard.
+Provider-specific user configuration and machine exec-policy may still exist on the reviewer host. Their existence does not grant audit authority; the reviewer working directory and instructions remain pinned to canonical Core authority, and candidate-controlled configuration is never the process root. The adapter must not disable host exec-policy in a way that prevents ordinary read-only source inspection. MCP/network data is not accepted as canonical audit evidence by this standard.
 
 The orchestrator verifies after every pass that candidate contents, authority evidence, source worktree HEAD, and source worktree cleanliness were not mutated.
 
@@ -194,7 +194,7 @@ Useful options:
 ```text
 --project <Project-Code>             bind audit to a fresh exact-worktree PLT-ENTRY decision
 --risk STANDARD|ELEVATED|CRITICAL   escalate the inferred minimum risk
---evidence <file>                   supply reproduction/disproof evidence to the fresh reviewer
+--evidence <file>                   supply reproduction/disproof data through the separate untrusted-evidence boundary; never canonical authority
 --plan                              resolve candidate/risk/authority without launching a reviewer
 --report <file>                     persist the machine-readable audit envelope
 --reviewer auto|codex|manual        select reviewer transport; AUTO is provider-neutral policy and currently tries Codex first

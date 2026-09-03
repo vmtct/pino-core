@@ -254,10 +254,8 @@ function validateCanonicalReviewerLauncher(source) {
     /@openai\/codex@\$\{codexVersion\}/,
     /"exec"/,
     /"--ephemeral"/,
-    /"--ignore-user-config"/,
-    /"--ignore-rules"/,
     /"-s",\s*"read-only"/,
-    /"review",\s*"--output-schema",\s*CODEX_AUDIT_RESULT_SCHEMA_PATH,\s*"-"/,
+    /"--output-schema",\s*CODEX_AUDIT_RESULT_SCHEMA_PATH,\s*"-"/,
   ];
   return required.every((pattern) => pattern.test(source)) ? [] : ["Canonical reviewer launcher shape does not match structural authority contract"];
 }
