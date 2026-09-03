@@ -165,7 +165,23 @@ describe("WFM-ONB staff self-registration", () => {
     expect(reservation).toMatchObject({ status: "CLEANUP_REQUIRED", front_object_key: firstObjectKey });
     expect(reservation!.back_object_key).not.toBe(firstObjectKey);
     expect(await env.STAFF_DOCUMENTS.head(firstObjectKey)).not.toBeNull();
-    await env.STAFF_DOCUMENTS.delete(firstObjectKey);
+    const retried = await registration().retryUploadCleanup(founder, 20);
+    expect(retried.examined).toBeGreaterThanOrEqual(1);
+    const after = await db.prepare(`SELECT status FROM workforce_staff_registration_upload_reservations WHERE front_object_key=?`).bind(firstObjectKey).first<{ status: string }>();
+    expect(after?.status).toBe("ABORTED");
+    expect(await env.STAFF_DOCUMENTS.head(firstObjectKey)).toBeNull();
+  });
+
+  it("preserves committed CCCD objects when finalization commits but the client observes an exception", async () => {
+    const email = uniqueEmail("ambiguous-finalize");
+    const service = new StaffRegistrationService(commitThenThrowOnBatch(db, 2), TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS);
+    await expect(service.submitPublic(publicContext(), submission("Ambiguous Finalize", email))).resolves.toEqual({ status: "PENDING" });
+    const row = await db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE email_normalized=?`).bind(email).first<{ id: string }>();
+    expect(row).not.toBeNull();
+    const reservation = await db.prepare(`SELECT status,front_object_key,back_object_key FROM workforce_staff_registration_upload_reservations WHERE registration_request_id=?`).bind(row!.id).first<{ status: string; front_object_key: string; back_object_key: string }>();
+    expect(reservation?.status).toBe("FINALIZED");
+    expect(await env.STAFF_DOCUMENTS.head(reservation!.front_object_key)).not.toBeNull();
+    expect(await env.STAFF_DOCUMENTS.head(reservation!.back_object_key)).not.toBeNull();
   });
 
   it("approves a pending request into Staff + Access + role + temporary PIN atomically", async () => {
@@ -241,8 +257,14 @@ describe("WFM-ONB staff self-registration", () => {
     await service.submitPublic(publicContext(), submission("Rejected Staff", email));
     const request = (await service.listPending(founder)).find((item) => item.email === email)!;
     const before = await graphCounts();
-    await expect(service.reject(actorContext(), founder, request.id, { idempotencyKey: key(), reason: "Không còn nhu cầu cấp quyền" }))
+    const sensitiveMarker = "079123456789 1234567890";
+    await expect(service.reject(actorContext(), founder, request.id, { idempotencyKey: key(), reason: sensitiveMarker }))
       .resolves.toEqual({ registrationRequestId: request.id, status: "REJECTED" });
+    const stored = await db.prepare(`SELECT rejection_reason FROM workforce_staff_registration_requests WHERE id=?`).bind(request.id).first<{ rejection_reason: string }>();
+    expect(stored?.rejection_reason).toBe("REJECTED_BY_AUTHORIZED_REVIEWER");
+    const audit = await db.prepare(`SELECT payload_json FROM audit_events WHERE action='WORKFORCE_STAFF_REGISTRATION_REJECTED' AND subject_id=? ORDER BY occurred_at DESC LIMIT 1`).bind(request.id).first<{ payload_json: string }>();
+    expect(audit?.payload_json).not.toContain(sensitiveMarker);
+    expect(audit?.payload_json).not.toContain("079123456789");
     const after = await graphCounts();
     expect(after.staff).toBe(before.staff);
     expect(after.users).toBe(before.users);
@@ -291,6 +313,18 @@ function registration() { return new StaffRegistrationService(db, TEST_STAFF_PIN
 function publicContext() { return asPublicAnonymousRequestContext(createRequestContext("development")); }
 function contextFor(principal: AccessPrincipal): RequestContext {
   return { ...createRequestContext("development"), actor: { actorType: "user", actorId: principal.userId, subject: principal.externalSubject, email: principal.email } };
+}
+function commitThenThrowOnBatch(database: D1Database, throwOnCall: number): D1Database {
+  let calls = 0;
+  return {
+    prepare: database.prepare.bind(database),
+    batch: async (statements: D1PreparedStatement[]) => {
+      calls += 1;
+      const result = await database.batch(statements);
+      if (calls === throwOnCall) throw new Error("simulated ambiguous post-commit failure");
+      return result;
+    },
+  } as unknown as D1Database;
 }
 function failFinalBatch(database: D1Database): D1Database {
   return {

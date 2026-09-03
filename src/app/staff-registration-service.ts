@@ -182,7 +182,10 @@ export class StaffRegistrationService {
       await finalizeRegistrationUpload(this.db, context, id, intake.version, displayLabel, email, mobile, piiCiphertext, governmentIdNumber.slice(-4), bankAccountNumber.slice(-4), frontDocumentId, backDocumentId, input, front, back, at);
       return { status: "PENDING" };
     } catch (cause) {
-      await cleanupRegistrationReservation(this.db, this.documentBucket, id, frontObjectKey, backObjectKey);
+      const durable = await registrationUploadState(this.db, id);
+      if (durable.requestExists) return { status: "PENDING" };
+      if (durable.status === "FINALIZED") fail(ErrorCode.DatabaseUnavailable, "Staff registration finalization state is inconsistent", 503, "infrastructure", cause);
+      await cleanupRegistrationReservation(this.db, this.documentBucket, id);
       const currentIntake = await this.intakeState();
       if (!currentIntake.enabled || currentIntake.version !== intake.version) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration changed while this submission was in progress", 403, "forbidden", cause);
       const raced = await this.db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE pending_email_key=? LIMIT 1`).bind(email).first<{ id: string }>();
@@ -201,6 +204,25 @@ export class StaffRegistrationService {
       FROM workforce_staff_registration_requests r WHERE r.status='PENDING' ORDER BY r.submitted_at,r.id`)
       .all<RegistrationRow>();
     return rows.results.map(mapPending);
+  }
+
+  async retryUploadCleanup(principal: AccessPrincipal, limit = 20): Promise<{ examined: number; aborted: number; remaining: number }> {
+    await this.access.authorizeSurface(principal, "BO", {});
+    await this.access.authorize(principal, "staff.record.create", {});
+    await this.access.authorize(principal, "access.user.manage", {});
+    if (!this.documentBucket) fail(ErrorCode.DatabaseUnavailable, "Staff registration document storage is unavailable", 503, "infrastructure");
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50) invalid("cleanup limit must be between 1 and 50");
+    const staleBefore = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+    const rows = await this.db.prepare(`SELECT registration_request_id FROM workforce_staff_registration_upload_reservations
+      WHERE status='CLEANUP_REQUIRED' OR (status='UPLOADING' AND updated_at<=?)
+      ORDER BY updated_at,registration_request_id LIMIT ?`).bind(staleBefore, limit).all<{ registration_request_id: string }>();
+    let aborted = 0;
+    for (const row of rows.results) {
+      const outcome = await cleanupRegistrationReservation(this.db, this.documentBucket, row.registration_request_id);
+      if (outcome === "ABORTED") aborted += 1;
+    }
+    const remaining = await this.db.prepare(`SELECT count(*) count FROM workforce_staff_registration_upload_reservations WHERE status IN ('UPLOADING','CLEANUP_REQUIRED')`).first<{ count: number }>();
+    return { examined: rows.results.length, aborted, remaining: Number(remaining?.count ?? 0) };
   }
 
   async approve(
@@ -335,14 +357,14 @@ export class StaffRegistrationService {
       await new D1AtomicWriter(this.db).commit([
         this.reviewReceiptGuard(requestId, "REJECT", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),
         this.db.prepare(`UPDATE workforce_staff_registration_requests SET
-          status='REJECTED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,rejection_reason=?,version=version+1
-          WHERE id=? AND status='PENDING'`).bind(at, principal.userId, reason, requestId),
+          status='REJECTED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,rejection_reason='REJECTED_BY_AUTHORIZED_REVIEWER',version=version+1
+          WHERE id=? AND status='PENDING'`).bind(at, principal.userId, requestId),
         new AuditRepository(this.db).prepareAppend(createAuditEvent(
           context,
           "WORKFORCE_STAFF_REGISTRATION_REJECTED",
           "workforce_staff_registration_request",
           requestId,
-          { reason },
+          { status: "REJECTED" },
           { type: "user", id: principal.userId },
           at,
         )),
@@ -540,28 +562,38 @@ async function finalizeRegistrationUpload(
   ]);
 }
 
-async function cleanupRegistrationReservation(db: D1Database, bucket: R2Bucket, requestId: string, frontObjectKey: string, backObjectKey: string): Promise<void> {
+async function registrationUploadState(db: D1Database, requestId: string): Promise<{ status: "UPLOADING" | "FINALIZED" | "ABORTED" | "CLEANUP_REQUIRED"; frontObjectKey: string; backObjectKey: string; requestExists: boolean }> {
+  try {
+    const row = await db.prepare(`SELECT u.status,u.front_object_key,u.back_object_key,
+      EXISTS(SELECT 1 FROM workforce_staff_registration_requests r WHERE r.id=u.registration_request_id) request_exists
+      FROM workforce_staff_registration_upload_reservations u WHERE u.registration_request_id=?`).bind(requestId)
+      .first<{ status: "UPLOADING" | "FINALIZED" | "ABORTED" | "CLEANUP_REQUIRED"; front_object_key: string; back_object_key: string; request_exists: number }>();
+    if (!row) fail(ErrorCode.DatabaseUnavailable, "Staff registration upload reservation is unavailable", 503, "infrastructure");
+    return { status: row.status, frontObjectKey: row.front_object_key, backObjectKey: row.back_object_key, requestExists: row.request_exists === 1 };
+  } catch (cause) {
+    if (cause instanceof DomainError) throw cause;
+    fail(ErrorCode.DatabaseUnavailable, "Staff registration upload state is unavailable", 503, "infrastructure", cause);
+  }
+}
+
+async function cleanupRegistrationReservation(db: D1Database, bucket: R2Bucket, requestId: string): Promise<"FINALIZED" | "ABORTED" | "CLEANUP_REQUIRED"> {
+  let state = await registrationUploadState(db, requestId);
+  if (state.requestExists || state.status === "FINALIZED") return "FINALIZED";
+  if (state.status === "ABORTED") return "ABORTED";
   const markedAt = new Date().toISOString();
-  try {
-    await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='CLEANUP_REQUIRED',updated_at=?
-      WHERE registration_request_id=? AND status='UPLOADING'`).bind(markedAt, requestId).run();
-  } catch {
-    // The durable reservation still retains the exact object keys for later cleanup.
-  }
-  const deleted = await Promise.allSettled([bucket.delete(frontObjectKey), bucket.delete(backObjectKey)]);
-  const allDeleted = deleted.every((result) => result.status === 'fulfilled');
-  const completedAt = new Date().toISOString();
-  try {
-    if (allDeleted) {
-      await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='ABORTED',updated_at=?
-        WHERE registration_request_id=? AND status IN ('UPLOADING','CLEANUP_REQUIRED')`).bind(completedAt, requestId).run();
-    } else {
-      await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='CLEANUP_REQUIRED',updated_at=?
-        WHERE registration_request_id=? AND status IN ('UPLOADING','CLEANUP_REQUIRED')`).bind(completedAt, requestId).run();
-    }
-  } catch {
-    // Preserve the last durable reservation state when a cleanup-state update is unavailable.
-  }
+  await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='CLEANUP_REQUIRED',updated_at=?
+    WHERE registration_request_id=? AND status IN ('UPLOADING','CLEANUP_REQUIRED')
+      AND NOT EXISTS (SELECT 1 FROM workforce_staff_registration_requests WHERE id=?)`).bind(markedAt, requestId, requestId).run();
+  state = await registrationUploadState(db, requestId);
+  if (state.requestExists || state.status === "FINALIZED") return "FINALIZED";
+  if (state.status !== "CLEANUP_REQUIRED") fail(ErrorCode.DatabaseUnavailable, "Staff registration cleanup state could not be secured", 503, "infrastructure");
+  const deleted = await Promise.allSettled([bucket.delete(state.frontObjectKey), bucket.delete(state.backObjectKey)]);
+  if (!deleted.every((result) => result.status === "fulfilled")) return "CLEANUP_REQUIRED";
+  await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='ABORTED',updated_at=?
+    WHERE registration_request_id=? AND status='CLEANUP_REQUIRED'
+      AND NOT EXISTS (SELECT 1 FROM workforce_staff_registration_requests WHERE id=?)`).bind(new Date().toISOString(), requestId, requestId).run();
+  state = await registrationUploadState(db, requestId);
+  return state.requestExists || state.status === "FINALIZED" ? "FINALIZED" : state.status === "ABORTED" ? "ABORTED" : "CLEANUP_REQUIRED";
 }
 
 function registrationDocumentObjectKey(requestId: string, documentId: string, side: "front" | "back", mimeType: StaffRegistrationDocumentInput["mimeType"]): string {
