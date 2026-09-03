@@ -545,7 +545,9 @@ async function cleanupRegistrationReservation(db: D1Database, bucket: R2Bucket, 
   try {
     await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='CLEANUP_REQUIRED',updated_at=?
       WHERE registration_request_id=? AND status='UPLOADING'`).bind(markedAt, requestId).run();
-  } catch {}
+  } catch {
+    // The durable reservation still retains the exact object keys for later cleanup.
+  }
   const deleted = await Promise.allSettled([bucket.delete(frontObjectKey), bucket.delete(backObjectKey)]);
   const allDeleted = deleted.every((result) => result.status === 'fulfilled');
   const completedAt = new Date().toISOString();
@@ -557,7 +559,9 @@ async function cleanupRegistrationReservation(db: D1Database, bucket: R2Bucket, 
       await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='CLEANUP_REQUIRED',updated_at=?
         WHERE registration_request_id=? AND status IN ('UPLOADING','CLEANUP_REQUIRED')`).bind(completedAt, requestId).run();
     }
-  } catch {}
+  } catch {
+    // Preserve the last durable reservation state when a cleanup-state update is unavailable.
+  }
 }
 
 function registrationDocumentObjectKey(requestId: string, documentId: string, side: "front" | "back", mimeType: StaffRegistrationDocumentInput["mimeType"]): string {

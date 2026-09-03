@@ -156,7 +156,7 @@ describe("WFM-ONB staff self-registration", () => {
         firstObjectKey = key;
         return env.STAFF_DOCUMENTS.put(key, body, options);
       },
-      async delete() { throw new Error("simulated cleanup failure"); },
+      delete() { return Promise.reject(new Error("simulated cleanup failure")); },
     } as unknown as R2Bucket;
     const service = new StaffRegistrationService(db, TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, bucket);
     await expect(service.submitPublic(publicContext(), submission("Cleanup Required", uniqueEmail("cleanup-required"))))
@@ -290,7 +290,7 @@ function submission(displayLabel: string, email: string, mobile = "0900000000") 
 function registration() { return new StaffRegistrationService(db, TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS); }
 function publicContext() { return asPublicAnonymousRequestContext(createRequestContext("development")); }
 function contextFor(principal: AccessPrincipal): RequestContext {
-  return { ...createRequestContext("development"), actor: { actorType: "user", actorId: principal.userId, subject: principal.externalSubject, email: principal.email } } as RequestContext;
+  return { ...createRequestContext("development"), actor: { actorType: "user", actorId: principal.userId, subject: principal.externalSubject, email: principal.email } };
 }
 function failFinalBatch(database: D1Database): D1Database {
   return {
