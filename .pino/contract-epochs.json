@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 32,
+      "epoch": 33,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -104,6 +104,42 @@
         {
           "repo": "pino-core",
           "prefix": "scripts/release-plan.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/independent-pre-main-audit.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/independent-pre-main-audit.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/independent-pre-main-audit.node-test.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "docs/independent-pre-main-audit.md"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/verify-codex-audit-only.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/codex-audit-boundary.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/codex-reviewer-launcher.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/contracts/pre-main-audit-result-v2.schema.json"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "tools/codex-control-plane-runner/"
         }
       ]
     },

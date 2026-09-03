@@ -40,5 +40,75 @@
     "dependencyReadyBoost": 15,
     "foreignCarePenalty": 200,
     "dependencyBlockedPenalty": 150
+  },
+  "independentPreMainAudit": {
+    "protocol": "PROVIDER_NEUTRAL",
+    "reviewerRequirement": "FRESH_NON_AUTHOR",
+    "automatedDefaultAdapter": "CODEX",
+    "manualFallback": "FRESH_INDEPENDENT_REVIEW",
+    "adapters": {
+      "CODEX": {
+        "allowedPurpose": "INDEPENDENT_PRE_MAIN_AUDIT_ONLY",
+        "allowedInvoker": "scripts/independent-pre-main-audit.mjs",
+        "builderUse": "DENY",
+        "fixerUse": "DENY",
+        "controlTowerUse": "DENY",
+        "releaseUse": "DENY",
+        "unavailableFallback": "MANUAL_INDEPENDENT_AUDIT"
+      }
+    },
+    "automatedReviewerTrust": {
+      "orchestratorRepository": "vmtct/pino-core",
+      "orchestratorRemoteTransport": "EXACT_GITHUB_COM_ONLY",
+      "orchestratorSource": "EXACT_CORE_AUTHORITY_MAIN",
+      "requireCleanOrchestratorWorktree": true,
+      "requireOrchestratorHeadEqualsAuthoritySha": true,
+      "recheckOrchestratorTrustAfterReview": true,
+      "processWorkspace": "CANONICAL_AUTHORITY_NEUTRAL",
+      "instructionSource": "EXACT_CORE_AUTHORITY_AGENTS",
+      "candidateInstructionFiles": "UNTRUSTED_REVIEW_DATA",
+      "candidateMount": "READ_ONLY",
+      "verifyInstructionWorkspaceUntampered": true
+    },
+    "manualReviewerTrust": {
+      "githubComment": {
+        "binding": "EXPLICIT_GITHUB_LOGIN",
+        "requireNonPrAuthor": true,
+        "allowedAuthorAssociations": [
+          "OWNER",
+          "MEMBER",
+          "COLLABORATOR"
+        ],
+        "holdDominatesSameContext": true,
+        "acceptedHoldPersistence": "APPEND_ONLY_COMMIT_STATUS",
+        "requireNonCandidateAuthors": true,
+        "requireResolvedCandidateAuthors": true
+      },
+      "localResultFile": {
+        "authoritative": false
+      }
+    },
+    "runnerMergeAuthority": "DENY",
+    "callerAssertedExecutionAuthority": "DENY",
+    "exactHeadCiRequired": true,
+    "onlineTargetBase": "LIVE_MAIN_ONLY",
+    "builderMergeAuthority": "DENY",
+    "developmentReviewAuthority": "NON_AUTHORITATIVE_ONLY",
+    "codexHardLimit": {
+      "implementation": "DENY",
+      "bugFix": "DENY",
+      "findingFix": "DENY",
+      "reconcile": "DENY",
+      "restackOrRebase": "DENY",
+      "evidenceEdit": "DENY",
+      "mergeOrchestration": "DENY",
+      "release": "DENY",
+      "independentPreMainReview": "ALLOW"
+    },
+    "exactHeadCiWorkflowByRepository": {
+      "pino-core": ".github/workflows/ci.yml",
+      "pino-team-os": ".github/workflows/pr-validation.yml",
+      "pino-web": ".github/workflows/ci.yml"
+    }
   }
 }
