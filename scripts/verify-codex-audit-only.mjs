@@ -23,8 +23,12 @@ function inspect(path) {
   const dot = relativePath.lastIndexOf(".");
   const extension = dot < 0 ? "" : relativePath.slice(dot).toLowerCase();
   const content = readFileSync(path, "utf8");
-  if (!executableExtensions.has(extension) && !content.startsWith("#!")) return;
-  for (const violation of findCodexInvocationViolations(relativePath, content)) violations.push(`${relativePath}: ${violation}`);
+  const knownExecutable = executableExtensions.has(extension) || content.startsWith("#!");
+  const suspiciousUnknown = !knownExecutable && /(?:ProcessBuilder|Runtime\.getRuntime\(\)\.exec|exec\.Command|Command::new|System\.Diagnostics\.Process|WScript\.Shell|ProcessStartInfo)/i.test(content);
+  if (!knownExecutable && !suspiciousUnknown) return;
+  const found = findCodexInvocationViolations(relativePath, content);
+  for (const violation of found) violations.push(`${relativePath}: ${violation}`);
+  if (suspiciousUnknown && found.length === 0) violations.push(`${relativePath}: Unknown executable/build surface contains process capability and is denied by default`);
 }
 
 function walk(path) {

@@ -342,10 +342,6 @@ export function durableHoldStatusContext(expected) {
   return `pino/pre-main-hold/${String(context.passKind).toLowerCase()}/${digest.slice(0, 32)}`;
 }
 
-export function durableHoldCandidateContext(context) {
-  return `pino/pre-main-hold/${String(context.passKind).toLowerCase()}/candidate`;
-}
-
 export function buildDurableHoldStatus(expected, result) {
   if (result?.verdict !== "HOLD") throw new Error("Only accepted HOLD results may create durable HOLD status anchors");
   const p0 = Number.isInteger(result.p0) && result.p0 >= 0 ? result.p0 : 0;
@@ -354,7 +350,7 @@ export function buildDurableHoldStatus(expected, result) {
   const reviewer = normalizeGitHubLogin(result.githubAuthor) ?? (String(result.reviewer ?? "unknown").trim().replace(/\s+/g, "_").slice(0, 32) || "unknown");
   return {
     state: "failure",
-    context: durableHoldCandidateContext(expected),
+    context: durableHoldStatusContext(expected),
     description: `${DURABLE_HOLD_STATUS_MARKER} p0=${p0} p1=${p1} comment=${commentId || "n/a"} reviewer=${reviewer}`,
     target_url: result.githubUrl ?? null,
   };
@@ -371,7 +367,7 @@ export function collectDurableGitHubHoldResults(statuses, expectedContexts, { tr
       const context = String(status?.context ?? "");
       let creator = null;
       try { creator = normalizeGitHubLogin(status?.creator?.login); } catch { creator = null; }
-      return (context === statusContext || context === durableHoldCandidateContext(expected))
+      return context === statusContext
         && creator?.toLowerCase() === trustedCreator.toLowerCase()
         && ["failure", "error"].includes(state)
         && String(status?.description ?? "").startsWith(DURABLE_HOLD_STATUS_MARKER);
