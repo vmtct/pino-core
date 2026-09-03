@@ -70,6 +70,16 @@ test("risk inference cannot under-tier canonical audit and delivery governance",
   ]) assert.equal(inferAuditRisk([path]), "CRITICAL", path);
 });
 
+test("Codex output schema gives every declared field an explicit JSON type", () => {
+  const schema = JSON.parse(readFileSync(new URL("./contracts/pre-main-audit-result-v2.schema.json", import.meta.url), "utf8"));
+  for (const [name, property] of Object.entries(schema.properties)) {
+    assert.equal(typeof property.type, "string", `${name} must declare an explicit type`);
+  }
+  for (const [name, property] of Object.entries(schema.properties.findings.items.properties)) {
+    assert.equal(typeof property.type, "string", `finding.${name} must declare an explicit type`);
+  }
+});
+
 const canonicalAuditContext = Object.freeze({
   candidateSha: "a".repeat(40),
   mainSha: "b".repeat(40),
