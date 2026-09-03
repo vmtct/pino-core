@@ -10,13 +10,12 @@ permissions:
   pull-requests: read
   issues: write
 
-concurrency:
-  group: pino-core-production
-  cancel-in-progress: false
-
 jobs:
   release:
     if: github.event.issue.title == '[GPT] Train2 WFM-ONB Core production release' && github.event.issue.user.login == 'vmtct'
+    concurrency:
+      group: pino-core-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -24,6 +23,10 @@ jobs:
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       ISSUE_BODY: ${{ github.event.issue.body }}
       PROD_BASE: e9949c3da0106ad0973fff8fc8ae71d7fd68a135
+      PROD_BASE_VERSION: df9361e3-e81c-4a07-adcf-425526c6d398
+      TEAM_PROD_BASE_VERSION: 9ac1057c-ade0-43ca-8a19-26dd0ece200c
+      EVIDENCE_BODY_SHA256: d45ea8d23326a4e7e1efcc10acb50a74a0307a88a787892d906e8c877c1964e6
+      CANDIDATE_CI_RUN_ID: "33626003767"
       TARGET_SHA: 840fed2f548f9b08db914bd3086b43a7b150283e
       EVIDENCE_ISSUE: "486"
       CORE_WORKER: pino-core
@@ -56,6 +59,8 @@ jobs:
           evidence_meta="$(gh api "/repos/${GITHUB_REPOSITORY}/issues/${EVIDENCE_ISSUE}")" || reject "Cannot read staging evidence."
           [ "$(jq -r '.user.login' <<<"$evidence_meta")" = "vmtct" ] || reject "Staging evidence was not opened by Founder."
           evidence_body="$(jq -r '.body // ""' <<<"$evidence_meta")"
+          evidence_hash="$(printf '%s' "$evidence_body" | sha256sum | awk '{print $1}')"
+          [ "$evidence_hash" = "$EVIDENCE_BODY_SHA256" ] || reject "Staging evidence body changed after freeze."
           grep -Fq 'STATUS: FULL_STAGING_E2E_PASS' <<<"$evidence_body" || reject "FULL staging E2E PASS is absent."
           grep -Fq "CORE_SHA: ${TARGET_SHA}" <<<"$evidence_body" || reject "Evidence does not bind exact Core SHA."
           grep -Fq 'TEAM_SHA: 194f558aff4da3707e20ebea102b8559db61033f' <<<"$evidence_body" || reject "Evidence does not bind exact Team pair."
@@ -83,8 +88,8 @@ jobs:
           [ "$actual" = "$expected" ] || reject "Candidate file allowlist drifted."
           jq -e '[.files[].filename | select(startswith("migrations/"))] | length == 0' <<<"$compare" >/dev/null || reject "Train 2 candidate unexpectedly contains a migration."
 
-          runs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${TARGET_SHA}&event=pull_request&status=completed&per_page=50")" || reject "Cannot read exact-head CI evidence."
-          jq -e --arg sha "$TARGET_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .conclusion=="success")] | length >= 1' <<<"$runs" >/dev/null || reject "No successful exact-head CI exists for candidate."
+          run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CANDIDATE_CI_RUN_ID}")" || reject "Cannot read frozen exact-head CI evidence."
+          jq -e --arg sha "$TARGET_SHA" '.head_sha==$sha and .conclusion=="success" and .event=="pull_request" and .path==".github/workflows/ci.yml"' <<<"$run" >/dev/null || reject "Frozen exact-head CI evidence no longer matches candidate/workflow."
           echo "candidate_sha=$candidate" >> "$GITHUB_OUTPUT"
 
       - name: Check out exact immutable candidate
@@ -140,6 +145,7 @@ jobs:
           team_deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${TEAM_WORKER}/deployments" "${auth[@]}")" || fail "Cannot inspect current Team dependency."
           team_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$team_deployments" | head -1)"
           [ -n "$team_version" ] || fail "Cannot resolve current Team dependency version."
+          [ "$team_version" = "$TEAM_PROD_BASE_VERSION" ] || fail "Team active version drifted from frozen Train 1 baseline: ${team_version:-unknown}."
           team_detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${TEAM_WORKER}/versions/${team_version}" "${auth[@]}")" || fail "Cannot inspect current Team dependency version."
           team_message="$(jq -r '.result.annotations["workers/message"] // empty' <<<"$team_detail")"
           [ "$team_message" = "Train1 PLT-TOS BO production ${TEAM_PROD_BASE}" ] || fail "Team drifted from reviewed Train 1 base before Core rollout: ${team_message:-unknown}."
@@ -147,23 +153,15 @@ jobs:
           deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot inspect current Core deployment."
           old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$deployments" | head -1)"
           [ -n "$old_version" ] || fail "Cannot resolve active Core version."
+          [ "$old_version" = "$PROD_BASE_VERSION" ] || fail "Active Core version drifted from frozen production baseline: ${old_version:-unknown}."
           old_detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/versions/${old_version}" "${auth[@]}")" || fail "Cannot inspect active Core version."
           old_message="$(jq -r '.result.annotations["workers/message"] // empty' <<<"$old_detail")"
-          if [ "$old_message" = "$release_message" ]; then
-            for binding in DB PARENT_PIN_PEPPER STAFF_PIN_PEPPER ZALO_APP_ID; do
-              jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$old_detail" >/dev/null || fail "Already-active candidate lost binding ${binding}."
-            done
-            for handler in BoAccessControlPlane StaffPinControlPlane WorkforceControlPlane TosLearningControlPlane; do
-              jq -e --arg h "$handler" '[.result.resources.script.named_handlers[]?.name] | index($h) != null' <<<"$old_detail" >/dev/null || fail "Already-active candidate lost entrypoint ${handler}."
-            done
-            echo "already_active=true" >> "$GITHUB_OUTPUT"
-            echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
-            echo "version_id=$old_version" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          [ "$old_message" = "Core production ${PROD_BASE}" ] || fail "Active Core drifted from reviewed production base: ${old_message:-unknown}."
+
+          [ "$old_message" = "Core production ${PROD_BASE}" ] || fail "Active Core annotation drifted from frozen production base: ${old_message:-unknown}."
+          jq -e --arg db "$PROD_DB_ID" '.result.resources.bindings[]? | select(.name=="DB" and .type=="d1" and ((.database_id // .id // "")==$db))' <<<"$old_detail" >/dev/null || fail "Active Core DB binding is not frozen production D1."
 
           settings="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/settings" "${auth[@]}")" || fail "Cannot inspect Core settings."
+          jq -e --arg db "$PROD_DB_ID" '.result.bindings[]? | select(.name=="DB" and .type=="d1" and ((.database_id // .id // "")==$db))' <<<"$settings" >/dev/null || fail "Production settings DB binding is not frozen production D1."
           for binding in DB PARENT_PIN_PEPPER STAFF_PIN_PEPPER ZALO_APP_ID; do
             jq -e --arg b "$binding" '[.result.bindings[]?.name] | index($b) != null' <<<"$settings" >/dev/null || fail "Required binding ${binding} is absent before rollout."
           done
@@ -179,19 +177,20 @@ jobs:
           version_id="$(jq -r 'select(.type=="version-upload") | .version_id // empty' "$upload" | tail -1)"
           [ -n "$version_id" ] || fail "Candidate upload returned no version ID."
           detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/versions/${version_id}" "${auth[@]}")" || fail "Cannot inspect uploaded candidate."
+          jq -e --arg db "$PROD_DB_ID" '.result.resources.bindings[]? | select(.name=="DB" and .type=="d1" and ((.database_id // .id // "")==$db))' <<<"$detail" >/dev/null || fail "Uploaded candidate DB binding is not frozen production D1."
           for binding in DB PARENT_PIN_PEPPER STAFF_PIN_PEPPER ZALO_APP_ID; do
             jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$detail" >/dev/null || fail "Uploaded candidate lost binding ${binding}."
           done
           for handler in BoAccessControlPlane StaffPinControlPlane WorkforceControlPlane TosLearningControlPlane; do
             jq -e --arg h "$handler" '[.result.resources.script.named_handlers[]?.name] | index($h) != null' <<<"$detail" >/dev/null || fail "Uploaded candidate lost entrypoint ${handler}."
           done
-          jq -r '[.result.resources.bindings[]?.name] | sort | unique | .[]' <<<"$old_detail" > "$RUNNER_TEMP/old-bindings.txt"
-          jq -r '[.result.resources.bindings[]?.name] | sort | unique | .[]' <<<"$detail" > "$RUNNER_TEMP/new-bindings.txt"
-          diff -u "$RUNNER_TEMP/old-bindings.txt" "$RUNNER_TEMP/new-bindings.txt" || fail "Uploaded candidate binding-name set drifted from current production."
+          jq -cS '.result.resources.bindings | sort_by(.name)' <<<"$old_detail" > "$RUNNER_TEMP/old-bindings.json"
+          jq -cS '.result.resources.bindings | sort_by(.name)' <<<"$detail" > "$RUNNER_TEMP/new-bindings.json"
+          diff -u "$RUNNER_TEMP/old-bindings.json" "$RUNNER_TEMP/new-bindings.json" || fail "Uploaded candidate binding targets/config drifted from frozen production version."
           after_upload="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot verify no-traffic upload."
           still_active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$after_upload" | head -1)"
           [ "$still_active" = "$old_version" ] || fail "Core traffic changed during version upload."
-          echo "already_active=false" >> "$GITHUB_OUTPUT"
+
           echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
           echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
 
@@ -202,7 +201,7 @@ jobs:
           D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
           OLD_VERSION: ${{ steps.preflight.outputs.old_version }}
           TARGET_VERSION: ${{ steps.preflight.outputs.version_id }}
-          ALREADY_ACTIVE: ${{ steps.preflight.outputs.already_active }}
+
         shell: bash
         run: |
           set -euo pipefail
@@ -225,17 +224,16 @@ jobs:
           }
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "CLOUDFLARE_API_TOKEN unavailable."
 
-          if [ "$ALREADY_ACTIVE" != "true" ]; then
-            before_promote="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot revalidate Core serving state before promotion."
-            before_active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$before_promote" | head -1)"
-            [ "$before_active" = "$OLD_VERSION" ] || fail "Core serving state changed after preflight; refusing stale promotion."
-            serving_changed=1
-            WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/train2-core-deploy.ndjson" npx wrangler versions deploy "${TARGET_VERSION}@100%" --env production -y >/dev/null || fail "Exact Core candidate traffic promotion failed."
-          fi
+          before_promote="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot revalidate Core serving state before promotion."
+          before_active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$before_promote" | head -1)"
+          [ "$before_active" = "$PROD_BASE_VERSION" ] || fail "Core serving state changed after preflight; refusing stale promotion."
+          serving_changed=1
+          WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/train2-core-deploy.ndjson" npx wrangler versions deploy "${TARGET_VERSION}@100%" --env production -y >/dev/null || fail "Exact Core candidate traffic promotion failed."
           current="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot verify post-promotion Core traffic."
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$current" | head -1)"
           [ "$active" = "$TARGET_VERSION" ] || fail "Exact Train 2 Core version is not active at 100%."
           detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/versions/${active}" "${auth[@]}")" || fail "Cannot inspect active Core candidate."
+          jq -e --arg db "$PROD_DB_ID" '.result.resources.bindings[]? | select(.name=="DB" and .type=="d1" and ((.database_id // .id // "")==$db))' <<<"$detail" >/dev/null || fail "Active candidate DB binding is not frozen production D1."
           [ "$(jq -r '.result.annotations["workers/message"] // empty' <<<"$detail")" = "Train2 WFM-ONB Core production ${TARGET_SHA} base ${PROD_BASE}" ] || fail "Active Core annotation does not bind exact candidate."
           for binding in DB PARENT_PIN_PEPPER STAFF_PIN_PEPPER ZALO_APP_ID; do
             jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$detail" >/dev/null || fail "Active candidate lost binding ${binding}."
@@ -257,6 +255,7 @@ jobs:
           jq -e '.success==true and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].results[0].name=="0059_workforce_staff_pin_rotation.sql"' <<<"$d1_body" >/dev/null || fail "Production D1 migration head changed during Core rollout."
           team_after="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${TEAM_WORKER}/deployments" "${auth[@]}")" || fail "Cannot re-check Team dependency after Core rollout."
           team_after_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$team_after" | head -1)"
+          [ "$team_after_version" = "$TEAM_PROD_BASE_VERSION" ] || fail "Team serving version changed during Core rollout: ${team_after_version:-unknown}."
           team_after_detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${TEAM_WORKER}/versions/${team_after_version}" "${auth[@]}")" || fail "Cannot inspect Team dependency after Core rollout."
           team_after_message="$(jq -r '.result.annotations["workers/message"] // empty' <<<"$team_after_detail")"
           [ "$team_after_message" = "Train1 PLT-TOS BO production ${TEAM_PROD_BASE}" ] || fail "Team serving state changed during Core rollout: ${team_after_message:-unknown}."
