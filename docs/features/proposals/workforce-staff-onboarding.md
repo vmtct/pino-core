@@ -47,6 +47,8 @@ Approved flow and invariants:
 
 Canonical audit events for this extension are `WORKFORCE_STAFF_REGISTRATION_INTAKE_TOGGLED`, `WORKFORCE_STAFF_REGISTRATION_SUBMITTED`, `WORKFORCE_STAFF_REGISTRATION_APPROVED`, and `WORKFORCE_STAFF_REGISTRATION_REJECTED`. Toggle/review events identify the authenticated actor and request/registration IDs but never raw CCCD, bank data, encryption material, private document bytes, or temporary PINs.
 
+Protected mutations are transaction-bound. A toggle change commits the settings row/version change and `WORKFORCE_STAFF_REGISTRATION_INTAKE_TOGGLED` audit in one D1 atomic transaction or neither commits. Approval commits the PENDING→APPROVED transition, Staff/Access/identity/assignments/PIN-credential graph, all domain/aggregate audits, and durable review replay receipt in one D1 atomic transaction; rejection commits the PENDING→REJECTED transition, rejection audit, and durable replay receipt in one D1 atomic transaction. Any stale guard, authorization failure, receipt conflict, audit-write failure, or graph-write failure aborts the whole protected mutation. The one-time temporary PIN is returned only after the winning approval transaction commits and is never persisted in replay evidence.
+
 #### Lifecycle and cross-store consistency
 
 The externally meaningful lifecycle is `PENDING -> APPROVED | REJECTED`. Before `PENDING` exists, implementation must use a **durable technical upload reservation** in D1; `UPLOADING`, `ABORTED`, and `CLEANUP_REQUIRED` are technical consistency states only and must not be presented as accepted registration state.
@@ -70,7 +72,7 @@ A public retry for an already-pending normalized email returns the same generic 
 
 #### Acceptance additions
 
-Implementation evidence must cover: anonymous submission creates no Staff/Access state; OFF-by-default and direct-submit rejection; toggle permission denial; approval scope re-authorization; rejection creates no Staff/Access graph; exact-version OFF race during R2 upload/finalization; partial upload cleanup; cleanup-required tracking when R2 deletion fails; no plaintext sensitive data or caller-controlled filenames in D1/audit/replay/log projections; AES-GCM nonce uniqueness/AAD/tag/key-derivation behavior; duplicate-email non-enumeration; encryption-key missing/invalid failure; approval replay without temporary-PIN redisclosure; and migration portability for the upload-reservation + intake schema.
+Implementation evidence must cover: anonymous submission creates no Staff/Access state; OFF-by-default and direct-submit rejection; toggle permission denial; approval scope re-authorization; rejection creates no Staff/Access graph; exact-version OFF race during R2 upload/finalization; partial upload cleanup; cleanup-required tracking when R2 deletion fails; no plaintext sensitive data or caller-controlled filenames in D1/audit/replay/log projections; AES-GCM nonce uniqueness/AAD/tag/key-derivation behavior; duplicate-email non-enumeration; encryption-key missing/invalid failure; toggle state/audit rollback; approval/rejection state+audit+receipt atomic rollback; approval replay without temporary-PIN redisclosure; and migration portability for the upload-reservation + intake schema.
 
 ## Bounded Staff PIN reset extension — 2026-09-02
 
