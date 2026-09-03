@@ -4,7 +4,7 @@ Status: operational implementation guide subordinate to the canonical Founder de
 
 ## Purpose
 
-A material implementation must not use the builder's own reasoning context as its PRE-MAIN authority. The builder ends at `DEV_HANDOFF_READY`; the authoritative PRE-MAIN review is orchestrated by GPT under `PLT-MERGE` over an immutable candidate after current-main reconciliation.
+A material implementation must not use the implementation author's own reasoning context as its PRE-MAIN authority. The authoritative PRE-MAIN review uses a fresh independent reviewer over an immutable candidate and current canonical authority, as required by the Founder delivery-entry contract.
 
 The canonical requirement is provider-neutral: a fresh independent reviewer over immutable evidence. The current automated default adapter is Codex CLI. Codex is restricted to the reviewer process itself: it must not implement, fix bugs/findings, reconcile or restack branches, edit evidence, orchestrate merges, or perform release work. Codex is transport, not audit authority; an equivalent fresh ChatGPT, human, or future reviewer adapter is valid when it satisfies the same evidence contract.
 
@@ -13,46 +13,29 @@ Independence means **fresh context + separate reviewer role + immutable candidat
 ## Canonical flow
 
 ```text
-IMPLEMENT
-  -> local verification
-  -> push immutable candidate SHA
-  -> exact-head CI
-  -> DEV_HANDOFF_READY -> builder stops
-  -> GPT Merge Tower refreshes current main + reconciles candidate
-  -> exact candidate CI in reconciled context
-  -> fresh independent PRE-MAIN audit (`--reviewer AUTO` by default)
-  -> AUTO currently tries the Codex adapter first
-  -> if the automated adapter is unavailable: exact-context fresh-review handoff
-  -> reproduce/disprove any P0/P1 candidate
-  -> fix -> new SHA -> fresh independent audit loop when required
-  -> final exact PLT-ENTRY + live drift recheck
-  -> existing merge gate
+IMPLEMENT -> local verification -> immutable pushed candidate -> exact-head CI
+  -> current-main / PLT-ENTRY reconciliation
+  -> fresh independent PRE-MAIN audit
+  -> reproduce or disprove P0/P1 findings
+  -> new SHA and fresh audit when material context changes
+  -> caller rechecks live head/main/CI before any merge decision
 ```
 
 Green CI is necessary evidence but answers a different question. CI asks whether automated checks pass. Independent audit asks whether correctness, security, authority, or approved-contract holes remain that current tests did not catch.
 
-## Merge Tower ownership
+## External orchestration boundary
 
-When a GPT implementation session reaches `DEV_HANDOFF_READY`, it MUST stop. It may run non-authoritative development review for defect discovery, but it MUST NOT create or claim authoritative PRE-MAIN evidence.
+The audit runner produces independent exact-context review evidence; it does not grant or authenticate merge authority. The caller is responsible for current-main reconciliation before review and for rechecking live PR head, target `main`, Core authority `main`, and exact-head CI before using a PASS in any merge decision.
 
-The GPT Merge Tower session/process:
-
-1. refreshes canonical target `main` and runs the exact PLT-ENTRY/drift gate;
-2. reconciles relevant drift before review and binds the resulting immutable candidate SHA;
-3. verifies the candidate worktree is clean and pushed and requires exact candidate CI from the canonical workflow identity/path configured by current Core authority, bound to the exact open PR and audited `main` SHA;
-4. from a **separate clean canonical `pino-core` checkout at current `origin/main`**, invokes `npm run audit:pre-main -- --feature <Feature-Code> --project <Project-Code> --worktree <target-worktree>`; the runner rejects caller-asserted merge authority, hard-binds online review to live target main, verifies exact-head CI, and treats the target candidate checkout as review data rather than executable governance root;
-5. invokes Codex only as the fresh independent reviewer; GPT remains the sole implementation/fix/reconcile/orchestration actor;
-6. returns confirmed findings to GPT implementation, which produces a new candidate SHA;
-7. launches a fresh audit when candidate/context changes materially;
-8. rechecks target PR head, target `main`, Core authority `main`, and CI immediately before `MERGE_READY`/merge.
-
-The builder must never replace an unavailable independent reviewer with self-review. In `AUTO` mode the runner currently tries the Codex adapter first. If that adapter reports quota/usage exhaustion or recognized authentication unavailability, the runner emits `MANUAL_AUDIT_REQUIRED` plus exact-context prompts for every required pass. Those prompts must be given to a fresh ChatGPT conversation or another independent human/agent reviewer; the implementation conversation must not answer them. If no fresh independent reviewer can produce valid evidence, the material merge gate remains blocked.
+The implementation author may reproduce or fix findings, but the authoritative PRE-MAIN verdict must come from a fresh reviewer context that did not author the implementation. An unavailable reviewer cannot be replaced by self-review.
 
 ## Orchestrator trust root
 
 Online exact-context audit evidence is executable governance, so the runner cannot trust the candidate copy of itself. The process that executes `scripts/independent-pre-main-audit.mjs` MUST come from a clean canonical Core checkout whose `origin` is an exact supported `github.com` transport for `vmtct/pino-core` (HTTPS or GitHub SSH only), whose `HEAD` equals the captured Core `authoritySha`, and whose `authoritySha` is current canonical `origin/main`. Local/file remotes, lookalike hosts, or URLs that merely contain `github.com/vmtct/pino-core` are rejected. Those conditions are checked before review and the runner trust root is rechecked after review.
 
-Running the command from the candidate branch is therefore untrusted by construction when that branch differs from canonical Core authority. `--offline` and `--allow-unpushed` remain diagnostic modes and may exercise candidate runner code, but they cannot produce merge-eligible exact-context PASS evidence. The runner never authenticates a PLT-MERGE caller; merge authority remains external to the runner. A change that introduces or modifies the audit runner itself must be bootstrapped by a fresh external independent review for that PR; after merge, the new runner becomes eligible to serve as canonical authority for later candidates.
+Running the command from the candidate branch is therefore untrusted by construction when that branch differs from canonical Core authority. `--offline` and `--allow-unpushed` remain diagnostic modes and may exercise candidate runner code, but they cannot produce merge-eligible exact-context PASS evidence. The runner never authenticates a Merge Tower caller; merge authority remains external to the runner. A change that introduces or modifies the audit runner itself must be bootstrapped by a fresh external independent review for that PR; after merge, the new runner becomes eligible to serve as canonical authority for later candidates.
+
+This F0 runner is deliberately not a repository-wide merge coordinator: it does not acquire a merge lock, serialize multiple candidates, grant merge eligibility or perform merge execution. Those are external integration concerns. Its enforced boundary ends at exact-context PRE-MAIN evidence plus post-review drift/tamper checks.
 
 ## Candidate locking
 
@@ -213,7 +196,7 @@ Authoritative PRE-MAIN evidence requires the candidate to be pushed and the exac
 
 `PASS` requires all of the following:
 
-- every selected reviewer result is parseable as an exact-context independent result; for the current Codex adapter, native review output may also be accepted when it has an unambiguous clean/finding signal, while source-code examples inside the transcript are never accepted as verdict markers; PR-comment manual evidence must additionally come from the explicitly bound trusted GitHub reviewer who is neither the PR author nor any candidate commit author; file-only manual evidence is non-authoritative;
+- every selected reviewer result is parseable as an exact-context independent result; for the current Codex adapter, only the schema-bound isolated final JSON result is authoritative; prose/native review output and transcript markers are never accepted as verdict authority; PR-comment manual evidence must additionally come from the explicitly bound trusted GitHub reviewer who is neither the PR author nor any candidate commit author; file-only manual evidence is non-authoritative;
 
 - every configured canonical authority path exists at the exact authority SHA;
 - a fresh exact-worktree PLT-ENTRY result is bound to the candidate and has no unresolved CONTRACT/DESTRUCTIVE/care blocker;

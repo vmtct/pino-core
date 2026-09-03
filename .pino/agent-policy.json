@@ -18,8 +18,7 @@
     "fetchRemote": true,
     "safeDriftMayContinueWithoutSync": true,
     "contractDriftRequiresAgentReconcile": true,
-    "destructiveOrAmbiguousDriftRequiresHuman": true,
-    "builderTerminalState": "DEV_HANDOFF_READY"
+    "destructiveOrAmbiguousDriftRequiresHuman": true
   },
   "sharedPrefixesByRepository": {
     "pino-core": [
@@ -85,7 +84,6 @@
         "unavailableFallback": "MANUAL_INDEPENDENT_AUDIT"
       }
     },
-    "mergeAuthorityOwner": "PLT_MERGE",
     "runnerMergeAuthority": "DENY",
     "callerAssertedExecutionAuthority": "DENY",
     "exactHeadCiRequired": true,

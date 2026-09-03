@@ -1688,41 +1688,6 @@
       "featureKind": "GOVERNANCE"
     },
     {
-      "featureCode": "PLT-MERGE",
-      "featureId": "main-integration-merge-tower",
-      "domain": "PLATFORM",
-      "title": "Main Integration Merge Tower",
-      "specPath": "docs/features/approved/main-integration-merge-tower.md",
-      "supplementalPaths": [],
-      "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "STANDARD_V1",
-      "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": [
-        "docs/features/approved/main-integration-merge-tower.md"
-      ],
-      "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/main-integration-merge-tower-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_IMPLEMENTATION",
-      "dependencies": [
-        {
-          "featureId": "delivery-entry-governance",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        },
-        {
-          "featureId": "cross-project-slice-care-coordination",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        }
-      ],
-      "surfaces": [
-        "pino-core",
-        "pino-team-os",
-        "pino-web"
-      ],
-      "featureKind": "GOVERNANCE",
-      "scopeNote": "Owns DEV_HANDOFF_READY -> current-main reconcile -> authoritative PRE-MAIN audit -> freshness gate -> MERGE_READY/main integration. GPT owns orchestration/reconcile/fixes; Codex is reviewer-only."
-    },
-    {
       "featureCode": "PLT-CARE",
       "featureId": "cross-project-slice-care-coordination",
       "domain": "PLATFORM",

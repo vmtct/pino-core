@@ -85,7 +85,7 @@ const manualResults = parseManualResultSpecs(args.manualResults ?? [], passKinds
 
 const authoritativeRun = !args.offline && !args.allowUnpushed;
 const executionAuthorityFailures = validateAuditExecutionAuthority({ executionAuthority: args.executionAuthority ?? process.env.PINO_PRE_MAIN_EXECUTION_AUTHORITY });
-if (executionAuthorityFailures.length) fail("PRE-MAIN does not accept caller-asserted merge authority; PLT-MERGE ownership is enforced by the external merge-tower workflow, not a CLI credential");
+if (executionAuthorityFailures.length) fail("PRE-MAIN does not accept caller-asserted merge authority; external Merge Tower ownership is enforced outside the audit runner, not a CLI credential");
 const coreRemoteUrl = git(coreRoot, ["remote", "get-url", "origin"], { optional: true });
 const coreRepoFullName = parseGitHubRepoFullName(coreRemoteUrl);
 const coreRunnerHead = git(coreRoot, ["rev-parse", "HEAD"]);
@@ -472,7 +472,7 @@ const report = {
   verdict,
   auditState: manualAudit?.required ? "MANUAL_AUDIT_REQUIRED" : "COMPLETED",
   auditContextTrusted,
-  mergeAuthority: "EXTERNAL_PLT_MERGE_ONLY",
+  mergeAuthority: "NOT_GRANTED_BY_AUDIT",
   featureCode: feature.featureCode,
   featureId: feature.featureId,
   projectCode,

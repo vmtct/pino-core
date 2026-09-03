@@ -32,7 +32,7 @@ import {
 } from "./lib/independent-pre-main-audit.mjs";
 
 test("PRE-MAIN rejects caller-asserted merge authority instead of treating a CLI string as a credential", () => {
-  assert.deepEqual(validateAuditExecutionAuthority({ executionAuthority: "PLT_MERGE" }), ["CALLER_ASSERTED_PRE_MAIN_AUTHORITY_UNSUPPORTED"]);
+  assert.deepEqual(validateAuditExecutionAuthority({ executionAuthority: "caller-claimed-merge-authority" }), ["CALLER_ASSERTED_PRE_MAIN_AUTHORITY_UNSUPPORTED"]);
   assert.deepEqual(validateAuditExecutionAuthority({ executionAuthority: "plt-merge" }), ["CALLER_ASSERTED_PRE_MAIN_AUTHORITY_UNSUPPORTED"]);
   assert.deepEqual(validateAuditExecutionAuthority({ executionAuthority: "" }), []);
   assert.deepEqual(validateAuditExecutionAuthority({}), []);
@@ -400,7 +400,7 @@ test("file-only manual results remain non-authoritative", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
   assert.match(source, /manualResults\.size > 0.*UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT/s);
   assert.match(source, /auditContextTrusted = authoritativeRun[\s\S]*manualResults\.size === 0/);
-  assert.match(source, /mergeAuthority: "EXTERNAL_PLT_MERGE_ONLY"/);
+  assert.match(source, /mergeAuthority: "NOT_GRANTED_BY_AUDIT"/);
   assert.match(source, /--manual-reviewer/);
 });
 
