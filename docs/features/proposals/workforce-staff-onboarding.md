@@ -34,6 +34,44 @@ Approved flow and invariants:
 10. `join.pinohouse.art` is host-bounded to the employee registration page, its public registration API facade, framework assets, and favicon; BO/TOS/Founder surfaces are not reachable from that host.
 11. The intake toggle is an operational abuse kill-switch, not an authentication boundary. Rate limiting/Turnstile may be added as defense in depth without changing Staff/Access authority.
 
+### Self-registration Platform Foundations addendum
+
+#### Authority and permissions
+
+- Anonymous callers may only read intake OPEN/CLOSED state and submit a non-authoritative intake through the bounded Team facade → private `StaffRegistrationControlPlane` binding. They receive no Staff, Access, role, document-read, or review capability.
+- BO pending-list/settings reads require normal BO surface authorization plus `staff.record.view`.
+- Changing the intake toggle requires BO surface authorization plus **both** `staff.record.create` and `access.user.manage`. Job title, Team route visibility, or possession of the public URL is never authorization.
+- Approval requires BO surface authorization, `staff.record.create`, `access.user.manage`, and `access.role.assign` for every requested canonical scope. Founder role assignment remains forbidden.
+- Rejection requires BO surface authorization plus `staff.record.create` and `access.user.manage`; it creates no Staff/Access graph.
+- Core re-authorizes every protected mutation at execution time. No Team-side authorization cache is authoritative.
+
+Canonical audit events for this extension are `WORKFORCE_STAFF_REGISTRATION_INTAKE_TOGGLED`, `WORKFORCE_STAFF_REGISTRATION_SUBMITTED`, `WORKFORCE_STAFF_REGISTRATION_APPROVED`, and `WORKFORCE_STAFF_REGISTRATION_REJECTED`. Toggle/review events identify the authenticated actor and request/registration IDs but never raw CCCD, bank data, encryption material, private document bytes, or temporary PINs.
+
+#### Lifecycle and cross-store consistency
+
+The externally meaningful lifecycle is `PENDING -> APPROVED | REJECTED`. Before `PENDING` exists, implementation must use a **durable technical upload reservation** in D1; `UPLOADING`, `ABORTED`, and `CLEANUP_REQUIRED` are technical consistency states only and must not be presented as accepted registration state.
+
+Submission protocol is fail-closed and version-bound:
+
+1. read the current intake row; absence/OFF rejects immediately; capture the exact settings version;
+2. create a D1 upload reservation with request-scoped random object keys only if the toggle is still `enabled=1` at that exact version; the reservation contains no plaintext CCCD/bank fields;
+3. upload the two validated private CCCD objects to the reserved `STAFF_DOCUMENTS` keys;
+4. finalize in one D1 atomic batch only if the toggle is still `enabled=1` at the same version: create the encrypted `PENDING` request, document metadata, audit evidence, and mark the reservation finalized;
+5. if upload/finalization fails or the toggle version changes, no `PENDING` request may be created. Uploaded objects are deleted and the reservation is marked `ABORTED`; any failed object deletion leaves the exact reserved keys in `CLEANUP_REQUIRED` so a bounded cleanup retry can remove them. Sensitive R2 bytes must never become an untracked orphan.
+
+A public retry for an already-pending normalized email returns the same generic `PENDING` outcome and must not disclose whether the identity previously existed. A request that races an OFF transition fails as CLOSED even if its initial status read was OPEN.
+
+#### Sensitive-data lifecycle and configuration
+
+- The encrypted registration envelope and linked private CCCD objects are retained as canonical Workforce intake evidence across `PENDING`, `APPROVED`, and `REJECTED` until a separately approved retention/deletion policy exists. This extension authorizes **no automatic purge and no raw-sensitive reveal**.
+- Encryption starts at envelope/key version `1`. `STAFF_REGISTRATION_PII_KEY` is deployment secret material, never a committed var. Missing/invalid key material fails closed. Changing key version, re-encryption, or key-retirement semantics requires a separate reviewed technical migration; implementations must not silently reinterpret existing ciphertext.
+- Object MIME/size limits and generic validation errors are enforced before storage. Public errors must not echo CCCD/bank values or enumerate existing Staff/Access identities. CLOSED is generic forbidden; storage/dependency failure is generic unavailable; duplicate/pending retry remains generic `PENDING`.
+- Rate limiting/Turnstile are deployment defense in depth. The Core security boundary remains the OFF-by-default toggle, bounded input/file limits, non-enumerating responses, private storage, and non-authoritative submission semantics.
+
+#### Acceptance additions
+
+Implementation evidence must cover: anonymous submission creates no Staff/Access state; OFF-by-default and direct-submit rejection; toggle permission denial; approval scope re-authorization; rejection creates no Staff/Access graph; exact-version OFF race during R2 upload/finalization; partial upload cleanup; cleanup-required tracking when R2 deletion fails; no plaintext sensitive data in D1/audit/replay/log projections; duplicate-email non-enumeration; encryption-key missing/invalid failure; approval replay without temporary-PIN redisclosure; and migration portability for the upload-reservation + intake schema.
+
 ## Bounded Staff PIN reset extension — 2026-09-02
 
 Founder-approved extension of the existing WFM-ONB credential lifecycle. This reopens the slice from the prior `IMPLEMENTED / STAGING_READY` checkpoint to `PARTIAL / IMPLEMENTING`; the 2026-08-31 staging evidence remains historical evidence for v1 and does not prove this extension.
