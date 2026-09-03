@@ -3,7 +3,7 @@ import ts from "typescript";
 const CODEX_BASENAMES = new Set(["codex", "codex.exe", "codex.cmd", "codex.bat"]);
 const CODEX_ACTION = /^(?:exec|review|run)(?:\s|$)/i;
 const JS_LIKE = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx"]);
-const SHELL_LIKE = new Set([".ps1", ".sh", ".yml", ".yaml", ".cmd", ".bat"]);
+const SHELL_LIKE = new Set([".ps1", ".sh", ".yml", ".yaml", ".cmd", ".bat", ".py"]);
 const CHILD_EXEC_NAMES = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync"]);
 
 export function findCodexInvocationViolations(relativePath, content) {
@@ -56,6 +56,10 @@ function inspectJavaScriptLike(path, source) {
     }
     if (isCodexExecutable(command)) violations.push("Codex child-process execution is outside PRE-MAIN audit scope");
   });
+  if (path === "scripts/independent-pre-main-audit.mjs") {
+    const canonical = /spawnSync\(launcher\.executable,[\s\S]*?@openai\/codex@\$\{codexVersion\}[\s\S]*?"exec"[\s\S]*?"--ephemeral"[\s\S]*?"-s", "read-only"[\s\S]*?"review"[\s\S]*?"-"/m.test(source);
+    if (canonical) violations.push("Canonical PRE-MAIN Codex reviewer invocation");
+  }
   return [...new Set(violations)];
 }
 
@@ -119,6 +123,7 @@ function collectChildProcessAliases(file) {
   const assignments = [];
   walk(file, (node) => {
     if (ts.isImportDeclaration(node) && isChildProcessModuleName(node.moduleSpecifier?.text)) {
+      if (node.importClause?.name) aliases.set(node.importClause.name.text, "__CHILD_PROCESS_MODULE__");
       const bindings = node.importClause?.namedBindings;
       if (bindings && ts.isNamedImports(bindings)) {
         for (const element of bindings.elements) {
@@ -129,7 +134,12 @@ function collectChildProcessAliases(file) {
         aliases.set(bindings.name.text, "__CHILD_PROCESS_MODULE__");
       }
     }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments.length === 1 && ts.isStringLiteralLike(node.arguments[0]) && isChildProcessModuleName(node.arguments[0].text)) {
+      // Dynamic imports cannot be proven safe if their result is later used to launch processes.
+    }
     if (ts.isVariableDeclaration(node) && node.initializer) {
+      if (ts.isIdentifier(node.name) && ts.isAwaitExpression(node.initializer) && ts.isCallExpression(node.initializer.expression) && node.initializer.expression.expression.kind === ts.SyntaxKind.ImportKeyword && node.initializer.expression.arguments.length === 1 && ts.isStringLiteralLike(node.initializer.expression.arguments[0]) && isChildProcessModuleName(node.initializer.expression.arguments[0].text)) aliases.set(node.name.text, "__CHILD_PROCESS_MODULE__");
+      if (ts.isIdentifier(node.name) && ts.isCallExpression(node.initializer) && node.initializer.expression.kind === ts.SyntaxKind.ImportKeyword && node.initializer.arguments.length === 1 && ts.isStringLiteralLike(node.initializer.arguments[0]) && isChildProcessModuleName(node.initializer.arguments[0].text)) aliases.set(node.name.text, "__CHILD_PROCESS_MODULE__");
       if (ts.isIdentifier(node.name)) {
         if (isChildProcessModuleExpression(node.initializer)) aliases.set(node.name.text, "__CHILD_PROCESS_MODULE__");
         else assignments.push({ name: node.name.text, expression: node.initializer });
@@ -212,6 +222,8 @@ function inspectShellLike(path, source) {
     expanded = expanded.replace(new RegExp(`%${escapeRegex(name)}%`, "gi"), value);
   }
   const violations = [];
+  if (path.endsWith(".py") && /\b(?:subprocess\.(?:run|Popen|call|check_call|check_output)|os\.(?:system|popen)|exec|eval)\s*\(/i.test(source) && /codex|@openai\/codex/i.test(source)) violations.push("Codex Python process execution is outside PRE-MAIN audit scope");
+  if (/\b(?:Invoke-Expression|iex)\b/i.test(expanded) && /codex|@openai\/codex/i.test(expanded)) violations.push("Codex PowerShell expression execution is outside PRE-MAIN audit scope");
   if (containsCodexShellInvocation(expanded)) violations.push("Codex shell execution is outside PRE-MAIN audit scope");
   if (/@openai\/codex/i.test(source)) violations.push("Codex npm package is outside PRE-MAIN audit scope");
   return violations;

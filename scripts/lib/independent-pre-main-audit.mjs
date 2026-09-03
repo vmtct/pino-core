@@ -435,7 +435,8 @@ function countTextualFindings(text) {
     if (!line) continue;
 
     const aggregate = line.match(/\b(?<count>\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?<severity>P[01])\s+(?:findings?|issues?|blockers?|defects?|problems?)\s+(?:remain(?:s|ing)?|(?:are\s+)?(?:unresolved|open)|exist)\b/i)
-      ?? line.match(/\b(?<severity>P[01])\s+(?:findings?|issues?|blockers?|defects?|problems?)\s*[:=]\s*(?<count>\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
+      ?? line.match(/\b(?<severity>P[01])\s+(?:findings?|issues?|blockers?|defects?|problems?)\s*[:=]\s*(?<count>\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i)
+      ?? line.match(/\b(?<severity>P[01])\s*=\s*(?<count>\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
     if (aggregate?.groups?.severity) {
       const severity = aggregate.groups.severity.toUpperCase();
       const count = findingCountValue(aggregate.groups.count);
@@ -445,7 +446,7 @@ function countTextualFindings(text) {
     }
     const bracketed = line.match(/\[(P[01])\]/i);
     const lineSeverity = line.match(/^(?:[-*+]\s*|#{1,6}\s*)?(?:\*{1,2})?(P[01])(?:\*{1,2})?(?=(?:\s*[:-]\s*|\s+(?!\/)\S))/i);
-    const inlineSeverity = line.match(/\bunresolved\s+(P[01])\b(?!\s*\/)|\bfinding\s+(P[01])\b(?=\s*[:—-]|\s+\S)|\bseverity\s*:\s*(P[01])\b/i);
+    const inlineSeverity = line.match(/\bunresolved\s+(P[01])\b(?!\s*\/)|\bfinding\s+(P[01])\b(?=\s*[:ÃƒÂ¢Ã¢â€šÂ¬Ã¢â‚¬Â-]|\s+\S)|\bseverity\s*:\s*(P[01])\b/i);
     const predicateSeverity = line.match(/\b(?:is|remains|rated|classified(?:\s+as)?|treated\s+as)\s+(?:still\s+)?(?:an?\s+)?(P[01])\b(?!\s*\/)/i);
     const severity = (bracketed?.[1] ?? lineSeverity?.[1] ?? inlineSeverity?.slice(1).find(Boolean) ?? predicateSeverity?.[1])?.toUpperCase();
     if (severity === "P0") counts.p0 += 1;
