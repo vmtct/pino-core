@@ -127,6 +127,10 @@
         },
         {
           "repo": "pino-core",
+          "prefix": "scripts/lib/codex-audit-boundary.mjs"
+        },
+        {
+          "repo": "pino-core",
           "prefix": "tools/codex-control-plane-runner/"
         }
       ]

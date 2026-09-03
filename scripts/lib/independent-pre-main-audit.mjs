@@ -415,11 +415,33 @@ function parseTaggedJsonLine(line, tag) {
   try { return JSON.parse(match[1]); } catch (error) { throw new Error(`Invalid ${tag}: ${error.message}`); }
 }
 
+const FINDING_COUNT_WORDS = Object.freeze({
+  one: 1, two: 2, three: 3, four: 4, five: 5,
+  six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
+});
+
+function findingCountValue(value) {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (/^\d+$/.test(normalized)) return Number(normalized);
+  return FINDING_COUNT_WORDS[normalized] ?? 1;
+}
+
 function countTextualFindings(text) {
   const counts = { p0: 0, p1: 0 };
+  const aggregateCounts = { p0: 0, p1: 0 };
   for (const rawLine of String(text || "").replace(/\r\n/g, "\n").split("\n")) {
     const line = rawLine.trim();
     if (!line) continue;
+
+    const aggregate = line.match(/\b(?<count>\d+|one|two|three|four|five|six|seven|eight|nine|ten)\s+(?<severity>P[01])\s+(?:findings?|issues?|blockers?|defects?|problems?)\s+(?:remain(?:s|ing)?|(?:are\s+)?(?:unresolved|open)|exist)\b/i)
+      ?? line.match(/\b(?<severity>P[01])\s+(?:findings?|issues?|blockers?|defects?|problems?)\s*[:=]\s*(?<count>\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b/i);
+    if (aggregate?.groups?.severity) {
+      const severity = aggregate.groups.severity.toUpperCase();
+      const count = findingCountValue(aggregate.groups.count);
+      if (severity === "P0") aggregateCounts.p0 = Math.max(aggregateCounts.p0, count);
+      if (severity === "P1") aggregateCounts.p1 = Math.max(aggregateCounts.p1, count);
+      continue;
+    }
     const bracketed = line.match(/\[(P[01])\]/i);
     const lineSeverity = line.match(/^(?:[-*+]\s*|#{1,6}\s*)?(?:\*{1,2})?(P[01])(?:\*{1,2})?(?=(?:\s*[:-]\s*|\s+(?!\/)\S))/i);
     const inlineSeverity = line.match(/\bunresolved\s+(P[01])\b(?!\s*\/)|\bfinding\s+(P[01])\b(?=\s*[:—-]|\s+\S)|\bseverity\s*:\s*(P[01])\b/i);
@@ -428,7 +450,10 @@ function countTextualFindings(text) {
     if (severity === "P0") counts.p0 += 1;
     if (severity === "P1") counts.p1 += 1;
   }
-  return counts;
+  return {
+    p0: Math.max(counts.p0, aggregateCounts.p0),
+    p1: Math.max(counts.p1, aggregateCounts.p1),
+  };
 }
 
 function validateStructuredAuditResult(parsed, reviewerText) {
