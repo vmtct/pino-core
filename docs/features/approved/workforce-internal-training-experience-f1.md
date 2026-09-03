@@ -132,6 +132,18 @@ layout are not Workforce domain truth.
 Checkpoint keys are opaque to Core semantics and are interpreted only within the exact pinned
 experience revision.
 
+## Training Artifact Submission
+
+Some bespoke experiences may require Staff to submit an artifact such as a practice photo. This is Workforce training evidence, not Classroom Diary/Evidence domain truth.
+
+The experience component never uploads directly to arbitrary storage and never sends raw file bytes to Core. A trusted Team host adapter first stores the artifact in an approved media boundary, then Core records `TrainingArtifactSubmission` provenance bound to Staff, assignment, exact ModuleVersion, submission key and media reference.
+
+Review lifecycle is `WAITING_REVIEW -> PASS | RETRY`. Reviewer actor, feedback, timestamps and the exact submitted artifact remain auditable. `RETRY` does not erase the prior attempt; a new submission creates a new attempt/provenance chain.
+
+When an experience declares artifact review as required, `COMPLETION_REQUESTED` must not be accepted until the required submission has `PASS`. The custom UI may visualize the gate, but Core remains authoritative.
+
+Privacy/consent/retention policy remains with the relevant policy/media owners; WFM-TRAIN does not invent eligibility to photograph a learner merely because a training asks for an image.
+
 ## Completion and qualification
 
 A custom experience cannot grant a qualification.

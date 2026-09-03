@@ -79,6 +79,8 @@ If resume checkpoints are persisted, use an additive assignment-scoped table wit
 `(assignment_id, checkpoint_key)` and replay-safe audit. Do not store arbitrary JSON UI snapshots
 unless a later approved use case proves a canonical need.
 
+For artifact-bearing experiences, add `TrainingArtifactSubmission` and review history only after F0 merge/re-entry. Submission rows bind Staff, assignment, exact ModuleVersion, submission key, media reference, attempt, status, reviewer, feedback and timestamps. Raw media bytes do not belong in D1. `RETRY` preserves the old attempt; a retry creates a new submission attempt.
+
 F0 native lesson rows remain unchanged.
 
 ## Protected commands
@@ -103,6 +105,10 @@ type TrainingExperienceSignal =
   | { type: "COMPLETION_REQUESTED" }
   | { type: "SIGN_OFF_REQUESTED" };
 ```
+
+`SUBMISSION_CREATED` is accepted only after the trusted Team host has stored an allowlisted artifact and obtained a durable media/submission reference. Experience components never send raw files through the signal endpoint.
+
+If a ModuleVersion requires artifact review, Core rejects completion until the required latest accepted submission is `PASS`. Review commands are BO-authorized and cannot be performed by the Staff learner on their own submission.
 
 Do not accept arbitrary event names or executable payloads.
 
