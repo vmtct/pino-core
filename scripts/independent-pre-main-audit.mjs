@@ -311,8 +311,9 @@ const materializeManualHandoff = (reason) => {
 };
 const expectedAuditContexts = passKinds.map((passKind) => buildManualAuditContext(manualAuditInput(passKind)));
 const statusTransport = authoritativeRun && repoFullName ? { repoFullName, headSha: candidateSha } : null;
+const statusCreatorLogin = statusTransport ? fetchAuthenticatedGitHubLogin() : null;
 if (statusTransport) {
-  const durable = collectDurableGitHubHoldResults(fetchCommitStatuses(statusTransport), expectedAuditContexts);
+  const durable = collectDurableGitHubHoldResults(fetchCommitStatuses(statusTransport), expectedAuditContexts, { trustedCreatorLogin: statusCreatorLogin });
   const priorHold = passKinds.map((passKind) => durable.get(passKind)).find((result) => result?.verdict === "HOLD");
   if (priorHold) {
     const logPath = join(auditRoot, `durable-result-${priorHold.passKind.toLowerCase()}-hold.log`);
@@ -417,7 +418,7 @@ for (const [index, passKind] of passKinds.entries()) {
   if (result.verdict === "HOLD" && statusTransport) {
     const expected = expectedAuditContexts.find((context) => context.passKind === passKind);
     const statuses = persistDurableHoldAnchors({ prTransport: statusTransport, expectedContexts: [expected], holdResults: new Map([[passKind, recordedResult]]), statuses: fetchCommitStatuses(statusTransport) });
-    if (!collectDurableGitHubHoldResults(statuses, [expected]).has(passKind)) fail(`Accepted ${passKind} HOLD was not durably anchored`);
+    if (!collectDurableGitHubHoldResults(statuses, [expected], { trustedCreatorLogin: statusCreatorLogin }).has(passKind)) fail(`Accepted ${passKind} HOLD was not durably anchored`);
   }
   if (result.verdict === "HOLD") break;
 }
@@ -710,6 +711,14 @@ function fetchPullRequestComments(prTransport) {
   try { return JSON.parse(result.stdout).flat(); } catch (error) { fail(`PR audit comments are not valid JSON: ${error.message}`); }
 }
 
+function fetchAuthenticatedGitHubLogin() {
+  const result = spawnSync("gh", ["api", "user", "--jq", ".login"], { encoding: "utf8", timeout: 30_000, maxBuffer: 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
+  if (result.error || result.status !== 0) fail(`Failed to resolve authenticated GitHub status creator: ${result.stderr || result.error?.message || "unknown error"}`);
+  const login = String(result.stdout || "").trim();
+  if (!login) fail("Authenticated GitHub status creator login is empty");
+  return login;
+}
+
 function fetchCommitStatuses(prTransport) {
   const endpoint = `repos/${prTransport.repoFullName}/commits/${prTransport.headSha}/statuses`;
   const result = spawnSync("gh", ["api", endpoint, "--paginate", "--slurp"], { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
@@ -747,7 +756,7 @@ function pollGitHubManualAuditResults({ prTransport, expectedContexts, manualRev
     const commentResults = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins, unresolvedCandidateAuthorCount: prTransport.unresolvedCandidateAuthorCount });
     let statuses = fetchCommitStatuses(prTransport);
     statuses = persistDurableHoldAnchors({ prTransport, expectedContexts, holdResults: commentResults, statuses });
-    const durableHolds = collectDurableGitHubHoldResults(statuses, expectedContexts);
+    const durableHolds = collectDurableGitHubHoldResults(statuses, expectedContexts, { trustedCreatorLogin: fetchAuthenticatedGitHubLogin() });
     results = mergeGitHubManualAuditResults(commentResults, durableHolds);
     const values = [...results.values()];
     if (values.some((item) => item.verdict === "HOLD") || results.size === expectedContexts.length) return results;

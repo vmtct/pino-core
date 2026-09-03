@@ -1,7 +1,7 @@
 import ts from "typescript";
 
 const JS_LIKE = new Set([".mjs", ".mts", ".js", ".jsx", ".cjs", ".cts", ".ts", ".tsx"]);
-const GENERIC_SCRIPT = new Set(["", ".rb", ".php", ".pl", ".lua", ".bash", ".zsh", ".fish"]);
+const GENERIC_SCRIPT = new Set(["", ".rb", ".php", ".pl", ".lua", ".bash", ".zsh", ".fish", ".java", ".go", ".rs", ".cs", ".fs", ".fsx", ".vb", ".vbs", ".wsf", ".scala", ".kt", ".kts", ".groovy"]);
 const REVIEWER_LAUNCHER = "scripts/lib/codex-reviewer-launcher.mjs";
 const REVIEWER_ENTRY = "scripts/independent-pre-main-audit.mjs";
 const CHILD_EXEC_NAMES = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync"]);
@@ -62,7 +62,7 @@ function importsReviewerLauncher(source, path) {
 
 function inspectGenericScriptAuthority(path, source) {
   const shebang = source.startsWith("#!");
-  const processCapable = /(?:^|\b)(?:system|exec|spawn|popen|shell_exec|proc_open)\s*\(|@openai\/codex|(?:^|[^A-Za-z0-9_.-])codex(?:\.exe|\.cmd|\.bat)?(?:[^A-Za-z0-9_.-]|$)/im.test(source);
+  const processCapable = /(?:^|\b)(?:system|exec|spawn|popen|shell_exec|proc_open|ProcessBuilder|Runtime\.getRuntime\(\)\.exec|exec\.Command|Command::new|System\.Diagnostics\.Process|WScript\.Shell|ProcessStartInfo)\s*\(?|@openai\/codex|(?:^|[^A-Za-z0-9_.-])codex(?:\.exe|\.cmd|\.bat)?(?:[^A-Za-z0-9_.-]|$)/im.test(source);
   if ((shebang || GENERIC_SCRIPT.has(extensionOf(path))) && processCapable) return ["Unregistered generic script process/reviewer capability is forbidden by structural authority"];
   return [];
 }

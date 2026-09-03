@@ -11,6 +11,7 @@ import {
   collectDurableGitHubHoldResults,
   collectGitHubManualAuditResults,
   durableHoldStatusContext,
+  durableHoldCandidateContext,
   inferAuditRisk,
   mergeGitHubManualAuditResults,
   missingCanonicalAuthorityPaths,
@@ -259,13 +260,13 @@ test("accepted exact-context HOLD remains blocking after the same GitHub comment
   const accepted = collectGitHubManualAuditResults([holdComment], [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["builder"] });
   assert.equal(accepted.get("CONTRACT").verdict, "HOLD");
   const anchor = buildDurableHoldStatus(ctx, accepted.get("CONTRACT"));
-  assert.equal(anchor.context, durableHoldStatusContext(ctx));
-  assert.notEqual(anchor.context, durableHoldStatusContext({ ...ctx, mainSha: "c".repeat(40) }));
+  assert.equal(anchor.context, durableHoldCandidateContext(ctx));
+  assert.notEqual(durableHoldStatusContext(ctx), durableHoldStatusContext({ ...ctx, mainSha: "c".repeat(40) }));
 
   const editedComment = { ...holdComment, body: body("PASS", 0, "edited pass") };
   const mutableOnly = collectGitHubManualAuditResults([editedComment], [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["builder"] });
   assert.equal(mutableOnly.get("CONTRACT").verdict, "PASS");
-  const durable = collectDurableGitHubHoldResults([{ id: 99, ...anchor, created_at: "2026-09-02T00:00:00Z" }], [ctx]);
+  const durable = collectDurableGitHubHoldResults([{ id: 99, ...anchor, creator: { login: "orchestrator" }, created_at: "2026-09-02T00:00:00Z" }], [ctx], { trustedCreatorLogin: "orchestrator" });
   const merged = mergeGitHubManualAuditResults(mutableOnly, durable);
   assert.equal(merged.get("CONTRACT").verdict, "HOLD");
   assert.equal(merged.get("CONTRACT").p1, 1);
@@ -278,11 +279,12 @@ test("automated Codex HOLD is candidate-monotonic across audit context movement"
   const anchor = buildDurableHoldStatus(ctx, { passKind: "CONTRACT", reviewer: "CODEX", verdict: "HOLD", p0: 0, p1: 1, summary: "blocking automated review" });
   assert.match(anchor.description, /reviewer=CODEX/);
   const moved = { ...ctx, mainSha: "c".repeat(40), mergeBaseSha: "c".repeat(40), authoritySha: "c".repeat(40), entryFingerprint: "entry-moved" };
-  const durable = collectDurableGitHubHoldResults([{ id: 100, ...anchor, created_at: "2026-09-02T00:00:00Z" }], [moved]);
+  const durable = collectDurableGitHubHoldResults([{ id: 100, ...anchor, creator: { login: "orchestrator" }, created_at: "2026-09-02T00:00:00Z" }], [moved], { trustedCreatorLogin: "orchestrator" });
   assert.equal(durable.get("CONTRACT").verdict, "HOLD");
   assert.equal(durable.get("CONTRACT").p1, 1);
   assert.equal(durable.get("CONTRACT").githubStatusContext, anchor.context);
-  assert.notEqual(anchor.context, durableHoldStatusContext(moved));
+  assert.equal(anchor.context, durableHoldCandidateContext(moved));
+  assert.equal(collectDurableGitHubHoldResults([{ id: 101, ...anchor, creator: { login: "attacker" } }], [moved], { trustedCreatorLogin: "orchestrator" }).size, 0);
 });
 
 test("automated reviewer HOLD is durably persisted and checked before rerun", () => {
@@ -451,6 +453,19 @@ test("structural scanner rejects shebang and alternate runtime launch surfaces",
   assert.ok(findCodexInvocationViolations("scripts/worker.mjs", 'import { Worker } from "node:worker_threads"; new Worker("x.js");').length > 0);
   assert.ok(findCodexInvocationViolations("scripts/bun.ts", 'Bun.spawn(["codex","exec"]);').length > 0);
   assert.ok(findCodexInvocationViolations("scripts/deno.ts", 'new Deno.Command("codex");').length > 0);
+});
+
+test("reviewer environment ignores caller startup, home, and PATH injection", () => {
+  const launcher = readFileSync(new URL("./lib/codex-reviewer-launcher.mjs", import.meta.url), "utf8");
+  assert.match(launcher, /userInfo\(\)\.homedir/);
+  assert.match(launcher, /PATH: trustedPath/);
+  assert.doesNotMatch(launcher, /allowed = \[.*PATH/);
+  assert.doesNotMatch(launcher, /NODE_OPTIONS|NODE_PATH/);
+});
+
+test("generic compiled source cannot hide process-launch capability", () => {
+  assert.ok(findCodexInvocationViolations("tools/Bypass.java", 'class B { void x() throws Exception { new ProcessBuilder("codex","exec").start(); } }').length > 0);
+  assert.ok(findCodexInvocationViolations("tools/bypass.go", 'package main\nimport "os/exec"\nfunc main(){ exec.Command("codex","exec").Run() }').length > 0);
 });
 
 test("Codex launcher avoids Windows .cmd shell execution", () => {

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
-import { homedir } from "node:os";
+import { dirname, join, parse, resolve } from "node:path";
+import { userInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -18,7 +18,8 @@ export function runCanonicalCodexReview({ reviewerDir, candidateDir, authorityDi
   ];
   let result;
   if (process.platform === "win32") {
-    const packageRoot = join(homedir(), "AppData", "Roaming", "npm", "node_modules", "@openai", "codex");
+    const trustedHome = userInfo().homedir;
+    const packageRoot = join(trustedHome, "AppData", "Roaming", "npm", "node_modules", "@openai", "codex");
     const packageJsonPath = join(packageRoot, "package.json");
     const codexEntrypoint = join(packageRoot, "bin", "codex.js");
     if (!existsSync(packageJsonPath) || !existsSync(codexEntrypoint)) return { status: 1, output: "CODEX_AUTOMATED_ADAPTER_UNAVAILABLE: canonical installed Codex package is missing", reviewerOutput: "" };
@@ -42,10 +43,23 @@ function executionOptions({ prompt, timeoutMs }) {
   };
 }
 
-function buildReviewerEnv(source) {
-  const allowed = ["SystemRoot", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "HOME", "PATH", "PATHEXT", "APPDATA", "LOCALAPPDATA", "OPENAI_API_KEY"];
-  const env = { PINO_AUDIT_ROLE: "INDEPENDENT_PRE_MAIN_REVIEWER" };
-  for (const key of allowed) if (source[key] != null) env[key] = source[key];
+export function buildReviewerEnv(source, { nodeExecPath = process.execPath, home = userInfo().homedir } = {}) {
+  const driveRoot = parse(nodeExecPath).root;
+  const windowsRoot = join(driveRoot, "Windows");
+  const trustedPath = [
+    dirname(nodeExecPath),
+    join(windowsRoot, "System32"),
+    join(windowsRoot, "System32", "WindowsPowerShell", "v1.0"),
+    join(driveRoot, "Program Files", "Git", "cmd"),
+  ].filter((path) => existsSync(path)).join(";");
+  const localAppData = join(home, "AppData", "Local");
+  const env = {
+    PINO_AUDIT_ROLE: "INDEPENDENT_PRE_MAIN_REVIEWER",
+    SystemRoot: windowsRoot, WINDIR: windowsRoot, COMSPEC: join(windowsRoot, "System32", "cmd.exe"),
+    TEMP: join(localAppData, "Temp"), TMP: join(localAppData, "Temp"), USERPROFILE: home, HOME: home,
+    PATH: trustedPath, PATHEXT: ".COM;.EXE;.BAT;.CMD", APPDATA: join(home, "AppData", "Roaming"), LOCALAPPDATA: localAppData,
+  };
+  if (source.OPENAI_API_KEY != null) env.OPENAI_API_KEY = source.OPENAI_API_KEY;
   return env;
 }
 
