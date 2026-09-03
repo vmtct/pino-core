@@ -8,13 +8,12 @@ permissions:
   contents: read
   issues: write
 
-concurrency:
-  group: pino-core-production
-  cancel-in-progress: false
-
 jobs:
   release:
     if: github.event.issue.title == '[GPT] WFM-ONB Core production candidate release' && github.event.issue.user.login == 'vmtct'
+    concurrency:
+      group: pino-core-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

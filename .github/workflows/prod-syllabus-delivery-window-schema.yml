@@ -9,13 +9,12 @@ permissions:
   actions: read
   issues: write
 
-concurrency:
-  group: pino-core-production
-  cancel-in-progress: false
-
 jobs:
   apply:
     if: github.event.issue.title == '[GPT] Syllabus delivery window production schema' && github.event.issue.user.login == 'vmtct'
+    concurrency:
+      group: pino-core-production
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
