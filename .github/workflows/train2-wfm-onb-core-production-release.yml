@@ -11,7 +11,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: train2-wfm-onb-core-production-release
+  group: pino-core-production
   cancel-in-progress: false
 
 jobs:
@@ -83,7 +83,7 @@ jobs:
           [ "$actual" = "$expected" ] || reject "Candidate file allowlist drifted."
           jq -e '[.files[].filename | select(startswith("migrations/"))] | length == 0' <<<"$compare" >/dev/null || reject "Train 2 candidate unexpectedly contains a migration."
 
-          runs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${TARGET_SHA}&status=completed&per_page=50")" || reject "Cannot read exact-head CI evidence."
+          runs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${TARGET_SHA}&event=pull_request&status=completed&per_page=50")" || reject "Cannot read exact-head CI evidence."
           jq -e --arg sha "$TARGET_SHA" '[.workflow_runs[] | select(.head_sha==$sha and .conclusion=="success")] | length >= 1' <<<"$runs" >/dev/null || reject "No successful exact-head CI exists for candidate."
           echo "candidate_sha=$candidate" >> "$GITHUB_OUTPUT"
 
