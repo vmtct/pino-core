@@ -164,10 +164,20 @@ export class StaffRegistrationService {
     const bankBranch = optionalText(input.bankBranch, 160);
     validateRegistrationDocument(input.governmentIdFront);
     validateRegistrationDocument(input.governmentIdBack);
+    if (!this.registrationPiiKey || !this.documentBucket) fail(ErrorCode.DatabaseUnavailable, "Staff registration secure storage is unavailable", 503, "infrastructure");
+    await assertRegistrationSecureStorageReady(this.documentBucket, this.registrationPiiKey);
     const existing = await this.db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE pending_email_key=? LIMIT 1`)
       .bind(email).first<{ id: string }>();
-    if (existing) return { status: "PENDING" };
-    if (!this.registrationPiiKey || !this.documentBucket) fail(ErrorCode.DatabaseUnavailable, "Staff registration secure storage is unavailable", 503, "infrastructure");
+    if (existing) {
+      try {
+        await confirmPendingRetryAllowed(this.db, email, intake.version);
+      } catch (cause) {
+        const currentIntake = await this.intakeState();
+        if (!currentIntake.enabled || currentIntake.version !== intake.version) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration changed while this submission was in progress", 403, "forbidden", cause);
+        fail(ErrorCode.DatabaseUnavailable, "Staff registration intake is unavailable", 503, "infrastructure", cause);
+      }
+      return { status: "PENDING" };
+    }
     const id = createCanonicalId<"workforce_staff_registration_request">();
     const frontDocumentId = createCanonicalId<"workforce_staff_registration_document">();
     const backDocumentId = createCanonicalId<"workforce_staff_registration_document">();
@@ -526,6 +536,26 @@ function validateRegistrationDocument(input: StaffRegistrationDocumentInput): vo
   if (!(["image/jpeg", "image/png", "image/webp"] as const).includes(input.mimeType)) invalid("government ID document type is invalid");
   if (!Number.isInteger(input.byteSize) || input.byteSize < 1 || input.byteSize > 5 * 1024 * 1024 || input.body.byteLength !== input.byteSize) invalid("government ID document size is invalid");
   if (!input.fileName?.trim() || input.fileName.trim().length > 180) invalid("government ID document name is invalid");
+}
+
+async function assertRegistrationSecureStorageReady(bucket: R2Bucket, secret: string): Promise<void> {
+  if (new TextEncoder().encode(secret).byteLength < 32) fail(ErrorCode.DatabaseUnavailable, "Staff registration secure storage is unavailable", 503, "infrastructure");
+  try {
+    await bucket.head("staff-registration/.healthcheck");
+  } catch (cause) {
+    fail(ErrorCode.DatabaseUnavailable, "Staff registration secure storage is unavailable", 503, "infrastructure", cause);
+  }
+}
+
+async function confirmPendingRetryAllowed(db: D1Database, email: string, intakeVersion: number): Promise<void> {
+  await new D1AtomicWriter(db).commit([
+    db.prepare(`INSERT INTO workforce_staff_registration_intake_settings(singleton_key,enabled,updated_at,version)
+      SELECT 'staff_registration_intake',2,'',1 WHERE NOT EXISTS (
+        SELECT 1 FROM workforce_staff_registration_intake_settings s
+        JOIN workforce_staff_registration_requests r ON r.pending_email_key=? AND r.status='PENDING'
+        WHERE s.singleton_key='staff_registration_intake' AND s.enabled=1 AND s.version=?
+      )`).bind(email, intakeVersion),
+  ]);
 }
 
 async function reserveRegistrationUpload(db: D1Database, requestId: string, intakeVersion: number, frontObjectKey: string, backObjectKey: string, at: string): Promise<void> {

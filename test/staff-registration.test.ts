@@ -88,6 +88,27 @@ describe("WFM-ONB staff self-registration", () => {
     expect(reservation?.status).toBe("FINALIZED");
   });
 
+  it("fails CLOSED when a duplicate-email retry races an OFF transition", async () => {
+    const email = uniqueEmail("duplicate-off-race");
+    await registration().submitPublic(publicContext(), submission("Duplicate OFF Race", email));
+    const service = new StaffRegistrationService(turnOffBeforeFirstBatch(db), TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS);
+    try {
+      await expect(service.submitPublic(publicContext(), submission("Duplicate Retry", email)))
+        .rejects.toMatchObject({ code: "WORKFORCE_STAFF_REGISTRATION_CLOSED" });
+    } finally {
+      await registration().setIntakeEnabled(actorContext(), founder, true);
+    }
+  });
+
+  it("does not enumerate a pending email when secure document storage is unavailable", async () => {
+    const existingEmail = uniqueEmail("dependency-existing");
+    await registration().submitPublic(publicContext(), submission("Dependency Existing", existingEmail));
+    const unavailableBucket = { head() { return Promise.reject(new Error("simulated R2 outage")); } } as unknown as R2Bucket;
+    const service = new StaffRegistrationService(db, TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, unavailableBucket);
+    await expect(service.submitPublic(publicContext(), submission("Existing Retry", existingEmail))).rejects.toMatchObject({ code: "PLATFORM_DATABASE_UNAVAILABLE" });
+    await expect(service.submitPublic(publicContext(), submission("New Retry", uniqueEmail("dependency-new")))).rejects.toMatchObject({ code: "PLATFORM_DATABASE_UNAVAILABLE" });
+  });
+
   it("rolls back toggle state and audit when the atomic batch fails", async () => {
     const before = await registration().intakeState();
     const beforeAudit = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_STAFF_REGISTRATION_INTAKE_TOGGLED'`).first<{ count: number }>();
@@ -103,6 +124,7 @@ describe("WFM-ONB staff self-registration", () => {
     let putCount = 0;
     const objectKeys: string[] = [];
     const racingBucket = {
+      head(key: string) { return env.STAFF_DOCUMENTS.head(key); },
       async put(key: string, body: ArrayBuffer, options?: R2PutOptions) {
         const result = await env.STAFF_DOCUMENTS.put(key, body, options);
         objectKeys.push(key);
@@ -131,6 +153,7 @@ describe("WFM-ONB staff self-registration", () => {
     let putCount = 0;
     let firstObjectKey = "";
     const failingBucket = {
+      head(key: string) { return env.STAFF_DOCUMENTS.head(key); },
       async put(key: string, body: ArrayBuffer, options?: R2PutOptions) {
         putCount += 1;
         if (putCount === 2) throw new Error("simulated second document failure");
@@ -152,6 +175,7 @@ describe("WFM-ONB staff self-registration", () => {
     let putCount = 0;
     let firstObjectKey = "";
     const bucket = {
+      head(key: string) { return env.STAFF_DOCUMENTS.head(key); },
       async put(key: string, body: ArrayBuffer, options?: R2PutOptions) {
         putCount += 1;
         if (putCount === 2) throw new Error("simulated second upload failure");
@@ -320,6 +344,19 @@ function registration() { return new StaffRegistrationService(db, TEST_STAFF_PIN
 function publicContext() { return asPublicAnonymousRequestContext(createRequestContext("development")); }
 function contextFor(principal: AccessPrincipal): RequestContext {
   return { ...createRequestContext("development"), actor: { actorType: "user", actorId: principal.userId, subject: principal.externalSubject, email: principal.email } };
+}
+function turnOffBeforeFirstBatch(database: D1Database): D1Database {
+  let intercepted = false;
+  return {
+    prepare: database.prepare.bind(database),
+    batch: async (statements: D1PreparedStatement[]) => {
+      if (!intercepted) {
+        intercepted = true;
+        await registration().setIntakeEnabled(actorContext(), founder, false);
+      }
+      return database.batch(statements);
+    },
+  } as unknown as D1Database;
 }
 function commitThenThrowOnBatch(database: D1Database, throwOnCall: number): D1Database {
   let calls = 0;
