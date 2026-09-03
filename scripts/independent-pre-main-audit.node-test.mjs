@@ -451,6 +451,10 @@ test("structural reviewer authority denies unregistered process capability and c
   assert.ok(findCodexInvocationViolations("scripts/independent-pre-main-audit.mjs", 'import { spawnSync } from "node:child_process"; spawnSync(process.env.REVIEW_TOOL, []);').length > 0);
   assert.ok(findCodexInvocationViolations("scripts/independent-pre-main-audit.mjs", 'import { spawnSync } from "node:child_process"; spawnSync("python", []);').length > 0);
   assert.ok(findCodexInvocationViolations("scripts/other.mjs", 'import { runCanonicalCodexReview } from "./lib/codex-reviewer-launcher.mjs";').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/dynamic-reviewer.mjs", 'const reviewer = await import("./lib/codex-reviewer-launcher.mjs"); reviewer.runCanonicalCodexReview({});').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/reexport-reviewer.mjs", 'export { runCanonicalCodexReview } from "./lib/codex-reviewer-launcher.mjs";').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/indirect-reviewer.mjs", 'const parts=["./lib/codex-reviewer","-launcher.mjs"]; const modulePath=parts.join(""); await import(modulePath);').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/require-reviewer.cjs", 'require("./lib/codex-reviewer-launcher.mjs");').length > 0);
   const verifierSource = readFileSync(new URL("./verify-codex-audit-only.mjs", import.meta.url), "utf8");
   const canonicalLauncherSource = readFileSync(new URL("./lib/codex-reviewer-launcher.mjs", import.meta.url), "utf8");
   assert.deepEqual(findCodexInvocationViolations("scripts/verify-codex-audit-only.mjs", verifierSource), []);

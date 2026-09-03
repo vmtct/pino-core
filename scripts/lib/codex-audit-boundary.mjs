@@ -46,9 +46,14 @@ export function findCodexInvocationViolations(relativePath, content) {
 function importsReviewerLauncher(source, path) {
   const scriptKind = path.endsWith(".tsx") ? ts.ScriptKind.TSX : path.endsWith(".ts") ? ts.ScriptKind.TS : ts.ScriptKind.JS;
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, scriptKind);
+  const constants = collectStaticValues(file);
   let found = false;
+  const isReviewerSpecifier = (node) => /(?:^|\/)codex-reviewer-launcher\.mjs$/.test(String(evaluateStatic(node, constants) ?? ""));
   walk(file, (node) => {
-    if (ts.isImportDeclaration(node) && /(?:^|\/)codex-reviewer-launcher\.mjs$/.test(String(node.moduleSpecifier?.text ?? ""))) found = true;
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && isReviewerSpecifier(node.moduleSpecifier)) found = true;
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && isReviewerSpecifier(node.arguments[0])) found = true;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require" && isReviewerSpecifier(node.arguments[0])) found = true;
+    if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference) && isReviewerSpecifier(node.moduleReference.expression)) found = true;
   });
   return found;
 }
