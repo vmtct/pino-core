@@ -69,7 +69,7 @@ Remote-main movement is classified before material continuation:
 
 - `NONE` — no incoming canonical-main movement; continue.
 - `SAFE` — movement is outside the feature, dependency, shared, and contract boundaries; continue without forcing a branch sync.
-- `CONTRACT` — a relevant domain, shared path, contract bundle, dependency snapshot, or contract epoch moved; the coding agent must reconcile in the same work session and rerun the entry gate before material edits.
+- `CONTRACT` — a relevant domain, shared path, contract bundle, dependency snapshot, or contract epoch moved. During implementation, the builder/coding agent reconciles in the same work session and reruns the entry gate before further material edits. After an immutable candidate reaches `DEV_HANDOFF_READY`, final current-main reconcile/restack belongs to Merge Tower orchestration, not the builder.
 - `DESTRUCTIVE` — protected histories collide, the merge base cannot be trusted, or the remote canonical state cannot be resolved; require human review before mutation.
 
 `SAFE` drift is controlled divergence, not a failure. Main being ahead by itself is never sufficient to force reconciliation. Explicit non-PLATFORM path ownership overrides broad shared-directory prefixes, and a PLATFORM dependency label must not make unrelated domain contracts globally relevant.

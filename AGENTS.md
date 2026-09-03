@@ -54,7 +54,7 @@ If a material requested feature is missing from the registry, stop at proposal/s
 
 Persistent new material prototypes should normally receive a Core `featureId` and `PROPOSAL_ONLY` registration before or alongside PINO Local registration. Governance exemptions are for legacy/pre-governance prototypes or genuinely non-material tooling, not the default path for new feature work.
 
-Run `npm run verify:feature-contracts` before handing implementation back for review. Do not weaken the verifier merely to make a feature PR green; reconcile missing governance evidence instead.
+Run `npm run verify:feature-contracts` before handing implementation back for review. Do not weaken the verifier merely to make a feature PR green; reconcile missing governance evidence instead. For builder work, stop at `DEV_HANDOFF_READY`; after that point GPT/Merge Tower owns final current-main reconcile/restack, authoritative PRE-MAIN audit, freshness, `MERGE_READY`, and merge execution. Codex is reviewer-only and must not perform implementation, remediation, reconcile, conflict resolution, merge orchestration, or release preparation.
 
 ## Feature-spec authority
 
