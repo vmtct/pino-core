@@ -260,7 +260,8 @@ test("accepted exact-context HOLD remains blocking after the same GitHub comment
   assert.equal(accepted.get("CONTRACT").verdict, "HOLD");
   const anchor = buildDurableHoldStatus(ctx, accepted.get("CONTRACT"));
   assert.equal(anchor.context, durableHoldStatusContext(ctx));
-  assert.notEqual(durableHoldStatusContext(ctx), durableHoldStatusContext({ ...ctx, mainSha: "c".repeat(40) }));
+  assert.equal(durableHoldStatusContext(ctx), durableHoldStatusContext({ ...ctx, mainSha: "c".repeat(40), mergeBaseSha: "c".repeat(40), authoritySha: "c".repeat(40), entryFingerprint: "moved" }));
+  assert.notEqual(durableHoldStatusContext(ctx), durableHoldStatusContext({ ...ctx, candidateSha: "d".repeat(40) }));
 
   const editedComment = { ...holdComment, body: body("PASS", 0, "edited pass") };
   const mutableOnly = collectGitHubManualAuditResults([editedComment], [ctx], { reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["builder"] });
@@ -272,14 +273,20 @@ test("accepted exact-context HOLD remains blocking after the same GitHub comment
   assert.equal(merged.get("CONTRACT").githubStatusId, 99);
 });
 
-test("durable HOLD is exact-context and trusted-creator bound", () => {
+test("durable HOLD is candidate-monotonic across audit-context movement and trusted-creator bound", () => {
   const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), risk: "CRITICAL", passKind: "CONTRACT", sourcePatchId: "patch", entryFingerprint: "entry" };
   const ctx = buildManualAuditContext(base);
   const anchor = buildDurableHoldStatus(ctx, { passKind: "CONTRACT", reviewer: "CODEX", verdict: "HOLD", p0: 0, p1: 1, summary: "blocking automated review" });
   const moved = { ...ctx, mainSha: "c".repeat(40), mergeBaseSha: "c".repeat(40), authoritySha: "c".repeat(40), entryFingerprint: "entry-moved" };
+  const movedAnchor = buildDurableHoldStatus(moved, { passKind: "CONTRACT", reviewer: "CODEX", verdict: "HOLD", p0: 0, p1: 1, summary: "same candidate, refreshed context" });
   const status = { id: 100, ...anchor, creator: { login: "orchestrator" }, created_at: "2026-09-02T00:00:00Z" };
   assert.equal(collectDurableGitHubHoldResults([status], [ctx], { trustedCreatorLogin: "orchestrator" }).get("CONTRACT").verdict, "HOLD");
-  assert.equal(collectDurableGitHubHoldResults([status], [moved], { trustedCreatorLogin: "orchestrator" }).size, 0);
+  const afterContextMove = collectDurableGitHubHoldResults([status], [moved], { trustedCreatorLogin: "orchestrator" });
+  assert.equal(afterContextMove.get("CONTRACT").verdict, "HOLD");
+  assert.equal(afterContextMove.get("CONTRACT").githubStatusId, 100);
+  assert.equal(anchor.context, movedAnchor.context);
+  assert.notEqual(anchor.description.match(/\baudit=([0-9a-f]{24})\b/)[1], movedAnchor.description.match(/\baudit=([0-9a-f]{24})\b/)[1]);
+  assert.equal(collectDurableGitHubHoldResults([status], [{ ...moved, candidateSha: "d".repeat(40) }], { trustedCreatorLogin: "orchestrator" }).size, 0);
   assert.equal(collectDurableGitHubHoldResults([{ ...status, creator: { login: "attacker" } }], [ctx], { trustedCreatorLogin: "orchestrator" }).size, 0);
 });
 

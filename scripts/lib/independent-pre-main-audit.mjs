@@ -338,8 +338,20 @@ export function collectGitHubManualAuditResults(comments, expectedContexts, { re
 
 export function durableHoldStatusContext(expected) {
   const context = buildManualAuditContext(expected);
-  const digest = createHash("sha256").update(JSON.stringify(context)).digest("hex");
+  const candidateIdentity = {
+    repoName: context.repoName,
+    featureCode: context.featureCode,
+    featureId: context.featureId,
+    candidateSha: context.candidateSha,
+    passKind: context.passKind,
+  };
+  const digest = createHash("sha256").update(JSON.stringify(candidateIdentity)).digest("hex");
   return `pino/pre-main-hold/${String(context.passKind).toLowerCase()}/${digest.slice(0, 32)}`;
+}
+
+function durableHoldEvidenceDigest(expected) {
+  const context = buildManualAuditContext(expected);
+  return createHash("sha256").update(JSON.stringify(context)).digest("hex").slice(0, 24);
 }
 
 export function buildDurableHoldStatus(expected, result) {
@@ -351,7 +363,7 @@ export function buildDurableHoldStatus(expected, result) {
   return {
     state: "failure",
     context: durableHoldStatusContext(expected),
-    description: `${DURABLE_HOLD_STATUS_MARKER} p0=${p0} p1=${p1} comment=${commentId || "n/a"} reviewer=${reviewer}`,
+    description: `${DURABLE_HOLD_STATUS_MARKER} p0=${p0} p1=${p1} comment=${commentId || "n/a"} reviewer=${reviewer} audit=${durableHoldEvidenceDigest(expected)}`,
     target_url: result.githubUrl ?? null,
   };
 }
@@ -387,6 +399,7 @@ export function collectDurableGitHubHoldResults(statuses, expectedContexts, { tr
       githubStatusContext: anchor?.context ?? statusContext,
       githubStatusCreatedAt: anchor?.created_at ?? null,
       githubUrl: anchor?.target_url ?? null,
+      githubStatusAuditContextDigest: String(anchor?.description ?? "").match(/\baudit=([0-9a-f]{24})\b/i)?.[1] ?? null,
     });
   }
   return results;
