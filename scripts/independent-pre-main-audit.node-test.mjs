@@ -94,6 +94,7 @@ test("native Codex review JSON produces bounded PASS/HOLD without trusting embed
   assert.throws(() => parseAuditResult(JSON.stringify({ ...clean, overall_correctness: "patch is incorrect" })), /contradicts overall_correctness/);
   assert.throws(() => parseAuditResult(JSON.stringify({ ...clean, overall_explanation: "[P1] Authorization bypass remains." })), /under-reports P0\/P1/);
   assert.throws(() => parseAuditResult(JSON.stringify({ ...p1, overall_explanation: "[P1] first blocker remains\n[P1] second blocker remains" })), /under-reports P0\/P1/);
+  assert.throws(() => parseAuditResult(JSON.stringify({ ...p2, findings: [{ ...p2.findings[0], body: "This remains P1: PRE-MAIN authority bypass is exploitable." }] })), /under-reports P0\/P1/);
   assert.throws(() => parseAuditResult(JSON.stringify({ ...p1, findings: [{ ...p1.findings[0], priority: 2 }] })), /priority contradicts/);
   assert.throws(() => parseAuditResult(`example source\n${JSON.stringify(clean)}`), /malformed|explicit PASS\/HOLD/);
 });
@@ -457,6 +458,11 @@ test("Codex boundary verifier catches package, PowerShell, and dynamic child-pro
   assert.ok(findCodexInvocationViolations("scripts/chained-alias.mjs", 'import { exec as run } from "node:child_process"; const a=run; const b=a; b("codex review -");').length > 0);
   assert.ok(findCodexInvocationViolations("scripts/require-alias.cjs", 'const { spawn: launch } = require("node:child_process"); launch("codex.cmd", ["exec"]);').length > 0);
   assert.ok(findCodexInvocationViolations("scripts/late-alias.mjs", 'import { spawn } from "node:child_process"; let launch; launch=spawn; launch("codex", ["exec"]);').length > 0);
+  assert.ok(findCodexInvocationViolations("package.json", JSON.stringify({ scripts: { build: "npx -y @openai/codex@0.152.1 exec -" } })).length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/wrapper.mjs", 'import { spawn } from "node:child_process"; function launch(cmd){ spawn(cmd,["exec"]); } launch("codex");').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/env.mjs", 'import { spawn } from "node:child_process"; spawn(process.env.REVIEW_TOOL,["exec"]);').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/promisify.mjs", 'import { execFile } from "node:child_process"; import { promisify } from "node:util"; const launch=promisify(execFile); launch("codex",["exec"]);').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/npx.mjs", 'import { spawn } from "node:child_process"; spawn("npx",["-y","@openai/codex@0.152.1","exec","-"]);').length > 0);
   assert.deepEqual(findCodexInvocationViolations("scripts/safe.mjs", 'console.error("Codex is reviewer-only policy text");'), []);
 });
 

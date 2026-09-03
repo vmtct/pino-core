@@ -288,8 +288,12 @@ function parseNativeCodexReviewResult(text) {
   if (parsed.findings.length === 0 && correctness !== "patch is correct") throw new Error("Native Codex clean review contradicts overall_correctness");
   if (parsed.findings.length > 0 && correctness === "patch is correct") throw new Error("Native Codex findings contradict overall_correctness");
   const summary = String(parsed.overall_explanation ?? "").trim() || (p0 > 0 || p1 > 0 ? "Native Codex review found unresolved P0/P1 findings." : "Native Codex review found no unresolved P0/P1 findings.");
-  const textual = countTextualFindings(summary);
-  if (p0 < textual.p0 || p1 < textual.p1) throw new Error("Native Codex review under-reports P0/P1 findings in overall_explanation");
+  const reviewerText = [
+    summary,
+    ...parsed.findings.flatMap((finding) => [String(finding?.title ?? ""), String(finding?.body ?? "")]),
+  ].filter(Boolean).join("\n");
+  const textual = countTextualFindings(reviewerText);
+  if (p0 < textual.p0 || p1 < textual.p1) throw new Error("Native Codex review under-reports P0/P1 findings in explanation or finding content");
   return { verdict: p0 > 0 || p1 > 0 ? "HOLD" : "PASS", p0, p1, summary };
 }
 

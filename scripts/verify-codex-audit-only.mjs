@@ -1,20 +1,16 @@
-﻿import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findCodexInvocationViolations } from "./lib/codex-audit-boundary.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const allowedInvoker = "scripts/independent-pre-main-audit.mjs";
-const scanRoots = ["scripts", "ops", "tools", ".github"];
-const executableExtensions = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".ps1", ".sh", ".yml", ".yaml", ".cmd", ".bat", ".json"]);
+const executableExtensions = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".ps1", ".sh", ".yml", ".yaml", ".cmd", ".bat"]);
+const excludedDirectories = new Set(["node_modules", ".git", ".wrangler", "dist", "coverage", ".next", ".turbo"]);
 
 const violations = [];
-for (const file of ["package.json"]) inspect(join(root, file));
-for (const scanRoot of scanRoots) {
-  const absolute = join(root, scanRoot);
-  if (!existsSync(absolute)) continue;
-  for (const path of walk(absolute)) inspect(path);
-}
+inspect(join(root, "package.json"));
+for (const path of walk(root)) inspect(path);
 
 if (violations.length) {
   console.error("Codex reviewer-adapter boundary verification failed:\n");
@@ -38,7 +34,7 @@ function walk(path) {
   if (statSync(path).isFile()) return [path];
   const result = [];
   for (const name of readdirSync(path)) {
-    if (["node_modules", ".git", ".wrangler", "dist", "coverage"].includes(name)) continue;
+    if (excludedDirectories.has(name)) continue;
     result.push(...walk(join(path, name)));
   }
   return result;

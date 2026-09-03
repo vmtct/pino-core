@@ -22,7 +22,7 @@ function inspectPackageJson(source) {
   const violations = [];
   for (const [name, command] of Object.entries(parsed?.scripts ?? {})) {
     if (typeof command !== "string") continue;
-    if (containsCodexShellInvocation(command)) violations.push(`package script '${name}' invokes Codex outside PRE-MAIN audit scope`);
+    if (containsCodexShellInvocation(command) || /@openai\/codex/i.test(command)) violations.push(`package script '${name}' invokes Codex outside PRE-MAIN audit scope`);
   }
   return violations;
 }
@@ -32,14 +32,24 @@ function inspectJavaScriptLike(path, source) {
   const constants = collectStaticValues(file);
   const childExecAliases = collectChildProcessAliases(file);
   const violations = [];
-  if (/@openai\/codex/i.test(source)) violations.push("Codex npm package is outside PRE-MAIN audit scope");
-
   walk(file, (node) => {
     if (!ts.isCallExpression(node)) return;
     const callName = resolveChildProcessCallName(node.expression, childExecAliases);
     if (!callName) return;
     const command = evaluateStatic(node.arguments[0], constants);
-    if (typeof command !== "string") return;
+    if (typeof command !== "string") {
+      violations.push("Dynamic child-process command prevents proving Codex confinement");
+      return;
+    }
+    const argv = evaluateStatic(node.arguments[1], constants);
+    if (Array.isArray(argv) && argv.some((value) => /@openai\/codex/i.test(String(value)) || isCodexExecutable(value))) {
+      violations.push("Codex child-process argument is outside PRE-MAIN audit scope");
+      return;
+    }
+    if (isPackageRunner(command) && node.arguments.length > 1 && !Array.isArray(argv)) {
+      violations.push("Dynamic package-runner arguments prevent proving Codex confinement");
+      return;
+    }
     if (["exec", "execSync"].includes(callName)) {
       if (containsCodexShellInvocation(command)) violations.push("Codex child-process execution is outside PRE-MAIN audit scope");
       return;
@@ -75,6 +85,18 @@ function evaluateStatic(node, constants) {
   if (ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node)) return node.text;
   if (ts.isParenthesizedExpression(node)) return evaluateStatic(node.expression, constants);
   if (ts.isIdentifier(node)) return constants.get(node.text) ?? null;
+  if (ts.isPropertyAccessExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "process" && node.name.text === "execPath") {
+    return process.execPath;
+  }
+  if (ts.isTemplateExpression(node)) {
+    let value = node.head.text;
+    for (const span of node.templateSpans) {
+      const part = evaluateStatic(span.expression, constants);
+      if (typeof part !== "string") return null;
+      value += part + span.literal.text;
+    }
+    return value;
+  }
   if (ts.isArrayLiteralExpression(node)) {
     const values = node.elements.map((item) => evaluateStatic(item, constants));
     return values.every((value) => typeof value === "string") ? values : null;
@@ -93,7 +115,7 @@ function evaluateStatic(node, constants) {
 }
 
 function collectChildProcessAliases(file) {
-  const aliases = new Map([...CHILD_EXEC_NAMES].map((name) => [name, name]));
+  const aliases = new Map();
   const assignments = [];
   walk(file, (node) => {
     if (ts.isImportDeclaration(node) && isChildProcessModuleName(node.moduleSpecifier?.text)) {
@@ -103,10 +125,15 @@ function collectChildProcessAliases(file) {
           const imported = element.propertyName?.text ?? element.name.text;
           if (CHILD_EXEC_NAMES.has(imported)) aliases.set(element.name.text, imported);
         }
+      } else if (bindings && ts.isNamespaceImport(bindings)) {
+        aliases.set(bindings.name.text, "__CHILD_PROCESS_MODULE__");
       }
     }
     if (ts.isVariableDeclaration(node) && node.initializer) {
-      if (ts.isIdentifier(node.name)) assignments.push({ name: node.name.text, expression: node.initializer });
+      if (ts.isIdentifier(node.name)) {
+        if (isChildProcessModuleExpression(node.initializer)) aliases.set(node.name.text, "__CHILD_PROCESS_MODULE__");
+        else assignments.push({ name: node.name.text, expression: node.initializer });
+      }
       if (ts.isObjectBindingPattern(node.name) && isChildProcessModuleExpression(node.initializer)) {
         for (const element of node.name.elements) {
           if (!ts.isIdentifier(element.name)) continue;
@@ -135,14 +162,30 @@ function collectChildProcessAliases(file) {
 function resolveChildProcessCallName(expression, aliases) {
   if (!expression) return null;
   if (ts.isParenthesizedExpression(expression)) return resolveChildProcessCallName(expression.expression, aliases);
-  if (ts.isIdentifier(expression)) return aliases.get(expression.text) ?? null;
-  if (ts.isPropertyAccessExpression(expression)) return CHILD_EXEC_NAMES.has(expression.name.text) ? expression.name.text : null;
-  if (ts.isElementAccessExpression(expression) && ts.isStringLiteralLike(expression.argumentExpression)) {
-    return CHILD_EXEC_NAMES.has(expression.argumentExpression.text) ? expression.argumentExpression.text : null;
+  if (ts.isIdentifier(expression)) {
+    const resolved = aliases.get(expression.text);
+    return resolved === "__CHILD_PROCESS_MODULE__" ? null : resolved ?? null;
+  }
+  if (ts.isCallExpression(expression)) {
+    if (ts.isIdentifier(expression.expression) && expression.expression.text === "promisify" && expression.arguments.length >= 1) {
+      return resolveChildProcessCallName(expression.arguments[0], aliases);
+    }
+    if (ts.isPropertyAccessExpression(expression.expression) && expression.expression.name.text === "bind") {
+      return resolveChildProcessCallName(expression.expression.expression, aliases);
+    }
+  }
+  if (ts.isPropertyAccessExpression(expression) && CHILD_EXEC_NAMES.has(expression.name.text)) {
+    const receiver = expression.expression;
+    if (isChildProcessModuleExpression(receiver)) return expression.name.text;
+    if (ts.isIdentifier(receiver) && aliases.get(receiver.text) === "__CHILD_PROCESS_MODULE__") return expression.name.text;
+  }
+  if (ts.isElementAccessExpression(expression) && ts.isStringLiteralLike(expression.argumentExpression) && CHILD_EXEC_NAMES.has(expression.argumentExpression.text)) {
+    const receiver = expression.expression;
+    if (isChildProcessModuleExpression(receiver)) return expression.argumentExpression.text;
+    if (ts.isIdentifier(receiver) && aliases.get(receiver.text) === "__CHILD_PROCESS_MODULE__") return expression.argumentExpression.text;
   }
   return null;
 }
-
 function isChildProcessModuleExpression(expression) {
   return ts.isCallExpression(expression)
     && ts.isIdentifier(expression.expression)
@@ -210,8 +253,16 @@ function evaluateShellString(expression, constants) {
 function containsCodexShellInvocation(command) {
   const text = String(command ?? "");
   const executable = String.raw`codex(?:\.exe|\.cmd|\.bat)?`;
+  const packageRunner = String.raw`(?:npx(?:\.cmd)?|npm(?:\.cmd)?\s+exec|pnpm(?:\.cmd)?\s+dlx|yarn(?:\.cmd)?\s+dlx|bunx(?:\.exe|\.cmd)?)`;
   return new RegExp(String.raw`(?:^|[;&|]\s*|\brun:\s*|^-\s*)["']?${executable}["']?(?:\s|$)`, "im").test(text)
-    || new RegExp(String.raw`\bStart-Process\s+(?:-FilePath\s+)?["']?${executable}["']?(?:\s|$)`, "i").test(text);
+    || new RegExp(String.raw`\bStart-Process\s+(?:-FilePath\s+)?["']?${executable}["']?(?:\s|$)`, "i").test(text)
+    || new RegExp(String.raw`\b${packageRunner}\b[^\r\n;&|]*@openai\/codex(?:@[A-Za-z0-9._-]+)?(?:\s|$)`, "i").test(text);
+}
+
+function isPackageRunner(command) {
+  const normalized = String(command ?? "").trim().replaceAll("\\", "/");
+  const basename = normalized.slice(normalized.lastIndexOf("/") + 1).toLowerCase();
+  return new Set(["npx", "npx.cmd", "npm", "npm.cmd", "pnpm", "pnpm.cmd", "yarn", "yarn.cmd", "bunx", "bunx.cmd", "bunx.exe"]).has(basename);
 }
 
 function isCodexExecutable(command) {
