@@ -2,7 +2,7 @@ import { handleRequest } from "./app/create-app";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { asPublicAnonymousRequestContext, createRequestContext, type FounderActorContext } from "./app/request-context";
-import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
+import { StaffRegistrationService, type StaffRegistrationPublicIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
 import { executeWorkforceRequest,executeWorkforceStaffPinRequest, type WorkforceRequest, type WorkforceResponse } from "./transport/workforce/workforce-transport";
 import { executeWorkforcePlanningRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
 import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
@@ -44,8 +44,8 @@ export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
 }
 
 export class StaffRegistrationControlPlane extends WorkerEntrypoint<Env> {
-  async status(): Promise<StaffRegistrationIntakeState> {
-    return new StaffRegistrationService(this.env.DB, this.env.STAFF_PIN_PEPPER).intakeState();
+  async status(): Promise<StaffRegistrationPublicIntakeState> {
+    return new StaffRegistrationService(this.env.DB, this.env.STAFF_PIN_PEPPER).publicIntakeState();
   }
   async submit(input: StaffRegistrationSubmissionInput): Promise<{ status: "PENDING" }> {
     const context = asPublicAnonymousRequestContext(createRequestContext(this.env.APP_ENV));

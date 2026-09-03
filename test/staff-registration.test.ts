@@ -39,6 +39,8 @@ describe("WFM-ONB staff self-registration", () => {
       await service.setIntakeEnabled(actorContext(), founder, true);
     }
     await expect(service.intakeState()).resolves.toMatchObject({ enabled: true });
+    expect(await service.publicIntakeState()).toEqual({ enabled: true });
+    expect(Object.keys(await service.publicIntakeState())).toEqual(["enabled"]);
   });
   it("denies intake toggle mutation without both required BO permissions", async () => {
     const limitedRoleId = await access.createRole(actorContext(), founder, {
@@ -282,6 +284,11 @@ describe("WFM-ONB staff self-registration", () => {
     expect(first.split(".")[1]).not.toBe(second.split(".")[1]);
     await expect(decryptStaffRegistrationPii(first, TEST_REGISTRATION_PII_KEY, requestId)).resolves.toEqual(profile);
     await expect(decryptStaffRegistrationPii(first, TEST_REGISTRATION_PII_KEY, createCanonicalId<"workforce_staff_registration_request">())).rejects.toThrow();
+    const [version, iv, cipher] = first.split(".");
+    await expect(decryptStaffRegistrationPii(`${first}.extra`, TEST_REGISTRATION_PII_KEY, requestId)).rejects.toThrow(/envelope/);
+    await expect(decryptStaffRegistrationPii(`${version}.${iv}=.${cipher}`, TEST_REGISTRATION_PII_KEY, requestId)).rejects.toThrow(/base64url/);
+    await expect(decryptStaffRegistrationPii(`${version}.${iv}.${cipher}=`, TEST_REGISTRATION_PII_KEY, requestId)).rejects.toThrow(/base64url/);
+    await expect(decryptStaffRegistrationPii(`${version}.A.${cipher}`, TEST_REGISTRATION_PII_KEY, requestId)).rejects.toThrow(/base64url/);
     await expect(encryptStaffRegistrationPii(profile, "too-short", requestId)).rejects.toThrow(/32 bytes/);
   });
 

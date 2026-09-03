@@ -41,6 +41,8 @@ export interface StaffRegistrationSubmissionInput {
   governmentIdBack: StaffRegistrationDocumentInput;
 }
 
+export interface StaffRegistrationPublicIntakeState { enabled: boolean; }
+
 export interface StaffRegistrationIntakeState {
   enabled: boolean;
   updatedAt: string | null;
@@ -119,6 +121,10 @@ export class StaffRegistrationService {
       .first<{ enabled: number; updated_at: string; updated_by_user_id: string | null; version: number }>();
     if (!row) return { enabled: false, updatedAt: null, updatedByUserId: null, version: 0 };
     return { enabled: row.enabled === 1, updatedAt: row.updated_at, updatedByUserId: row.updated_by_user_id ? parseCanonicalId<"access_user">(row.updated_by_user_id) : null, version: row.version };
+  }
+
+  async publicIntakeState(): Promise<StaffRegistrationPublicIntakeState> {
+    return { enabled: (await this.intakeState()).enabled };
   }
 
   async getIntakeSettings(principal: AccessPrincipal): Promise<StaffRegistrationIntakeState> {

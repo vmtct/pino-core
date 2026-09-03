@@ -20,7 +20,9 @@ export async function encryptStaffRegistrationPii(value: StaffRegistrationSensit
 }
 
 export async function decryptStaffRegistrationPii(value: string, secret: string, registrationRequestId: string): Promise<StaffRegistrationSensitiveProfile> {
-  const [version, ivValue, cipherValue] = value.split(".");
+  const parts = value.split(".");
+  if (parts.length !== 3) throw new TypeError("Invalid staff registration PII envelope");
+  const [version, ivValue, cipherValue] = parts;
   if (version !== "v1" || !ivValue || !cipherValue) throw new TypeError("Invalid staff registration PII envelope");
   const key = await importKey(secret);
   const iv = fromBase64Url(ivValue);
@@ -53,8 +55,12 @@ function base64Url(bytes: Uint8Array): string {
 }
 
 function fromBase64Url(value: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(value) || value.length % 4 === 1) throw new TypeError("Invalid staff registration PII base64url");
   const normalized = value.replaceAll("-", "+").replaceAll("_", "/");
   const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
-  const binary = atob(padded);
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  let binary: string;
+  try { binary = atob(padded); } catch { throw new TypeError("Invalid staff registration PII base64url"); }
+  const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+  if (base64Url(bytes) !== value) throw new TypeError("Invalid staff registration PII base64url");
+  return bytes;
 }
