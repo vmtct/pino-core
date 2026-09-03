@@ -1543,7 +1543,10 @@
       "featureId": "workforce-internal-training",
       "title": "Workforce Internal Training",
       "specPath": "docs/features/approved/workforce-internal-training.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/workforce-internal-training-experience-f1.md",
+        "docs/features/approved/workforce-internal-training-experience-f1-handoff-v1.md"
+      ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
@@ -1571,7 +1574,7 @@
       "featureCode": "WFM-TRAIN",
       "domain": "WORKFORCE",
       "featureKind": "PRODUCT_CAPABILITY",
-      "scopeNote": "Owns Staff internal learning, assessment, sign-off and qualification truth only. Does not own onboarding, policy authority, learner syllabus, Access grants, Classroom Diary/Attendance/Evidence, Shift assignment or timekeeping semantics."
+      "scopeNote": "Owns Staff internal learning, assessment, sign-off and qualification truth only. F1 standardizes lifecycle integration while bespoke training experiences remain compile-time Team code; no generic LMS authoring authority. Does not own onboarding, policy authority, learner syllabus, Access grants, Classroom Diary/Attendance/Evidence, Shift assignment or timekeeping semantics."
     },
     {
       "featureId": "toppi-enrollment-management",
