@@ -409,7 +409,10 @@ test("custom Codex review runs through one schema-enforced canonical launcher", 
   const launcher = readFileSync(new URL("./lib/codex-reviewer-launcher.mjs", import.meta.url), "utf8");
   assert.match(source, /runCanonicalCodexReview/);
   assert.doesNotMatch(source, /@openai\/codex/);
-  assert.match(launcher, /@openai\/codex@\$\{codexVersion\}/);
+  assert.match(launcher, /const codexEntrypoint = join\(packageRoot, "bin", "codex\.js"\)/);
+  assert.match(launcher, /installedVersion !== codexVersion/);
+  assert.match(launcher, /env: buildReviewerEnv\(process\.env\)/);
+  assert.doesNotMatch(launcher, /NPM_CONFIG_|NODE_OPTIONS/);
   assert.match(launcher, /"--ephemeral"[\s\S]*"-s", "read-only"/);
   assert.doesNotMatch(launcher, /--ignore-user-config|--ignore-rules/);
   assert.match(launcher, /"--output-schema", CODEX_AUDIT_RESULT_SCHEMA_PATH, "-"/);
@@ -440,6 +443,7 @@ test("automated Codex transport fails closed off trusted Windows launcher", () =
   assert.match(launcher, /CODEX_AUTOMATED_ADAPTER_UNSUPPORTED/);
   assert.doesNotMatch(launcher, /spawnSync\("npx"/);
   assert.equal(classifyCodexExecutionFailure("CODEX_AUTOMATED_ADAPTER_UNSUPPORTED"), "CODEX_AUTOMATED_ADAPTER_UNSUPPORTED");
+  assert.equal(classifyCodexExecutionFailure("CODEX_AUTOMATED_ADAPTER_UNAVAILABLE"), "CODEX_AUTOMATED_ADAPTER_UNAVAILABLE");
 });
 
 test("structural scanner rejects shebang and alternate runtime launch surfaces", () => {

@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { homedir } from "node:os";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -10,16 +11,21 @@ export function runCanonicalCodexReview({ reviewerDir, candidateDir, authorityDi
   if (!/^\d+\.\d+\.\d+$/.test(String(codexVersion ?? ""))) throw new Error("Canonical Codex version must be an exact semver");
   if (!/^[A-Za-z0-9._-]+$/.test(String(codexModel ?? ""))) throw new Error("Canonical Codex model identifier is invalid");
   const commonArgs = [
-    "-y", `@openai/codex@${codexVersion}`, "exec",
+    "exec",
     "--ephemeral", "-s", "read-only",
     "-m", codexModel, "-C", reviewerDir, "--add-dir", candidateDir, "--add-dir", authorityDir, "--add-dir", evidenceDir,
     "--output-last-message", outputLastMessagePath, "--output-schema", CODEX_AUDIT_RESULT_SCHEMA_PATH, "-",
   ];
   let result;
   if (process.platform === "win32") {
-    const npxCli = join(dirname(process.execPath), "node_modules", "npm", "bin", "npx-cli.js");
-    if (!existsSync(npxCli)) return { status: 1, output: `Windows npx CLI was not found at ${npxCli}`, reviewerOutput: "" };
-    result = spawnSync(process.execPath, [npxCli, ...commonArgs], executionOptions({ prompt, timeoutMs }));
+    const packageRoot = join(homedir(), "AppData", "Roaming", "npm", "node_modules", "@openai", "codex");
+    const packageJsonPath = join(packageRoot, "package.json");
+    const codexEntrypoint = join(packageRoot, "bin", "codex.js");
+    if (!existsSync(packageJsonPath) || !existsSync(codexEntrypoint)) return { status: 1, output: "CODEX_AUTOMATED_ADAPTER_UNAVAILABLE: canonical installed Codex package is missing", reviewerOutput: "" };
+    let installedVersion;
+    try { installedVersion = JSON.parse(readFileSync(packageJsonPath, "utf8")).version; } catch { return { status: 1, output: "CODEX_AUTOMATED_ADAPTER_UNAVAILABLE: canonical installed Codex package metadata is invalid", reviewerOutput: "" }; }
+    if (installedVersion !== codexVersion) return { status: 1, output: `CODEX_AUTOMATED_ADAPTER_UNAVAILABLE: installed Codex ${installedVersion ?? "unknown"} does not match ${codexVersion}`, reviewerOutput: "" };
+    result = spawnSync(process.execPath, [codexEntrypoint, ...commonArgs], executionOptions({ prompt, timeoutMs }));
   } else {
     return { status: 1, output: "CODEX_AUTOMATED_ADAPTER_UNSUPPORTED: authoritative automated Codex review currently requires the trusted Windows direct-node+npx-cli launcher", reviewerOutput: "" };
   }
@@ -32,8 +38,15 @@ function executionOptions({ prompt, timeoutMs }) {
     encoding: "utf8",
     timeout: timeoutMs,
     maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, PINO_AUDIT_ROLE: "INDEPENDENT_PRE_MAIN_REVIEWER" },
+    env: buildReviewerEnv(process.env),
   };
+}
+
+function buildReviewerEnv(source) {
+  const allowed = ["SystemRoot", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "HOME", "PATH", "PATHEXT", "APPDATA", "LOCALAPPDATA", "OPENAI_API_KEY"];
+  const env = { PINO_AUDIT_ROLE: "INDEPENDENT_PRE_MAIN_REVIEWER" };
+  for (const key of allowed) if (source[key] != null) env[key] = source[key];
+  return env;
 }
 
 function normalizeResult(result, outputLastMessagePath) {

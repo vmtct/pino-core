@@ -87,6 +87,7 @@ const CODEX_QUOTA_PATTERNS = [
   /(?:credits?|balance).*(?:exhausted|depleted|insufficient)/i,
 ];
 const CODEX_UNSUPPORTED_PATTERNS = [/CODEX_AUTOMATED_ADAPTER_UNSUPPORTED/i];
+const CODEX_ADAPTER_UNAVAILABLE_PATTERNS = [/CODEX_AUTOMATED_ADAPTER_UNAVAILABLE/i];
 const CODEX_AUTH_UNAVAILABLE_PATTERNS = [
   /401 Unauthorized/i,
   /Missing bearer or basic authentication/i,
@@ -97,6 +98,7 @@ const CODEX_AUTH_UNAVAILABLE_PATTERNS = [
 export function classifyCodexExecutionFailure(output) {
   const text = String(output || "");
   if (CODEX_UNSUPPORTED_PATTERNS.some((pattern) => pattern.test(text))) return "CODEX_AUTOMATED_ADAPTER_UNSUPPORTED";
+  if (CODEX_ADAPTER_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(text))) return "CODEX_AUTOMATED_ADAPTER_UNAVAILABLE";
   if (CODEX_QUOTA_PATTERNS.some((pattern) => pattern.test(text))) return "CODEX_QUOTA_EXHAUSTED";
   if (CODEX_AUTH_UNAVAILABLE_PATTERNS.some((pattern) => pattern.test(text))) return "CODEX_AUTH_UNAVAILABLE";
   return "CODEX_EXECUTION_FAILED";
