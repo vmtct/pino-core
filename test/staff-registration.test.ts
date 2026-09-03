@@ -217,6 +217,24 @@ describe("WFM-ONB staff self-registration", () => {
     expect(Number(afterAudits!.count)).toBe(Number(beforeAudits!.count));
   });
 
+  it("denies rejection without access.user.manage and leaves the request pending", async () => {
+    const email = uniqueEmail("reject-auth");
+    await registration().submitPublic(publicContext(), submission("Reject Auth", email));
+    const request = (await registration().listPending(founder)).find((item) => item.email === email)!;
+    const limitedRoleId = await access.createRole(actorContext(), founder, {
+      roleKey: `registration-rejector-${suffix()}`,
+      displayName: "Registration Rejector",
+      permissionKeys: ["team.bo.access", "staff.record.create"],
+    });
+    const limitedEmail = uniqueEmail("registration-rejector");
+    const limitedUserId = await access.createUser(actorContext(), founder, { email: limitedEmail });
+    await access.assignRole(actorContext(), founder, { userId: limitedUserId, roleId: limitedRoleId, scopeType: "GLOBAL", scopeId: null });
+    const limited = await access.resolvePrincipal(identity(`registration-rejector-${suffix()}`, limitedEmail));
+    await expect(registration().reject(contextFor(limited), limited, request.id, { idempotencyKey: key(), reason: "No access" })).rejects.toMatchObject({ category: "forbidden" });
+    const row = await db.prepare(`SELECT status FROM workforce_staff_registration_requests WHERE id=?`).bind(request.id).first<{ status: string }>();
+    expect(row?.status).toBe("PENDING");
+  });
+
   it("rejects a request without creating canonical Staff or Access state", async () => {
     const service = registration();
     const email = uniqueEmail("reject");

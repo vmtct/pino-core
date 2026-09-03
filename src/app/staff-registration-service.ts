@@ -317,6 +317,7 @@ export class StaffRegistrationService {
   ): Promise<StaffRegistrationRejectionResult> {
     await this.access.authorizeSurface(principal, "BO", {});
     await this.access.authorize(principal, "staff.record.create", {});
+    await this.access.authorize(principal, "access.user.manage", {});
     const reason = requiredText(input.reason, "reason", 500);
     const evidence = await commandReplayEvidence({
       method: "POST",
