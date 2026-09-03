@@ -1,6 +1,7 @@
 import ts from "typescript";
 
 const JS_LIKE = new Set([".mjs", ".mts", ".js", ".jsx", ".cjs", ".cts", ".ts", ".tsx"]);
+const GENERIC_SCRIPT = new Set(["", ".rb", ".php", ".pl", ".lua", ".bash", ".zsh", ".fish"]);
 const REVIEWER_LAUNCHER = "scripts/lib/codex-reviewer-launcher.mjs";
 const REVIEWER_ENTRY = "scripts/independent-pre-main-audit.mjs";
 const CHILD_EXEC_NAMES = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync"]);
@@ -32,6 +33,7 @@ export function findCodexInvocationViolations(relativePath, content) {
   if (path === "package.json") violations.push(...inspectPackageJson(source));
   const extension = extensionOf(path);
   if (JS_LIKE.has(extension)) violations.push(...inspectJavaScriptAuthority(path, source));
+  if (GENERIC_SCRIPT.has(extension)) violations.push(...inspectGenericScriptAuthority(path, source));
   if (extension === ".ps1") violations.push(...inspectPowerShellAuthority(path, source));
   if (extension === ".py") violations.push(...inspectPythonAuthority(path, source));
   if ([".cmd", ".bat", ".sh", ".yml", ".yaml"].includes(extension) && /@openai\/codex|(?:^|[^A-Za-z0-9_.-])codex(?:\.exe|\.cmd|\.bat)?(?:[^A-Za-z0-9_.-]|$)/im.test(source)) {
@@ -58,6 +60,13 @@ function importsReviewerLauncher(source, path) {
   return found;
 }
 
+function inspectGenericScriptAuthority(path, source) {
+  const shebang = source.startsWith("#!");
+  const processCapable = /(?:^|\b)(?:system|exec|spawn|popen|shell_exec|proc_open)\s*\(|@openai\/codex|(?:^|[^A-Za-z0-9_.-])codex(?:\.exe|\.cmd|\.bat)?(?:[^A-Za-z0-9_.-]|$)/im.test(source);
+  if ((shebang || GENERIC_SCRIPT.has(extensionOf(path))) && processCapable) return ["Unregistered generic script process/reviewer capability is forbidden by structural authority"];
+  return [];
+}
+
 function inspectPackageJson(source) {
   let parsed;
   try { parsed = JSON.parse(source); } catch { return ["package.json is not valid JSON"]; }
@@ -76,6 +85,7 @@ function inspectJavaScriptAuthority(path, source) {
   const policy = PROCESS_LAUNCH_POLICY[path] ?? null;
   const analysis = analyzeChildProcess(file);
   const violations = [];
+  if (hasAlternateRuntimeProcessCapability(file)) violations.push("Alternate runtime/process launcher capability is forbidden outside the canonical structural process manifest");
   if (hasDynamicCodeEvaluation(file)) violations.push("Dynamic code evaluation is forbidden in executable governance surfaces");
   if (!analysis.moduleReferenced) return violations;
   if (!policy) return [...violations, "Process-launch capability is not registered in structural authority manifest"];
@@ -224,6 +234,17 @@ function evaluateStatic(node, constants) {
   return null;
 }
 
+function hasAlternateRuntimeProcessCapability(file) {
+  let found = false;
+  walk(file, (node) => {
+    if (ts.isImportDeclaration(node) && ["node:worker_threads", "node:cluster"].includes(String(node.moduleSpecifier?.text ?? ""))) found = true;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "require" && ["node:worker_threads", "node:cluster"].includes(String(node.arguments[0]?.text ?? ""))) found = true;
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "createRequire") found = true;
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === "Bun" && node.expression.name.text === "spawn") found = true;
+    if (ts.isNewExpression(node) && ts.isPropertyAccessExpression(node.expression) && ts.isIdentifier(node.expression.expression) && node.expression.expression.text === "Deno" && node.expression.name.text === "Command") found = true;
+  });
+  return found;
+}
 function hasDynamicCodeEvaluation(file) {
   let found = false;
   walk(file, (node) => {
@@ -250,7 +271,7 @@ function inspectPythonAuthority(path, source) {
 function validateCanonicalReviewerLauncher(source) {
   const required = [
     /spawnSync\(process\.execPath,/,
-    /spawnSync\("npx",/,
+    /CODEX_AUTOMATED_ADAPTER_UNSUPPORTED/,
     /@openai\/codex@\$\{codexVersion\}/,
     /"exec"/,
     /"--ephemeral"/,

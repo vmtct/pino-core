@@ -21,7 +21,7 @@ export function runCanonicalCodexReview({ reviewerDir, candidateDir, authorityDi
     if (!existsSync(npxCli)) return { status: 1, output: `Windows npx CLI was not found at ${npxCli}`, reviewerOutput: "" };
     result = spawnSync(process.execPath, [npxCli, ...commonArgs], executionOptions({ prompt, timeoutMs }));
   } else {
-    result = spawnSync("npx", commonArgs, executionOptions({ prompt, timeoutMs }));
+    return { status: 1, output: "CODEX_AUTOMATED_ADAPTER_UNSUPPORTED: authoritative automated Codex review currently requires the trusted Windows direct-node+npx-cli launcher", reviewerOutput: "" };
   }
   return normalizeResult(result, outputLastMessagePath);
 }

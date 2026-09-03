@@ -131,6 +131,14 @@
         },
         {
           "repo": "pino-core",
+          "prefix": "scripts/lib/codex-reviewer-launcher.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/contracts/pre-main-audit-result-v2.schema.json"
+        },
+        {
+          "repo": "pino-core",
           "prefix": "tools/codex-control-plane-runner/"
         }
       ]

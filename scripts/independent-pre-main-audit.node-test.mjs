@@ -435,6 +435,20 @@ test("structural scanner covers runnable Node and TypeScript extension classes",
   }
 });
 
+test("automated Codex transport fails closed off trusted Windows launcher", () => {
+  const launcher = readFileSync(new URL("./lib/codex-reviewer-launcher.mjs", import.meta.url), "utf8");
+  assert.match(launcher, /CODEX_AUTOMATED_ADAPTER_UNSUPPORTED/);
+  assert.doesNotMatch(launcher, /spawnSync\("npx"/);
+  assert.equal(classifyCodexExecutionFailure("CODEX_AUTOMATED_ADAPTER_UNSUPPORTED"), "CODEX_AUTOMATED_ADAPTER_UNSUPPORTED");
+});
+
+test("structural scanner rejects shebang and alternate runtime launch surfaces", () => {
+  assert.ok(findCodexInvocationViolations("tools/reviewer", '#!/bin/sh\nnpx @openai/codex@0.152.1 exec -').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/worker.mjs", 'import { Worker } from "node:worker_threads"; new Worker("x.js");').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/bun.ts", 'Bun.spawn(["codex","exec"]);').length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/deno.ts", 'new Deno.Command("codex");').length > 0);
+});
+
 test("Codex launcher avoids Windows .cmd shell execution", () => {
   assert.deepEqual(resolveCodexLauncher({ platform: "win32", nodeExecPath: "C:/node/node.exe", npxCliPath: "C:/node/node_modules/npm/bin/npx-cli.js" }), { executable: "C:/node/node.exe", prefixArgs: ["C:/node/node_modules/npm/bin/npx-cli.js"] });
   assert.deepEqual(resolveCodexLauncher({ platform: "linux", nodeExecPath: "/usr/bin/node", npxCliPath: null }), { executable: "npx", prefixArgs: [] });

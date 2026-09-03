@@ -7,11 +7,12 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AUDIT_RISKS,
@@ -401,7 +402,7 @@ for (const [index, passKind] of passKinds.entries()) {
   logPaths.push(logPath);
   if (invocation.status !== 0) {
     const failureKind = classifyCodexExecutionFailure(invocation.output);
-    if (["CODEX_QUOTA_EXHAUSTED", "CODEX_AUTH_UNAVAILABLE"].includes(failureKind)) {
+    if (["CODEX_QUOTA_EXHAUSTED", "CODEX_AUTH_UNAVAILABLE", "CODEX_AUTOMATED_ADAPTER_UNSUPPORTED"].includes(failureKind)) {
       manualAudit = materializeManualHandoff(failureKind);
       break;
     }
@@ -472,6 +473,8 @@ const auditContextTrusted = authoritativeRun
   && remoteMainStart === mainSha
   && authorityMainStart === authoritySha;
 const verdict = !auditHold && staleReasons.length === 0 && auditContextTrusted ? "PASS" : "HOLD";
+const externalReportPath = args.report ? resolve(args.report) : null;
+if (externalReportPath && reportOutputTargetsProtectedPath(externalReportPath, [worktree, coreRoot, auditRoot])) fail("--report must not target the candidate, canonical Core, or audit workspace");
 const reportPath = join(auditRoot, "audit-report.json");
 const report = {
   verdict,
@@ -537,9 +540,25 @@ const report = {
 
 const reportJson = `${JSON.stringify(report, null, 2)}\n`;
 writeFileSync(reportPath, reportJson);
-if (args.report) writeFileSync(resolve(args.report), reportJson);
+if (externalReportPath) {
+  writeFileSync(externalReportPath, reportJson);
+  if (git(worktree, ["status", "--porcelain"]) || git(coreRoot, ["status", "--porcelain"])) fail("--report mutated a protected source worktree");
+}
 print(report, args.json);
 process.exit(manualAudit?.required ? 3 : verdict === "PASS" ? 0 : 2);
+
+function reportOutputTargetsProtectedPath(outputPath, protectedRoots) {
+  const targets = [resolve(outputPath)];
+  const parent = dirname(resolve(outputPath));
+  if (existsSync(parent)) targets.push(join(realpathSync(parent), basename(outputPath)));
+  if (existsSync(outputPath)) targets.push(realpathSync(outputPath));
+  return targets.some((target) => protectedRoots.some((root) => pathWithin(root, target)));
+}
+
+function pathWithin(root, target) {
+  const rel = relative(resolve(root), resolve(target));
+  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !/^\.\.[\/]/.test(rel));
+}
 
 function runEntryGate({ featureCode, projectCode, worktree, offline }) {
   const parts = [join(coreRoot, "scripts", "delivery-entry.mjs"), "--feature", featureCode, "--project", projectCode, "--worktree", worktree, "--json"];
