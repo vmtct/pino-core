@@ -15,7 +15,8 @@ const CRITICAL_GOVERNANCE_PATH_PATTERNS = [
   /^docs\/(founder-delivery-entry-contract|feature-governance|independent-pre-main-audit|production-release-governance)\.md$/i,
   /^docs\/release-risk-policy\.json$/i,
   /^scripts\/(delivery-entry|control-plane|independent-pre-main-audit|release-plan|verify-drift-protocol|verify-feature-contracts)\.mjs$/i,
-  /^scripts\/lib\/(control-plane|drift-protocol|independent-pre-main-audit|codex-audit-boundary|release-risk)\.mjs$/i,
+  /^scripts\/lib\/(control-plane|drift-protocol|independent-pre-main-audit|codex-audit-boundary|codex-reviewer-launcher|release-risk)\.mjs$/i,
+  /^scripts\/contracts\/pre-main-audit-result-v2\.schema\.json$/i,
   /^scripts\/verify-codex-audit-only\.mjs$/i,
   /^tools\/codex-control-plane-runner\//i,
 ];
@@ -234,19 +235,50 @@ export function passKindsForRisk(risk) {
   return ["CONTRACT"];
 }
 
-export function parseAuditResult(text) {
-  const finalMessage = extractFinalReviewerMessage(text);
-  const lines = nonEmptyLines(finalMessage);
-  const machine = parseFinalTaggedJson(finalMessage, "AUDIT_RESULT_JSON", { required: false });
-  if (machine) return validateStructuredAuditResult(machine, lines.slice(0, -1).join("\n"));
-  const nativeCodex = parseNativeCodexReviewResult(finalMessage);
-  if (nativeCodex) return nativeCodex;
-  const { p0, p1 } = countTextualFindings(finalMessage);
-  if (p0 > 0 || p1 > 0) return { verdict: "HOLD", p0, p1, summary: firstSummaryLine(finalMessage) };
-  if (/^(?:no findings\.?|no unresolved p0\/p1(?: findings)?\.?|audit pass(?:ed)?(?: no p0\/p1)?\.?)$/im.test(finalMessage.trim())) {
-    return { verdict: "PASS", p0: 0, p1: 0, summary: firstSummaryLine(finalMessage) };
+export const CODEX_AUDIT_RESULT_SCHEMA_ID = "PINO_PRE_MAIN_AUDIT_RESULT_V2";
+
+export function parseAuditResult(text, expected) {
+  const context = expected ?? {};
+  for (const key of ["candidateSha", "mainSha", "mergeBaseSha", "passKind", "risk"]) {
+    if (!context[key]) throw new Error(`Canonical automated audit parsing requires expected ${key}`);
   }
-  throw new Error("Audit final reviewer output is malformed or lacks an explicit PASS/HOLD signal");
+  const raw = String(text ?? "").trim();
+  let parsed;
+  try { parsed = JSON.parse(raw); } catch (error) { throw new Error(`Canonical automated audit result must be one JSON object: ${error.message}`); }
+  return validateCanonicalAutomatedAuditResult(parsed, context);
+}
+
+function validateCanonicalAutomatedAuditResult(parsed, expected) {
+  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") throw new Error("Canonical automated audit result must be an object");
+  const required = ["schema", "candidateSha", "mainSha", "mergeBaseSha", "passKind", "risk", "verdict", "p0", "p1", "summary", "findings"];
+  const allowed = new Set(required);
+  const keys = Object.keys(parsed);
+  for (const key of required) if (!(key in parsed)) throw new Error(`Canonical automated audit result is missing ${key}`);
+  for (const key of keys) if (!allowed.has(key)) throw new Error(`Canonical automated audit result contains unsupported field ${key}`);
+  if (parsed.schema !== CODEX_AUDIT_RESULT_SCHEMA_ID) throw new Error("Canonical automated audit schema identifier is invalid");
+  for (const key of ["candidateSha", "mainSha", "mergeBaseSha", "passKind", "risk"]) {
+    if (parsed[key] !== expected[key]) throw new Error(`Canonical automated audit context mismatch for ${key}`);
+  }
+  if (!["PASS", "HOLD"].includes(parsed.verdict)) throw new Error("Audit verdict must be PASS or HOLD");
+  for (const key of ["p0", "p1"]) if (!Number.isInteger(parsed[key]) || parsed[key] < 0) throw new Error(`Audit ${key} must be a non-negative integer`);
+  if (typeof parsed.summary !== "string" || parsed.summary.trim() === "") throw new Error("Audit result summary is required");
+  if (!Array.isArray(parsed.findings)) throw new Error("Canonical automated audit findings must be an array");
+  let p0 = 0;
+  let p1 = 0;
+  const findings = parsed.findings.map((finding, index) => {
+    if (!finding || Array.isArray(finding) || typeof finding !== "object") throw new Error(`Canonical automated audit finding ${index} is invalid`);
+    const findingKeys = Object.keys(finding);
+    if (findingKeys.length !== 3 || !findingKeys.every((key) => ["priority", "title", "proof"].includes(key))) throw new Error(`Canonical automated audit finding ${index} has unsupported fields`);
+    if (!Number.isInteger(finding.priority) || finding.priority < 0 || finding.priority > 3) throw new Error(`Canonical automated audit finding ${index} priority is invalid`);
+    if (typeof finding.title !== "string" || !finding.title.trim()) throw new Error(`Canonical automated audit finding ${index} title is required`);
+    if (typeof finding.proof !== "string" || !finding.proof.trim()) throw new Error(`Canonical automated audit finding ${index} proof is required`);
+    if (finding.priority === 0) p0 += 1;
+    if (finding.priority === 1) p1 += 1;
+    return { priority: finding.priority, title: finding.title.trim(), proof: finding.proof.trim() };
+  });
+  if (parsed.p0 !== p0 || parsed.p1 !== p1) throw new Error("Canonical automated audit counts do not match typed findings");
+  if (parsed.verdict === "PASS" && (p0 > 0 || p1 > 0)) throw new Error("PASS cannot contain unresolved P0/P1 findings");
+  return { verdict: parsed.verdict, p0, p1, summary: parsed.summary.trim(), findings };
 }
 
 export function parseManualAuditResult(text, expected) {
@@ -258,43 +290,6 @@ export function parseManualAuditResult(text, expected) {
   }
   const result = parseTaggedJsonLine(lines.at(-1), "AUDIT_RESULT_JSON");
   return validateStructuredAuditResult(result, lines.slice(0, -2).join("\n"));
-}
-
-function parseNativeCodexReviewResult(text) {
-  const raw = String(text ?? "").trim();
-  if (!raw.startsWith("{") || !raw.endsWith("}")) return null;
-  let parsed;
-  try { parsed = JSON.parse(raw); } catch { return null; }
-  if (!parsed || Array.isArray(parsed) || typeof parsed !== "object") return null;
-  if (!("findings" in parsed) && !("overall_correctness" in parsed)) return null;
-  if (!Array.isArray(parsed.findings)) throw new Error("Native Codex review findings must be an array");
-  const correctness = String(parsed.overall_correctness ?? "").trim().toLowerCase();
-  if (!["patch is correct", "patch is incorrect"].includes(correctness)) throw new Error("Native Codex review overall_correctness is invalid");
-
-  let p0 = 0;
-  let p1 = 0;
-  for (const finding of parsed.findings) {
-    if (!finding || Array.isArray(finding) || typeof finding !== "object") throw new Error("Native Codex review finding is invalid");
-    const title = String(finding.title ?? "").trim();
-    const titlePriority = title.match(/^\[P([0-3])\]/i)?.[1];
-    const numericPriority = Number.isInteger(finding.priority) && finding.priority >= 0 && finding.priority <= 3 ? finding.priority : null;
-    const severity = titlePriority == null ? numericPriority : Number(titlePriority);
-    if (severity == null) throw new Error("Native Codex review finding lacks a valid priority");
-    if (numericPriority != null && titlePriority != null && numericPriority !== Number(titlePriority)) throw new Error("Native Codex review finding priority contradicts its title");
-    if (severity === 0) p0 += 1;
-    if (severity === 1) p1 += 1;
-  }
-
-  if (parsed.findings.length === 0 && correctness !== "patch is correct") throw new Error("Native Codex clean review contradicts overall_correctness");
-  if (parsed.findings.length > 0 && correctness === "patch is correct") throw new Error("Native Codex findings contradict overall_correctness");
-  const summary = String(parsed.overall_explanation ?? "").trim() || (p0 > 0 || p1 > 0 ? "Native Codex review found unresolved P0/P1 findings." : "Native Codex review found no unresolved P0/P1 findings.");
-  const reviewerText = [
-    summary,
-    ...parsed.findings.flatMap((finding) => [String(finding?.title ?? ""), String(finding?.body ?? "")]),
-  ].filter(Boolean).join("\n");
-  const textual = countTextualFindings(reviewerText);
-  if (p0 < textual.p0 || p1 < textual.p1) throw new Error("Native Codex review under-reports P0/P1 findings in explanation or finding content");
-  return { verdict: p0 > 0 || p1 > 0 ? "HOLD" : "PASS", p0, p1, summary };
 }
 
 export function collectGitHubManualAuditResults(comments, expectedContexts, { reviewerLogin, prAuthorLogin, candidateAuthorLogins = [], unresolvedCandidateAuthorCount = 0, allowedAssociations = TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS } = {}) {
@@ -546,9 +541,22 @@ export function buildAuditPrompt(input) {
   const evidence = input.evidencePaths.length
     ? input.evidencePaths.map((path) => `- ${path}`).join("\n")
     : "- none";
+  const canonicalAutomatedResult = {
+    schema: CODEX_AUDIT_RESULT_SCHEMA_ID,
+    candidateSha: input.candidateSha,
+    mainSha: input.mainSha,
+    mergeBaseSha: input.mergeBaseSha,
+    passKind: input.passKind,
+    risk: input.risk,
+    verdict: "PASS|HOLD",
+    p0: 0,
+    p1: 0,
+    summary: "short summary",
+    findings: [{ priority: 1, title: "short finding title", proof: "smallest source-level or reproducible proof" }],
+  };
   const machineOutput = input.manualContext
     ? `End with exactly two machine-readable lines and nothing after them:\nMANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(input.manualContext)}\nAUDIT_RESULT_JSON: {"verdict":"PASS|HOLD","p0":0,"p1":0,"summary":"short summary"}`
-    : `End with exactly one machine-readable line and nothing after it:\nAUDIT_RESULT_JSON: {"verdict":"PASS|HOLD","p0":0,"p1":0,"summary":"short summary"}`;
+    : `Your final response is JSON-schema enforced. Return exactly one JSON object and no prose outside it. The object must bind this exact audit context and typed findings. P0/P1 counts MUST equal the number of priority 0/1 findings. PASS is valid only when both counts are zero. Shape: ${JSON.stringify(canonicalAutomatedResult)}`;
 
   return `Independent PRE-MAIN audit. You are the reviewer, not the implementer.
 

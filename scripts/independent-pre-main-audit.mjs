@@ -33,7 +33,6 @@ import {
   parseGitHubRepoFullName,
   parseManualAuditResult,
   passKindsForRisk,
-  resolveCodexLauncher,
   selectExactHeadCiRun,
   summarizeCandidateAuthorIdentities,
   validateAuditExecutionAuthority,
@@ -42,6 +41,7 @@ import {
   validateOrchestratorTrust,
   validatePreMainEntrySnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
+import { runCanonicalCodexReview } from "./lib/codex-reviewer-launcher.mjs";
 
 const CANONICAL_CORE_REPO = "vmtct/pino-core";
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -378,7 +378,7 @@ for (const [index, passKind] of passKinds.entries()) {
   }
 
   const prompt = buildAuditPrompt(auditInput(passKind));
-  const invocation = runCodexReview({
+  const invocation = runCanonicalCodexReview({
     reviewerDir,
     candidateDir,
     authorityDir,
@@ -400,7 +400,7 @@ for (const [index, passKind] of passKinds.entries()) {
     fail(`Codex ${passKind} pass failed to execute; inspect ${logPath}`);
   }
   if (!invocation.reviewerOutput?.trim()) fail(`Codex ${passKind} pass produced no isolated final reviewer message; inspect ${logPath}`);
-  const result = parseAuditResult(invocation.reviewerOutput);
+  const result = parseAuditResult(invocation.reviewerOutput, { candidateSha, mainSha, mergeBaseSha, passKind, risk });
   const recordedResult = { passKind, reviewer: "CODEX", ...result, logPath };
   passResults.push(recordedResult);
   if (result.verdict === "HOLD" && statusTransport) {
@@ -558,45 +558,6 @@ function resolveFeature(features, explicit) {
   if (!explicit) return null;
   const normalized = explicit.toUpperCase();
   return features.find((feature) => feature.featureCode === normalized || feature.featureId === explicit) ?? null;
-}
-
-function runCodexReview({ reviewerDir, candidateDir, authorityDir, prompt, codexVersion, codexModel, timeoutMs, outputLastMessagePath }) {
-  const windowsNpxCli = process.platform === "win32"
-    ? join(dirname(process.execPath), "node_modules", "npm", "bin", "npx-cli.js")
-    : null;
-  if (process.platform === "win32" && !existsSync(windowsNpxCli)) {
-    return { status: 1, output: `Windows npx CLI was not found at ${windowsNpxCli}` };
-  }
-  const launcher = resolveCodexLauncher({
-    platform: process.platform,
-    nodeExecPath: process.execPath,
-    npxCliPath: windowsNpxCli,
-  });
-  const result = spawnSync(launcher.executable, [
-    ...launcher.prefixArgs,
-    "-y",
-    `@openai/codex@${codexVersion}`,
-    "exec",
-    "--ephemeral",
-    "-s", "read-only",
-    "-m", codexModel,
-    "-C", reviewerDir,
-    "--add-dir", candidateDir,
-    "--add-dir", authorityDir,
-    "--output-last-message", outputLastMessagePath,
-    "review",
-    "-",
-  ], {
-    input: prompt,
-    encoding: "utf8",
-    timeout: timeoutMs,
-    maxBuffer: 32 * 1024 * 1024,
-    env: { ...process.env, PINO_AUDIT_ROLE: "INDEPENDENT_PRE_MAIN_REVIEWER" },
-  });
-  const output = `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`;
-  const reviewerOutput = existsSync(outputLastMessagePath) ? readFileSync(outputLastMessagePath, "utf8") : "";
-  if (result.error) return { status: 1, output: `${output}\n${result.error.message}`, reviewerOutput };
-  return { status: result.status ?? 1, output, reviewerOutput };
 }
 
 function workingTreeEqualsCommit(root, commit) {
