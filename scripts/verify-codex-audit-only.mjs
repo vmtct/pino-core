@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { findCodexInvocationViolations } from "./lib/codex-audit-boundary.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const executableExtensions = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".ps1", ".sh", ".yml", ".yaml", ".cmd", ".bat", ".py"]);
+const executableExtensions = new Set([".mjs", ".mts", ".js", ".jsx", ".cjs", ".cts", ".ts", ".tsx", ".ps1", ".sh", ".yml", ".yaml", ".cmd", ".bat", ".py"]);
 const excludedDirectories = new Set(["node_modules", ".git", ".wrangler", "dist", "coverage", ".next", ".turbo"]);
 
 const violations = [];

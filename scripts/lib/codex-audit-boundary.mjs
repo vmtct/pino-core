@@ -1,6 +1,6 @@
 import ts from "typescript";
 
-const JS_LIKE = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx"]);
+const JS_LIKE = new Set([".mjs", ".mts", ".js", ".jsx", ".cjs", ".cts", ".ts", ".tsx"]);
 const REVIEWER_LAUNCHER = "scripts/lib/codex-reviewer-launcher.mjs";
 const REVIEWER_ENTRY = "scripts/independent-pre-main-audit.mjs";
 const CHILD_EXEC_NAMES = new Set(["spawn", "spawnSync", "execFile", "execFileSync", "exec", "execSync"]);

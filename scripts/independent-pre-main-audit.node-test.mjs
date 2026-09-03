@@ -420,6 +420,21 @@ test("custom Codex review runs through one schema-enforced canonical launcher", 
   assert.doesNotMatch(launcher, /"review",\s*"--uncommitted"/);
 });
 
+test("authoritative automated reviewer identity is pinned and caller overrides fail closed", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.match(source, /CANONICAL_CODEX_VERSION = "0\.152\.1"/);
+  assert.match(source, /CANONICAL_CODEX_MODEL = "gpt-5\.6-sol"/);
+  assert.match(source, /authoritativeRun && args\.codexVersion/);
+  assert.match(source, /authoritativeRun && args\.model/);
+});
+
+test("structural scanner covers runnable Node and TypeScript extension classes", () => {
+  const bypass = 'import { spawnSync } from "node:child_process"; spawnSync("npx", ["@openai/codex", "exec"]);';
+  for (const path of ["scripts/bypass.mts", "scripts/bypass.cts", "scripts/bypass.jsx"]) {
+    assert.ok(findCodexInvocationViolations(path, bypass).length > 0, path);
+  }
+});
+
 test("Codex launcher avoids Windows .cmd shell execution", () => {
   assert.deepEqual(resolveCodexLauncher({ platform: "win32", nodeExecPath: "C:/node/node.exe", npxCliPath: "C:/node/node_modules/npm/bin/npx-cli.js" }), { executable: "C:/node/node.exe", prefixArgs: ["C:/node/node_modules/npm/bin/npx-cli.js"] });
   assert.deepEqual(resolveCodexLauncher({ platform: "linux", nodeExecPath: "/usr/bin/node", npxCliPath: null }), { executable: "npx", prefixArgs: [] });

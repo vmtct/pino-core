@@ -44,14 +44,16 @@ import {
 import { runCanonicalCodexReview } from "./lib/codex-reviewer-launcher.mjs";
 
 const CANONICAL_CORE_REPO = "vmtct/pino-core";
+const CANONICAL_CODEX_VERSION = "0.152.1";
+const CANONICAL_CODEX_MODEL = "gpt-5.6-sol";
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const args = parseArgs(process.argv.slice(2));
 let reviewerMode;
 try { reviewerMode = normalizeReviewerMode(args.reviewer, { manualAlias: Boolean(args.manual) }); } catch (error) { fail(error.message); }
 const automatedReviewerAdapter = reviewerMode === "MANUAL" ? null : "CODEX";
 const worktree = resolve(args.worktree ?? process.cwd());
-const codexVersion = args.codexVersion ?? "0.152.1";
-const codexModel = args.model ?? "gpt-5.6-sol";
+let codexVersion = args.codexVersion ?? CANONICAL_CODEX_VERSION;
+let codexModel = args.model ?? CANONICAL_CODEX_MODEL;
 const timeoutMs = Number(args.timeoutMs ?? 1_800_000);
 const prPollSeconds = Number(args.pollPrComments ?? 0);
 if (!Number.isFinite(prPollSeconds) || prPollSeconds < 0 || prPollSeconds > 3600) fail("--poll-pr-comments must be between 0 and 3600 seconds");
@@ -84,6 +86,9 @@ const passKinds = passKindsForRisk(risk);
 const manualResults = parseManualResultSpecs(args.manualResults ?? [], passKinds);
 
 const authoritativeRun = !args.offline && !args.allowUnpushed;
+if (authoritativeRun && args.codexVersion && args.codexVersion !== CANONICAL_CODEX_VERSION) fail(`Authoritative PRE-MAIN pins Codex CLI ${CANONICAL_CODEX_VERSION}`);
+if (authoritativeRun && args.model && args.model !== CANONICAL_CODEX_MODEL) fail(`Authoritative PRE-MAIN pins reviewer model ${CANONICAL_CODEX_MODEL}`);
+if (authoritativeRun) { codexVersion = CANONICAL_CODEX_VERSION; codexModel = CANONICAL_CODEX_MODEL; }
 const executionAuthorityFailures = validateAuditExecutionAuthority({ executionAuthority: args.executionAuthority ?? process.env.PINO_PRE_MAIN_EXECUTION_AUTHORITY });
 if (executionAuthorityFailures.length) fail("PRE-MAIN does not accept caller-asserted merge authority; external Merge Tower ownership is enforced outside the audit runner, not a CLI credential");
 const coreRemoteUrl = git(coreRoot, ["remote", "get-url", "origin"], { optional: true });
