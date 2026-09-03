@@ -37,6 +37,16 @@ If evidence conflicts, follow this order:
 
 If current code cannot satisfy the approved spec without a new product/security decision, stop and return to Founder review. Do not weaken the spec to fit current code.
 
+## Self-registration extension implementation authority — 2026-09-03
+
+The Founder-approved employee self-registration extension in the parent spec is READY_FOR_IMPLEMENTATION under this WFM-ONB identity. This authority is intentionally materialized separately from its runtime implementation so an implementation candidate cannot authorize itself.
+
+The bounded implementation may add: (1) a Core-owned intake toggle that is absent/OFF by default and is rechecked at the authoritative submission commit boundary; (2) a narrow `StaffRegistrationControlPlane` service-binding RPC for non-authoritative public status/submit behind the Team public facade, with no public Core administration HTTP route; (3) a `PENDING` registration aggregate and review-command replay evidence in D1; (4) versioned AES-GCM encrypted CCCD/payroll fields with only masked last-four BO projections; (5) private CCCD front/back objects in the existing `STAFF_DOCUMENTS` R2 binding; and (6) BO approve/reject composition that re-authorizes canonical roles/scopes and atomically provisions Staff + Access + external identity + assignments + one-time temporary Staff PIN only on approval.
+
+Submission must never create Staff/Access authority. Turning intake OFF is an abuse kill-switch and must fail closed against submissions racing with the transition to OFF; an earlier status/read check alone is insufficient. Raw CCCD, bank data, temporary PINs, encryption material, and private document bytes must not enter ordinary logs, audit payloads, durable replay results, or public projections. Rejection creates no Staff/Access graph. Replay of an approval must never re-disclose the temporary PIN.
+
+This handoff does not authorize deployment, production secrets, public Core admin ingress, role-policy changes, Founder provisioning, raw-sensitive-data reveal, or a Team-side persistence authority.
+
 ## Scope
 
 Implement three privileged Core commands behind the private BO trust boundary:
