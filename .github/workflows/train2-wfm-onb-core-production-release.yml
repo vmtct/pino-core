@@ -25,7 +25,7 @@ jobs:
       ISSUE_BODY: ${{ github.event.issue.body }}
       PROD_BASE: e9949c3da0106ad0973fff8fc8ae71d7fd68a135
       TARGET_SHA: 840fed2f548f9b08db914bd3086b43a7b150283e
-      EVIDENCE_ISSUE: '486'
+      EVIDENCE_ISSUE: "486"
       CORE_WORKER: pino-core
       TEAM_WORKER: pino-team-os
       TEAM_PROD_BASE: 77bab97d9b49b6aa681e658ba6688222d436d63d
@@ -211,7 +211,11 @@ jobs:
           serving_changed=0
           rollback() {
             if [ "$serving_changed" -eq 1 ] && [ -n "${OLD_VERSION:-}" ]; then
-              WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/train2-core-rollback.ndjson" npx wrangler versions deploy "${OLD_VERSION}@100%" --env production -y >/dev/null 2>&1 || true
+              rollback_state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}" 2>/dev/null || true)"
+              rollback_active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$rollback_state" 2>/dev/null | head -1)"
+              if [ "$rollback_active" = "$TARGET_VERSION" ]; then
+                WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/train2-core-rollback.ndjson" npx wrangler versions deploy "${OLD_VERSION}@100%" --env production -y >/dev/null 2>&1 || true
+              fi
             fi
           }
           fail() {
@@ -222,6 +226,9 @@ jobs:
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "CLOUDFLARE_API_TOKEN unavailable."
 
           if [ "$ALREADY_ACTIVE" != "true" ]; then
+            before_promote="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot revalidate Core serving state before promotion."
+            before_active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$before_promote" | head -1)"
+            [ "$before_active" = "$OLD_VERSION" ] || fail "Core serving state changed after preflight; refusing stale promotion."
             serving_changed=1
             WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/train2-core-deploy.ndjson" npx wrangler versions deploy "${TARGET_VERSION}@100%" --env production -y >/dev/null || fail "Exact Core candidate traffic promotion failed."
           fi
