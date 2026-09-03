@@ -45,6 +45,8 @@ import {
 import { runCanonicalCodexReview } from "./lib/codex-reviewer-launcher.mjs";
 
 const CANONICAL_CORE_REPO = "vmtct/pino-core";
+const EVIDENCE_PROCESS_ENV = buildEvidenceProcessEnv(process.env);
+const GITHUB_EVIDENCE_PROCESS_ENV = buildEvidenceProcessEnv(process.env, { githubAuth: true });
 const CANONICAL_CODEX_VERSION = "0.152.1";
 const CANONICAL_CODEX_MODEL = "gpt-5.6-sol";
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -563,7 +565,7 @@ function pathWithin(root, target) {
 function runEntryGate({ featureCode, projectCode, worktree, offline }) {
   const parts = [join(coreRoot, "scripts", "delivery-entry.mjs"), "--feature", featureCode, "--project", projectCode, "--worktree", worktree, "--json"];
   if (offline) parts.push("--offline");
-  const result = spawnSync(process.execPath, parts, { encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024 });
+  const result = spawnSync(process.execPath, parts, { encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024, env: EVIDENCE_PROCESS_ENV });
   if (result.error || result.status !== 0) fail(`Exact PLT-ENTRY execution failed: ${result.stderr || result.error?.message || "unknown error"}`);
   try { return JSON.parse(result.stdout); } catch (error) { fail(`Exact PLT-ENTRY output is not JSON: ${error.message}`); }
 }
@@ -591,13 +593,13 @@ function resolveFeature(features, explicit) {
 }
 
 function workingTreeEqualsCommit(root, commit) {
-  const result = spawnSync("git", ["-C", root, "diff", "--quiet", commit, "--", "."], { encoding: "utf8" });
+  const result = spawnSync("git", ["-C", root, "diff", "--quiet", commit, "--", "."], { encoding: "utf8", env: EVIDENCE_PROCESS_ENV });
   return result.status === 0;
 }
 
 function patchId(patch, cwd) {
   if (!patch.trim()) return null;
-  const result = spawnSync("git", ["patch-id", "--stable"], { cwd, input: patch, encoding: "utf8" });
+  const result = spawnSync("git", ["patch-id", "--stable"], { cwd, input: patch, encoding: "utf8", env: EVIDENCE_PROCESS_ENV });
   if (result.status !== 0) fail(`git patch-id failed: ${result.stderr || "unknown error"}`);
   return result.stdout.trim().split(/\s+/)[0] ?? null;
 }
@@ -636,7 +638,7 @@ function lsRemote(root, ref) {
 
 function git(root, parts, { optional = false } = {}) {
   try {
-    return execFileSync("git", ["-C", root, ...parts], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 }).trim();
+    return execFileSync("git", ["-C", root, ...parts], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024, env: EVIDENCE_PROCESS_ENV }).trim();
   } catch (error) {
     if (optional) return null;
     const detail = error?.stderr?.toString()?.trim() || error.message;
@@ -646,7 +648,7 @@ function git(root, parts, { optional = false } = {}) {
 
 function runGit(parts) {
   try {
-    execFileSync("git", parts, { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024 });
+    execFileSync("git", parts, { stdio: ["ignore", "pipe", "pipe"], maxBuffer: 32 * 1024 * 1024, env: EVIDENCE_PROCESS_ENV });
   } catch (error) {
     fail(`git ${parts.join(" ")} failed: ${error?.stderr?.toString()?.trim() || error.message}`);
   }
@@ -672,13 +674,13 @@ function fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTrans
   if (!repoFullName) return { ok: false, reason: "TARGET_REPOSITORY_UNRESOLVED", run: null };
   if (!prTransport?.prNumber || !workflowPath) return { ok: false, reason: "EXACT_HEAD_CI_PROVENANCE_UNRESOLVED", run: null };
   const workflowFile = basename(workflowPath);
-  const workflowResult = spawnSync("gh", ["api", `repos/${repoFullName}/actions/workflows/${encodeURIComponent(workflowFile)}`], { encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024 });
+  const workflowResult = spawnSync("gh", ["api", `repos/${repoFullName}/actions/workflows/${encodeURIComponent(workflowFile)}`], { encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
   if (workflowResult.error || workflowResult.status !== 0) return { ok: false, reason: "CANONICAL_CI_WORKFLOW_QUERY_FAILED", run: null };
   let workflow;
   try { workflow = JSON.parse(workflowResult.stdout); } catch { return { ok: false, reason: "CANONICAL_CI_WORKFLOW_RESPONSE_INVALID", run: null }; }
   if (!Number.isInteger(workflow?.id) || workflow.path !== workflowPath || workflow.state !== "active") return { ok: false, reason: "CANONICAL_CI_WORKFLOW_MISMATCH", run: null };
   const endpoint = `repos/${repoFullName}/actions/workflows/${workflow.id}/runs?head_sha=${encodeURIComponent(candidateSha)}&event=pull_request&per_page=100`;
-  const result = spawnSync("gh", ["api", endpoint], { encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
+  const result = spawnSync("gh", ["api", endpoint], { encoding: "utf8", timeout: 60_000, maxBuffer: 16 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
   if (result.error || result.status !== 0) return { ok: false, reason: "EXACT_HEAD_CI_QUERY_FAILED", run: null };
   let payload;
   try { payload = JSON.parse(result.stdout); } catch { return { ok: false, reason: "EXACT_HEAD_CI_RESPONSE_INVALID", run: null }; }
@@ -687,7 +689,7 @@ function fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTrans
 }
 
 function resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) {
-  const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefName,headRefOid,baseRefName,baseRefOid,author,commits"], { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024 });
+  const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefName,headRefOid,baseRefName,baseRefOid,author,commits"], { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
   if (result.error || result.status !== 0) return null;
   let pr;
   try { pr = JSON.parse(result.stdout); } catch { return null; }
@@ -703,14 +705,14 @@ function githubManualResultEvidence(result) {
 
 function fetchPullRequestComments(prTransport) {
   const endpoint = `repos/${prTransport.repoFullName}/issues/${prTransport.prNumber}/comments`;
-  const result = spawnSync("gh", ["api", endpoint, "--paginate", "--slurp"], { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024 });
+  const result = spawnSync("gh", ["api", endpoint, "--paginate", "--slurp"], { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
   if (result.error || result.status !== 0) fail(`Failed to fetch PR audit comments: ${result.stderr || result.error?.message || "unknown error"}`);
   try { return JSON.parse(result.stdout).flat(); } catch (error) { fail(`PR audit comments are not valid JSON: ${error.message}`); }
 }
 
 function fetchCommitStatuses(prTransport) {
   const endpoint = `repos/${prTransport.repoFullName}/commits/${prTransport.headSha}/statuses`;
-  const result = spawnSync("gh", ["api", endpoint, "--paginate", "--slurp"], { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024 });
+  const result = spawnSync("gh", ["api", endpoint, "--paginate", "--slurp"], { encoding: "utf8", timeout: 60_000, maxBuffer: 32 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
   if (result.error || result.status !== 0) fail(`Failed to fetch durable PRE-MAIN HOLD statuses: ${result.stderr || result.error?.message || "unknown error"}`);
   try { return JSON.parse(result.stdout).flat(); } catch (error) { fail(`Commit statuses are not valid JSON: ${error.message}`); }
 }
@@ -730,7 +732,7 @@ function persistDurableHoldAnchors({ prTransport, expectedContexts, holdResults,
     const payload = { state: anchor.state, context: anchor.context, description: anchor.description };
     if (anchor.target_url) payload.target_url = anchor.target_url;
     const created = spawnSync("gh", ["api", "-X", "POST", endpoint, "--input", "-"], {
-      input: JSON.stringify(payload), encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024,
+      input: JSON.stringify(payload), encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV,
     });
     if (created.error || created.status !== 0) fail(`Failed to persist accepted PRE-MAIN HOLD durably: ${created.stderr || created.error?.message || "unknown error"}`);
     try { currentStatuses.unshift(JSON.parse(created.stdout)); } catch (error) { fail(`Created durable HOLD status is not valid JSON: ${error.message}`); }
@@ -832,6 +834,15 @@ function parseArgs(argv) {
     else fail(`Unknown argument '${value}'`);
   }
   return parsed;
+}
+
+function buildEvidenceProcessEnv(source, { githubAuth = false } = {}) {
+  const allowed = ["SystemRoot", "WINDIR", "COMSPEC", "TEMP", "TMP", "USERPROFILE", "HOME", "PATH", "PATHEXT", "APPDATA", "LOCALAPPDATA"];
+  const env = {};
+  for (const key of allowed) if (source[key] != null) env[key] = source[key];
+  if (githubAuth && source.GH_TOKEN != null) env.GH_TOKEN = source.GH_TOKEN;
+  if (githubAuth && source.GITHUB_TOKEN != null) env.GITHUB_TOKEN = source.GITHUB_TOKEN;
+  return env;
 }
 
 function fail(message) {

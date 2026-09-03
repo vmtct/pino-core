@@ -501,6 +501,15 @@ test("structural reviewer authority denies unregistered process capability and c
   assert.deepEqual(findCodexInvocationViolations("scripts/safe.mjs", 'console.error("Codex is reviewer-only policy text");'), []);
 });
 
+test("authoritative evidence subprocesses use sanitized environments", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.match(source, /const EVIDENCE_PROCESS_ENV = buildEvidenceProcessEnv\(process\.env\)/);
+  assert.match(source, /const GITHUB_EVIDENCE_PROCESS_ENV = buildEvidenceProcessEnv\(process\.env, \{ githubAuth: true \}\)/);
+  for (const forbidden of ["NODE_OPTIONS", "NPM_CONFIG_REGISTRY", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GH_HOST"]) assert.doesNotMatch(source, new RegExp(`allowed = \[[^\]]*${forbidden}`));
+  assert.match(source, /spawnSync\("gh"[\s\S]*env: GITHUB_EVIDENCE_PROCESS_ENV/);
+  assert.match(source, /execFileSync\("git"[\s\S]*env: EVIDENCE_PROCESS_ENV/);
+});
+
 test("builder evidence is isolated from canonical authority and tamper checked", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
   assert.match(source, /const evidenceDir = join\(auditRoot, "untrusted-evidence"\)/);
