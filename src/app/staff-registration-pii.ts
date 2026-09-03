@@ -11,27 +11,39 @@ export interface StaffRegistrationSensitiveProfile {
   bankBranch: string | null;
 }
 
-export async function encryptStaffRegistrationPii(value: StaffRegistrationSensitiveProfile, secret: string): Promise<string> {
+export async function encryptStaffRegistrationPii(value: StaffRegistrationSensitiveProfile, secret: string, registrationRequestId: string): Promise<string> {
   const key = await importKey(secret);
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const plaintext = encoder.encode(JSON.stringify(value));
-  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, plaintext);
+  const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv: asArrayBuffer(iv), additionalData: asArrayBuffer(aad(registrationRequestId)), tagLength: 128 }, key, asArrayBuffer(plaintext));
   return `v1.${base64Url(iv)}.${base64Url(new Uint8Array(ciphertext))}`;
 }
 
-export async function decryptStaffRegistrationPii(value: string, secret: string): Promise<StaffRegistrationSensitiveProfile> {
+export async function decryptStaffRegistrationPii(value: string, secret: string, registrationRequestId: string): Promise<StaffRegistrationSensitiveProfile> {
   const [version, ivValue, cipherValue] = value.split(".");
   if (version !== "v1" || !ivValue || !cipherValue) throw new TypeError("Invalid staff registration PII envelope");
   const key = await importKey(secret);
   const iv = fromBase64Url(ivValue);
   const cipher = fromBase64Url(cipherValue);
-  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: iv.buffer as ArrayBuffer }, key, cipher.buffer as ArrayBuffer);
+  if (iv.byteLength !== 12) throw new TypeError("Invalid staff registration PII nonce");
+  const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: asArrayBuffer(iv), additionalData: asArrayBuffer(aad(registrationRequestId)), tagLength: 128 }, key, asArrayBuffer(cipher));
   return JSON.parse(decoder.decode(plaintext)) as StaffRegistrationSensitiveProfile;
 }
 async function importKey(secret: string): Promise<CryptoKey> {
-  if (secret.trim().length < 32) throw new TypeError("STAFF_REGISTRATION_PII_KEY must be at least 32 characters");
-  const digest = await crypto.subtle.digest("SHA-256", encoder.encode(secret));
+  const secretBytes = encoder.encode(secret);
+  if (secretBytes.byteLength < 32) throw new TypeError("STAFF_REGISTRATION_PII_KEY must be at least 32 bytes");
+  const digest = await crypto.subtle.digest("SHA-256", secretBytes);
   return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["encrypt", "decrypt"]);
+}
+
+function aad(registrationRequestId: string): Uint8Array {
+  return encoder.encode(`WFM-ONB|staff-registration-pii|v1|${registrationRequestId}`);
+}
+
+function asArrayBuffer(bytes: Uint8Array): ArrayBuffer {
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return copy.buffer;
 }
 
 function base64Url(bytes: Uint8Array): string {

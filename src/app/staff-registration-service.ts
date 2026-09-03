@@ -144,7 +144,8 @@ export class StaffRegistrationService {
   }
 
   async submitPublic(context: RequestContext, input: StaffRegistrationSubmissionInput): Promise<{ status: "PENDING" }> {
-    if (!(await this.intakeState()).enabled) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration is closed", 403, "forbidden");
+    const intake = await this.intakeState();
+    if (!intake.enabled) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration is closed", 403, "forbidden");
     const displayLabel = requiredText(input.displayLabel, "displayLabel", 160);
     const email = normalizeStaffAccessEmail(input.email);
     const mobile = requiredText(input.mobile, "mobile", 64);
@@ -161,31 +162,30 @@ export class StaffRegistrationService {
       .bind(email).first<{ id: string }>();
     if (existing) return { status: "PENDING" };
     if (!this.registrationPiiKey || !this.documentBucket) fail(ErrorCode.DatabaseUnavailable, "Staff registration secure storage is unavailable", 503, "infrastructure");
-
     const id = createCanonicalId<"workforce_staff_registration_request">();
     const frontDocumentId = createCanonicalId<"workforce_staff_registration_document">();
     const backDocumentId = createCanonicalId<"workforce_staff_registration_document">();
     const at = new Date().toISOString();
-    const piiCiphertext = await encryptStaffRegistrationPii({ dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey);
-    const uploadedObjectKeys: string[] = [];
+    const frontObjectKey = registrationDocumentObjectKey(id, frontDocumentId, "front", input.governmentIdFront.mimeType);
+    const backObjectKey = registrationDocumentObjectKey(id, backDocumentId, "back", input.governmentIdBack.mimeType);
     try {
-      const front = await prepareRegistrationDocument(this.documentBucket, id, frontDocumentId, "front", input.governmentIdFront);
-      uploadedObjectKeys.push(front.objectKey);
-      const back = await prepareRegistrationDocument(this.documentBucket, id, backDocumentId, "back", input.governmentIdBack);
-      uploadedObjectKeys.push(back.objectKey);
-      await new D1AtomicWriter(this.db).commit([
-        this.db.prepare(`INSERT INTO workforce_staff_registration_requests(
-          id,status,display_label,email_normalized,mobile,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,submitted_at,version
-        ) VALUES(?,'PENDING',?,?,?,?,1,?,?,?,?,1)`).bind(id, displayLabel, email, mobile, piiCiphertext, governmentIdNumber.slice(-4), bankAccountNumber.slice(-4), email, at),
-        registrationDocumentInsert(this.db, id, frontDocumentId, "front", input.governmentIdFront, front, at),
-        registrationDocumentInsert(this.db, id, backDocumentId, "back", input.governmentIdBack, back, at),
-        new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_REGISTRATION_SUBMITTED", "workforce_staff_registration_request", id, { status: "PENDING", governmentIdStored: true, bankingStored: true }, undefined, at)),
-      ]);
+      await reserveRegistrationUpload(this.db, id, intake.version, frontObjectKey, backObjectKey, at);
+    } catch (cause) {
+      const currentIntake = await this.intakeState();
+      if (!currentIntake.enabled || currentIntake.version !== intake.version) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration changed while this submission was in progress", 403, "forbidden", cause);
+      fail(ErrorCode.DatabaseUnavailable, "Staff registration intake is unavailable", 503, "infrastructure", cause);
+    }
+    try {
+      const piiCiphertext = await encryptStaffRegistrationPii({ dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey, id);
+      const front = await prepareRegistrationDocument(this.documentBucket, frontObjectKey, input.governmentIdFront);
+      const back = await prepareRegistrationDocument(this.documentBucket, backObjectKey, input.governmentIdBack);
+      await finalizeRegistrationUpload(this.db, context, id, intake.version, displayLabel, email, mobile, piiCiphertext, governmentIdNumber.slice(-4), bankAccountNumber.slice(-4), frontDocumentId, backDocumentId, input, front, back, at);
       return { status: "PENDING" };
     } catch (cause) {
-      await Promise.allSettled(uploadedObjectKeys.map((objectKey) => this.documentBucket!.delete(objectKey)));
-      const raced = await this.db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE pending_email_key=? LIMIT 1`)
-        .bind(email).first<{ id: string }>();
+      await cleanupRegistrationReservation(this.db, this.documentBucket, id, frontObjectKey, backObjectKey);
+      const currentIntake = await this.intakeState();
+      if (!currentIntake.enabled || currentIntake.version !== intake.version) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration changed while this submission was in progress", 403, "forbidden", cause);
+      const raced = await this.db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE pending_email_key=? LIMIT 1`).bind(email).first<{ id: string }>();
       if (raced) return { status: "PENDING" };
       fail(ErrorCode.DatabaseUnavailable, "Staff registration intake is unavailable", 503, "infrastructure", cause);
     }
@@ -499,9 +499,72 @@ function validateRegistrationDocument(input: StaffRegistrationDocumentInput): vo
   if (!input.fileName?.trim() || input.fileName.trim().length > 180) invalid("government ID document name is invalid");
 }
 
-async function prepareRegistrationDocument(bucket: R2Bucket, requestId: string, documentId: string, side: "front" | "back", input: StaffRegistrationDocumentInput) {
-  const extension = input.mimeType === "image/jpeg" ? "jpg" : input.mimeType === "image/png" ? "png" : "webp";
-  const objectKey = `staff-registration/${requestId}/government-id/${documentId}-${side}.${extension}`;
+async function reserveRegistrationUpload(db: D1Database, requestId: string, intakeVersion: number, frontObjectKey: string, backObjectKey: string, at: string): Promise<void> {
+  await new D1AtomicWriter(db).commit([
+    db.prepare(`INSERT INTO workforce_staff_registration_upload_reservations(registration_request_id,status,intake_settings_version,front_object_key,back_object_key,created_at,updated_at)
+      SELECT ?,'UPLOADING',?,?,?,?,? FROM workforce_staff_registration_intake_settings
+      WHERE singleton_key='staff_registration_intake' AND enabled=1 AND version=?`)
+      .bind(requestId, intakeVersion, frontObjectKey, backObjectKey, at, at, intakeVersion),
+    registrationReservationStateGuard(db, requestId, 'UPLOADING', intakeVersion),
+  ]);
+}
+
+function registrationReservationStateGuard(db: D1Database, requestId: string, status: 'UPLOADING' | 'FINALIZED', intakeVersion: number): D1PreparedStatement {
+  return db.prepare(`INSERT INTO workforce_staff_registration_intake_settings(singleton_key,enabled,updated_at,version)
+    SELECT 'staff_registration_intake',2,'',1 WHERE NOT EXISTS (
+      SELECT 1 FROM workforce_staff_registration_upload_reservations
+      WHERE registration_request_id=? AND status=? AND intake_settings_version=?
+    )`).bind(requestId, status, intakeVersion);
+}
+
+async function finalizeRegistrationUpload(
+  db: D1Database, context: RequestContext, requestId: CanonicalId<"workforce_staff_registration_request">, intakeVersion: number,
+  displayLabel: string, email: string, mobile: string, piiCiphertext: string, governmentIdLast4: string, bankAccountLast4: string,
+  frontDocumentId: CanonicalId<"workforce_staff_registration_document">, backDocumentId: CanonicalId<"workforce_staff_registration_document">,
+  input: StaffRegistrationSubmissionInput,
+  front: { objectKey: string; sha256: string; byteSize: number; etag: string }, back: { objectKey: string; sha256: string; byteSize: number; etag: string }, at: string,
+): Promise<void> {
+  await new D1AtomicWriter(db).commit([
+    db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='FINALIZED',updated_at=?,finalized_at=?
+      WHERE registration_request_id=? AND status='UPLOADING' AND intake_settings_version=?
+        AND EXISTS (SELECT 1 FROM workforce_staff_registration_intake_settings WHERE singleton_key='staff_registration_intake' AND enabled=1 AND version=?)`)
+      .bind(at, at, requestId, intakeVersion, intakeVersion),
+    registrationReservationStateGuard(db, requestId, 'FINALIZED', intakeVersion),
+    db.prepare(`INSERT INTO workforce_staff_registration_requests(
+      id,status,display_label,email_normalized,mobile,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,submitted_at,version
+    ) VALUES(?,'PENDING',?,?,?,?,1,?,?,?,?,1)`).bind(requestId, displayLabel, email, mobile, piiCiphertext, governmentIdLast4, bankAccountLast4, email, at),
+    registrationDocumentInsert(db, requestId, frontDocumentId, "front", input.governmentIdFront, front, at),
+    registrationDocumentInsert(db, requestId, backDocumentId, "back", input.governmentIdBack, back, at),
+    new AuditRepository(db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_REGISTRATION_SUBMITTED", "workforce_staff_registration_request", requestId, { status: "PENDING", governmentIdStored: true, bankingStored: true }, undefined, at)),
+  ]);
+}
+
+async function cleanupRegistrationReservation(db: D1Database, bucket: R2Bucket, requestId: string, frontObjectKey: string, backObjectKey: string): Promise<void> {
+  const markedAt = new Date().toISOString();
+  try {
+    await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='CLEANUP_REQUIRED',updated_at=?
+      WHERE registration_request_id=? AND status='UPLOADING'`).bind(markedAt, requestId).run();
+  } catch {}
+  const deleted = await Promise.allSettled([bucket.delete(frontObjectKey), bucket.delete(backObjectKey)]);
+  const allDeleted = deleted.every((result) => result.status === 'fulfilled');
+  const completedAt = new Date().toISOString();
+  try {
+    if (allDeleted) {
+      await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='ABORTED',updated_at=?
+        WHERE registration_request_id=? AND status IN ('UPLOADING','CLEANUP_REQUIRED')`).bind(completedAt, requestId).run();
+    } else {
+      await db.prepare(`UPDATE workforce_staff_registration_upload_reservations SET status='CLEANUP_REQUIRED',updated_at=?
+        WHERE registration_request_id=? AND status IN ('UPLOADING','CLEANUP_REQUIRED')`).bind(completedAt, requestId).run();
+    }
+  } catch {}
+}
+
+function registrationDocumentObjectKey(requestId: string, documentId: string, side: "front" | "back", mimeType: StaffRegistrationDocumentInput["mimeType"]): string {
+  const extension = mimeType === "image/jpeg" ? "jpg" : mimeType === "image/png" ? "png" : "webp";
+  return `staff-registration/${requestId}/government-id/${documentId}-${side}.${extension}`;
+}
+
+async function prepareRegistrationDocument(bucket: R2Bucket, objectKey: string, input: StaffRegistrationDocumentInput) {
   const digest = await crypto.subtle.digest("SHA-256", input.body);
   const sha256 = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
   const object = await bucket.put(objectKey, input.body, { httpMetadata: { contentType: input.mimeType, cacheControl: "private, no-store" }, customMetadata: { sha256 } });
@@ -510,8 +573,8 @@ async function prepareRegistrationDocument(bucket: R2Bucket, requestId: string, 
 
 function registrationDocumentInsert(db: D1Database, requestId: string, documentId: string, side: "front" | "back", input: StaffRegistrationDocumentInput, stored: { objectKey: string; sha256: string; byteSize: number; etag: string }, at: string): D1PreparedStatement {
   return db.prepare(`INSERT INTO workforce_staff_registration_documents(
-    id,registration_request_id,document_kind,side,object_key,mime_type,byte_size,sha256,etag,original_file_name,created_at
-  ) VALUES(?,?,'government_id',?,?,?,?,?,?,?,?)`).bind(documentId, requestId, side, stored.objectKey, input.mimeType, stored.byteSize, stored.sha256, stored.etag, input.fileName.trim(), at);
+    id,registration_request_id,document_kind,side,object_key,mime_type,byte_size,sha256,etag,created_at
+  ) VALUES(?,?,'government_id',?,?,?,?,?,?,?)`).bind(documentId, requestId, side, stored.objectKey, input.mimeType, stored.byteSize, stored.sha256, stored.etag, at);
 }
 
 function receiptIntegrity(): never {

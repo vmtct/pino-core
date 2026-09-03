@@ -40,7 +40,6 @@ CREATE TABLE workforce_staff_registration_documents (
   byte_size INTEGER NOT NULL CHECK (byte_size BETWEEN 1 AND 5242880),
   sha256 TEXT NOT NULL CHECK (length(sha256)=64 AND lower(sha256)=sha256),
   etag TEXT NOT NULL,
-  original_file_name TEXT NOT NULL CHECK (length(trim(original_file_name)) BETWEEN 1 AND 180),
   created_at TEXT NOT NULL,
   UNIQUE(registration_request_id, side)
 );
@@ -66,5 +65,19 @@ CREATE TABLE workforce_staff_registration_intake_settings (
   updated_by_user_id TEXT REFERENCES access_users(id) ON DELETE RESTRICT,
   version INTEGER NOT NULL CHECK (version >= 1)
 );
+
+CREATE TABLE workforce_staff_registration_upload_reservations (
+  registration_request_id TEXT PRIMARY KEY NOT NULL CHECK (length(registration_request_id)=36 AND lower(registration_request_id)=registration_request_id AND substr(registration_request_id,15,1)='7'),
+  status TEXT NOT NULL CHECK (status IN ('UPLOADING','FINALIZED','ABORTED','CLEANUP_REQUIRED')),
+  intake_settings_version INTEGER NOT NULL CHECK (intake_settings_version >= 1),
+  front_object_key TEXT NOT NULL UNIQUE CHECK (length(trim(front_object_key)) > 0),
+  back_object_key TEXT NOT NULL UNIQUE CHECK (length(trim(back_object_key)) > 0 AND back_object_key <> front_object_key),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  finalized_at TEXT,
+  CHECK ((status='FINALIZED' AND finalized_at IS NOT NULL) OR (status<>'FINALIZED' AND finalized_at IS NULL))
+);
+CREATE INDEX idx_workforce_staff_registration_upload_cleanup
+  ON workforce_staff_registration_upload_reservations (status, updated_at, registration_request_id);
 
 -- No seed row by design: absence means intake is OFF (fail closed).

@@ -2,6 +2,8 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { asPublicAnonymousRequestContext, createRequestContext, type RequestContext } from "../src/app/request-context";
 import { StaffRegistrationService } from "../src/app/staff-registration-service";
+import { decryptStaffRegistrationPii, encryptStaffRegistrationPii } from "../src/app/staff-registration-pii";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
@@ -38,6 +40,21 @@ describe("WFM-ONB staff self-registration", () => {
     }
     await expect(service.intakeState()).resolves.toMatchObject({ enabled: true });
   });
+  it("denies intake toggle mutation without both required BO permissions", async () => {
+    const limitedRoleId = await access.createRole(actorContext(), founder, {
+      roleKey: `registration-reader-${suffix()}`,
+      displayName: "Registration Reader",
+      permissionKeys: ["team.bo.access", "staff.record.view"],
+    });
+    const limitedEmail = uniqueEmail("registration-reader");
+    const limitedUserId = await access.createUser(actorContext(), founder, { email: limitedEmail });
+    await access.assignRole(actorContext(), founder, { userId: limitedUserId, roleId: limitedRoleId, scopeType: "GLOBAL", scopeId: null });
+    const limited = await access.resolvePrincipal(identity(`registration-reader-${suffix()}`, limitedEmail));
+    const before = await registration().intakeState();
+    await expect(registration().setIntakeEnabled(contextFor(limited), limited, !before.enabled)).rejects.toMatchObject({ category: "forbidden" });
+    await expect(registration().intakeState()).resolves.toEqual(before);
+  });
+
   it("stores only a PENDING intake and dedupes a repeated public email without identity disclosure", async () => {
     const service = registration();
     const email = uniqueEmail("public");
@@ -63,6 +80,49 @@ describe("WFM-ONB staff self-registration", () => {
     const docs = await db.prepare(`SELECT object_key FROM workforce_staff_registration_documents WHERE registration_request_id=? ORDER BY side`).bind(secure!.id).all<{ object_key: string }>();
     expect(docs.results).toHaveLength(2);
     for (const document of docs.results) expect(await env.STAFF_DOCUMENTS.head(document.object_key)).not.toBeNull();
+    const documentColumns = await db.prepare(`SELECT name FROM pragma_table_info('workforce_staff_registration_documents')`).all<{ name: string }>();
+    expect(documentColumns.results.map((column) => column.name)).not.toContain("original_file_name");
+    const reservation = await db.prepare(`SELECT status FROM workforce_staff_registration_upload_reservations WHERE registration_request_id=?`).bind(secure!.id).first<{ status: string }>();
+    expect(reservation?.status).toBe("FINALIZED");
+  });
+
+  it("rolls back toggle state and audit when the atomic batch fails", async () => {
+    const before = await registration().intakeState();
+    const beforeAudit = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_STAFF_REGISTRATION_INTAKE_TOGGLED'`).first<{ count: number }>();
+    const failingDb = failFinalBatch(db);
+    const service = new StaffRegistrationService(failingDb, TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS);
+    await expect(service.setIntakeEnabled(actorContext(), founder, !before.enabled)).rejects.toBeDefined();
+    await expect(registration().intakeState()).resolves.toEqual(before);
+    const afterAudit = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_STAFF_REGISTRATION_INTAKE_TOGGLED'`).first<{ count: number }>();
+    expect(Number(afterAudit!.count)).toBe(Number(beforeAudit!.count));
+  });
+
+  it("fails closed when intake is turned OFF while private documents are uploading", async () => {
+    let putCount = 0;
+    const objectKeys: string[] = [];
+    const racingBucket = {
+      async put(key: string, body: ArrayBuffer, options?: R2PutOptions) {
+        const result = await env.STAFF_DOCUMENTS.put(key, body, options);
+        objectKeys.push(key);
+        putCount += 1;
+        if (putCount === 2) await registration().setIntakeEnabled(actorContext(), founder, false);
+        return result;
+      },
+      delete(key: string) { return env.STAFF_DOCUMENTS.delete(key); },
+    } as unknown as R2Bucket;
+    const service = new StaffRegistrationService(db, TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, racingBucket);
+    const email = uniqueEmail("toggle-race");
+    const before = await graphCounts();
+    try {
+      await expect(service.submitPublic(publicContext(), submission("Toggle Race", email)))
+        .rejects.toMatchObject({ code: "WORKFORCE_STAFF_REGISTRATION_CLOSED" });
+      expect(await graphCounts()).toEqual(before);
+      expect(await db.prepare(`SELECT id FROM workforce_staff_registration_requests WHERE email_normalized=?`).bind(email).first()).toBeNull();
+      expect(objectKeys).toHaveLength(2);
+      for (const objectKey of objectKeys) expect(await env.STAFF_DOCUMENTS.head(objectKey)).toBeNull();
+    } finally {
+      await registration().setIntakeEnabled(actorContext(), founder, true);
+    }
   });
 
   it("cleans up a partial CCCD upload when the second private object write fails", async () => {
@@ -84,6 +144,28 @@ describe("WFM-ONB staff self-registration", () => {
     expect(firstObjectKey).not.toBe("");
     expect(await env.STAFF_DOCUMENTS.head(firstObjectKey)).toBeNull();
     expect(await graphCounts()).toEqual(before);
+  });
+
+  it("tracks exact reserved object keys as CLEANUP_REQUIRED when private-object deletion fails", async () => {
+    let putCount = 0;
+    let firstObjectKey = "";
+    const bucket = {
+      async put(key: string, body: ArrayBuffer, options?: R2PutOptions) {
+        putCount += 1;
+        if (putCount === 2) throw new Error("simulated second upload failure");
+        firstObjectKey = key;
+        return env.STAFF_DOCUMENTS.put(key, body, options);
+      },
+      async delete() { throw new Error("simulated cleanup failure"); },
+    } as unknown as R2Bucket;
+    const service = new StaffRegistrationService(db, TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, bucket);
+    await expect(service.submitPublic(publicContext(), submission("Cleanup Required", uniqueEmail("cleanup-required"))))
+      .rejects.toMatchObject({ code: "PLATFORM_DATABASE_UNAVAILABLE" });
+    const reservation = await db.prepare(`SELECT status,front_object_key,back_object_key FROM workforce_staff_registration_upload_reservations WHERE front_object_key=?`).bind(firstObjectKey).first<{ status: string; front_object_key: string; back_object_key: string }>();
+    expect(reservation).toMatchObject({ status: "CLEANUP_REQUIRED", front_object_key: firstObjectKey });
+    expect(reservation!.back_object_key).not.toBe(firstObjectKey);
+    expect(await env.STAFF_DOCUMENTS.head(firstObjectKey)).not.toBeNull();
+    await env.STAFF_DOCUMENTS.delete(firstObjectKey);
   });
 
   it("approves a pending request into Staff + Access + role + temporary PIN atomically", async () => {
@@ -118,6 +200,23 @@ describe("WFM-ONB staff self-registration", () => {
     expect(replay).toMatchObject({ status: "APPROVED", userId: approved.userId, staffMemberId: approved.staffMemberId });
     expect(await graphCounts()).toEqual(after);
   });
+  it("rolls back approval graph, transition, audit, and replay receipt when the atomic batch fails", async () => {
+    const email = uniqueEmail("approval-rollback");
+    await registration().submitPublic(publicContext(), submission("Approval Rollback", email));
+    const request = (await registration().listPending(founder)).find((item) => item.email === email)!;
+    const before = await graphCounts();
+    const beforeAudits = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_STAFF_REGISTRATION_APPROVED' AND subject_id=?`).bind(request.id).first<{ count: number }>();
+    const service = new StaffRegistrationService(failFinalBatch(db), TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS);
+    await expect(service.approve(actorContext(), founder, request.id, { idempotencyKey: key(), assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }] })).rejects.toBeDefined();
+    expect(await graphCounts()).toEqual(before);
+    const row = await db.prepare(`SELECT status FROM workforce_staff_registration_requests WHERE id=?`).bind(request.id).first<{ status: string }>();
+    expect(row?.status).toBe("PENDING");
+    const receipts = await db.prepare(`SELECT count(*) count FROM workforce_staff_registration_review_commands WHERE registration_request_id=?`).bind(request.id).first<{ count: number }>();
+    expect(Number(receipts!.count)).toBe(0);
+    const afterAudits = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_STAFF_REGISTRATION_APPROVED' AND subject_id=?`).bind(request.id).first<{ count: number }>();
+    expect(Number(afterAudits!.count)).toBe(Number(beforeAudits!.count));
+  });
+
   it("rejects a request without creating canonical Staff or Access state", async () => {
     const service = registration();
     const email = uniqueEmail("reject");
@@ -132,6 +231,18 @@ describe("WFM-ONB staff self-registration", () => {
     expect(after.identities).toBe(before.identities);
     expect(after.assignments).toBe(before.assignments);
     expect(after.pending).toBe(before.pending - 1);
+  });
+
+  it("binds AES-GCM ciphertext to a fresh nonce and exact registration AAD", async () => {
+    const requestId = createCanonicalId<"workforce_staff_registration_request">();
+    const profile = { dateOfBirth: "1995-05-15", currentAddress: "Can Tho", governmentIdNumber: "079123456789", bankName: "Vietcombank", bankAccountNumber: "1234567890", bankAccountHolder: "PINO STAFF", bankBranch: null };
+    const first = await encryptStaffRegistrationPii(profile, TEST_REGISTRATION_PII_KEY, requestId);
+    const second = await encryptStaffRegistrationPii(profile, TEST_REGISTRATION_PII_KEY, requestId);
+    expect(first).not.toBe(second);
+    expect(first.split(".")[1]).not.toBe(second.split(".")[1]);
+    await expect(decryptStaffRegistrationPii(first, TEST_REGISTRATION_PII_KEY, requestId)).resolves.toEqual(profile);
+    await expect(decryptStaffRegistrationPii(first, TEST_REGISTRATION_PII_KEY, createCanonicalId<"workforce_staff_registration_request">())).rejects.toThrow();
+    await expect(encryptStaffRegistrationPii(profile, "too-short", requestId)).rejects.toThrow(/32 bytes/);
   });
 
   it("fails closed when a reviewed request is reused with a fresh review command", async () => {
@@ -160,6 +271,18 @@ function submission(displayLabel: string, email: string, mobile = "0900000000") 
 }
 function registration() { return new StaffRegistrationService(db, TEST_STAFF_PIN_PEPPER, TEST_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS); }
 function publicContext() { return asPublicAnonymousRequestContext(createRequestContext("development")); }
+function contextFor(principal: AccessPrincipal): RequestContext {
+  return { ...createRequestContext("development"), actor: { actorType: "user", actorId: principal.userId, subject: principal.externalSubject, email: principal.email } } as RequestContext;
+}
+function failFinalBatch(database: D1Database): D1Database {
+  return {
+    prepare: database.prepare.bind(database),
+    batch: async (statements: D1PreparedStatement[]) => database.batch([
+      ...statements,
+      database.prepare(`INSERT INTO workforce_staff_registration_intake_settings(singleton_key,enabled,updated_at,version) VALUES('invalid_atomic_guard',0,'',1)`),
+    ]),
+  } as unknown as D1Database;
+}
 function actorContext(): RequestContext {
   return {
     ...createRequestContext("development"),
