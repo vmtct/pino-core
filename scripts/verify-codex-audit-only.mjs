@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+﻿import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findCodexInvocationViolations } from "./lib/codex-audit-boundary.mjs";
@@ -6,7 +6,7 @@ import { findCodexInvocationViolations } from "./lib/codex-audit-boundary.mjs";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const allowedInvoker = "scripts/independent-pre-main-audit.mjs";
 const scanRoots = ["scripts", "ops", "tools", ".github"];
-const executableExtensions = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".ps1", ".sh", ".yml", ".yaml", ".json"]);
+const executableExtensions = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".ps1", ".sh", ".yml", ".yaml", ".cmd", ".bat", ".json"]);
 
 const violations = [];
 for (const file of ["package.json"]) inspect(join(root, file));

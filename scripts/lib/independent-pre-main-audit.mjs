@@ -9,12 +9,13 @@ const CRITICAL_PATH_PATTERNS = [
 
 const CRITICAL_GOVERNANCE_PATH_PATTERNS = [
   /^\.github\/workflows\//i,
+  /^package\.json$/i,
   /^\.pino\/(agent-policy|control-plane-policy|contract-epochs|domain-ownership)\.json$/i,
   /^AGENTS\.md$/i,
   /^docs\/(founder-delivery-entry-contract|feature-governance|independent-pre-main-audit|production-release-governance)\.md$/i,
   /^docs\/release-risk-policy\.json$/i,
   /^scripts\/(delivery-entry|control-plane|independent-pre-main-audit|release-plan|verify-drift-protocol|verify-feature-contracts)\.mjs$/i,
-  /^scripts\/lib\/(control-plane|drift-protocol|independent-pre-main-audit|release-risk)\.mjs$/i,
+  /^scripts\/lib\/(control-plane|drift-protocol|independent-pre-main-audit|codex-audit-boundary|release-risk)\.mjs$/i,
   /^scripts\/verify-codex-audit-only\.mjs$/i,
   /^tools\/codex-control-plane-runner\//i,
 ];
@@ -392,11 +393,7 @@ export function mergeGitHubManualAuditResults(commentResults, durableHoldResults
 }
 
 function extractFinalReviewerMessage(text) {
-  const normalized = String(text || "").replace(/\r\n/g, "\n");
-  const lines = normalized.split("\n");
-  let marker = -1;
-  for (let index = 0; index < lines.length; index += 1) if (lines[index].trim() === "codex") marker = index;
-  return (marker >= 0 ? lines.slice(marker + 1) : lines).join("\n").trim();
+  return String(text || "").replace(/\r\n/g, "\n").trim();
 }
 
 function parseFinalTaggedJson(text, tag, { required = true } = {}) {

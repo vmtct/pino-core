@@ -50,7 +50,7 @@ let reviewerMode;
 try { reviewerMode = normalizeReviewerMode(args.reviewer, { manualAlias: Boolean(args.manual) }); } catch (error) { fail(error.message); }
 const automatedReviewerAdapter = reviewerMode === "MANUAL" ? null : "CODEX";
 const worktree = resolve(args.worktree ?? process.cwd());
-const codexVersion = args.codexVersion ?? "0.151.0";
+const codexVersion = args.codexVersion ?? "0.152.1";
 const codexModel = args.model ?? "gpt-5.6-sol";
 const timeoutMs = Number(args.timeoutMs ?? 1_800_000);
 const prPollSeconds = Number(args.pollPrComments ?? 0);
@@ -386,6 +386,7 @@ for (const [index, passKind] of passKinds.entries()) {
     codexVersion,
     codexModel,
     timeoutMs,
+    outputLastMessagePath: join(auditRoot, `pass-${index + 1}-${passKind.toLowerCase()}-final.txt`),
   });
   const logPath = join(auditRoot, `pass-${index + 1}-${passKind.toLowerCase()}.log`);
   writeFileSync(logPath, invocation.output);
@@ -398,7 +399,8 @@ for (const [index, passKind] of passKinds.entries()) {
     }
     fail(`Codex ${passKind} pass failed to execute; inspect ${logPath}`);
   }
-  const result = parseAuditResult(invocation.output);
+  if (!invocation.reviewerOutput?.trim()) fail(`Codex ${passKind} pass produced no isolated final reviewer message; inspect ${logPath}`);
+  const result = parseAuditResult(invocation.reviewerOutput);
   const recordedResult = { passKind, reviewer: "CODEX", ...result, logPath };
   passResults.push(recordedResult);
   if (result.verdict === "HOLD" && statusTransport) {
@@ -558,7 +560,7 @@ function resolveFeature(features, explicit) {
   return features.find((feature) => feature.featureCode === normalized || feature.featureId === explicit) ?? null;
 }
 
-function runCodexReview({ reviewerDir, candidateDir, authorityDir, prompt, codexVersion, codexModel, timeoutMs }) {
+function runCodexReview({ reviewerDir, candidateDir, authorityDir, prompt, codexVersion, codexModel, timeoutMs, outputLastMessagePath }) {
   const windowsNpxCli = process.platform === "win32"
     ? join(dirname(process.execPath), "node_modules", "npm", "bin", "npx-cli.js")
     : null;
@@ -574,12 +576,14 @@ function runCodexReview({ reviewerDir, candidateDir, authorityDir, prompt, codex
     ...launcher.prefixArgs,
     "-y",
     `@openai/codex@${codexVersion}`,
+    "exec",
+    "--ephemeral",
     "-s", "read-only",
-    "-a", "never",
     "-m", codexModel,
     "-C", reviewerDir,
     "--add-dir", candidateDir,
     "--add-dir", authorityDir,
+    "--output-last-message", outputLastMessagePath,
     "review",
     "-",
   ], {
@@ -590,8 +594,9 @@ function runCodexReview({ reviewerDir, candidateDir, authorityDir, prompt, codex
     env: { ...process.env, PINO_AUDIT_ROLE: "INDEPENDENT_PRE_MAIN_REVIEWER" },
   });
   const output = `${result.stdout ?? ""}${result.stderr ? `\n${result.stderr}` : ""}`;
-  if (result.error) return { status: 1, output: `${output}\n${result.error.message}` };
-  return { status: result.status ?? 1, output };
+  const reviewerOutput = existsSync(outputLastMessagePath) ? readFileSync(outputLastMessagePath, "utf8") : "";
+  if (result.error) return { status: 1, output: `${output}\n${result.error.message}`, reviewerOutput };
+  return { status: result.status ?? 1, output, reviewerOutput };
 }
 
 function workingTreeEqualsCommit(root, commit) {
