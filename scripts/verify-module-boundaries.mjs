@@ -11,6 +11,25 @@ const roots = [
     "notion",
     "Notion",
   ]],
+  ["src/modules/acquisition", [
+    "modules/identity/",
+    "modules/membership/",
+    "modules/delivery/",
+    "modules/open-studio/",
+    "modules/participation/",
+    "modules/toppi/",
+    "student_profiles",
+    "parent_users",
+    "guardian_relationships",
+    "house_memberships",
+    "subscriptions",
+    "enrollments",
+    "registrations",
+    "bookings",
+    "attendance_records",
+    "open_studio_",
+    "toppi_",
+  ]],
   ["src/modules/toppi", [
     "modules/identity/infrastructure",
     "modules/membership",
@@ -47,7 +66,7 @@ if (failures.length) {
   console.error(failures.join("\n"));
   process.exitCode = 1;
 } else {
-  console.log("Access/Workforce/Operating Cycle/Toppi persistence boundaries verified.");
+  console.log("Access/Workforce/Operating Cycle/Acquisition/Toppi persistence boundaries verified.");
 }
 
 async function files(root) {

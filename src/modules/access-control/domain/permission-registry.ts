@@ -83,6 +83,7 @@ export const PERMISSION_REGISTRY = [
   permission("practice.repertoire_access.manage", "practice", "Manage learner repertoire access", "Grant, inspect, and revoke explicit Student access to one Piano repertoire within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
   permission("delivery.schedule.manage", "delivery", "Manage delivery schedule", "Manage Learning Spaces, Running Classes, exclusions, materialization, and dated Session decisions.", "mutation", "BO", ALL_SCOPES),
   permission("learning.policy.manage", "learning", "Manage learning policy", "Manage typed learner and member-content policy through Policy Center.", "mutation", "BO", GLOBAL_ONLY),
+  permission("acquisition.lead.manage", "acquisition", "Manage acquisition leads", "View and manage cross-brand acquisition intents and manual contact follow-up.", "mutation", "BO", GLOBAL_ONLY),
   permission("open_studio.manage", "open_studio", "Manage Open Studio", "Manage Open Studio listings, Pass issuance, and bounded operational authority.", "mutation", "BOTH", ALL_SCOPES),
   permission("session.participation.manage", "participation", "Manage session participation", "Manage Registration and Booking request, admission, arrival, resolution, rejection, cancellation, and expiry.", "mutation", "BOTH", ALL_SCOPES),
 ] as const satisfies readonly PermissionDefinition[];
