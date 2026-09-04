@@ -74,7 +74,7 @@ The approved workspace is desktop-first split view with responsive stacking:
 
 ## Data and KPI rule
 
-Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data. The existing `GET learners` read contract may gain bounded keyset pagination using immutable canonical `StudentId`, with `limit <= 200`, an exclusive `afterStudentId`, and a first-page `snapshotMaxStudentId` upper bound reused by every subsequent page. Core must order traversal by `StudentId ASC` and return only IDs `> afterStudentId` and `<= snapshotMaxStudentId`; Team must continue until a short page, reject a non-advancing cursor, and keep the same snapshot bound for the whole traversal. This freezes membership of the traversed directory against concurrent inserts and mutable status/name reordering; presentation sorting may happen only after the bounded sequence completes. Full-directory KPIs may be derived only from one completed bounded traversal using one snapshot bound.
+Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data. The existing `GET learners` read contract may gain bounded descending keyset pagination using immutable canonical `StudentId`: first page has no cursor, Core orders `StudentId DESC`, and each next page supplies exclusive `beforeStudentId` equal to the prior page's last ID with `limit <= 200`. Full-directory traversal must use an empty server query and apply search/sort/filter locally after traversal. Students created after page 1 have higher IDs and therefore cannot shift or enter later pages; mutable status/display-name changes cannot reorder page membership. Team must reject a non-advancing cursor and continue until a short page. Full-directory KPIs may be derived only after one such traversal completes; this guarantee does not claim a historical point-in-time view of rows that are explicitly removed during traversal.
 
 Student-level directory KPIs may use fields already present in the canonical learner directory projection, such as total profiles, active learners, House Member count and learners without an active Subscription.
 
@@ -95,7 +95,7 @@ Examples:
 
 `authorizeBoShell` remains unchanged. Child APIs keep their existing permission checks. Navigation visibility never grants command authority.
 
-No schema migration, new Core route, D1 mutation, deployment or production release is authorized by this increment. A bounded keyset extension to the existing learner-directory GET is authorized solely to prevent silent directory truncation; offset pagination is explicitly not canonical for this F2 traversal.
+No schema migration, new Core route, D1 mutation, deployment or production release is authorized by this increment. A bounded descending-keyset extension to the existing learner-directory GET is authorized solely to prevent silent directory truncation; offset pagination and mutable-field ordering are explicitly not canonical for F2 traversal.
 
 ## Acceptance criteria
 
