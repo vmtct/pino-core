@@ -1519,7 +1519,7 @@
       "overlapsWithFeatureIds": [
         "pinoria-wish-management"
       ],
-      "scopeNote": "Owns learner wearable possession and slot-driven HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK loadout. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned."
+      "scopeNote": "Owns learner wearable possession and the canonical 8-slot visual loadout: HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK, AURA_BACK, AURA_GROUND, PATH_MARK. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned. ACCESSORY remains catalog-owned but outside the 8-slot loadout."
     },
     {
       "featureId": "pinoria-companion-materialization-readiness",
