@@ -2103,6 +2103,40 @@
         }
       ],
       "scopeNote": "Little Piner interdisciplinary A+B+C content profile authored once per exact SyllabusVersion. Stored Session curriculum/Path chooses Art=A+B or Piano=B+C; canonical Workforce/Access context authorizes the staff reader. Shared B is never duplicated."
+    },
+    {
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/public-web-editorial-cms-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "surfaces": [
+        "pino-core",
+        "pino-team-os",
+        "pino-web",
+        "toppi",
+        "pino-afterwork"
+      ],
+      "featureKind": "PRODUCT_CAPABILITY",
+      "featureId": "public-web-editorial-cms",
+      "title": "Public Web Editorial CMS",
+      "specPath": "docs/features/approved/public-web-editorial-cms.md",
+      "foundationReviewEvidence": [
+        "docs/features/approved/public-web-editorial-cms.md",
+        "docs/features/approved/public-web-editorial-cms-runtime-handoff-v1.md"
+      ],
+      "featureCode": "PLT-WEB-CMS",
+      "domain": "PLATFORM",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "scopeNote": "Public editorial copy/media for PINO House, Toppi and Afterwork only; business truth, page structure, PSP-CMS and campaign-content remain separate."
     }
   ]
 }
