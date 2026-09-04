@@ -4,6 +4,7 @@ import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import {createCanonicalId,parseCanonicalId,type CanonicalId} from "../../../platform/ids/canonical-id";
+import {assertCurrentRuntimeCompatibility,parseCompanionCatalogV1} from "./pinoria-companion-progression-rules";
 
 export type CompanionSpeciesStatus="DRAFT"|"ACTIVE"|"ARCHIVED";
 export interface CompanionSpeciesInput{key:string;displayName:string;eggAssetKey:string;companionAssetKey:string;sigilAssetKey:string|null;presentationProfileKey:string;metadata:Record<string,unknown>;}
@@ -21,6 +22,7 @@ export class FounderPinoriaCompanionService{
   }
   async setSpeciesStatus(context:RequestContext,id:CanonicalId<"pinoria_companion_species">,expectedVersion:number,status:"ACTIVE"|"ARCHIVED"){
     const required=status==="ACTIVE"?"DRAFT":"ACTIVE",row=await this.requireSpecies(id,expectedVersion,required),at=this.clock().toISOString();
+    if(status==="ACTIVE")assertCurrentRuntimeCompatibility(JSON.parse(row.metadata_json) as Record<string,unknown>);
     if(status==="ARCHIVED"){
       const openEgg=await this.db.prepare(`SELECT id FROM pinoria_companion_eggs WHERE species_id=? AND status<>'HATCHED' LIMIT 1`).bind(id).first<{id:string}>();if(openEgg)conflict("Companion species has an open Egg");
       const activeActivity=await this.db.prepare(`SELECT id FROM pinoria_activity_definitions WHERE handler_key IN ('EGG_HATCH','COMPANION_RITUAL') AND status IN ('SCHEDULED','ACTIVE') AND json_extract(definition_snapshot_json,'$.config.speciesId')=? LIMIT 1`).bind(id).first<{id:string}>();if(activeActivity)conflict("Companion species is referenced by a published Companion activity");
@@ -44,7 +46,7 @@ export class FounderPinoriaCompanionService{
 }
 function projectSpecies(row:SpeciesRow){return{id:parseCanonicalId<"pinoria_companion_species">(row.id),key:row.species_key,displayName:row.display_name,eggAssetKey:row.egg_asset_key,companionAssetKey:row.companion_asset_key,sigilAssetKey:row.sigil_asset_key,presentationProfileKey:row.presentation_profile_key,metadata:JSON.parse(row.metadata_json) as Record<string,unknown>,status:row.status,version:row.version,createdAt:row.created_at,updatedAt:row.updated_at};}
 function selectSpecies(){return`SELECT id,species_key,display_name,egg_asset_key,companion_asset_key,sigil_asset_key,presentation_profile_key,metadata_json,status,created_at,updated_at,version FROM pinoria_companion_species`;}
-function validate(input:CompanionSpeciesInput){for(const [label,value,max] of [["Species key",input.key,120],["Display name",input.displayName,160],["Egg asset",input.eggAssetKey,240],["Companion asset",input.companionAssetKey,240],["Presentation profile",input.presentationProfileKey,120]] as const)if(!value.trim()||value.trim().length>max)invalid(`${label} is invalid`);if(input.key!==input.key.toLowerCase())invalid("Species key must be lowercase");if(input.sigilAssetKey!==null&&(!input.sigilAssetKey.trim()||input.sigilAssetKey.length>240))invalid("Sigil asset is invalid");}
+function validate(input:CompanionSpeciesInput){parseCompanionCatalogV1(input.metadata);for(const [label,value,max] of [["Species key",input.key,120],["Display name",input.displayName,160],["Egg asset",input.eggAssetKey,240],["Companion asset",input.companionAssetKey,240],["Presentation profile",input.presentationProfileKey,120]] as const)if(!value.trim()||value.trim().length>max)invalid(`${label} is invalid`);if(input.key!==input.key.toLowerCase())invalid("Species key must be lowercase");if(input.sigilAssetKey!==null&&(!input.sigilAssetKey.trim()||input.sigilAssetKey.length>240))invalid("Sigil asset is invalid");}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function notFound(message:string):never{throw new DomainError({code:ErrorCode.NotFound,message,category:"not_found",httpStatus:404});}
 function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}

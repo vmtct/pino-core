@@ -6,10 +6,11 @@ import {ErrorCode} from "../../../platform/errors/error-codes";
 import {createCanonicalId,parseCanonicalId,type CanonicalId} from "../../../platform/ids/canonical-id";
 import {receipt,replay,validateReplay,optionalText} from "../../participation/application/participation-support";
 import type {PinoriaLearningEvidenceProvider} from "../../participation/application/pinoria-learning-evidence-provider";
+import {resolveCompanionProgressionRule} from "./pinoria-companion-progression-rules";
 
 type Replay={idempotencyKeyHash:string;requestFingerprint:string};
 interface WalletRow{balance:number;version:number;}
-interface CompanionRow{id:string;student_profile_id:string;status:string;materialization_level:number;state:string;stage_feed_count:number;readiness_rule_key:string|null;version:number;}
+interface CompanionRow{id:string;student_profile_id:string;status:string;materialization_level:number;state:string;stage_feed_count:number;readiness_rule_key:string|null;version:number;species_metadata_json:string;}
 interface GrantRow{id:string;resource_ledger_id:string;balance_after:number;}
 interface CredentialRow{id:string;awarded_at:string;}
 export interface FruitGrantResult{grantEventId:CanonicalId<"pinoria_fruit_grant_event">;ledgerId:CanonicalId<"pinoria_resource_ledger">;fruitBalanceAfter:number;}
@@ -53,8 +54,8 @@ export class PinoriaCompanionReadinessService{
     validateReplay(input);const prior=await replay<CompanionFeedResult>(this.db,"pinoria.companion.feed",input);if(prior)return prior;
     const visit=await this.db.prepare(`SELECT id FROM student_visits WHERE student_profile_id=? AND center_id=? AND checked_out_at IS NULL ORDER BY checked_in_at DESC,id DESC LIMIT 1`).bind(input.studentProfileId,input.centerId).first<{id:string}>();if(!visit)visitRequired();
     const companion=await this.companion(input.companionId);if(!companion||companion.student_profile_id!==input.studentProfileId||companion.status!=="ACTIVE")feedUnavailable("Selected Companion is unavailable for this learner");
-    if(companion.materialization_level>=3)readinessUndefined();if(companion.state!=="GROWING")feedUnavailable("Companion is already ready for ritual");
-    const limit=companion.materialization_level===1?2:5;if(companion.stage_feed_count>=limit)feedUnavailable("Required stage feeds are already complete");
+    const rule=resolveCompanionProgressionRule(JSON.parse(companion.species_metadata_json) as Record<string,unknown>,companion.materialization_level);if(!rule)readinessUndefined();if(companion.state!=="GROWING")feedUnavailable("Companion is already ready for ritual");
+    const limit=rule.fruitRequired;if(limit<=0)feedUnavailable("Current Companion transition does not accept Fruit feeding");if(companion.stage_feed_count>=limit)feedUnavailable("Required stage feeds are already complete");
     const wallet=await this.wallet(input.studentProfileId);if(!wallet||wallet.balance<1)insufficientFruit();
     const stageFeedNumber=companion.stage_feed_count+1,at=this.clock().toISOString(),feedEventId=createCanonicalId<"pinoria_companion_feed_event">(),ledgerId=createCanonicalId<"pinoria_resource_ledger">(),visitId=parseCanonicalId<"student_visit">(visit.id);
     const walletUpdate=this.db.prepare(`UPDATE pinoria_resource_wallets SET balance=balance-1,version=version+1,last_mutation_id=?,updated_at=? WHERE student_profile_id=? AND resource_type='FRUIT' AND balance>=1`).bind(ledgerId,at,input.studentProfileId);
@@ -65,7 +66,7 @@ export class PinoriaCompanionReadinessService{
   }
 
   private wallet(studentProfileId:CanonicalId<"student_profile">){return this.db.prepare(`SELECT balance,version FROM pinoria_resource_wallets WHERE student_profile_id=? AND resource_type='FRUIT'`).bind(studentProfileId).first<WalletRow>();}
-  private companion(companionId:CanonicalId<"pinoria_companion">){return this.db.prepare(`SELECT c.id,c.student_profile_id,c.status,p.materialization_level,p.state,p.stage_feed_count,p.readiness_rule_key,p.version FROM pinoria_companions c JOIN pinoria_companion_progression p ON p.companion_id=c.id WHERE c.id=?`).bind(companionId).first<CompanionRow>();}
+  private companion(companionId:CanonicalId<"pinoria_companion">){return this.db.prepare(`SELECT c.id,c.student_profile_id,c.status,p.materialization_level,p.state,p.stage_feed_count,p.readiness_rule_key,p.version,s.metadata_json species_metadata_json FROM pinoria_companions c JOIN pinoria_companion_progression p ON p.companion_id=c.id JOIN pinoria_companion_species s ON s.id=c.species_id WHERE c.id=?`).bind(companionId).first<CompanionRow>();}
   private existingGrant(studentProfileId:CanonicalId<"student_profile">,diaryId:CanonicalId<"classroom_diary">){return this.db.prepare(`SELECT g.id,g.resource_ledger_id,l.balance_after FROM pinoria_fruit_grant_events g JOIN pinoria_resource_ledger l ON l.id=g.resource_ledger_id WHERE g.student_profile_id=? AND g.source_classroom_diary_id=?`).bind(studentProfileId,diaryId).first<GrantRow>();}
   private existingSigil(studentProfileId:CanonicalId<"student_profile">){return this.db.prepare(`SELECT id,awarded_at FROM pinoria_competency_credentials WHERE student_profile_id=? AND credential_key='WATER_SIGIL'`).bind(studentProfileId).first<CredentialRow>();}
   private async receiptForExistingGrant(input:Replay,row:GrantRow):Promise<FruitGrantResult>{
