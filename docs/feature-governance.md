@@ -256,7 +256,7 @@ IMPLEMENTED CODE + MIGRATIONS
 AUTOMATED TESTS + VALIDATION EVIDENCE
 ```
 
-The reviewer reports unresolved P0/P1 security, correctness, or spec drift instead of silently fixing product semantics during review.
+The reviewer reports unresolved P0/P1 security, correctness, or spec drift instead of silently fixing product semantics during review. P0 blocks merge. P1 remains visible as deferred debt but does not block feature merge; a must-block finding must be classified P0.
 
 ## Production authority
 

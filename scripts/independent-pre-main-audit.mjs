@@ -312,9 +312,10 @@ const materializeManualHandoff = (reason) => {
 const expectedAuditContexts = passKinds.map((passKind) => buildManualAuditContext(manualAuditInput(passKind)));
 const statusTransport = authoritativeRun && repoFullName ? { repoFullName, headSha: candidateSha } : null;
 const statusCreatorLogin = statusTransport ? fetchAuthenticatedGitHubLogin() : null;
+const resultBlocksMerge = (result) => Number(result?.p0 ?? 0) > 0;
 if (statusTransport) {
   const durable = collectDurableGitHubHoldResults(fetchCommitStatuses(statusTransport), expectedAuditContexts, { trustedCreatorLogin: statusCreatorLogin });
-  const priorHold = passKinds.map((passKind) => durable.get(passKind)).find((result) => result?.verdict === "HOLD");
+  const priorHold = passKinds.map((passKind) => durable.get(passKind)).find((result) => result && resultBlocksMerge(result));
   if (priorHold) {
     const logPath = join(auditRoot, `durable-result-${priorHold.passKind.toLowerCase()}-hold.log`);
     writeFileSync(logPath, githubManualResultEvidence(priorHold));
@@ -324,7 +325,7 @@ if (statusTransport) {
 }
 
 let githubManualResults = new Map();
-if (prCommentMode && !passResults.some((result) => result.verdict === "HOLD")) {
+if (prCommentMode && !passResults.some(resultBlocksMerge)) {
   const expectedContexts = expectedAuditContexts;
   githubManualResults = pollGitHubManualAuditResults({
     prTransport,
@@ -333,14 +334,14 @@ if (prCommentMode && !passResults.some((result) => result.verdict === "HOLD")) {
     timeoutMs: prPollSeconds > 0 ? prPollSeconds * 1000 : 0,
   });
   const available = [...githubManualResults.values()];
-  const hasHold = available.some((result) => result.verdict === "HOLD");
+  const hasHold = available.some(resultBlocksMerge);
   if (!hasHold && githubManualResults.size < passKinds.length) manualAudit = materializeManualHandoff("MANUAL_AUDIT_RESULTS_PENDING_ON_PR");
 }
 
 if (reviewerMode === "MANUAL" && manualResults.size === 0 && !prCommentMode) manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
 
 if (prCommentMode) {
-  const hold = passKinds.map((passKind) => githubManualResults.get(passKind)).find((result) => result?.verdict === "HOLD");
+  const hold = passKinds.map((passKind) => githubManualResults.get(passKind)).find((result) => result && resultBlocksMerge(result));
   if (hold) {
     const logPath = join(auditRoot, `manual-pr-result-${hold.passKind.toLowerCase()}-hold.log`);
     writeFileSync(logPath, githubManualResultEvidence(hold));
@@ -351,7 +352,7 @@ if (prCommentMode) {
 }
 
 for (const [index, passKind] of passKinds.entries()) {
-  if (manualAudit || passResults.some((result) => result.verdict === "HOLD")) break;
+  if (manualAudit || passResults.some(resultBlocksMerge)) break;
   const githubResult = githubManualResults.get(passKind);
   if (githubResult) {
     const logPath = join(auditRoot, `manual-pr-result-${index + 1}-${passKind.toLowerCase()}.log`);
@@ -359,7 +360,7 @@ for (const [index, passKind] of passKinds.entries()) {
     logPaths.push(logPath);
     const { body, ...result } = githubResult;
     passResults.push({ ...result, logPath });
-    if (result.verdict === "HOLD") break;
+    if (resultBlocksMerge(result)) break;
     continue;
   }
 
@@ -379,7 +380,7 @@ for (const [index, passKind] of passKinds.entries()) {
     writeFileSync(copiedResultPath, output);
     logPaths.push(copiedResultPath);
     passResults.push({ passKind, reviewer: "MANUAL_EXTERNAL", ...result, logPath: copiedResultPath });
-    if (result.verdict === "HOLD") break;
+    if (resultBlocksMerge(result)) break;
     continue;
   }
 
@@ -415,12 +416,12 @@ for (const [index, passKind] of passKinds.entries()) {
   const result = parseAuditResult(invocation.reviewerOutput, { candidateSha, mainSha, mergeBaseSha, passKind, risk });
   const recordedResult = { passKind, reviewer: "CODEX", ...result, logPath };
   passResults.push(recordedResult);
-  if (result.verdict === "HOLD" && statusTransport) {
+  if (resultBlocksMerge(result) && statusTransport) {
     const expected = expectedAuditContexts.find((context) => context.passKind === passKind);
     const statuses = persistDurableHoldAnchors({ prTransport: statusTransport, expectedContexts: [expected], holdResults: new Map([[passKind, recordedResult]]), statuses: fetchCommitStatuses(statusTransport) });
     if (!collectDurableGitHubHoldResults(statuses, [expected], { trustedCreatorLogin: statusCreatorLogin }).has(passKind)) fail(`Accepted ${passKind} HOLD was not durably anchored`);
   }
-  if (result.verdict === "HOLD") break;
+  if (resultBlocksMerge(result)) break;
 }
 
 const syntheticUntampered = workingTreeEqualsCommit(candidateDir, candidateSha);
@@ -464,7 +465,7 @@ if (authoritativeRun && (!prTransportAfter || prTransportAfter.prNumber !== prTr
 if (!args.offline && isCanonicalMainRef(authorityRef) && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
 if (authoritativeRun && !ciEvidenceAfter?.ok) staleReasons.push(`EXACT_HEAD_CI_NOT_GREEN_AFTER_AUDIT:${ciEvidenceAfter?.reason ?? "UNRESOLVED"}`);
 
-const auditHold = Boolean(manualAudit?.required) || passResults.some((result) => result.verdict === "HOLD");
+const auditHold = Boolean(manualAudit?.required) || passResults.some(resultBlocksMerge);
 const auditContextTrusted = authoritativeRun
   && ciEvidenceStart?.ok === true
   && ciEvidenceAfter?.ok === true
@@ -476,11 +477,15 @@ const auditContextTrusted = authoritativeRun
   && remoteMainStart === mainSha
   && authorityMainStart === authoritySha;
 const verdict = !auditHold && staleReasons.length === 0 && auditContextTrusted ? "PASS" : "HOLD";
+const deferredFindings = passResults.flatMap((result) => (result.findings ?? []).filter((finding) => finding.priority === 1).map((finding) => ({ passKind: result.passKind, reviewer: result.reviewer, ...finding })));
+const mergeDisposition = verdict === "PASS" && deferredFindings.length > 0 ? "SHIP_WITH_DEBT" : verdict;
 const externalReportPath = args.report ? resolve(args.report) : null;
 if (externalReportPath && reportOutputTargetsProtectedPath(externalReportPath, [worktree, coreRoot, auditRoot])) fail("--report must not target the candidate, canonical Core, or audit workspace");
 const reportPath = join(auditRoot, "audit-report.json");
 const report = {
   verdict,
+  mergeDisposition,
+  deferredFindings,
   auditState: manualAudit?.required ? "MANUAL_AUDIT_REQUIRED" : "COMPLETED",
   auditContextTrusted,
   mergeAuthority: "NOT_GRANTED_BY_AUDIT",
@@ -729,7 +734,7 @@ function fetchCommitStatuses(prTransport) {
 function persistDurableHoldAnchors({ prTransport, expectedContexts, holdResults, statuses }) {
   const currentStatuses = [...(statuses ?? [])];
   for (const result of holdResults.values()) {
-    if (result.verdict !== "HOLD") continue;
+    if (!resultBlocksMerge(result)) continue;
     const expected = expectedContexts.find((context) => context.passKind === result.passKind);
     if (!expected) fail(`Accepted HOLD has no expected audit context for ${result.passKind}`);
     const anchor = buildDurableHoldStatus(expected, result);
@@ -759,7 +764,7 @@ function pollGitHubManualAuditResults({ prTransport, expectedContexts, manualRev
     const durableHolds = collectDurableGitHubHoldResults(statuses, expectedContexts, { trustedCreatorLogin: fetchAuthenticatedGitHubLogin() });
     results = mergeGitHubManualAuditResults(commentResults, durableHolds);
     const values = [...results.values()];
-    if (values.some((item) => item.verdict === "HOLD") || results.size === expectedContexts.length) return results;
+    if (values.some(resultBlocksMerge) || results.size === expectedContexts.length) return results;
     if (Date.now() >= deadline) return results;
     sleepSync(Math.min(5000, Math.max(250, deadline - Date.now())));
   } while (true);

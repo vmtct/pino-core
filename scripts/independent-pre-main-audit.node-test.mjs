@@ -150,6 +150,14 @@ test("canonical Core authority aliases are rechecked after audit", () => {
   assert.doesNotMatch(source, /authorityRef === ["']origin\/main["']/);
 });
 
+test("P0-only merge blocking defers P1 findings without erasing them", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.match(source, /resultBlocksMerge = .*p0/);
+  assert.match(source, /deferredFindings/);
+  assert.match(source, /SHIP_WITH_DEBT/);
+  assert.match(source, /persistDurableHoldAnchors[\s\S]*resultBlocksMerge/);
+});
+
 test("reviewer protocol is provider-neutral while Codex remains the current automated adapter", () => {
   assert.equal(normalizeReviewerMode(undefined), "AUTO");
   assert.equal(normalizeReviewerMode("codex"), "CODEX");
