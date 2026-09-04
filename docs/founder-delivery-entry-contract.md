@@ -228,6 +228,12 @@ Then choose the allowed mode:
 
 Local execution is not a governance exemption. `localhost` changes the environment, not the authority model.
 
+## Builder-to-Merge-Tower boundary
+
+For implementation/builder work, the terminal state is `DEV_HANDOFF_READY`: implementation and local verification are complete, an immutable candidate is pushed, and exact-head CI is requested/proven. The builder stops there.
+
+From `DEV_HANDOFF_READY` onward, GPT/Merge Tower owns final current-main reconcile/restack, authoritative PRE-MAIN audit, final freshness, `MERGE_READY`, and merge execution. A candidate becomes `MERGE_READY` only when exact-head CI is green, authoritative independent PRE-MAIN audit has P0=0/P1=0, and the candidate/main context is still fresh. Codex is permitted only as the fresh independent PRE-MAIN reviewer; it does not implement, fix findings, reconcile, resolve conflicts, orchestrate merge, or prepare release.
+
 ## Pre-main audit gate
 
 A material implementation MUST receive an independent review before merge to canonical `main`.
