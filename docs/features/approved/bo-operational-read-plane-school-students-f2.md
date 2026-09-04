@@ -74,7 +74,7 @@ The approved workspace is desktop-first split view with responsive stacking:
 
 ## Data and KPI rule
 
-Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data. The existing GET learners read contract may gain bounded descending keyset pagination using immutable canonical StudentId, with limit <= 200 and exclusive eforeStudentId equal to the prior page last ID. Core orders traversal by StudentId DESC; Team rejects cursor non-advancement. Traversal is explicitly eventually consistent rather than snapshot-isolated: Students inserted while traversal is in progress may appear only after refresh. F2 must not claim snapshot-complete directory KPIs from a multi-page traversal. Search, presentation sorting and lifecycle filtering may apply to the rows currently loaded.
+Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data. The existing GET learners read contract may gain bounded descending keyset pagination using immutable canonical StudentId, with limit <= 200 and exclusive beforeStudentId equal to the prior page last ID. Core orders traversal by StudentId DESC; Team rejects cursor non-advancement. Traversal is explicitly eventually consistent rather than snapshot-isolated: Students inserted while traversal is in progress may appear only after refresh. F2 must not claim snapshot-complete directory KPIs from a multi-page traversal. Search, presentation sorting and lifecycle filtering may apply to the rows currently loaded.
 
 Any directory counts shown by F2 must be labeled as counts for the currently loaded rows only. F2 does not own or claim a snapshot-complete total across a live multi-page traversal.
 

@@ -28,7 +28,7 @@ From current `pino-team-os` main:
 - present existing PLT-DELIVERY BO routes under the `Classes` manager mental model;
 - replace the existing Learners page presentation with the Founder-approved Students split-view workspace;
 - consume existing private Core-backed learner directory, lifecycle and delivery catalog facades;
-- extend the existing learner-directory GET with bounded descending keyset pagination over immutable canonical StudentId, using exclusive eforeStudentId from the prior page last ID; traversal is eventually consistent and concurrent inserts are refresh-visible;
+- extend the existing learner-directory GET with bounded descending keyset pagination over immutable canonical StudentId, using exclusive beforeStudentId from the prior page last ID; traversal is eventually consistent and concurrent inserts are refresh-visible;
 - keep Students read-only; owner operations remain in independently governed Subscription, Enrollment/Class and Identity credential surfaces and may only be deep-linked from Students.
 
 ## Approved responsibility mapping
@@ -59,7 +59,7 @@ Moving Learners/Delivery presentation under School changes no route, API, permis
 
 ## Non-goals
 
-No new Core route, schema, migration, permission, Access policy, business policy, domain search, cross-domain mutation, mock production dashboard, production deploy, DNS change, binding change, D1/R2 mutation, or feature ownership transfer. The existing learner-directory GET may gain only the read-only F2 descending-keyset contract over immutable StudentId with exclusive eforeStudentId; offset pagination is not authorized. No other Core runtime expansion is authorized.
+No new Core route, schema, migration, permission, Access policy, business policy, domain search, cross-domain mutation, mock production dashboard, production deploy, DNS change, binding change, D1/R2 mutation, or feature ownership transfer. The existing learner-directory GET may gain only the read-only F2 descending-keyset contract over immutable StudentId with exclusive beforeStudentId; offset pagination is not authorized. No other Core runtime expansion is authorized.
 ## Access and trust boundary
 
 The existing BO server layout must complete canonical `authorizeBoShell` before rendering the client presentation shell. The client shell may determine active navigation from the URL only; it may not infer entitlement from visible navigation or call domain APIs to decide access.
@@ -68,7 +68,7 @@ All existing page/API authorization remains unchanged. Direct URLs must continue
 
 ## Home data rule
 
-The Founder-reviewed D1 snapshot is UX evidence only and must not ship as runtime data. Runtime Students consumes canonical private BO reads. The existing learner directory remains bounded to 200 rows per request and may gain only the F2 descending-keyset contract: StudentId DESC with exclusive eforeStudentId equal to the prior page last ID. Team must reject cursor non-advancement. Traversal is explicitly eventually consistent, not snapshot-isolated; concurrent inserts may require refresh and F2 must not present snapshot-complete directory KPIs from a multi-page traversal. Đang học is exactly ctiveSubscriptions > 0; Chưa active is exactly ctiveSubscriptions == 0; Tất cả applies no Subscription-count predicate. Student status and House Membership remain context, not hidden filter inputs. Low Service Unit balance or missing Class placement may be shown inside the selected lifecycle; aggregate queues require a separately governed owner projection.
+The Founder-reviewed D1 snapshot is UX evidence only and must not ship as runtime data. Runtime Students consumes canonical private BO reads. The existing learner directory remains bounded to 200 rows per request and may gain only the F2 descending-keyset contract: StudentId DESC with exclusive beforeStudentId equal to the prior page last ID. Team must reject cursor non-advancement. Traversal is explicitly eventually consistent, not snapshot-isolated; concurrent inserts may require refresh and F2 must not present snapshot-complete directory KPIs from a multi-page traversal. Đang học is exactly activeSubscriptions > 0; Chưa active is exactly activeSubscriptions == 0; Tất cả applies no Subscription-count predicate. Student status and House Membership remain context, not hidden filter inputs. Low Service Unit balance or missing Class placement may be shown inside the selected lifecycle; aggregate queues require a separately governed owner projection.
 
 ## Module boundary
 
@@ -91,7 +91,7 @@ The shell must not mask child-page loading/error states, service request IDs, au
 - `/bo/learners` remains canonical and fail-closed.
 - Students runtime imports no local review snapshot.
 - Directory loading/search/filter and lifecycle loading/error/empty states are tested.
-- A 201-Student fixture proves descending keyset pagination reaches the 201st Student without duplicates for a stable dataset; a non-advancing eforeStudentId cursor fails closed, and concurrent inserts are documented as refresh-visible rather than snapshot-guaranteed.
+- A 201-Student fixture proves descending keyset pagination reaches the 201st Student without duplicates for a stable dataset; a non-advancing beforeStudentId cursor fails closed, and concurrent inserts are documented as refresh-visible rather than snapshot-guaranteed.
 - Selected lifecycle renders Subscription balance, Enrollment/Class context, Guardian and Membership state from existing facades.
 - Students exposes no embedded business write controls; owner operations are links to independently governed surfaces only.
 - Enrollment transfer is never emulated inside Students.
