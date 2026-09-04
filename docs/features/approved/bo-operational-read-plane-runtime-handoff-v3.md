@@ -92,7 +92,7 @@ The shell must not mask child-page loading/error states, service request IDs, au
 - Students runtime imports no local review snapshot.
 - Directory loading/search/filter and lifecycle loading/error/empty states are tested.
 - A 201-Student fixture proves descending keyset pagination reaches the 201st Student without duplicates for a stable dataset; a non-advancing beforeStudentId cursor fails closed, and concurrent inserts are documented as refresh-visible rather than snapshot-guaranteed.
-- Selected lifecycle renders Subscription balance, Enrollment/Class context, Guardian and Membership state from existing facades.
+- Selected lifecycle renders Subscription balance, Enrollment/Class context, Guardian and Membership state from existing facades; Guardian/contact projection preserves the canonical owner predicate `status = ACTIVE` plus the half-open effective interval and never reinterprets `ENDED` relationships.
 - Students exposes no embedded business write controls; owner operations are links to independently governed surfaces only.
 - Enrollment transfer is never emulated inside Students.
 - Playwright desktop, 1366x768 and 390px smoke proves no horizontal overflow.

@@ -25,7 +25,7 @@ COMPLETE. F2 composes existing Student Profile, Guardian Relationship, House Mem
 Authorized private BO staff whose verified Access identity has `team.bo.access` plus the child read permissions required by the existing learner endpoints.
 
 #### Trust Zone and Data Exposure
-Private BO only. Student profile, active Subscription/Path, House Membership, Class/Enrollment context, Guardian relationship, and active guardian contact identifiers may be shown only inside the authenticated BO surface. Public/TOS surfaces and anonymous clients receive none of this projection.
+Private BO only. Student profile, active Subscription/Path, House Membership, Class/Enrollment context, Guardian relationship, and active guardian contact identifiers may be shown only inside the authenticated BO surface. For F2, an active Guardian is exactly the owner-domain predicate `status = ACTIVE AND effective_from <= now AND (effective_until_exclusive IS NULL OR now < effective_until_exclusive)`. F2 must not reinterpret `ENDED` relationships, revive scheduled-ended relationships, or modify Guardian command/lifecycle semantics. Public/TOS surfaces and anonymous clients receive none of this projection.
 
 #### Permissions and Scope
 Directory/lifecycle reads preserve server-side `student.profile.view` and `membership.subscription.view` checks. Existing permission-resource scope semantics remain authoritative; F2 does not widen a scoped grant to GLOBAL and does not infer authorization from navigation visibility.

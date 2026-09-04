@@ -69,7 +69,7 @@ The approved workspace is desktop-first split view with responsive stacking:
 - Student identity and House Membership context;
 - active Path/Subscription cards with Service Unit balance;
 - current Class/Enrollment placement context;
-- Guardian summary;
+- Guardian summary, limited to the canonical active-guardian predicate: relationship status is `ACTIVE`, `effective_from <= now`, and `effective_until_exclusive` is null or `now < effective_until_exclusive`; F2 must not reinterpret `ENDED` relationships or change Guardian lifecycle semantics;
 - read-only owner context plus explicit deep-links to canonical owner surfaces; no embedded write controls.
 
 ## Data and KPI rule
