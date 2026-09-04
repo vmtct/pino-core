@@ -116,3 +116,17 @@ F1 stores only the WEBM asset reference needed to resolve the file. R2/media pro
 
 ### Completion boundary
 F1 defines membership but does not own learner state. `COLLECTED_SET` and `EQUIPPED_SET` are derived later by F2 from learner ownership/loadout against F1 membership. F1 itself does not persist learner completion state.
+
+## F2-LEARNER authority
+`PNR-WARD/F2-LEARNER` owns learner wearable ownership, grant/revoke, canonical eight-slot loadout, equip/unequip and learner render projection. Owned and equipped remain distinct state.
+
+The eight canonical learner render slots are `HEAD/HAIR`, `FACE`, `HEADWEAR`, `OUTFIT`, `BACK`, `AURA_BACK`, `AURA_GROUND`, and `PATH_MARK`. The first five are STANDARD character-composition slots. The last three are effect slots.
+
+### F1 Set render override
+F2 derives `COLLECTED_SET` from ownership and `EQUIPPED_SET` from current loadout against ACTIVE F1 membership. Completion is derived state and is not persisted in F1.
+
+When an ACTIVE set has all required members equipped, its synthesized WEBM replaces rendering for exactly the five STANDARD slots. Any other equipped STANDARD wearable remains stored in loadout state but is visually suppressed while the set WEBM is active.
+
+`AURA_BACK`, `AURA_GROUND`, and `PATH_MARK` are not suppressed by the set WEBM. Runtime composition is therefore synthesized Set WEBM plus any equipped effect-slot layers. Breaking set completion returns the same retained loadout to normal layered rendering.
+
+Revoke preserves acquisition history. F2 must fail closed when staff attempts to revoke a variant that is currently equipped; unequip is required first so revoke never performs an implicit avatar mutation.

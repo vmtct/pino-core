@@ -124,6 +124,7 @@ export const ErrorCode = {
   PinoriaWardrobeSlotMismatch: "PINORIA_WARDROBE_SLOT_MISMATCH",
   PinoriaWardrobeStaleVersion: "PINORIA_WARDROBE_STALE_VERSION",
   PinoriaWardrobeIdempotencyConflict: "PINORIA_WARDROBE_IDEMPOTENCY_CONFLICT",
+  PinoriaWardrobeRevocationConflict: "PINORIA_WARDROBE_REVOCATION_CONFLICT",
   PinoriaReadinessEvidenceInvalid: "PINORIA_READINESS_EVIDENCE_INVALID",
   PinoriaFruitInsufficient: "PINORIA_FRUIT_INSUFFICIENT",
   PinoriaCompanionFeedUnavailable: "PINORIA_COMPANION_FEED_UNAVAILABLE",
