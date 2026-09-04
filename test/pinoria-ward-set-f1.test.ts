@@ -11,10 +11,10 @@ const context=()=>createFounderRequestContext("development",actor);
 describe("PNR-WARD/F1-SET",()=>{
   it("stores only member references + WEBM while fallback projection resolves live F0 layers",async()=>{
     const catalog=new FounderPinoriaWardCatalogService(env.DB);
-    const item=await catalog.createItem(context(),{key:"f1-moon-hat",displayName:"F1 Moon Hat",descriptionText:"",slot:"HEADWEAR",collectionKey:null,seasonKey:null,gender:"ALL",rarityStars:4,tags:[],metadata:{}});
+    const item=await catalog.createItem(context(),{key:"f1-moon-hat",displayName:"F1 Moon Hat",descriptionText:"",itemType:"WEARABLE",wearableKind:"STANDARD",slot:"HEADWEAR",collectionKey:null,seasonKey:null,gender:"ALL",rarityStars:4,tags:[],metadata:{}});
     const variant=await catalog.createVariant(context(),{key:"f1-moon-gold",wearableId:parseCanonicalId<"pinoria_wearable_item">(item.id),displayName:"F1 Moon Gold",renderMode:"LAYER",assetKey:"ward/f1/moon.webp",posterAssetKey:null,renderMetadata:{zIndex:32,anchor:"HEAD"},assetRevision:"v1",assetChecksum:"abc",metadata:{}});
     const activeVariant=await catalog.updateVariant(context(),parseCanonicalId<"pinoria_wearable_variant">(variant.id),1,{displayName:variant.displayName,renderMode:"LAYER",assetKey:"ward/f1/moon.webp",posterAssetKey:null,renderMetadata:{zIndex:32,anchor:"HEAD"},assetRevision:"v1",assetChecksum:"abc",metadata:{},status:"ACTIVE"});
-    await catalog.updateItem(context(),parseCanonicalId<"pinoria_wearable_item">(item.id),1,{displayName:item.displayName,descriptionText:"",slot:"HEADWEAR",collectionKey:null,seasonKey:null,gender:"ALL",rarityStars:4,tags:[],metadata:{},status:"ACTIVE",defaultVariantId:parseCanonicalId<"pinoria_wearable_variant">(activeVariant.id)});
+    await catalog.updateItem(context(),parseCanonicalId<"pinoria_wearable_item">(item.id),1,{displayName:item.displayName,descriptionText:"",itemType:"WEARABLE",wearableKind:"STANDARD",slot:"HEADWEAR",collectionKey:null,seasonKey:null,gender:"ALL",rarityStars:4,tags:[],metadata:{},status:"ACTIVE",defaultVariantId:parseCanonicalId<"pinoria_wearable_variant">(activeVariant.id)});
     const sets=new FounderPinoriaWardSetService(env.DB);
     const draft=await sets.createSet(context(),{key:"moon-palace-f1",displayName:"Moon Palace F1"});
     const withMembers=await sets.replaceMembers(context(),parseCanonicalId<"pinoria_ward_set">(draft.id),1,{variantIds:[parseCanonicalId<"pinoria_wearable_variant">(activeVariant.id)]});
