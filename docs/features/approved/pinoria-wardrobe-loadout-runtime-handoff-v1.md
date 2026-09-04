@@ -1,5 +1,5 @@
 ---
-title: Pinoria Wardrobe & Loadout Runtime Handoff v1
+title: Pinoria Wardrobe Runtime Handoff v2
 feature_id: pinoria-wardrobe-loadout
 document_type: IMPLEMENTATION_HANDOFF
 spec_status: APPROVED
@@ -9,87 +9,102 @@ canonical_repo: pino-core
 parent_spec: docs/features/approved/pinoria-wardrobe-loadout.md
 ---
 
-# PNR-WARD Runtime Handoff v1
+# PNR-WARD Runtime Handoff v2
 
-## Authorized implementation
-Add bounded Core persistence/contracts for owned wearable inventory and five-slot loadout, then add the staff TOS inventory/equip surface. Use existing canonical wearable variant IDs. Reconcile the shared Wish catalog slot taxonomy to `HEAD/HAIR`, `FACE`, `HEADWEAR`, `OUTFIT`, `BACK` (including `WINGS` → `BACK`) without extending Wish draw, pity, banner, or release semantics.
+## Delivery packets
+Implement in order:
+1. `F0-CATALOG`
+2. `F1-SET`
+3. `F2-LEARNER`
+4. `F3-SESSION`
+5. `F4-AUDIT` cross-cutting read plane
 
-## Core scope
-- additive ownership plus slot-driven loadout persistence;
-- authorized inventory read and equip/unequip command;
-- explicit grant provenance and safe MVP seed/grant path;
-- character/House read projection with HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK loadout;
-- audit, idempotency, optimistic version, and fail-closed ownership/slot checks.
+This handoff authorizes F0 implementation now. Later packets must not be pulled into F0 for convenience.
+## F0 Core scope
+- make WARD the wearable item/variant catalog authority;
+- preserve the canonical five-slot taxonomy;
+- add/normalize item metadata for `gender=ALL|FEMALE|MALE` and `rarityStars=1..5`;
+- add/normalize variant render mode `LAYER|STANDALONE|WEBM` plus render metadata and asset revision evidence;
+- expose BO-safe list/detail/create/edit/publish/archive contracts;
+- enforce lifecycle/version/asset validation and downstream-in-use guards;
+- emit immutable audit evidence for catalog mutations.
 
-## Team scope
-- selected learner Wardrobe panel;
-- five slot tabs/groups: HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK;
-- owned-item choices plus `None`;
-- layered preview and explicit Apply;
-- no Shop, price, purchase, Wish trigger, or learner-side authority.
+## F0 Team scope
+Surface decision:
+- surface: `BO`
+- primary device: `DESKTOP`, with phone review/use supported
+- sidebar group: `Pinoria`
+- primary layout: full-page database/list + right-side detail peek
+- founder layout review: `APPROVED`
 
-## Parallel-work boundary
-Core wardrobe persistence/contracts may be built in parallel with `PNR-HOUSE-VIS` Team TV/House scene work. Delay shared TOS Pinoria component integration until both branches have stable contracts, or keep it in a separate final integration commit/worktree.
+The list shows item, slot, gender, rarity stars, variants, status and collection. Selecting a row/card opens a Notion-like right-side detail panel. Mobile uses a near-full-height sheet while preserving list context behind it.
+## Canonical WISH dependency
+WISH banner configuration references ACTIVE WARD variants and, after F1, WARD sets. WISH may not mutate wearable identity/render metadata or duplicate set membership. WISH keeps banner/release/probability/pity/duplicate-resonance authority.
 
-## Required tests
-- duplicate grant idempotency;
-- owned vs unowned equip;
-- slot compatibility and empty slot;
-- optimistic-version and idempotency mismatch conflict;
-- actor/Center/learner authorization denial;
-- exact loadout projection into House character DTO;
-- Team inventory grouping, preview, Apply, and persistence after reload.
+Any existing Founder Wish catalog service that currently creates/edits wearable definitions is legacy overlap to be reconciled into WARD-backed contracts. Do not preserve duplicate write authority merely for compatibility.
+
+## Required F0 validation
+- item and variant create/edit lifecycle tests;
+- gender enum and rarityStars `1..5` validation;
+- variant slot inheritance and mismatch rejection;
+- render-mode-specific validation for LAYER/STANDALONE/WEBM;
+- ACTIVE publish denial for missing/invalid assets;
+- stale optimistic version rejection;
+- archived/downstream-in-use guard;
+- permission denial for view/manage/publish independently;
+- audit evidence for create/edit/publish/archive;
+- Team list/detail side-panel browser coverage, including phone viewport.
 
 ## Stop conditions
-Stop if implementation requires Shop/economy, duplicate wearable catalog authority, direct D1 access from Team, or changing Wish pity/draw semantics.
+Stop F0 implementation if work requires learner ownership/loadout mutation, set completion logic, session choice generation, Wish probability/pity redesign, Shop/economy, direct Team D1 access, staging or production mutation.
 
 ## Definition of done
-Core exact head has migrations/contracts/tests green; Team exact head has lint/typecheck/tests/build and browser validation; five-slot loadout composes into House projection; no production mutation occurs.
-
+Core exact head passes focused tests + full verification and migration portability. Team exact head consumes Core contracts, passes lint/typecheck/tests/build and browser validation against the approved full-list + detail-peek composition. Merge and production promotion remain separate explicit approvals.
 ## Purpose
-Deliver canonical learner wearable possession and persistent five-slot loadout for the House MVP without extending Wish economy.
+Make WARD the canonical wearable catalog authority and deliver the approved BO control plane before SET, LEARNER and SESSION packets depend on it.
 
 ## Scope
-Core ownership/loadout persistence, grant provenance, inventory read, equip/unequip, House projection enrichment, and bounded staff TOS Wardrobe UI.
+F0 only: item/variant catalog, render metadata, lifecycle, permissions, audit, BO list/detail/preview and WISH reference boundary.
 
 ## Non-goals
-No Shop, purchase, trading, gifting, salvage, duplicate conversion, new rarity economy, Wish draw/release/pity changes, learner self-service, or production promotion.
+No learner ownership/loadout, set completion, session choice, Shop/economy, Wish probability/pity redesign, staging or production promotion.
 
 ## Dependencies and prerequisites
-Consume `pinoria-house-rollout` at `LOCAL_INTEGRATED`, the existing `pinoria-wish-management` wearable catalog contract, and `tos-access-control` authorization contract. Wish execution itself is not a runtime prerequisite for equip/list.
+Consume current Access Control and Core audit/id/version primitives. Existing Wish wearable data is migration/reconciliation input, not future write authority.
 
 ## Module and ownership boundary
-`PNR-WARD` owns learner possession and HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK loadout. Existing Wish catalog remains the MVP wearable-definition source. House/TV consumes read-only projection and never owns inventory truth.
-
+PNR-WARD owns wearable item/variant identity and rendering contracts. PNR-WISH references ACTIVE WARD entries for distribution configuration and owns banner/release/draw semantics only.
 ## Persistence and migration
-Use additive Core migration(s) for owned wearable and loadout records, with unique learner+variant ownership, one loadout per learner/character, slot-compatible references, versions, timestamps, and explicit acquisition provenance.
+Prefer additive forward migration from existing shared wearable tables. Preserve stable canonical IDs and historical references while moving wearable-definition writes behind WARD contracts. Do not destructively rewrite existing Wish history.
 
 ## Access and trust boundary
-All reads/mutations resolve current authenticated staff, Center scope, learner context, and permission server-side. Browser-supplied ownership, actor, or learner IDs are never authority.
+Core resolves authenticated actor and `catalog.view/manage/publish` permission server-side. BO input is never authority for actor, lifecycle or downstream-reference safety.
 
 ## Lifecycle and time
-Ownership is durable from grant until a future explicit lifecycle is approved. Loadout persists across visits and changes only through equip/unequip; UTC timestamps record grants and mutations.
+Catalog lifecycle is DRAFT → ACTIVE → ARCHIVED with optimistic versioning and UTC audit timestamps. Archived entries remain historically resolvable.
 
-## Mutation safety, idempotency, and concurrency
-Grant/equip commands require idempotency keys and optimistic versions. Same key/fingerprint replays; mismatch conflicts. Ownership and slot compatibility are protected by Core constraints plus domain validation.
+## Mutation safety and concurrency
+Create/edit/publish/archive are optimistic-version protected. Publish validates required assets/render metadata and downstream reference constraints. Stale writes fail closed.
 
 ## Audit and provenance
-Audit grants and loadout changes with actor, learner, variant, slot, provenance, request/idempotency identifiers, and no unnecessary child-private data.
+Record actor, action, subject item/variant, before/after version/status, request identity and relevant validation outcome without unnecessary learner data.
 
 ## Policy and configuration implications
-Three MVP slots are invariant. Seeded common-item set and presentation ordering are operational configuration; no Founder business-policy runtime is introduced.
+Canonical F0 metadata includes five slots, gender `ALL|FEMALE|MALE`, rarityStars `1..5`, lifecycle and render mode. WISH probability/pity remains separate policy.
+## Errors and operational failure
+Return stable domain failures for invalid metadata, missing/invalid assets, forbidden permission, stale version, archived parent/reference, duplicate key and downstream-in-use conflict. Do not silently downgrade publish failures to draft success.
 
-## Errors and observability
-Stable failures cover unowned item, wrong slot, missing/inactive learner, forbidden scope, stale version, replay mismatch, duplicate grant, and unavailable catalog reference.
+## Required tests
+Cover item/variant lifecycle, gender and rarity validation, slot inheritance, LAYER/STANDALONE/WEBM validation, publish asset guards, optimistic concurrency, permission separation, audit emission, WISH reference compatibility, and BO desktop/mobile side-peek behavior.
 
 ## Validation commands
-Core: focused tests, `npm run verify`, and fresh isolated migrations. Team: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, plus browser validation of inventory grouping/preview/apply/reload.
+Core: focused Wardrobe/Wish overlap tests, `npm run verify:feature-contracts`, `npm run types`, migration portability and `npm run verify`. Team: `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, plus Playwright browser review for desktop and phone viewports.
 
 ## Rollout and rollback safety
-Additive migrations and implementation may reach staging only under normal release governance. Production promotion requires separate explicit approval; rollback must preserve already-granted ownership evidence.
+Implementation remains local until separately authorized. Any later migration/release must preserve existing wearable IDs and Wish history; rollback must not orphan historical banner, ownership or loadout references.
 
 ## Implementation stop conditions
-Stop if work requires duplicate wearable catalog authority, Wish pity/draw changes, direct Team D1 access, Shop/economy, destructive migration, or production/shared mutation.
+Stop if F0 requires learner ownership/loadout behavior, set completion, session choice, Wish probability/pity change, Shop/economy, destructive migration, direct Team D1 access or remote mutation.
 
 ## Independent audit
-A fresh reviewer must inspect Core and Team exact-head diffs, migration invariants, authorization, overlap with Wish catalog/ownership effects, House projection, tests, and production exclusions before merge/release.
+Fresh reviewer must inspect exact-head Core and Team diffs, authority transfer from Wish to Ward, migration/reference safety, permissions, audit, render validation, browser behavior and production exclusions before merge readiness.

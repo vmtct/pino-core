@@ -12,6 +12,7 @@ import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-
 import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
+import { dispatchPinoriaWardCatalogTransport } from "./pinoria-ward-catalog-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 
 export interface BoAccessRequest {
@@ -74,6 +75,8 @@ export async function executeBoAccessRequest(
     if(syllabus)return{status:syllabus.status,body:syllabus.body,requestId:context.requestId};
     const practice=await dispatchPianoPracticeTransport(env,actorContext,access,principal,request);
     if(practice)return{status:practice.status,body:practice.body,requestId:context.requestId};
+    const wardCatalog=await dispatchPinoriaWardCatalogTransport(env,actorContext,access,principal,request);
+    if(wardCatalog)return{status:wardCatalog.status,body:wardCatalog.body,requestId:context.requestId};
     const toppi=await dispatchToppiEnrollmentTransport(env,actorContext,access,principal,request);
     if(toppi)return{status:toppi.status,body:toppi.body,requestId:context.requestId};
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
