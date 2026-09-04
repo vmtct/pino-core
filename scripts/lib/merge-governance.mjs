@@ -1,0 +1,55 @@
+function nonEmpty(value){ return typeof value === 'string' && value.trim().length > 0; }
+function same(a,b){ return nonEmpty(a) && a === b; }
+
+export function evaluateMergeReadiness(input){
+  const reasons=[];
+  const candidateSha=input?.candidateSha;
+  const targetMainSha=input?.targetMainSha;
+  const mergeBaseSha=input?.mergeBaseSha;
+  const expectedHeadSha=input?.expectedHeadSha;
+  const ci=input?.ci;
+  const audit=input?.audit;
+  const pr=input?.pr;
+  const freshness=input?.freshness;
+
+  if(!nonEmpty(candidateSha)) reasons.push('CANDIDATE_SHA_MISSING');
+  if(!nonEmpty(targetMainSha)) reasons.push('TARGET_MAIN_SHA_MISSING');
+  if(!nonEmpty(mergeBaseSha)) reasons.push('MERGE_BASE_SHA_MISSING');
+  if(!same(expectedHeadSha,candidateSha)) reasons.push('EXPECTED_HEAD_SHA_MISMATCH');
+
+  if(!ci || !Number.isInteger(ci.runId)) reasons.push('CI_EVIDENCE_MISSING_OR_INVALID');
+  else {
+    if(ci.conclusion!=='success') reasons.push('EXACT_HEAD_CI_NOT_GREEN');
+    if(!same(ci.headSha,candidateSha)) reasons.push('CI_CANDIDATE_BINDING_MISMATCH');
+  }
+
+  if(!audit || !nonEmpty(audit.fingerprint)) reasons.push('AUDIT_EVIDENCE_MISSING_OR_INVALID');
+  else {
+    if(audit.contextTrusted!==true) reasons.push('AUDIT_CONTEXT_NOT_TRUSTED');
+    if(audit.verdict!=='PASS') reasons.push('PRE_MAIN_AUDIT_NOT_PASS');
+    if(!Number.isInteger(audit.p0)) reasons.push('P0_EVIDENCE_MISSING_OR_INVALID');
+    else if(audit.p0!==0) reasons.push('P0_BLOCKING');
+    if(!Number.isInteger(audit.p1)) reasons.push('P1_EVIDENCE_MISSING_OR_INVALID');
+    if(!same(audit.candidateSha,candidateSha)) reasons.push('AUDIT_CANDIDATE_BINDING_MISMATCH');
+    if(!same(audit.mainSha,targetMainSha)) reasons.push('AUDIT_MAIN_BINDING_MISMATCH');
+    if(!same(audit.mergeBaseSha,mergeBaseSha)) reasons.push('AUDIT_MERGE_BASE_BINDING_MISMATCH');
+    if(!Array.isArray(audit.staleReasons)) reasons.push('AUDIT_STALENESS_EVIDENCE_MISSING');
+    else if(audit.staleReasons.length>0) reasons.push('AUDIT_STALE');
+  }
+
+  if(!pr || !Number.isInteger(pr.number)) reasons.push('PR_EVIDENCE_MISSING_OR_INVALID');
+  else {
+    if(pr.mergeable!==true) reasons.push('PR_NOT_MERGEABLE');
+    if(!same(pr.headSha,candidateSha)) reasons.push('PR_HEAD_BINDING_MISMATCH');
+    if(!same(pr.baseSha,targetMainSha)) reasons.push('PR_BASE_BINDING_MISMATCH');
+  }
+
+  if(!freshness || freshness.clean!==true) reasons.push('FRESHNESS_NOT_CLEAN');
+  else {
+    if(!same(freshness.candidateSha,candidateSha)) reasons.push('FRESHNESS_CANDIDATE_BINDING_MISMATCH');
+    if(!same(freshness.targetMainSha,targetMainSha)) reasons.push('FRESHNESS_MAIN_BINDING_MISMATCH');
+    if(!same(freshness.mergeBaseSha,mergeBaseSha)) reasons.push('FRESHNESS_MERGE_BASE_BINDING_MISMATCH');
+  }
+
+  return {state:reasons.length?'DEV_HANDOFF_READY':'MERGE_READY',mergeAllowed:reasons.length===0,reasons};
+}
