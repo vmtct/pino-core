@@ -10,14 +10,16 @@
         "docs/features/approved/bo-operational-read-plane-runtime-handoff-v1.md",
         "docs/features/approved/bo-operational-read-plane-surface-f1.md",
         "docs/features/approved/bo-operational-read-plane-school-students-f2.md",
-        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v2.md"
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v2.md",
+        "docs/features/approved/bo-operational-read-plane-school-students-f2-foundation-review.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
-        "docs/features/approved/bo-operational-read-plane.md"
+        "docs/features/approved/bo-operational-read-plane.md",
+        "docs/features/approved/bo-operational-read-plane-school-students-f2-foundation-review.md"
       ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v3.md",
