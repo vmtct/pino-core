@@ -6,7 +6,7 @@ feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
 implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: IMPLEMENTING
+readiness_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Founder-approved WFM-DUTY lifecycle direction on 2026-09-03
 surfaces: pino-core
@@ -58,7 +58,7 @@ WFM-DUTY must not copy briefing bodies, Classroom Diary free text, learner evide
 - Exact logical replay is idempotent by `(action, type, sourceDomain, sourceRef)`.
 - `SATISFIED` and `WAIVED` are resolved. `PENDING` and `BLOCKED` are unresolved.
 - A TIMED_MILESTONE obligation may be evaluated again at CHECK_OUT for the same TimekeepingSession so unfinished in-shift work cannot disappear after its original milestone.
-- Override is outside F0 and requires separate authority, permission, reason, and audit.
+- Override is outside F0. F1 may add bounded checkout-exception orchestration: required staff reason plus separately authorized Manager approval with fresh credential verification. An approved exception never marks the underlying duty SATISFIED or WAIVED.
 
 ## Check-in briefing and acknowledgement
 
@@ -115,17 +115,19 @@ Stable blockers cover unresolved obligation, unknown type, conflicting duplicate
 
 Register the three-phase lifecycle; define typed acknowledgement/submission/evidence/settlement/handoff obligations; implement pure/read-only CHECK_IN, TIMED_MILESTONE, and CHECK_OUT evaluation; validate timing and fail-closed invariants; support carry-forward of unresolved timed obligations into CHECK_OUT; add tests; make no migration, transport, Timekeeping mutation, Team OS wiring, scheduler, notification delivery, or production action.
 
-### F1 — Source adapters and staff duty surface
+### F1 — Source adapters, staff duty surface, and checkout exception orchestration
 
-Compose role/context-specific CHECK_IN briefing sources and acknowledgements; bind timed Learning/operations obligations through typed source contracts; expose the staff duty timeline/checklist with due/overdue state; accept source-owned submissions/evidence through their owning commands; remain ADVISORY by default; prove no ownership drift.
+Compose role/context-specific CHECK_IN briefing sources and acknowledgements; bind timed Learning/operations obligations through typed source contracts; expose the staff duty timeline/checklist with due/overdue state; accept source-owned submissions/evidence through their owning commands; and add bounded checkout-exception request/approval orchestration for unresolved duties. The exception requires a staff reason and separately authorized Manager credential verification, binds the exact open TimekeepingSession plus unresolved obligation references, and never resolves the underlying duties.
+
+F1 composes with WFM-TIME Center Network Presence for CHECK_IN/CHECK_OUT but does not own presence verification. Presence proof is not a StaffDutyObligation. DURING_SHIFT duties remain independent of Center presence. F1 remains ADVISORY by default and does not activate production denial.
 
 ### F2 — Enforcement, reminders, and escalation
 
-Publish explicit Center-scoped policies. Have WFM-TIME consume WFM-DUTY for CHECK_IN/CHECK_OUT through the existing policy boundary. Add timed reminder/escalation behavior for overdue milestones, full audit, and browser E2E. Override remains absent unless separately approved.
+Publish explicit Center-scoped policies. Have WFM-TIME compose its authoritative Center Network Presence result with WFM-DUTY CHECK_IN/CHECK_OUT decisions through the existing policy boundary. Add timed reminder/escalation behavior for overdue milestones, hard-gate activation, full audit, and browser E2E. F1-defined checkout exceptions become enforcement-capable only when this policy is explicitly activated.
 
 ## Non-goals
 
-No duplicate DutySession persistence, Attendance/Visit/Diary writes, Diary content model, incident content model, cleanup media ownership, class scheduling ownership, payroll, correction workflow, manager override, public HTTP, Team OS mutation in F0, shared D1 migration, deployment, or production mutation.
+No duplicate DutySession persistence, Attendance/Visit/Diary writes, Diary content model, incident content model, cleanup media ownership, class scheduling ownership, payroll, correction workflow, raw Center Network Presence ownership, password/secret persistence, shared D1 mutation outside approved F1 orchestration persistence, deployment, or production enforcement. F0 contains no manager override; F1 may only orchestrate bounded manager checkout exceptions as specified above.
 
 ## Acceptance and readiness
 
