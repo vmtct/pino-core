@@ -5,7 +5,7 @@ feature_id: pinoria-companion-catalog
 feature_kind: PRODUCT_CAPABILITY
 domain: PINORIA
 spec_status: APPROVED
-implementation_status: IN_PROGRESS
+implementation_status: PARTIAL
 canonical_repo: pino-core
 overlap: PNR-COMP-READY
 ---
@@ -102,3 +102,26 @@ Canonical BO route remains /bo/pinoria-companions. The F0 surface should use a f
 - publish validation.
 
 Egg granting remains a separate learner operation and is not part of F0 authoring.
+
+## Platform Foundations Review
+
+### F1. Authority
+Companion species/stage catalog is Core-owned. Learner ownership, feed evidence, readiness execution, ritual, Wish and Ward remain separate declared authorities.
+
+### F2. Identity and lifecycle
+Species keys are stable canonical identities. Drafts are mutable; ACTIVE and ARCHIVED definitions are immutable except through explicit lifecycle transitions/versioning.
+
+### F3. Persistence and history
+Catalog metadata is validated before persistence. Progression writes preserve stage-local feed evidence and immutable effective rule snapshots for completed materializations.
+
+### F4. Access and mutation
+Founder/BO authoring uses existing authenticated Core control planes and optimistic version guards. Client surfaces do not become business-state authorities.
+
+### F5. Runtime and presentation
+Core evaluates authored transition requirements fail-closed. TV consumes projections only; presentation never determines Companion readiness or progression state.
+
+### F6. Observability and recovery
+Audit events, immutable feed/credential/materialization history, and command receipts provide replay/reconciliation evidence without rewriting historical rules.
+
+### F7. Delivery and release
+Migration and runtime changes follow normal Core pre-main validation. Main integration does not itself grant production release or D1 mutation authority.

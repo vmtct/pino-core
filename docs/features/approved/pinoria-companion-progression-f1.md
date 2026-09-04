@@ -1,3 +1,15 @@
+---
+title: Pinoria Companion Progression F1
+feature_code: PNR-COMP/F1-PROGRESSION
+feature_id: pinoria-companion-catalog
+feature_kind: PRODUCT_CAPABILITY
+domain: PINORIA
+spec_status: APPROVED
+implementation_status: PARTIAL
+canonical_repo: pino-core
+overlap: PNR-COMP-READY
+---
+
 # PNR-COMP/F1-PROGRESSION
 
 Status: APPROVED / IN PROGRESS

@@ -51,7 +51,7 @@ async function seedCompanion(student:CanonicalId<"student_profile">,key:string,n
     db.prepare(`INSERT INTO pinoria_companion_species(id,species_key,display_name,egg_asset_key,companion_asset_key,sigil_asset_key,presentation_profile_key,metadata_json,status,created_at,updated_at,version) VALUES(?,?,?,'egg.png','companion.png',NULL,'f3','{}','ACTIVE',?,?,1)`).bind(species,key,name,at,at),
     db.prepare(`INSERT INTO pinoria_companion_eggs(id,student_profile_id,species_id,status,granted_at,ready_at,hatched_at,hatch_visit_id,source_key,version) VALUES(?,?,?,'HATCHED',?,?,?,?,'F3_TEST',2)`).bind(egg,student,species,at,at,at,visit),
     db.prepare(`INSERT INTO pinoria_companions(id,student_profile_id,species_id,hatched_from_egg_id,acquired_at,status) VALUES(?,?,?,?,?,?)`).bind(companion,student,species,egg,at,status),
-    db.prepare(`INSERT INTO pinoria_companion_progression(companion_id,materialization_level,state,stage_feed_count,readiness_rule_key,updated_at,version) VALUES(?,1,?,?,?, ?,1)`).bind(companion,feeds>=2?"READY_FOR_RITUAL":"GROWING",feeds,feeds>=2?"FEED_2":null,at),
+    db.prepare(`INSERT INTO pinoria_companion_progression(companion_id,materialization_level,state,stage_feed_count,readiness_rule_key,readiness_rule_snapshot_json,updated_at,version) VALUES(?,1,?,?,?,?,?,1)`).bind(companion,feeds>=2?"READY_FOR_RITUAL":"GROWING",feeds,feeds>=2?"FEED_2":null,feeds>=2?JSON.stringify({schemaVersion:1,fromLevel:1,toLevel:2,requirements:[{kind:"FEED_FRUIT",amount:2}]}):null,at),
   ]);
 }
 

@@ -1558,9 +1558,50 @@
       "domain": "PINORIA",
       "featureKind": "PRODUCT_CAPABILITY",
       "overlapsWithFeatureIds": [
-        "pinoria-companion-management"
+        "pinoria-companion-management",
+        "pinoria-companion-catalog"
       ],
       "scopeNote": "Owns Companion fruit/feed/credential/readiness semantics only; it does not make the reconstructed PNR-COMP snapshot future authority."
+    },
+    {
+      "featureId": "pinoria-companion-catalog",
+      "title": "Pinoria Companion Catalog F0",
+      "specPath": "docs/features/approved/pinoria-companion-catalog-f0.md",
+      "supplementalPaths": [
+        "docs/features/approved/pinoria-companion-progression-f1.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-companion-catalog-f0.md",
+        "docs/features/approved/pinoria-companion-progression-f1.md"
+      ],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {
+          "featureId": "pinoria-companion-materialization-readiness",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PNR-COMP-CATALOG",
+      "domain": "PINORIA",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "pinoria-companion-materialization-readiness"
+      ],
+      "scopeNote": "Owns canonical Companion species/stage catalog plus authored progression contracts. PNR-COMP-READY remains fruit/feed/credential/ritual execution lineage; legacy PNR-COMP remains reconstructed-only."
     },
     {
       "featureId": "workforce-staff-onboarding",

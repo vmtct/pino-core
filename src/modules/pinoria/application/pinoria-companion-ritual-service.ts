@@ -8,10 +8,9 @@ import {receipt,replay,validateReplay} from "../../participation/application/par
 import {resolveCompanionProgressionRule} from "./pinoria-companion-progression-rules";
 
 type Replay={idempotencyKeyHash:string;requestFingerprint:string};
-type ReadinessRuleKey="FEED_2"|"FEED_5_AND_WATER_SIGIL";
 interface CompanionRow{
   companion_id:string;student_profile_id:string;species_id:string;companion_status:string;
-  materialization_level:number;progression_state:string;stage_feed_count:number;readiness_rule_key:string|null;progression_version:number;
+  materialization_level:number;progression_state:string;stage_feed_count:number;readiness_rule_key:string|null;readiness_rule_snapshot_json:string|null;progression_version:number;
   species_key:string;display_name:string;companion_asset_key:string;sigil_asset_key:string|null;species_metadata_json:string;
 }
 interface SubjectRow{display_name:string;character_id:string;config_json:string;}
@@ -66,9 +65,9 @@ export class PinoriaCompanionRitualService{
       experience:{profileKey:input.presentationProfileKey.trim()},
     };
     const result:CompanionRitualResult={companionId,materializationEventId,presentationId,fromLevel,toLevel,projection};
-    const update=this.db.prepare(`UPDATE pinoria_companion_progression SET materialization_level=?,state='GROWING',stage_feed_count=0,readiness_rule_key=NULL,updated_at=?,version=version+1 WHERE companion_id=? AND version=? AND materialization_level=? AND state='READY_FOR_RITUAL' AND readiness_rule_key=?`).bind(toLevel,at,row.companion_id,row.progression_version,fromLevel,readinessRule);
+    const update=this.db.prepare(`UPDATE pinoria_companion_progression SET materialization_level=?,state='GROWING',stage_feed_count=0,readiness_rule_key=NULL,readiness_rule_snapshot_json=NULL,updated_at=?,version=version+1 WHERE companion_id=? AND version=? AND materialization_level=? AND state='READY_FOR_RITUAL' AND readiness_rule_key=?`).bind(toLevel,at,row.companion_id,row.progression_version,fromLevel,readinessRule);
     const presentation=this.db.prepare(`INSERT INTO pinoria_tv_presentation_events(id,center_id,student_profile_id,visit_id,event_kind,payload_json,created_at) SELECT ?,?,?,?,'COMPANION_RITUAL',?,? WHERE EXISTS(SELECT 1 FROM pinoria_companion_progression WHERE companion_id=? AND materialization_level=? AND state='GROWING')`).bind(presentationId,input.centerId,input.studentProfileId,visitId,JSON.stringify({kind:"COMPANION_RITUAL",projection}),at,row.companion_id,toLevel);
-    const history=this.db.prepare(`INSERT INTO pinoria_companion_materialization_events(id,companion_id,visit_id,from_level,to_level,readiness_rule_key,presentation_id,created_at) SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM pinoria_tv_presentation_events WHERE id=? AND event_kind='COMPANION_RITUAL')`).bind(materializationEventId,row.companion_id,visitId,fromLevel,toLevel,readinessRule,presentationId,at,presentationId);
+    const history=this.db.prepare(`INSERT INTO pinoria_companion_materialization_events(id,companion_id,visit_id,from_level,to_level,readiness_rule_key,readiness_rule_snapshot_json,presentation_id,created_at) SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM pinoria_tv_presentation_events WHERE id=? AND event_kind='COMPANION_RITUAL')`).bind(materializationEventId,row.companion_id,visitId,fromLevel,toLevel,readinessRule,row.readiness_rule_snapshot_json,presentationId,at,presentationId);
     const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_COMPANION_MATERIALIZATION_ADVANCED","pinoria_companion",companionId,{studentProfileId:input.studentProfileId,speciesId:input.speciesId,visitId,fromLevel,toLevel,readinessRule,presentationId,materializationEventId},undefined,at));
     try{
       await this.db.batch([update,presentation,history,audit,receipt(this.db,"pinoria.companion.materialization.advance",input,companionId,result as unknown as Record<string,unknown>,at)]);
@@ -82,7 +81,7 @@ export class PinoriaCompanionRitualService{
     return this.db.prepare(`SELECT id FROM student_visits WHERE student_profile_id=? AND center_id=? AND checked_out_at IS NULL ORDER BY checked_in_at DESC,id DESC LIMIT 1`).bind(studentProfileId,centerId).first<{id:string}>().then(row=>row?parseCanonicalId<"student_visit">(row.id):null);
   }
   private companion(studentProfileId:CanonicalId<"student_profile">,speciesId:CanonicalId<"pinoria_companion_species">){
-    return this.db.prepare(`SELECT c.id companion_id,c.student_profile_id,c.species_id,c.status companion_status,p.materialization_level,p.state progression_state,p.stage_feed_count,p.readiness_rule_key,p.version progression_version,s.species_key,s.display_name,s.companion_asset_key,s.sigil_asset_key,s.metadata_json species_metadata_json FROM pinoria_companions c JOIN pinoria_companion_progression p ON p.companion_id=c.id JOIN pinoria_companion_species s ON s.id=c.species_id AND s.status='ACTIVE' WHERE c.student_profile_id=? AND c.species_id=? AND c.status='ACTIVE'`).bind(studentProfileId,speciesId).first<CompanionRow>();
+    return this.db.prepare(`SELECT c.id companion_id,c.student_profile_id,c.species_id,c.status companion_status,p.materialization_level,p.state progression_state,p.stage_feed_count,p.readiness_rule_key,p.readiness_rule_snapshot_json,p.version progression_version,s.species_key,s.display_name,s.companion_asset_key,s.sigil_asset_key,s.metadata_json species_metadata_json FROM pinoria_companions c JOIN pinoria_companion_progression p ON p.companion_id=c.id JOIN pinoria_companion_species s ON s.id=c.species_id AND s.status='ACTIVE' WHERE c.student_profile_id=? AND c.species_id=? AND c.status='ACTIVE'`).bind(studentProfileId,speciesId).first<CompanionRow>();
   }
   private subject(studentProfileId:CanonicalId<"student_profile">){
     return this.db.prepare(`SELECT s.display_name,c.id character_id,c.config_json FROM student_profiles s JOIN pinoria_characters c ON c.student_profile_id=s.id WHERE s.id=? AND s.status='ACTIVE'`).bind(studentProfileId).first<SubjectRow>();

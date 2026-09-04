@@ -4,7 +4,7 @@ import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import {createCanonicalId,parseCanonicalId,type CanonicalId} from "../../../platform/ids/canonical-id";
-import {assertCurrentRuntimeCompatibility,parseCompanionCatalogV1} from "./pinoria-companion-progression-rules";
+import {parseCompanionCatalogV1} from "./pinoria-companion-progression-rules";
 
 export type CompanionSpeciesStatus="DRAFT"|"ACTIVE"|"ARCHIVED";
 export interface CompanionSpeciesInput{key:string;displayName:string;eggAssetKey:string;companionAssetKey:string;sigilAssetKey:string|null;presentationProfileKey:string;metadata:Record<string,unknown>;}
@@ -22,7 +22,6 @@ export class FounderPinoriaCompanionService{
   }
   async setSpeciesStatus(context:RequestContext,id:CanonicalId<"pinoria_companion_species">,expectedVersion:number,status:"ACTIVE"|"ARCHIVED"){
     const required=status==="ACTIVE"?"DRAFT":"ACTIVE",row=await this.requireSpecies(id,expectedVersion,required),at=this.clock().toISOString();
-    if(status==="ACTIVE")assertCurrentRuntimeCompatibility(JSON.parse(row.metadata_json) as Record<string,unknown>);
     if(status==="ARCHIVED"){
       const openEgg=await this.db.prepare(`SELECT id FROM pinoria_companion_eggs WHERE species_id=? AND status<>'HATCHED' LIMIT 1`).bind(id).first<{id:string}>();if(openEgg)conflict("Companion species has an open Egg");
       const activeActivity=await this.db.prepare(`SELECT id FROM pinoria_activity_definitions WHERE handler_key IN ('EGG_HATCH','COMPANION_RITUAL') AND status IN ('SCHEDULED','ACTIVE') AND json_extract(definition_snapshot_json,'$.config.speciesId')=? LIMIT 1`).bind(id).first<{id:string}>();if(activeActivity)conflict("Companion species is referenced by a published Companion activity");
