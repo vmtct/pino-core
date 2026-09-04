@@ -44,15 +44,14 @@ export interface LearnerLifecycleProjection {
 export class LearnerLifecycleReadService {
   constructor(private readonly db: D1Database) {}
 
-  async directory(input: { query?: string; limit?: number; offset?: number } = {}): Promise<LearnerDirectoryItem[]> {
+  async directory(input: { query?: string; limit?: number } = {}): Promise<LearnerDirectoryItem[]> {
     const query = (input.query ?? "").trim().toLowerCase();
     const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
-    const offset = Math.max(input.offset ?? 0, 0);
     const rows = (await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version
       FROM student_profiles
       WHERE (?='' OR lower(display_name) LIKE '%'||?||'%')
-      ORDER BY CASE status WHEN 'ACTIVE' THEN 0 ELSE 1 END, lower(display_name), id LIMIT ? OFFSET ?`)
-      .bind(query, query, limit, offset).all<StudentRow>()).results;
+      ORDER BY CASE status WHEN 'ACTIVE' THEN 0 ELSE 1 END, lower(display_name), id LIMIT ?`)
+      .bind(query, query, limit).all<StudentRow>()).results;
     if (!rows.length) return [];
     const ids = rows.map((row) => row.id);
     const houses = await this.houseMap(ids);
@@ -92,22 +91,14 @@ export class LearnerLifecycleReadService {
     return { id: parseCanonicalId<"student_profile">(row.id), displayName: row.display_name, birthYear: row.birth_year, birthPrecision: row.birth_precision, status: row.status, houseMember, activeSubscriptions: activePaths.length, activePaths };
   }
   private async houseMap(studentIds: string[]): Promise<Set<string>> {
-    const result = new Set<string>();
-    for (let offset = 0; offset < studentIds.length; offset += 80) {
-      const batch = studentIds.slice(offset, offset + 80);
-      const rows = (await this.db.prepare(`SELECT student_id FROM house_memberships WHERE student_id IN (${batch.map(() => "?").join(",")})`).bind(...batch).all<{ student_id: string }>()).results;
-      for (const row of rows) result.add(row.student_id);
-    }
-    return result;
+    const rows = (await this.db.prepare(`SELECT student_id FROM house_memberships WHERE student_id IN (${studentIds.map(() => "?").join(",")})`).bind(...studentIds).all<{ student_id: string }>()).results;
+    return new Set(rows.map((row) => row.student_id));
   }
 
   private async activePathMap(studentIds: string[]): Promise<Map<string, LearnerDirectoryItem["activePaths"]>> {
+    const rows = (await this.db.prepare(`SELECT s.student_profile_id,s.path_program_id,p.display_name FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.lifecycle='ACTIVE' AND s.student_profile_id IN (${studentIds.map(() => "?").join(",")}) ORDER BY p.display_name`).bind(...studentIds).all<{ student_profile_id: string; path_program_id: string; display_name: string }>()).results;
     const result = new Map<string, LearnerDirectoryItem["activePaths"]>();
-    for (let offset = 0; offset < studentIds.length; offset += 80) {
-      const batch = studentIds.slice(offset, offset + 80);
-      const rows = (await this.db.prepare(`SELECT s.student_profile_id,s.path_program_id,p.display_name FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.lifecycle='ACTIVE' AND s.student_profile_id IN (${batch.map(() => "?").join(",")}) ORDER BY p.display_name`).bind(...batch).all<{ student_profile_id: string; path_program_id: string; display_name: string }>()).results;
-      for (const row of rows) result.set(row.student_profile_id, uniquePaths([...(result.get(row.student_profile_id) ?? []), { id: parseCanonicalId<"path_program">(row.path_program_id), displayName: row.display_name }]));
-    }
+    for (const row of rows) result.set(row.student_profile_id, uniquePaths([...(result.get(row.student_profile_id) ?? []), { id: parseCanonicalId<"path_program">(row.path_program_id), displayName: row.display_name }]));
     return result;
   }
 

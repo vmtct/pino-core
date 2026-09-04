@@ -45,7 +45,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(openStudioDirectory)await authorize(access,principal,"open_studio.manage",{});
     await authorize(access,principal,"student.profile.view",{});
     await authorize(access,principal,"membership.subscription.view",{});
-    return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),...(body.offset===undefined?{}:{offset:integer(body.offset,0)})}));
+    return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)})}));
   }
   const lifecycleMatch=/^(open-studio\/)?students\/([0-9a-f-]{36})\/lifecycle$/.exec(path);
   if(method==="GET"&&lifecycleMatch){
