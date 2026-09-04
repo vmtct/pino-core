@@ -98,3 +98,26 @@ function ruleKey(fruitRequired:number,credentials:string[]){
   return `CATALOG_V1:${fruitRequired}:${credentials.join("+")||"NONE"}`;
 }
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
+
+export function companionProgressionRuleSnapshot(rule:ResolvedCompanionProgressionRule){
+  return{
+    schemaVersion:1 as const,
+    fromLevel:rule.fromLevel,
+    toLevel:rule.toLevel,
+    requirements:[
+      ...(rule.fruitRequired>0?[{kind:"FEED_FRUIT" as const,amount:rule.fruitRequired}]:[]),
+      ...rule.credentialKeys.map(credentialKey=>({kind:"CREDENTIAL" as const,credentialKey})),
+    ],
+  };
+}
+
+export function isCompanionProgressionRuleSatisfied(
+  rule:ResolvedCompanionProgressionRule,
+  stageFeedCount:number,
+  credentialKeys:Iterable<string>,
+){
+  if(!Number.isInteger(stageFeedCount)||stageFeedCount<0)return false;
+  if(stageFeedCount<rule.fruitRequired)return false;
+  const awarded=new Set(credentialKeys);
+  return rule.credentialKeys.every(key=>awarded.has(key));
+}

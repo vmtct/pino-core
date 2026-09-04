@@ -3,6 +3,8 @@ import {
   assertCurrentRuntimeCompatibility,
   parseCompanionCatalogV1,
   resolveCompanionProgressionRule,
+  companionProgressionRuleSnapshot,
+  isCompanionProgressionRuleSatisfied,
 } from "../src/modules/pinoria/application/pinoria-companion-progression-rules";
 
 const catalog={
@@ -39,6 +41,14 @@ describe("Companion progression rules",()=>{
       catalog.transitions[1],
     ]}};
     expect(()=>assertCurrentRuntimeCompatibility(incompatible)).toThrow(/not supported by the current readiness runtime/);
+  });
+
+  it("evaluates feed and credentials independently of arrival order",()=>{
+    const rule=resolveCompanionProgressionRule({catalogV1:catalog},2)!;
+    expect(isCompanionProgressionRuleSatisfied(rule,5,[])).toBe(false);
+    expect(isCompanionProgressionRuleSatisfied(rule,4,["WATER_SIGIL"])).toBe(false);
+    expect(isCompanionProgressionRuleSatisfied(rule,5,["WATER_SIGIL"])).toBe(true);
+    expect(companionProgressionRuleSnapshot(rule)).toEqual({schemaVersion:1,fromLevel:2,toLevel:3,requirements:[{kind:"FEED_FRUIT",amount:5},{kind:"CREDENTIAL",credentialKey:"WATER_SIGIL"}]});
   });
 
   it("fails closed on non-adjacent or incomplete transitions",()=>{
