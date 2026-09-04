@@ -8,6 +8,7 @@ import { FounderPinoriaActivityService, type PinoriaActivityDraftInput } from ".
 import { FounderPinoriaCompanionService, type CompanionSpeciesInput } from "../../modules/pinoria/application/founder-pinoria-companion-service";
 import { FounderPinoriaWardCatalogService } from "../../modules/pinoria/application/founder-pinoria-ward-catalog-service";
 import { normalizeWishBannerExperience } from "../../modules/wish/domain/wish-presentation-config";
+import { FounderMirrorProjectionService, type FounderMirrorPersonaKind } from "../../modules/founder-mirror/founder-mirror-projection-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -19,7 +20,14 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
+<<<<<<< HEAD
     const wish=new FounderWishBannerService(env.DB),releasePhases=new FounderWishReleasePhaseService(env.DB),catalog=new FounderWishCatalogService(env.DB),wardCatalog=new FounderPinoriaWardCatalogService(env.DB),rules=new FounderWishRuleService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB);
+=======
+    const wish=new FounderWishBannerService(env.DB),releasePhases=new FounderWishReleasePhaseService(env.DB),catalog=new FounderWishCatalogService(env.DB),rules=new FounderWishRuleService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB),mirror=new FounderMirrorProjectionService(env.DB);
+    if(method==="GET"&&path==="mirror/personas")return ok(await mirror.search(personaKind(body.kind),body.query==null?"":stringField(body.query),optionalInteger(body.limit,30)),context.requestId);
+    const mirrorPersona=/^mirror\/personas\/(learner|staff)\/([0-9a-f-]{36})$/.exec(path);
+    if(method==="GET"&&mirrorPersona){const data=await mirror.get(mirrorPersona[1] as FounderMirrorPersonaKind,mirrorPersona[2]!);if(!data)notFound("Founder Mirror persona not found");return ok(data,context.requestId);}
+>>>>>>> f43b4f3 (feat(founder): add private mirror read projections)
     if(method==="GET"&&path==="pinoria/companions/species")return ok(await companions.listSpecies(),context.requestId);
     if(method==="POST"&&path==="pinoria/companions/species")return created(await companions.createSpecies(context,companionSpeciesInput(body)),context.requestId);
     const companionSpecies=/^pinoria\/companions\/species\/([0-9a-f-]{36})(?:\/(activate|archive))?$/.exec(path);
@@ -169,6 +177,8 @@ function bannerId(value:string){return parseCanonicalId<"pinoria_wish_banner">(v
 function releasePhaseId(value:string){return parseCanonicalId<"pinoria_wish_release_phase">(value);}
 function ok(data:unknown,requestId:string):FounderResponse{return{status:200,body:{data},requestId};}
 function created(data:unknown,requestId:string):FounderResponse{return{status:201,body:{data},requestId};}
+function personaKind(value:unknown):FounderMirrorPersonaKind{const kind=requiredString(value);if(kind!=="learner"&&kind!=="staff")invalid("Founder Mirror persona kind is invalid");return kind;}
+function notFound(message:string):never{throw new DomainError({code:ErrorCode.NotFound,message,category:"not_found",httpStatus:404});}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function dispatchUnavailable():never{
   throw new DomainError({
