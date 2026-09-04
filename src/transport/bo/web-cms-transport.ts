@@ -3,7 +3,7 @@ import type { AccessService } from "../../modules/access-control/application/acc
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { WebCmsService } from "../../modules/web-cms/application/web-cms-service";
 import {
-  manifestEntries, semanticIdentity, valueForKind, webCmsRevisionId, webCmsSite, webCmsSlotId,
+  semanticIdentity, valueForKind, webCmsRevisionId, webCmsSite, webCmsSlotId,
 } from "../../modules/web-cms/domain/editorial-content";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -20,12 +20,6 @@ export async function dispatchWebCmsTransport(env:Env,context:RequestContext,acc
     await authorize(access,principal,"content.web.view");
     const siteValue=parsed.query.get("site"),pageValue=parsed.query.get("page"),includeRetired=parsed.query.get("includeRetired")==="true";
     return ok(await service.registry({...(siteValue?{site:webCmsSite(siteValue)}:{}),...(pageValue?{page:semanticIdentity(pageValue,"page")}:{ }),includeRetired}));
-  }
-  if(parsed.path==="web-cms/manifests/sync"&&method==="POST"){
-    exactKeys(body,["site","expectedRevision","slots"]);await authorize(access,principal,"content.web.edit");
-    const slots=manifestEntries(body.slots);if(slots.some(slot=>slot.kind==="IMAGE"))await authorize(access,principal,"content.web.media.manage");
-    const replay=await commandReplayEvidence({method,path:parsed.path,idempotencyKey:request.idempotencyKey,body});
-    return ok(await service.syncManifest(context,principal.userId,{...replay,site:webCmsSite(body.site),expectedRevision:revision(body.expectedRevision,true),slots}));
   }
   const detail=/^web-cms\/slots\/([0-9a-f-]{36})$/.exec(parsed.path);
   if(detail&&method==="GET"){await authorize(access,principal,"content.web.view");return ok(await service.detail(webCmsSlotId(detail[1])));}

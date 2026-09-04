@@ -160,8 +160,7 @@ export class WebCmsService {
       this.db.prepare("UPDATE web_cms_manifests SET revision=revision+1,synced_at=?,synced_by_user_id=? WHERE site=? AND revision=?").bind(at,actorUserId,input.site,input.expectedRevision),
       this.audit.prepareAppend(createAuditEvent(context,"web_cms.manifest_synced","web_cms_manifest",null,{site:input.site,beforeRevision:input.expectedRevision,afterRevision:result.revision,newCount,retiredCount},undefined,at)),
     );
-    try { await this.writer.commit(statements); } catch (error) { mapPersistenceError(error); }
-    return result;
+    return this.commitWithReplay(SCOPES.sync,input,statements,result);
   }
 
   async saveDraft(context: RequestContext, actorUserId: CanonicalId<"access_user">, slotId: WebCmsSlotId, input: WebCmsReplayEvidence & {
@@ -178,15 +177,12 @@ export class WebCmsService {
     const at = this.clock().toISOString();
     const result = revisionResult(slot, input.value, "DRAFT", actorUserId, at);
     const values = columns(input.value);
-    try {
-      await this.writer.commit([
+    return this.commitWithReplay(SCOPES.save,input,[
         this.receipt(SCOPES.save,input,slot.site,slotId,input.expectedRevision,result,actorUserId,at),
         this.db.prepare(`INSERT INTO web_cms_revisions(id,slot_id,revision_number,revision_state,text_vi,text_en,media_asset_id,alt_vi,alt_en,created_at,created_by_user_id) VALUES(?,?,?,'DRAFT',?,?,?,?,?,?,?)`).bind(result.id,slotId,result.revision,values.textVi,values.textEn,values.mediaAssetId,values.altVi,values.altEn,at,actorUserId),
         this.db.prepare("UPDATE web_cms_slots SET current_revision=?,current_draft_revision_id=?,updated_at=? WHERE id=? AND status='ACTIVE' AND current_revision=?").bind(result.revision,result.id,at,slotId,input.expectedRevision),
         this.audit.prepareAppend(createAuditEvent(context,"web_cms.draft_saved","web_cms_slot",slotId,{site:slot.site,page:slot.page,key:slot.slot_key,beforeRevision:input.expectedRevision,afterRevision:result.revision,mediaAssetId:values.mediaAssetId},undefined,at)),
-      ]);
-    } catch (error) { mapPersistenceError(error); }
-    return result;
+    ],result);
   }
 
   async publishSlot(context: RequestContext, actorUserId: CanonicalId<"access_user">, slotId: WebCmsSlotId, input: WebCmsReplayEvidence & { expectedRevision:number }): Promise<WebCmsRevision> {
@@ -205,7 +201,7 @@ export class WebCmsService {
       this.audit.prepareAppend(createAuditEvent(context,"web_cms.slot_published","web_cms_slot",slotId,{site:slot.site,page:slot.page,key:slot.slot_key,beforeRevision:input.expectedRevision,afterRevision:result.revision,draftRevisionId:draft.id,mediaAssetId:values.mediaAssetId},undefined,at)),
     ];
     if(values.mediaAssetId)statements.push(this.audit.prepareAppend(createAuditEvent(context,"web_cms.media_associated","web_cms_slot",slotId,{site:slot.site,page:slot.page,key:slot.slot_key,revisionId:result.id,mediaAssetId:values.mediaAssetId},undefined,at)));
-    try{await this.writer.commit(statements);}catch(error){mapPersistenceError(error);}return result;
+    return this.commitWithReplay(SCOPES.publish,input,statements,result);
   }
 
   async rollbackSlot(context:RequestContext,actorUserId:CanonicalId<"access_user">,slotId:WebCmsSlotId,input:WebCmsReplayEvidence&{expectedRevision:number;targetRevisionId:WebCmsRevisionId}):Promise<WebCmsRevision>{
@@ -218,7 +214,7 @@ export class WebCmsService {
       this.db.prepare("UPDATE web_cms_slots SET current_revision=?,current_draft_revision_id=NULL,current_published_revision_id=?,updated_at=? WHERE id=? AND status='ACTIVE' AND current_revision=?").bind(result.revision,result.id,at,slotId,input.expectedRevision),
       this.audit.prepareAppend(createAuditEvent(context,"web_cms.slot_rolled_back","web_cms_slot",slotId,{site:slot.site,page:slot.page,key:slot.slot_key,beforeRevision:input.expectedRevision,afterRevision:result.revision,targetRevisionId:target.id,mediaAssetId:values.mediaAssetId},undefined,at))];
     if(values.mediaAssetId)statements.push(this.audit.prepareAppend(createAuditEvent(context,"web_cms.media_associated","web_cms_slot",slotId,{site:slot.site,page:slot.page,key:slot.slot_key,revisionId:result.id,mediaAssetId:values.mediaAssetId,rollback:true},undefined,at)));
-    try{await this.writer.commit(statements);}catch(error){mapPersistenceError(error);}return result;
+    return this.commitWithReplay(SCOPES.rollback,input,statements,result);
   }
 
   async publicBundle(site:WebCmsSite,locale:WebCmsLocale):Promise<WebCmsPublicBundle>{
@@ -243,6 +239,7 @@ export class WebCmsService {
   private async validateMedia(value:WebCmsValue):Promise<void>{if(value.type!=='IMAGE')return;const media=await this.media.get(value.mediaAssetId);if(!media||media.status!=='ready'||media.deliveryClass!=='PUBLIC'||!media.mimeType.startsWith('image/'))mediaInvalid();}
   private async publicMedia(id:CanonicalId<"media_asset">):Promise<MediaAsset>{const media=await this.media.get(id);if(!media||media.status!=='ready'||media.deliveryClass!=='PUBLIC'||!media.mimeType.startsWith('image/'))mediaInvalid();return media;}
   private async replay<I extends WebCmsReplayEvidence,T>(scope:string,input:I):Promise<T|null>{validateReplay(input);const row=await this.db.prepare("SELECT request_fingerprint,result_json FROM web_cms_command_receipts WHERE command_scope=? AND idempotency_key_hash=?").bind(scope,input.idempotencyKeyHash).first<ReceiptRow>();if(!row)return null;if(row.request_fingerprint!==input.requestFingerprint)idempotencyConflict();return JSON.parse(row.result_json) as T;}
+  private async commitWithReplay<I extends WebCmsReplayEvidence,T>(scope:typeof SCOPES[keyof typeof SCOPES],input:I,statements:D1PreparedStatement[],result:T):Promise<T>{try{await this.writer.commit(statements);return result;}catch(error){const replay=await this.replay<I,T>(scope,input);if(replay)return replay;mapPersistenceError(error);}}
   private receipt(scope:typeof SCOPES[keyof typeof SCOPES],input:WebCmsReplayEvidence,site:WebCmsSite,slotId:WebCmsSlotId|null,expectedRevision:number,result:unknown,actor:CanonicalId<"access_user">,at:string){return this.db.prepare(`INSERT INTO web_cms_command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,site,slot_id,expected_revision,committed_revision,result_json,completed_at,completed_by_user_id) VALUES(?,?,?,?,?,?,?,?,?,?,?)`).bind(createCanonicalId<"web_cms_command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,site,slotId,expectedRevision,expectedRevision+1,JSON.stringify(result),at,actor);}
 }
 

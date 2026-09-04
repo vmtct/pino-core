@@ -11,7 +11,7 @@ export const PERMISSION_REGISTRY = [
   permission("team.bo.access", "team", "Back Office access", "Enter the PINO Team Back Office surface. Feature actions still require their own permission.", "read", "BO", ALL_SCOPES),
   permission("bo.operations.view", "bo", "View BO operations", "View the Founder operational read plane across canonical Catalog and Delivery data.", "read", "BO", GLOBAL_ONLY),
   permission("content.web.view", "content", "View public web content", "View registered public-web editorial slots, drafts, and publication history.", "read", "BO", GLOBAL_ONLY),
-  permission("content.web.edit", "content", "Edit public web content", "Synchronize approved manifests and save private public-web editorial drafts.", "mutation", "BO", GLOBAL_ONLY),
+  permission("content.web.edit", "content", "Edit public web content", "Save private drafts for source-registered public-web editorial slots.", "mutation", "BO", GLOBAL_ONLY),
   permission("content.web.publish", "content", "Publish public web content", "Publish a registered public-web editorial slot.", "mutation", "BO", GLOBAL_ONLY),
   permission("content.web.rollback", "content", "Rollback public web content", "Create a new publication from an earlier public-web editorial revision.", "mutation", "BO", GLOBAL_ONLY),
   permission("content.web.media.manage", "content", "Manage public web media", "Associate canonical PUBLIC image assets with registered public-web editorial slots.", "mutation", "BO", GLOBAL_ONLY),

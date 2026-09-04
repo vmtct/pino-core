@@ -33,7 +33,7 @@ F0 does not implement consumer cutover in `pino-web`, `toppi`, or `pino-afterwor
 
 Keep canonical runtime under a bounded `src/modules/web-cms` module with BO/public transports. The module owns editorial registry/revisions only. It may reference Media identity through its approved read contract but must not own raw media bytes or private media delivery.
 
-Consumer manifests remain source-controlled in their owning app repos. Core accepts only manifest-declared keys and never infers layout from DOM/CSS/component paths.
+Consumer manifests remain source-controlled in their owning app repos. Core accepts only manifest-declared keys and never infers layout from DOM/CSS/component paths. `syncManifest` is callable only from a trusted source/deployment integration boundary and is not exposed through BO transport.
 
 ## Persistence and migration safety
 
@@ -54,11 +54,11 @@ Public bundle reads are unauthenticated presentation reads and return only effec
 
 Slot lifecycle is `ACTIVE -> RETIRED`. Draft revisions are private and replaceable only through new revisions. Published revisions are immutable. Rollback creates a later published revision reproducing a historical snapshot.
 
-IMAGE publication atomically binds one canonical public media reference with locale alt text. Publication time is editorial effective time and does not alter business-domain effective time.
+IMAGE publication atomically binds one canonical public media reference with locale alt text. Referenced media delivery identity (provider/bucket/object key/mime/size/dimensions/checksum/status/class) is immutable; replacement requires a new asset ID and publication. Publication time is editorial effective time and does not alter business-domain effective time.
 
 ## Mutation safety and concurrency
 
-`syncManifest`, `saveDraft`, `publishSlot`, and `rollbackSlot` use expected revisions and idempotency keys. State transition, immutable revision, command receipt, and required audit commit in one D1-compatible atomic boundary. Reused idempotency with a changed payload fails closed.
+`syncManifest`, `saveDraft`, `publishSlot`, and `rollbackSlot` use expected revisions and idempotency keys. State transition, immutable revision, command receipt, and required audit commit in one D1-compatible atomic boundary. Concurrent identical retries replay the committed receipt; reused idempotency with a changed payload fails closed.
 
 ## Audit and provenance
 

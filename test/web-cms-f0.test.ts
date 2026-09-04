@@ -57,6 +57,7 @@ describe("PLT-WEB-CMS F0 core",()=>{
     const published=await service.publishSlot(ctx(),actor,registered.id,{...replay(),expectedRevision:draft.revision});expect(published.value).toMatchObject({type:"IMAGE",mediaAssetId:nextMedia});
     const publicValue=bundleSlot(await service.publicBundle("AFTERWORK","vi"),page,"hero-image");expect(publicValue).toMatchObject({source:"PUBLISHED",value:{mediaAssetId:nextMedia,alt:"Ảnh mới"}});expect(String((publicValue.value as {url:string}).url)).toContain("assets.pinohouse.art/");
     await expect(db.prepare(`UPDATE media_assets SET status='archived' WHERE id=?`).bind(nextMedia).run()).rejects.toThrow(/WEB_CMS_MEDIA_INVALID/);
+    await expect(db.prepare(`UPDATE media_assets SET object_key=? WHERE id=?`).bind(`site/cms/replaced-${seq}.webp`,nextMedia).run()).rejects.toThrow(/WEB_CMS_MEDIA_INVALID/);
   });
 
   it("rejects duplicate or business-authority manifest identities",()=>{
@@ -71,9 +72,9 @@ describe("PLT-WEB-CMS F0 core",()=>{
   });
   it("separates BO view, edit, publish, and media permissions",async()=>{
     const page=`bo-${seq}`,edit=await principalWith(["content.web.edit"]),view=await principalWith(["content.web.view"]),publish=await principalWith(["content.web.publish"]);
-    const sync=await dispatchWebCmsTransport(env,ctx(),access,edit,{method:"POST",path:"web-cms/manifests/sync",idempotencyKey:`cms-sync-${seq++}`,body:{site:"TOPPI",expectedRevision:await manifestRevision("TOPPI"),slots:[{page,key:"headline",kind:"HEADING",fallback:text("Xin chào","Hello")}]}});expect(sync?.status).toBe(200);
+    await service.syncManifest(ctx(),actor,{...replay(),site:"TOPPI",expectedRevision:await manifestRevision("TOPPI"),slots:manifestEntries([{page,key:"headline",kind:"HEADING",fallback:text("Xin chào","Hello")}])});
+    expect(await dispatchWebCmsTransport(env,ctx(),access,edit,{method:"POST",path:"web-cms/manifests/sync",idempotencyKey:`cms-sync-${seq++}`,body:{site:"TOPPI",expectedRevision:await manifestRevision("TOPPI"),slots:[]}})).toBeNull();
     const registered=await slot("TOPPI",page);expect((await dispatchWebCmsTransport(env,ctx(),access,view,{method:"GET",path:`web-cms/slots/${registered.id}`}))?.status).toBe(200);
-    await expect(dispatchWebCmsTransport(env,ctx(),access,view,{method:"POST",path:"web-cms/manifests/sync",idempotencyKey:`cms-denied-${seq++}`,body:{site:"TOPPI",expectedRevision:await manifestRevision("TOPPI"),slots:[]}})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
     const saved=await dispatchWebCmsTransport(env,ctx(),access,edit,{method:"POST",path:`web-cms/slots/${registered.id}/draft`,idempotencyKey:`cms-draft-${seq++}`,body:{expectedRevision:registered.currentRevision,value:text("Duyệt","Review")}});expect(saved?.status).toBe(200);
     await expect(dispatchWebCmsTransport(env,ctx(),access,edit,{method:"POST",path:`web-cms/slots/${registered.id}/publish`,idempotencyKey:`cms-publish-denied-${seq++}`,body:{expectedRevision:(saved!.body.data as {revision:number}).revision}})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
     expect((await dispatchWebCmsTransport(env,ctx(),access,publish,{method:"POST",path:`web-cms/slots/${registered.id}/publish`,idempotencyKey:`cms-publish-${seq++}`,body:{expectedRevision:(saved!.body.data as {revision:number}).revision}}))?.status).toBe(200);
@@ -81,10 +82,22 @@ describe("PLT-WEB-CMS F0 core",()=>{
 
   it("requires media.manage again when an IMAGE draft is published",async()=>{
     const page=`bo-image-${seq}`,asset=await media("PUBLIC",`site/cms/bo-${seq}.webp`),editor=await principalWith(["content.web.edit","content.web.media.manage"]),publisher=await principalWith(["content.web.publish"]),mediaPublisher=await principalWith(["content.web.publish","content.web.media.manage"]);
-    await dispatchWebCmsTransport(env,ctx(),access,editor,{method:"POST",path:"web-cms/manifests/sync",idempotencyKey:`image-sync-${seq++}`,body:{site:"AFTERWORK",expectedRevision:await manifestRevision("AFTERWORK"),slots:[{page,key:"cover-image",kind:"IMAGE",fallback:image(asset)}]}});const registered=await slot("AFTERWORK",page);
+    await service.syncManifest(ctx(),actor,{...replay(),site:"AFTERWORK",expectedRevision:await manifestRevision("AFTERWORK"),slots:manifestEntries([{page,key:"cover-image",kind:"IMAGE",fallback:image(asset)}])});const registered=await slot("AFTERWORK",page);
     const saved=await dispatchWebCmsTransport(env,ctx(),access,editor,{method:"POST",path:`web-cms/slots/${registered.id}/draft`,idempotencyKey:`image-draft-${seq++}`,body:{expectedRevision:registered.currentRevision,value:image(asset,"Ảnh BO","BO image")}});const revision=(saved!.body.data as {revision:number}).revision;
     await expect(dispatchWebCmsTransport(env,ctx(),access,publisher,{method:"POST",path:`web-cms/slots/${registered.id}/publish`,idempotencyKey:`image-no-media-${seq++}`,body:{expectedRevision:revision}})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
     expect((await dispatchWebCmsTransport(env,ctx(),access,mediaPublisher,{method:"POST",path:`web-cms/slots/${registered.id}/publish`,idempotencyKey:`image-with-media-${seq++}`,body:{expectedRevision:revision}}))?.status).toBe(200);
+  });
+  it("replays concurrent identical retries for manifest, draft, publish, and rollback",async()=>{
+    const page=`race-${seq}`,slots=manifestEntries([{page,key:"copy",kind:"BODY",fallback:text("Mặc định","Fallback")}]),syncEvidence=replay(),syncInput={...syncEvidence,site:"PINOHOUSE" as const,expectedRevision:await manifestRevision("PINOHOUSE"),slots};
+    const [syncA,syncB]=await Promise.all([service.syncManifest(ctx(),actor,syncInput),service.syncManifest(ctx(),actor,syncInput)]);expect(syncB).toEqual(syncA);
+    const registered=await slot("PINOHOUSE",page),draftEvidence=replay(),draftInput={...draftEvidence,expectedRevision:registered.currentRevision,value:text("Một","One")};
+    const [draftA,draftB]=await Promise.all([service.saveDraft(ctx(),actor,registered.id,draftInput),service.saveDraft(ctx(),actor,registered.id,draftInput)]);expect(draftB).toEqual(draftA);
+    const publishEvidence=replay(),publishInput={...publishEvidence,expectedRevision:draftA.revision};
+    const [publishedA,publishedB]=await Promise.all([service.publishSlot(ctx(),actor,registered.id,publishInput),service.publishSlot(ctx(),actor,registered.id,publishInput)]);expect(publishedB).toEqual(publishedA);
+    const secondDraft=await service.saveDraft(ctx(),actor,registered.id,{...replay(),expectedRevision:publishedA.revision,value:text("Hai","Two")});
+    const second=await service.publishSlot(ctx(),actor,registered.id,{...replay(),expectedRevision:secondDraft.revision});
+    const rollbackEvidence=replay(),rollbackInput={...rollbackEvidence,expectedRevision:second.revision,targetRevisionId:publishedA.id};
+    const [rollbackA,rollbackB]=await Promise.all([service.rollbackSlot(ctx(),actor,registered.id,rollbackInput),service.rollbackSlot(ctx(),actor,registered.id,rollbackInput)]);expect(rollbackB).toEqual(rollbackA);
   });
   it("keeps the unauthenticated public route bounded to published/fallback presentation data",async()=>{
     const page=`public-${seq}`;await syncText("PINOHOUSE",page,"public-copy",text("An toàn","Safe"));const registered=await slot("PINOHOUSE",page);await service.saveDraft(ctx(),actor,registered.id,{...replay(),expectedRevision:registered.currentRevision,value:text("Riêng tư","Private draft")});

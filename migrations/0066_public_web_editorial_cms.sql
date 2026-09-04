@@ -162,9 +162,15 @@ BEGIN SELECT RAISE(ABORT,'web_cms_command_receipts rows are immutable'); END;
 CREATE TRIGGER web_cms_receipt_immutable_delete BEFORE DELETE ON web_cms_command_receipts
 BEGIN SELECT RAISE(ABORT,'web_cms_command_receipts rows are immutable'); END;
 
-CREATE TRIGGER web_cms_media_public_reference_guard BEFORE UPDATE OF status,delivery_class,mime_type ON media_assets
-WHEN (NEW.status<>'ready' OR NEW.delivery_class<>'PUBLIC' OR NEW.mime_type NOT LIKE 'image/%') AND (
+CREATE TRIGGER web_cms_media_public_reference_guard
+BEFORE UPDATE OF provider,bucket,object_key,mime_type,byte_size,width,height,checksum_sha256,status,delivery_class ON media_assets
+WHEN (
   EXISTS(SELECT 1 FROM web_cms_slots WHERE fallback_media_asset_id=OLD.id)
   OR EXISTS(SELECT 1 FROM web_cms_revisions WHERE media_asset_id=OLD.id AND revision_state='PUBLISHED')
+) AND (
+  NEW.provider IS NOT OLD.provider OR NEW.bucket IS NOT OLD.bucket OR NEW.object_key IS NOT OLD.object_key
+  OR NEW.mime_type IS NOT OLD.mime_type OR NEW.byte_size IS NOT OLD.byte_size OR NEW.width IS NOT OLD.width
+  OR NEW.height IS NOT OLD.height OR NEW.checksum_sha256 IS NOT OLD.checksum_sha256
+  OR NEW.status IS NOT OLD.status OR NEW.delivery_class IS NOT OLD.delivery_class
 )
 BEGIN SELECT RAISE(ABORT,'WEB_CMS_MEDIA_INVALID'); END;

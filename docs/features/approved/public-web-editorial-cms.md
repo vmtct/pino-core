@@ -43,7 +43,7 @@ Page structure, component behavior, CTA destinations that invoke business action
 
 ## Semantic manifest
 
-A slot is identified by `site + page + key`. `key` is stable semantic identity and is declared by source-controlled consumer manifests.
+A slot is identified by `site + page + key`. `key` is stable semantic identity and is declared by source-controlled consumer manifests. Manifest synchronization is a trusted source/deployment operation, never a BO/editor command.
 
 Allowed v1 content kinds are `HEADING | BODY | LABEL | CTA_LABEL | SEO_TITLE | SEO_DESCRIPTION | IMAGE`. Unknown keys and arbitrary BO-created keys fail closed.
 ## Locale and fallback
@@ -71,7 +71,7 @@ Draft mutation and publish require expected revision checks. Stale editors fail 
 
 IMAGE slots reference canonical public media; raw arbitrary external URLs are not accepted as published image authority.
 
-Public media must resolve through the governed media foundation / canonical PINO asset host. Uploading a source file and publishing that file are separate operations. A media upload does not change a public website until its IMAGE slot is explicitly published.
+Public media must resolve through the governed media foundation / canonical PINO asset host. Uploading a source file and publishing that file are separate operations. A media upload does not change a public website until its IMAGE slot is explicitly published. Once referenced by a source fallback or published revision, delivery identity/bytes are immutable; replacement requires a new media asset ID and CMS revision.
 
 ## Access and trust
 
@@ -85,7 +85,7 @@ Approved GLOBAL-only permissions:
 
 Authorization is `Cloudflare Access -> canonical TOS User -> permission @ GLOBAL -> Core command -> audit`. Route visibility, email allowlists, client claims, and role labels are not authority.
 
-Public website reads are read-only and return published/fallback presentation data only.
+Public website reads are read-only and return published/fallback presentation data only. BO users may edit registered slots but cannot create/retire slots or change source fallbacks through the editorial API.
 
 ## Transition from existing Notion CMS
 
