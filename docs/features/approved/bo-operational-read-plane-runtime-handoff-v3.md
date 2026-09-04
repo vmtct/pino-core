@@ -150,7 +150,7 @@ Team: focused BO shell/boundary tests, `npm run typecheck`, `npm run lint`, `npm
 No migration or data compatibility window exists. Production rollback is exact Team source rollback to the previously serving shell; promotion still requires the normal governed release path and explicit authorization.
 ## Implementation stop conditions
 
-Stop if implementation requires a new global responsibility, weakened BO authorization, invented production data, a competing permission check, a cross-domain command owned by PLT-BO, or BO/TOS page-composition coupling.
+Stop if implementation requires another global responsibility beyond the approved `School` responsibility, weakened BO authorization, invented production data, a competing permission check, a cross-domain command owned by PLT-BO, or BO/TOS page-composition coupling.
 
 ## Independent audit
 
