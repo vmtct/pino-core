@@ -31,7 +31,7 @@ Shared public IP proves network co-location, not a specific room/device. VPN/pro
 ## Runtime contract
 `CenterNetworkPresenceService.recordHeartbeat()` accepts server-observed source IP and refreshes the Center anchor. `verify()` checks ACTIVE anchor, freshness, exact IP match, and action binding.
 
-`WorkforceTransportContext.serverObservedIp` is a trusted service-binding field, separate from `WorkforceRequest.body`. `WorkforceTimekeepingService` strips client-supplied `centerNetwork` evidence and replaces it with server-verified proof when a trusted source IP is present.
+`WorkforceTransportContext.serverObservedIp` is a trusted service-binding field, separate from `WorkforceRequest.body`. `WorkforceTimekeepingService` strips client-supplied `centerNetwork` evidence. Before enforcement is enabled, a missing/stale/mismatched anchor yields no `CENTER_NETWORK` proof and does not itself block timekeeping; a valid anchor may contribute normalized proof. A later policy rollout may require that proof and deny when it is absent.
 
 ## Persistence and transport
 Migration `0069_workforce_center_network_presence.sql` adds the operational anchor table without changing `TimekeepingSession` schema. `/v1/workforce/center-network/heartbeat` requires the Center agent bearer secret and reads `CF-Connecting-IP`; response data excludes raw IP.

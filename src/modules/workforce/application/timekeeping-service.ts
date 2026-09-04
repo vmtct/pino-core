@@ -12,7 +12,7 @@ import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { ActiveStaffProvider, WorkforceShiftAuthorizer } from "./shift-operations-service";
 import type { ShiftAssignmentId, StaffShiftAssignment } from "../domain/shift-operations";
 import type { CenterTimeContextProvider, TimekeepingSession, TimekeepingSessionId } from "../domain/timekeeping";
-import type { CenterNetworkPresenceService } from "./center-network-presence-service";
+import { CenterNetworkPresenceError, type CenterNetworkPresenceService } from "./center-network-presence-service";
 
 export interface TimekeepingPolicyGate {
   decide(input: {
@@ -137,7 +137,11 @@ export class WorkforceTimekeepingService {
     const base = context.policyEvidence ? { ...context.policyEvidence } : {};
     delete base.centerNetwork;
     if (context.serverObservedIp && this.networkPresence) {
-      base.centerNetwork = await this.networkPresence.verify({ centerId, action, serverObservedIp: context.serverObservedIp, now });
+      try {
+        base.centerNetwork = await this.networkPresence.verify({ centerId, action, serverObservedIp: context.serverObservedIp, now });
+      } catch (cause) {
+        if (!(cause instanceof CenterNetworkPresenceError)) throw cause;
+      }
     }
     return Object.keys(base).length ? base : undefined;
   }

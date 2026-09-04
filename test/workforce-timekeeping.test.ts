@@ -177,6 +177,15 @@ describe("Workforce timekeeping", () => {
     await closeCurrent();
   });
 
+  it("does not enforce network presence before policy enables it", async () => {
+    const network = new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db));
+    const preEnforcement = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, network);
+    const session = await preEnforcement.checkInSelf({ ...context(), serverObservedIp: "203.0.113.99" }, principal, centerId);
+    expect(session.status).toBe("OPEN");
+    now = new Date(now.valueOf() + 60_000);
+    await expect(preEnforcement.checkOutSelf({ ...context(), serverObservedIp: "203.0.113.99" }, principal)).resolves.toMatchObject({ status: "CLOSED" });
+  });
+
   it("replaces forged client centerNetwork evidence with server-verified network proof", async () => {
     const network = new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db));
     await network.recordHeartbeat({ centerId, serverObservedIp: "203.0.113.44", now: now.toISOString() });
