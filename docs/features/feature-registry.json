@@ -1983,12 +1983,12 @@
         "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
-      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/art-syllabus-content-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "surfaces": [
         "pino-core",
         "pino-team-os"
@@ -2019,12 +2019,12 @@
         "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
-      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/piano-syllabus-content-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "surfaces": [
         "pino-core",
         "pino-team-os"
@@ -2059,12 +2059,12 @@
         "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
-      "readinessStatus": "APPROVED_NOT_IMPLEMENTATION_READY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/little-piner-syllabus-content-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "surfaces": [
         "pino-core",
         "pino-team-os"
