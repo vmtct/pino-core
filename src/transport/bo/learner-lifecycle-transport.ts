@@ -21,6 +21,8 @@ import {SubscriptionService} from "../../modules/membership/application/subscrip
 import type {ServiceGrantReason,SpecialtyEntitlementSource} from "../../modules/membership/domain/commercial";
 import {OpenStudioAdminQueryService} from "../../modules/open-studio/application/open-studio-admin-query-service";
 import {OpenStudioClaimAdmissionService} from "../../modules/open-studio/application/open-studio-claim-admission-service";
+import {StudentPinoriaReadService} from "../../modules/pinoria/application/student-pinoria-read-service";
+import {StudentPinoriaActionService} from "../../modules/pinoria/application/student-pinoria-action-service";
 import {OpenStudioListingService} from "../../modules/open-studio/application/open-studio-listing-service";
 import type {OpenStudioParticipantMode} from "../../modules/open-studio/domain/open-studio";
 import {BookingService} from "../../modules/participation/application/booking-service";
@@ -54,6 +56,10 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     await authorize(access,principal,"membership.subscription.view",{});
     return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),body.effectiveAt===undefined?new Date().toISOString():isoInstant(body.effectiveAt)));
   }
+  const pinoriaMatch=/^students\/([0-9a-f-]{36})\/pinoria$/.exec(path);
+  if(method==="GET"&&pinoriaMatch){const studentId=id<"student_profile">(pinoriaMatch[1]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const summary=await new StudentPinoriaReadService(db).summary(studentId),feedCenter=summary.operationContext.openVisit?.centerId,feedAuthorized=feedCenter?await canAuthorize(access,principal,"pinoria.companion.feed",{centerId:feedCenter}):false;return ok({...summary,operationContext:{...summary.operationContext,feedAuthorized},companions:summary.companions.map(companion=>({...companion,actions:{feed:companion.actions.feed.available&&!feedAuthorized?{available:false as const,reason:"NOT_AUTHORIZED" as const}:companion.actions.feed}}))});}
+  const companionFeedMatch=/^students\/([0-9a-f-]{36})\/pinoria\/companions\/([0-9a-f-]{36})\/feed$/.exec(path);
+  if(method==="POST"&&companionFeedMatch){const studentId=id<"student_profile">(companionFeedMatch[1]!),companionId=id<"pinoria_companion">(companionFeedMatch[2]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const actions=new StudentPinoriaActionService(db),feedContext=await actions.feedContext(studentId);await authorize(access,principal,"pinoria.companion.feed",{centerId:feedContext.centerId});const replay=await replayEvidence(request,body);return created(await actions.feed(context,{...replay,studentProfileId:studentId,companionId,centerId:feedContext.centerId}));}
   const studentMatch=/^students\/([0-9a-f-]{36})$/.exec(path);
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
 
@@ -108,6 +114,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
 }
 
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:string,resource:AccessResourceContext){await access.authorizeSurface(principal,"BO",resource);await access.authorize(principal,permission,resource);}
+async function canAuthorize(access:AccessService,principal:AccessPrincipal,permission:string,resource:AccessResourceContext){try{await authorize(access,principal,permission,resource);return true;}catch(error){if(error instanceof DomainError&&error.httpStatus===403)return false;throw error;}}
 function ok(data:unknown):BoDispatchResult{return{status:200,body:{data}};}function created(data:unknown):BoDispatchResult{return{status:201,body:{data}};}
 function objectBody(value:unknown):Record<string,unknown>{if(value===undefined)return{};if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function string(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}

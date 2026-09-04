@@ -11,7 +11,13 @@
         "docs/features/approved/bo-operational-read-plane-surface-f1.md",
         "docs/features/approved/bo-operational-read-plane-school-students-f2.md",
         "docs/features/approved/bo-operational-read-plane-runtime-handoff-v2.md",
-        "docs/features/approved/bo-operational-read-plane-school-students-f2-foundation-review.md"
+        "docs/features/approved/bo-operational-read-plane-school-students-f2-foundation-review.md",
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v3.md",
+        "docs/features/approved/bo-operational-read-plane-school-student-pinoria-f3.md",
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v4.md",
+        "docs/features/approved/bo-operational-read-plane-school-student-companion-actions-f4a.md",
+        "docs/features/approved/bo-operational-read-plane-school-student-companion-lifecycle-f4b.md",
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v5.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -22,7 +28,7 @@
         "docs/features/approved/bo-operational-read-plane-school-students-f2-foundation-review.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v3.md",
+      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v5.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -49,7 +55,7 @@
       "featureCode": "PLT-BO",
       "domain": "PLATFORM",
       "featureKind": "FOUNDATION",
-      "scopeNote": "F0 owns the canonical operational read plane. F1 owns BO shell/IA presentation composition. Founder-approved F2 adds SCHOOL as a manager composition responsibility and materializes Students; feature data, commands, validation and permissions remain with canonical owners."
+      "scopeNote": "F0 owns the canonical operational read plane. F1 owns BO shell/IA presentation composition. Founder-approved F2 adds SCHOOL and materializes Students. F3 composes bounded canonical Pinoria readiness into selected Student detail. F4a adds only bounded Companion Feed by delegating to existing Pinoria command, permission, OPEN Visit, idempotency and audit authority. F4b reserves future Student Companion lifecycle actions as APPROVED_NOT_IMPLEMENTATION_READY: Hatch and canonical Ritual may be surfaced only after owner-contract reconcile; Evolve is not a second mutation under the current Pinoria model; Retire requires a separately approved Pinoria contract. Manual Fruit/Sigil correction remains out of scope."
     },
     {
       "featureId": "afterwork-experience",
