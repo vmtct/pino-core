@@ -28,7 +28,7 @@ From current `pino-team-os` main:
 - present existing PLT-DELIVERY BO routes under the `Classes` manager mental model;
 - replace the existing Learners page presentation with the Founder-approved Students split-view workspace;
 - consume existing private Core-backed learner directory, lifecycle and delivery catalog facades;
-- extend the existing learner-directory GET with bounded non-negative `offset` pagination so Team can assemble more than 200 Students without inventing another projection;
+- extend the existing learner-directory GET with bounded keyset pagination over immutable canonical `StudentId`, using an exclusive `afterStudentId` plus a Core-issued first-page `snapshotMaxStudentId` upper bound so Team can assemble more than 200 Students without inventing another projection;
 - preserve existing governed Subscription, Enrollment and Parent PIN command facades.
 
 ## Approved responsibility mapping
@@ -59,7 +59,7 @@ Moving Learners/Delivery presentation under School changes no route, API, permis
 
 ## Non-goals
 
-No new Core route, schema, migration, permission, Access policy, business policy, domain search, cross-domain mutation, mock production dashboard, production deploy, DNS change, binding change, D1/R2 mutation, or feature ownership transfer. The existing learner-directory GET may gain read-only offset pagination; no other Core runtime expansion is authorized.
+No new Core route, schema, migration, permission, Access policy, business policy, domain search, cross-domain mutation, mock production dashboard, production deploy, DNS change, binding change, D1/R2 mutation, or feature ownership transfer. The existing learner-directory GET may gain only the read-only F2 keyset contract over immutable `StudentId` with a Core-issued snapshot upper bound; offset pagination is not authorized. No other Core runtime expansion is authorized.
 ## Access and trust boundary
 
 The existing BO server layout must complete canonical `authorizeBoShell` before rendering the client presentation shell. The client shell may determine active navigation from the URL only; it may not infer entitlement from visible navigation or call domain APIs to decide access.
@@ -68,7 +68,7 @@ All existing page/API authorization remains unchanged. Direct URLs must continue
 
 ## Home data rule
 
-The Founder-reviewed D1 snapshot is UX evidence only and must not ship as runtime data. Runtime Students consumes canonical private BO reads. The existing learner directory remains bounded to 200 rows per request and gains only a non-negative offset; Team must page until a short page, fail visibly if pages do not advance, and calculate directory KPIs only from the fully assembled sequence. Low Service Unit balance or missing Class placement may be shown inside the selected lifecycle; aggregate queues require a separately governed owner projection.
+The Founder-reviewed D1 snapshot is UX evidence only and must not ship as runtime data. Runtime Students consumes canonical private BO reads. The existing learner directory remains bounded to 200 rows per request and may gain only the F2 keyset contract: `StudentId ASC`, exclusive `afterStudentId`, and one first-page `snapshotMaxStudentId` reused unchanged for every page. Core returns only IDs within that stable upper bound; Team must reject cursor non-advancement and may sort for presentation only after traversal completes. Full-directory KPIs may be calculated only from one completed traversal under one snapshot bound. Đang học is exactly `activeSubscriptions > 0`; Chưa active is exactly `activeSubscriptions == 0`; Tất cả applies no Subscription-count predicate. Student status and House Membership remain context, not hidden filter inputs. Low Service Unit balance or missing Class placement may be shown inside the selected lifecycle; aggregate queues require a separately governed owner projection.
 
 ## Module boundary
 
@@ -91,7 +91,7 @@ The shell must not mask child-page loading/error states, service request IDs, au
 - `/bo/learners` remains canonical and fail-closed.
 - Students runtime imports no local review snapshot.
 - Directory loading/search/filter and lifecycle loading/error/empty states are tested.
-- A 201-Student fixture proves bounded offset pagination returns the 201st Student with no duplicate/non-advancing page.
+- A 201-Student fixture proves bounded keyset pagination returns every Student exactly once under one snapshot bound; concurrent inserts above that bound and mutable status/display-name changes cannot shift page membership, and a non-advancing cursor fails closed.
 - Selected lifecycle renders Subscription balance, Enrollment/Class context, Guardian and Membership state from existing facades.
 - Existing command wrappers preserve owner paths, idempotency and version inputs.
 - Enrollment transfer is never emulated as client-side end+place.
@@ -100,7 +100,7 @@ The shell must not mask child-page loading/error states, service request IDs, au
 
 ## Release classification
 
-F2 is presentation plus one read-only compatibility extension on the existing learner-directory GET. It does not change authentication, authorization, domain mutation, schema or production configuration. Production promotion remains governed by `PLT-RELEASE`; merge or green CI never implies release authorization.
+F2 is presentation plus one read-only keyset-pagination compatibility extension on the existing learner-directory GET. It does not change authentication, authorization, domain mutation, schema or production configuration. Production promotion remains governed by `PLT-RELEASE`; merge or green CI never implies release authorization.
 
 ## Rollout and rollback
 

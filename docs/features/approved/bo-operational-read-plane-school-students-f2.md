@@ -65,6 +65,7 @@ The approved workspace is desktop-first split view with responsive stacking:
 
 - searchable Student directory;
 - lifecycle filter: `Đang học`, `Chưa active`, `Tất cả`;
+- canonical filter predicates: Đang học means `activeSubscriptions` > 0; Chưa active means `activeSubscriptions` == 0; Tất cả applies no Subscription-count predicate. Student profile status and House Membership remain visible context and do not silently redefine these filters.
 - Student identity and House Membership context;
 - active Path/Subscription cards with Service Unit balance;
 - current Class/Enrollment placement context;
@@ -73,7 +74,7 @@ The approved workspace is desktop-first split view with responsive stacking:
 
 ## Data and KPI rule
 
-Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data. The existing `GET learners` read contract may accept a non-negative `offset` in addition to its bounded `limit <= 200`; this is read pagination only, not a new route or business authority. Team must continue paging until a short page is returned, reject a non-advancing page, and derive full-directory KPIs only after that bounded sequence completes.
+Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data. The existing `GET learners` read contract may gain bounded keyset pagination using immutable canonical `StudentId`, with `limit <= 200`, an exclusive `afterStudentId`, and a first-page `snapshotMaxStudentId` upper bound reused by every subsequent page. Core must order traversal by `StudentId ASC` and return only IDs `> afterStudentId` and `<= snapshotMaxStudentId`; Team must continue until a short page, reject a non-advancing cursor, and keep the same snapshot bound for the whole traversal. This freezes membership of the traversed directory against concurrent inserts and mutable status/name reordering; presentation sorting may happen only after the bounded sequence completes. Full-directory KPIs may be derived only from one completed bounded traversal using one snapshot bound.
 
 Student-level directory KPIs may use fields already present in the canonical learner directory projection, such as total profiles, active learners, House Member count and learners without an active Subscription.
 
@@ -94,7 +95,7 @@ Examples:
 
 `authorizeBoShell` remains unchanged. Child APIs keep their existing permission checks. Navigation visibility never grants command authority.
 
-No schema migration, new Core route, D1 mutation, deployment or production release is authorized by this increment. A bounded `offset` extension to the existing learner-directory GET is authorized solely to prevent silent directory truncation.
+No schema migration, new Core route, D1 mutation, deployment or production release is authorized by this increment. A bounded keyset extension to the existing learner-directory GET is authorized solely to prevent silent directory truncation; offset pagination is explicitly not canonical for this F2 traversal.
 
 ## Acceptance criteria
 
