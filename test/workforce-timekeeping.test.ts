@@ -9,6 +9,8 @@ import { CenterTimeContextAdapter } from "../src/modules/workforce/application/c
 import type { WorkforceShiftAuthorizer } from "../src/modules/workforce/application/shift-operations-service";
 import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
 import { WorkforceTimekeepingService, type TimekeepingPolicyGate } from "../src/modules/workforce/application/timekeeping-service";
+import { CenterNetworkPresenceService } from "../src/modules/workforce/application/center-network-presence-service";
+import { D1CenterNetworkAnchorRepository } from "../src/modules/workforce/infrastructure/d1/center-network-anchor-repository";
 import type { ShiftAssignmentId } from "../src/modules/workforce/domain/shift-operations";
 import type { CenterTimeContextProvider } from "../src/modules/workforce/domain/timekeeping";
 import { createCanonicalId, isCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -54,7 +56,7 @@ describe("Workforce timekeeping", () => {
     policyAllowed = true;
     policyThrows = false;
     policyCalls = [];
-    service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now);
+    service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db)));
   });
 
   it("creates a UUIDv7 OPEN session with UTC instant and Center-local work_date", async () => {
@@ -172,6 +174,19 @@ describe("Workforce timekeeping", () => {
     await expect(service.getCurrentSelfSession(principal)).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
     await expect(service.listSelfSessions(principal, { centerId, startDate: "2026-08-22", endDate: "2026-08-22" })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
     granted.add("staff.timekeeping.view_self");
+    await closeCurrent();
+  });
+
+  it("replaces forged client centerNetwork evidence with server-verified network proof", async () => {
+    const network = new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db));
+    await network.recordHeartbeat({ centerId, serverObservedIp: "203.0.113.44", now: now.toISOString() });
+    const requestContext = { ...context(), serverObservedIp: "203.0.113.44", policyEvidence: { centerNetwork: { forged: true }, device: "tos" } };
+    await service.checkInSelf(requestContext, principal, centerId);
+    expect(policyCalls[0]?.evidence).toMatchObject({
+      device: "tos",
+      centerNetwork: { kind: "CENTER_NETWORK", assurance: "NETWORK_MATCH", centerId, action: "CHECK_IN" },
+    });
+    expect(policyCalls[0]?.evidence?.centerNetwork).not.toEqual({ forged: true });
     await closeCurrent();
   });
 

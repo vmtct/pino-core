@@ -3,7 +3,7 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { asPublicAnonymousRequestContext, createRequestContext, type FounderActorContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationPublicIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
-import { executeWorkforceRequest,executeWorkforceStaffPinRequest, type WorkforceRequest, type WorkforceResponse } from "./transport/workforce/workforce-transport";
+import { executeWorkforceRequest,executeWorkforceStaffPinRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
 import { executeWorkforcePlanningRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
 import { executeWorkforceTrainingRequest, type WorkforceTrainingRequest, type WorkforceTrainingResponse } from "./transport/workforce/workforce-training-transport";
 import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
@@ -21,6 +21,7 @@ import type { FamilyProgramSummaryProjection } from "./modules/family-program-su
 import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequest, type PinerHandoffRedeemRequest } from "./transport/integrations/piner-handoff-transport";
 import type { PinerHandoffIssuance, PinerHandoffRedemption } from "./modules/identity/domain/piner-handoff";
 import { PinoriaPlsLedgerService } from "./modules/pinoria/application/pinoria-pls-ledger-service";
+import { executeCenterNetworkHeartbeat, type CenterNetworkHeartbeatRequest, type CenterNetworkHeartbeatResponse } from "./transport/workforce/center-network-presence-transport";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -34,11 +35,17 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
   }
 }
 
-export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
-  async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity): Promise<WorkforceResponse> {
-    return executeWorkforceRequest(this.env, request, identity);
+export class WorkforceNetworkPresenceControlPlane extends WorkerEntrypoint<Env> {
+  async heartbeat(request: CenterNetworkHeartbeatRequest): Promise<CenterNetworkHeartbeatResponse> {
+    return executeCenterNetworkHeartbeat(this.env, request);
   }
-  async executeWithStaffPin(request:WorkforceRequest,token:string):Promise<WorkforceResponse>{return executeWorkforceStaffPinRequest(this.env,request,token);}
+}
+
+export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
+  async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> {
+    return executeWorkforceRequest(this.env, request, identity, transport);
+  }
+  async executeWithStaffPin(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{return executeWorkforceStaffPinRequest(this.env,request,token,transport);}
   async executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity): Promise<WorkforcePlanningResponse> {
     return executeWorkforcePlanningRequest(this.env, request, identity);
   }

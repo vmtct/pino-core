@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0068_shared_acquisition_lead.sql");
+assert.equal(migrationNames.at(-1), "0069_workforce_center_network_presence.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -29,7 +29,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0068 and representative upgrade paths through Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0069 and representative upgrade paths through Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifySharedLearningSyllabusUpgrade() {
   const db = new DatabaseSync(":memory:");
