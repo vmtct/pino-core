@@ -181,4 +181,6 @@ For architecture-affecting or business-behavior work:
 
 Green CI is necessary validation evidence but does not replace the independent pre-main audit. Merge to `main` does not imply `PROD_READY`.
 
+PLT-MERGE / merge-governance owns the post-builder transition. Builders stop at `DEV_HANDOFF_READY`; only exact-head CI + authoritative PRE-MAIN PASS (P0=0/P1=0) + clean freshness + mergeable exact PR context may become `MERGE_READY`. Merge execution must bind the exact expected head SHA. Codex is reviewer-only; production remains PLT-RELEASE authority.
+
 If documentation and executable behavior disagree materially, report the drift and investigate before broad refactoring.
