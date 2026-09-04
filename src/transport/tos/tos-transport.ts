@@ -218,7 +218,7 @@ function activityAction(value:unknown):"DRAW_ONE"|"DRAW_FIVE"|"HATCH"|"ADVANCE_C
 function requiredNonNegativeInteger(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<0)invalid("Required non-negative integer is invalid");return Number(value);}
 function wardrobeLoadoutSlots(value:unknown):Record<PinoriaWardrobeSlot,ReturnType<typeof optionalVariantId>>{
   const slots=objectBody(value),keys=Object.keys(slots).sort(),expected=[...PINORIA_WARDROBE_SLOTS].sort();
-  if(keys.length!==expected.length||keys.some((key,index)=>key!==expected[index]))invalid("Wardrobe loadout must contain the canonical five slots");
+  if(keys.length!==expected.length||keys.some((key,index)=>key!==expected[index]))invalid("Wardrobe loadout must contain the canonical eight slots");
   return Object.fromEntries(PINORIA_WARDROBE_SLOTS.map(slot=>[slot,optionalVariantId(slots[slot])])) as Record<PinoriaWardrobeSlot,ReturnType<typeof optionalVariantId>>;
 }
 function optionalVariantId(value:unknown){return value===undefined||value===null?null:parseCanonicalId<"pinoria_wearable_variant">(requiredString(value));}

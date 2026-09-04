@@ -7,7 +7,7 @@ import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-
 
 const db=env.DB,at="2026-08-31T13:00:00.000Z",context={...createRequestContext("development"),actor:{actorType:"user" as const,actorId:createCanonicalId<"access_user">(),subject:"wardrobe-test",email:"wardrobe@test.invalid"}};
 const centerId=createCanonicalId<"center">(),presetId="019c0000-0001-7000-8000-000000000001";
-const variants={hair:createCanonicalId<"pinoria_wearable_variant">(),face:createCanonicalId<"pinoria_wearable_variant">(),headwear:createCanonicalId<"pinoria_wearable_variant">(),outfit:createCanonicalId<"pinoria_wearable_variant">(),back:createCanonicalId<"pinoria_wearable_variant">(),unownedBack:createCanonicalId<"pinoria_wearable_variant">(),unconfigured:createCanonicalId<"pinoria_wearable_variant">(),rare:createCanonicalId<"pinoria_wearable_variant">(),mythic:createCanonicalId<"pinoria_wearable_variant">()};
+const variants={hair:createCanonicalId<"pinoria_wearable_variant">(),face:createCanonicalId<"pinoria_wearable_variant">(),headwear:createCanonicalId<"pinoria_wearable_variant">(),outfit:createCanonicalId<"pinoria_wearable_variant">(),back:createCanonicalId<"pinoria_wearable_variant">(),unownedBack:createCanonicalId<"pinoria_wearable_variant">(),unconfigured:createCanonicalId<"pinoria_wearable_variant">(),rare:createCanonicalId<"pinoria_wearable_variant">(),mythic:createCanonicalId<"pinoria_wearable_variant">(),auraBack:createCanonicalId<"pinoria_wearable_variant">(),auraGround:createCanonicalId<"pinoria_wearable_variant">(),pathMark:createCanonicalId<"pinoria_wearable_variant">()};
 
 beforeAll(async()=>{
   await db.batch([
@@ -22,6 +22,9 @@ beforeAll(async()=>{
     ...wearable(variants.unconfigured,"wardrobe-unconfigured","HEADWEAR","COMMON",false),
     ...wearable(variants.rare,"wardrobe-rare","HEADWEAR","RARE"),
     ...wearable(variants.mythic,"wardrobe-mythic","HEADWEAR","MYTHIC"),
+    ...wearable(variants.auraBack,"wardrobe-aura-back","AURA_BACK","COMMON"),
+    ...wearable(variants.auraGround,"wardrobe-aura-ground","AURA_GROUND","COMMON"),
+    ...wearable(variants.pathMark,"wardrobe-path-mark","PATH_MARK","COMMON"),
   ]);
 });
 
@@ -33,8 +36,8 @@ function wearable(variantId:CanonicalId<"pinoria_wearable_variant">,key:string,s
   ];
 }
 type VariantId=CanonicalId<"pinoria_wearable_variant">;
-type SlotState={"HEAD/HAIR":VariantId|null;FACE:VariantId|null;HEADWEAR:VariantId|null;OUTFIT:VariantId|null;BACK:VariantId|null};
-function loadoutSlots(overrides:Partial<SlotState>={}):SlotState{return{"HEAD/HAIR":null,FACE:null,HEADWEAR:null,OUTFIT:null,BACK:null,...overrides};}
+type SlotState={"HEAD/HAIR":VariantId|null;FACE:VariantId|null;HEADWEAR:VariantId|null;OUTFIT:VariantId|null;BACK:VariantId|null;AURA_BACK:VariantId|null;AURA_GROUND:VariantId|null;PATH_MARK:VariantId|null};
+function loadoutSlots(overrides:Partial<SlotState>={}):SlotState{return{"HEAD/HAIR":null,FACE:null,HEADWEAR:null,OUTFIT:null,BACK:null,AURA_BACK:null,AURA_GROUND:null,PATH_MARK:null,...overrides};}
 let sequence=1;
 function evidence(){return{idempotencyKeyHash:(sequence++).toString(16).padStart(64,"0"),requestFingerprint:(sequence++).toString(16).padStart(64,"0")};}
 async function learner(name:string){
@@ -71,6 +74,26 @@ describe("Pinoria Wardrobe ownership",()=>{
     await expect(grant(service,studentProfileId,variants.unconfigured,evidence())).rejects.toMatchObject({code:"PINORIA_WARDROBE_GRANT_NOT_ALLOWED"});
     await expect(grant(service,studentProfileId,variants.rare,evidence())).rejects.toMatchObject({code:"PINORIA_WARDROBE_GRANT_NOT_ALLOWED"});
     await expect(grant(service,studentProfileId,variants.mythic,evidence())).rejects.toMatchObject({code:"PINORIA_WARDROBE_GRANT_NOT_ALLOWED"});
+  });
+});
+
+describe("Pinoria Wardrobe F2 ownership mutations",()=>{
+  it("allows BO catalog-active grants while preserving bounded default grant policy",async()=>{
+    const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Wardrobe F2 Grant Learner");
+    await expect(grant(service,studentProfileId,variants.rare,evidence())).rejects.toMatchObject({code:"PINORIA_WARDROBE_GRANT_NOT_ALLOWED"});
+    const command=evidence(),result=await service.grant(context,{...command,studentProfileId,variantId:variants.rare,provenance:"STAFF_GRANT",sourceReference:"bo-f2-active-catalog",grantedByUserId:context.actor.actorId,grantPolicy:"CATALOG_ACTIVE"});
+    expect(result.alreadyOwned).toBe(false);expect((await service.inventory(studentProfileId)).ownedVariants.map(item=>item.id)).toContain(variants.rare);
+  });
+  it("preserves acquisition history on revoke and requires unequip first",async()=>{
+    const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Wardrobe F2 Revoke Learner");await service.grant(context,{...evidence(),studentProfileId,variantId:variants.headwear,provenance:"STAFF_GRANT",sourceReference:"bo-f2-revoke",grantedByUserId:context.actor.actorId,grantPolicy:"CATALOG_ACTIVE"});
+    await service.apply(context,{...evidence(),studentProfileId,expectedVersion:0,slots:loadoutSlots({HEADWEAR:variants.headwear}),appliedByUserId:context.actor.actorId});
+    await expect(service.revoke(context,{...evidence(),studentProfileId,variantId:variants.headwear,reason:"Founder correction",revokedByUserId:context.actor.actorId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_REVOCATION_CONFLICT"});
+    await service.apply(context,{...evidence(),studentProfileId,expectedVersion:1,slots:loadoutSlots(),appliedByUserId:context.actor.actorId});
+    const command=evidence(),revoked=await service.revoke(context,{...command,studentProfileId,variantId:variants.headwear,reason:"Founder correction",revokedByUserId:context.actor.actorId});
+    expect(await service.revoke(context,{...command,studentProfileId,variantId:variants.headwear,reason:"Founder correction",revokedByUserId:context.actor.actorId})).toEqual(revoked);
+    expect((await service.inventory(studentProfileId)).ownedVariants.map(item=>item.id)).not.toContain(variants.headwear);
+    expect(await db.prepare(`SELECT COUNT(*) count FROM pinoria_manual_wearable_variant_grants WHERE student_profile_id=? AND variant_id=?`).bind(studentProfileId,variants.headwear).first<{count:number}>()).toMatchObject({count:1});
+    await expect(service.apply(context,{...evidence(),studentProfileId,expectedVersion:2,slots:loadoutSlots({HEADWEAR:variants.headwear}),appliedByUserId:context.actor.actorId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_UNOWNED_VARIANT"});
   });
 });
 
@@ -137,15 +160,20 @@ describe("Pinoria Wardrobe transitional WINGS compatibility",()=>{
 });
 
 describe("Pinoria Wardrobe loadout",()=>{
-  it("enforces five-slot ownership, persistence, optimistic versioning and exact House projection",async()=>{
+  it("enforces eight-slot ownership, persistence, optimistic versioning and exact House projection",async()=>{
     const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Wardrobe Loadout Learner");
-    for(const variant of [variants.hair,variants.face,variants.headwear,variants.outfit,variants.back])await grant(service,studentProfileId,variant);
-    const selected=loadoutSlots({"HEAD/HAIR":variants.hair,FACE:variants.face,HEADWEAR:variants.headwear,OUTFIT:variants.outfit,BACK:variants.back});
+    for(const variant of [variants.hair,variants.face,variants.headwear,variants.outfit,variants.back,variants.auraBack,variants.auraGround,variants.pathMark])await grant(service,studentProfileId,variant);
+    const selected=loadoutSlots({"HEAD/HAIR":variants.hair,FACE:variants.face,HEADWEAR:variants.headwear,OUTFIT:variants.outfit,BACK:variants.back,AURA_BACK:variants.auraBack,AURA_GROUND:variants.auraGround,PATH_MARK:variants.pathMark});
     const house=new PinoriaHouseService(db),beforeApply=await house.snapshot(centerId),command=evidence();
     const applied=await service.apply(context,{...command,studentProfileId,expectedVersion:0,slots:selected,appliedByUserId:context.actor.actorId});
     expect(applied).toMatchObject({version:1,slots:selected});
+    const wardSetId=createCanonicalId<"pinoria_ward_set">();
+    await db.prepare(`INSERT INTO pinoria_ward_sets(id,set_key,display_name,webm_asset_key,status,created_at,updated_at,version) VALUES(?,?,?,'pinoria/ward/sets/moonlight.webm','DRAFT',?,?,1)`).bind(wardSetId,`wardrobe-set-${studentProfileId}`,"Wardrobe Render Set",at,at).run();
+    for(const [index,variantId] of [variants.hair,variants.headwear,variants.outfit,variants.back].entries())await db.prepare(`INSERT INTO pinoria_ward_set_members(set_id,variant_id,sort_order,created_at) VALUES(?,?,?,?)`).bind(wardSetId,variantId,index,at).run();
+    await db.prepare(`UPDATE pinoria_ward_sets SET status='ACTIVE',version=version+1,updated_at=? WHERE id=?`).bind(at,wardSetId).run();
+    expect(await service.renderProjection(studentProfileId)).toMatchObject({mode:"SET_WEBM",webmAssetKey:"pinoria/ward/sets/moonlight.webm",activeSetId:wardSetId,effectSlots:{AURA_BACK:variants.auraBack,AURA_GROUND:variants.auraGround,PATH_MARK:variants.pathMark},suppressedStandardSlots:["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"]});
     const rows=(await db.prepare(`SELECT slot,variant_id FROM pinoria_character_loadout_slots WHERE character_id=? ORDER BY slot`).bind(applied.characterId).all<{slot:string;variant_id:string}>()).results;
-    expect(rows).toHaveLength(5);expect(Object.fromEntries(rows.map(row=>[row.slot,row.variant_id]))).toEqual(selected);
+    expect(rows).toHaveLength(8);expect(Object.fromEntries(rows.map(row=>[row.slot,row.variant_id]))).toEqual(selected);
     const columns=(await db.prepare(`PRAGMA table_info(pinoria_character_loadouts)`).all<{name:string}>()).results.map(row=>row.name);
     expect(columns).not.toEqual(expect.arrayContaining(["head_variant_id","body_variant_id","back_variant_id"]));
     await expect(house.events(centerId,beforeApply.cursor)).rejects.toMatchObject({code:"PLATFORM_CONFLICT",details:{reason:"PINORIA_HOUSE_RECONCILE_REQUIRED"}});
