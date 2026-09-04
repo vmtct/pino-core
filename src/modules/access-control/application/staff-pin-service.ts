@@ -137,7 +137,6 @@ export async function prepareStaffPinResetCredential(
         SELECT 1 FROM access_role_assignments a JOIN access_roles r ON r.id=a.role_id
         WHERE a.user_id=? AND a.status='active' AND r.status='active' AND r.role_key='founder'
           AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
-          AND julianday(a.effective_from)<=julianday('now') AND (a.effective_until IS NULL OR julianday(a.effective_until)>julianday('now'))
       )`).bind(normalized, encodedHash, encodedSalt, at, at, at, userId, current.version,
         externalIdentityId, normalized, userId, staffMemberId, userId, userId);
   const commitGuard = prepareCredentialStateGuard(db, userId, credentialVersion, encodedHash, true, "ROTATION_REQUIRED");

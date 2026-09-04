@@ -98,8 +98,8 @@ export class StaffOnboardingService {
     if (command.commandType === "RESET_STAFF_PIN") {
       const founderTarget = await this.db.prepare(`SELECT 1 present FROM access_role_assignments a JOIN access_roles r ON r.id=a.role_id
         WHERE a.user_id=? AND a.status='active' AND r.status='active' AND r.role_key='founder'
-          AND a.scope_type='GLOBAL' AND a.scope_id IS NULL AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1`)
-        .bind(command.userId, at, at).first<{ present: number }>();
+          AND a.scope_type='GLOBAL' AND a.scope_id IS NULL LIMIT 1`)
+        .bind(command.userId).first<{ present: number }>();
       if (founderTarget) fail(ErrorCode.AccessProtectedFounder, "Founder Staff PIN reset is protected", 403, "forbidden");
     }
     let resetTarget: { staffMemberId: CanonicalId<"staff_member">; externalIdentityId: CanonicalId<"access_external_identity">; normalizedEmail: string } | null = null;
