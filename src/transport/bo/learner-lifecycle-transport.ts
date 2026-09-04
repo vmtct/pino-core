@@ -45,14 +45,14 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(openStudioDirectory)await authorize(access,principal,"open_studio.manage",{});
     await authorize(access,principal,"student.profile.view",{});
     await authorize(access,principal,"membership.subscription.view",{});
-    return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)})}));
+    return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),...(body.beforeStudentId===undefined?{}:{beforeStudentId:id<"student_profile">(body.beforeStudentId)})}));
   }
   const lifecycleMatch=/^(open-studio\/)?students\/([0-9a-f-]{36})\/lifecycle$/.exec(path);
   if(method==="GET"&&lifecycleMatch){
     if(lifecycleMatch[1])await authorize(access,principal,"open_studio.manage",{});
     await authorize(access,principal,"student.profile.view",{});
     await authorize(access,principal,"membership.subscription.view",{});
-    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!)));
+    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),body.effectiveAt===undefined?new Date().toISOString():isoInstant(body.effectiveAt)));
   }
   const studentMatch=/^students\/([0-9a-f-]{36})$/.exec(path);
   if(method==="GET"&&studentMatch){const studentId=id<"student_profile">(studentMatch[1]!),student=await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const activeGuardians=await guardians.listActiveGuardians(studentId,string(body.effectiveAt)),guardianSummaries=await Promise.all(activeGuardians.map(async relationship=>{const parent=await required(await parents.get(relationship.parentUserId),"Parent User");return{relationship,parent,contacts:(await parents.listContacts(parent.id)).filter(contact=>contact.retiredAt===null)};}));return ok({student,guardians:guardianSummaries,houseMembership:await memberships.getForStudent(studentId)});}
@@ -112,6 +112,7 @@ function ok(data:unknown):BoDispatchResult{return{status:200,body:{data}};}funct
 function objectBody(value:unknown):Record<string,unknown>{if(value===undefined)return{};if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function string(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
 function nullableString(value:unknown):string|null{if(value===null)return null;return string(value);}
+function isoInstant(value:unknown):string{const raw=string(value),millis=Date.parse(raw);if(!Number.isFinite(millis))invalid("Instant field is invalid");return new Date(millis).toISOString();}
 function integer(value:unknown,min:number):number{if(!Number.isSafeInteger(value)||Number(value)<min)invalid("Integer field is invalid");return Number(value);}
 function integerRange(value:unknown,min:number,max:number):number{const result=integer(value,min);if(result>max)invalid("Integer field is invalid");return result;}
 function id<T extends string>(value:unknown):CanonicalId<T>{return parseCanonicalId<T>(string(value));}
