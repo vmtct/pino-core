@@ -34,10 +34,6 @@ interface CredentialRow {
   locked_until: string | null;
 }
 
-interface ParentPinReplayEvidence { idempotencyKeyHash: string; requestFingerprint: string; }
-interface ParentPinTemporaryReceipt { credentialVersion: number; expiresAt: string; }
-interface ParentPinResetResult { temporaryPin: string | null; expiresAt: string; credentialVersion: number; replayed: boolean; }
-
 interface ChangeSessionRow {
   id: string;
   parent_user_id: string;
@@ -66,14 +62,12 @@ export class ParentPinService {
 
   async issueInitialParentPin(context: RequestContext, parentUserId: ParentUserId, effectiveAt?: string): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
     requireStaffActor(context);
-    const result = await this.writeTemporaryCredential(context, parentUserId, "ISSUE", effectiveAt);
-    if (!result.temporaryPin) conflict("Initial Parent PIN disclosure is unavailable");
-    return { temporaryPin: result.temporaryPin, expiresAt: result.expiresAt, credentialVersion: result.credentialVersion };
+    return this.writeTemporaryCredential(context, parentUserId, "ISSUE", effectiveAt);
   }
 
-  async resetParentPin(context: RequestContext, parentUserId: ParentUserId, effectiveAt?: string, replay?: ParentPinReplayEvidence): Promise<ParentPinResetResult> {
+  async resetParentPin(context: RequestContext, parentUserId: ParentUserId, effectiveAt?: string): Promise<{ temporaryPin: string; expiresAt: string; credentialVersion: number }> {
     requireStaffActor(context);
-    return this.writeTemporaryCredential(context, parentUserId, "RESET", effectiveAt, replay);
+    return this.writeTemporaryCredential(context, parentUserId, "RESET", effectiveAt);
   }
 
   async login(context: RequestContext, input: { identifierType: "PHONE"; identifierValue: string; pin: string; effectiveAt?: string }): Promise<ParentPinLoginResult> {
@@ -140,13 +134,7 @@ export class ParentPinService {
     return { token: rawSessionToken, expiresAt, principal: { principalType: "PARENT_USER", parentUserId: parseCanonicalId(session.parent_user_id), sessionId } };
   }
 
-  private async writeTemporaryCredential(context: RequestContext, parentUserId: ParentUserId, mode: "ISSUE" | "RESET", effectiveAt?: string, replay?: ParentPinReplayEvidence): Promise<ParentPinResetResult> {
-    if (replay) {
-      if (mode !== "RESET") invalidPin("Parent PIN replay is supported only for reset");
-      validateParentPinReplay(replay);
-      const priorReplay = await this.replayTemporaryCredential(parentUserId, replay);
-      if (priorReplay) return priorReplay;
-    }
+  private async writeTemporaryCredential(context: RequestContext, parentUserId: ParentUserId, mode: "ISSUE" | "RESET", effectiveAt?: string) {
     const at = instant(effectiveAt ?? this.clock().toISOString());
     const expiresAt = new Date(Date.parse(at) + PARENT_PIN_TEMPORARY_LIFETIME_MS).toISOString();
     const pin = generatePin();
@@ -172,35 +160,14 @@ export class ParentPinService {
       this.db.prepare(`UPDATE parent_pin_change_sessions SET revoked_at=?,revocation_reason='PARENT_PIN_RESET' WHERE parent_user_id=? AND consumed_at IS NULL AND revoked_at IS NULL AND EXISTS(SELECT 1 FROM parent_pin_credentials WHERE parent_user_id=? AND pin_hash=? AND updated_at=?)`).bind(at, parentUserId, parentUserId, encodeBase64Url(verifier), at),
     );
     statements.push(conditionalIdentityAudit(this.db, event, "EXISTS(SELECT 1 FROM parent_pin_credentials WHERE parent_user_id=? AND pin_hash=? AND issued_at=?)", [parentUserId, encodeBase64Url(verifier), at]));
-    if (replay) {
-      const stored: ParentPinTemporaryReceipt = { credentialVersion: nextVersion, expiresAt };
-      statements.push(this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,'identity.parent_pin.reset',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM parent_pin_credentials WHERE parent_user_id=? AND credential_version=? AND pin_hash=? AND issued_at=?)`)
-        .bind(createCanonicalId(), replay.idempotencyKeyHash, replay.requestFingerprint, parentUserId, JSON.stringify(stored), at, parentUserId, nextVersion, encodeBase64Url(verifier), at));
-    }
-    let results: D1Result<unknown>[];
-    try { results = await new D1AtomicWriter(this.db).commit(statements); }
-    catch (cause) {
-      if (replay) { const raced = await this.replayTemporaryCredential(parentUserId, replay); if (raced) return raced; }
-      throw cause;
-    }
+    const results = await new D1AtomicWriter(this.db).commit(statements);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) {
-      if (replay) { const raced = await this.replayTemporaryCredential(parentUserId, replay); if (raced) return raced; }
       if (mode === "ISSUE") conflict("An active Parent PIN credential already exists");
       parentUnavailable();
     }
     const persisted = await this.db.prepare("SELECT credential_version FROM parent_pin_credentials WHERE parent_user_id=? AND pin_hash=?").bind(parentUserId, encodeBase64Url(verifier)).first<{ credential_version: number }>();
     if (!persisted) parentUnavailable();
-    return { temporaryPin: pin, expiresAt, credentialVersion: persisted.credential_version, replayed: false };
-  }
-
-  private async replayTemporaryCredential(parentUserId: ParentUserId, replay: ParentPinReplayEvidence): Promise<ParentPinResetResult | null> {
-    const receipt = await this.db.prepare(`SELECT request_fingerprint,subject_id,result_json FROM command_receipts WHERE command_scope='identity.parent_pin.reset' AND idempotency_key_hash=?`).bind(replay.idempotencyKeyHash).first<{request_fingerprint:string;subject_id:string;result_json:string}>();
-    if (!receipt) return null;
-    if (receipt.request_fingerprint !== replay.requestFingerprint || receipt.subject_id !== parentUserId) conflict("Idempotency key was reused with a different Parent PIN command");
-    let stored: ParentPinTemporaryReceipt;
-    try { stored = JSON.parse(receipt.result_json) as ParentPinTemporaryReceipt; } catch { conflict("Parent PIN replay receipt is invalid"); }
-    if (!Number.isSafeInteger(stored.credentialVersion) || stored.credentialVersion < 1 || typeof stored.expiresAt !== "string" || !Number.isFinite(Date.parse(stored.expiresAt))) conflict("Parent PIN replay receipt is invalid");
-    return { temporaryPin: null, expiresAt: stored.expiresAt, credentialVersion: stored.credentialVersion, replayed: true };
+    return { temporaryPin: pin, expiresAt, credentialVersion: persisted.credential_version };
   }
 
   private async issueRestrictedSession(row: CredentialRow, at: string): Promise<ParentPinLoginResult> {
@@ -277,7 +244,6 @@ export function constantTimeEqual(left: Uint8Array, right: Uint8Array): boolean 
 function assertRestrictedUsable(row: ChangeSessionRow | null, at: string): asserts row is ChangeSessionRow {
   if (!row || row.consumed_at || row.revoked_at || row.expires_at <= at || row.parent_status !== "ACTIVE" || row.credential_status !== "ACTIVE" || row.must_change !== 1 || row.credential_expires_at === null || row.credential_expires_at <= at || row.temporary_authenticated_at === null || row.pepper_version !== PARENT_PIN_PEPPER_VERSION) restrictedInvalid();
 }
-function validateParentPinReplay(input: ParentPinReplayEvidence): void { if (!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.requestFingerprint)) invalidPin("Parent PIN replay evidence is invalid"); }
 function generatePin(): string { const values = new Uint32Array(1); const limit = Math.floor(0x1_0000_0000 / 1_000_000) * 1_000_000; do crypto.getRandomValues(values); while (values[0]! >= limit); return String(values[0]! % 1_000_000).padStart(6, "0"); }
 function randomToken(): string { return encodeBase64Url(crypto.getRandomValues(new Uint8Array(32))); }
 async function sha256(value: string): Promise<string> { const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value)); return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join(""); }
