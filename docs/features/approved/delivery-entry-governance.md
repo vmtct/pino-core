@@ -78,6 +78,16 @@ Machine-readable ownership and epoch authority live under `.pino/`. Contract epo
 
 The entry tool remains read-only. “Automatic reconcile” means the agent owns the reconcile workflow for `CONTRACT` drift without asking the Founder merely because `main` moved; it does not mean silently reset, stash, merge, rebase, or deploy. Only `DESTRUCTIVE` or genuinely ambiguous state requires Founder/human intervention.
 
+## Merge handoff boundary
+
+For implementation/builder work, the terminal state is `DEV_HANDOFF_READY`: implementation complete, local verification complete, immutable candidate pushed, and exact-head CI requested/proven. Builders stop there.
+
+After `DEV_HANDOFF_READY`, the separate canonical `PLT-MERGE / merge-governance` slice owns final current-main reconcile, authoritative independent PRE-MAIN audit, freshness revalidation, `MERGE_READY`, and merge execution. PLT-ENTRY does not implement or grant those merge authorities itself.
+
+Codex is reviewer-only within this flow: it may act as the fresh independent PRE-MAIN reviewer launched by canonical Core audit authority. GPT/orchestrator owns implementation, remediation of audit findings, reconcile/restack/rebase, conflict resolution, evidence repair, merge orchestration, and release preparation.
+
+These role boundaries do not grant staging, production, D1 mutation, deployment, or release authority. Production remains an explicit release action.
+
 ## Delivery checkpoint
 
 A feature may persist a checkpoint under `docs/features/delivery/`. Checkpoints record the last known delivery stage, repository evidence, environment gate statuses, and next expected gate.
