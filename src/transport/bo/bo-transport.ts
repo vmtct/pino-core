@@ -6,6 +6,7 @@ import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { dispatchBoAccessAdminControlPlane } from "./access-admin-control-plane";
+import { dispatchAcquisitionTransport } from "./acquisition-transport";
 import { dispatchDeliveryBootstrapRead } from "./delivery-bootstrap-read";
 import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-plane";
 import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
@@ -65,6 +66,8 @@ export async function executeBoAccessRequest(
     if(bootstrap)return{status:bootstrap.status,body:bootstrap.body,requestId:context.requestId};
     const onboarding=await dispatchStaffOnboardingTransport(env,actorContext,principal,request);
     if(onboarding)return{status:onboarding.status,body:onboarding.body,requestId:context.requestId};
+    const acquisition=await dispatchAcquisitionTransport(env,actorContext,access,principal,request);
+    if(acquisition)return{status:acquisition.status,body:acquisition.body,requestId:context.requestId};
     const accessAdmin=await dispatchBoAccessAdminControlPlane(actorContext,access,principal,request);
     if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};
     const syllabus=await dispatchLearningSyllabusTransport(env,actorContext,access,principal,request);

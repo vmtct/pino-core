@@ -1,0 +1,83 @@
+import type { RequestContext } from "../../app/request-context";
+import { AcquisitionLeadService } from "../../modules/acquisition/application/acquisition-lead-service";
+import type { AcquisitionIntentStatus } from "../../modules/acquisition/domain/acquisition";
+import type { AccessService } from "../../modules/access-control/application/access-service";
+import type { AccessPrincipal } from "../../modules/access-control/domain/types";
+import { DomainError } from "../../platform/errors/domain-error";
+import { ErrorCode } from "../../platform/errors/error-codes";
+import { parseCanonicalId, type CanonicalId } from "../../platform/ids/canonical-id";
+import { commandReplayEvidence } from "../command-replay-evidence";
+import type { BoAccessRequest } from "./bo-transport";
+
+export interface AcquisitionDispatchResult { status: number; body: { data: unknown } }
+
+export async function dispatchAcquisitionTransport(
+  env: Env,
+  context: RequestContext,
+  access: AccessService,
+  principal: AccessPrincipal,
+  request: BoAccessRequest,
+): Promise<AcquisitionDispatchResult | null> {
+  const method = request.method.toUpperCase();
+  const path = request.path.replace(/^\/+|\/+$/g, "");
+  if (!path.startsWith("acquisition/")) return null;
+  await access.authorizeSurface(principal, "BO", {});
+  await access.authorize(principal, "acquisition.lead.manage", {});
+  const body = objectBody(request.body);
+  const service = new AcquisitionLeadService(env.DB);
+
+  if (method === "GET" && path === "acquisition/intents") {
+    const status = body.status === undefined ? undefined : intentStatus(body.status);
+    const limit = body.limit === undefined ? 50 : integer(body.limit, 1);
+    return ok(await service.listIntents(status, limit));
+  }
+
+  const intentMatch = /^acquisition\/intents\/([0-9a-f-]{36})(?:\/(contacted|verify-contact|close))?$/.exec(path);
+  if (intentMatch) {
+    const intentId = id<"acquisition_intent">(intentMatch[1]!);
+    const action = intentMatch[2];
+    if (method === "GET" && !action) return ok(await service.getIntent(intentId));
+    if (method === "POST" && action) {
+      const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+      const expectedVersion = integer(body.expectedVersion, 1);
+      if (action === "contacted") return ok(await service.markContacted(context, intentId, { ...replay, expectedVersion }));
+      if (action === "verify-contact") return ok(await service.verifyContact(context, intentId, { ...replay, expectedVersion }));
+      return ok(await service.closeIntent(context, intentId, { ...replay, expectedVersion, reason: requiredString(body.reason) }));
+    }
+  }
+
+  const archiveMatch = /^acquisition\/leads\/([0-9a-f-]{36})\/archive$/.exec(path);
+  if (method === "POST" && archiveMatch) {
+    const leadId = id<"acquisition_lead">(archiveMatch[1]!);
+    const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+    return ok(await service.archiveLead(context, leadId, { ...replay, expectedVersion: integer(body.expectedVersion, 1), reason: requiredString(body.reason) }));
+  }
+
+  notFound();
+}
+
+function ok(data: unknown): AcquisitionDispatchResult { return { status: 200, body: { data } }; }
+function objectBody(value: unknown): Record<string, unknown> {
+  if (value === undefined) return {};
+  if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Acquisition request body must be an object");
+  return value as Record<string, unknown>;
+}
+function requiredString(value: unknown): string {
+  if (typeof value !== "string" || !value.trim()) invalid("Required acquisition string is missing");
+  return value.trim();
+}
+function integer(value: unknown, min: number): number {
+  if (!Number.isSafeInteger(value) || Number(value) < min) invalid("Acquisition integer is invalid");
+  return Number(value);
+}
+function id<T extends string>(value: string): CanonicalId<T> { return parseCanonicalId<T>(value); }
+function intentStatus(value: unknown): AcquisitionIntentStatus {
+  if (!["SUBMITTED", "CONTACTED", "CONTACT_VERIFIED", "CLOSED"].includes(String(value))) invalid("Acquisition status is invalid");
+  return value as AcquisitionIntentStatus;
+}
+function invalid(message: string): never {
+  throw new DomainError({ code: ErrorCode.AcquisitionInvalidInput, message, category: "validation", httpStatus: 400 });
+}
+function notFound(): never {
+  throw new DomainError({ code: ErrorCode.NotFound, message: "Acquisition BO operation was not found", category: "not_found", httpStatus: 404 });
+}

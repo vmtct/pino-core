@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0067_workforce_internal_training_f0.sql");
+assert.equal(migrationNames.at(-1), "0068_shared_acquisition_lead.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -16,6 +16,7 @@ verifyFreshChain();
 verifySharedLearningSyllabusUpgrade();
 verifySharedLearningSyllabusProfilesF1Upgrade();
 verifySharedLearningSyllabusProfilesF1MappedPathConflict();
+verifySharedAcquisitionLeadUpgrade();
 verifyStaffPinRotationUpgrade();
 verifyRitualPermissionRegistryReconcile();
 verifyCompanionReadinessResourceUpgrade();
@@ -28,7 +29,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0067 and representative upgrade paths through Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0068 and representative upgrade paths through Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifySharedLearningSyllabusUpgrade() {
   const db = new DatabaseSync(":memory:");
@@ -71,6 +72,16 @@ function verifySharedLearningSyllabusProfilesF1MappedPathConflict() {
   assert.throws(()=>db.exec(requiredMigration("0065_shared_learning_syllabus_profiles_f1.sql")),/UNIQUE constraint failed: learning_syllabi\./);
   assert.deepEqual({...db.prepare("SELECT owner_type ownerType,owner_id ownerId FROM learning_syllabi WHERE id=?").get(syllabus) as object},{ownerType:"HOUSE_PATH",ownerId:artPath});
   assert.equal((db.prepare("SELECT COUNT(*) count FROM sqlite_master WHERE name IN ('learning_curriculum_owners','learning_curriculum_path_mappings','learning_syllabus_profile_attachments')").get() as {count:number}).count,0);
+  db.close();
+}
+
+function verifySharedAcquisitionLeadUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0065_shared_learning_syllabus_profiles_f1.sql")) db.exec(requiredMigration(name));
+  const before = scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table'");
+  db.exec(requiredMigration("0068_shared_acquisition_lead.sql"));
+  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table'"), before + 2);
+  assertAcquisitionLeadBoundary(db);
   db.close();
 }
 
@@ -816,6 +827,22 @@ function assertF1C3B1Boundary(db: DatabaseSync, expectedLegacyPublic = 0) {
 
 function assertStudentYearOnlyBoundary(db: DatabaseSync) {
   assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='student_profiles' AND sql LIKE '%YEAR_ONLY%'"), 1);
+}
+
+function assertAcquisitionLeadBoundary(db: DatabaseSync) {
+  for (const table of ["acquisition_leads", "acquisition_intents"]) {
+    assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table), 1, `${table} missing`);
+  }
+  for (const trigger of ["acquisition_leads_no_delete", "acquisition_intents_no_delete"]) {
+    assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?", trigger), 1, `${trigger} missing`);
+  }
+  for (const index of ["idx_acquisition_intents_queue", "idx_acquisition_intents_lead"]) {
+    assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='index' AND name=?", index), 1, `${index} missing`);
+  }
+  const fks = db.prepare("PRAGMA foreign_key_list('acquisition_intents')").all().map((row) => ({ ...(row as object) }));
+  assert.equal(fks.length, 1);
+  assert.equal((fks[0] as { table: string }).table, "acquisition_leads");
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 }
 
 function assertStaffOnboardingReceiptBoundary(db: DatabaseSync) {

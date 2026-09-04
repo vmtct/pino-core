@@ -1,0 +1,246 @@
+import { env, SELF } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import type { VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import { executeBoAccessRequest } from "../src/transport/bo/bo-transport";
+
+const db = env.DB;
+let founderIdentity: VerifiedAccessIdentity;
+
+beforeAll(async () => {
+  const bootstrap = await ensureFounderBootstrap(db, createRequestContext("development"), "acquisition-founder@pino.invalid");
+  await ensurePermissionRegistry(db, createRequestContext("development"));
+  founderIdentity = {
+    provider: "cloudflare_access",
+    subject: "acquisition-founder",
+    email: bootstrap.normalizedEmail,
+    issuer: "https://pino.cloudflareaccess.com",
+    audience: ["bo"],
+    expiresAt: 4_102_444_800,
+  };
+});
+
+describe("PLT-LEAD public acquisition intake", () => {
+  it("shares one normalized Lead across PINO House and Toppi while keeping separate Intents", async () => {
+    const mobile = phone();
+    const pino = await submit(mobile, "PINO_HOUSE", "PINO_HOUSE_WEB", "OPEN_STUDIO", "pino");
+    const toppi = await submit(`+84 ${mobile.slice(1)}`, "TOPPI", "TOPPI_WEB", "PROGRAM_INTEREST", "toppi");
+
+    expect([pino.response.status, toppi.response.status]).toEqual([201, 201]);
+    expect(pino.data.leadId).toBe(toppi.data.leadId);
+    expect(pino.data.intentId).not.toBe(toppi.data.intentId);
+    expect(await count("acquisition_leads", "normalized_contact_value", mobile)).toBe(1);
+    expect(await count("acquisition_intents", "lead_id", pino.data.leadId)).toBe(2);
+    expect(await total("registrations")).toBe(0);
+    expect(await total("student_profiles")).toBe(0);
+    expect(await total("toppi_enrollments")).toBe(0);
+  });
+
+  it("replays exact submission, rejects changed reuse, and never exposes a public read", async () => {
+    const mobile = phone();
+    const key = `lead-replay-${crypto.randomUUID()}`;
+    const first = await submit(mobile, "PINO_HOUSE", "PINO_HOUSE_WEB", "GENERAL_INQUIRY", key);
+    const replay = await submit(mobile, "PINO_HOUSE", "PINO_HOUSE_WEB", "GENERAL_INQUIRY", key);
+    const changed = await submit(mobile, "PINO_HOUSE", "PINO_HOUSE_WEB", "OPEN_STUDIO", key);
+
+    expect(first.response.status).toBe(201);
+    expect(replay.response.status).toBe(201);
+    expect(replay.data).toEqual(first.data);
+    expect(changed.response.status).toBe(409);
+    expect(changed.error?.code).toBe("ACQUISITION_REPLAY_CONFLICT");
+    expect(await count("acquisition_intents", "lead_id", first.data.leadId)).toBe(1);
+
+    const read = await SELF.fetch("https://core.test/v1/acquisition/intents");
+    expect(read.status).toBe(405);
+  });
+
+  it("deduplicates the Lead under concurrent submissions for the same phone", async () => {
+    const mobile = phone();
+    const [left, right] = await Promise.all([
+      submit(mobile, "PINO_HOUSE", "PINO_HOUSE_WEB", "OPEN_STUDIO", `left-${crypto.randomUUID()}`),
+      submit(mobile, "TOPPI", "TOPPI_WEB", "PROGRAM_INTEREST", `right-${crypto.randomUUID()}`),
+    ]);
+
+    expect([left.response.status, right.response.status].sort()).toEqual([201, 201]);
+    expect(left.data.leadId).toBe(right.data.leadId);
+    expect(await count("acquisition_leads", "normalized_contact_value", mobile)).toBe(1);
+    expect(await count("acquisition_intents", "lead_id", left.data.leadId)).toBe(2);
+  });
+
+  it("reactivates an archived Lead with append-only archive provenance", async () => {
+    const mobile = phone();
+    const first = await submit(mobile, "PINO_HOUSE", "PINO_HOUSE_WEB", "GENERAL_INQUIRY", `first-${crypto.randomUUID()}`);
+    await bo("POST", `acquisition/intents/${first.data.intentId}/close`, { expectedVersion: 1, reason: "Dormant" });
+    await bo("POST", `acquisition/leads/${first.data.leadId}/archive`, { expectedVersion: 1, reason: "Dormant family" });
+
+    const second = await submit(mobile, "TOPPI", "TOPPI_WEB", "PROGRAM_INTEREST", `second-${crypto.randomUUID()}`);
+    expect(second.response.status).toBe(201);
+    expect(second.data.leadId).toBe(first.data.leadId);
+    const lead = await db.prepare("SELECT status,archived_at,archive_reason,version FROM acquisition_leads WHERE id=?").bind(first.data.leadId).first<Record<string, unknown>>();
+    expect(lead).toMatchObject({ status: "ACTIVE", archived_at: null, archive_reason: null, version: 3 });
+    const archived = await db.prepare("SELECT payload_json FROM audit_events WHERE action='ACQUISITION_LEAD_ARCHIVED' AND subject_id=? ORDER BY occurred_at DESC LIMIT 1").bind(first.data.leadId).first<{payload_json:string}>();
+    const reactivated = await db.prepare("SELECT payload_json FROM audit_events WHERE action='ACQUISITION_LEAD_REACTIVATED' AND subject_id=? ORDER BY occurred_at DESC LIMIT 1").bind(first.data.leadId).first<{payload_json:string}>();
+    expect(JSON.parse(archived!.payload_json)).toMatchObject({ status: "ARCHIVED", reason: "Dormant family" });
+    expect(JSON.parse(reactivated!.payload_json)).toMatchObject({ status: "ACTIVE", priorArchiveReason: "Dormant family" });
+  });
+
+  it("rejects invalid source pairing and keeps raw phone out of audit payload", async () => {
+    const mobile = phone();
+    const invalid = await submit(mobile, "TOPPI", "PINO_HOUSE_WEB", "OPEN_STUDIO", `bad-${crypto.randomUUID()}`);
+    expect(invalid.response.status).toBe(400);
+    expect(invalid.error?.code).toBe("ACQUISITION_INVALID_INPUT");
+
+    const accepted = await submit(mobile, "PINO_HOUSE", "PINO_HOUSE_WEB", "OPEN_STUDIO", `audit-${crypto.randomUUID()}`);
+    const audit = await db.prepare("SELECT payload_json FROM audit_events WHERE action='ACQUISITION_INTENT_SUBMITTED' AND subject_id=?")
+      .bind(accepted.data.intentId).first<{ payload_json: string }>();
+    expect(audit?.payload_json).not.toContain(mobile);
+  });
+});
+
+describe("PLT-LEAD BO manual follow-up lifecycle", () => {
+  it("moves SUBMITTED -> CONTACTED -> CONTACT_VERIFIED -> CLOSED and archives the Lead", async () => {
+    const mobile = phone();
+    const created = await submit(mobile, "TOPPI", "TOPPI_WEB", "PROGRAM_INTEREST", `bo-${crypto.randomUUID()}`);
+    const intentId = created.data.intentId;
+    const leadId = created.data.leadId;
+
+    const contacted = await bo("POST", `acquisition/intents/${intentId}/contacted`, { expectedVersion: 1 });
+    expect(contacted.status).toBe(200);
+    expect(data(contacted)).toMatchObject({ intentId, status: "CONTACTED", version: 2 });
+
+    const verified = await bo("POST", `acquisition/intents/${intentId}/verify-contact`, { expectedVersion: 2 });
+    expect(verified.status).toBe(200);
+    expect(data(verified)).toMatchObject({ intentId, status: "CONTACT_VERIFIED", version: 3 });
+
+    const detail = await bo("GET", `acquisition/intents/${intentId}`);
+    expect(data(detail)).toMatchObject({ phone: mobile, status: "CONTACT_VERIFIED", verificationMethod: "ZALO_MANUAL", version: 3 });
+
+    const close = await bo("POST", `acquisition/intents/${intentId}/close`, { expectedVersion: 3, reason: "Follow-up completed" });
+    expect(close.status).toBe(200);
+    expect(data(close)).toMatchObject({ status: "CLOSED", version: 4 });
+
+    const archived = await bo("POST", `acquisition/leads/${leadId}/archive`, { expectedVersion: 1, reason: "No active intents" });
+    expect(archived.status).toBe(200);
+    expect(data(archived)).toMatchObject({ leadId, status: "ARCHIVED", version: 2 });
+
+    const row = await db.prepare("SELECT status,verification_method,contacted_at,verified_at,closed_at FROM acquisition_intents WHERE id=?")
+      .bind(intentId).first<Record<string, unknown>>();
+    expect(row).toMatchObject({ status: "CLOSED", verification_method: "ZALO_MANUAL" });
+    expect(row?.contacted_at).toBeTruthy();
+    expect(row?.verified_at).toBeTruthy();
+    expect(row?.closed_at).toBeTruthy();
+  });
+
+  it("blocks Lead archive while an active Intent exists and rejects stale lifecycle commands", async () => {
+    const created = await submit(phone(), "PINO_HOUSE", "PINO_HOUSE_WEB", "OPEN_STUDIO", `guard-${crypto.randomUUID()}`);
+    const blocked = await bo("POST", `acquisition/leads/${created.data.leadId}/archive`, { expectedVersion: 1, reason: "Too early" });
+    expect(blocked.status).toBe(409);
+    expect(error(blocked).code).toBe("ACQUISITION_ARCHIVE_BLOCKED");
+
+    const contacted = await bo("POST", `acquisition/intents/${created.data.intentId}/contacted`, { expectedVersion: 1 });
+    expect(contacted.status).toBe(200);
+    const stale = await bo("POST", `acquisition/intents/${created.data.intentId}/verify-contact`, { expectedVersion: 1 });
+    expect(stale.status).toBe(409);
+    expect(error(stale).code).toBe("ACQUISITION_STALE_VERSION");
+  });
+
+  it("converges concurrent same-key lifecycle retries to one mutation and one audit", async () => {
+    const created = await submit(phone(), "PINO_HOUSE", "PINO_HOUSE_WEB", "OPEN_STUDIO", `same-seed-${crypto.randomUUID()}`);
+    const key = `same-command-${crypto.randomUUID()}`;
+    const [left, right] = await Promise.all([
+      bo("POST", `acquisition/intents/${created.data.intentId}/contacted`, { expectedVersion: 1 }, key),
+      bo("POST", `acquisition/intents/${created.data.intentId}/contacted`, { expectedVersion: 1 }, key),
+    ]);
+    expect([left.status, right.status]).toEqual([200, 200]);
+    expect(data(left)).toEqual(data(right));
+    expect(await auditCount("ACQUISITION_INTENT_CONTACTED", created.data.intentId)).toBe(1);
+  });
+
+  it("lets only one different-key same-version lifecycle command commit", async () => {
+    const created = await submit(phone(), "TOPPI", "TOPPI_WEB", "PROGRAM_INTEREST", `race-seed-${crypto.randomUUID()}`);
+    const [left, right] = await Promise.all([
+      bo("POST", `acquisition/intents/${created.data.intentId}/contacted`, { expectedVersion: 1 }, `left-${crypto.randomUUID()}`),
+      bo("POST", `acquisition/intents/${created.data.intentId}/contacted`, { expectedVersion: 1 }, `right-${crypto.randomUUID()}`),
+    ]);
+    expect([left.status, right.status].sort()).toEqual([200, 409]);
+    const loser = left.status === 409 ? left : right;
+    expect(error(loser).code).toBe("ACQUISITION_STALE_VERSION");
+    expect(await auditCount("ACQUISITION_INTENT_CONTACTED", created.data.intentId)).toBe(1);
+  });
+
+  it("converges concurrent same-key Lead archive retries", async () => {
+    const created = await submit(phone(), "PINO_HOUSE", "PINO_HOUSE_WEB", "GENERAL_INQUIRY", `archive-seed-${crypto.randomUUID()}`);
+    await bo("POST", `acquisition/intents/${created.data.intentId}/close`, { expectedVersion: 1, reason: "Done" });
+    const key = `archive-${crypto.randomUUID()}`;
+    const [left, right] = await Promise.all([
+      bo("POST", `acquisition/leads/${created.data.leadId}/archive`, { expectedVersion: 1, reason: "Done" }, key),
+      bo("POST", `acquisition/leads/${created.data.leadId}/archive`, { expectedVersion: 1, reason: "Done" }, key),
+    ]);
+    expect([left.status, right.status]).toEqual([200, 200]);
+    expect(data(left)).toEqual(data(right));
+    expect(await auditCount("ACQUISITION_LEAD_ARCHIVED", created.data.leadId)).toBe(1);
+  });
+});
+
+type PublicResult = {
+  response: Response;
+  data: { leadId: string; intentId: string; status: string; nextStep: string };
+  error?: { code?: string };
+};
+
+async function submit(
+  mobile: string,
+  sourceBrand: "PINO_HOUSE" | "TOPPI",
+  sourceSurface: "PINO_HOUSE_WEB" | "TOPPI_WEB",
+  intentKind: "OPEN_STUDIO" | "PROGRAM_INTEREST" | "GENERAL_INQUIRY",
+  idempotencyKey: string,
+): Promise<PublicResult> {
+  const response = await SELF.fetch("https://core.test/v1/acquisition/intents", {
+    method: "POST",
+    headers: { "content-type": "application/json", "Idempotency-Key": idempotencyKey },
+    body: JSON.stringify({
+      phone: mobile, sourceBrand, sourceSurface, intentKind, childAge: 8,
+      campaignCode: "f0-test", landingVariant: "canonical",
+    }),
+  });
+  const body = await response.json<{ data?: PublicResult["data"]; error?: PublicResult["error"] }>();
+  return { response, data: body.data ?? { leadId: "", intentId: "", status: "", nextStep: "" }, ...(body.error ? { error: body.error } : {}) };
+}
+
+async function bo(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string) {
+  return executeBoAccessRequest(env, {
+    method,
+    path,
+    ...(body === undefined ? {} : { body }),
+    ...(method === "POST" ? { idempotencyKey: idempotencyKey ?? `bo-${crypto.randomUUID()}` } : {}),
+  }, founderIdentity);
+}
+
+function data(response: Awaited<ReturnType<typeof executeBoAccessRequest>>) {
+  return (response.body as { data: Record<string, unknown> }).data;
+}
+
+function error(response: Awaited<ReturnType<typeof executeBoAccessRequest>>) {
+  return (response.body as { error: { code: string } }).error;
+}
+
+function phone(): string {
+  return `09${Math.floor(Math.random() * 100_000_000).toString().padStart(8, "0")}`;
+}
+
+async function total(table: string): Promise<number> {
+  const row = await db.prepare(`SELECT count(*) total FROM ${table}`).first<{ total: number }>();
+  return Number(row?.total ?? 0);
+}
+
+async function count(table: string, column: string, value: string): Promise<number> {
+  const row = await db.prepare(`SELECT count(*) total FROM ${table} WHERE ${column}=?`).bind(value).first<{ total: number }>();
+  return Number(row?.total ?? 0);
+}
+
+async function auditCount(action: string, subjectId: string): Promise<number> {
+  const row = await db.prepare("SELECT count(*) total FROM audit_events WHERE action=? AND subject_id=?").bind(action, subjectId).first<{ total: number }>();
+  return Number(row?.total ?? 0);
+}
