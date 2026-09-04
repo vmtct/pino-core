@@ -566,6 +566,39 @@
       ]
     },
     {
+      "featureId": "workforce-staff-duty-lifecycle",
+      "title": "Workforce Staff Duty Lifecycle",
+      "specPath": "docs/features/approved/workforce-staff-duty-lifecycle.md",
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/workforce-staff-duty-lifecycle.md",
+        "docs/features/approved/workforce-timekeeping.md",
+        "docs/features/approved/participation-attendance-visit-diary.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "workforce-timekeeping",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "participation-attendance-visit-diary",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-core"
+      ],
+      "featureCode": "WFM-DUTY",
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY"
+    },
+    {
       "featureId": "d1-first-observation",
       "title": "D1 First Observation",
       "specPath": "docs/features/proposals/d1-observation.md",

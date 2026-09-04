@@ -1,0 +1,132 @@
+---
+title: Workforce Staff Duty Lifecycle
+document_type: FEATURE_SPEC
+feature_id: workforce-staff-duty-lifecycle
+feature_kind: PRODUCT_CAPABILITY
+spec_status: APPROVED
+implementation_status: PARTIAL
+foundation_review_status: COMPLETE
+readiness_status: IMPLEMENTING
+canonical_repo: pino-core
+authority: Founder-approved WFM-DUTY lifecycle direction on 2026-09-03
+surfaces: pino-core
+code_modules: src/modules/workforce
+---
+
+# Workforce Staff Duty Lifecycle
+
+## Intent and authority
+
+`WFM-DUTY` governs staff duties across the working lifecycle around the existing Workforce Timekeeping session. It is not a second attendance or timekeeping authority.
+
+`WFM-TIME` remains the sole owner/writer of `TimekeepingSession`, CHECK_IN creation, and `OPEN -> CLOSED` CHECK_OUT mutation. WFM-DUTY evaluates duty obligations at lifecycle gates and milestones; it never creates or closes a TimekeepingSession.
+
+Learning remains sole authority for learner Participation, Attendance, Visit, Classroom Diary, and their business records. WFM-DUTY consumes only completion/settlement references and orchestration metadata.
+
+## Canonical staff duty lifecycle
+
+The lifecycle has three operational phases:
+
+1. **CHECK_IN — Know & Acknowledge.** Before TimekeepingSession creation, staff receive the work briefing for the day/shift: assignment, role, classes, operational notices, exceptions, or other required notices. Blocking acknowledgement obligations must be satisfied before CHECK_IN when enforcement is enabled.
+2. **TIMED_MILESTONE — Do & Submit on time.** During an OPEN TimekeepingSession, obligations may become required, due, and eventually blocking at configured instants or named milestones. Examples include Attendance settlement after a Session, Classroom Diary completion by a pedagogical deadline, readiness/cleanup evidence, or incident handoff.
+3. **CHECK_OUT — Prove & Close.** Before TimekeepingSession close, staff submit outstanding work/evidence/handoff required for closeout. Unresolved timed obligations may carry forward and remain blockers at CHECK_OUT. CHECK_OUT is therefore a final enforcement boundary, not the origin of every duty.
+
+Classroom Diary is explicitly **not a checkout-owned task**. It is a Learning-owned obligation with its own deadline; CHECK_OUT only verifies unresolved completion state when applicable.
+
+## Canonical model
+
+A gate evaluation is scoped by `CHECK_IN | TIMED_MILESTONE | CHECK_OUT`, StaffMember, Center, Center-local `workDate`, trusted `now`, optional ShiftAssignment, optional named `milestoneRef`, policy mode `ADVISORY | ENFORCED`, and typed source-domain obligation snapshots.
+
+CHECK_IN occurs before a TimekeepingSession exists and therefore must not carry `timekeepingSessionId`. TIMED_MILESTONE and CHECK_OUT occur inside an existing OPEN TimekeepingSession and require its identity.
+
+An obligation contains orchestration metadata only: stable `obligationId`, originating `action`, `kind`, `type`, `sourceDomain`, opaque `sourceRef`, `status` (`PENDING | SATISFIED | WAIVED | BLOCKED`), `blocking`, `requiredBy`, optional `requiredAt`, `dueAt`, `blockingAt`, optional `milestoneRef`, optional `resolvedAt`, and optional opaque `resolutionRef`.
+
+Canonical obligation kinds are `ACKNOWLEDGEMENT`, `SETTLEMENT`, `SUBMISSION`, `EVIDENCE`, and `HANDOFF`.
+
+Initial obligation types are `SHIFT_BRIEFING_ACKNOWLEDGEMENT`, `SHIFT_ASSIGNMENT_ACKNOWLEDGEMENT`, `START_OF_SHIFT_READINESS`, `LEARNING_SESSION_ATTENDANCE_SETTLEMENT`, `CLASSROOM_DIARY_COMPLETION`, `WORK_SUBMISSION`, `CLEANUP_EVIDENCE`, `INCIDENT_HANDOFF`, and `SHIFT_HANDOFF_NOTE`.
+
+WFM-DUTY must not copy briefing bodies, Classroom Diary free text, learner evidence, incident content, cleanup media, or source-domain business payloads into Workforce. Future UI retrieves detail from the owning source through bounded reads.
+
+## Timing and gate semantics
+
+`requiredAt` means the obligation becomes expected. `dueAt` is its policy deadline. `blockingAt` is the earliest instant an unresolved blocking obligation may deny an ENFORCED gate. These timestamps are orchestration timing only; source domains retain semantic ownership of the underlying work event.
+
+- `ADVISORY`: unresolved, overdue, malformed, ambiguous, or source-unavailable state is surfaced but does not deny the gate.
+- `ENFORCED`: unresolved blocking obligations deny once `blockingAt` is reached; if `blockingAt` is absent, they block immediately at the evaluated gate.
+- Invalid timing metadata, invalid gate/session scope, unavailable source state, unknown obligation type, false source provenance, or conflicting duplicate snapshots fail closed in ENFORCED mode.
+- Timing order must be monotonic when values exist: `requiredAt <= dueAt <= blockingAt`.
+- Exact logical replay is idempotent by `(action, type, sourceDomain, sourceRef)`.
+- `SATISFIED` and `WAIVED` are resolved. `PENDING` and `BLOCKED` are unresolved.
+- A TIMED_MILESTONE obligation may be evaluated again at CHECK_OUT for the same TimekeepingSession so unfinished in-shift work cannot disappear after its original milestone.
+- Override is outside F0 and requires separate authority, permission, reason, and audit.
+
+## Check-in briefing and acknowledgement
+
+CHECK_IN is primarily a briefing/acknowledgement gate, not a work-submission gate. F1 may compose the briefing from owned sources such as ShiftAssignment, delivery/session responsibilities, operational notices, exceptions, or other role-specific required information. WFM-DUTY records/evaluates acknowledgement status only; it does not become owner of those source records.
+
+## Timed duties
+
+TIMED_MILESTONE is first-class. It can represent a named operational milestone or a generic evaluation at `now`. A timed obligation can be visible before its deadline, overdue after `dueAt`, and blocking only from `blockingAt`. The eventual runtime may remind/escalate without waiting for CHECK_OUT.
+
+Attendance settlement and Classroom Diary completion should normally use their actual operational/pedagogical deadlines rather than being invented as end-of-shift work.
+
+## Checkout closeout
+
+CHECK_OUT collects closeout-specific submissions plus unresolved timed obligations still applicable to the open TimekeepingSession. Typical closeout obligations include work submission, Classroom Diary/Attendance still outstanding, cleanup evidence, incident handoff, and shift handoff note.
+
+## Platform Foundations Review
+
+### F1. Domain Authority and Canonical Identity
+
+Workforce owns TimekeepingSession and duty orchestration. Source domains retain ownership of assignments, learning records, incidents, evidence, and content. WFM-DUTY carries opaque references and completion/timing metadata only.
+
+### F2. Access Control, Actor Context, and Trust Zone
+
+F0 adds no transport, permission, manager override, or new actor authority. Future staff/BO surfaces must derive StaffMember from canonical principal or explicit BO-authorized target rules. WFM-TIME remains sole CHECK_IN/CHECK_OUT mutation authority.
+
+### F3. Lifecycle and Time
+
+F0 adds no persisted DutySession. CHECK_IN evaluates pre-session context; TIMED_MILESTONE and CHECK_OUT bind to an OPEN TimekeepingSession. Trusted `now` is explicit input. Timing metadata is validated and controls when unresolved work becomes blocking.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+
+F0 is pure/read-only and has no migration. Exact replay deduplicates; conflicting replay, scope mismatch, provenance mismatch, or malformed timing is ambiguous and fails closed in ENFORCED mode.
+
+### F5. Audit and Change Provenance
+
+F0 persists no audit. Future CHECK_IN/CHECK_OUT enforcement audits through WFM-TIME. Future timed milestone submission/reminder audit must exclude sensitive source content and media.
+
+### F6. Policy, Configuration, and Decision Ownership
+
+- `INVARIANT`: source ownership, opaque references, lifecycle/session scope, timing validation, provenance, normalization, fail-closed ENFORCED semantics.
+- `POLICY`: Center mode, applicable role/context duties, deadlines, blocking instants, reminders/escalations.
+- `OPERATIONAL_DECISION`: actual Timekeeping CHECK_IN/CHECK_OUT remains WFM-TIME; source domains remain writers of their own work/submission records.
+- `DEPLOYMENT_CONFIG`: runtime bindings only.
+
+F0 publishes no policy and cannot newly block production behavior.
+
+### F7. Errors, Observability, and Operational Failure
+
+Stable blockers cover unresolved obligation, unknown type, conflicting duplicate, unavailable source, invalid gate context, invalid obligation scope, invalid timing, and source provenance mismatch. Source record content is never leaked through blocker payloads.
+
+## Delivery slices
+
+### F0 — Lifecycle contract and evaluator
+
+Register the three-phase lifecycle; define typed acknowledgement/submission/evidence/settlement/handoff obligations; implement pure/read-only CHECK_IN, TIMED_MILESTONE, and CHECK_OUT evaluation; validate timing and fail-closed invariants; support carry-forward of unresolved timed obligations into CHECK_OUT; add tests; make no migration, transport, Timekeeping mutation, Team OS wiring, scheduler, notification delivery, or production action.
+
+### F1 — Source adapters and staff duty surface
+
+Compose role/context-specific CHECK_IN briefing sources and acknowledgements; bind timed Learning/operations obligations through typed source contracts; expose the staff duty timeline/checklist with due/overdue state; accept source-owned submissions/evidence through their owning commands; remain ADVISORY by default; prove no ownership drift.
+
+### F2 — Enforcement, reminders, and escalation
+
+Publish explicit Center-scoped policies. Have WFM-TIME consume WFM-DUTY for CHECK_IN/CHECK_OUT through the existing policy boundary. Add timed reminder/escalation behavior for overdue milestones, full audit, and browser E2E. Override remains absent unless separately approved.
+
+## Non-goals
+
+No duplicate DutySession persistence, Attendance/Visit/Diary writes, Diary content model, incident content model, cleanup media ownership, class scheduling ownership, payroll, correction workflow, manager override, public HTTP, Team OS mutation in F0, shared D1 migration, deployment, or production mutation.
+
+## Acceptance and readiness
+
+F0 requires focused lifecycle tests, feature-contract verification, typecheck/lint, module-boundary verification, exact-head CI, and independent PRE-MAIN review before merge. F0 completion does not authorize F1/F2 runtime enforcement or production rollout.

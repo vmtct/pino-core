@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-"epoch": 38,
+      "epoch": 39,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -212,7 +212,7 @@
     },
     {
       "id": "workforce",
-      "epoch": 5,
+      "epoch": 6,
       "domains": [
         "WORKFORCE"
       ],
