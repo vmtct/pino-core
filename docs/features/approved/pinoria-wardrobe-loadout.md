@@ -10,58 +10,89 @@ canonical_repo: pino-core
 surfaces: pino-core, pino-team-os
 ---
 
-# Pinoria Wardrobe & Loadout
+# Pinoria Wardrobe
 
-## Intent
-Give every learner a small owned inventory and a persistent five-slot loadout so their Pinoria minichar can visibly express earned items in the House without requiring Shop or Wish execution.
+## Canonical hierarchy
+PNR-WARD is delivered as five ordered packets:
+1. `PNR-WARD/F0-CATALOG` â€” canonical wearable item + variant catalog and BO control plane.
+2. `PNR-WARD/F1-SET` â€” wearable-set membership, completion and synthesized render override.
+3. `PNR-WARD/F2-LEARNER` â€” learner ownership and eight-slot loadout.
+4. `PNR-WARD/F3-SESSION` â€” deterministic three-choice visit-bound selection for TOS + TV.
+5. `PNR-WARD/F4-AUDIT` â€” immutable actor/mutation evidence and BO read plane.
 
-## Domain authority
-This capability owns learner wearable possession and equipped loadout. For MVP, wearable definitions/variants are referenced from the already-canonical Wish catalog; the shared wearable slot taxonomy is `HEAD/HAIR`, `FACE`, `HEADWEAR`, `OUTFIT`, `BACK`. PNR-WARD may perform the bounded catalog taxonomy reconcile required by this overlap, but Wish draw/pity/banner semantics remain owned by PNR-WISH and unchanged.
+Dependency order is F0 â†’ F1 â†’ F2 â†’ F3. F4 is cross-cutting and is emitted by learner/session mutations.
+## F0-CATALOG authority
+`PNR-WARD/F0-CATALOG` is the sole authority for what a Pinoria wearable is and how a wearable variant renders. WISH, SET, learner inventory and House projection reference WARD IDs; they do not redefine wearable identity or render metadata.
 
-## Canonical MVP model
-- `PinoriaOwnedWearable`: learner + wearable variant + acquisition provenance + granted_at; duplicate grants are idempotent.
-- `PinoriaCharacterLoadout`: one persisted loadout per learner/character with exactly five governed slots: `HEAD/HAIR`, `FACE`, `HEADWEAR`, `OUTFIT`, `BACK`. Persistence is slot-driven rather than fixed per-slot columns.
-- Empty slot is valid.
-- An equipped variant must be owned by that learner and its canonical catalog `slot` must exactly match the target loadout slot.
-- Ownership is durable; equip/unequip changes presentation only and never consumes the item.
+### WearableItem
+Canonical fields include stable id/key/name, item type, wearable kind, optional canonical slot, description, collection/season/tags, gender compatibility, rarity stars, lifecycle status and default variant. Item type is `WEARABLE | ACCESSORY`. Wearable kind is `STANDARD | AURA_BACK | AURA_GROUND | PATH_MARK`; Accessory has no wearable kind.
 
-## MVP inventory and granting
-- MVP may seed/grant a bounded set of already-defined 1–2★ common wearable variants to learners without invoking Wish.
-- Grant provenance must be explicit (`MVP_SEED`, `STAFF_GRANT`, future `WISH_DRAW`, or another approved source); no anonymous ownership rows.
-- No Shop, purchase, trading, gifting, salvage, duplicate conversion, or currency exchange.
+Every `WEARABLE` consumes exactly one canonical visual-loadout slot. `STANDARD` uses the five body slots; Aura Back, Aura Ground and Path Mark use their matching dedicated slots. `ACCESSORY` is the only non-slot catalog item. Canonical eight-slot taxonomy is exactly:
+- `HEAD/HAIR`
+- `FACE`
+- `HEADWEAR`
+- `OUTFIT`
+- `BACK`
+- `AURA_BACK`
+- `AURA_GROUND`
+- `PATH_MARK`
 
-## TOS UX
-Authorized staff can open the selected learner's Wardrobe, inspect owned items grouped by `HEAD/HAIR`, `FACE`, `HEADWEAR`, `OUTFIT`, and `BACK`, choose at most one item per slot, preview the layered character, and apply the loadout. Previous loadout persists across later Check-ins; daily selection is optional, never mandatory.
+Gender compatibility is `ALL | FEMALE | MALE` for v1. Rarity is an integer `1..5` and is descriptive catalog metadata; WISH owns probability, pity and drop semantics independently.
 
-## House projection
-`PNR-HOUSE`/`PNR-HOUSE-VIS` receive a read-only character projection containing the current loadout. TV never owns inventory or equip truth.
+Lifecycle is `DRAFT | ACTIVE | ARCHIVED`. Active/archived records are never hard-deleted when referenced historically.
+### WearableVariant
+A variant is the canonical renderable unit referenced by downstream systems. It inherits slot identity from its parent item; variants must not change slots.
 
-## Mutation rules
-1. Equip/unequip is Core-authorized, idempotent, optimistic-version protected, and audited.
-2. Browser actor/student/ownership claims are never trusted as authority.
-3. Slot compatibility and ownership are validated server-side.
-4. Loadout mutation does not create Visit, Attendance, Wish draw, reward, or economy state.
-5. Existing Wish ownership/resonance effects must not be silently duplicated; migration/reconciliation is required if existing data represents the same learner possession.
+Render mode is exactly `LAYER | STANDALONE | WEBM` for F0. Variant render metadata may contain immutable asset references, poster/fallback asset where required, z/layer ordering, anchor, offset, scale, rotation, occlusion group, compatibility tags and revision/checksum evidence.
 
-## Acceptance criteria
-- Learner can hold provided common items independent of any new Wish draw.
-- Staff can equip/unequip one owned compatible item in each of HEAD/HAIR, FACE, HEADWEAR, OUTFIT, and BACK and persisted loadout survives reconnect/check-in cycles.
-- Unowned, wrong-slot, stale-version, forged-learner, and replay-mismatch mutations fail closed.
-- House projection renders the exact persisted five-slot loadout.
-- No Shop or production promotion is introduced.
+An ACTIVE variant must resolve all required assets and valid render metadata. `WEBM` requires a playable video asset plus poster/fallback. `LAYER` requires a transparent render asset. Preview must consume the same canonical renderer contract used by runtime consumers.
+
+## WISH boundary
+PNR-WISH may select/reference ACTIVE WARD variants and WARD sets while configuring banners. WISH must not create a parallel wearable catalog, redefine set membership, slot, render metadata, gender or rarity.
+
+WISH owns release phase, banner position, NEW/RERUN/SEASONAL semantics, probability, pity, duplicate/resonance and draw execution. Successful wearable rewards grant ownership through WARD authority.
+
+A WISH banner must fail validation/publish when a referenced WARD variant is DRAFT, ARCHIVED or render-invalid.
+## F1-SET boundary
+Set composition is intentionally outside F0. `PNR-WARD/F1-SET` owns set membership, collected/equipped completion and render override such as synthesized WEBM when all required pieces are equipped.
+
+## F2-LEARNER boundary
+Learner ownership, grant/revoke, equip/unequip, eight-slot loadout and avatar preview belong to F2. Owned is distinct from equipped.
+
+## F3-SESSION boundary
+F3 owns deterministic visit-bound candidate generation. For one `visitId`, Core resolves exactly three stable candidates from canonical learner ownership/loadout and policy version; TOS and TV consume the same set. Neither client randomizes locally.
+
+## BO F0 presentation
+The Founder-approved BO composition is a full-page catalog database/list. Selecting an item opens a right-side detail peek similar to a document side panel; on phone it becomes a near-full-height sheet while retaining list context behind it.
+
+The list surfaces thumbnail, item/name, item type + wearable kind, optional slot, gender, rarity stars, variants, lifecycle and collection. Detail provides Overview, Variants, Preview and Usage. Variant editing includes render mode, assets and transforms. Usage is read-only downstream reference visibility.
+
+## F0 permissions
+- `pinoria.ward.catalog.view`
+- `pinoria.ward.catalog.manage`
+- `pinoria.ward.catalog.publish`
+
+Manage edits draft content; publish controls activation/archive transitions. UI visibility never substitutes for Core authorization.
+## F0 acceptance criteria
+- BO can list/search/filter canonical wearable items and inspect usage without downstream mutation.
+- Authorized users can create/edit DRAFT items and variants, including item type, wearable kind, optional slot, gender, rarity stars, lifecycle and render metadata.
+- Publish fails closed for invalid/missing assets, invalid render mode metadata, archived parent, incompatible variant state or stale version.
+- Item slot is inherited by variants and cannot diverge per variant; Aura Back, Aura Ground and Path Mark must use `AURA_BACK`, `AURA_GROUND` and `PATH_MARK` respectively; Accessory has no slot.
+- WISH consumes WARD references and no longer acts as wearable-definition authority.
+- No learner ownership/loadout, set completion, session selection, Shop/economy or production promotion is introduced by F0.
 
 ## Platform Foundations Review
 ### F1 Domain authority
-`PNR-WARD` owns learner wearable possession and equipped loadout; existing Wish catalog definitions are referenced, not duplicated.
+WARD owns wearable item/variant identity and rendering; WISH only consumes references for distribution configuration.
 ### F2 Access and trust
-Core resolves authenticated staff, Center, learner, ownership, and slot compatibility; Team never writes D1 directly.
+Core authorizes BO catalog reads/mutations by stable permissions; Team never writes D1 directly.
 ### F3 Lifecycle and time
-Ownership is durable from explicit grant; loadout persists independently from Visit lifecycle and changes only through governed equip/unequip.
+DRAFT â†’ ACTIVE â†’ ARCHIVED is explicit and versioned; historical references remain resolvable.
 ### F4 Mutation safety
-Grant and equip mutations are idempotent, optimistic-version protected, and constraint-backed; duplicate ownership and stale writes fail safely.
+Writes are optimistic-version protected and fail closed on invalid state/assets/references.
 ### F5 Audit and provenance
-Every grant and loadout mutation records actor, learner, variant, slot/provenance, and request identity without unnecessary child-private data.
+Catalog create/edit/publish/archive mutations record actor, subject, before/after version and request identity.
 ### F6 Policy and configuration
-HEAD/HAIR, FACE, HEADWEAR, OUTFIT, and BACK are the canonical MVP slot taxonomy; seeded common-item selection and ordering are operational configuration, with no Shop/economy policy.
+Eight slots, gender enum and rarity 1..5 are canonical F0 metadata; Wish drop math is explicitly outside this authority.
 ### F7 Errors and observability
-Stable errors cover authorization, inactive learner, unavailable catalog ref, unowned item, wrong slot, stale version, duplicate grant, and replay mismatch.
+Stable failures cover invalid metadata, missing asset, stale version, forbidden permission, archived reference and downstream-in-use conflicts.
