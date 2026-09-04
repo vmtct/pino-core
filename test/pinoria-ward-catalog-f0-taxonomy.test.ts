@@ -10,10 +10,10 @@ const data=<T>(r:Awaited<ReturnType<typeof executeFounderRequest>>):T=>(r.body a
 const body=(key:string,itemType:string,wearableKind:string|null,slot:string|null)=>({key,displayName:key,descriptionText:"",itemType,wearableKind,slot,collectionKey:null,seasonKey:null,gender:"ALL",rarityStars:2,tags:[],metadata:{}});
 
 describe("PNR-WARD/F0 taxonomy",()=>{
-  it("supports aura channels and accessory without consuming the 5-slot loadout",async()=>{
+  it("supports eight wearable render slots plus slotless accessory",async()=>{
     for(const kind of ["AURA_BACK","AURA_GROUND","PATH_MARK"]){
-      const item=data<Item>(await call({method:"POST",path:"pinoria/ward/catalog/items",body:body(`f0-${kind.toLowerCase().replace("_","-")}`,"WEARABLE",kind,null)}));
-      expect(item).toMatchObject({itemType:"WEARABLE",wearableKind:kind,slot:null});
+      const item=data<Item>(await call({method:"POST",path:"pinoria/ward/catalog/items",body:body(`f0-${kind.toLowerCase().replace("_","-")}`,"WEARABLE",kind,kind)}));
+      expect(item).toMatchObject({itemType:"WEARABLE",wearableKind:kind,slot:kind});
     }
     const accessory=data<Item>(await call({method:"POST",path:"pinoria/ward/catalog/items",body:body("f0-accessory","ACCESSORY",null,null)}));
     expect(accessory).toMatchObject({itemType:"ACCESSORY",wearableKind:null,slot:null});

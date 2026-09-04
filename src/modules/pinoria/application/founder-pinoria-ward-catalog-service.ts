@@ -10,7 +10,7 @@ export type WardGender="ALL"|"FEMALE"|"MALE";
 export type WardRenderMode="LAYER"|"STANDALONE"|"WEBM";
 export type WardItemType="WEARABLE"|"ACCESSORY";
 export type WardWearableKind="STANDARD"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK";
-export type WardSlot="HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK";
+export type WardSlot="HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK";
 type JsonObject=Record<string,unknown>;
 
 export interface WardItemDraftInput{
@@ -121,8 +121,8 @@ function validateClassification(itemType:WardItemType,wearableKind:WardWearableK
   if(itemType==="ACCESSORY"){if(wearableKind!==null||slot!==null)invalid("ACCESSORY must not declare wearable kind or equip slot");return;}
   if(!wearableKind||!["STANDARD","AURA_BACK","AURA_GROUND","PATH_MARK"].includes(wearableKind))invalid("Wearable kind is invalid");
   if(wearableKind==="STANDARD"){
-    if(!slot||!["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"].includes(slot))invalid("STANDARD wearable requires a canonical equip slot");
-  }else if(slot!==null)invalid("Aura and path wearables must not consume a 5-slot loadout slot");
+    if(!slot||!["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"].includes(slot))invalid("STANDARD wearable requires one of the five body equip slots");
+   }else if(slot!==wearableKind)invalid("Aura and path wearable slot must match its render channel");
 }
 function validateVariant(input:WardVariantDraftInput|WardVariantEditInput){
   if("key" in input)validateKey(input.key,100);validateText(input.displayName,140,"Variant name");

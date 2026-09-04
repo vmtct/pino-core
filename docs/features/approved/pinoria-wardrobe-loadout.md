@@ -16,7 +16,7 @@ surfaces: pino-core, pino-team-os
 PNR-WARD is delivered as five ordered packets:
 1. `PNR-WARD/F0-CATALOG` â€” canonical wearable item + variant catalog and BO control plane.
 2. `PNR-WARD/F1-SET` â€” wearable-set membership, completion and synthesized render override.
-3. `PNR-WARD/F2-LEARNER` â€” learner ownership and five-slot loadout.
+3. `PNR-WARD/F2-LEARNER` â€” learner ownership and eight-slot loadout.
 4. `PNR-WARD/F3-SESSION` â€” deterministic three-choice visit-bound selection for TOS + TV.
 5. `PNR-WARD/F4-AUDIT` â€” immutable actor/mutation evidence and BO read plane.
 
@@ -27,7 +27,7 @@ Dependency order is F0 â†’ F1 â†’ F2 â†’ F3. F4 is cross-cutting 
 ### WearableItem
 Canonical fields include stable id/key/name, item type, wearable kind, optional canonical slot, description, collection/season/tags, gender compatibility, rarity stars, lifecycle status and default variant. Item type is `WEARABLE | ACCESSORY`. Wearable kind is `STANDARD | AURA_BACK | AURA_GROUND | PATH_MARK`; Accessory has no wearable kind.
 
-Only `STANDARD` wearables consume the five-slot loadout. Aura Back, Aura Ground, Path Mark and Accessory are non-slot catalog items. Canonical STANDARD slot taxonomy is exactly:
+Only `STANDARD` wearables consume the eight-slot loadout. Aura Back, Aura Ground, Path Mark and Accessory are non-slot catalog items. Canonical STANDARD slot taxonomy is exactly:
 - `HEAD/HAIR`
 - `FACE`
 - `HEADWEAR`
@@ -54,7 +54,7 @@ A WISH banner must fail validation/publish when a referenced WARD variant is DRA
 Set composition is intentionally outside F0. `PNR-WARD/F1-SET` owns set membership, collected/equipped completion and render override such as synthesized WEBM when all required pieces are equipped.
 
 ## F2-LEARNER boundary
-Learner ownership, grant/revoke, equip/unequip, five-slot loadout and avatar preview belong to F2. Owned is distinct from equipped.
+Learner ownership, grant/revoke, equip/unequip, eight-slot loadout and avatar preview belong to F2. Owned is distinct from equipped.
 
 ## F3-SESSION boundary
 F3 owns deterministic visit-bound candidate generation. For one `visitId`, Core resolves exactly three stable candidates from canonical learner ownership/loadout and policy version; TOS and TV consume the same set. Neither client randomizes locally.
@@ -74,7 +74,7 @@ Manage edits draft content; publish controls activation/archive transitions. UI 
 - BO can list/search/filter canonical wearable items and inspect usage without downstream mutation.
 - Authorized users can create/edit DRAFT items and variants, including item type, wearable kind, optional slot, gender, rarity stars, lifecycle and render metadata.
 - Publish fails closed for invalid/missing assets, invalid render mode metadata, archived parent, incompatible variant state or stale version.
-- STANDARD item slot is inherited by variants and cannot diverge per variant; Aura/Path/Accessory items must not consume a five-slot loadout slot.
+- STANDARD item slot is inherited by variants and cannot diverge per variant; Aura/Path/Accessory items must not consume a eight-slot loadout slot.
 - WISH consumes WARD references and no longer acts as wearable-definition authority.
 - No learner ownership/loadout, set completion, session selection, Shop/economy or production promotion is introduced by F0.
 
@@ -90,6 +90,6 @@ Writes are optimistic-version protected and fail closed on invalid state/assets/
 ### F5 Audit and provenance
 Catalog create/edit/publish/archive mutations record actor, subject, before/after version and request identity.
 ### F6 Policy and configuration
-Five slots, gender enum and rarity 1..5 are canonical F0 metadata; Wish drop math is explicitly outside this authority.
+Eight slots, gender enum and rarity 1..5 are canonical F0 metadata; Wish drop math is explicitly outside this authority.
 ### F7 Errors and observability
 Stable failures cover invalid metadata, missing asset, stale version, forbidden permission, archived reference and downstream-in-use conflicts.

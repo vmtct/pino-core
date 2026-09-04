@@ -22,7 +22,7 @@ Implement in order:
 This handoff authorizes F0 implementation now. Later packets must not be pulled into F0 for convenience.
 ## F0 Core scope
 - make WARD the wearable item/variant catalog authority;
-- preserve the canonical five-slot taxonomy for STANDARD wearables while adding non-slot Aura Back, Aura Ground, Path Mark and Accessory catalog classes;
+- preserve the canonical eight-slot taxonomy for STANDARD wearables while adding non-slot Aura Back, Aura Ground, Path Mark and Accessory catalog classes;
 - add/normalize item metadata for `gender=ALL|FEMALE|MALE` and `rarityStars=1..5`;
 - add/normalize variant render mode `LAYER|STANDALONE|WEBM` plus render metadata and asset revision evidence;
 - expose BO-safe list/detail/create/edit/publish/archive contracts;
@@ -90,7 +90,7 @@ Create/edit/publish/archive are optimistic-version protected. Publish validates 
 Record actor, action, subject item/variant, before/after version/status, request identity and relevant validation outcome without unnecessary learner data.
 
 ## Policy and configuration implications
-Canonical F0 metadata includes item type `WEARABLE|ACCESSORY`, wearable kind `STANDARD|AURA_BACK|AURA_GROUND|PATH_MARK`, five slots only for STANDARD wearables, gender `ALL|FEMALE|MALE`, rarityStars `1..5`, lifecycle and render mode. WISH probability/pity remains separate policy.
+Canonical F0 metadata includes item type `WEARABLE|ACCESSORY`, wearable kind `STANDARD|AURA_BACK|AURA_GROUND|PATH_MARK`, eight slots only for STANDARD wearables, gender `ALL|FEMALE|MALE`, rarityStars `1..5`, lifecycle and render mode. WISH probability/pity remains separate policy.
 ## Errors and operational failure
 Return stable domain failures for invalid metadata, missing/invalid assets, forbidden permission, stale version, archived parent/reference, duplicate key and downstream-in-use conflict. Do not silently downgrade publish failures to draft success.
 
