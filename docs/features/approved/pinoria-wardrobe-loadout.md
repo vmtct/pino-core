@@ -96,3 +96,23 @@ Catalog create/edit/publish/archive mutations record actor, subject, before/afte
 Eight slots, gender enum and rarity 1..5 are canonical F0 metadata; Wish drop math is explicitly outside this authority.
 ### F7 Errors and observability
 Stable failures cover invalid metadata, missing asset, stale version, forbidden permission, archived reference and downstream-in-use conflicts.
+
+## F1-SET authority
+`PNR-WARD/F1-SET` is intentionally small. A Ward set defines only:
+- stable set identity and lifecycle;
+- which ACTIVE F0 wearable variants are members;
+- one optional synthesized WEBM asset for the completed visual.
+
+F1 does not duplicate item or variant metadata. Gender, rarity, slot, layer order, transforms, collection/season, rendition metadata and asset metadata remain F0 authority.
+
+### Member semantics
+Set membership references canonical F0 `variantId`. Member order is presentation-only in BO and does not redefine F0 layer order. The fallback preview is always resolved by the canonical renderer stacking the member variants using their F0 render contracts.
+### Synthesized WEBM
+A set may reference exactly one synthesized WEBM asset. BO supports either selecting an existing WEBM from the authorized R2 asset inventory or uploading a new WEBM through the platform media flow.
+
+There is no separate poster/fallback asset in F1. When WEBM is unavailable, unsupported or intentionally bypassed, the renderer falls back to the stacked member layers resolved from F0.
+
+F1 stores only the WEBM asset reference needed to resolve the file. R2/media provenance, checksum, MIME validation and upload lifecycle remain platform media concerns rather than duplicated Set metadata.
+
+### Completion boundary
+F1 defines membership but does not own learner state. `COLLECTED_SET` and `EQUIPPED_SET` are derived later by F2 from learner ownership/loadout against F1 membership. F1 itself does not persist learner completion state.
