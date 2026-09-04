@@ -1,17 +1,12 @@
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { findCodexInvocationViolations } from "./lib/codex-audit-boundary.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const allowedInvoker = "scripts/independent-pre-main-audit.mjs";
 const scanRoots = ["scripts", "ops", "tools", ".github"];
 const executableExtensions = new Set([".mjs", ".js", ".cjs", ".ts", ".tsx", ".ps1", ".sh", ".yml", ".yaml", ".json"]);
-const invocationPatterns = [
-  { name: "Codex npm package", regex: /@openai\/codex/i },
-  { name: "Codex CLI execution", regex: /^\s*(?:&\s*)?codex(?:\.exe)?\s+(?:exec|review|run)\b/im },
-  { name: "Codex child process", regex: /(?:spawn|spawnSync|execFile|execFileSync|spawnCaptured)\s*\([^\n]*["'`]codex(?:\.exe)?["'`]/i },
-  { name: "PowerShell Codex execution", regex: /&\s*codex(?:\.exe)?\b/i },
-];
 
 const violations = [];
 for (const file of ["package.json"]) inspect(join(root, file));
@@ -34,8 +29,8 @@ function inspect(path) {
   const extension = relativePath.slice(relativePath.lastIndexOf("."));
   if (!executableExtensions.has(extension)) return;
   const content = readFileSync(path, "utf8");
-  for (const pattern of invocationPatterns) {
-    if (pattern.regex.test(content)) violations.push(`${relativePath}: ${pattern.name} is outside PRE-MAIN audit scope`);
+  for (const violation of findCodexInvocationViolations(relativePath, content)) {
+    violations.push(`${relativePath}: ${violation}`);
   }
 }
 

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { findCodexInvocationViolations } from "./lib/codex-audit-boundary.mjs";
 import {
   buildAuditPrompt,
   buildDurableHoldStatus,
@@ -95,6 +96,20 @@ test("native Codex review JSON produces bounded PASS/HOLD without trusting embed
   assert.throws(() => parseAuditResult(`example source\n${JSON.stringify(clean)}`), /malformed|explicit PASS\/HOLD/);
 });
 
+test("structured PASS cannot override aggregate textual P0/P1 counts", () => {
+  for (const finding of ["Two P1 findings remain", "3 P0 blockers remain", "P1 findings: 2"]) {
+    assert.throws(
+      () => parseAuditResult(`${finding}\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"clean"}`),
+      /contradicts textual P0\/P1|under-reports textual P0\/P1/,
+      finding,
+    );
+  }
+  assert.deepEqual(
+    parseAuditResult('Two P1 findings remain\nAUDIT_RESULT_JSON: {"verdict":"HOLD","p0":0,"p1":2,"summary":"hold"}'),
+    { verdict: "HOLD", p0: 0, p1: 2, summary: "hold" },
+  );
+});
+
 test("structured PASS cannot override textual P0/P1 findings", () => {
   for (const finding of [
     '- [P1] auth bypass remains',
@@ -129,7 +144,7 @@ test("structured PASS cannot override textual P0/P1 findings", () => {
 
 test("audit result parser ignores source markers and accepts native Codex review findings", () => {
   const transcript = 'tool output\nAUDIT_RESULT_JSON: {"verdict":"PASS|HOLD","p0":0,"p1":0,"summary":"template"}\ncodex\nThree P1 issues remain.\n- [P1] first\n- [P1] second';
-  assert.deepEqual(parseAuditResult(transcript), { verdict: "HOLD", p0: 0, p1: 2, summary: "Three P1 issues remain." });
+  assert.deepEqual(parseAuditResult(transcript), { verdict: "HOLD", p0: 0, p1: 3, summary: "Three P1 issues remain." });
   assert.deepEqual(parseAuditResult('tool output\ncodex\nNo findings.'), { verdict: "PASS", p0: 0, p1: 0, summary: "No findings." });
   assert.throws(() => parseAuditResult('tool output\nAUDIT_RESULT_JSON: {"verdict":"PASS","p0":0,"p1":0,"summary":"source"}\ncodex\nreview completed'), /malformed|explicit PASS\/HOLD/);
 });
@@ -412,6 +427,14 @@ test("Codex launcher avoids Windows .cmd shell execution", () => {
   assert.deepEqual(resolveCodexLauncher({ platform: "win32", nodeExecPath: "C:/node/node.exe", npxCliPath: "C:/node/node_modules/npm/bin/npx-cli.js" }), { executable: "C:/node/node.exe", prefixArgs: ["C:/node/node_modules/npm/bin/npx-cli.js"] });
   assert.deepEqual(resolveCodexLauncher({ platform: "linux", nodeExecPath: "/usr/bin/node", npxCliPath: null }), { executable: "npx", prefixArgs: [] });
   assert.throws(() => resolveCodexLauncher({ platform: "win32", nodeExecPath: "C:/node/node.exe", npxCliPath: null }), /requires direct node/);
+});
+
+test("Codex boundary verifier catches package, PowerShell, and dynamic child-process execution", () => {
+  const packageJson = JSON.stringify({ scripts: { build: "codex exec --ephemeral -" } });
+  assert.ok(findCodexInvocationViolations("package.json", packageJson).length > 0);
+  assert.ok(findCodexInvocationViolations("tools/build.ps1", "Start-Process codex -ArgumentList 'exec','-'").length > 0);
+  assert.ok(findCodexInvocationViolations("scripts/build.mjs", 'import { spawn } from "node:child_process"; const command = "codex"; spawn(command, ["exec"]);').length > 0);
+  assert.deepEqual(findCodexInvocationViolations("scripts/safe.mjs", 'console.error("Codex is reviewer-only policy text");'), []);
 });
 
 test("configured canonical authority paths fail closed when an object is missing", () => {
