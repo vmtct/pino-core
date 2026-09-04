@@ -27,12 +27,15 @@ Dependency order is F0 â†’ F1 â†’ F2 â†’ F3. F4 is cross-cutting 
 ### WearableItem
 Canonical fields include stable id/key/name, item type, wearable kind, optional canonical slot, description, collection/season/tags, gender compatibility, rarity stars, lifecycle status and default variant. Item type is `WEARABLE | ACCESSORY`. Wearable kind is `STANDARD | AURA_BACK | AURA_GROUND | PATH_MARK`; Accessory has no wearable kind.
 
-Only `STANDARD` wearables consume the eight-slot loadout. Aura Back, Aura Ground, Path Mark and Accessory are non-slot catalog items. Canonical STANDARD slot taxonomy is exactly:
+Every `WEARABLE` consumes exactly one canonical visual-loadout slot. `STANDARD` uses the five body slots; Aura Back, Aura Ground and Path Mark use their matching dedicated slots. `ACCESSORY` is the only non-slot catalog item. Canonical eight-slot taxonomy is exactly:
 - `HEAD/HAIR`
 - `FACE`
 - `HEADWEAR`
 - `OUTFIT`
 - `BACK`
+- `AURA_BACK`
+- `AURA_GROUND`
+- `PATH_MARK`
 
 Gender compatibility is `ALL | FEMALE | MALE` for v1. Rarity is an integer `1..5` and is descriptive catalog metadata; WISH owns probability, pity and drop semantics independently.
 
@@ -74,7 +77,7 @@ Manage edits draft content; publish controls activation/archive transitions. UI 
 - BO can list/search/filter canonical wearable items and inspect usage without downstream mutation.
 - Authorized users can create/edit DRAFT items and variants, including item type, wearable kind, optional slot, gender, rarity stars, lifecycle and render metadata.
 - Publish fails closed for invalid/missing assets, invalid render mode metadata, archived parent, incompatible variant state or stale version.
-- STANDARD item slot is inherited by variants and cannot diverge per variant; Aura/Path/Accessory items must not consume a eight-slot loadout slot.
+- Item slot is inherited by variants and cannot diverge per variant; Aura Back, Aura Ground and Path Mark must use `AURA_BACK`, `AURA_GROUND` and `PATH_MARK` respectively; Accessory has no slot.
 - WISH consumes WARD references and no longer acts as wearable-definition authority.
 - No learner ownership/loadout, set completion, session selection, Shop/economy or production promotion is introduced by F0.
 
