@@ -25,9 +25,9 @@ Dependency order is F0 â†’ F1 â†’ F2 â†’ F3. F4 is cross-cutting 
 `PNR-WARD/F0-CATALOG` is the sole authority for what a Pinoria wearable is and how a wearable variant renders. WISH, SET, learner inventory and House projection reference WARD IDs; they do not redefine wearable identity or render metadata.
 
 ### WearableItem
-Canonical fields include stable id/key/name, description, canonical slot, collection/season/tags, gender compatibility, rarity stars, lifecycle status and default variant.
+Canonical fields include stable id/key/name, item type, wearable kind, optional canonical slot, description, collection/season/tags, gender compatibility, rarity stars, lifecycle status and default variant. Item type is `WEARABLE | ACCESSORY`. Wearable kind is `STANDARD | AURA_BACK | AURA_GROUND | PATH_MARK`; Accessory has no wearable kind.
 
-Canonical slot taxonomy is exactly:
+Only `STANDARD` wearables consume the five-slot loadout. Aura Back, Aura Ground, Path Mark and Accessory are non-slot catalog items. Canonical STANDARD slot taxonomy is exactly:
 - `HEAD/HAIR`
 - `FACE`
 - `HEADWEAR`
@@ -62,7 +62,7 @@ F3 owns deterministic visit-bound candidate generation. For one `visitId`, Core 
 ## BO F0 presentation
 The Founder-approved BO composition is a full-page catalog database/list. Selecting an item opens a right-side detail peek similar to a document side panel; on phone it becomes a near-full-height sheet while retaining list context behind it.
 
-The list surfaces thumbnail, item/name, slot, gender, rarity stars, variants, lifecycle and collection. Detail provides Overview, Variants, Preview and Usage. Variant editing includes render mode, assets and transforms. Usage is read-only downstream reference visibility.
+The list surfaces thumbnail, item/name, item type + wearable kind, optional slot, gender, rarity stars, variants, lifecycle and collection. Detail provides Overview, Variants, Preview and Usage. Variant editing includes render mode, assets and transforms. Usage is read-only downstream reference visibility.
 
 ## F0 permissions
 - `pinoria.ward.catalog.view`
@@ -72,9 +72,9 @@ The list surfaces thumbnail, item/name, slot, gender, rarity stars, variants, li
 Manage edits draft content; publish controls activation/archive transitions. UI visibility never substitutes for Core authorization.
 ## F0 acceptance criteria
 - BO can list/search/filter canonical wearable items and inspect usage without downstream mutation.
-- Authorized users can create/edit DRAFT items and variants, including slot, gender, rarity stars, lifecycle and render metadata.
+- Authorized users can create/edit DRAFT items and variants, including item type, wearable kind, optional slot, gender, rarity stars, lifecycle and render metadata.
 - Publish fails closed for invalid/missing assets, invalid render mode metadata, archived parent, incompatible variant state or stale version.
-- Item slot is inherited by variants and cannot diverge per variant.
+- STANDARD item slot is inherited by variants and cannot diverge per variant; Aura/Path/Accessory items must not consume a five-slot loadout slot.
 - WISH consumes WARD references and no longer acts as wearable-definition authority.
 - No learner ownership/loadout, set completion, session selection, Shop/economy or production promotion is introduced by F0.
 

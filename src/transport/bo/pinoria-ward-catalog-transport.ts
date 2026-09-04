@@ -1,7 +1,7 @@
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
-import {FounderPinoriaWardCatalogService,type WardCatalogStatus,type WardGender,type WardRenderMode,type WardSlot} from "../../modules/pinoria/application/founder-pinoria-ward-catalog-service";
+import {FounderPinoriaWardCatalogService,type WardCatalogStatus,type WardGender,type WardItemType,type WardRenderMode,type WardSlot,type WardWearableKind} from "../../modules/pinoria/application/founder-pinoria-ward-catalog-service";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
@@ -42,8 +42,8 @@ export async function dispatchPinoriaWardCatalogTransport(env:Env,context:Reques
   }
   return null;
 }
-function itemDraft(body:Record<string,unknown>){return{key:string(body.key),displayName:string(body.displayName),descriptionText:text(body.descriptionText),slot:slot(body.slot),collectionKey:nullable(body.collectionKey),seasonKey:nullable(body.seasonKey),gender:gender(body.gender),rarityStars:stars(body.rarityStars),tags:strings(body.tags),metadata:optionalObject(body.metadata)};}
-function itemEdit(body:Record<string,unknown>,status:WardCatalogStatus){return{displayName:string(body.displayName),descriptionText:text(body.descriptionText),slot:slot(body.slot),collectionKey:nullable(body.collectionKey),seasonKey:nullable(body.seasonKey),gender:gender(body.gender),rarityStars:stars(body.rarityStars),tags:strings(body.tags),metadata:optionalObject(body.metadata),status,defaultVariantId:body.defaultVariantId==null?null:id<"pinoria_wearable_variant">(body.defaultVariantId)};}
+function itemDraft(body:Record<string,unknown>){return{key:string(body.key),displayName:string(body.displayName),descriptionText:text(body.descriptionText),itemType:itemType(body.itemType),wearableKind:wearableKind(body.wearableKind),slot:slot(body.slot),collectionKey:nullable(body.collectionKey),seasonKey:nullable(body.seasonKey),gender:gender(body.gender),rarityStars:stars(body.rarityStars),tags:strings(body.tags),metadata:optionalObject(body.metadata)};}
+function itemEdit(body:Record<string,unknown>,status:WardCatalogStatus){return{displayName:string(body.displayName),descriptionText:text(body.descriptionText),itemType:itemType(body.itemType),wearableKind:wearableKind(body.wearableKind),slot:slot(body.slot),collectionKey:nullable(body.collectionKey),seasonKey:nullable(body.seasonKey),gender:gender(body.gender),rarityStars:stars(body.rarityStars),tags:strings(body.tags),metadata:optionalObject(body.metadata),status,defaultVariantId:body.defaultVariantId==null?null:id<"pinoria_wearable_variant">(body.defaultVariantId)};}
 function variantDraft(body:Record<string,unknown>){return{key:string(body.key),wearableId:id<"pinoria_wearable_item">(body.wearableId),displayName:string(body.displayName),renderMode:renderMode(body.renderMode),assetKey:nullable(body.assetKey),posterAssetKey:nullable(body.posterAssetKey),renderMetadata:optionalObject(body.renderMetadata),assetRevision:nullable(body.assetRevision),assetChecksum:nullable(body.assetChecksum),metadata:optionalObject(body.metadata)};}
 function variantEdit(body:Record<string,unknown>,status:WardCatalogStatus){return{displayName:string(body.displayName),renderMode:renderMode(body.renderMode),assetKey:nullable(body.assetKey),posterAssetKey:nullable(body.posterAssetKey),renderMetadata:optionalObject(body.renderMetadata),assetRevision:nullable(body.assetRevision),assetChecksum:nullable(body.assetChecksum),metadata:optionalObject(body.metadata),status};}
 
@@ -56,7 +56,9 @@ function nullable(value:unknown):string|null{if(value===undefined||value===null|
 function integer(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<1)invalid("Positive integer is required");return Number(value);}
 function stars(value:unknown):number{const result=integer(value);if(result>5)invalid("Rarity stars must be 1..5");return result;}
 function strings(value:unknown):string[]{if(value===undefined)return[];if(!Array.isArray(value)||value.some(entry=>typeof entry!=="string"||!entry.trim()))invalid("String array is invalid");return value.map(entry=>(entry as string).trim());}
-function slot(value:unknown):WardSlot{const result=string(value);if(!["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"].includes(result))invalid("Wearable slot is invalid");return result as WardSlot;}
+function slot(value:unknown):WardSlot|null{if(value===undefined||value===null||value==="")return null;const result=string(value);if(!["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"].includes(result))invalid("Wearable slot is invalid");return result as WardSlot;}
+function itemType(value:unknown):WardItemType{const result=string(value);if(!["WEARABLE","ACCESSORY"].includes(result))invalid("Ward item type is invalid");return result as WardItemType;}
+function wearableKind(value:unknown):WardWearableKind|null{if(value===undefined||value===null||value==="")return null;const result=string(value);if(!["STANDARD","AURA_BACK","AURA_GROUND","PATH_MARK"].includes(result))invalid("Wearable kind is invalid");return result as WardWearableKind;}
 function gender(value:unknown):WardGender{const result=string(value);if(!["ALL","FEMALE","MALE"].includes(result))invalid("Wearable gender is invalid");return result as WardGender;}
 function renderMode(value:unknown):WardRenderMode{const result=string(value);if(!["LAYER","STANDALONE","WEBM"].includes(result))invalid("Render mode is invalid");return result as WardRenderMode;}
 function catalogStatus(value:unknown):WardCatalogStatus{const result=string(value);if(!["DRAFT","ACTIVE","ARCHIVED"].includes(result))invalid("Catalog status is invalid");return result as WardCatalogStatus;}

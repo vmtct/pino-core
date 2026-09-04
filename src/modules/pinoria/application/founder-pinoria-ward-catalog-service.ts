@@ -8,11 +8,13 @@ import {createCanonicalId,type CanonicalId} from "../../../platform/ids/canonica
 export type WardCatalogStatus="DRAFT"|"ACTIVE"|"ARCHIVED";
 export type WardGender="ALL"|"FEMALE"|"MALE";
 export type WardRenderMode="LAYER"|"STANDALONE"|"WEBM";
+export type WardItemType="WEARABLE"|"ACCESSORY";
+export type WardWearableKind="STANDARD"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK";
 export type WardSlot="HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK";
 type JsonObject=Record<string,unknown>;
 
 export interface WardItemDraftInput{
-  key:string;displayName:string;descriptionText:string;slot:WardSlot;collectionKey:string|null;
+  key:string;displayName:string;descriptionText:string;itemType:WardItemType;wearableKind:WardWearableKind|null;slot:WardSlot|null;collectionKey:string|null;
   seasonKey:string|null;gender:WardGender;rarityStars:number;tags:string[];metadata?:JsonObject|undefined;
 }
 export interface WardItemEditInput extends Omit<WardItemDraftInput,"key">{
@@ -27,7 +29,7 @@ export interface WardVariantEditInput extends Omit<WardVariantDraftInput,"key"|"
   status:WardCatalogStatus;
 }
 
-type ItemRow={id:string;key:string;displayName:string;descriptionText:string;slot:WardSlot;collectionKey:string|null;seasonKey:string|null;gender:WardGender;rarityStars:number;tagsJson:string;status:WardCatalogStatus;version:number;defaultVariantId:string|null;metadataJson:string;variantCount:number;wishBannerCount:number;ownerCount:number};
+type ItemRow={id:string;key:string;displayName:string;descriptionText:string;itemType:WardItemType;wearableKind:WardWearableKind|null;slot:WardSlot|null;collectionKey:string|null;seasonKey:string|null;gender:WardGender;rarityStars:number;tagsJson:string;status:WardCatalogStatus;version:number;defaultVariantId:string|null;metadataJson:string;variantCount:number;wishBannerCount:number;ownerCount:number};
 type VariantRow={id:string;wearableId:string;key:string;displayName:string;renderMode:WardRenderMode;assetKey:string|null;posterAssetKey:string|null;renderMetadataJson:string;assetRevision:string|null;assetChecksum:string|null;metadataJson:string;status:WardCatalogStatus;version:number};
 
 export class FounderPinoriaWardCatalogService{
@@ -35,22 +37,22 @@ export class FounderPinoriaWardCatalogService{
 
   async catalog(){
     const [items,variants]=await Promise.all([
-      this.db.prepare(`SELECT w.id,w.wearable_key key,w.display_name displayName,w.description_text descriptionText,w.slot,w.collection_key collectionKey,w.season_key seasonKey,w.gender,w.rarity_stars rarityStars,w.tags_json tagsJson,w.status,w.version,w.default_variant_id defaultVariantId,w.metadata_json metadataJson,(SELECT COUNT(*) FROM pinoria_wearable_variants v WHERE v.wearable_id=w.id) variantCount,(SELECT COUNT(DISTINCT p.banner_id) FROM pinoria_wish_banner_pool_entries p WHERE p.wearable_id=w.id) wishBannerCount,(SELECT COUNT(DISTINCT o.student_profile_id) FROM (SELECT student_profile_id,variant_id FROM pinoria_student_wearable_variants UNION ALL SELECT student_profile_id,variant_id FROM pinoria_manual_wearable_variant_grants) o JOIN pinoria_wearable_variants ov ON ov.id=o.variant_id WHERE ov.wearable_id=w.id) ownerCount FROM pinoria_wearable_items w ORDER BY CASE w.status WHEN 'ACTIVE' THEN 0 WHEN 'DRAFT' THEN 1 ELSE 2 END,w.display_name,w.id`).all<ItemRow>(),
+      this.db.prepare(`SELECT w.id,w.wearable_key key,w.display_name displayName,w.description_text descriptionText,w.item_type itemType,w.wearable_kind wearableKind,w.slot,w.collection_key collectionKey,w.season_key seasonKey,w.gender,w.rarity_stars rarityStars,w.tags_json tagsJson,w.status,w.version,w.default_variant_id defaultVariantId,w.metadata_json metadataJson,(SELECT COUNT(*) FROM pinoria_wearable_variants v WHERE v.wearable_id=w.id) variantCount,(SELECT COUNT(DISTINCT p.banner_id) FROM pinoria_wish_banner_pool_entries p WHERE p.wearable_id=w.id) wishBannerCount,(SELECT COUNT(DISTINCT o.student_profile_id) FROM (SELECT student_profile_id,variant_id FROM pinoria_student_wearable_variants UNION ALL SELECT student_profile_id,variant_id FROM pinoria_manual_wearable_variant_grants) o JOIN pinoria_wearable_variants ov ON ov.id=o.variant_id WHERE ov.wearable_id=w.id) ownerCount FROM pinoria_wearable_items w ORDER BY CASE w.status WHEN 'ACTIVE' THEN 0 WHEN 'DRAFT' THEN 1 ELSE 2 END,w.display_name,w.id`).all<ItemRow>(),
       this.db.prepare(`SELECT id,wearable_id wearableId,variant_key key,display_name displayName,render_mode renderMode,asset_key assetKey,poster_asset_key posterAssetKey,render_metadata_json renderMetadataJson,asset_revision assetRevision,asset_checksum assetChecksum,metadata_json metadataJson,status,version FROM pinoria_wearable_variants ORDER BY wearable_id,display_name,id`).all<VariantRow>(),
     ]);
     return{items:items.results.map(projectItem),variants:variants.results.map(projectVariant)};
   }
   async createItem(context:RequestContext,input:WardItemDraftInput){
     validateItem(input);const id=createCanonicalId<"pinoria_wearable_item">(),at=this.clock().toISOString();
-    const write=this.db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,metadata_json,status,created_at,updated_at,version,description_text,collection_key,season_key,gender,rarity_stars,tags_json,default_variant_id) VALUES(?,?,?,?, 'COMMON',NULL,?,'DRAFT',?,?,1,?,?,?,?,?,?,NULL)`).bind(id,input.key,input.displayName,input.slot,metadataJson(input.metadata),at,at,input.descriptionText,input.collectionKey,input.seasonKey,input.gender,input.rarityStars,JSON.stringify(input.tags));
-    await this.commit(context,"PINORIA_WARD_CATALOG_ITEM_CREATED","pinoria_wearable_item",id,write,{key:input.key,slot:input.slot,gender:input.gender,rarityStars:input.rarityStars});
+    const write=this.db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,item_type,wearable_kind,slot,rarity,set_id,metadata_json,status,created_at,updated_at,version,description_text,collection_key,season_key,gender,rarity_stars,tags_json,default_variant_id) VALUES(?,?,?,?,?,?, 'COMMON',NULL,?,'DRAFT',?,?,1,?,?,?,?,?,?,NULL)`).bind(id,input.key,input.displayName,input.itemType,input.wearableKind,input.slot,metadataJson(input.metadata),at,at,input.descriptionText,input.collectionKey,input.seasonKey,input.gender,input.rarityStars,JSON.stringify(input.tags));
+    await this.commit(context,"PINORIA_WARD_CATALOG_ITEM_CREATED","pinoria_wearable_item",id,write,{key:input.key,itemType:input.itemType,wearableKind:input.wearableKind,slot:input.slot,gender:input.gender,rarityStars:input.rarityStars});
     return this.item(id);
   }
 
   async updateItem(context:RequestContext,id:CanonicalId<"pinoria_wearable_item">,expectedVersion:number,input:WardItemEditInput){
     validateItem(input);validateStatus(input.status);const current=await this.item(id);validateTransition(current.status,input.status);if(input.status==="ACTIVE"&&!input.defaultVariantId)invalid("ACTIVE wearable requires a default ACTIVE variant");if(input.defaultVariantId)await this.requireVariantForItem(input.defaultVariantId,id,input.status==="ACTIVE");
-    const at=this.clock().toISOString(),write=this.db.prepare(`UPDATE pinoria_wearable_items SET display_name=?,description_text=?,slot=?,collection_key=?,season_key=?,gender=?,rarity_stars=?,tags_json=?,default_variant_id=?,metadata_json=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status<>'ARCHIVED'`).bind(input.displayName,input.descriptionText,input.slot,input.collectionKey,input.seasonKey,input.gender,input.rarityStars,JSON.stringify(input.tags),input.defaultVariantId,metadataJson(input.metadata),input.status,at,id,expectedVersion);
-    await this.commitVersioned(context,"PINORIA_WARD_CATALOG_ITEM_EDITED","pinoria_wearable_item",id,write,expectedVersion,{status:input.status,slot:input.slot,gender:input.gender,rarityStars:input.rarityStars});
+    const at=this.clock().toISOString(),write=this.db.prepare(`UPDATE pinoria_wearable_items SET display_name=?,description_text=?,item_type=?,wearable_kind=?,slot=?,collection_key=?,season_key=?,gender=?,rarity_stars=?,tags_json=?,default_variant_id=?,metadata_json=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status<>'ARCHIVED'`).bind(input.displayName,input.descriptionText,input.itemType,input.wearableKind,input.slot,input.collectionKey,input.seasonKey,input.gender,input.rarityStars,JSON.stringify(input.tags),input.defaultVariantId,metadataJson(input.metadata),input.status,at,id,expectedVersion);
+    await this.commitVersioned(context,"PINORIA_WARD_CATALOG_ITEM_EDITED","pinoria_wearable_item",id,write,expectedVersion,{status:input.status,itemType:input.itemType,wearableKind:input.wearableKind,slot:input.slot,gender:input.gender,rarityStars:input.rarityStars});
     return this.item(id);
   }
   async createVariant(context:RequestContext,input:WardVariantDraftInput){
@@ -67,7 +69,7 @@ export class FounderPinoriaWardCatalogService{
     return this.variant(id);
   }
   private async item(id:CanonicalId<"pinoria_wearable_item">){
-    const row=await this.db.prepare(`SELECT w.id,w.wearable_key key,w.display_name displayName,w.description_text descriptionText,w.slot,w.collection_key collectionKey,w.season_key seasonKey,w.gender,w.rarity_stars rarityStars,w.tags_json tagsJson,w.status,w.version,w.default_variant_id defaultVariantId,w.metadata_json metadataJson,(SELECT COUNT(*) FROM pinoria_wearable_variants v WHERE v.wearable_id=w.id) variantCount,(SELECT COUNT(DISTINCT p.banner_id) FROM pinoria_wish_banner_pool_entries p WHERE p.wearable_id=w.id) wishBannerCount,(SELECT COUNT(DISTINCT o.student_profile_id) FROM (SELECT student_profile_id,variant_id FROM pinoria_student_wearable_variants UNION ALL SELECT student_profile_id,variant_id FROM pinoria_manual_wearable_variant_grants) o JOIN pinoria_wearable_variants ov ON ov.id=o.variant_id WHERE ov.wearable_id=w.id) ownerCount FROM pinoria_wearable_items w WHERE w.id=?`).bind(id).first<ItemRow>();
+    const row=await this.db.prepare(`SELECT w.id,w.wearable_key key,w.display_name displayName,w.description_text descriptionText,w.item_type itemType,w.wearable_kind wearableKind,w.slot,w.collection_key collectionKey,w.season_key seasonKey,w.gender,w.rarity_stars rarityStars,w.tags_json tagsJson,w.status,w.version,w.default_variant_id defaultVariantId,w.metadata_json metadataJson,(SELECT COUNT(*) FROM pinoria_wearable_variants v WHERE v.wearable_id=w.id) variantCount,(SELECT COUNT(DISTINCT p.banner_id) FROM pinoria_wish_banner_pool_entries p WHERE p.wearable_id=w.id) wishBannerCount,(SELECT COUNT(DISTINCT o.student_profile_id) FROM (SELECT student_profile_id,variant_id FROM pinoria_student_wearable_variants UNION ALL SELECT student_profile_id,variant_id FROM pinoria_manual_wearable_variant_grants) o JOIN pinoria_wearable_variants ov ON ov.id=o.variant_id WHERE ov.wearable_id=w.id) ownerCount FROM pinoria_wearable_items w WHERE w.id=?`).bind(id).first<ItemRow>();
     if(!row)notFound();return projectItem(row);
   }
   private async variant(id:CanonicalId<"pinoria_wearable_variant">){
@@ -107,12 +109,20 @@ function projectVariant(row:VariantRow){
 function validateItem(input:WardItemDraftInput|WardItemEditInput){
   if("key" in input)validateKey(input.key,120);validateText(input.displayName,140,"Wearable name");
   validateContent(input.descriptionText,4000,"Wearable description");
-  if(!["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"].includes(input.slot))invalid("Wearable slot is invalid");
+  validateClassification(input.itemType,input.wearableKind,input.slot);
   if(!["ALL","FEMALE","MALE"].includes(input.gender))invalid("Wearable gender is invalid");
   if(!Number.isSafeInteger(input.rarityStars)||input.rarityStars<1||input.rarityStars>5)invalid("Wearable rarityStars must be 1..5");
   validateOptionalKey(input.collectionKey,120,"Collection key");validateOptionalKey(input.seasonKey,120,"Season key");
   if(!Array.isArray(input.tags)||input.tags.length>32||input.tags.some(tag=>typeof tag!=="string"||!tag.trim()||tag.length>80))invalid("Wearable tags are invalid");
   metadataJson(input.metadata);
+}
+function validateClassification(itemType:WardItemType,wearableKind:WardWearableKind|null,slot:WardSlot|null){
+  if(!["WEARABLE","ACCESSORY"].includes(itemType))invalid("Ward item type is invalid");
+  if(itemType==="ACCESSORY"){if(wearableKind!==null||slot!==null)invalid("ACCESSORY must not declare wearable kind or equip slot");return;}
+  if(!wearableKind||!["STANDARD","AURA_BACK","AURA_GROUND","PATH_MARK"].includes(wearableKind))invalid("Wearable kind is invalid");
+  if(wearableKind==="STANDARD"){
+    if(!slot||!["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"].includes(slot))invalid("STANDARD wearable requires a canonical equip slot");
+  }else if(slot!==null)invalid("Aura and path wearables must not consume a 5-slot loadout slot");
 }
 function validateVariant(input:WardVariantDraftInput|WardVariantEditInput){
   if("key" in input)validateKey(input.key,100);validateText(input.displayName,140,"Variant name");
