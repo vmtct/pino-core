@@ -70,26 +70,19 @@ The approved workspace is desktop-first split view with responsive stacking:
 - active Path/Subscription cards with Service Unit balance;
 - current Class/Enrollment placement context;
 - Guardian summary;
-- bounded existing commands delegated to canonical facades.
+- read-only owner context plus explicit deep-links to canonical owner surfaces; no embedded write controls.
 
 ## Data and KPI rule
 
-Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data. The existing `GET learners` read contract may gain bounded descending keyset pagination using immutable canonical `StudentId` plus one traversal fence: Team captures one ISO `createdBefore` immediately before page 1 and reuses it unchanged; Core returns only profiles with `created_at < createdBefore`, orders `StudentId DESC`, and each next page supplies exclusive `beforeStudentId` equal to the prior page's last ID with `limit <= 200`. Full-directory traversal must use an empty server query and apply search/sort/filter locally after traversal. Inserts created at or after the fence cannot enter later pages, and mutable status/display-name changes cannot reorder page membership. Team must reject a non-advancing cursor and continue until a short page. Full-directory KPIs may be derived only after one such traversal completes; this guarantee does not claim a historical point-in-time view of rows explicitly removed during traversal.
+Runtime must use canonical private BO reads. The approved local D1 snapshot is UX evidence only and must not ship as runtime data. The existing GET learners read contract may gain bounded descending keyset pagination using immutable canonical StudentId, with limit <= 200 and exclusive eforeStudentId equal to the prior page last ID. Core orders traversal by StudentId DESC; Team rejects cursor non-advancement. Traversal is explicitly eventually consistent rather than snapshot-isolated: Students inserted while traversal is in progress may appear only after refresh. F2 must not claim snapshot-complete directory KPIs from a multi-page traversal. Search, presentation sorting and lifecycle filtering may apply to the rows currently loaded.
 
-Student-level directory KPIs may use fields already present in the canonical learner directory projection, such as total profiles, active learners, House Member count and learners without an active Subscription.
+Any directory counts shown by F2 must be labeled as counts for the currently loaded rows only. F2 does not own or claim a snapshot-complete total across a live multi-page traversal.
 
 Cross-domain operational conditions such as low Service Unit balance or missing Class placement may be shown for the selected Student from canonical lifecycle data. They must not become new PLT-BO-owned aggregate truth. A future aggregate queue requires a separately governed owner projection.
 
 ## Command boundary
 
-F2 may compose only commands already exposed by canonical BO facades. It must not synthesize multi-step business transactions in the browser.
-
-Examples:
-
-- create/renew/cancel Subscription delegates to the commercial owner;
-- place/end/transfer Enrollment delegates to the delivery/commercial owner contract;
-- Parent PIN reset delegates to Identity credential authority;
-- unsupported commands remain disabled/reserved.
+F2 Students is read-only. It may deep-link to independently governed owner surfaces for Subscription, Enrollment/Class, or Identity credential operations, but it must not render or invoke those write controls inside the Students workspace. No business command is owned or proxied by PLT-BO F2.
 
 ## Access and safety
 
@@ -103,7 +96,7 @@ No schema migration, new Core route, D1 mutation, deployment or production relea
 - Existing learner and delivery routes retain their canonical URLs and authorization boundaries.
 - Students runtime contains no hard-coded production learner snapshot.
 - Student directory and selected lifecycle use existing private Core-backed BO facades.
-- A directory larger than 200 Students is assembled from bounded pages without silent truncation; a non-advancing page fails visibly.
+- A stable dataset larger than 200 Students can be traversed with bounded descending keyset pages without duplicates; concurrent inserts are refresh-visible rather than snapshot-guaranteed, and a non-advancing page fails visibly.
 - Cross-domain context is presented without moving its authority into PLT-BO.
 - Desktop and mobile Playwright smoke prove no horizontal overflow and usable split/stack layouts.
 - Existing TOS composition remains unchanged.
