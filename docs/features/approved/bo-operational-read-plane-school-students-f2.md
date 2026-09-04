@@ -88,7 +88,7 @@ F2 Students is read-only. It may deep-link to independently governed owner surfa
 
 `authorizeBoShell` remains unchanged. Child APIs keep their existing permission checks. Navigation visibility never grants command authority.
 
-No schema migration, new Core route, D1 mutation, deployment or production release is authorized by this increment. A bounded descending-keyset extension to the existing learner-directory GET is authorized solely to prevent silent directory truncation; offset pagination and mutable-field ordering are explicitly not canonical for F2 traversal.
+No schema migration, new Core route, D1 mutation, deployment or production release is authorized by this increment. Two bounded read-only Core compatibility changes are authorized for a later runtime packet after this authority is canonical: (1) descending-keyset extension to the existing learner-directory GET solely to prevent silent directory truncation, and (2) lifecycle Guardian/contact filtering by canonical `status = ACTIVE` plus the half-open effective interval. The latter must not alter Guardian command, persistence, or lifecycle mutation semantics. F2 v1 uses the existing endpoint authorization contract and therefore requires effective GLOBAL child read grants; scoped PATH/CENTER/RUNNING_CLASS support is not claimed. Offset pagination and mutable-field ordering are explicitly not canonical for F2 traversal.
 
 ## Acceptance criteria
 

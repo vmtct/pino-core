@@ -59,7 +59,7 @@ Moving Learners/Delivery presentation under School changes no route, API, permis
 
 ## Non-goals
 
-No new Core route, schema, migration, permission, Access policy, business policy, domain search, cross-domain mutation, mock production dashboard, production deploy, DNS change, binding change, D1/R2 mutation, or feature ownership transfer. The existing learner-directory GET may gain only the read-only F2 descending-keyset contract over immutable StudentId with exclusive beforeStudentId; offset pagination is not authorized. No other Core runtime expansion is authorized.
+No new Core route, schema, migration, permission, Access policy, business policy, domain search, cross-domain mutation, mock production dashboard, production deploy, DNS change, binding change, D1/R2 mutation, or feature ownership transfer. After this authority is canonical, a separate Core runtime packet may make exactly two read-only compatibility changes: (1) add the F2 descending-keyset contract to the existing learner-directory GET over immutable StudentId with exclusive beforeStudentId; and (2) correct the existing lifecycle GET Guardian/contact projection so it filters by status = ACTIVE plus the canonical half-open effective interval. The Guardian correction may change read filtering only; Guardian command, persistence, and lifecycle mutation semantics remain out of scope. Offset pagination is not authorized. No other Core runtime expansion is authorized.
 ## Access and trust boundary
 
 The existing BO server layout must complete canonical `authorizeBoShell` before rendering the client presentation shell. The client shell may determine active navigation from the URL only; it may not infer entitlement from visible navigation or call domain APIs to decide access.
@@ -100,7 +100,7 @@ The shell must not mask child-page loading/error states, service request IDs, au
 
 ## Release classification
 
-F2 is presentation plus one read-only keyset-pagination compatibility extension on the existing learner-directory GET. It does not change authentication, authorization, domain mutation, schema or production configuration. Production promotion remains governed by `PLT-RELEASE`; merge or green CI never implies release authorization.
+F2 is presentation plus two bounded read-only Core compatibility extensions: learner-directory keyset pagination and lifecycle Guardian/contact effective-time filtering. It does not change authentication, authorization policy, domain mutation, schema or production configuration. Production promotion remains governed by `PLT-RELEASE`; merge or green CI never implies release authorization.
 
 ## Rollout and rollback
 
