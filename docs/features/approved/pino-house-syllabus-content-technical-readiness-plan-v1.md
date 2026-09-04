@@ -201,7 +201,7 @@ For an applicable House Path:
 6. **Practice Page seam:** owner-service contract is available; the handoff must name and test the exact fail-closed validation adapter rather than create a second Practice model.
 7. **Little Piner neutral owner implementation — SATISFIED:** Core PR #477 implements `HOUSE_CURRICULUM / little-piner` plus explicit fail-closed mappings from `little-piner-art` and `little-piner-piano`; no client-side aliasing or cross-owner attachment is required.
 
-With blockers 2 and 7 closed by PLT-SYLLABUS/F1, blockers 3-6 remain. Until those trust-boundary, Delivery binding, and exact child-adapter contracts are frozen into each exact handoff/tests, all three feature handoffs remain `NOT_READY` and registry readiness remains `APPROVED_NOT_IMPLEMENTATION_READY`.
+With blockers 2 and 7 closed by PLT-SYLLABUS/F1, the bounded Core persistence packet may proceed under the three child runtime handoffs frozen on 2026-09-04. Browser auth/CORS, trusted worksheet ingestion/library, Delivery F2, and TOS projection remain later consumer/integration gates and are not silently included. The child registry entries may therefore be `IMPLEMENTING` with `READY_FOR_IMPLEMENTATION` handoffs while remaining below `LOCAL_INTEGRATED` and `PRE_AUDIT_READY`.
 
 ## Required composed tests for a future handoff
 

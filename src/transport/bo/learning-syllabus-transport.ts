@@ -2,7 +2,10 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessResourceContext } from "../../modules/access-control/domain/types";
 import { LearningSyllabusService } from "../../modules/catalog/application/learning-syllabus-service";
+import { PianoSyllabusProfileService } from "../../modules/catalog/application/piano-syllabus-profile-service";
 import type { LearningSyllabusOwner } from "../../modules/catalog/domain/shared-learning-syllabus";
+import { PianoPracticeService } from "../../modules/piano-practice/application/piano-practice-service";
+import { PracticePublicationCertificateService } from "../../modules/piano-practice/application/practice-publication-certificate";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../platform/ids/canonical-id";
@@ -14,7 +17,7 @@ type Permission="catalog.learning.view"|"catalog.learning.manage"|"catalog.learn
 
 export async function dispatchLearningSyllabusTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const parsed=parsePath(request.path);if(!parsed.path.startsWith("learning/syllabi"))return null;
-  const method=request.method.toUpperCase(),body=objectBody(request.body),service=new LearningSyllabusService(env.DB);
+  const method=request.method.toUpperCase(),body=objectBody(request.body),practice=new PianoPracticeService(env.DB,()=>new Date(),undefined,undefined,new PracticePublicationCertificateService(env.PRACTICE_PUBLICATION_HMAC_KEY_V1)),pianoProfile=new PianoSyllabusProfileService(env.DB,practice),service=new LearningSyllabusService(env.DB,()=>new Date(),{PIANOHOUSE:pianoProfile});
   if(parsed.path==="learning/syllabi"&&method==="GET"){
     const owner=optionalOwner(parsed.query);await authorize(access,principal,"catalog.learning.view",owner?resource(owner):{});return ok(await service.list(owner??undefined));
   }
@@ -25,6 +28,17 @@ export async function dispatchLearningSyllabusTransport(env:Env,context:RequestC
   const detail=/^learning\/syllabi\/([0-9a-f-]{36})$/.exec(parsed.path);
   if(detail&&method==="GET"){
     const id=canonicalId<"learning_syllabus">(detail[1]!),syllabus=await service.identity(id);await authorize(access,principal,"catalog.learning.view",resource(syllabus.owner));return ok(await service.detail(id));
+  }
+  const profile=/^learning\/syllabi\/versions\/([0-9a-f-]{36})\/pianohouse-profile$/.exec(parsed.path);
+  if(profile){
+    const versionId=canonicalId<"learning_syllabus_version">(profile[1]!),profileContext=await service.profileContext(versionId),ownerResource=resource(profileContext.syllabus.owner);
+    if(method==="GET"){await authorize(access,principal,"catalog.learning.view",ownerResource);return ok(await pianoProfile.get(versionId));}
+    if(method==="PUT"||method==="POST"){
+      await authorize(access,principal,"catalog.learning.manage",ownerResource);
+      if(profileContext.attachment===null)await service.createProfileAttachment(versionId,{actorUserId:principal.userId,profileKind:"PIANOHOUSE"});
+      else if(profileContext.attachment.profileKind!=="PIANOHOUSE")invalid("Profile kind does not match PianoHouse");
+      return ok(await pianoProfile.save(versionId,{practiceResourceId:canonicalId<"practice_resource">(string(body.practiceResourceId)),practiceResourceVersionId:canonicalId<"practice_resource_version">(string(body.practiceResourceVersionId)),practicePageId:canonicalId<"practice_page">(string(body.practicePageId)),expectedRevision:body.expectedRevision===null||body.expectedRevision===undefined?null:integer(body.expectedRevision,1)}));
+    }
   }
   const command=/^learning\/syllabi\/([0-9a-f-]{36})\/(draft|publish|next-draft|archive)$/.exec(parsed.path);
   if(command){

@@ -21,6 +21,7 @@ interface ProfileAttachmentRow { syllabus_version_id:string;profile_kind:Learnin
 export interface LearningSyllabusDetail { syllabus: LearningSyllabus; versions: LearningSyllabusVersion[]; currentDraft: LearningSyllabusVersion|null; latestPublished: LearningSyllabusVersion|null }
 export interface LearningSyllabusSummary { syllabus: LearningSyllabus; currentDraftVersionNumber:number|null; latestPublishedVersionNumber:number|null; latestPublishedTitle:string|null }
 export interface LearningSyllabusOwnerCatalog { housePaths:Array<{id:string;code:string;displayName:string;status:string}>; houseCurricula:Array<{id:string;code:string;lifecycle:string}>; toppiPrograms:Array<{id:string;code:string}> }
+export interface LearningSyllabusProfileContext { syllabus:LearningSyllabus;version:LearningSyllabusVersion;attachment:LearningSyllabusProfileAttachment|null }
 export interface LearningSyllabusProfilePublicationPlan { statements:D1PreparedStatement[]; auditMetadata:Readonly<Record<string,unknown>>|null }
 export interface LearningSyllabusProfilePublishAdapter { preparePublication(input:{syllabus:LearningSyllabus;version:LearningSyllabusVersion;attachment:LearningSyllabusProfileAttachment}):Promise<LearningSyllabusProfilePublicationPlan> }
 export type LearningSyllabusProfileAdapters = Partial<Record<LearningSyllabusProfileKind,LearningSyllabusProfilePublishAdapter>>;
@@ -42,6 +43,7 @@ export class LearningSyllabusService {
   }
 
   async profileAttachment(versionId:LearningSyllabusVersionId):Promise<LearningSyllabusProfileAttachment|null>{const row=await this.db.prepare(`SELECT * FROM learning_syllabus_profile_attachments WHERE syllabus_version_id=?`).bind(versionId).first<ProfileAttachmentRow>();return row?mapProfileAttachment(row):null;}
+  async profileContext(versionId:LearningSyllabusVersionId):Promise<LearningSyllabusProfileContext>{const version=await this.requiredVersion(versionId);return{syllabus:await this.requiredSyllabus(version.syllabusId),version,attachment:await this.profileAttachment(versionId)};}
 
   async createProfileAttachment(versionId:LearningSyllabusVersionId,input:{actorUserId:CanonicalId<"access_user">;profileKind:LearningSyllabusProfileKind}):Promise<LearningSyllabusProfileAttachment>{
     const existing=await this.profileAttachment(versionId);if(existing){if(existing.profileKind!==input.profileKind)profileKindMismatch();return existing;}

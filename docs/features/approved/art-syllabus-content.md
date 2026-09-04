@@ -4,14 +4,14 @@ feature_id: art-syllabus-content
 feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: APPROVED_NOT_IMPLEMENTATION_READY
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved canonical product contract; runtime implementation remains separately gated
 surfaces: pino-core, pino-team-os
 related_adrs: docs/adr/0008-r2-media-foundation.md, docs/adr/0029-learner-delivery-greenfield-ontology.md, docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md
-code_modules:
+code_modules: src/modules/catalog/application/art-syllabus-profile-service.ts, migrations/0066_pino_house_syllabus_child_profiles.sql
 ---
 
 # Art Syllabus Content

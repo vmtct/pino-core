@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0069_workforce_center_network_presence.sql");
+assert.equal(migrationNames.at(-1), "0070_pino_house_syllabus_child_profiles.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -15,6 +15,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 verifyFreshChain();
 verifySharedLearningSyllabusUpgrade();
 verifySharedLearningSyllabusProfilesF1Upgrade();
+verifyPinoHouseSyllabusChildProfilesUpgrade();
 verifySharedLearningSyllabusProfilesF1MappedPathConflict();
 verifySharedAcquisitionLeadUpgrade();
 verifyStaffPinRotationUpgrade();
@@ -29,7 +30,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0069 and representative upgrade paths through Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0070 and representative upgrade paths through PINO House child syllabus profiles, Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifySharedLearningSyllabusUpgrade() {
   const db = new DatabaseSync(":memory:");
@@ -61,6 +62,16 @@ function verifySharedLearningSyllabusProfilesF1Upgrade() {
   db.close();
 }
 
+function verifyPinoHouseSyllabusChildProfilesUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0065_shared_learning_syllabus_profiles_f1.sql")) db.exec(requiredMigration(name));
+  db.exec(requiredMigration("0070_pino_house_syllabus_child_profiles.sql"));
+  for (const table of ["piano_syllabus_profiles","art_syllabus_profiles","art_syllabus_profile_worksheets","little_piner_syllabus_profiles","little_piner_syllabus_profile_worksheets"]) {
+    assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name=?").get(table), `${table} missing after 0066`);
+  }
+  assert.equal(db.prepare("PRAGMA foreign_key_check").all().length,0);
+  db.close();
+}
 function verifySharedLearningSyllabusProfilesF1MappedPathConflict() {
   const db = new DatabaseSync(":memory:");
   for (const name of migrationNames.filter((name) => name <= "0064_piano_repertoire_access_grants.sql")) db.exec(requiredMigration(name));
