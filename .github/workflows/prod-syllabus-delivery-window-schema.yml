@@ -10,7 +10,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: prod-syllabus-delivery-window-schema
+  group: pino-core-production
   cancel-in-progress: false
 
 jobs:

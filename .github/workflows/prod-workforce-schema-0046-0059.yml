@@ -11,7 +11,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: prod-workforce-schema-0046-0059
+  group: pino-core-production
   cancel-in-progress: false
 
 jobs:

@@ -1,0 +1,102 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PINO PRE-MAIN Audit Result V2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "candidateSha",
+    "mainSha",
+    "mergeBaseSha",
+    "passKind",
+    "risk",
+    "verdict",
+    "p0",
+    "p1",
+    "summary",
+    "findings"
+  ],
+  "properties": {
+    "schema": {
+      "type": "string",
+      "const": "PINO_PRE_MAIN_AUDIT_RESULT_V2"
+    },
+    "candidateSha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "mainSha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "mergeBaseSha": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "passKind": {
+      "type": "string",
+      "enum": [
+        "CONTRACT",
+        "ADVERSARIAL",
+        "UNGUIDED"
+      ]
+    },
+    "risk": {
+      "type": "string",
+      "enum": [
+        "STANDARD",
+        "ELEVATED",
+        "CRITICAL"
+      ]
+    },
+    "verdict": {
+      "type": "string",
+      "enum": [
+        "PASS",
+        "HOLD"
+      ]
+    },
+    "p0": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "p1": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "summary": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2000
+    },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "priority",
+          "title",
+          "proof"
+        ],
+        "properties": {
+          "priority": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 3
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "proof": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          }
+        }
+      }
+    }
+  }
+}
