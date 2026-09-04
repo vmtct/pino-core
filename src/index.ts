@@ -1,7 +1,8 @@
 import { handleRequest } from "./app/create-app";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
-import { createRequestContext, type FounderActorContext } from "./app/request-context";
+import { asPublicAnonymousRequestContext, createRequestContext, type FounderActorContext } from "./app/request-context";
+import { StaffRegistrationService, type StaffRegistrationPublicIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
 import { executeWorkforceRequest,executeWorkforceStaffPinRequest, type WorkforceRequest, type WorkforceResponse } from "./transport/workforce/workforce-transport";
 import { executeWorkforcePlanningRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
 import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
@@ -39,6 +40,17 @@ export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
   async executeWithStaffPin(request:WorkforceRequest,token:string):Promise<WorkforceResponse>{return executeWorkforceStaffPinRequest(this.env,request,token);}
   async executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity): Promise<WorkforcePlanningResponse> {
     return executeWorkforcePlanningRequest(this.env, request, identity);
+  }
+}
+
+export class StaffRegistrationControlPlane extends WorkerEntrypoint<Env> {
+  async status(): Promise<StaffRegistrationPublicIntakeState> {
+    return new StaffRegistrationService(this.env.DB, this.env.STAFF_PIN_PEPPER).publicIntakeState();
+  }
+  async submit(input: StaffRegistrationSubmissionInput): Promise<{ status: "PENDING" }> {
+    const context = asPublicAnonymousRequestContext(createRequestContext(this.env.APP_ENV));
+    const env = this.env as Env & { STAFF_REGISTRATION_PII_KEY?: string };
+    return new StaffRegistrationService(this.env.DB, this.env.STAFF_PIN_PEPPER, env.STAFF_REGISTRATION_PII_KEY, this.env.STAFF_DOCUMENTS).submitPublic(context, input);
   }
 }
 

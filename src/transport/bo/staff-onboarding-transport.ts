@@ -1,5 +1,6 @@
 import type { RequestContext } from "../../app/request-context";
 import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/staff-onboarding-service";
+import { StaffRegistrationService } from "../../app/staff-registration-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
 import { StaffRecordsService, type StaffProfileInput } from "../../modules/workforce/application/staff-records-service";
@@ -21,6 +22,39 @@ export async function dispatchStaffOnboardingTransport(
     authorize: access.authorize.bind(access),
     authorizeInternalDirectoryRead: async () => Promise.reject(new Error("BO_SUPPORT_READ_ONLY")),
   });
+  const registration = new StaffRegistrationService(env.DB, env.STAFF_PIN_PEPPER, undefined, env.STAFF_DOCUMENTS);
+  if (path === "workforce/staff-registration-settings") {
+    if (method === "GET") return { status: 200, body: { data: await registration.getIntakeSettings(principal) } };
+    if (method !== "POST") invalid("Staff registration intake settings require GET or POST");
+    const body = object(request.body);
+    if (typeof body.enabled !== "boolean") invalid("enabled must be boolean");
+    return { status: 200, body: { data: await registration.setIntakeEnabled(context, principal, body.enabled) } };
+  }
+  if (path === "workforce/staff-registration-requests") {
+    if (method !== "GET") invalid("Staff registration review queue requires GET");
+    return { status: 200, body: { data: await registration.listPending(principal) } };
+  }
+  if (path === "workforce/staff-registration-upload-cleanup") {
+    if (method !== "POST") invalid("Staff registration upload cleanup requires POST");
+    const body = request.body === undefined ? {} : object(request.body);
+    const limit = body.limit === undefined ? 20 : Number(body.limit);
+    return { status: 200, body: { data: await registration.retryUploadCleanup(principal, limit) } };
+  }
+  const registrationReviewMatch = path.match(/^workforce\/staff-registration-requests\/([0-9a-f-]{36})\/(approve|reject)$/);
+  if (registrationReviewMatch) {
+    if (method !== "POST") invalid("Staff registration review requires POST");
+    const idempotencyKey = request.idempotencyKey?.trim();
+    if (!idempotencyKey) invalid("Idempotency-Key is required");
+    const requestId = parseCanonicalId<"workforce_staff_registration_request">(registrationReviewMatch[1]!);
+    const body = object(request.body);
+    if (registrationReviewMatch[2] === "approve") {
+      if (body.pin !== undefined) invalid("Manager-supplied Staff PIN is not accepted");
+      return { status: 201, body: { data: await registration.approve(context, principal, requestId, { idempotencyKey, assignments: assignments(body.assignments) }) } };
+    }
+    const reason = string(body.reason).trim();
+    if (!reason) invalid("A rejection reason is required");
+    return { status: 200, body: { data: await registration.reject(context, principal, requestId, { idempotencyKey, reason }) } };
+  }
   if (path === "access/users" || path === "workforce/staff-records") {
     if (method !== "GET") invalid("Staff onboarding support reads require GET");
     await access.authorizeSurface(principal, "BO", {});

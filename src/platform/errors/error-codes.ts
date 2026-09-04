@@ -205,6 +205,7 @@ export const ErrorCode = {
   WorkforceStaffOnboardingIdempotencyConflict: "WORKFORCE_STAFF_ONBOARDING_IDEMPOTENCY_CONFLICT",
   WorkforceStaffOnboardingReceiptIntegrity: "WORKFORCE_STAFF_ONBOARDING_RECEIPT_INTEGRITY_ERROR",
   WorkforceStaffOnboardingConflict: "WORKFORCE_STAFF_ONBOARDING_CONFLICT",
+  WorkforceStaffRegistrationClosed: "WORKFORCE_STAFF_REGISTRATION_CLOSED",
   WorkforceShiftInvalidInput: "WORKFORCE_SHIFT_INVALID_INPUT",
   WorkforceShiftConflict: "WORKFORCE_SHIFT_CONFLICT",
   WorkforceAvailabilityStaleVersion: "WORKFORCE_AVAILABILITY_STALE_VERSION",
