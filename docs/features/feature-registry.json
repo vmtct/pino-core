@@ -561,7 +561,8 @@
       "title": "Workforce Timekeeping",
       "specPath": "docs/features/approved/workforce-timekeeping.md",
       "supplementalPaths": [
-        "docs/adr/0028-workforce-timekeeping.md"
+        "docs/adr/0028-workforce-timekeeping.md",
+        "docs/features/approved/workforce-timekeeping-center-network-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",

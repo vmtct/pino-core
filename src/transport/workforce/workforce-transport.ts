@@ -15,23 +15,26 @@ import { WorkforceShiftOperationsService } from "../../modules/workforce/applica
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
+import { CenterNetworkPresenceService } from "../../modules/workforce/application/center-network-presence-service";
+import { D1CenterNetworkAnchorRepository } from "../../modules/workforce/infrastructure/d1/center-network-anchor-repository";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { staffPinService } from "../tos/staff-pin-transport";
 
 export interface WorkforceRequest { method: string; path: string; body?: unknown; idempotencyKey?: string }
+export interface WorkforceTransportContext { serverObservedIp?: string }
 export interface WorkforceResponse { status: number; body: unknown; requestId: string }
 
-export async function executeWorkforceRequest(env: Env, request: WorkforceRequest, identity: VerifiedAccessIdentity): Promise<WorkforceResponse> {
-  return executeWorkforceWithPrincipal(env, request, async access => access.resolvePrincipal(identity));
+export async function executeWorkforceRequest(env: Env, request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> {
+  return executeWorkforceWithPrincipal(env, request, async access => access.resolvePrincipal(identity), transport);
 }
 
-export async function executeWorkforceStaffPinRequest(env:Env,request:WorkforceRequest,token:string):Promise<WorkforceResponse>{
-  return executeWorkforceWithPrincipal(env,request,async()=>staffPinService(env).resolve(token));
+export async function executeWorkforceStaffPinRequest(env:Env,request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
+  return executeWorkforceWithPrincipal(env,request,async()=>staffPinService(env).resolve(token),transport);
 }
 
-async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>):Promise<WorkforceResponse>{
+async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>,transport:WorkforceTransportContext):Promise<WorkforceResponse>{
   const context = createRequestContext(env.APP_ENV);
   try {
     await preflightAccessRuntime(env.DB, context);
@@ -39,7 +42,7 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
     const principal = await resolve(access);
     const proof = principal.staffMemberId ? await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId) : null;
     await access.authorizeSurface(principal, "TOS", principal.staffMemberId ? { targetStaffMemberId: principal.staffMemberId } : {}, proof);
-    const body = await dispatch(env, context, access, principal, request);
+    const body = await dispatch(env, context, access, principal, request, transport);
     return { status: request.method.toUpperCase() === "POST" ? 201 : 200, body, requestId: context.requestId };
   } catch (error) {
     const failure = error instanceof DomainError ? error : new DomainError({ code: ErrorCode.Internal, message: "Workforce operation failed", category: "internal", httpStatus: 500, cause: error });
@@ -47,7 +50,7 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
   }
 }
 
-async function dispatch(env: Env, context: ReturnType<typeof createRequestContext>, access: AccessService, principal: AccessPrincipal, request: WorkforceRequest): Promise<unknown> {
+async function dispatch(env: Env, context: ReturnType<typeof createRequestContext>, access: AccessService, principal: AccessPrincipal, request: WorkforceRequest, transport: WorkforceTransportContext): Promise<unknown> {
   const method = request.method.toUpperCase();
   const path = request.path.replace(/^\/+|\/+$/g, "");
   const input = objectBody(request.body);
@@ -91,8 +94,8 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "availability/submit" && method === "POST") return { data: await shifts.submitOwnAvailability(context, principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion)) };
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
-  if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf(context, principal, parseCanonicalId<"center">(stringField(input.centerId)), input.assignmentId === undefined || input.assignmentId === null ? null : parseCanonicalId<"shift_assignment">(stringField(input.assignmentId))) };
-  if (path === "timekeeping/check-out" && method === "POST") return { data: await timekeeping.checkOutSelf(context, principal) };
+  if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), input.assignmentId === undefined || input.assignmentId === null ? null : parseCanonicalId<"shift_assignment">(stringField(input.assignmentId))) };
+  if (path === "timekeeping/check-out" && method === "POST") return { data: await timekeeping.checkOutSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal) };
   throw new DomainError({ code: ErrorCode.NotFound, message: "Workforce operation not found", category: "not_found", httpStatus: 404 });
 }
 
@@ -104,7 +107,7 @@ function shiftService(env: Env, access: AccessService) {
 
 function timekeepingService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
-  return new WorkforceTimekeepingService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), new PolicyCenterTimekeepingGate(new PolicyResolver(env.DB)));
+  return new WorkforceTimekeepingService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), new PolicyCenterTimekeepingGate(new PolicyResolver(env.DB)), () => new Date(), new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(env.DB)));
 }
 
 function activeStaff(db: D1Database) {

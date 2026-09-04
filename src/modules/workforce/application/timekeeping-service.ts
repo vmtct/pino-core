@@ -12,6 +12,7 @@ import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { ActiveStaffProvider, WorkforceShiftAuthorizer } from "./shift-operations-service";
 import type { ShiftAssignmentId, StaffShiftAssignment } from "../domain/shift-operations";
 import type { CenterTimeContextProvider, TimekeepingSession, TimekeepingSessionId } from "../domain/timekeeping";
+import { CenterNetworkPresenceError, type CenterNetworkPresenceService } from "./center-network-presence-service";
 
 export interface TimekeepingPolicyGate {
   decide(input: {
@@ -29,6 +30,7 @@ export interface TimekeepingPolicyGate {
 
 export interface TimekeepingRequestContext extends RequestContext {
   policyEvidence?: Readonly<Record<string, unknown>>;
+  serverObservedIp?: string;
 }
 
 interface SessionRow { id: string; staff_member_id: string; center_id: string; assignment_id: string | null; work_date: string; status: "OPEN" | "CLOSED"; check_in_at: string; check_out_at: string | null; close_mutation_id: string | null; created_at: string; updated_at: string }
@@ -42,6 +44,7 @@ export class WorkforceTimekeepingService {
     private readonly centerTime: CenterTimeContextProvider,
     private readonly policy: TimekeepingPolicyGate,
     private readonly clock: () => Date = () => new Date(),
+    private readonly networkPresence?: CenterNetworkPresenceService,
   ) {}
 
   async checkInSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, centerId: CenterId, assignmentId?: ShiftAssignmentId | null): Promise<TimekeepingSession> {
@@ -51,7 +54,8 @@ export class WorkforceTimekeepingService {
     const now = instant.toISOString();
     const workDate = await this.resolveWorkDate(centerId, instant);
     const assignment = assignmentId ? await this.requireEligibleAssignment(assignmentId, staffId, centerId, workDate) : null;
-    await this.requirePolicy({ action: "CHECK_IN", userId: principal.userId, staffMemberId: staffId, centerId, now, workDate, currentSession: null, assignment, ...(context.policyEvidence ? { evidence: context.policyEvidence } : {}) });
+    const evidence = await this.resolvePolicyEvidence(context, centerId, "CHECK_IN", now);
+    await this.requirePolicy({ action: "CHECK_IN", userId: principal.userId, staffMemberId: staffId, centerId, now, workDate, currentSession: null, assignment, ...(evidence ? { evidence } : {}) });
     const id = createCanonicalId<"timekeeping_session">(instant.valueOf());
     const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_IN", "timekeeping_session", id, { staffMemberId: staffId, centerId, assignmentId: assignment?.id ?? null, workDate, checkInAt: now }, { type: "user", id: principal.userId }, now);
     try {
@@ -72,7 +76,8 @@ export class WorkforceTimekeepingService {
     const now = this.clock().toISOString();
     if (now <= current.checkInAt) invalid("check-out instant must be strictly after check-in instant");
     const assignment = current.assignmentId ? await this.findAssignment(current.assignmentId) : null;
-    await this.requirePolicy({ action: "CHECK_OUT", userId: principal.userId, staffMemberId: staffId, centerId: current.centerId, now, workDate: current.workDate, currentSession: current, assignment, ...(context.policyEvidence ? { evidence: context.policyEvidence } : {}) });
+    const evidence = await this.resolvePolicyEvidence(context, current.centerId, "CHECK_OUT", now);
+    await this.requirePolicy({ action: "CHECK_OUT", userId: principal.userId, staffMemberId: staffId, centerId: current.centerId, now, workDate: current.workDate, currentSession: current, assignment, ...(evidence ? { evidence } : {}) });
     const mutationId = createCanonicalId<"workforce_mutation">();
     const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_OUT", "timekeeping_session", current.id, { staffMemberId: staffId, centerId: current.centerId, assignmentId: current.assignmentId, workDate: current.workDate, checkInAt: current.checkInAt, checkOutAt: now }, { type: "user", id: principal.userId }, now);
     const results = await new D1AtomicWriter(this.db).commit([
@@ -126,6 +131,19 @@ export class WorkforceTimekeepingService {
     const assignment = await this.findAssignment(id);
     if (!assignment || assignment.status !== "ACTIVE" || assignment.staffMemberId !== staffId || assignment.centerId !== centerId || assignment.workDate !== workDate) assignmentInvalid();
     return assignment;
+  }
+
+  private async resolvePolicyEvidence(context: TimekeepingRequestContext, centerId: CenterId, action: "CHECK_IN" | "CHECK_OUT", now: string): Promise<Readonly<Record<string, unknown>> | undefined> {
+    const base = context.policyEvidence ? { ...context.policyEvidence } : {};
+    delete base.centerNetwork;
+    if (context.serverObservedIp && this.networkPresence) {
+      try {
+        base.centerNetwork = await this.networkPresence.verify({ centerId, action, serverObservedIp: context.serverObservedIp, now });
+      } catch (cause) {
+        if (!(cause instanceof CenterNetworkPresenceError)) throw cause;
+      }
+    }
+    return Object.keys(base).length ? base : undefined;
   }
 
   private async requirePolicy(input: Parameters<TimekeepingPolicyGate["decide"]>[0]): Promise<void> {
