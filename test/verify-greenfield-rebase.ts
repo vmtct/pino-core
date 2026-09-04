@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0071_pinoria_ward_catalog_f0.sql");
+assert.equal(migrationNames.at(-1), "0071_public_web_editorial_cms.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -31,7 +31,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0071 and representative upgrade paths through Pinoria Ward F0 catalog, PINO House child syllabus profiles, Workforce Center Network Presence, Shared Acquisition Lead, Public Web Editorial CMS F0, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0071 and representative upgrade paths through Pinoria Ward F0 catalog, Public Web Editorial CMS F0, PINO House child syllabus profiles, Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifySharedLearningSyllabusUpgrade() {
   const db = new DatabaseSync(":memory:");
@@ -99,8 +99,8 @@ function verifySharedAcquisitionLeadUpgrade() {
 
 function verifyWebCmsUpgrade() {
   const db = new DatabaseSync(":memory:");
-  for (const name of migrationNames.filter((name) => name <= "0065_shared_learning_syllabus_profiles_f1.sql")) db.exec(requiredMigration(name));
-  db.exec(requiredMigration("0066_public_web_editorial_cms.sql"));
+  for (const name of migrationNames.filter((name) => name <= "0069_workforce_center_network_presence.sql")) db.exec(requiredMigration(name));
+  db.exec(requiredMigration("0071_public_web_editorial_cms.sql"));
   for (const table of ["web_cms_manifests","web_cms_slots","web_cms_revisions","web_cms_command_receipts"]) assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,table+" missing");
   for (const trigger of ["web_cms_receipt_revision_guard","web_cms_slot_revision_pointer_guard","web_cms_revision_immutable_update","web_cms_media_public_reference_guard"]) assert.equal(scalar(db,"SELECT count(*) FROM sqlite_master WHERE type='trigger' AND name=?",trigger),1,trigger+" missing");
   assert.equal(scalar(db,"SELECT count(*) FROM web_cms_manifests"),3);
