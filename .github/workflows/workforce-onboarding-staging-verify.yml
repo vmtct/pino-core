@@ -25,8 +25,6 @@ jobs:
       ISSUE_BODY: ${{ github.event.issue.body }}
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
       CORE_STAGING_WORKER: pino-core-staging
-      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
-      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
 
     steps:
       - name: Validate Founder staging request
@@ -155,10 +153,13 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          STAGING_TEAM_AUTH_FILE: ${{ runner.temp }}/workforce-staging-team-auth.json
         shell: bash
         run: |
           set -euo pipefail
+          rm -f "$STAGING_TEAM_AUTH_FILE"
           CORE_SHA="$CORE_SHA" npx vitest run --config ops/vitest.workforce-onboarding-staging.config.ts
+          [ -s "$STAGING_TEAM_AUTH_FILE" ] || { echo "Staging Staff auth handoff missing" >&2; exit 1; }
 
       - name: Reconcile TOS self-service staging Access
         env:
@@ -174,10 +175,18 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Missing PINO staging staff password credentials" >&2; exit 1; }
-          team="https://pino-team-os-staging.minhtri-van42.workers.dev"
+          auth_file="$RUNNER_TEMP/workforce-staging-team-auth.json"
           cookie="$RUNNER_TEMP/pino-workforce-staff-cookie.txt"
-          login_payload="$(jq -n --arg email "$PINO_STAGING_STAFF_EMAIL" --arg password "$PINO_STAGING_STAFF_PASSWORD" '{email:$email,password:$password}')"
+          trap 'rm -f "$auth_file" "$cookie"' EXIT
+          [ -s "$auth_file" ] || { echo "Missing staging Staff auth handoff" >&2; exit 1; }
+          staff_email="$(jq -r '.email // empty' "$auth_file")"
+          staff_password="$(jq -r '.password // empty' "$auth_file")"
+          [[ "$staff_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "Invalid staging Staff auth email" >&2; exit 1; }
+          [ "${#staff_password}" -ge 10 ] && [ "${#staff_password}" -le 128 ] || { echo "Invalid staging Staff auth password" >&2; exit 1; }
+          echo "::add-mask::$staff_email"
+          echo "::add-mask::$staff_password"
+          team="https://pino-team-os-staging.minhtri-van42.workers.dev"
+          login_payload="$(jq -n --arg email "$staff_email" --arg password "$staff_password" '{email:$email,password:$password}')"
           curl -fsS -c "$cookie" -X POST "${team}/api/staff-auth/login" -H 'content-type: application/json' --data "$login_payload" >/dev/null
           team_curl() { curl -fsS -b "$cookie" "$@"; }
           context="$(team_curl "${team}/api/workforce/context")"
