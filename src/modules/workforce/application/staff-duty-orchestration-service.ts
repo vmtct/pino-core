@@ -22,6 +22,14 @@ export interface StaffDutySelfAuthorizer {
   authorize(principal:AccessPrincipal,permission:string,resource:AccessResourceContext):Promise<void>;
 }
 
+export interface StaffDutyCheckoutExceptionReview {
+  exception: StaffDutyCheckoutException;
+  staff: { id: CanonicalId<"staff_member">; displayLabel: string };
+  center: { id: CenterId; displayName: string };
+  session: { id: CanonicalId<"timekeeping_session">; status: "OPEN" | "CLOSED"; workDate: string; checkInAt: string; checkOutAt: string | null };
+  shift: { displayLabel: string; startLocalTime: string; endLocalTime: string } | null;
+}
+
 export class WorkforceStaffDutyService {
   private readonly repository:D1StaffDutyRepository;
 
@@ -81,6 +89,15 @@ export class WorkforceStaffDutyService {
     return this.repository.createException(value,audit);
   }
 
+  async listCheckoutExceptionReviews(
+    principal: AccessPrincipal,
+    input: { centerId: CenterId; limit?: number },
+  ): Promise<StaffDutyCheckoutExceptionReview[]> {
+    await this.authorizer.authorize(principal, "workforce.duty_exception.view", { centerId: input.centerId });
+    const exceptions = await this.repository.listForCenter(input.centerId, input.limit ?? 100);
+    return Promise.all(exceptions.map((exception) => this.review(exception)));
+  }
+
   async approveCheckoutException(context:RequestContext,input:{exceptionId:CanonicalId<"staff_duty_checkout_exception">;expectedVersion:number;proof:StaffDutyManagerApprovalProof}):Promise<StaffDutyCheckoutException>{
     const exception=await this.repository.findById(input.exceptionId);
     if(!exception||exception.status!=="REQUESTED")conflict("Checkout exception is missing or already resolved");
@@ -96,6 +113,32 @@ export class WorkforceStaffDutyService {
     const at=now.toISOString();
     const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_STAFF_DUTY_CHECKOUT_EXCEPTION_APPROVED","staff_duty_checkout_exception",exception.id,{timekeepingSessionId:exception.timekeepingSessionId,staffMemberId:exception.staffMemberId,centerId:exception.centerId,obligationRefs:exception.obligationRefs,obligationSetHash:exception.obligationSetHash,approvalProofRef:input.proof.proofRef},{type:"user",id:input.proof.managerUserId},at));
     return this.repository.approve({id:exception.id,expectedVersion:input.expectedVersion,approvedAt:at,approvedByUserId:input.proof.managerUserId,approvalProofRef:input.proof.proofRef,expectedObligationSetHash:exception.obligationSetHash},audit);
+  }
+
+  private async review(exception: StaffDutyCheckoutException): Promise<StaffDutyCheckoutExceptionReview> {
+    const row = await this.db.prepare(`SELECT
+      e.staff_member_id,s.display_label staff_display_label,e.center_id,c.display_name center_display_name,
+      t.id timekeeping_session_id,t.status session_status,t.work_date,t.check_in_at,t.check_out_at,
+      st.display_label shift_display_label,st.start_local_time,st.end_local_time
+      FROM workforce_staff_duty_checkout_exceptions e
+      JOIN workforce_staff_members s ON s.id=e.staff_member_id
+      JOIN centers c ON c.id=e.center_id
+      JOIN workforce_timekeeping_sessions t ON t.id=e.timekeeping_session_id
+      LEFT JOIN workforce_shift_assignments a ON a.id=t.assignment_id
+      LEFT JOIN workforce_shift_templates st ON st.id=a.shift_template_id
+      WHERE e.id=?`).bind(exception.id).first<{
+        staff_member_id:string;staff_display_label:string;center_id:string;center_display_name:string;
+        timekeeping_session_id:string;session_status:"OPEN"|"CLOSED";work_date:string;check_in_at:string;check_out_at:string|null;
+        shift_display_label:string|null;start_local_time:string|null;end_local_time:string|null;
+      }>();
+    if(!row)conflict("Checkout exception review context is unavailable");
+    return {
+      exception,
+      staff:{id:parseCanonicalId<"staff_member">(row.staff_member_id),displayLabel:row.staff_display_label},
+      center:{id:parseCanonicalId<"center">(row.center_id),displayName:row.center_display_name},
+      session:{id:parseCanonicalId<"timekeeping_session">(row.timekeeping_session_id),status:row.session_status,workDate:row.work_date,checkInAt:row.check_in_at,checkOutAt:row.check_out_at},
+      shift:row.shift_display_label&&row.start_local_time&&row.end_local_time?{displayLabel:row.shift_display_label,startLocalTime:row.start_local_time,endLocalTime:row.end_local_time}:null,
+    };
   }
 
   private async authorizeSelf(principal:AccessPrincipal,staffMemberId:CanonicalId<"staff_member">,centerId:CenterId,permission:string){

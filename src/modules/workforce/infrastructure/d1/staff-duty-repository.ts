@@ -51,6 +51,12 @@ export class D1StaffDutyRepository implements StaffDutyAcknowledgementRepository
     return row?mapException(row):null;
   }
 
+  async listForCenter(centerId:CanonicalId<"center">,limit=100):Promise<StaffDutyCheckoutException[]>{
+    const bounded=Math.max(1,Math.min(200,Math.trunc(limit)));
+    const rows=await this.db.prepare(`SELECT * FROM workforce_staff_duty_checkout_exceptions WHERE center_id=? ORDER BY requested_at DESC,id DESC LIMIT ?`).bind(centerId,bounded).all<ExceptionRow>();
+    return rows.results.map(mapException);
+  }
+
   async createException(value:StaffDutyCheckoutException,audit?:D1PreparedStatement):Promise<StaffDutyCheckoutException>{
     try{
       const insert=this.db.prepare(`INSERT INTO workforce_staff_duty_checkout_exceptions(id,timekeeping_session_id,staff_member_id,center_id,reason,obligation_refs_json,obligation_set_hash,status,requested_at,requested_by_user_id,approved_at,approved_by_user_id,approval_proof_ref,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'REQUESTED',?,?,NULL,NULL,NULL,1,?,?)`).bind(value.id,value.timekeepingSessionId,value.staffMemberId,value.centerId,value.reason,JSON.stringify(value.obligationRefs),value.obligationSetHash,value.requestedAt,value.requestedByUserId,value.requestedAt,value.requestedAt);

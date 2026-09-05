@@ -37,6 +37,8 @@ export const PERMISSION_REGISTRY = [
   permission("workforce.assignment.assign", "workforce", "Assign workforce", "Create or change workforce assignments.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.shift_template.manage", "workforce", "Manage shift templates", "Create and activate or deactivate operational Shift Templates.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.policy.manage", "workforce", "Manage workforce policy", "Manage canonical Workforce policy through the approved policy boundary.", "mutation", "BO", GLOBAL_ONLY),
+  permission("workforce.duty_exception.view", "workforce", "View duty exceptions", "View staff checkout exception requests within authorized Center scope.", "read", "BO", CENTER_SCOPES),
+  permission("workforce.duty_exception.approve", "workforce", "Approve duty exceptions", "Approve an exact staff checkout exception after fresh credential verification within authorized Center scope.", "mutation", "BO", CENTER_SCOPES),
   permission("workforce.training.view_self", "workforce", "View own training", "View assigned internal training and qualification state for the authenticated StaffMember.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.training.progress_self", "workforce", "Progress own training", "Record own lesson completion and assessment attempts for assigned internal training.", "mutation", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),
   permission("workforce.training.view", "workforce", "View internal training", "View Staff internal training catalog, assignments, progress, sign-off and qualification state.", "read", "BO", ALL_SCOPES),
