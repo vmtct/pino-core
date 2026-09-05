@@ -1,5 +1,6 @@
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
+import {getPermissionDefinition,isPermissionApplicableToSurface} from "../../modules/access-control/domain/permission-registry";
 import type {AccessPrincipal,AccessResourceContext} from "../../modules/access-control/domain/types";
 import {OpenStudioCatalogReader} from "../../modules/catalog/application/open-studio-catalog-reader";
 import {SpecialtyCatalogService} from "../../modules/catalog/application/specialty-catalog-service";
@@ -54,7 +55,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
     if(lifecycleMatch[1])await authorize(access,principal,"open_studio.manage",{});
     await authorize(access,principal,"student.profile.view",{});
     await authorize(access,principal,"membership.subscription.view",{});
-    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),body.effectiveAt===undefined?new Date().toISOString():isoInstant(body.effectiveAt)));
+    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString()));
   }
   const pinoriaMatch=/^students\/([0-9a-f-]{36})\/pinoria$/.exec(path);
   if(method==="GET"&&pinoriaMatch){const studentId=id<"student_profile">(pinoriaMatch[1]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const summary=await new StudentPinoriaReadService(db).summary(studentId),feedCenter=summary.operationContext.openVisit?.centerId,feedAuthorized=feedCenter?await canAuthorize(access,principal,"pinoria.companion.feed",{centerId:feedCenter}):false;return ok({...summary,operationContext:{...summary.operationContext,feedAuthorized},companions:summary.companions.map(companion=>({...companion,actions:{feed:companion.actions.feed.available&&!feedAuthorized?{available:false as const,reason:"NOT_AUTHORIZED" as const}:companion.actions.feed}}))});}
@@ -113,13 +114,13 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   return null;
 }
 
-async function authorize(access:AccessService,principal:AccessPrincipal,permission:string,resource:AccessResourceContext){await access.authorizeSurface(principal,"BO",resource);await access.authorize(principal,permission,resource);}
+async function authorize(access:AccessService,principal:AccessPrincipal,permission:string,resource:AccessResourceContext){const definition=getPermissionDefinition(permission);if(!definition||!isPermissionApplicableToSurface(definition,"BO"))forbiddenSurfacePermission();await access.authorizeSurface(principal,"BO",resource);await access.authorize(principal,permission,resource);}
 async function canAuthorize(access:AccessService,principal:AccessPrincipal,permission:string,resource:AccessResourceContext){try{await authorize(access,principal,permission,resource);return true;}catch(error){if(error instanceof DomainError&&error.httpStatus===403)return false;throw error;}}
 function ok(data:unknown):BoDispatchResult{return{status:200,body:{data}};}function created(data:unknown):BoDispatchResult{return{status:201,body:{data}};}
+function forbiddenSurfacePermission():never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Permission is not applicable to the BO surface",category:"forbidden",httpStatus:403});}
 function objectBody(value:unknown):Record<string,unknown>{if(value===undefined)return{};if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function string(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
 function nullableString(value:unknown):string|null{if(value===null)return null;return string(value);}
-function isoInstant(value:unknown):string{const raw=string(value),millis=Date.parse(raw);if(!Number.isFinite(millis))invalid("Instant field is invalid");return new Date(millis).toISOString();}
 function integer(value:unknown,min:number):number{if(!Number.isSafeInteger(value)||Number(value)<min)invalid("Integer field is invalid");return Number(value);}
 function integerRange(value:unknown,min:number,max:number):number{const result=integer(value,min);if(result>max)invalid("Integer field is invalid");return result;}
 function id<T extends string>(value:unknown):CanonicalId<T>{return parseCanonicalId<T>(string(value));}

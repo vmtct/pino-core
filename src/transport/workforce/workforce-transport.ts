@@ -129,7 +129,7 @@ function staffDutyService(env: Env, access: AccessService) {
   const briefings = new WorkforceShiftBriefingSource(env.DB);
   const learning = new LearningStaffDutyObligationSource(new StaffDutyLearningProjectionService(env.DB));
   const acknowledgements = new StaffDutyAcknowledgementObligationSource(briefings, repository);
-  const gate = new WorkforceStaffDutyGateService([acknowledgements, learning]);
+  const gate = new WorkforceStaffDutyGateService([acknowledgements, learning], ["WORKFORCE", "LEARNING"]);
   const managerApproval = { authorize: () => Promise.reject(new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Fresh manager approval proof is unavailable on this staff transport", category: "forbidden", httpStatus: 403 })) };
   return new WorkforceStaffDutyService(env.DB, access, briefings, gate, managerApproval);
 }

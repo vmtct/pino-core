@@ -163,7 +163,7 @@
     },
     {
       "id": "auth",
-      "epoch": 13,
+      "epoch": 14,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -212,7 +212,7 @@
     },
     {
       "id": "workforce",
-      "epoch": 9,
+      "epoch": 10,
       "domains": [
         "WORKFORCE"
       ],
@@ -306,7 +306,7 @@
     },
     {
       "id": "pinoria",
-      "epoch": 3,
+      "epoch": 4,
       "domains": [
         "PINORIA"
       ],

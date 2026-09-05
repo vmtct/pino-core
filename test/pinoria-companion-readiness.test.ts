@@ -55,6 +55,20 @@ describe("Pinoria Companion readiness",()=>{
   it("cannot overspend one Fruit across concurrent feeds",async()=>{
     const f=await fixture("readiness-feed-race"),other=await seedCompanion(f,"race-other",1,0),d=await diary(f);await tos(f,grantRequest(f,d,"feed-race-fruit"));const [a,b]=await Promise.all([tos(f,feedRequest(f,f.companionId,"feed-race-a")),tos(f,feedRequest(f,other.companionId,"feed-race-b"))]);expect([a.status,b.status].sort()).toEqual([201,409]);const state=await new PinoriaCompanionReadinessService(db,new PinoriaLearningEvidenceProvider(db),clock).state(f.studentId);expect(state.fruitBalance).toBe(0);expect(await count(`pinoria_companion_feed_events`,`student_profile_id=?`,f.studentId)).toBe(1);const total=(await progression(f.companionId)).stage_feed_count+(await progression(other.companionId)).stage_feed_count;expect(total).toBe(1);
   });
+
+  it("atomically rejects Feed when a second OPEN Visit appears after pre-read",async()=>{
+    const f=await fixture("readiness-visit-race"),d=await diary(f);await tos(f,grantRequest(f,d,"visit-race-fruit"));const otherCenter=await seedCenter("visit-race-other"),otherVisit=createCanonicalId<"student_visit">();let injected=false;
+    const raceDb={
+      prepare:(sql:string)=>db.prepare(sql),
+      batch:async(statements:D1PreparedStatement[])=>{
+        if(!injected){injected=true;await db.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(otherVisit,f.studentId,otherCenter,now,now,now).run();}
+        return db.batch(statements);
+      },
+    } as unknown as D1Database;
+    const service=new PinoriaCompanionReadinessService(raceDb,new PinoriaLearningEvidenceProvider(db),clock);
+    await expect(service.feedCompanion(ctx(),{...replay(),studentProfileId:f.studentId,centerId:f.centerId,companionId:f.companionId})).rejects.toMatchObject({code:"PINORIA_COMPANION_READINESS_CONFLICT"});
+    expect((await service.state(f.studentId)).fruitBalance).toBe(1);expect(await count(`pinoria_companion_feed_events`,`student_profile_id=?`,f.studentId)).toBe(0);expect((await progression(f.companionId)).stage_feed_count).toBe(0);
+  });
 });
 
 interface Fixture{centerId:CanonicalId<"center">;studentId:CanonicalId<"student_profile">;pathId:CanonicalId<"path_program">;syllabusId:CanonicalId<"syllabus">;staffId:CanonicalId<"staff_member">;userId:CanonicalId<"access_user">;principal:AccessPrincipal;visitId:CanonicalId<"student_visit">;speciesId:CanonicalId<"pinoria_companion_species">;companionId:CanonicalId<"pinoria_companion">;}

@@ -133,6 +133,48 @@ describe("WFM-TRAIN internal training authority", () => {
     await expect(svc.assign(ctx(), manager, { staffMemberId: managerStaffId, moduleVersionId: published.id, reason: "Should fail", replay: replay() })).rejects.toMatchObject({ code: "WORKFORCE_TRAINING_INVALID_STATE" });
   });
 
+  it("heals post-receipt completion and converges identical concurrent progress replay", async () => {
+    const svc = service();
+    const noSignoff = { ...draft, assessmentThreshold: null, requiresSignoff: false, qualificationCode: "REPLAY_HEAL_READY" };
+    const module = await svc.createDraft(ctx(), manager, { moduleKey: uniqueKey(), draft: noSignoff, replay: replay() });
+    const version = await svc.publish(ctx(), manager, module.versions[0]!.id, { expectedRevision: 1, replay: replay() });
+    const assigned = await svc.assign(ctx(), manager, { staffMemberId: learnerStaffId, moduleVersionId: version.id, reason: "Replay healing", replay: replay() });
+    await svc.completeLesson(ctx(), learner, assigned.assignment.id, { lessonKey: "diary", replay: replay() });
+    const evidence = replay();
+    const crashedAt = clock().toISOString();
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_training_lesson_completions(assignment_id,lesson_key,completed_by_user_id,completed_at) VALUES(?,?,?,?)`).bind(assigned.assignment.id,"closing",learnerUserId,crashedAt),
+      db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId(),"workforce.training.lesson.complete",evidence.idempotencyKeyHash,evidence.requestFingerprint,assigned.assignment.id,JSON.stringify({assignmentId:assigned.assignment.id}),crashedAt),
+    ]);
+    const healed = await svc.completeLesson(ctx(), learner, assigned.assignment.id, { lessonKey: "closing", replay: evidence });
+    expect(healed.assignment.status).toBe("COMPLETED");expect(healed.qualification?.qualificationCode).toBe("REPLAY_HEAL_READY");
+
+    const secondModule = await svc.createDraft(ctx(), manager, { moduleKey: uniqueKey(), draft: noSignoff, replay: replay() });
+    const secondVersion = await svc.publish(ctx(), manager, secondModule.versions[0]!.id, { expectedRevision: 1, replay: replay() });
+    const second = await svc.assign(ctx(), manager, { staffMemberId: learnerStaffId, moduleVersionId: secondVersion.id, reason: "Identical replay race", replay: replay() });
+    await svc.completeLesson(ctx(), learner, second.assignment.id, { lessonKey: "diary", replay: replay() });
+    const same = replay();
+    const [a,b] = await Promise.all([
+      svc.completeLesson(ctx(), learner, second.assignment.id, { lessonKey: "closing", replay: same }),
+      svc.completeLesson(ctx(), learner, second.assignment.id, { lessonKey: "closing", replay: same }),
+    ]);
+    expect(a.assignment.status).toBe("COMPLETED");expect(b.assignment.id).toBe(a.assignment.id);
+  });
+
+  it("never replays lesson or assessment recovery across Staff ownership", async () => {
+    const svc = service();
+    const module = await svc.createDraft(ctx(), manager, { moduleKey: uniqueKey(), draft, replay: replay() });
+    const version = await svc.publish(ctx(), manager, module.versions[0]!.id, { expectedRevision: 1, replay: replay() });
+    const assigned = await svc.assign(ctx(), manager, { staffMemberId: learnerStaffId, moduleVersionId: version.id, reason: "Replay ownership", replay: replay() });
+    const lessonEvidence = replay();
+    await svc.completeLesson(ctx(), learner, assigned.assignment.id, { lessonKey: "diary", replay: lessonEvidence });
+    await expect(svc.completeLesson(ctx(), manager, assigned.assignment.id, { lessonKey: "diary", replay: lessonEvidence })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    await svc.completeLesson(ctx(), learner, assigned.assignment.id, { lessonKey: "closing", replay: replay() });
+    const assessmentEvidence = replay();
+    await svc.submitAssessment(ctx(), learner, assigned.assignment.id, { score: 90, replay: assessmentEvidence });
+    await expect(svc.submitAssessment(ctx(), manager, assigned.assignment.id, { score: 90, replay: assessmentEvidence })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+  });
+
   it("converges duplicate final completion to one qualification", async () => {
     const svc = service();
     const noSignoff = { ...draft, assessmentThreshold: null, requiresSignoff: false, qualificationCode: "HOUSE_READY" };

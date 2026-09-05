@@ -40,7 +40,7 @@ beforeAll(async () => {
 describe("canonical permission registry revision", () => {
   it("is deterministic across input ordering and changes with canonical metadata", async () => {
     const reversed = [...PERMISSION_REGISTRY].reverse();
-    expect(revision).toBe("ebec6428d5dd5e6deba8ce10837a70767a79cc7a0aeaa1ae56ffdc6d10c36a19");
+    expect(revision).toBe("061e8188b03ac6bfc86325d13ccf996eab04dfc5fd7617cb8f1aebcc2286d8a6");
     expect(serializePermissionRegistry(reversed)).toBe(serializePermissionRegistry(PERMISSION_REGISTRY));
     expect(await permissionRegistryRevision(reversed)).toBe(await permissionRegistryRevision(PERMISSION_REGISTRY));
 
@@ -126,6 +126,15 @@ describe("production-baseline private Access reconciliation", () => {
     expect(response.status).toBe(200);
     expect(await accessSnapshot()).toEqual(before);
   });
+  it("upgrades the approved Pinoria Feed surface metadata transition without opening generic drift", async () => {
+    await db.prepare(`UPDATE access_permissions SET surface_applicability='TOS' WHERE permission_key='pinoria.companion.feed'`).run();
+    await expect(ensurePermissionRegistry(db, createRequestContext("development"))).resolves.toBeUndefined();
+    const row = await db.prepare(`SELECT surface_applicability FROM access_permissions WHERE permission_key='pinoria.companion.feed'`).first<{ surface_applicability:string }>();
+    expect(row?.surface_applicability).toBe("BOTH");
+    const audit = await db.prepare(`SELECT payload_json FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED' ORDER BY occurred_at DESC,id DESC LIMIT 1`).first<{ payload_json:string }>();
+    expect(JSON.parse(audit!.payload_json)).toMatchObject({ permissionKey:"pinoria.companion.feed", from:"TOS", to:"BOTH", mode:"approved-metadata-transition" });
+  });
+
   it("fails closed on metadata drift and on a claimed revision with missing rows", async () => {
     await db.prepare(`UPDATE access_permissions SET display_label='DRIFTED' WHERE permission_key='bo.operations.view'`).run();
     await expect(ensurePermissionRegistry(db, createRequestContext("development"))).rejects.toMatchObject({
