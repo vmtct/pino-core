@@ -74,12 +74,12 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const beforeStudentId=first.at(-1)!.id,second=data<Array<{id:string}>>(await call(operator,{method:"GET",path:"learners",body:{query:prefix,limit:200,beforeStudentId}}));
     expect(second).toHaveLength(1);const traversed=[...first,...second].map(row=>row.id);expect(new Set(traversed)).toEqual(new Set(originalIds));expect(traversed).toEqual([...traversed].sort().reverse());
   });
-  it("filters lifecycle Guardians by ACTIVE half-open effective time",async()=>{
+  it("filters lifecycle Guardians at trusted server time and ignores caller effectiveAt",async()=>{
     const operator=await user("learner-guardian-time",["team.bo.access","student.profile.view","membership.subscription.view"]),studentId=await seedStudent("Guardian Window"),parents=new ParentUserService(db),guardianService=new GuardianRelationshipService(db),ctx=createRequestContext("development"),past=await parents.create(ctx,{contacts:[{identifierType:"EMAIL",value:"past@example.com"}]}),current=await parents.create(ctx,{contacts:[{identifierType:"EMAIL",value:"current@example.com"}]}),future=await parents.create(ctx,{contacts:[{identifierType:"EMAIL",value:"future@example.com"}]});
     await guardianService.create(ctx,{studentId,parentUserId:past.id,relationshipType:"PARENT",isPrimaryGuardian:false,effectiveFrom:"2026-01-01T00:00:00.000Z",effectiveUntilExclusive:"2026-08-01T00:00:00.000Z"});
     await guardianService.create(ctx,{studentId,parentUserId:current.id,relationshipType:"PARENT",isPrimaryGuardian:true,effectiveFrom:"2026-08-01T00:00:00.000Z",effectiveUntilExclusive:"2026-10-01T00:00:00.000Z"});
     await guardianService.create(ctx,{studentId,parentUserId:future.id,relationshipType:"GUARDIAN",isPrimaryGuardian:false,effectiveFrom:"2026-10-01T00:00:00.000Z"});
-    const lifecycle=data<{guardians:Array<{parent:{id:string;contacts:Array<{value:string}>}}>}>(await call(operator,{method:"GET",path:`students/${studentId}/lifecycle`,body:{effectiveAt:"2026-09-04T00:00:00.000Z"}}));
+    const lifecycle=data<{guardians:Array<{parent:{id:string;contacts:Array<{value:string}>}}>}>(await call(operator,{method:"GET",path:`students/${studentId}/lifecycle`,body:{effectiveAt:"2026-07-01T00:00:00.000Z"}}));
     expect(lifecycle.guardians).toHaveLength(1);expect(lifecycle.guardians[0]!.parent.id).toBe(current.id);expect(lifecycle.guardians[0]!.parent.contacts.map(contact=>contact.value)).toContain("current@example.com");
   });
   it("keeps F1B2B and F1C operations explicitly unavailable",async()=>{const operator=await user("deferred",["team.bo.access","bo.operations.view"]);for(const path of ["attendance","visits","first-attendance/promote","open-studio/settlement","open-studio/public-acquisition","member-content/library"])expect((await call(operator,{method:"POST",path})).status).toBe(503);});

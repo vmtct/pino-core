@@ -9,9 +9,19 @@ import {
 } from "../domain/staff-duty";
 
 const KNOWN_TYPES = new Set<string>(STAFF_DUTY_OBLIGATION_TYPES);
+const CANONICAL_TYPE_OWNER: Readonly<Record<string, string>> = {
+  SHIFT_BRIEFING_ACKNOWLEDGEMENT: "WORKFORCE",
+  SHIFT_ASSIGNMENT_ACKNOWLEDGEMENT: "WORKFORCE",
+  START_OF_SHIFT_READINESS: "WORKFORCE",
+  LEARNING_SESSION_ATTENDANCE_SETTLEMENT: "LEARNING",
+  CLASSROOM_DIARY_COMPLETION: "LEARNING",
+};
 
 export class WorkforceStaffDutyGateService {
-  constructor(private readonly sources: ReadonlyArray<StaffDutyObligationSource> = []) {}
+  constructor(
+    private readonly sources: ReadonlyArray<StaffDutyObligationSource> = [],
+    private readonly requiredSourceDomains: ReadonlyArray<string> = sources.map((source) => source.sourceDomain),
+  ) {}
 
   async evaluate(context: StaffDutyGateContext): Promise<StaffDutyGateEvaluation> {
     const snapshots: StaffDutyObligationSnapshot[] = [];
@@ -30,25 +40,27 @@ export class WorkforceStaffDutyGateService {
         });
       }
     }
-    return evaluateStaffDutyGate(context, snapshots);
+    return evaluateStaffDutyGate(context, snapshots, this.requiredSourceDomains);
   }
 }
 
 export function evaluateStaffDutyGate(
   context: StaffDutyGateContext,
   snapshots: ReadonlyArray<StaffDutyObligationSnapshot>,
+  requiredSourceDomains: ReadonlyArray<string> = snapshots.map((snapshot) => snapshot.sourceDomain),
 ): StaffDutyGateEvaluation {
-  const unavailableSources = [...new Set(
-    snapshots
-      .filter((snapshot) => snapshot.sourceAvailability === "UNAVAILABLE")
-      .map((snapshot) => snapshot.sourceDomain),
-  )].sort();
+  const suppliedSourceDomains = new Set(snapshots.map((snapshot) => snapshot.sourceDomain));
+  const unavailableSources = [...new Set([
+    ...snapshots.filter((snapshot) => snapshot.sourceAvailability === "UNAVAILABLE").map((snapshot) => snapshot.sourceDomain),
+    ...requiredSourceDomains.filter((sourceDomain) => !suppliedSourceDomains.has(sourceDomain)),
+  ])].sort();
 
-  const blockers: StaffDutyGateBlocker[] = unavailableSources.map((sourceDomain) => ({
-    code: "SOURCE_UNAVAILABLE",
-    sourceDomain,
-  }));
+  const blockers: StaffDutyGateBlocker[] = [];
   if (!validGateContext(context)) blockers.push({ code: "INVALID_GATE_CONTEXT" });
+  blockers.push(...unavailableSources.map((sourceDomain) => ({
+    code: "SOURCE_UNAVAILABLE" as const,
+    sourceDomain,
+  })));
 
   const accepted: StaffDutyObligation[] = [];
   const byKey = new Map<string, StaffDutyObligation>();
@@ -58,7 +70,7 @@ export function evaluateStaffDutyGate(
     for (const obligation of snapshot.obligations) {
       const key = obligationKey(obligation);
 
-      if (obligation.sourceDomain !== snapshot.sourceDomain) {
+      if (obligation.sourceDomain !== snapshot.sourceDomain || (CANONICAL_TYPE_OWNER[obligation.type] !== undefined && CANONICAL_TYPE_OWNER[obligation.type] !== obligation.sourceDomain)) {
         blockers.push(blocker("SOURCE_PROVENANCE_MISMATCH", key, obligation));
         continue;
       }

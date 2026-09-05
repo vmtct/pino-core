@@ -222,4 +222,22 @@ describe("WFM-DUTY F0 staff duty lifecycle gates", () => {
     expect(result.blockers).toEqual([{ code: "SOURCE_UNAVAILABLE", sourceDomain: "LEARNING" }]);
     expect(JSON.stringify(result)).not.toContain("Diary backend detail");
   });
+  it("fails closed when an ENFORCED gate omits its mandatory canonical source", () => {
+    const checkIn = context("CHECK_IN", "ENFORCED");
+    expect(evaluateStaffDutyGate(checkIn, [], ["WORKFORCE"]).blockers).toContainEqual({ code: "SOURCE_UNAVAILABLE", sourceDomain: "WORKFORCE" });
+    const timed = context("TIMED_MILESTONE", "ENFORCED");
+    expect(evaluateStaffDutyGate(timed, [], ["LEARNING"]).blockers).toContainEqual({ code: "SOURCE_UNAVAILABLE", sourceDomain: "LEARNING" });
+  });
+
+  it("rejects a canonical Learning-owned duty type claimed by WORKFORCE", () => {
+    const ctx = context("CHECK_OUT", "ENFORCED");
+    const forged = obligation(ctx, { type: "CLASSROOM_DIARY_COMPLETION", sourceDomain: "WORKFORCE", sourceRef: "forged-diary" });
+    const result = evaluateStaffDutyGate(ctx, snapshots(
+      { sourceAvailability: "AVAILABLE", sourceDomain: "LEARNING", obligations: [] },
+      { sourceAvailability: "AVAILABLE", sourceDomain: "WORKFORCE", obligations: [forged] },
+    ));
+    expect(result.allowed).toBe(false);
+    expect(result.blockers).toContainEqual(expect.objectContaining({ code: "SOURCE_PROVENANCE_MISMATCH", obligationType: "CLASSROOM_DIARY_COMPLETION", sourceDomain: "WORKFORCE" }));
+  });
+
 });

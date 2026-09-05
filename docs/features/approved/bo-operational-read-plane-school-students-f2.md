@@ -101,3 +101,7 @@ No schema migration, new Core route, D1 mutation, deployment or production relea
 - Desktop and mobile Playwright smoke prove no horizontal overflow and usable split/stack layouts.
 - Existing TOS composition remains unchanged.
 - Founder layout review: APPROVED on 2026-09-02.
+
+## Subsequent authority note — F4a Companion Feed
+
+F2 itself remains read-only. The later Founder-approved `PLT-BO/F4a` increment is a separate bounded authority that permits only Companion Feed from Student 360 by delegating to canonical Pinoria ownership. This later increment does not retroactively make F2 writable; it supersedes any interpretation that the F2 read-only boundary forbids the independently approved F4a command. `pinoria.companion.feed` is therefore applicable to both TOS and BO, while BO must still enforce surface applicability, `student.profile.view`, Center-scoped Feed authority, and exactly one OPEN Visit at command time.
