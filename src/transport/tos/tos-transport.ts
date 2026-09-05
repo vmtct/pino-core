@@ -19,13 +19,16 @@ import {parseCanonicalId} from "../../platform/ids/canonical-id";
 import {dispatchDayOfLearningTransport,type DayOfLearningRequest} from "./day-of-learning-transport";
 import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
-import type {AccessPrincipal} from "../../modules/access-control/domain/types";
+import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
 import {StaffPasswordService} from "../../modules/access-control/application/staff-password-service";
 
 export type TosLearningRequest=DayOfLearningRequest;
 export interface TosLearningResponse{status:number;body:unknown;requestId:string}
 
+export async function executeTosLearningRequest(env:Env,request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{
+  return executeWithPrincipal(env,request,access=>access.resolvePrincipal(identity));
+}
 export async function executeTosLearningAsPrincipal(env:Env,request:TosLearningRequest,principal:AccessPrincipal):Promise<TosLearningResponse>{
   return executeWithPrincipal(env,request,access=>access.validatePrincipal(principal));
 }

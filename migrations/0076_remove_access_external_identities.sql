@@ -1,5 +1,6 @@
--- Greenfield staff authentication no longer uses external identity providers.
--- Historical migrations remain immutable; this migration removes the retired runtime table.
+-- PLT-RELEASE compatibility bridge: expand phase only.
+-- Keep the legacy Cloudflare Access identity table while Staff establish local passwords.
+-- The destructive drop moves to a later governed contract migration after cutover evidence.
 PRAGMA foreign_keys = ON;
 
-DROP TABLE access_user_external_identities;
+SELECT 1;

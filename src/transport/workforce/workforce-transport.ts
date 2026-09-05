@@ -1,7 +1,7 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import type { AccessPrincipal } from "../../modules/access-control/domain/types";
+import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
@@ -31,6 +31,10 @@ import { staffPinService } from "../tos/staff-pin-transport";
 export interface WorkforceRequest { method: string; path: string; body?: unknown; idempotencyKey?: string }
 export interface WorkforceTransportContext { serverObservedIp?: string }
 export interface WorkforceResponse { status: number; body: unknown; requestId: string }
+
+export async function executeWorkforceRequest(env:Env,request:WorkforceRequest,identity:VerifiedAccessIdentity,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
+  return executeWorkforceWithPrincipal(env,request,access=>access.resolvePrincipal(identity),transport);
+}
 
 export async function executeWorkforceAsPrincipal(env:Env,request:WorkforceRequest,principal:AccessPrincipal,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
   return executeWorkforceWithPrincipal(env,request,access=>access.validatePrincipal(principal),transport);

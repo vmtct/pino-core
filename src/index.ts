@@ -3,15 +3,17 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
-import {executeWorkforceStaffPinRequest,executeWorkforcePasswordRequest, type WorkforceRequest, type WorkforceResponse } from "./transport/workforce/workforce-transport";
-import {executeWorkforcePlanningPasswordRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
-import {executeBoAccessPasswordSession, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
-import {executeTosLearningStaffPinRequest,executeTosLearningPasswordRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
-import {configureStaffPinWithPassword,getStaffPinStatusWithPassword,loginStaffPin,logoutStaffPin,rotateStaffPinWithPassword,type StaffPinResponse} from "./transport/tos/staff-pin-transport";
+import {executeWorkforceRequest,executeWorkforceStaffPinRequest,executeWorkforcePasswordRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
+import {executeWorkforcePlanningRequest,executeWorkforcePlanningPasswordRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
+import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
+import {executeTosLearningRequest,executeTosLearningStaffPinRequest,executeTosLearningPasswordRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
+import {getStaffPinStatus,rotateStaffPin,configureStaffPinWithPassword,getStaffPinStatusWithPassword,loginStaffPin,logoutStaffPin,rotateStaffPinWithPassword,type StaffPinResponse} from "./transport/tos/staff-pin-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
 import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wish-tv-reveal-service";
 import {PinoriaTvPresentationService} from "./modules/pinoria/application/pinoria-tv-presentation-service";
 import {parseCanonicalId} from "./platform/ids/canonical-id";
+import { DomainError } from "./platform/errors/domain-error";
+import { ErrorCode } from "./platform/errors/error-codes";
 import { executeZaloOaOperatorRequest, type ZaloOaOperatorRequest, type ZaloOaOperatorResponse } from "./transport/operations/zalo-oa-operations";
 import { executeParentMemberHttpRequest } from "./transport/member/member-http-transport";
 import { executeFamilyProgramSummaryRead, type FamilyProgramSummaryReadRequest } from "./transport/integrations/family-program-summary-transport";
@@ -19,10 +21,13 @@ import type { FamilyProgramSummaryProjection } from "./modules/family-program-su
 import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequest, type PinerHandoffRedeemRequest } from "./transport/integrations/piner-handoff-transport";
 import type { PinerHandoffIssuance, PinerHandoffRedemption } from "./modules/identity/domain/piner-handoff";
 import { StaffPasswordService } from "./modules/access-control/application/staff-password-service";
+import { AccessService } from "./modules/access-control/application/access-service";
+import type { AccessPrincipal, VerifiedAccessIdentity } from "./modules/access-control/domain/types";
 import { ensureFounderLocalPasswordBootstrap } from "./modules/access-control/application/bootstrap";
 import { PinoriaPlsLedgerService } from "./modules/pinoria/application/pinoria-pls-ledger-service";
 import { executeCenterNetworkHeartbeat, type CenterNetworkHeartbeatRequest, type CenterNetworkHeartbeatResponse } from "./transport/workforce/center-network-presence-transport";
-import { executeWorkforceTrainingPasswordRequest, type WorkforceTrainingRequest, type WorkforceTrainingResponse } from "./transport/workforce/workforce-training-transport";
+import { executeWorkforceTrainingRequest, executeWorkforceTrainingPasswordRequest, type WorkforceTrainingRequest, type WorkforceTrainingResponse } from "./transport/workforce/workforce-training-transport";
+import { StaffMemberService } from "./modules/workforce/application/staff-member-service";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -31,15 +36,25 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 export class FounderControlPlane extends WorkerEntrypoint<Env> {
+  async execute(request: FounderRequest, identity: VerifiedAccessIdentity): Promise<FounderResponse> {
+    const principal = await new AccessService(this.env.DB).resolvePrincipal(identity);
+    return this.executeAsFounder(request, principal);
+  }
+
   async executeWithStaffPassword(request: FounderRequest, token: string): Promise<FounderResponse> {
     const principal = await new StaffPasswordService(this.env.DB, this.env.STAFF_PASSWORD_PEPPER ?? "").resolve(token);
+    return this.executeAsFounder(request, principal);
+  }
+
+  private async executeAsFounder(request: FounderRequest, principal: AccessPrincipal): Promise<FounderResponse> {
+    const now = new Date().toISOString();
     const founder = await this.env.DB.prepare(`SELECT 1 present FROM access_role_assignments a
       JOIN access_roles r ON r.id=a.role_id
-      WHERE a.user_id=? AND r.role_key='founder' AND r.status='active'
+      WHERE a.user_id=? AND a.status='active' AND r.role_key='founder' AND r.status='active'
       AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
       AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1`)
-      .bind(principal.userId, new Date().toISOString(), new Date().toISOString()).first<{ present: number }>();
-    if (!founder) throw new Error("FOUNDER_LOCAL_AUTH_REQUIRED");
+      .bind(principal.userId, now, now).first<{ present: number }>();
+    if (!founder) throw new Error("FOUNDER_AUTH_REQUIRED");
     return executeFounderRequest(this.env, request, { actorType: "founder", subject: principal.userId, email: principal.email });
   }
 }
@@ -49,10 +64,17 @@ export class WorkforceNetworkPresenceControlPlane extends WorkerEntrypoint<Env> 
 }
 
 export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
+  async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> { return executeWorkforceRequest(this.env, request, identity, transport); }
   async executeWithStaffPin(request:WorkforceRequest,token:string):Promise<WorkforceResponse>{return executeWorkforceStaffPinRequest(this.env,request,token);}
   async executeWithStaffPassword(request:WorkforceRequest,token:string):Promise<WorkforceResponse>{return executeWorkforcePasswordRequest(this.env,request,token);}
+  async executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity): Promise<WorkforcePlanningResponse> {
+    return executeWorkforcePlanningRequest(this.env, request, identity);
+  }
   async executePlanningWithStaffPassword(request: WorkforcePlanningRequest, token: string): Promise<WorkforcePlanningResponse> {
     return executeWorkforcePlanningPasswordRequest(this.env, request, token);
+  }
+  async executeTraining(request: WorkforceTrainingRequest, identity: VerifiedAccessIdentity): Promise<WorkforceTrainingResponse> {
+    return executeWorkforceTrainingRequest(this.env, request, identity);
   }
   async executeTrainingWithStaffPassword(request: WorkforceTrainingRequest, token: string): Promise<WorkforceTrainingResponse> {
     return executeWorkforceTrainingPasswordRequest(this.env, request, token);
@@ -71,17 +93,28 @@ export class StaffRegistrationControlPlane extends WorkerEntrypoint<Env> {
 }
 
 export class BoAccessControlPlane extends WorkerEntrypoint<Env> {
+  async execute(request: BoAccessRequest, identity: VerifiedAccessIdentity): Promise<BoAccessResponse> {
+    return executeBoAccessRequest(this.env, request, identity);
+  }
   async executeWithStaffPassword(request: BoAccessRequest, token: string): Promise<BoAccessResponse> {
     return executeBoAccessPasswordSession(this.env, request, token);
   }
 }
 
 export class TosLearningControlPlane extends WorkerEntrypoint<Env>{
+  async execute(request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{return executeTosLearningRequest(this.env,request,identity);}
   async executeWithStaffPin(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningStaffPinRequest(this.env,request,token);}
   async executeWithStaffPassword(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningPasswordRequest(this.env,request,token);}
 }
 
 export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
+  async establishFromCloudflare(identity:VerifiedAccessIdentity,input:{password:string}){
+    const context=createRequestContext(this.env.APP_ENV);
+    const principal=await new AccessService(this.env.DB).resolvePrincipal(identity);
+    if (!principal.staffMemberId) throw new DomainError({ code: ErrorCode.AccessSurfaceDenied, message: "Only an active Staff identity can establish a transition password", category: "forbidden", httpStatus: 403 });
+    const staffProof=await new StaffMemberService(this.env.DB).getAccessProof(principal.staffMemberId);
+    return new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").establishFromExternalIdentity(context,principal,input.password,staffProof);
+  }
   async login(input:{email:string;password:string}){
     const context=createRequestContext(this.env.APP_ENV);
     const config=this.env as Env & {PINO_BOOTSTRAP_FOUNDER_EMAIL?:string;PINO_BOOTSTRAP_FOUNDER_PASSWORD?:string};
@@ -95,6 +128,8 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
 
 export class StaffPinControlPlane extends WorkerEntrypoint<Env>{
   async login(input:{loginIdentifier:string;pin:string}):Promise<StaffPinResponse>{return loginStaffPin(this.env,input);}
+  async status(identity:VerifiedAccessIdentity):Promise<StaffPinResponse>{return getStaffPinStatus(this.env,identity);}
+  async rotate(identity:VerifiedAccessIdentity,input:{currentPin:string;pin:string}):Promise<StaffPinResponse>{return rotateStaffPin(this.env,identity,input);}
   async statusWithStaffPassword(token:string):Promise<StaffPinResponse>{return getStaffPinStatusWithPassword(this.env,token);}
   async configureWithStaffPassword(token:string,input:{pin:string}):Promise<StaffPinResponse>{return configureStaffPinWithPassword(this.env,token,input);}
   async rotateWithStaffPassword(token:string,input:{currentPin:string;pin:string}):Promise<StaffPinResponse>{return rotateStaffPinWithPassword(this.env,token,input);}

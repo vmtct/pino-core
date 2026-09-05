@@ -122,6 +122,21 @@ describe("Pinoria Wardrobe catalog integrity",()=>{
   });
 });
 
+describe("Pinoria Wardrobe transitional WINGS compatibility",()=>{
+  it("normalizes legacy WINGS catalog items to BACK and can equip them through the canonical BACK contract",async()=>{
+    const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Wardrobe Legacy Wings Learner"),legacyWings=createCanonicalId<"pinoria_wearable_variant">();
+    await db.batch([...wearable(legacyWings,"wardrobe-legacy-wings","WINGS","COMMON")]);
+    await grant(service,studentProfileId,legacyWings);
+    const inventory=await service.inventory(studentProfileId);
+    expect(inventory.ownedVariants.find(item=>item.id===legacyWings)?.slot).toBe("BACK");
+    const applied=await service.apply(context,{...evidence(),studentProfileId,expectedVersion:0,slots:loadoutSlots({BACK:legacyWings}),appliedByUserId:context.actor.actorId});
+    expect(applied.slots.BACK).toBe(legacyWings);
+    const persisted=await db.prepare(`SELECT slot FROM pinoria_character_loadout_slots WHERE character_id=? AND variant_id=?`).bind(applied.characterId,legacyWings).first<{slot:string}>();
+    expect(persisted?.slot).toBe("BACK");
+    expect((await service.projection(studentProfileId))?.slots.BACK).toBe(legacyWings);
+  });
+});
+
 describe("Pinoria Wardrobe loadout",()=>{
   it("enforces five-slot ownership, persistence, optimistic versioning and exact House projection",async()=>{
     const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Wardrobe Loadout Learner");

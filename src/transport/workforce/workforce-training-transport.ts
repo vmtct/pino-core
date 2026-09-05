@@ -1,7 +1,7 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import type { AccessPrincipal } from "../../modules/access-control/domain/types";
+import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { WorkforceInternalTrainingService, type TrainingDraftInput } from "../../modules/workforce/application/internal-training-service";
 import type { TrainingLesson } from "../../modules/workforce/domain/internal-training";
@@ -17,6 +17,7 @@ export interface WorkforceTrainingRequest {
 }
 export interface WorkforceTrainingResponse {status:number;body:unknown;requestId:string}
 
+export async function executeWorkforceTrainingRequest(env:Env,request:WorkforceTrainingRequest,identity:VerifiedAccessIdentity):Promise<WorkforceTrainingResponse>{ return executeWorkforceTrainingWithPrincipal(env,request,async access=>access.resolvePrincipal(identity)); }
 export async function executeWorkforceTrainingAsPrincipal(env:Env,request:WorkforceTrainingRequest,principal:AccessPrincipal):Promise<WorkforceTrainingResponse>{ return executeWorkforceTrainingWithPrincipal(env,request,async access=>access.validatePrincipal(principal)); }
 export async function executeWorkforceTrainingPasswordRequest(env:Env,request:WorkforceTrainingRequest,token:string):Promise<WorkforceTrainingResponse>{ return executeWorkforceTrainingWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token)); }
 async function executeWorkforceTrainingWithPrincipal(env:Env,request:WorkforceTrainingRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>):Promise<WorkforceTrainingResponse>{

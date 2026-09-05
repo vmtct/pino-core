@@ -1,7 +1,16 @@
 import { parseCanonicalId, type CanonicalId } from "../../../../platform/ids/canonical-id";
 import { PERMISSION_REGISTRY } from "../../domain/permission-registry";
-import type { EffectiveGrant } from "../../domain/types";
+import type { AccessPrincipal, EffectiveGrant } from "../../domain/types";
 
+
+interface IdentityRow {
+  identity_id: string;
+  user_id: string;
+  staff_member_id: string | null;
+  user_status: string;
+  provider_subject: string | null;
+  normalized_email: string;
+}
 
 interface GrantRow {
   role_id: string;
@@ -27,6 +36,50 @@ export interface AccessRoleRecord {
 
 export class AccessRepository {
   constructor(private readonly db: D1Database) {}
+
+  async findIdentityBySubject(subject: string): Promise<IdentityRow | null> {
+    return this.db.prepare(`
+      SELECT i.id identity_id, i.user_id, u.staff_member_id, u.status user_status,
+             i.provider_subject, i.normalized_email
+      FROM access_user_external_identities i
+      JOIN access_users u ON u.id = i.user_id
+      WHERE i.provider = 'cloudflare_access' AND i.provider_subject = ?
+    `).bind(subject).first<IdentityRow>();
+  }
+
+  async findIdentityByEmail(email: string): Promise<IdentityRow | null> {
+    return this.db.prepare(`
+      SELECT i.id identity_id, i.user_id, u.staff_member_id, u.status user_status,
+             i.provider_subject, i.normalized_email
+      FROM access_user_external_identities i
+      JOIN access_users u ON u.id = i.user_id
+      WHERE i.provider = 'cloudflare_access' AND i.normalized_email = ?
+    `).bind(email).first<IdentityRow>();
+  }
+
+  async bindProviderSubject(identityId: CanonicalId, subject: string, boundAt: string): Promise<boolean> {
+    const result = await this.db.prepare(`
+      UPDATE access_user_external_identities
+      SET provider_subject = ?, bound_at = ?
+      WHERE id = ? AND provider_subject IS NULL
+        AND NOT EXISTS (
+          SELECT 1 FROM access_user_external_identities
+          WHERE provider = 'cloudflare_access' AND provider_subject = ? AND id <> ?
+        )
+    `).bind(subject, boundAt, identityId, subject, identityId).run();
+    return Number(result.meta.changes ?? 0) === 1;
+  }
+
+  toPrincipal(row: IdentityRow, externalSubject: string): AccessPrincipal | null {
+    if (row.user_status !== "active") return null;
+    return {
+      userId: parseCanonicalId<"access_user">(row.user_id),
+      staffMemberId: row.staff_member_id ? parseCanonicalId<"staff_member">(row.staff_member_id) : null,
+      externalProvider: "cloudflare_access",
+      externalSubject,
+      email: row.normalized_email,
+    };
+  }
 
   async getUserState(userId: CanonicalId<"access_user">): Promise<{ staffMemberId: string | null; status: string } | null> {
     return this.db.prepare(`SELECT staff_member_id staffMemberId,status FROM access_users WHERE id=?`)

@@ -9,7 +9,7 @@ CREATE TABLE pinoria_wearable_items_v66 (
   display_name TEXT NOT NULL CHECK(length(trim(display_name)) BETWEEN 1 AND 140),
   item_type TEXT NOT NULL DEFAULT 'WEARABLE' CHECK(item_type IN ('WEARABLE','ACCESSORY')),
   wearable_kind TEXT DEFAULT 'STANDARD' CHECK(wearable_kind IN ('STANDARD','AURA_BACK','AURA_GROUND','PATH_MARK')),
-  slot TEXT CHECK(slot IN ('HEAD/HAIR','FACE','HEADWEAR','OUTFIT','BACK','AURA_BACK','AURA_GROUND','PATH_MARK')),
+  slot TEXT CHECK(slot IN ('HEAD/HAIR','FACE','HEADWEAR','OUTFIT','WINGS','BACK','AURA_BACK','AURA_GROUND','PATH_MARK')),
   rarity TEXT NOT NULL CHECK(rarity IN ('COMMON','RARE','MYTHIC')),
   set_id TEXT REFERENCES pinoria_wearable_sets(id) ON DELETE RESTRICT,
   metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json)),

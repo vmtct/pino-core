@@ -1,7 +1,7 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import type { AccessPrincipal } from "../../modules/access-control/domain/types";
+import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
@@ -26,6 +26,10 @@ export interface WorkforcePlanningResponse {
   status: number;
   body: unknown;
   requestId: string;
+}
+
+export async function executeWorkforcePlanningRequest(env: Env, request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity): Promise<WorkforcePlanningResponse> {
+  return executePlanningWithPrincipal(env, request, access => access.resolvePrincipal(identity));
 }
 
 export async function executeWorkforcePlanningAsPrincipal(env: Env, request: WorkforcePlanningRequest, principal: AccessPrincipal): Promise<WorkforcePlanningResponse> {
