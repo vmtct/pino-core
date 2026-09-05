@@ -29,11 +29,12 @@ export class PinoriaWardSessionService{
   async open(context:RequestContext,input:OpenWardSessionInput):Promise<WardSessionProjection>{
     validateReplay(input);const replayed=await this.replay<WardSessionProjection>(OPEN_SCOPE,input);if(replayed)return replayed;
     const visit=await this.openVisit(input.studentProfileId,input.centerId);if(!visit)unavailable();const existing=await this.byVisit(visit.id);if(existing)return existing;
-    const wardrobe=new PinoriaWardrobeService(this.db,this.clock),inventory=await wardrobe.inventory(input.studentProfileId);if(!inventory.characterId||!inventory.loadout)unavailable();
+    const wardrobe=new PinoriaWardrobeService(this.db,this.clock);
     const wardrobeVersion=Number((await this.db.prepare(`SELECT version FROM pinoria_wardrobe_state WHERE student_profile_id=?`).bind(input.studentProfileId).first<{version:number}>())?.version??0);
+    const inventory=await wardrobe.inventory(input.studentProfileId);if(!inventory.characterId||!inventory.loadout)unavailable();
     const eligible=inventory.ownedVariants.filter(item=>inventory.loadout!.slots[item.slot]!==item.id);
     if(eligible.length<3)insufficient();
-    const ranked=await Promise.all(eligible.map(async item=>({item,rank:await sha256(`${WARD_SESSION_POLICY_VERSION}\n${visit.id}\n${input.studentProfileId}\n${item.id}`)})));
+    const ranked=await Promise.all(eligible.map(async item=>({item,rank:await sha256(`${visit.id}\n${input.studentProfileId}\n${WARD_SESSION_POLICY_VERSION}\n${item.id}`)})));
     ranked.sort((a,b)=>a.rank.localeCompare(b.rank)||a.item.id.localeCompare(b.item.id));
     const chosen=ranked.slice(0,3).map(item=>item.item);if(chosen.length!==3)insufficient();
     const id=createCanonicalId<"pinoria_ward_session_candidate_set">(),at=this.clock().toISOString();
