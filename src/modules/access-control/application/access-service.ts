@@ -14,6 +14,7 @@ import type {
   AccessScopeType,
   StaffMemberAccessProof,
   TeamSurface,
+  VerifiedAccessIdentity,
 } from "../domain/types";
 import { AccessRepository } from "../infrastructure/d1/access-repository";
 
@@ -22,6 +23,30 @@ export class AccessService {
 
   constructor(private readonly db: D1Database) {
     this.repository = new AccessRepository(db);
+  }
+
+  async resolvePrincipal(identity: VerifiedAccessIdentity, boundAt = new Date().toISOString()): Promise<AccessPrincipal> {
+    const bySubject = await this.repository.findIdentityBySubject(identity.subject);
+    if (bySubject) {
+      const principal = this.repository.toPrincipal(bySubject, identity.subject);
+      if (!principal) userInactive();
+      return principal;
+    }
+
+    const normalizedEmail = identity.email.trim().toLowerCase();
+    const byEmail = await this.repository.findIdentityByEmail(normalizedEmail);
+    if (!byEmail) principalUnknown();
+    if (byEmail.provider_subject !== null && byEmail.provider_subject !== identity.subject) principalUnknown();
+    if (byEmail.provider_subject === null) {
+      const bound = await this.repository.bindProviderSubject(parseCanonicalId(byEmail.identity_id), identity.subject, boundAt);
+      if (!bound) {
+        const raced = await this.repository.findIdentityBySubject(identity.subject);
+        if (!raced || raced.user_id !== byEmail.user_id) principalUnknown();
+      }
+    }
+    const principal = this.repository.toPrincipal(byEmail, identity.subject);
+    if (!principal) userInactive();
+    return principal;
   }
 
   async validatePrincipal(principal: AccessPrincipal): Promise<AccessPrincipal> {

@@ -1,12 +1,16 @@
 import {createRequestContext} from "../../app/request-context";
+import {AccessService} from "../../modules/access-control/application/access-service";
 import {StaffPasswordService} from "../../modules/access-control/application/staff-password-service";
 import {StaffPinService} from "../../modules/access-control/application/staff-pin-service";
+import type {VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 
 export interface StaffPinResponse{status:number;body:unknown;requestId:string}
 
 export async function loginStaffPin(env:Env,input:{loginIdentifier:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>({status:200,data:await service(env).login(context,input)}));}
+export async function getStaffPinStatus(env:Env,identity:VerifiedAccessIdentity):Promise<StaffPinResponse>{return respond(env,async()=>{const access=new AccessService(env.DB),principal=await access.resolvePrincipal(identity);return{status:200,data:await service(env).status(principal)};});}
+export async function rotateStaffPin(env:Env,identity:VerifiedAccessIdentity,input:{currentPin:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>{const access=new AccessService(env.DB),principal=await access.resolvePrincipal(identity);return{status:200,data:await service(env).rotateOwn(context,principal,input)};});}
 export async function getStaffPinStatusWithPassword(env:Env,token:string):Promise<StaffPinResponse>{return respond(env,async()=>{const principal=await passwordService(env).resolve(token);return{status:200,data:await service(env).status(principal)};});}
 export async function configureStaffPinWithPassword(env:Env,token:string,input:{pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>{const principal=await passwordService(env).resolve(token);return{status:200,data:await service(env).configureOwn(context,principal,input)};});}
 export async function rotateStaffPinWithPassword(env:Env,token:string,input:{currentPin:string;pin:string}):Promise<StaffPinResponse>{return respond(env,async context=>{const principal=await passwordService(env).resolve(token);return{status:200,data:await service(env).rotateOwn(context,principal,input)};});}

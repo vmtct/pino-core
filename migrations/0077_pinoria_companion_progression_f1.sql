@@ -80,7 +80,7 @@ CREATE TABLE pinoria_companion_progression (
   updated_at TEXT NOT NULL,
   version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
   CHECK((state='GROWING' AND readiness_rule_key IS NULL AND readiness_rule_snapshot_json IS NULL)
-    OR (state='READY_FOR_RITUAL' AND readiness_rule_key IS NOT NULL AND readiness_rule_snapshot_json IS NOT NULL))
+    OR (state='READY_FOR_RITUAL' AND readiness_rule_key IS NOT NULL))
 );
 INSERT INTO pinoria_companion_progression(companion_id,materialization_level,state,stage_feed_count,readiness_rule_key,readiness_rule_snapshot_json,updated_at,version)
 SELECT companion_id,materialization_level,state,stage_feed_count,readiness_rule_key,
@@ -131,7 +131,7 @@ CREATE TABLE pinoria_companion_materialization_events (
   from_level INTEGER NOT NULL CHECK(from_level>=1),
   to_level INTEGER NOT NULL CHECK(to_level=from_level+1),
   readiness_rule_key TEXT NOT NULL CHECK(length(trim(readiness_rule_key)) BETWEEN 1 AND 160),
-  readiness_rule_snapshot_json TEXT NOT NULL CHECK(json_valid(readiness_rule_snapshot_json)),
+  readiness_rule_snapshot_json TEXT CHECK(readiness_rule_snapshot_json IS NULL OR json_valid(readiness_rule_snapshot_json)),
   presentation_id TEXT NOT NULL UNIQUE REFERENCES pinoria_tv_presentation_events(id) ON DELETE RESTRICT,
   created_at TEXT NOT NULL,
   UNIQUE(companion_id,from_level,to_level)

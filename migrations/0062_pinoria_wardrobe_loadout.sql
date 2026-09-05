@@ -8,7 +8,7 @@ CREATE TABLE pinoria_wearable_items_v61 (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
   wearable_key TEXT NOT NULL UNIQUE CHECK(length(trim(wearable_key)) BETWEEN 1 AND 120 AND wearable_key=lower(wearable_key)),
   display_name TEXT NOT NULL CHECK(length(trim(display_name)) BETWEEN 1 AND 140),
-  slot TEXT NOT NULL CHECK(slot IN ('HEAD/HAIR','FACE','HEADWEAR','OUTFIT','BACK')),
+  slot TEXT NOT NULL CHECK(slot IN ('HEAD/HAIR','FACE','HEADWEAR','OUTFIT','WINGS','BACK')),
   rarity TEXT NOT NULL CHECK(rarity IN ('COMMON','RARE','MYTHIC')),
   set_id TEXT REFERENCES pinoria_wearable_sets(id) ON DELETE RESTRICT,
   metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json)),
@@ -18,7 +18,7 @@ CREATE TABLE pinoria_wearable_items_v61 (
   version INTEGER NOT NULL DEFAULT 1 CHECK(version>0)
 );
 INSERT INTO pinoria_wearable_items_v61(id,wearable_key,display_name,slot,rarity,set_id,metadata_json,status,created_at,updated_at,version)
-SELECT id,wearable_key,display_name,CASE WHEN slot='WINGS' THEN 'BACK' ELSE slot END,rarity,set_id,metadata_json,status,created_at,updated_at,version
+SELECT id,wearable_key,display_name,slot,rarity,set_id,metadata_json,status,created_at,updated_at,version
 FROM pinoria_wearable_items;
 DROP TABLE pinoria_wearable_items;
 ALTER TABLE pinoria_wearable_items_v61 RENAME TO pinoria_wearable_items;
@@ -103,7 +103,7 @@ CREATE TABLE pinoria_character_loadouts (
 
 CREATE TABLE pinoria_character_loadout_slots (
   character_id TEXT NOT NULL REFERENCES pinoria_character_loadouts(character_id) ON DELETE RESTRICT,
-  slot TEXT NOT NULL CHECK(slot IN ('HEAD/HAIR','FACE','HEADWEAR','OUTFIT','BACK')),
+  slot TEXT NOT NULL CHECK(slot IN ('HEAD/HAIR','FACE','HEADWEAR','OUTFIT','WINGS','BACK')),
   variant_id TEXT NOT NULL REFERENCES pinoria_wearable_variants(id) ON DELETE RESTRICT,
   loadout_version INTEGER NOT NULL CHECK(loadout_version>0),
   PRIMARY KEY(character_id,slot)
@@ -152,7 +152,7 @@ WHEN NOT EXISTS(SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_
 BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_CATALOG_UNAVAILABLE'); END;
 CREATE TRIGGER pinoria_character_loadout_slot_compatibility_guard
 BEFORE INSERT ON pinoria_character_loadout_slots
-WHEN NOT EXISTS(SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=NEW.variant_id AND w.slot=NEW.slot)
+WHEN NOT EXISTS(SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE v.id=NEW.variant_id AND (w.slot=NEW.slot OR (w.slot='WINGS' AND NEW.slot='BACK')))
 BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_SLOT_MISMATCH'); END;
 CREATE TRIGGER pinoria_character_loadout_slot_ownership_guard
 BEFORE INSERT ON pinoria_character_loadout_slots

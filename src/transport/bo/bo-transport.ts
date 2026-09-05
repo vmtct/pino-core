@@ -1,7 +1,7 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import type { AccessPrincipal, AccessResourceContext } from "../../modules/access-control/domain/types";
+import type { AccessPrincipal, AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -33,6 +33,10 @@ export interface BoAccessResponse {
   status: number;
   body: unknown;
   requestId: string;
+}
+
+export async function executeBoAccessRequest(env: Env, request: BoAccessRequest, identity: VerifiedAccessIdentity): Promise<BoAccessResponse> {
+  return executeBoWithPrincipal(env, request, access => access.resolvePrincipal(identity));
 }
 
 export async function executeBoAccessAsPrincipal(env: Env, request: BoAccessRequest, principal: AccessPrincipal): Promise<BoAccessResponse> {

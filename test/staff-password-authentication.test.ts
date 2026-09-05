@@ -1,6 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
+import { AccessService } from "../src/modules/access-control/application/access-service";
 import {
   prepareNewStaffPasswordCredential,
   prepareStaffPasswordMaterial,
@@ -56,6 +57,40 @@ describe("staff local password authentication", () => {
     await expect(service.resolve(login.token)).rejects.toMatchObject({
       code: "ACCESS_STAFF_PASSWORD_SESSION_INVALID",
     });
+  });
+
+  it("lets an active Cloudflare-bound Staff establish local password before cutover", async () => {
+    const email = "transition.staff@pino.invalid";
+    const staffMemberId = createCanonicalId<"staff_member">();
+    const userId = createCanonicalId<"access_user">();
+    const identityId = createCanonicalId();
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(staffMemberId, email, email, at, at),
+      db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
+      db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',NULL,?,?,NULL)`).bind(identityId, userId, email, at),
+    ]);
+
+    const principal = await new AccessService(db).resolvePrincipal({
+      provider: "cloudflare_access",
+      subject: "cf-transition-subject",
+      email: "Transition.Staff@PINO.INVALID",
+      issuer: "https://pino.cloudflareaccess.com",
+      audience: ["team"],
+      expiresAt: 2_000_000_000,
+    }, at);
+    expect(principal).toMatchObject({ userId, staffMemberId, externalProvider: "cloudflare_access", email });
+    expect(await db.prepare(`SELECT provider_subject FROM access_user_external_identities WHERE id=?`).bind(identityId).first<{provider_subject:string|null}>()).toMatchObject({ provider_subject: "cf-transition-subject" });
+
+    const service = new StaffPasswordService(db, pepper, () => new Date(at));
+    const password = "transition-password-is-long-enough";
+    await expect(service.establishFromExternalIdentity(context, principal, password, { staffMemberId, active: false })).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
+    await expect(service.establishFromExternalIdentity(context, principal, password, { staffMemberId: createCanonicalId<"staff_member">(), active: true })).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
+    await expect(service.establishFromExternalIdentity(context, principal, password, { staffMemberId, active: true })).resolves.toEqual({ state: "CREATED", loginIdentifier: email });
+    await expect(service.establishFromExternalIdentity(context, principal, password, { staffMemberId, active: true })).resolves.toEqual({ state: "ALREADY_CONFIGURED", loginIdentifier: email });
+    await expect(service.login(context, { loginIdentifier: email, password })).resolves.toMatchObject({
+      principal: { userId, staffMemberId, externalProvider: "local_password", email },
+    });
+    expect(Number((await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='ACCESS_STAFF_PASSWORD_TRANSITION_CONFIGURED' AND subject_id=?`).bind(userId).first<{count:number}>())?.count ?? 0)).toBe(1);
   });
 
   it("supports a BO-only canonical User without inventing a StaffMember", async () => {

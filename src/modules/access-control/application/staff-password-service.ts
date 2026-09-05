@@ -91,6 +91,48 @@ export class StaffPasswordService {
     requirePepper(pepper);
   }
 
+  async establishFromExternalIdentity(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    password: string,
+    staffProof: { staffMemberId: CanonicalId<"staff_member">; active: boolean },
+  ): Promise<{ state: "CREATED" | "ALREADY_CONFIGURED"; loginIdentifier: string }> {
+    if (principal.externalProvider !== "cloudflare_access" || !principal.staffMemberId) transitionDenied();
+    if (staffProof.staffMemberId !== principal.staffMemberId || !staffProof.active) transitionDenied();
+
+    const loginIdentifier = normalizeLoginIdentifier(principal.email);
+    const existing = await this.db.prepare(`SELECT user_id FROM access_staff_password_credentials WHERE user_id=? OR login_identifier=? LIMIT 1`)
+      .bind(principal.userId, loginIdentifier).first<{ user_id: string }>();
+    if (existing) {
+      if (existing.user_id !== principal.userId) transitionConflict();
+      return { state: "ALREADY_CONFIGURED", loginIdentifier };
+    }
+
+    const material = await prepareStaffPasswordMaterial(loginIdentifier, password, this.pepper);
+    const at = this.clock().toISOString();
+    try {
+      await this.writer.commit([
+        prepareNewStaffPasswordCredential(this.db, principal.userId, material, at),
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(
+          context,
+          "ACCESS_STAFF_PASSWORD_TRANSITION_CONFIGURED",
+          "access_user",
+          principal.userId,
+          { source: "cloudflare_access_cutover" },
+          { type: "user", id: principal.userId },
+          at,
+        )),
+      ]);
+    } catch (cause) {
+      const raced = await this.db.prepare(`SELECT user_id FROM access_staff_password_credentials WHERE user_id=? OR login_identifier=? LIMIT 1`)
+        .bind(principal.userId, loginIdentifier).first<{ user_id: string }>();
+      if (raced?.user_id === principal.userId) return { state: "ALREADY_CONFIGURED", loginIdentifier };
+      if (raced) transitionConflict();
+      throw cause;
+    }
+    return { state: "CREATED", loginIdentifier };
+  }
+
   async login(
     context: RequestContext,
     input: { loginIdentifier: string; password: string },
@@ -316,6 +358,12 @@ function locked(): never {
 }
 function sessionInvalid(): never {
   throw new DomainError({ code: ErrorCode.AccessStaffPasswordSessionInvalid, message: "Staff session is invalid or expired", category: "unauthorized", httpStatus: 401 });
+}
+function transitionDenied(): never {
+  throw new DomainError({ code: ErrorCode.AccessSurfaceDenied, message: "Only an active Staff identity can establish a transition password", category: "forbidden", httpStatus: 403 });
+}
+function transitionConflict(): never {
+  throw new DomainError({ code: ErrorCode.Conflict, message: "This Staff login identifier is already bound", category: "conflict", httpStatus: 409 });
 }
 function configurationUnavailable(): never {
   throw new DomainError({ code: ErrorCode.AccessStaffPasswordConfigurationUnavailable, message: "Staff password authentication is unavailable", category: "infrastructure", httpStatus: 503 });
