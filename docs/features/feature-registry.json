@@ -606,6 +606,9 @@
     {
       "featureId": "workforce-staff-duty-lifecycle",
       "title": "Workforce Staff Duty Lifecycle",
+      "supplementalPaths": [
+        "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v1.md"
+      ],
       "specPath": "docs/features/approved/workforce-staff-duty-lifecycle.md",
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -616,8 +619,8 @@
         "docs/features/approved/workforce-timekeeping.md",
         "docs/features/approved/participation-attendance-visit-diary.md"
       ],
-      "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v1.md",
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {

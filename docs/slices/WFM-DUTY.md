@@ -1,6 +1,6 @@
 # WFM-DUTY — Staff Duty Lifecycle
 
-Status: F0 IMPLEMENTING
+Status: F0 LOCAL_INTEGRATED · F1 READY_FOR_IMPLEMENTATION
 
 ## Boundary
 
@@ -28,6 +28,12 @@ Classroom Diary remains Learning-owned and is not inherently a checkout task.
 
 Pure/read-only evaluator only. ADVISORY surfaces issues; ENFORCED fails closed for due blockers or ambiguous state. No migration, UI, scheduler, source adapter, Timekeeping wiring, deploy, or production behavior.
 
+## F1
+
+F1 adds source adapters plus the staff duty timeline/checklist, immutable briefing acknowledgement, and bounded checkout-exception orchestration. If checkout duties remain unresolved, staff must provide a reason and a separately authorized Manager must freshly authenticate to approve the exception; the unresolved duties remain unresolved and auditable.
+
+WFM-TIME/F1-CENTER-NETWORK is a composed dependency for CHECK_IN/CHECK_OUT physical-presence verification. Presence is not a Duty obligation and WFM-DUTY never owns raw IP, QR, SSID, or presence proof. TIMED_MILESTONE duties remain independent of Center presence.
+
 ## Next
 
-F1 adds source adapters plus the staff duty timeline/checklist. F2 may publish Center enforcement and timed reminder/escalation policy, with WFM-TIME remaining the actual CHECK_IN/CHECK_OUT mutation authority.
+Implement F1 under runtime handoff v2. F2 may activate Center-scoped enforcement and timed reminder/escalation policy, with WFM-TIME remaining the actual CHECK_IN/CHECK_OUT mutation authority.
