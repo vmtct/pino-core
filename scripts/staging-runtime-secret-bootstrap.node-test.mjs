@@ -27,6 +27,17 @@ test("staging runtime secret bootstrap is create-if-absent for all three binding
   assert.doesNotMatch(text, /versions secret put .*--env production/);
 });
 
+
+test("create-if-absent state is read from the latest uploaded version for retry safety", async () => {
+  const text = await source();
+  assert.match(text, /versions list --env staging --json/);
+  assert.match(text, /versions view "\$latest_version" --env staging --json/);
+  assert.match(text, /\.resources\.bindings/);
+  assert.match(text, /latest_version_before/);
+  assert.match(text, /latest_version_after/);
+  assert.doesNotMatch(text, /workers\/scripts\/\$\{CORE_STAGING_WORKER\}\/settings/);
+});
+
 test("Center token comes from the governed consumer source secret", async () => {
   const text = await source();
   assert.match(text, /secrets\.PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN/);
