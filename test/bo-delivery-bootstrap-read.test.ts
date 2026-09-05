@@ -4,9 +4,9 @@ import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
-import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
-import { executeBoAccessRequest } from "../src/transport/bo/bo-transport";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 
 const db = env.DB;
 const at = "2026-08-27T00:00:00.000Z";
@@ -20,8 +20,8 @@ beforeAll(async () => {
   founder = {
     userId: bootstrap.founderUserId,
     staffMemberId: null,
-    externalProvider: "cloudflare_access",
-    externalSubject: "f3-bootstrap-founder",
+    externalProvider: "local_password",
+    externalSubject: `local-password:${bootstrap.founderUserId}`,
     email: bootstrap.normalizedEmail,
   };
 
@@ -53,7 +53,7 @@ describe("F3 BO delivery bootstrap read projection", () => {
     ]);
 
     const reader = await user("f3-reader", ["team.bo.access", "bo.operations.view"]);
-    const response = await executeBoAccessRequest(env, { method: "GET", path: "delivery/bootstrap-state" }, reader);
+    const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "delivery/bootstrap-state" }, reader);
     expect(response.status).toBe(200);
     const state = (response.body as { data: Record<string, unknown> }).data as {
       centers: Array<{ id: string }>;
@@ -84,33 +84,28 @@ describe("F3 BO delivery bootstrap read projection", () => {
 
   it("denies a BO principal without bo.operations.view", async () => {
     const entryOnly = await user("f3-entry", ["team.bo.access"]);
-    const response = await executeBoAccessRequest(env, { method: "GET", path: "delivery/bootstrap-state" }, entryOnly);
+    const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "delivery/bootstrap-state" }, entryOnly);
     expect(response.status).toBe(403);
   });
 
   it("does not widen PATH-scoped BO entry into a global bootstrap read", async () => {
     const pathId = createCanonicalId<"path_program">();
-    const identity = await user("f3-scoped-entry", ["team.bo.access"], "PATH", pathId);
-    const principal = await access.resolvePrincipal(identity);
+    const principal = await user("f3-scoped-entry", ["team.bo.access"], "PATH", pathId);
+
     const featureRole = await access.createRole(createRequestContext("development"), founder, {
       roleKey: `f3-global-feature-${principal.userId.slice(-8)}`, displayName: "F3 global feature", permissionKeys: ["bo.operations.view"],
     });
     await access.assignRole(createRequestContext("development"), founder, { userId: principal.userId, roleId: featureRole, scopeType: "GLOBAL", scopeId: null });
-    expect((await executeBoAccessRequest(env, { method: "GET", path: "context" }, identity)).status).toBe(200);
-    expect((await executeBoAccessRequest(env, { method: "GET", path: "delivery/bootstrap-state" }, identity)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env, { method: "GET", path: "context" }, principal)).status).toBe(200);
+    expect((await executeBoAccessAsPrincipal(env, { method: "GET", path: "delivery/bootstrap-state" }, principal)).status).toBe(403);
   });
 });
 
-async function user(prefix: string, permissionKeys: string[], scopeType: "GLOBAL" | "PATH" = "GLOBAL", scopeId: ReturnType<typeof createCanonicalId> | null = null): Promise<VerifiedAccessIdentity> {
+async function user(prefix: string, permissionKeys: string[], scopeType: "GLOBAL" | "PATH" = "GLOBAL", scopeId: ReturnType<typeof createCanonicalId> | null = null): Promise<AccessPrincipal> {
   const userId = createCanonicalId<"access_user">();
-  const identityId = createCanonicalId<"access_external_identity">();
-  const subject = `${prefix}-${userId}`;
   const email = `${prefix}-${userId.slice(-8)}@pino.invalid`;
-  await db.batch([
-    db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(userId, at, at),
-    db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(identityId, userId, subject, email, at, at),
-  ]);
+  await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(userId, at, at).run();
   const roleId = await access.createRole(createRequestContext("development"), founder, { roleKey: `${prefix}-${userId.slice(-8)}`, displayName: prefix, permissionKeys });
   await access.assignRole(createRequestContext("development"), founder, { userId, roleId, scopeType, scopeId: scopeType === "GLOBAL" ? null : scopeId });
-  return { provider: "cloudflare_access", subject, email, issuer: "https://pino.cloudflareaccess.com", audience: ["bo"], expiresAt: 4_102_444_800 };
+  return { userId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${userId}`, email };
 }

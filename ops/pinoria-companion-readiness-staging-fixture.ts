@@ -14,7 +14,8 @@ interface SyllabusRow { id:string; path_program_id:string; title:string; publica
 interface ExistingSessionRow { id:string; primary_syllabus_id:string|null; status:string }
 
 const CENTER_ID="019d1000-0001-7000-8000-000000000001";
-const TARGET_EMAIL="workforce-with-access-fa12eb40e2ae@pino.invalid";
+const TARGET_EMAIL=(process.env.PINO_STAGING_STAFF_EMAIL??"").trim().toLowerCase();
+assert(TARGET_EMAIL,"STAGING_STAFF_EMAIL_REQUIRED");
 const PATH_CODE="pinoria-readiness-staging";
 const PATH_NAME="Pinoria Readiness Staging";
 const SYLLABUS_TITLE="Pinoria Readiness Staging Syllabus";
@@ -35,9 +36,9 @@ try{
   const actorUserId=parseCanonicalId<"access_user">(bootstrap.founder_user_id);
   const staff=await db.prepare(`
     SELECT u.id user_id,u.staff_member_id,u.status user_status,w.status staff_status
-    FROM access_users u JOIN access_user_external_identities i ON i.user_id=u.id
+    FROM access_users u JOIN access_staff_password_credentials p ON p.user_id=u.id
     LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
-    WHERE i.provider='cloudflare_access' AND i.normalized_email=?
+    WHERE p.login_identifier=?
   `).bind(TARGET_EMAIL).first<StaffRow>();
   assert(staff&&staff.user_status==='active'&&staff.staff_member_id&&staff.staff_status==='active',"STAGING_TOS_OPERATOR_STAFF_UNAVAILABLE");
   const staffMemberId=parseCanonicalId<"staff_member">(staff.staff_member_id);

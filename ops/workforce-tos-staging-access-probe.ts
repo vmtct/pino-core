@@ -11,9 +11,8 @@ interface RoleRow { id: string; status: string }
 interface PermissionRow { permission_key: string }
 interface AssignmentRow { id: string; scope_type: string; scope_id: string | null }
 
-const CORE_SHA = requiredSha(process.env.CORE_SHA);
-const FIXTURE_KEY = `${CORE_SHA.slice(0, 12)}-${requiredRunKey(process.env.GITHUB_RUN_ID, process.env.GITHUB_RUN_ATTEMPT)}`;
-const TARGET_EMAIL = `workforce-with-access-${FIXTURE_KEY}@pino.invalid`;
+const TARGET_EMAIL=(process.env.PINO_STAGING_STAFF_EMAIL??"").trim().toLowerCase();
+assert(TARGET_EMAIL,"STAGING_STAFF_EMAIL_REQUIRED");
 const ROLE_KEY = "workforce-tos-self-service-staging";
 const ROLE_PERMISSIONS = [
   "staff.profile.view_self",
@@ -49,7 +48,7 @@ try {
   const founder: AccessPrincipal = {
     userId: parseCanonicalId<"access_user">(bootstrap.founder_user_id),
     staffMemberId: null,
-    externalProvider: "cloudflare_access",
+    externalProvider: "local_password",
     externalSubject: "workforce-tos-staging-access-reconciler",
     email: bootstrap.normalized_email,
   };
@@ -57,9 +56,9 @@ try {
   const target = await db.prepare(`
     SELECT u.id user_id,u.status user_status,u.staff_member_id,w.status staff_status
     FROM access_users u
-    JOIN access_user_external_identities i ON i.user_id=u.id
+    JOIN access_staff_password_credentials p ON p.user_id=u.id
     LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
-    WHERE i.provider='cloudflare_access' AND i.normalized_email=?
+    WHERE p.login_identifier=?
   `).bind(TARGET_EMAIL).first<TargetRow>();
   assert(target, "WORKFORCE_TOS_OPERATOR_MISSING");
   assert(target.user_status === "active", "WORKFORCE_TOS_OPERATOR_INACTIVE");
@@ -72,7 +71,7 @@ try {
     roleId = await access.createRole(context, founder, {
       roleKey: ROLE_KEY,
       displayName: "Workforce TOS Self-Service Staging",
-      description: "Staging-only self-service Workforce permissions for the synthetic TOS operator",
+      description: "Staging-only self-service Workforce permissions for the password-backed TOS operator",
       permissionKeys: [...ROLE_PERMISSIONS],
     });
   } else {
@@ -125,17 +124,4 @@ function assertExactPermissions(rows: PermissionRow[], code: string) {
 
 function assert(value: unknown, code: string): asserts value {
   if (!value) throw new Error(code);
-}
-
-function requiredSha(value: string | undefined): string {
-  const normalized = value?.trim().toLowerCase() ?? "";
-  assert(/^[0-9a-f]{40}$/.test(normalized), "CORE_SHA_INVALID");
-  return normalized;
-}
-
-function requiredRunKey(runId: string | undefined, runAttempt: string | undefined): string {
-  const id = runId?.trim() ?? "";
-  const attempt = runAttempt?.trim() ?? "";
-  assert(/^\d{1,20}$/.test(id) && /^[1-9]\d{0,5}$/.test(attempt), "GITHUB_RUN_KEY_INVALID");
-  return `${id}-${attempt}`;
 }

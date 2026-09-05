@@ -6,6 +6,7 @@ canonical_repo: pino-core
 authority: Founder-approved TOS authorization doctrine
 surfaces: pino-team-os
 related_adrs:
+  - docs/adr/0040-first-party-staff-password-authentication.md
 code_modules:
 ---
 
@@ -23,6 +24,10 @@ Canonical integrated-v1 implementation authority is:
 - `docs/features/approved/tos-access-control-greenfield-bootstrap.md`
 
 The greenfield bootstrap clarification overrides only staff-migration, dual-auth, compatibility-window, and pre-existing staff-mapping assumptions in the base spec.
+
+### Authentication amendment — 2026-09-03
+
+ADR 0040 supersedes the Cloudflare-specific portions of this doctrine for the target architecture. Resolve first-party password sessions, optional shared-device PIN sessions, or the temporary Cloudflare cutover identity to the same canonical User before authorization. Google/Cloudflare provider identifiers are never canonical identity.
 
 ## Core invariants
 

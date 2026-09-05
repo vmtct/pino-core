@@ -12,6 +12,10 @@ parent_spec: docs/features/approved/tos-access-control.md
 
 # TOS Access Control Runtime Handoff v2
 
+## Local password authentication amendment — 2026-09-03
+
+ADR 0040 extends this handoff additively. F0 introduces Access-owned password verifier material, generic brute-force controls, and opaque revocable Staff sessions without removing the existing Cloudflare ingress yet. WFM-ONB may persist only prepared verifier material at registration and must atomically provision it with the canonical User on approval. Cloudflare removal is a later cutover gate after local login, Team cookies, Founder recovery, and authorization regression evidence pass.
+
 ## Canonical permission-registry reconciliation — 2026-08-22
 
 The complete governed source `PERMISSION_REGISTRY` is canonical platform metadata. Runtime persistence must converge additively to the complete source registry; it must not synchronize only the permission needed by the current caller or release. Existing keys whose persisted metadata differs from source fail closed. Permission removal or rename requires a separate governed compatibility migration and is never inferred from source absence.

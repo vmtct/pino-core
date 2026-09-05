@@ -15,7 +15,7 @@ beforeAll(async () => {
   const bootstrap = await ensureFounderBootstrap(db, createRequestContext("development"), "projection-founder@pino.invalid");
   await ensurePermissionRegistry(db, createRequestContext("development"));
   access = new AccessService(db);
-  founder = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "cloudflare_access", externalSubject: "projection-founder", email: bootstrap.normalizedEmail };
+  founder = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: "projection-founder", email: bootstrap.normalizedEmail };
 });
 
 describe("Access user surface projection", () => {

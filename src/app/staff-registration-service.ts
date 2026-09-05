@@ -7,8 +7,7 @@ import {
   type StaffAccessAssignmentInput,
 } from "../modules/access-control/application/staff-access-provisioning";
 import type { AccessPrincipal } from "../modules/access-control/domain/types";
-import { deriveBootstrapStaffPin, prepareNewStaffPinCredential } from "../modules/access-control/application/staff-pin-service";
-import { readStaffPinCredentialStateCompat } from "../modules/access-control/application/staff-pin-schema";
+import { prepareNewStaffPasswordCredential, prepareStaffPasswordMaterial, type PreparedStaffPasswordMaterial } from "../modules/access-control/application/staff-password-service";
 import { prepareActiveStaffMemberCommitGuard, prepareStaffRecordCreation } from "../modules/workforce/application/staff-record-creation";
 import { createAuditEvent } from "../platform/audit/audit-factory";
 import { AuditRepository } from "../platform/audit/audit-repository";
@@ -29,6 +28,7 @@ export interface StaffRegistrationDocumentInput {
 export interface StaffRegistrationSubmissionInput {
   displayLabel: string;
   email: string;
+  password: string;
   mobile: string;
   dateOfBirth: string;
   currentAddress: string;
@@ -68,11 +68,9 @@ export interface StaffRegistrationApprovalResult {
   status: "APPROVED";
   staffMemberId: CanonicalId<"staff_member">;
   userId: CanonicalId<"access_user">;
-  externalIdentityId: CanonicalId<"access_external_identity">;
   assignmentIds: CanonicalId<"access_role_assignment">[];
-  accessState: "PROVISIONED_AWAITING_LOGIN";
-  staffPinState: "ROTATION_REQUIRED" | "ACTIVE";
-  initialPin?: string;
+  accessState: "PROVISIONED_PASSWORD_READY";
+  authenticationMethod: "LOCAL_PASSWORD";
 }
 
 export interface StaffRegistrationRejectionResult {
@@ -108,7 +106,7 @@ export class StaffRegistrationService {
 
   constructor(
     private readonly db: D1Database,
-    private readonly staffPinPepper?: string,
+    private readonly staffPasswordPepper?: string,
     private readonly registrationPiiKey?: string,
     private readonly documentBucket?: R2Bucket,
   ) {
@@ -154,6 +152,8 @@ export class StaffRegistrationService {
     if (!intake.enabled) fail(ErrorCode.WorkforceStaffRegistrationClosed, "Staff registration is closed", 403, "forbidden");
     const displayLabel = requiredText(input.displayLabel, "displayLabel", 160);
     const email = normalizeStaffAccessEmail(input.email);
+    if (!this.staffPasswordPepper) fail(ErrorCode.AccessStaffPasswordConfigurationUnavailable, "Staff password authentication is unavailable", 503, "infrastructure");
+    const passwordMaterial = await prepareStaffPasswordMaterial(email, input.password, this.staffPasswordPepper);
     const mobile = requiredText(input.mobile, "mobile", 64);
     const dateOfBirth = dateText(input.dateOfBirth);
     const currentAddress = requiredText(input.currentAddress, "currentAddress", 500);
@@ -195,7 +195,7 @@ export class StaffRegistrationService {
       const piiCiphertext = await encryptStaffRegistrationPii({ dateOfBirth, currentAddress, governmentIdNumber, bankName, bankAccountNumber, bankAccountHolder, bankBranch }, this.registrationPiiKey, id);
       const front = await prepareRegistrationDocument(this.documentBucket, frontObjectKey, input.governmentIdFront);
       const back = await prepareRegistrationDocument(this.documentBucket, backObjectKey, input.governmentIdBack);
-      await finalizeRegistrationUpload(this.db, context, id, intake.version, displayLabel, email, mobile, piiCiphertext, governmentIdNumber.slice(-4), bankAccountNumber.slice(-4), frontDocumentId, backDocumentId, input, front, back, at);
+      await finalizeRegistrationUpload(this.db, context, id, intake.version, displayLabel, email, mobile, passwordMaterial, piiCiphertext, governmentIdNumber.slice(-4), bankAccountNumber.slice(-4), frontDocumentId, backDocumentId, input, front, back, at);
       return { status: "PENDING" };
     } catch (cause) {
       const durable = await registrationUploadState(this.db, id);
@@ -267,10 +267,10 @@ export class StaffRegistrationService {
     if (replay) return this.replayApproval(replay, evidence.requestFingerprint, principal.userId, requestId);
 
     const request = await this.pending(requestId);
+    const passwordMaterial = await this.pendingPasswordMaterial(requestId, request.email);
     const at = new Date().toISOString();
     const staffMemberId = createCanonicalId<"staff_member">();
     const userId = createCanonicalId<"access_user">();
-    const externalIdentityId = createCanonicalId<"access_external_identity">();
     const assignmentIds = input.assignments.map(() => createCanonicalId<"access_role_assignment">());
     const staff = prepareStaffRecordCreation(this.db, context, principal, {
       displayLabel: request.displayLabel,
@@ -281,40 +281,36 @@ export class StaffRegistrationService {
       staffMemberId,
       email: request.email,
       assignments: input.assignments,
-    }, { userId, externalIdentityId, assignmentIds }, at);
-    const pepper = this.staffPinPepper ?? "";
-    const initialPin = await deriveBootstrapStaffPin(userId, input.idempotencyKey, pepper);
-    const credential = await prepareNewStaffPinCredential(this.db, userId, access.normalizedEmail, initialPin, pepper, at, "ROTATION_REQUIRED");
+    }, { userId, assignmentIds }, at);
+    const credential = prepareNewStaffPasswordCredential(this.db, userId, passwordMaterial, at);
     const result: StaffRegistrationApprovalResult = {
       registrationRequestId: requestId,
       status: "APPROVED",
       staffMemberId,
       userId,
-      externalIdentityId,
       assignmentIds,
-      accessState: "PROVISIONED_AWAITING_LOGIN",
-      staffPinState: "ROTATION_REQUIRED",
-      initialPin,
+      accessState: "PROVISIONED_PASSWORD_READY",
+      authenticationMethod: "LOCAL_PASSWORD",
     };
 
     const statements: D1PreparedStatement[] = [
       ...staff.statements,
       prepareActiveStaffMemberCommitGuard(this.db, staffMemberId),
       ...access.statements,
-      credential.statement,
+      credential,
       new AuditRepository(this.db).prepareAppend(createAuditEvent(
         context,
-        "ACCESS_STAFF_PIN_BOOTSTRAP_ISSUED",
+        "ACCESS_STAFF_PASSWORD_PROVISIONED",
         "access_user",
         userId,
-        { loginIdentifierHash: credential.loginIdentifierHash, credentialVersion: 1 },
+        { authenticationMethod: "LOCAL_PASSWORD", credentialVersion: 1 },
         { type: "user", id: principal.userId },
         at,
       )),
-      this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, storedApproval(result), principal.userId, context.requestId, at),
+      this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),
       this.db.prepare(`UPDATE workforce_staff_registration_requests SET
         status='APPROVED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,
-        approved_staff_member_id=?,approved_access_user_id=?,version=version+1
+        approved_staff_member_id=?,approved_access_user_id=?,password_hash=NULL,password_salt=NULL,password_kdf=NULL,password_iterations=NULL,password_pepper_version=NULL,version=version+1
         WHERE id=? AND status='PENDING'`)
         .bind(at, principal.userId, staffMemberId, userId, requestId),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(
@@ -373,7 +369,7 @@ export class StaffRegistrationService {
       await new D1AtomicWriter(this.db).commit([
         this.reviewReceiptGuard(requestId, "REJECT", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),
         this.db.prepare(`UPDATE workforce_staff_registration_requests SET
-          status='REJECTED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,rejection_reason='REJECTED_BY_AUTHORIZED_REVIEWER',version=version+1
+          status='REJECTED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,rejection_reason='REJECTED_BY_AUTHORIZED_REVIEWER',password_hash=NULL,password_salt=NULL,password_kdf=NULL,password_iterations=NULL,password_pepper_version=NULL,version=version+1
           WHERE id=? AND status='PENDING'`).bind(at, principal.userId, requestId),
         new AuditRepository(this.db).prepareAppend(createAuditEvent(
           context,
@@ -399,6 +395,12 @@ export class StaffRegistrationService {
     if (!row) fail(ErrorCode.WorkforceStaffOnboardingConflict, "Staff registration request was not found", 404, "not_found");
     if (row.status !== "PENDING") fail(ErrorCode.WorkforceStaffOnboardingConflict, "Staff registration request is already reviewed", 409, "conflict");
     return mapPending(row);
+  }
+
+  private async pendingPasswordMaterial(id: CanonicalId<"workforce_staff_registration_request">, email: string): Promise<PreparedStaffPasswordMaterial> {
+    const row = await this.db.prepare(`SELECT password_hash,password_salt,password_kdf,password_iterations,password_pepper_version FROM workforce_staff_registration_requests WHERE id=? AND status='PENDING'`).bind(id).first<{ password_hash:string|null; password_salt:string|null; password_kdf:string|null; password_iterations:number|null; password_pepper_version:number|null }>();
+    if (!row || !row.password_hash || !row.password_salt || row.password_kdf !== "PBKDF2_SHA256" || !row.password_iterations || row.password_pepper_version !== 1) receiptIntegrity();
+    return { loginIdentifier: normalizeStaffAccessEmail(email), passwordHash: row.password_hash, passwordSalt: row.password_salt, kdf: "PBKDF2_SHA256", iterations: row.password_iterations, pepperVersion: 1 };
   }
 
   private reviewReceiptGuard(
@@ -432,9 +434,10 @@ export class StaffRegistrationService {
     this.validateReceipt(receipt, "APPROVE", fingerprint, actorUserId, requestId);
     const result = JSON.parse(receipt.result_json) as StaffRegistrationApprovalResult;
     if (result.status !== "APPROVED" || result.registrationRequestId !== requestId || !result.userId || !result.staffMemberId) receiptIntegrity();
-    const state = await readStaffPinCredentialStateCompat(this.db, result.userId);
-    if (!state) receiptIntegrity();
-    return { ...result, staffPinState: state };
+    if (result.authenticationMethod != "LOCAL_PASSWORD") receiptIntegrity();
+    const credential = await this.db.prepare(`SELECT 1 present FROM access_staff_password_credentials WHERE user_id=? LIMIT 1`).bind(result.userId).first<{ present: number }>();
+    if (!credential) receiptIntegrity();
+    return result;
   }
 
   private replayRejection(
@@ -492,11 +495,6 @@ function mapPending(row: RegistrationRow): StaffRegistrationRequest {
   };
 }
 
-function storedApproval(result: StaffRegistrationApprovalResult): Omit<StaffRegistrationApprovalResult, "initialPin"> {
-  const stored = { ...result };
-  delete stored.initialPin;
-  return stored;
-}
 
 function requiredText(value: unknown, field: string, max: number): string {
   if (typeof value !== "string") invalid(`${field} is required`);
@@ -578,7 +576,7 @@ function registrationReservationStateGuard(db: D1Database, requestId: string, st
 
 async function finalizeRegistrationUpload(
   db: D1Database, context: RequestContext, requestId: CanonicalId<"workforce_staff_registration_request">, intakeVersion: number,
-  displayLabel: string, email: string, mobile: string, piiCiphertext: string, governmentIdLast4: string, bankAccountLast4: string,
+  displayLabel: string, email: string, mobile: string, passwordMaterial: PreparedStaffPasswordMaterial, piiCiphertext: string, governmentIdLast4: string, bankAccountLast4: string,
   frontDocumentId: CanonicalId<"workforce_staff_registration_document">, backDocumentId: CanonicalId<"workforce_staff_registration_document">,
   input: StaffRegistrationSubmissionInput,
   front: { objectKey: string; sha256: string; byteSize: number; etag: string }, back: { objectKey: string; sha256: string; byteSize: number; etag: string }, at: string,
@@ -590,8 +588,8 @@ async function finalizeRegistrationUpload(
       .bind(at, at, requestId, intakeVersion, intakeVersion),
     registrationReservationStateGuard(db, requestId, 'FINALIZED', intakeVersion),
     db.prepare(`INSERT INTO workforce_staff_registration_requests(
-      id,status,display_label,email_normalized,mobile,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,submitted_at,version
-    ) VALUES(?,'PENDING',?,?,?,?,1,?,?,?,?,1)`).bind(requestId, displayLabel, email, mobile, piiCiphertext, governmentIdLast4, bankAccountLast4, email, at),
+      id,status,display_label,email_normalized,mobile,password_hash,password_salt,password_kdf,password_iterations,password_pepper_version,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,submitted_at,version
+    ) VALUES(?,'PENDING',?,?,?,?,?,?,?,?,?,1,?,?,?,?,1)`).bind(requestId, displayLabel, email, mobile, passwordMaterial.passwordHash, passwordMaterial.passwordSalt, passwordMaterial.kdf, passwordMaterial.iterations, passwordMaterial.pepperVersion, piiCiphertext, governmentIdLast4, bankAccountLast4, email, at),
     registrationDocumentInsert(db, requestId, frontDocumentId, "front", input.governmentIdFront, front, at),
     registrationDocumentInsert(db, requestId, backDocumentId, "back", input.governmentIdBack, back, at),
     new AuditRepository(db).prepareAppend(createAuditEvent(context, "WORKFORCE_STAFF_REGISTRATION_SUBMITTED", "workforce_staff_registration_request", requestId, { status: "PENDING", governmentIdStored: true, bankingStored: true }, undefined, at)),

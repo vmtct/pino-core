@@ -22,7 +22,7 @@ export async function dispatchStaffOnboardingTransport(
     authorize: access.authorize.bind(access),
     authorizeInternalDirectoryRead: async () => Promise.reject(new Error("BO_SUPPORT_READ_ONLY")),
   });
-  const registration = new StaffRegistrationService(env.DB, env.STAFF_PIN_PEPPER, undefined, env.STAFF_DOCUMENTS);
+  const registration = new StaffRegistrationService(env.DB, env.STAFF_PASSWORD_PEPPER, undefined, env.STAFF_DOCUMENTS);
   if (path === "workforce/staff-registration-settings") {
     if (method === "GET") return { status: 200, body: { data: await registration.getIntakeSettings(principal) } };
     if (method !== "POST") invalid("Staff registration intake settings require GET or POST");
@@ -100,20 +100,12 @@ export async function dispatchStaffOnboardingTransport(
   if (path !== "workforce/staff-onboarding") return null;
   if (method !== "POST") invalid("Staff onboarding requires POST");
   const body = object(request.body);
-  const commandType = string(body.commandType) as StaffOnboardingCommand["commandType"];
+  const commandType = string(body.commandType);
   const idempotencyKey = request.idempotencyKey?.trim();
   if (!idempotencyKey) invalid("Idempotency-Key is required");
-  let command: StaffOnboardingCommand;
-  if (commandType === "ONBOARD_STAFF_RECORD_ONLY") {
-    command = { commandType, idempotencyKey, staff: staffInput(body.staff) };
-  } else if (commandType === "ONBOARD_STAFF_WITH_ACCESS") {
-    if (body.pin !== undefined) invalid("Manager-supplied Staff PIN is not accepted");
-    command = { commandType, idempotencyKey, staff: staffInput(body.staff), email: string(body.email), assignments: assignments(body.assignments) };
-  } else if (commandType === "PROVISION_ACCESS_FOR_STAFF") {
-    command = { commandType, idempotencyKey, staffMemberId: parseId<"staff_member">(body.staffMemberId), email: string(body.email), assignments: assignments(body.assignments) };
-  } else {
-    invalid("Unsupported staff onboarding command");
-  }
+  if (commandType === "ONBOARD_STAFF_WITH_ACCESS" || commandType === "PROVISION_ACCESS_FOR_STAFF") throw new DomainError({ code: ErrorCode.WorkforceStaffOnboardingConflict, message: "Direct Access provisioning is retired; use Staff registration and password approval", category: "conflict", httpStatus: 409 });
+  if (commandType !== "ONBOARD_STAFF_RECORD_ONLY") invalid("Unsupported staff onboarding command");
+  const command: StaffOnboardingCommand = { commandType, idempotencyKey, staff: staffInput(body.staff) };
   const result = await new StaffOnboardingService(env.DB, undefined, env.STAFF_PIN_PEPPER).execute(context, principal, command);
   return { status: 201, body: { data: result } };
 }

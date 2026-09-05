@@ -3,23 +3,16 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
-import type { VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
-import { executeBoAccessRequest } from "../src/transport/bo/bo-transport";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 
 const db = env.DB;
-let founderIdentity: VerifiedAccessIdentity;
+let founderIdentity: AccessPrincipal;
 
 beforeAll(async () => {
   const bootstrap = await ensureFounderBootstrap(db, createRequestContext("development"), "acquisition-founder@pino.invalid");
   await ensurePermissionRegistry(db, createRequestContext("development"));
-  founderIdentity = {
-    provider: "cloudflare_access",
-    subject: "acquisition-founder",
-    email: bootstrap.normalizedEmail,
-    issuer: "https://pino.cloudflareaccess.com",
-    audience: ["bo"],
-    expiresAt: 4_102_444_800,
-  };
+  founderIdentity = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: "acquisition-founder", email: bootstrap.normalizedEmail };
 });
 
 describe("PLT-LEAD public acquisition intake", () => {
@@ -210,7 +203,7 @@ async function submit(
 }
 
 async function bo(method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string) {
-  return executeBoAccessRequest(env, {
+  return executeBoAccessAsPrincipal(env, {
     method,
     path,
     ...(body === undefined ? {} : { body }),
@@ -218,11 +211,11 @@ async function bo(method: string, path: string, body?: Record<string, unknown>, 
   }, founderIdentity);
 }
 
-function data(response: Awaited<ReturnType<typeof executeBoAccessRequest>>) {
+function data(response: Awaited<ReturnType<typeof executeBoAccessAsPrincipal>>) {
   return (response.body as { data: Record<string, unknown> }).data;
 }
 
-function error(response: Awaited<ReturnType<typeof executeBoAccessRequest>>) {
+function error(response: Awaited<ReturnType<typeof executeBoAccessAsPrincipal>>) {
   return (response.body as { error: { code: string } }).error;
 }
 

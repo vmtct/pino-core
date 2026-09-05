@@ -1,7 +1,8 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import type { AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
+import type { AccessPrincipal, AccessResourceContext } from "../../modules/access-control/domain/types";
+import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -34,17 +35,23 @@ export interface BoAccessResponse {
   requestId: string;
 }
 
-export async function executeBoAccessRequest(
-  env: Env,
-  request: BoAccessRequest,
-  identity: VerifiedAccessIdentity,
+export async function executeBoAccessAsPrincipal(env: Env, request: BoAccessRequest, principal: AccessPrincipal): Promise<BoAccessResponse> {
+  return executeBoWithPrincipal(env, request, access => access.validatePrincipal(principal));
+}
+
+export async function executeBoAccessPasswordSession(env: Env, request: BoAccessRequest, token: string): Promise<BoAccessResponse> {
+  return executeBoWithPrincipal(env, request, async () => new StaffPasswordService(env.DB, env.STAFF_PASSWORD_PEPPER ?? "").resolve(token));
+}
+
+async function executeBoWithPrincipal(
+  env: Env, request: BoAccessRequest, resolve: (access: AccessService) => Promise<AccessPrincipal>,
 ): Promise<BoAccessResponse> {
   const context = createRequestContext(env.APP_ENV);
   try {
     await preflightAccessRuntime(env.DB, context);
     const path = request.path.replace(/^\/+|\/+$/g, "");
     const access = new AccessService(env.DB);
-    const principal = await access.resolvePrincipal(identity);
+    const principal = await resolve(access);
     if (path === "context") {
       if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
       else await access.authorizeSurfaceEntry(principal, "BO");

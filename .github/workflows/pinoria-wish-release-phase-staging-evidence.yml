@@ -27,6 +27,8 @@ jobs:
       D1_DATABASE_NAME: pino-core-staging
       TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
       CENTER_ID: 019d1000-0001-7000-8000-000000000001
+      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
     steps:
       - name: Validate governed staging request
         id: gate
@@ -86,7 +88,7 @@ jobs:
           jq -e '.success == true and all(.result[]; .success == true)' "$out" >/dev/null || fail "Staging D1 preflight returned a non-success result."
           state="$(jq -c '[.result[].results[]?][0]' "$out")"
           latest="$(jq -r '.latest_migration // ""' <<<"$state")"
-          [ "$latest" = "0059_workforce_staff_pin_rotation.sql" ] || fail "Canonical staging schema is not yet aligned with current main. Expected 0059, found ${latest:-EMPTY}. Let the Workforce migration owner advance staging before Wish evidence."
+          [ "$latest" = "0076_remove_access_external_identities.sql" ] || fail "Canonical staging schema is not yet aligned with current main. Expected 0076, found ${latest:-EMPTY}. Let the Workforce migration owner advance staging before Wish evidence."
           [ "$(jq -r '.wish_0058_applied // 0' <<<"$state")" = "1" ] || fail "Wish migration 0058 is missing from the canonical staging ledger."
 
       - name: Verify staging schema post-state
@@ -107,7 +109,7 @@ jobs:
           state="$RUNNER_TEMP/wish-0058-post-state.json"
           query "SELECT COALESCE((SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1),'') AS latest_migration, (SELECT COUNT(*) FROM d1_migrations WHERE name='0058_pinoria_wish_release_phase.sql') AS wish_0058_applied, (SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='pinoria_wish_release_phases') AS release_phase_table;" "$state"
           row="$(jq -c '[.result[].results[]?][0]' "$state")"
-          [ "$(jq -r '.latest_migration // ""' <<<"$row")" = "0059_workforce_staff_pin_rotation.sql" ]
+          [ "$(jq -r '.latest_migration // ""' <<<"$row")" = "0076_remove_access_external_identities.sql" ]
           [ "$(jq -r '.wish_0058_applied // 0' <<<"$row")" = "1" ]
           [ "$(jq -r '.release_phase_table // 0' <<<"$row")" = "1" ]
           fk="$RUNNER_TEMP/wish-0058-fk.json"
@@ -145,28 +147,33 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Missing PINO staging staff password credentials" >&2; exit 1; }
+          cookie="$RUNNER_TEMP/pino-team-staff-cookie.txt"
+          login_payload="$(jq -n --arg email "$PINO_STAGING_STAFF_EMAIL" --arg password "$PINO_STAGING_STAFF_PASSWORD" '{email:$email,password:$password}')"
+          curl -fsS -c "$cookie" -X POST "${TEAM_STAGING_URL}/api/staff-auth/login" -H 'content-type: application/json' --data "$login_payload" >/dev/null
+          team_curl() { curl -fsS -b "$cookie" "$@"; }
           one="${{ steps.core_evidence.outputs.banner_one }}"
           two="${{ steps.core_evidence.outputs.banner_two }}"
           student="${{ steps.core_evidence.outputs.student_id }}"
-          active="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/banners/active?centerId=${CENTER_ID}&familyKey=LIMITED_WARDROBE")"
+          active="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/banners/active?centerId=${CENTER_ID}&familyKey=LIMITED_WARDROBE")"
           jq -e --arg phase "${{ steps.core_evidence.outputs.phase_key }}" '
             (.data|length)==2 and
             ([.data[].releasePhase.featuredSlot]|sort)==[1,2] and
             all(.data[]; .releasePhase.key==$phase and .rulesVersion=="pinoria-wish-v1-draft")
           ' <<<"$active" >/dev/null
-          state_one_before="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${one}")"
-          state_two_before="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${two}")"
+          state_one_before="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${one}")"
+          state_two_before="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${two}")"
           [ "$(jq -S -c '.data.pity' <<<"$state_one_before")" = "$(jq -S -c '.data.pity' <<<"$state_two_before")" ]
           request="$(jq -n --arg center "$CENTER_ID" --arg student "$student" --arg banner "$two" '{centerId:$center,studentProfileId:$student,bannerId:$banner,count:1}')"
-          first="$(curl -fsS -X POST "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/draw" \
+          first="$(team_curl -X POST "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/draw" \
             -H 'content-type: application/json' -H 'idempotency-key: wish-0058-team-staging-draw-v1' --data "$request")"
-          replay="$(curl -fsS -X POST "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/draw" \
+          replay="$(team_curl -X POST "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/draw" \
             -H 'content-type: application/json' -H 'idempotency-key: wish-0058-team-staging-draw-v1' --data "$request")"
           [ "$(jq -S -c '.data' <<<"$first")" = "$(jq -S -c '.data' <<<"$replay")" ]
           team_draw_id="$(jq -r '.data.drawId' <<<"$first")"
           [ -n "$team_draw_id" ] && [ "$team_draw_id" != "null" ]
-          state_one_after="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${one}")"
-          state_two_after="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${two}")"
+          state_one_after="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${one}")"
+          state_two_after="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/pinoria/wish/state?centerId=${CENTER_ID}&studentProfileId=${student}&bannerId=${two}")"
           [ "$(jq -S -c '.data.pity' <<<"$state_one_after")" = "$(jq -S -c '.data.pity' <<<"$state_two_after")" ]
           echo "team_draw_id=$team_draw_id" >> "$GITHUB_OUTPUT"
           echo "energy_seed_balance=$(jq -r '.data.energySeedBalanceAfter' <<<"$first")" >> "$GITHUB_OUTPUT"
@@ -175,7 +182,7 @@ jobs:
         if: success()
         shell: bash
         run: |
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_0058_STAGING: **PASS**\n\n- Core SHA: \`${{ steps.gate.outputs.core_sha }}\`\n- Canonical staging migration head: \`0059_workforce_staff_pin_rotation.sql\`\n- Wish migration \`0058_pinoria_wish_release_phase.sql\`: verified applied before this workflow\n- Release phase: \`${{ steps.core_evidence.outputs.phase_key }}\` (2 featured slots)\n- Slot 1 banner: \`${{ steps.core_evidence.outputs.banner_one }}\`\n- Slot 2 banner: \`${{ steps.core_evidence.outputs.banner_two }}\`\n- Core transport draw: \`${{ steps.core_evidence.outputs.core_draw_id }}\`\n- Team staging TOS draw: \`${{ steps.team_evidence.outputs.team_draw_id }}\`\n- Team draw replay: idempotent\n- Shared family pity: same projection across slot 1 and slot 2 before/after Team draw\n- Energy Seeds after Team draw: ${{ steps.team_evidence.outputs.energy_seed_balance }}\n- This workflow applied no migration and did not access or mutate production."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WISH_0058_STAGING: **PASS**\n\n- Core SHA: \`${{ steps.gate.outputs.core_sha }}\`\n- Canonical staging migration head: \`0076_remove_access_external_identities.sql\`\n- Wish migration \`0058_pinoria_wish_release_phase.sql\`: verified applied before this workflow\n- Release phase: \`${{ steps.core_evidence.outputs.phase_key }}\` (2 featured slots)\n- Slot 1 banner: \`${{ steps.core_evidence.outputs.banner_one }}\`\n- Slot 2 banner: \`${{ steps.core_evidence.outputs.banner_two }}\`\n- Core transport draw: \`${{ steps.core_evidence.outputs.core_draw_id }}\`\n- Team staging TOS draw: \`${{ steps.team_evidence.outputs.team_draw_id }}\`\n- Team draw replay: idempotent\n- Shared family pity: same projection across slot 1 and slot 2 before/after Team draw\n- Energy Seeds after Team draw: ${{ steps.team_evidence.outputs.energy_seed_balance }}\n- This workflow applied no migration and did not access or mutate production."
 
       - name: Report failure
         if: failure()

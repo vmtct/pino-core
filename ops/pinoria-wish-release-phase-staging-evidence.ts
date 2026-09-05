@@ -1,17 +1,17 @@
 import { getPlatformProxy } from "wrangler";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
-import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { FounderWishCatalogService } from "../src/modules/wish/application/founder-wish-catalog-service";
 import { FounderWishBannerService } from "../src/modules/wish/application/founder-wish-banner-service";
 import { FounderWishReleasePhaseService } from "../src/modules/wish/application/founder-wish-release-phase-service";
 import { EnergySeedLedgerService } from "../src/modules/wish/application/energy-seed-ledger-service";
 import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
-import { executeTosLearningRequest } from "../src/transport/tos/tos-transport";
+import { executeTosLearningAsPrincipal } from "../src/transport/tos/tos-transport";
 
 interface ProbeEnv { DB: D1Database }
 interface BootstrapRow { founder_user_id:string; normalized_email:string }
-interface OperatorRow { user_id:string; staff_member_id:string|null; user_status:string; staff_status:string|null; provider_subject:string; normalized_email:string }
+interface OperatorRow { user_id:string; staff_member_id:string|null; user_status:string; staff_status:string|null; normalized_email:string }
 interface RoleRow { id:string; status:string }
 interface AssignmentRow { id:string; scope_type:string; scope_id:string|null }
 interface PermissionRow { permission_key:string }
@@ -19,7 +19,8 @@ interface PityRow { mythic_since_last_hit:number; rare_since_last_hit:number; fe
 interface CatalogItem { id:string; key:string; status:string; version:number; bearerId?:string; setId?:string|null; slot?:string; rarity?:string }
 interface CatalogProjection { bearers:CatalogItem[]; sets:CatalogItem[]; wearables:CatalogItem[] }
 const CENTER_ID="019d1000-0001-7000-8000-000000000001";
-const TARGET_EMAIL="workforce-with-access-fa12eb40e2ae@pino.invalid";
+const TARGET_EMAIL=(process.env.PINO_STAGING_STAFF_EMAIL??"").trim().toLowerCase();
+assert(TARGET_EMAIL,"STAGING_STAFF_EMAIL_REQUIRED");
 const FAMILY="LIMITED_WARDROBE",RULES="pinoria-wish-v1-draft";
 const PHASE_KEY="wish-0058-staging-evidence";
 const STARTS_AT="2026-08-30T00:00:00.000Z",ENDS_AT="2026-09-02T00:00:00.000Z";
@@ -56,20 +57,20 @@ try{
   });
 
   const runtimeEnv={...platform.env,APP_ENV:"staging"} as unknown as Env;
-  const active=await tos(runtimeEnv,operator.identity,"GET","pinoria/wish/banners/active",{centerId:CENTER_ID,familyKey:FAMILY});
+  const active=await tos(runtimeEnv,operator.principal,"GET","pinoria/wish/banners/active",{centerId:CENTER_ID,familyKey:FAMILY});
   assert(active.status===200,"STAGING_TOS_ACTIVE_BANNERS_FAILED");
   const banners=data<Array<{id:string;rulesVersion:string;releasePhase:{key:string;featuredSlot:number;releaseRole:string};guarantees:unknown}>>(active);
   assert(banners.length===2,"STAGING_TOS_ACTIVE_BANNER_COUNT_INVALID");
   assert(banners.map(item=>item.releasePhase.featuredSlot).join(",")==="1,2","STAGING_TOS_SLOT_ORDER_INVALID");
   assert(banners.every(item=>item.releasePhase.key===PHASE_KEY&&item.rulesVersion===RULES),"STAGING_TOS_PHASE_RULE_DRIFT");
 
-  const beforeOne=await wishState(runtimeEnv,operator.identity,bannerOne.id);
-  const beforeTwo=await wishState(runtimeEnv,operator.identity,bannerTwo.id);
+  const beforeOne=await wishState(runtimeEnv,operator.principal,bannerOne.id);
+  const beforeTwo=await wishState(runtimeEnv,operator.principal,bannerTwo.id);
   assert(JSON.stringify(beforeOne.pity)===JSON.stringify(beforeTwo.pity),"STAGING_SHARED_PITY_PRE_DRAW_MISMATCH");
-  const draw=await tos(runtimeEnv,operator.identity,"POST","pinoria/wish/draw",{
+  const draw=await tos(runtimeEnv,operator.principal,"POST","pinoria/wish/draw",{
     centerId:CENTER_ID,studentProfileId:STUDENT_ID,bannerId:bannerOne.id,count:1,
   },"wish-0058-staging-shared-pity-draw-v1");
-  const replay=await tos(runtimeEnv,operator.identity,"POST","pinoria/wish/draw",{
+  const replay=await tos(runtimeEnv,operator.principal,"POST","pinoria/wish/draw",{
     centerId:CENTER_ID,studentProfileId:STUDENT_ID,bannerId:bannerOne.id,count:1,
   },"wish-0058-staging-shared-pity-draw-v1");
   assert(draw.status===201&&replay.status===201,"STAGING_TOS_DRAW_FAILED");
@@ -79,8 +80,8 @@ try{
     FROM pinoria_wish_pity WHERE student_profile_id=? AND family_key=?`).bind(STUDENT_ID,FAMILY).all<PityRow>()).results;
   assert(pityRows.length===1,"STAGING_FAMILY_PITY_ROW_COUNT_INVALID");
   const pity=pityRows[0]!;
-  const afterOne=await wishState(runtimeEnv,operator.identity,bannerOne.id);
-  const afterTwo=await wishState(runtimeEnv,operator.identity,bannerTwo.id);
+  const afterOne=await wishState(runtimeEnv,operator.principal,bannerOne.id);
+  const afterTwo=await wishState(runtimeEnv,operator.principal,bannerTwo.id);
   assert(JSON.stringify(afterOne.pity)===JSON.stringify(afterTwo.pity),"STAGING_SHARED_PITY_POST_DRAW_MISMATCH");
   assert(afterOne.pity.mythicSinceLastHit===pity.mythic_since_last_hit,"STAGING_MYTHIC_PITY_PROJECTION_DRIFT");
   assert(afterOne.pity.rareSinceLastHit===pity.rare_since_last_hit,"STAGING_RARE_PITY_PROJECTION_DRIFT");
@@ -94,19 +95,17 @@ try{
 }finally{await platform.dispose();}
 async function preflight(db:D1Database){
   const latest=await db.prepare(`SELECT name FROM d1_migrations ORDER BY id DESC LIMIT 1`).first<{name:string}>();
-  assert(latest?.name==="0059_workforce_staff_pin_rotation.sql","STAGING_MIGRATION_HEAD_NOT_0059");
+  assert(latest?.name==="0076_remove_access_external_identities.sql","STAGING_MIGRATION_HEAD_NOT_0076");
   const wishMigration=await db.prepare(`SELECT count(*) total FROM d1_migrations WHERE name='0058_pinoria_wish_release_phase.sql'`).first<{total:number}>();
   assert(wishMigration?.total===1,"STAGING_WISH_0058_MIGRATION_MISSING");
   const fk=(await db.prepare(`PRAGMA foreign_key_check`).all()).results;
   assert(fk.length===0,"STAGING_FOREIGN_KEY_CHECK_FAILED");
-  const operatorGate=await db.prepare(`SELECT u.status user_status,w.status staff_status,c.credential_state
-    FROM access_users u JOIN access_user_external_identities i ON i.user_id=u.id
+  const operatorGate=await db.prepare(`SELECT u.status user_status,w.status staff_status
+    FROM access_users u JOIN access_staff_password_credentials p ON p.user_id=u.id
     LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
-    LEFT JOIN access_staff_pin_credentials c ON c.user_id=u.id
-    WHERE i.provider='cloudflare_access' AND i.normalized_email=?`).bind(TARGET_EMAIL)
-    .first<{user_status:string;staff_status:string|null;credential_state:string|null}>();
+    WHERE p.login_identifier=?`).bind(TARGET_EMAIL)
+    .first<{user_status:string;staff_status:string|null}>();
   assert(operatorGate?.user_status==="active"&&operatorGate.staff_status==="active","STAGING_TOS_OPERATOR_INACTIVE");
-  assert(operatorGate.credential_state!=="ROTATION_REQUIRED","STAGING_TOS_OPERATOR_PIN_ROTATION_REQUIRED");
   const rule=await db.prepare(`SELECT status,definition_hash FROM pinoria_wish_rule_versions WHERE rules_key=?`).bind(RULES).first<{status:string;definition_hash:string|null}>();
   assert(rule?.status==="PUBLISHED"&&!!rule.definition_hash,"STAGING_WISH_RULE_UNAVAILABLE");
   const target=await db.prepare(`SELECT id,family_key,starts_at,ends_at,rules_version,status,max_featured_slots FROM pinoria_wish_release_phases WHERE phase_key=?`).bind(PHASE_KEY).first<Record<string,unknown>>();
@@ -129,15 +128,15 @@ async function founderPrincipal(db:D1Database):Promise<AccessPrincipal>{
   const row=await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
   assert(row,"STAGING_FOUNDER_BOOTSTRAP_MISSING");
   return{userId:parseCanonicalId<"access_user">(row.founder_user_id),staffMemberId:null,
-    externalProvider:"cloudflare_access",externalSubject:"wish-0058-staging-governor",email:row.normalized_email};
+    externalProvider:"local_password",externalSubject:`local-password:${row.founder_user_id}`,email:row.normalized_email};
 }
 
 async function ensureOperatorAccess(db:D1Database,founder:AccessPrincipal){
   const row=await db.prepare(`SELECT u.id user_id,u.staff_member_id,u.status user_status,w.status staff_status,
-    i.provider_subject,i.normalized_email FROM access_users u
-    JOIN access_user_external_identities i ON i.user_id=u.id
+    p.login_identifier normalized_email FROM access_users u
+    JOIN access_staff_password_credentials p ON p.user_id=u.id
     LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
-    WHERE i.provider='cloudflare_access' AND i.normalized_email=?`).bind(TARGET_EMAIL).first<OperatorRow>();
+    WHERE p.login_identifier=?`).bind(TARGET_EMAIL).first<OperatorRow>();
   assert(row&&row.user_status==="active"&&row.staff_member_id&&row.staff_status==="active","STAGING_TOS_OPERATOR_UNAVAILABLE");
   const access=new AccessService(db),role=await db.prepare(`SELECT id,status FROM access_roles WHERE role_key=?`).bind(ROLE_KEY).first<RoleRow>();
   let roleId:CanonicalId<"access_role">;
@@ -147,9 +146,8 @@ async function ensureOperatorAccess(db:D1Database,founder:AccessPrincipal){
   assert(assignments.length<=1,"STAGING_WISH_ROLE_ASSIGNMENT_DUPLICATE");
   if(assignments[0])assert(assignments[0].scope_type==="CENTER"&&assignments[0].scope_id===CENTER_ID,"STAGING_WISH_ROLE_SCOPE_DRIFT");
   else await access.assignRole(context,founder,{userId,roleId,scopeType:"CENTER",scopeId:parseCanonicalId<"center">(CENTER_ID)});
-  const identity:VerifiedAccessIdentity={provider:"cloudflare_access",subject:row.provider_subject,email:row.normalized_email,
-    issuer:"https://pino.cloudflareaccess.com",audience:["tos"],expiresAt:4_102_444_800};
-  return{userId,identity};
+  const principal:AccessPrincipal={userId,staffMemberId:parseCanonicalId<"staff_member">(row.staff_member_id),externalProvider:"local_password",externalSubject:`local-password:${userId}`,email:row.normalized_email};
+  return{userId,principal};
 }
 
 async function assertRolePermissions(db:D1Database,roleId:CanonicalId<"access_role">){
@@ -251,16 +249,16 @@ async function ensureLearner(db:D1Database){
   assert(open?.id===visitId,"STAGING_WISH_OPEN_VISIT_DRIFT");
 }
 
-async function wishState(env:Env,identity:VerifiedAccessIdentity,bannerId:CanonicalId<"pinoria_wish_banner">){
-  const response=await tos(env,identity,"GET","pinoria/wish/state",{centerId:CENTER_ID,studentProfileId:STUDENT_ID,bannerId});
+async function wishState(env:Env,principal:AccessPrincipal,bannerId:CanonicalId<"pinoria_wish_banner">){
+  const response=await tos(env,principal,"GET","pinoria/wish/state",{centerId:CENTER_ID,studentProfileId:STUDENT_ID,bannerId});
   assert(response.status===200,"STAGING_TOS_WISH_STATE_FAILED");
   return data<{energySeedBalance:number;pity:{mythicSinceLastHit:number;rareSinceLastHit:number;featuredGuarantee:boolean}}>(response);
 }
 
-async function tos(env:Env,identity:VerifiedAccessIdentity,method:"GET"|"POST",path:string,body:Record<string,unknown>,idempotencyKey?:string){
-  return executeTosLearningRequest(env,{method,path,body,...(idempotencyKey?{idempotencyKey}:{})},identity);
+async function tos(env:Env,principal:AccessPrincipal,method:"GET"|"POST",path:string,body:Record<string,unknown>,idempotencyKey?:string){
+  return executeTosLearningAsPrincipal(env,{method,path,body,...(idempotencyKey?{idempotencyKey}:{})},principal);
 }
-function data<T>(response:Awaited<ReturnType<typeof executeTosLearningRequest>>):T{
+function data<T>(response:Awaited<ReturnType<typeof executeTosLearningAsPrincipal>>):T{
   const body=response.body as {data?:T;error?:unknown};
   assert(body&&body.data!==undefined,`STAGING_TOS_RESPONSE_MISSING_DATA_${JSON.stringify(body?.error??null)}`);
   return body.data;

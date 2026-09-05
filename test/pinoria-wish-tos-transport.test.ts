@@ -4,13 +4,13 @@ import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
-import type {AccessPrincipal,VerifiedAccessIdentity} from "../src/modules/access-control/domain/types";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {FounderPinoriaActivityService} from "../src/modules/pinoria/application/founder-pinoria-activity-service";
 import {EnergySeedLedgerService} from "../src/modules/wish/application/energy-seed-ledger-service";
 import {FounderWishBannerService} from "../src/modules/wish/application/founder-wish-banner-service";
 import {FounderWishReleasePhaseService} from "../src/modules/wish/application/founder-wish-release-phase-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
-import {executeTosLearningRequest,type TosLearningRequest} from "../src/transport/tos/tos-transport";
+import {executeTosLearningAsPrincipal,type TosLearningRequest} from "../src/transport/tos/tos-transport";
 
 const db=env.DB,at="2026-08-29T00:00:00.000Z";
 let access:AccessService,founder:AccessPrincipal;
@@ -23,7 +23,7 @@ beforeAll(async()=>{
   const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"wish-tos-founder@pino.invalid");
   await ensurePermissionRegistry(db,createRequestContext("development"));
   access=new AccessService(db);
-  founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"cloudflare_access",externalSubject:"founder",email:bootstrap.normalizedEmail};
+  founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider: "local_password",externalSubject:"founder",email:bootstrap.normalizedEmail};
   center=await seedCenter("wish-center");otherCenter=await seedCenter("wish-other");
   learner=createCanonicalId<"student_profile">();
   await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version)
@@ -221,17 +221,15 @@ async function seedActivityLearner(name:string,open:boolean){
   await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,name,at,at).run();
   await seedCharacter(id);if(open)await seedVisit(id,center,null);return id;
 }async function staffUser(prefix:string,permissionKeys:string[],scopeId:CanonicalId<"center">){
-  const staffId=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">(),identityId=createCanonicalId<"access_external_identity">();
-  const subject=`${prefix}-${userId}`,email=`${prefix}-${userId.slice(-8)}@pino.invalid`;
+  const staffId=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">();
+  const email=`${prefix}-${userId.slice(-8)}@pino.invalid`;
   await db.batch([
     db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(staffId,prefix,email,at,at),
     db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId,staffId,at,at),
-    db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(identityId,userId,subject,email,at,at),
   ]);
   const roleId=await access.createRole(createRequestContext("development"),founder,{roleKey:`${prefix}-${userId.slice(-8)}`,displayName:prefix,permissionKeys});
   await access.assignRole(createRequestContext("development"),founder,{userId,roleId,scopeType:"CENTER",scopeId});
-  return{userId,identity:identity(subject,email)};
+  return{userId,principal:{userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:`local-password:${userId}`,email} satisfies AccessPrincipal};
 }
-async function call(operator:Awaited<ReturnType<typeof staffUser>>,request:TosLearningRequest){return executeTosLearningRequest(env,request,operator.identity);}
-function data<T>(response:Awaited<ReturnType<typeof executeTosLearningRequest>>):T{return(response.body as{data:T}).data;}
-function identity(subject:string,email:string):VerifiedAccessIdentity{return{provider:"cloudflare_access",subject,email,issuer:"https://pino.cloudflareaccess.com",audience:["tos"],expiresAt:4_102_444_800};}
+async function call(operator:Awaited<ReturnType<typeof staffUser>>,request:TosLearningRequest){return executeTosLearningAsPrincipal(env,request,operator.principal);}
+function data<T>(response:Awaited<ReturnType<typeof executeTosLearningAsPrincipal>>):T{return(response.body as{data:T}).data;}

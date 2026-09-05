@@ -1,7 +1,7 @@
 import {createRequestContext} from "../../app/request-context";
 import {AccessService} from "../../modules/access-control/application/access-service";
 import {preflightAccessRuntime} from "../../modules/access-control/application/access-runtime-preflight";
-import type {VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
+
 import {ArrivalDeskService} from "../../modules/participation/application/arrival-desk-service";
 import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-house-service";
 import {PinoriaActivityRuntimeService} from "../../modules/pinoria/application/pinoria-activity-runtime-service";
@@ -21,16 +21,19 @@ import {dispatchToppiAttendanceTransport} from "./toppi-attendance-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
+import {StaffPasswordService} from "../../modules/access-control/application/staff-password-service";
 
 export type TosLearningRequest=DayOfLearningRequest;
 export interface TosLearningResponse{status:number;body:unknown;requestId:string}
 
-export async function executeTosLearningRequest(env:Env,request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{
-  return executeWithPrincipal(env,request,async access=>access.resolvePrincipal(identity));
+export async function executeTosLearningAsPrincipal(env:Env,request:TosLearningRequest,principal:AccessPrincipal):Promise<TosLearningResponse>{
+  return executeWithPrincipal(env,request,access=>access.validatePrincipal(principal));
 }
-
 export async function executeTosLearningStaffPinRequest(env:Env,request:TosLearningRequest,token:string):Promise<TosLearningResponse>{
   return executeWithPrincipal(env,request,async()=>staffPinService(env).resolve(token));
+}
+export async function executeTosLearningPasswordRequest(env:Env,request:TosLearningRequest,token:string):Promise<TosLearningResponse>{
+  return executeWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token));
 }
 
 async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>):Promise<TosLearningResponse>{

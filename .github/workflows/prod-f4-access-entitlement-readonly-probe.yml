@@ -64,7 +64,7 @@ jobs:
             (SELECT COUNT(*) FROM access_bootstrap_state WHERE bootstrap_key='founder-v1') founder_bootstrap_rows,
             (SELECT COUNT(*) FROM access_bootstrap_state b JOIN access_users u ON u.id=b.founder_user_id AND u.status='active' JOIN access_roles r ON r.id=b.founder_role_id AND r.role_key='founder' AND r.role_type='system' AND r.status='active' WHERE b.bootstrap_key='founder-v1') founder_identity_role_healthy,
             (SELECT COUNT(*) FROM access_bootstrap_state b JOIN access_role_assignments a ON a.user_id=b.founder_user_id AND a.role_id=b.founder_role_id AND a.status='active' AND a.scope_type='GLOBAL' AND a.scope_id IS NULL AND a.effective_until IS NULL WHERE b.bootstrap_key='founder-v1') founder_global_assignments,
-            (SELECT COUNT(*) FROM access_bootstrap_state b JOIN access_user_external_identities i ON i.user_id=b.founder_user_id AND i.provider='cloudflare_access' AND i.provider_subject IS NOT NULL WHERE b.bootstrap_key='founder-v1') founder_bound_cf_identities,
+            (SELECT COUNT(*) FROM access_bootstrap_state b JOIN access_staff_password_credentials p ON p.user_id=b.founder_user_id WHERE b.bootstrap_key='founder-v1') founder_local_password_credentials,
             (SELECT COUNT(*) FROM per_user WHERE bo=1) bo_users,
             (SELECT COUNT(*) FROM per_user WHERE bo=1 AND ops=1) bo_ops_users,
             (SELECT COUNT(*) FROM per_user WHERE bo=1 AND membership_view=1) bo_users_with_membership_view,

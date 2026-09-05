@@ -1,7 +1,8 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
+import type { AccessPrincipal } from "../../modules/access-control/domain/types";
+import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
@@ -26,12 +27,16 @@ export interface WorkforceRequest { method: string; path: string; body?: unknown
 export interface WorkforceTransportContext { serverObservedIp?: string }
 export interface WorkforceResponse { status: number; body: unknown; requestId: string }
 
-export async function executeWorkforceRequest(env: Env, request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> {
-  return executeWorkforceWithPrincipal(env, request, async access => access.resolvePrincipal(identity), transport);
+export async function executeWorkforceAsPrincipal(env:Env,request:WorkforceRequest,principal:AccessPrincipal,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
+  return executeWorkforceWithPrincipal(env,request,access=>access.validatePrincipal(principal),transport);
 }
 
 export async function executeWorkforceStaffPinRequest(env:Env,request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
   return executeWorkforceWithPrincipal(env,request,async()=>staffPinService(env).resolve(token),transport);
+}
+
+export async function executeWorkforcePasswordRequest(env:Env,request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
+  return executeWorkforceWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token),transport);
 }
 
 async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>,transport:WorkforceTransportContext):Promise<WorkforceResponse>{

@@ -1,0 +1,103 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import {
+  prepareNewStaffPasswordCredential,
+  prepareStaffPasswordMaterial,
+  StaffPasswordService,
+} from "../src/modules/access-control/application/staff-password-service";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
+
+const db = env.DB;
+const pepper = "test-password-pepper-that-is-at-least-thirty-two-characters";
+const at = "2026-09-03T10:00:00.000Z";
+const context = createRequestContext("development");
+
+async function seedUser(email: string, password: string, withStaff = true) {
+  const userId = createCanonicalId<"access_user">();
+  const staffMemberId = withStaff ? createCanonicalId<"staff_member">() : null;
+  const material = await prepareStaffPasswordMaterial(email, password, pepper);
+  const statements: D1PreparedStatement[] = [];
+  if (staffMemberId) {
+    statements.push(db.prepare(`INSERT INTO workforce_staff_members(
+      id,display_label,status,email,created_at,updated_at
+    ) VALUES(?,?,'active',?,?,?)`).bind(staffMemberId, email, email, at, at));
+  }
+  statements.push(db.prepare(`INSERT INTO access_users(
+    id,staff_member_id,status,created_at,updated_at
+  ) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at));
+  statements.push(prepareNewStaffPasswordCredential(db, userId, material, at));
+  await db.batch(statements);
+  return { userId, staffMemberId, material };
+}
+
+describe("staff local password authentication", () => {
+  it("hashes a registration password, logs in, resolves and revokes an opaque session", async () => {
+    const password = "correct horse battery staple";
+    const seeded = await seedUser("Local.Staff@PINO.INVALID", password);
+    expect(seeded.material.passwordHash).not.toContain(password);
+    expect(seeded.material.passwordSalt).not.toContain(password);
+
+    const service = new StaffPasswordService(db, pepper, () => new Date(at));
+    const login = await service.login(context, {
+      loginIdentifier: "LOCAL.STAFF@pino.invalid",
+      password,
+    });
+    expect(login.token).not.toContain(password);
+    expect(login.expiresAt).toBe("2026-10-03T10:00:00.000Z");
+    expect(login.principal).toMatchObject({
+      userId: seeded.userId,
+      staffMemberId: seeded.staffMemberId,
+      externalProvider: "local_password",
+      email: "local.staff@pino.invalid",
+    });
+    expect(await service.resolve(login.token)).toMatchObject({ userId: seeded.userId });
+    await service.revoke(login.token);
+    await expect(service.resolve(login.token)).rejects.toMatchObject({
+      code: "ACCESS_STAFF_PASSWORD_SESSION_INVALID",
+    });
+  });
+
+  it("supports a BO-only canonical User without inventing a StaffMember", async () => {
+    const seeded = await seedUser("bo-only@pino.invalid", "a-long-bo-only-password", false);
+    const login = await new StaffPasswordService(db, pepper, () => new Date(at)).login(context, {
+      loginIdentifier: "bo-only@pino.invalid",
+      password: "a-long-bo-only-password",
+    });
+    expect(login.principal).toMatchObject({ userId: seeded.userId, staffMemberId: null });
+  });
+
+  it("locks a known credential after five failed attempts without exposing password truth", async () => {
+    await seedUser("locked@pino.invalid", "correct-password-for-lock-test");
+    const service = new StaffPasswordService(db, pepper, () => new Date(at));
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await expect(service.login(context, {
+        loginIdentifier: "locked@pino.invalid",
+        password: "wrong-password",
+      })).rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+    }
+    await expect(service.login(context, {
+      loginIdentifier: "locked@pino.invalid",
+      password: "correct-password-for-lock-test",
+    })).rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_LOCKED" });
+  });
+
+  it("uses one generic credential error for unknown accounts and inactive Users", async () => {
+    const inactive = await seedUser("inactive@pino.invalid", "inactive-user-password");
+    await db.prepare(`UPDATE access_users SET status='suspended',updated_at=? WHERE id=?`).bind(at, inactive.userId).run();
+    const service = new StaffPasswordService(db, pepper, () => new Date(at));
+    await expect(service.login(context, {
+      loginIdentifier: "nobody@pino.invalid",
+      password: "some-long-password",
+    })).rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+    await expect(service.login(context, {
+      loginIdentifier: "inactive@pino.invalid",
+      password: "inactive-user-password",
+    })).rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+  });
+
+  it("rejects short registration passwords before persistence", async () => {
+    await expect(prepareStaffPasswordMaterial("short@pino.invalid", "short", pepper))
+      .rejects.toMatchObject({ code: "PLATFORM_INVALID_INPUT" });
+  });
+});

@@ -31,9 +31,9 @@ if (Object.hasOwn(production?.vars ?? {}, "ZALO_APP_ID")) errors.push("productio
 equal(production?.vars?.ZALO_PARENT_OTP_TEMPLATE_ID, "627390", "production approved Zalo OTP template");
 
 const requiredSecrets = staging?.secrets?.required;
-const stagingSecrets=["ZALO_APP_SECRET","ZALO_TOKEN_ENCRYPTION_KEY","SPEEDSMS_ACCESS_TOKEN","PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1","CENTER_NETWORK_AGENT_TOKEN"];
+const stagingSecrets=["ZALO_APP_SECRET","ZALO_TOKEN_ENCRYPTION_KEY","SPEEDSMS_ACCESS_TOKEN","PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1","CENTER_NETWORK_AGENT_TOKEN"];
 equal(JSON.stringify(requiredSecrets), JSON.stringify(stagingSecrets), "staging required secrets");
-equal(JSON.stringify(production?.secrets?.required), JSON.stringify(["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1"]), "production required secrets");
+equal(JSON.stringify(production?.secrets?.required), JSON.stringify(["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1"]), "production required secrets");
 for (const environment of [config, staging, production]) {
   for (const secret of ["ZALO_APP_SECRET", "ZALO_TOKEN_ENCRYPTION_KEY"]) {
     if (Object.hasOwn(environment?.vars ?? {}, secret)) errors.push(`${secret} must not be a plaintext var`);
@@ -43,6 +43,9 @@ for (const environment of [config, staging, production]) {
   if (Object.hasOwn(environment?.vars ?? {}, "PRACTICE_PUBLICATION_HMAC_KEY_V1")) errors.push("PRACTICE_PUBLICATION_HMAC_KEY_V1 must not be a plaintext var");
   if (Object.hasOwn(environment?.vars ?? {}, "PARENT_PIN_PEPPER")) errors.push("PARENT_PIN_PEPPER must not be a plaintext var");
   if (Object.hasOwn(environment?.vars ?? {}, "STAFF_PIN_PEPPER")) errors.push("STAFF_PIN_PEPPER must not be a plaintext var");
+  if (Object.hasOwn(environment?.vars ?? {}, "STAFF_PASSWORD_PEPPER")) errors.push("STAFF_PASSWORD_PEPPER must not be a plaintext var");
+  if (Object.hasOwn(environment?.vars ?? {}, "PINO_BOOTSTRAP_FOUNDER_EMAIL")) errors.push("PINO_BOOTSTRAP_FOUNDER_EMAIL must not be a plaintext var");
+  if (Object.hasOwn(environment?.vars ?? {}, "PINO_BOOTSTRAP_FOUNDER_PASSWORD")) errors.push("PINO_BOOTSTRAP_FOUNDER_PASSWORD must not be a plaintext var");
   if (Object.hasOwn(environment?.vars ?? {}, "STAFF_REGISTRATION_PII_KEY")) errors.push("STAFF_REGISTRATION_PII_KEY must not be a plaintext var");
   if (Object.hasOwn(environment?.vars ?? {}, "CENTER_NETWORK_AGENT_TOKEN")) errors.push("CENTER_NETWORK_AGENT_TOKEN must not be a plaintext var");
 }

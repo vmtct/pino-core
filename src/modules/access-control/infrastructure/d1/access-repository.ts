@@ -1,15 +1,7 @@
 import { parseCanonicalId, type CanonicalId } from "../../../../platform/ids/canonical-id";
 import { PERMISSION_REGISTRY } from "../../domain/permission-registry";
-import type { AccessPrincipal, EffectiveGrant } from "../../domain/types";
+import type { EffectiveGrant } from "../../domain/types";
 
-interface IdentityRow {
-  identity_id: string;
-  user_id: string;
-  staff_member_id: string | null;
-  user_status: string;
-  provider_subject: string | null;
-  normalized_email: string;
-}
 
 interface GrantRow {
   role_id: string;
@@ -36,50 +28,10 @@ export interface AccessRoleRecord {
 export class AccessRepository {
   constructor(private readonly db: D1Database) {}
 
-  async findIdentityBySubject(subject: string): Promise<IdentityRow | null> {
-    return this.db.prepare(`
-      SELECT i.id identity_id, i.user_id, u.staff_member_id, u.status user_status,
-             i.provider_subject, i.normalized_email
-      FROM access_user_external_identities i
-      JOIN access_users u ON u.id = i.user_id
-      WHERE i.provider = 'cloudflare_access' AND i.provider_subject = ?
-    `).bind(subject).first<IdentityRow>();
+  async getUserState(userId: CanonicalId<"access_user">): Promise<{ staffMemberId: string | null; status: string } | null> {
+    return this.db.prepare(`SELECT staff_member_id staffMemberId,status FROM access_users WHERE id=?`)
+      .bind(userId).first<{ staffMemberId: string | null; status: string }>();
   }
-
-  async findIdentityByEmail(email: string): Promise<IdentityRow | null> {
-    return this.db.prepare(`
-      SELECT i.id identity_id, i.user_id, u.staff_member_id, u.status user_status,
-             i.provider_subject, i.normalized_email
-      FROM access_user_external_identities i
-      JOIN access_users u ON u.id = i.user_id
-      WHERE i.provider = 'cloudflare_access' AND i.normalized_email = ?
-    `).bind(email).first<IdentityRow>();
-  }
-
-  async bindProviderSubject(identityId: CanonicalId, subject: string, boundAt: string): Promise<boolean> {
-    const result = await this.db.prepare(`
-      UPDATE access_user_external_identities
-      SET provider_subject = ?, bound_at = ?
-      WHERE id = ? AND provider_subject IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM access_user_external_identities
-          WHERE provider = 'cloudflare_access' AND provider_subject = ? AND id <> ?
-        )
-    `).bind(subject, boundAt, identityId, subject, identityId).run();
-    return Number(result.meta.changes ?? 0) === 1;
-  }
-
-  toPrincipal(row: IdentityRow, externalSubject: string): AccessPrincipal | null {
-    if (row.user_status !== "active") return null;
-    return {
-      userId: parseCanonicalId<"access_user">(row.user_id),
-      staffMemberId: row.staff_member_id ? parseCanonicalId<"staff_member">(row.staff_member_id) : null,
-      externalProvider: "cloudflare_access",
-      externalSubject,
-      email: row.normalized_email,
-    };
-  }
-
   async listEffectiveGrants(userId: CanonicalId<"access_user">, at: string): Promise<EffectiveGrant[]> {
     const rows = await this.db.prepare(`
       SELECT a.role_id, r.role_key, r.role_type, a.scope_type, a.scope_id,
@@ -118,7 +70,7 @@ export class AccessRepository {
   async listUsers(): Promise<unknown[]> {
     const rows = await this.db.prepare(`
       SELECT u.id, u.staff_member_id staffMemberId, u.status, u.created_at createdAt,
-             u.updated_at updatedAt, i.normalized_email email,
+             u.updated_at updatedAt, p.login_identifier email,
              COALESCE((
                SELECT json_group_array(json_object(
                  'assignmentId', a.id,
@@ -144,8 +96,8 @@ export class AccessRepository {
                WHERE a.user_id = u.id AND a.status = 'active'
              ), '[]') assignmentsJson
       FROM access_users u
-      LEFT JOIN access_user_external_identities i ON i.user_id = u.id AND i.provider = 'cloudflare_access'
-      ORDER BY i.normalized_email, u.id
+      LEFT JOIN access_staff_password_credentials p ON p.user_id = u.id
+      ORDER BY p.login_identifier, u.id
     `).all<Record<string, unknown> & { assignmentsJson: string }>();
     return rows.results.map((row) => {
       const { assignmentsJson, ...user } = row;

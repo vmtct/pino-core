@@ -48,7 +48,7 @@ describe("Workforce shift operations", () => {
     otherStaffId = await insertStaff("Other Staff", "active");
     userId = createCanonicalId<"access_user">();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffId, at, at).run();
-    principal = { userId, staffMemberId: staffId, externalProvider: "cloudflare_access", externalSubject: "shift-user", email: "shift@example.com" };
+    principal = { userId, staffMemberId: staffId, externalProvider: "local_password", externalSubject: "shift-user", email: "shift@example.com" };
     const term = await cycles.createTerm({ centerId, code: "SHIFT-TERM", displayName: "Shift Term", startDate: "2026-09-01", endDate: "2026-09-30" });
     weekId = (await cycles.createTermWeek({ termId: term.id, code: "W01", ordinal: 1, startDate: "2026-09-01", endDate: "2026-09-07", rhythmKey: "BUILD" })).id;
     raceWeekId = (await cycles.createTermWeek({ termId: term.id, code: "W02", ordinal: 2, startDate: "2026-09-08", endDate: "2026-09-14", rhythmKey: "BUILD" })).id;
@@ -134,7 +134,7 @@ describe("Workforce shift operations", () => {
     const otherUserId = createCanonicalId<"access_user">();
     const at = "2026-08-21T00:00:00.000Z";
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(otherUserId, otherStaffId, at, at).run();
-    const otherPrincipal: AccessPrincipal = { userId: otherUserId, staffMemberId: otherStaffId, externalProvider: "cloudflare_access", externalSubject: "other", email: "other@example.com" };
+    const otherPrincipal: AccessPrincipal = { userId: otherUserId, staffMemberId: otherStaffId, externalProvider: "local_password", externalSubject: "other", email: "other@example.com" };
     const own = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     const other = await service.getOrCreateOwnAvailabilityDraft(otherPrincipal, weekId);
     expect(other.staffMemberId).toBe(otherStaffId);
@@ -147,7 +147,7 @@ describe("Workforce shift operations", () => {
     const replaced = await service.replaceOwnAvailabilityItems(principal, draft.id, draft.version, [{ workDate: "2026-09-17", shiftTemplateId: templateId }]);
     await service.submitOwnAvailability(createRequestContext("development"), principal, replaced.id, replaced.version);
 
-    const otherPrincipal: AccessPrincipal = { userId: createCanonicalId<"access_user">(), staffMemberId: otherStaffId, externalProvider: "cloudflare_access", externalSubject: "planning-other", email: "planning-other@example.com" };
+    const otherPrincipal: AccessPrincipal = { userId: createCanonicalId<"access_user">(), staffMemberId: otherStaffId, externalProvider: "local_password", externalSubject: "planning-other", email: "planning-other@example.com" };
     const otherDraft = await service.getOrCreateOwnAvailabilityDraft(otherPrincipal, planningWeekId);
     await service.replaceOwnAvailabilityItems(otherPrincipal, otherDraft.id, otherDraft.version, [{ workDate: "2026-09-18", shiftTemplateId: templateId }]);
 

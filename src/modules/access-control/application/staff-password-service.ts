@@ -1,0 +1,322 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { D1AtomicWriter, type AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import type { AccessPrincipal } from "../domain/types";
+
+const ITERATIONS = 210_000;
+const MAX_FAILURES = 5;
+const LOCKOUT_MS = 15 * 60 * 1000;
+const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
+
+export interface PreparedStaffPasswordMaterial {
+  loginIdentifier: string;
+  passwordHash: string;
+  passwordSalt: string;
+  kdf: "PBKDF2_SHA256";
+  iterations: number;
+  pepperVersion: 1;
+}
+
+interface CredentialRow {
+  user_id: string;
+  login_identifier: string;
+  password_hash: string;
+  password_salt: string;
+  kdf: "PBKDF2_SHA256";
+  iterations: number;
+  pepper_version: number;
+  failed_attempt_count: number;
+  locked_until: string | null;
+  version: number;
+  user_status: string;
+  staff_member_id: string | null;
+}
+interface SessionRow {
+  id: string;
+  user_id: string;
+  expires_at: string;
+  revoked_at: string | null;
+  version: number;
+  login_identifier: string;
+  user_status: string;
+  staff_member_id: string | null;
+}
+
+export async function prepareStaffPasswordMaterial(
+  loginIdentifier: string,
+  password: string,
+  pepper: string,
+): Promise<PreparedStaffPasswordMaterial> {
+  requirePepper(pepper);
+  const normalized = normalizeLoginIdentifier(loginIdentifier);
+  const normalizedPassword = validPassword(password);
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const hash = await derivePassword(normalizedPassword, pepper, salt, ITERATIONS);
+  return {
+    loginIdentifier: normalized,
+    passwordHash: base64url(hash),
+    passwordSalt: base64url(salt),
+    kdf: "PBKDF2_SHA256",
+    iterations: ITERATIONS,
+    pepperVersion: 1,
+  };
+}
+
+export function prepareNewStaffPasswordCredential(
+  db: D1Database,
+  userId: CanonicalId<"access_user">,
+  material: PreparedStaffPasswordMaterial,
+  at: string,
+): D1PreparedStatement {
+  validateMaterial(material);
+  return db.prepare(`INSERT INTO access_staff_password_credentials(
+    user_id,login_identifier,password_hash,password_salt,kdf,iterations,pepper_version,
+    failed_attempt_count,locked_until,configured_at,updated_at,version
+  ) VALUES(?,?,?,?,?,?,1,0,NULL,?,?,1)`).bind(
+    userId, material.loginIdentifier, material.passwordHash, material.passwordSalt,
+    material.kdf, material.iterations, at, at,
+  );
+}
+export class StaffPasswordService {
+  constructor(
+    private readonly db: D1Database,
+    private readonly pepper: string,
+    private readonly clock: () => Date = () => new Date(),
+    private readonly writer: AtomicWriter = new D1AtomicWriter(db),
+  ) {
+    requirePepper(pepper);
+  }
+
+  async login(
+    context: RequestContext,
+    input: { loginIdentifier: string; password: string },
+  ): Promise<{ token: string; expiresAt: string; principal: AccessPrincipal }> {
+    const loginIdentifier = safeLoginIdentifier(input.loginIdentifier);
+    const password = safePassword(input.password);
+    const at = this.clock().toISOString();
+    const row = await this.credential(loginIdentifier);
+    const salt = row ? fromBase64url(row.password_salt) : new Uint8Array(16);
+    const iterations = row?.iterations ?? ITERATIONS;
+    const candidate = await derivePassword(password, this.pepper, salt, iterations);
+    const matches = !!row && row.kdf === "PBKDF2_SHA256" && row.pepper_version === 1
+      && constantTime(candidate, fromBase64url(row.password_hash));
+
+    if (!row || row.user_status !== "active" || !matches) {
+      if (row) await this.failure(row, at);
+      invalidCredentials();
+    }
+    if (row.locked_until && row.locked_until > at) locked();
+
+    const token = base64url(crypto.getRandomValues(new Uint8Array(32)));
+    const tokenHash = await sha256(token);
+    const sessionId = createCanonicalId<"staff_session">();
+    const expiresAt = new Date(Date.parse(at) + SESSION_MS).toISOString();
+    const principal = toPrincipal(row);
+    const guard = prepareCredentialGuard(this.db, row.user_id, row.version, row.password_hash);
+
+    try {
+      await this.writer.commit([
+        this.db.prepare(`UPDATE access_staff_password_credentials
+          SET failed_attempt_count=0,locked_until=NULL,updated_at=?
+          WHERE user_id=? AND version=?`).bind(at, row.user_id, row.version),
+        this.db.prepare(`INSERT INTO access_staff_sessions(
+          id,user_id,token_hash,authentication_method,issued_at,expires_at,last_used_at,
+          revoked_at,revocation_reason,created_at,version
+        ) VALUES(?,?,?,'PASSWORD',?,?,?,NULL,NULL,?,1)`).bind(
+          sessionId, row.user_id, tokenHash, at, expiresAt, at, at,
+        ),
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(
+          context, "ACCESS_STAFF_PASSWORD_LOGIN_SUCCEEDED", "access_user",
+          parseCanonicalId<"access_user">(row.user_id), { sessionId, expiresAt },
+          { type: "user", id: parseCanonicalId<"access_user">(row.user_id) }, at,
+        )),
+        guard,
+      ]);
+    } catch (cause) {
+      if (credentialGuardRejected(cause)) invalidCredentials();
+      throw cause;
+    }
+    return { token, expiresAt, principal };
+  }
+
+  async resolve(token: string): Promise<AccessPrincipal> {
+    if (!token) sessionInvalid();
+    const tokenHash = await sha256(token);
+    const at = this.clock().toISOString();
+    const row = await this.db.prepare(`SELECT
+      s.id,s.user_id,s.expires_at,s.revoked_at,s.version,
+      c.login_identifier,u.status user_status,u.staff_member_id
+      FROM access_staff_sessions s
+      JOIN access_staff_password_credentials c ON c.user_id=s.user_id
+      JOIN access_users u ON u.id=s.user_id
+      WHERE s.token_hash=? AND s.authentication_method='PASSWORD'`)
+      .bind(tokenHash).first<SessionRow>();
+    if (!row || row.revoked_at || row.expires_at <= at || row.user_status !== "active") sessionInvalid();
+
+    const touched = await this.writer.commit([
+      this.db.prepare(`UPDATE access_staff_sessions
+        SET last_used_at=?,version=version+1
+        WHERE id=? AND version=? AND revoked_at IS NULL AND expires_at>?`)
+        .bind(at, row.id, row.version, at),
+    ]);
+    if (Number(touched[0]?.meta.changes ?? 0) !== 1) sessionInvalid();
+    return toPrincipal(row);
+  }
+
+  async revoke(token: string): Promise<void> {
+    if (!token) return;
+    const at = this.clock().toISOString();
+    const tokenHash = await sha256(token);
+    await this.db.prepare(`UPDATE access_staff_sessions
+      SET revoked_at=?,revocation_reason='Staff logout',version=version+1
+      WHERE token_hash=? AND authentication_method='PASSWORD' AND revoked_at IS NULL`)
+      .bind(at, tokenHash).run();
+  }
+
+  async revokeAllForUser(userId: CanonicalId<"access_user">, reason = "Password sessions revoked"): Promise<void> {
+    const at = this.clock().toISOString();
+    const normalizedReason = reason.trim().slice(0, 500) || "Password sessions revoked";
+    await this.db.prepare(`UPDATE access_staff_sessions
+      SET revoked_at=?,revocation_reason=?,version=version+1
+      WHERE user_id=? AND revoked_at IS NULL`).bind(at, normalizedReason, userId).run();
+  }
+
+  private credential(loginIdentifier: string) {
+    return this.db.prepare(`SELECT c.*,u.status user_status,u.staff_member_id
+      FROM access_staff_password_credentials c
+      JOIN access_users u ON u.id=c.user_id
+      WHERE c.login_identifier=?`).bind(loginIdentifier).first<CredentialRow>();
+  }
+
+  private async failure(row: CredentialRow, at: string): Promise<void> {
+    if (row.locked_until && row.locked_until > at) return;
+    const next = Math.min(row.failed_attempt_count + 1, MAX_FAILURES);
+    const lockedUntil = next === MAX_FAILURES
+      ? new Date(Date.parse(at) + LOCKOUT_MS).toISOString()
+      : null;
+    await this.db.prepare(`UPDATE access_staff_password_credentials
+      SET failed_attempt_count=?,locked_until=?,updated_at=?,version=version+1
+      WHERE user_id=? AND version=?`)
+      .bind(next, lockedUntil, at, row.user_id, row.version).run();
+  }
+}
+
+function toPrincipal(row: { user_id: string; staff_member_id: string | null; login_identifier: string }): AccessPrincipal {
+  return {
+    userId: parseCanonicalId<"access_user">(row.user_id),
+    staffMemberId: row.staff_member_id ? parseCanonicalId<"staff_member">(row.staff_member_id) : null,
+    externalProvider: "local_password",
+    externalSubject: `local-password:${row.user_id}`,
+    email: row.login_identifier,
+  };
+}
+
+function validateMaterial(material: PreparedStaffPasswordMaterial): void {
+  normalizeLoginIdentifier(material.loginIdentifier);
+  if (material.kdf !== "PBKDF2_SHA256" || material.iterations !== ITERATIONS || material.pepperVersion !== 1) configurationUnavailable();
+  if (material.passwordHash.length < 43 || material.passwordSalt.length < 22) configurationUnavailable();
+}
+
+function validPassword(value: string): string {
+  if (typeof value !== "string" || value.length < 10 || value.length > 128) {
+    throw new DomainError({
+      code: ErrorCode.InvalidInput,
+      message: "Password must be between 10 and 128 characters",
+      category: "validation",
+      httpStatus: 400,
+    });
+  }
+  return value;
+}
+
+function normalizeLoginIdentifier(value: string): string {
+  if (typeof value !== "string") invalidLoginIdentifier();
+  const normalized = value.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized) || normalized.length > 320) invalidLoginIdentifier();
+  return normalized;
+}
+
+function safeLoginIdentifier(value: string): string {
+  try { return normalizeLoginIdentifier(value); }
+  catch { return "invalid@pino.invalid"; }
+}
+
+function safePassword(value: string): string {
+  if (typeof value !== "string") return "invalid-password";
+  return value.length > 128 ? value.slice(0, 128) : value;
+}
+
+async function derivePassword(password: string, pepper: string, salt: Uint8Array, iterations: number): Promise<Uint8Array> {
+  const pepperKey = await crypto.subtle.importKey(
+    "raw", new TextEncoder().encode(pepper), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+  );
+  const peppered = await crypto.subtle.sign("HMAC", pepperKey, new TextEncoder().encode(password));
+  const key = await crypto.subtle.importKey("raw", peppered, "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", hash: "SHA-256", salt: new Uint8Array(salt).buffer, iterations }, key, 256,
+  );
+  return new Uint8Array(bits);
+}
+
+function prepareCredentialGuard(db: D1Database, userId: string, version: number, expectedHash: string): D1PreparedStatement {
+  return db.prepare(`UPDATE access_staff_password_credentials SET pepper_version=2
+    WHERE user_id=? AND NOT EXISTS (
+      SELECT 1 FROM access_staff_password_credentials WHERE user_id=? AND version=? AND password_hash=?
+    )`).bind(userId, userId, version, expectedHash);
+}
+
+function credentialGuardRejected(cause: unknown): boolean {
+  return String(cause).toLowerCase().includes("pepper_version");
+}
+
+async function sha256(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+function base64url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/g, "");
+}
+
+function fromBase64url(value: string): Uint8Array {
+  const padded = value.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - value.length % 4) % 4);
+  const binary = atob(padded);
+  const out = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) out[index] = binary.charCodeAt(index);
+  return out;
+}
+
+function constantTime(a: Uint8Array, b: Uint8Array): boolean {
+  let diff = a.length ^ b.length;
+  const length = Math.max(a.length, b.length);
+  for (let index = 0; index < length; index += 1) {
+    diff |= (a[index % Math.max(a.length, 1)] ?? 0) ^ (b[index % Math.max(b.length, 1)] ?? 0);
+  }
+  return diff === 0;
+}
+
+function requirePepper(pepper: string): void {
+  if (typeof pepper !== "string" || pepper.length < 32) configurationUnavailable();
+}
+
+function invalidLoginIdentifier(): never {
+  throw new DomainError({ code: ErrorCode.InvalidInput, message: "A valid staff email is required", category: "validation", httpStatus: 400 });
+}
+function invalidCredentials(): never {
+  throw new DomainError({ code: ErrorCode.AccessStaffPasswordInvalidCredentials, message: "Email or password is invalid", category: "unauthorized", httpStatus: 401 });
+}
+function locked(): never {
+  throw new DomainError({ code: ErrorCode.AccessStaffPasswordLocked, message: "Staff password login is temporarily locked", category: "forbidden", httpStatus: 423 });
+}
+function sessionInvalid(): never {
+  throw new DomainError({ code: ErrorCode.AccessStaffPasswordSessionInvalid, message: "Staff session is invalid or expired", category: "unauthorized", httpStatus: 401 });
+}
+function configurationUnavailable(): never {
+  throw new DomainError({ code: ErrorCode.AccessStaffPasswordConfigurationUnavailable, message: "Staff password authentication is unavailable", category: "infrastructure", httpStatus: 503 });
+}

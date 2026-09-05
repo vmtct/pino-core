@@ -102,7 +102,6 @@ export async function prepareStaffPinResetCredential(
   db: D1Database,
   userId: CanonicalId<"access_user">,
   staffMemberId: CanonicalId<"staff_member">,
-  externalIdentityId: CanonicalId<"access_external_identity">,
   loginIdentifier: string,
   pin: string,
   pepper: string,
@@ -128,17 +127,15 @@ export async function prepareStaffPinResetCredential(
     configured_at=?,updated_at=?,version=version+1,credential_state='ROTATION_REQUIRED',bootstrap_issued_at=?,activated_at=NULL
     WHERE user_id=? AND version=?
       AND EXISTS (
-        SELECT 1 FROM access_users u JOIN access_user_external_identities i
-          ON i.id=? AND i.user_id=u.id AND i.provider='cloudflare_access' AND i.normalized_email=?
-        WHERE u.id=? AND u.status='active' AND u.staff_member_id=?
+        SELECT 1 FROM access_users u JOIN access_staff_password_credentials p ON p.user_id=u.id
+        WHERE u.id=? AND u.status='active' AND u.staff_member_id=? AND p.login_identifier=?
       )
-      AND (SELECT count(*) FROM access_user_external_identities ci WHERE ci.user_id=? AND ci.provider='cloudflare_access')=1
       AND NOT EXISTS (
         SELECT 1 FROM access_role_assignments a JOIN access_roles r ON r.id=a.role_id
         WHERE a.user_id=? AND a.status='active' AND r.status='active' AND r.role_key='founder'
           AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
       )`).bind(normalized, encodedHash, encodedSalt, at, at, at, userId, current.version,
-        externalIdentityId, normalized, userId, staffMemberId, userId, userId);
+        userId, staffMemberId, normalized, userId);
   const commitGuard = prepareCredentialStateGuard(db, userId, credentialVersion, encodedHash, true, "ROTATION_REQUIRED");
   const revokeSessions = db.prepare(`UPDATE access_staff_pin_sessions SET revoked_at=?,revocation_reason='Staff PIN reset',version=version+1 WHERE user_id=? AND revoked_at IS NULL`)
     .bind(at, userId);
@@ -165,7 +162,7 @@ export class StaffPinService {
     loginIdentifier: string;
     state: StaffPinStatusState;
   }> {
-    if (principal.externalProvider !== "cloudflare_access" || !principal.staffMemberId) staffIdentityRequired();
+    if (!principal.staffMemberId) staffIdentityRequired();
     await new StaffMemberService(this.db).requireStatus(principal.staffMemberId, "active");
     const row = await this.db.prepare(`SELECT login_identifier FROM access_staff_pin_credentials WHERE user_id=?`)
       .bind(principal.userId).first<{ login_identifier: string }>();
@@ -178,12 +175,30 @@ export class StaffPinService {
     };
   }
 
+  async configureOwn(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    input: { pin: string },
+  ): Promise<{ userId: CanonicalId<"access_user">; loginIdentifier: string; state: "ACTIVE"; version: 1 }> {
+    if (!principal.staffMemberId) staffIdentityRequired();
+    await new StaffMemberService(this.db).requireStatus(principal.staffMemberId, "active");
+    if (await this.credentialByUser(principal.userId)) {
+      throw new DomainError({ code: ErrorCode.Conflict, message: "Staff PIN is already configured", category: "conflict", httpStatus: 409 });
+    }
+    const pin = validPin(input.pin);
+    const at = this.clock().toISOString();
+    const credential = await prepareNewStaffPinCredential(this.db, principal.userId, principal.email, pin, this.pepper, at, "ACTIVE");
+    const event = createAuditEvent(context, "ACCESS_STAFF_PIN_CONFIGURED", "access_user", principal.userId,
+      { loginIdentifierHash: credential.loginIdentifierHash, credentialVersion: 1 }, { type: "user", id: principal.userId }, at);
+    await this.writer.commit([credential.statement, new AuditRepository(this.db).prepareAppend(event)]);
+    return { userId: principal.userId, loginIdentifier: principal.email.trim().toLowerCase(), state: "ACTIVE", version: 1 };
+  }
   async rotateOwn(
     context: RequestContext,
     principal: AccessPrincipal,
     input: { currentPin: string; pin: string },
   ): Promise<{ userId: CanonicalId<"access_user">; loginIdentifier: string; state: "ACTIVE"; version: number }> {
-    if (principal.externalProvider !== "cloudflare_access" || !principal.staffMemberId) staffIdentityRequired();
+    if (!principal.staffMemberId) staffIdentityRequired();
     await new StaffMemberService(this.db).requireStatus(principal.staffMemberId, "active");
     const row = await this.credentialByUser(principal.userId);
     if (!row) notConfigured();

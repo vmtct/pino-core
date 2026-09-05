@@ -11,7 +11,8 @@ interface RoleRow { id: string; status: string }
 interface PermissionRow { permission_key: string }
 interface AssignmentRow { id: string; scope_type: string; scope_id: string | null }
 
-const TARGET_EMAIL = "workforce-with-access-fa12eb40e2ae@pino.invalid";
+const TARGET_EMAIL=(process.env.PINO_STAGING_STAFF_EMAIL??"").trim().toLowerCase();
+assert(TARGET_EMAIL,"STAGING_STAFF_EMAIL_REQUIRED");
 const CENTER_ID = "019d1000-0001-7000-8000-000000000001";
 const ROLE_KEY = "pinoria-companion-ritual-staging";
 const ROLE_PERMISSION = "pinoria.companion.ritual";
@@ -40,7 +41,7 @@ try {
   const founder: AccessPrincipal = {
     userId: parseCanonicalId<"access_user">(bootstrap.founder_user_id),
     staffMemberId: null,
-    externalProvider: "cloudflare_access",
+    externalProvider: "local_password",
     externalSubject: "pinoria-ritual-staging-access-reconciler",
     email: bootstrap.normalized_email,
   };
@@ -49,9 +50,9 @@ try {
     SELECT u.id user_id, u.status user_status, u.staff_member_id,
            w.status staff_status
     FROM access_users u
-    JOIN access_user_external_identities i ON i.user_id=u.id
+    JOIN access_staff_password_credentials p ON p.user_id=u.id
     LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
-    WHERE i.provider='cloudflare_access' AND i.normalized_email=?
+    WHERE p.login_identifier=?
   `).bind(TARGET_EMAIL).first<TargetRow>();
   assert(target, "STAGING_TOS_OPERATOR_MISSING");
   assert(target.user_status === "active", "STAGING_TOS_OPERATOR_INACTIVE");
@@ -65,7 +66,7 @@ try {
     roleId = await access.createRole(context, founder, {
       roleKey: ROLE_KEY,
       displayName: "Pinoria Companion Ritual Staging",
-      description: "Staging-only Companion Ritual permission for the synthetic TOS operator",
+      description: "Staging-only Companion Ritual permission for the password-backed TOS operator",
       permissionKeys: [ROLE_PERMISSION],
     });
   } else {

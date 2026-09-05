@@ -2,7 +2,7 @@ import { getPlatformProxy } from "wrangler";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
-import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { CenterService } from "../src/modules/center/application/center-service";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { GuardianRelationshipService } from "../src/modules/identity/application/guardian-relationship-service";
@@ -17,18 +17,16 @@ import type { TosLearningRequest, TosLearningResponse } from "../src/transport/t
 
 interface ProbeEnv {
   DB: D1Database;
-  TOS: { execute(request: TosLearningRequest, identity: VerifiedAccessIdentity): Promise<TosLearningResponse> };
+  TOS: { executeWithStaffPassword(request: TosLearningRequest, token: string): Promise<TosLearningResponse> };
+  STAFF_PASSWORD: { login(input: { email: string; password: string }): Promise<{ token: string }> };
 }
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
 interface RoleRow { id: string; status: string }
 interface PermissionRow { permission_key: string }
-interface OperatorRow { user_id: string; user_status: string; staff_member_id: string | null; staff_status: string | null; provider_subject: string | null }
+interface OperatorRow { user_id: string; user_status: string; staff_member_id: string | null; staff_status: string | null }
 const CENTER_ID = parseCanonicalId<"center">("00000000-0000-7000-8000-000000000001");
-const STAFF_ID = parseCanonicalId<"staff_member">("00000000-0003-7000-8000-000000000001");
-const USER_ID = parseCanonicalId<"access_user">("00000000-0003-7000-8000-000000000002");
-const IDENTITY_ID = "00000000-0003-7000-8000-000000000003";
-const OPERATOR_SUBJECT = "toppi-staging-tos-operator-v2";
-const OPERATOR_EMAIL = "toppi.tos.staging@pino.invalid";
+const OPERATOR_EMAIL=(process.env.PINO_STAGING_STAFF_EMAIL??"").trim().toLowerCase();
+const OPERATOR_PASSWORD=process.env.PINO_STAGING_STAFF_PASSWORD??"";
 const ROLE_KEY = "toppi-attendance-staging-probe";
 const PERMISSIONS = ["toppi.attendance.view", "toppi.attendance.manage"] as const;
 const CORE_SHA = requiredSha(process.env.CORE_SHA);
@@ -49,29 +47,22 @@ const platform = await getPlatformProxy<ProbeEnv>({
 try {
   const db = platform.env.DB;
   const tos = platform.env.TOS;
-  assert(db && tos && typeof tos.execute === "function", "STAGING_BINDING_UNAVAILABLE");
+  const passwords = platform.env.STAFF_PASSWORD;
+  assert(db && tos && passwords && typeof tos.executeWithStaffPassword === "function" && typeof passwords.login === "function", "STAGING_BINDING_UNAVAILABLE");
   await ensurePermissionRegistry(db, context);
   const bootstrap = await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
   assert(bootstrap, "STAGING_FOUNDER_BOOTSTRAP_MISSING");
   const founder: AccessPrincipal = {
     userId: parseCanonicalId<"access_user">(bootstrap.founder_user_id),
     staffMemberId: null,
-    externalProvider: "cloudflare_access",
+    externalProvider: "local_password",
     externalSubject: "toppi-attendance-staging-fixture-operator",
     email: bootstrap.normalized_email,
   };
   const access = new AccessService(db);
-  await ensureOperator(db, access, founder);
-  const identity: VerifiedAccessIdentity = {
-    provider: "cloudflare_access",
-    subject: OPERATOR_SUBJECT,
-    email: OPERATOR_EMAIL,
-    issuer: "https://staging-probe.pino.invalid",
-    audience: ["toppi-attendance-staging-probe"],
-    expiresAt: 4_102_444_800,
-  };
-  const resolved = await access.resolvePrincipal(identity);
-  assert(resolved.userId === USER_ID && resolved.staffMemberId === STAFF_ID, "TOPPI_TOS_PRINCIPAL_MISMATCH");
+  const operator=await ensureOperator(db, access, founder);
+  const login=await passwords.login({email:OPERATOR_EMAIL,password:OPERATOR_PASSWORD});
+  const token=login.token;
 
   const centers = new CenterService(new D1CenterRepository(db));
   await centers.requireActiveCenter(CENTER_ID);
@@ -133,19 +124,19 @@ try {
     idempotencyKey: `staging-materialize-${FIXTURE_KEY}`,
     body: { centerId: CENTER_ID, localDate: LOCAL_DATE },
   };
-  const materialized = requireDataRecord(await tos.execute(materializeRequest, identity), 201, "TOPPI_MATERIALIZE_FAILED");
+  const materialized = requireDataRecord(await tos.executeWithStaffPassword(materializeRequest, token), 201, "TOPPI_MATERIALIZE_FAILED");
   const sessions = requireArray(materialized.sessions, "TOPPI_MATERIALIZE_SESSIONS_INVALID");
   const session = sessions.map(record).find((row) => row.deliverySlotId === slot.id);
   assert(session, "TOPPI_MATERIALIZED_SESSION_MISSING");
   const sessionId = canonicalString(session.id, "TOPPI_SESSION_ID_INVALID");
-  const replayedMaterialize = requireDataRecord(await tos.execute(materializeRequest, identity), 201, "TOPPI_MATERIALIZE_REPLAY_FAILED");
+  const replayedMaterialize = requireDataRecord(await tos.executeWithStaffPassword(materializeRequest, token), 201, "TOPPI_MATERIALIZE_REPLAY_FAILED");
   const replaySessions = requireArray(replayedMaterialize.sessions, "TOPPI_MATERIALIZE_REPLAY_INVALID");
   assert(replaySessions.map(record).some((row) => row.id === sessionId), "TOPPI_MATERIALIZE_REPLAY_MISMATCH");
 
-  const roster = requireDataRecord(await tos.execute({
+  const roster = requireDataRecord(await tos.executeWithStaffPassword({
     method: "GET",
     path: `toppi/sessions/${sessionId}/roster`,
-  }, identity), 200, "TOPPI_ROSTER_FAILED");
+  }, token), 200, "TOPPI_ROSTER_FAILED");
   const entries = requireArray(roster.entries, "TOPPI_ROSTER_ENTRIES_INVALID").map(record);
   const entry = entries.find((row) => row.enrollmentId === enrollment.id);
   assert(entry, "TOPPI_ROSTER_ENROLLMENT_MISSING");
@@ -158,22 +149,22 @@ try {
     idempotencyKey: `staging-attendance-${FIXTURE_KEY}`,
     body: { enrollmentId: enrollment.id, outcome: "PRESENT", recordedAt: new Date().toISOString() },
   };
-  const settled = requireDataRecord(await tos.execute(attendanceRequest, identity), 201, "TOPPI_ATTENDANCE_FAILED");
+  const settled = requireDataRecord(await tos.executeWithStaffPassword(attendanceRequest, token), 201, "TOPPI_ATTENDANCE_FAILED");
   const attendance = record(settled.attendance);
   const attendanceId = canonicalString(attendance.id, "TOPPI_ATTENDANCE_ID_INVALID");
   assert(attendance.outcome === "PRESENT" && attendance.version === 1, "TOPPI_ATTENDANCE_STATE_INVALID");
   assert(record(settled.learnerUnit).ordinal === 1 && settled.remainingUnits === 11, "TOPPI_SETTLEMENT_UNIT_INVALID");
-  const replayedAttendance = requireDataRecord(await tos.execute(attendanceRequest, identity), 201, "TOPPI_ATTENDANCE_REPLAY_FAILED");
+  const replayedAttendance = requireDataRecord(await tos.executeWithStaffPassword(attendanceRequest, token), 201, "TOPPI_ATTENDANCE_REPLAY_FAILED");
   assert(record(replayedAttendance.attendance).id === attendanceId, "TOPPI_ATTENDANCE_REPLAY_MISMATCH");
   const beforeCorrection = await settlementCounts(db, enrollment.id);
   assert(beforeCorrection.attendance === 1 && beforeCorrection.learnerUnits === 1 && beforeCorrection.consume === 1, "TOPPI_SETTLEMENT_COUNT_INVALID");
 
-  const corrected = requireDataRecord(await tos.execute({
+  const corrected = requireDataRecord(await tos.executeWithStaffPassword({
     method: "POST",
     path: `toppi/attendance/${attendanceId}/correct`,
     idempotencyKey: `staging-correct-${FIXTURE_KEY}`,
     body: { expectedVersion: 1, outcome: "ABSENT", reason: `Staging correction ${FIXTURE_KEY}` },
-  }, identity), 200, "TOPPI_CORRECTION_FAILED");
+  }, token), 200, "TOPPI_CORRECTION_FAILED");
   assert(corrected.id === attendanceId && corrected.outcome === "ABSENT" && corrected.version === 2, "TOPPI_CORRECTION_STATE_INVALID");
   const afterCorrection = await settlementCounts(db, enrollment.id);
   assert(JSON.stringify(afterCorrection) === JSON.stringify(beforeCorrection), "TOPPI_CORRECTION_CHANGED_LEDGER");
@@ -198,11 +189,11 @@ try {
   let terminalFinal: Record<string, unknown> | null = null;
   for (let index = 0; index < 12; index += 1) {
     const date = addLocalDays(LOCAL_DATE, index * 7);
-    const materializedDay = requireDataRecord(await tos.execute({ method: "POST", path: "toppi/sessions/materialize-day", idempotencyKey: `staging-terminal-materialize-${FIXTURE_KEY}-${index + 1}`, body: { centerId: CENTER_ID, localDate: date } }, identity), 201, "TOPPI_TERMINAL_MATERIALIZE_FAILED");
+    const materializedDay = requireDataRecord(await tos.executeWithStaffPassword({ method: "POST", path: "toppi/sessions/materialize-day", idempotencyKey: `staging-terminal-materialize-${FIXTURE_KEY}-${index + 1}`, body: { centerId: CENTER_ID, localDate: date } }, token), 201, "TOPPI_TERMINAL_MATERIALIZE_FAILED");
     const terminalSession = requireArray(materializedDay.sessions, "TOPPI_TERMINAL_SESSIONS_INVALID").map(record).find((row) => row.deliverySlotId === slot.id);
     assert(terminalSession, "TOPPI_TERMINAL_SESSION_MISSING");
     const terminalSessionId = canonicalString(terminalSession.id, "TOPPI_TERMINAL_SESSION_ID_INVALID");
-    terminalFinal = requireDataRecord(await tos.execute({ method: "POST", path: `toppi/sessions/${terminalSessionId}/attendance`, idempotencyKey: `staging-terminal-attendance-${FIXTURE_KEY}-${index + 1}`, body: { enrollmentId: terminalEnrollment.id, outcome: index % 2 === 0 ? "PRESENT" : "ABSENT", recordedAt: `${date}T10:00:00.000Z` } }, identity), 201, "TOPPI_TERMINAL_ATTENDANCE_FAILED");
+    terminalFinal = requireDataRecord(await tos.executeWithStaffPassword({ method: "POST", path: `toppi/sessions/${terminalSessionId}/attendance`, idempotencyKey: `staging-terminal-attendance-${FIXTURE_KEY}-${index + 1}`, body: { enrollmentId: terminalEnrollment.id, outcome: index % 2 === 0 ? "PRESENT" : "ABSENT", recordedAt: `${date}T10:00:00.000Z` } }, token), 201, "TOPPI_TERMINAL_ATTENDANCE_FAILED");
     assert(record(terminalFinal.learnerUnit).ordinal === index + 1, "TOPPI_TERMINAL_ORDINAL_INVALID");
     assert(terminalFinal.remainingUnits === 11 - index, "TOPPI_TERMINAL_REMAINING_INVALID");
   }
@@ -218,8 +209,8 @@ try {
     coreSha: CORE_SHA,
     fixtureKey: FIXTURE_KEY,
     centerId: CENTER_ID,
-    operatorUserId: USER_ID,
-    staffMemberId: STAFF_ID,
+    operatorUserId: operator.userId,
+    staffMemberId: operator.staffMemberId,
     studentProfileId: student.id,
     enrollmentId: enrollment.id,
     sessionId,
@@ -233,38 +224,16 @@ try {
   await platform.dispose();
 }
 async function ensureOperator(db: D1Database, access: AccessService, founder: AccessPrincipal) {
-  let operator = await db.prepare(`
-    SELECT u.id user_id,u.status user_status,u.staff_member_id,w.status staff_status,i.provider_subject
-    FROM access_users u
-    JOIN access_user_external_identities i ON i.user_id=u.id
-    LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
-    WHERE i.provider='cloudflare_access' AND i.normalized_email=?
-  `).bind(OPERATOR_EMAIL).first<OperatorRow>();
-  if (!operator) {
-    const at = new Date().toISOString();
-    await db.batch([
-      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,department,role_label,created_at,updated_at) VALUES(?,?,'active',?,'Staging','Toppi TOS Probe',?,?)`)
-        .bind(STAFF_ID, "Toppi TOS Staging Probe", OPERATOR_EMAIL, at, at),
-      db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`)
-        .bind(USER_ID, STAFF_ID, at, at),
-      db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`)
-        .bind(IDENTITY_ID, USER_ID, OPERATOR_SUBJECT, OPERATOR_EMAIL, at, at),
-    ]);
-    operator = { user_id: USER_ID, user_status: "active", staff_member_id: STAFF_ID, staff_status: "active", provider_subject: OPERATOR_SUBJECT };
-  }
-  assert(operator.user_id === USER_ID && operator.staff_member_id === STAFF_ID, "TOPPI_TOS_OPERATOR_ID_DRIFT");
-  assert(operator.user_status === "active" && operator.staff_status === "active", "TOPPI_TOS_OPERATOR_INACTIVE");
-  assert(operator.provider_subject === OPERATOR_SUBJECT, "TOPPI_TOS_OPERATOR_SUBJECT_DRIFT");
-
-  const roleId = await ensureRole(db, access, founder);
-  const assignments = await db.prepare(`SELECT scope_type,scope_id FROM access_role_assignments WHERE user_id=? AND role_id=? AND status='active'`)
-    .bind(USER_ID, roleId).all<{ scope_type: string; scope_id: string | null }>();
-  if (assignments.results.length === 0) {
-    await access.assignRole(context, founder, { userId: USER_ID, roleId, scopeType: "CENTER", scopeId: CENTER_ID });
-  } else {
-    assert(assignments.results.length === 1, "TOPPI_TOS_ASSIGNMENT_DUPLICATE");
-    assert(assignments.results[0]?.scope_type === "CENTER" && assignments.results[0]?.scope_id === CENTER_ID, "TOPPI_TOS_ASSIGNMENT_SCOPE_DRIFT");
-  }
+  const operator=await db.prepare(`SELECT u.id user_id,u.status user_status,u.staff_member_id,w.status staff_status FROM access_users u JOIN access_staff_password_credentials p ON p.user_id=u.id LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id WHERE p.login_identifier=?`).bind(OPERATOR_EMAIL).first<OperatorRow>();
+  assert(operator&&operator.user_status==="active"&&operator.staff_member_id&&operator.staff_status==="active","TOPPI_TOS_OPERATOR_UNAVAILABLE");
+  const userId=parseCanonicalId<"access_user">(operator.user_id);
+  const staffMemberId=parseCanonicalId<"staff_member">(operator.staff_member_id);
+  await access.validatePrincipal({userId,staffMemberId,externalProvider:"local_password",externalSubject:`local-password:${userId}`,email:OPERATOR_EMAIL});
+  const roleId=await ensureRole(db,access,founder);
+  const assignments=await db.prepare(`SELECT scope_type,scope_id FROM access_role_assignments WHERE user_id=? AND role_id=? AND status='active'`).bind(userId,roleId).all<{scope_type:string;scope_id:string|null}>();
+  if(assignments.results.length===0) await access.assignRole(context,founder,{userId,roleId,scopeType:"CENTER",scopeId:CENTER_ID});
+  else { assert(assignments.results.length===1,"TOPPI_TOS_ASSIGNMENT_DUPLICATE"); assert(assignments.results[0]?.scope_type==="CENTER"&&assignments.results[0]?.scope_id===CENTER_ID,"TOPPI_TOS_ASSIGNMENT_SCOPE_DRIFT"); }
+  return {userId,staffMemberId};
 }
 
 async function ensureRole(db: D1Database, access: AccessService, founder: AccessPrincipal): Promise<CanonicalId<"access_role">> {
@@ -273,7 +242,7 @@ async function ensureRole(db: D1Database, access: AccessService, founder: Access
     return access.createRole(context, founder, {
       roleKey: ROLE_KEY,
       displayName: "Toppi Attendance Staging Probe",
-      description: "Synthetic staging-only TOS authority for Toppi attendance settlement verification",
+      description: "Staging-only password-backed TOS authority for Toppi attendance settlement verification",
       permissionKeys: [...PERMISSIONS],
     });
   }

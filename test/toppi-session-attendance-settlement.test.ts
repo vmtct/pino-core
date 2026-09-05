@@ -4,7 +4,7 @@ import { createRequestContext, type RequestContext } from "../src/app/request-co
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
-import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
 import { CenterService } from "../src/modules/center/application/center-service";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
@@ -21,7 +21,7 @@ import { D1ToppiEnrollmentRepository } from "../src/modules/toppi/infrastructure
 import { D1ToppiSessionRepository } from "../src/modules/toppi/infrastructure/d1/toppi-session-repository";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
-import { executeTosLearningRequest } from "../src/transport/tos/tos-transport";
+import { executeTosLearningAsPrincipal } from "../src/transport/tos/tos-transport";
 
 const db = env.DB;
 const fixedNow = new Date("2026-08-28T12:00:00.000Z");
@@ -57,7 +57,7 @@ describe.sequential("Toppi Session Attendance Settlement", () => {
     founder = {
       userId: bootstrap.founderUserId,
       staffMemberId: null,
-      externalProvider: "cloudflare_access",
+      externalProvider: "local_password",
       externalSubject: "toppi-session-founder",
       email: bootstrap.normalizedEmail,
     };
@@ -159,11 +159,11 @@ describe.sequential("Toppi Session Attendance Settlement", () => {
     const operator = await staffUser("toppi-arrival", ["student.arrival.manage"], centerId);
     const studentId = visitEnrollment.student.id;
     const before = await unitCounts(visitEnrollment.id);
-    const response = await executeTosLearningRequest(env, {
+    const response = await executeTosLearningAsPrincipal(env, {
       method: "POST",
       path: `students/${studentId}/visits/open`,
       body: { centerId, checkedInAt: "2026-08-28T10:20:00.000Z", reason: "Arrival only" },
-    }, operator.identity);
+    }, operator.principal);
     expect(response.status).toBe(201);
     expect(await unitCounts(visitEnrollment.id)).toEqual(before);
   });
@@ -171,27 +171,27 @@ describe.sequential("Toppi Session Attendance Settlement", () => {
   it("denies Toppi TOS roster access outside the canonical Session Center", async () => {
     const otherCenterId = await createOtherCenter();
     const wrongCenter = await staffUser("toppi-wrong-center", ["toppi.attendance.view", "toppi.attendance.manage"], otherCenterId);
-    const denied = await executeTosLearningRequest(env, {
+    const denied = await executeTosLearningAsPrincipal(env, {
       method: "GET",
       path: `toppi/sessions/${baselineSession.id}/roster`,
-    }, wrongCenter.identity);
+    }, wrongCenter.principal);
     expect(denied.status).toBe(403);
 
     const permitted = await staffUser("toppi-right-center", ["toppi.attendance.view"], centerId);
-    const allowed = await executeTosLearningRequest(env, {
+    const allowed = await executeTosLearningAsPrincipal(env, {
       method: "GET",
       path: `toppi/sessions/${baselineSession.id}/roster`,
-    }, permitted.identity);
+    }, permitted.principal);
     expect(allowed.status).toBe(200);
 
     const noPermission = await staffUser("toppi-no-permission", ["student.arrival.manage"], centerId);
     const before = await unitCounts(visitEnrollment.id);
-    const mutationDenied = await executeTosLearningRequest(env, {
+    const mutationDenied = await executeTosLearningAsPrincipal(env, {
       method: "POST",
       path: `toppi/sessions/${baselineSession.id}/attendance`,
       idempotencyKey: "toppi-no-permission-attendance",
       body: { enrollmentId: visitEnrollment.id, outcome: "PRESENT", recordedAt: "2026-08-28T11:00:00.000Z" },
-    }, noPermission.identity);
+    }, noPermission.principal);
     expect(mutationDenied.status).toBe(403);
     expect(await unitCounts(visitEnrollment.id)).toEqual(before);
   });
@@ -381,22 +381,14 @@ async function seedHouseClosure(startsOn: string, endsBefore: string) {
 async function staffUser(prefix: string, permissionKeys: string[], scopeId: CanonicalId<"center">) {
   const staffId = createCanonicalId<"staff_member">();
   const userId = createCanonicalId<"access_user">();
-  const identityId = createCanonicalId<"access_external_identity">();
-  const subject = `${prefix}-${userId}`;
   const email = `${prefix}-${userId.slice(-8)}@pino.invalid`;
   await db.batch([
     db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)").bind(staffId, prefix, email, effectiveAt, effectiveAt),
     db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").bind(userId, staffId, effectiveAt, effectiveAt),
-    db.prepare("INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)")
-      .bind(identityId, userId, subject, email, effectiveAt, effectiveAt),
   ]);
   const roleId = await access.createRole(context(), founder, { roleKey: `${prefix}-${userId.slice(-8)}`, displayName: prefix, permissionKeys });
   await access.assignRole(context(), founder, { userId, roleId, scopeType: "CENTER", scopeId });
-  return { userId, identity: identity(subject, email) };
-}
-
-function identity(subject: string, email: string): VerifiedAccessIdentity {
-  return { provider: "cloudflare_access", subject, email, issuer: "https://pino.cloudflareaccess.com", audience: ["tos"], expiresAt: 4_102_444_800 };
+  return { userId, principal: { userId, staffMemberId: staffId, externalProvider: "local_password", externalSubject: `local-password:${userId}`, email } satisfies AccessPrincipal };
 }
 
 async function createOtherCenter(): Promise<CanonicalId<"center">> {

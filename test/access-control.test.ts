@@ -5,7 +5,7 @@ import { AccessService } from "../src/modules/access-control/application/access-
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { evaluateFeatureAuthorization } from "../src/modules/access-control/domain/authorization";
 import { PERMISSION_REGISTRY,getPermissionDefinition } from "../src/modules/access-control/domain/permission-registry";
-import type { AccessPrincipal, EffectiveGrant, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal, EffectiveGrant } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
 
 const db = env.DB;
@@ -15,9 +15,9 @@ let founder: AccessPrincipal;
 let service: AccessService;
 
 beforeAll(async () => {
-  await ensureFounderBootstrap(db, context(), founderEmail);
+  const bootstrap = await ensureFounderBootstrap(db, context(), founderEmail);
   service = new AccessService(db);
-  founder = await service.resolvePrincipal(identity("founder-subject", founderEmail));
+  founder = await service.validatePrincipal({ userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${bootstrap.founderUserId}`, email: bootstrap.normalizedEmail });
 });
 
 describe("TOS Access Control runtime", () => {
@@ -58,7 +58,7 @@ describe("TOS Access Control runtime", () => {
     await db.prepare(`UPDATE access_users SET staff_member_id=?, updated_at=? WHERE id=?`)
       .bind(staffMemberId, new Date().toISOString(), founder.userId)
       .run();
-    founder = await service.resolvePrincipal(identity("founder-subject", founderEmail));
+    founder = await service.validatePrincipal({ ...founder, staffMemberId });
 
     await expect(service.authorizeSurface(founder, "TOS", { targetStaffMemberId: staffMemberId }, {
       staffMemberId,
@@ -138,13 +138,13 @@ describe("TOS Access Control runtime", () => {
     expect(evaluateFeatureAuthorization(principal, "workforce.availability.submit", { targetStaffMemberId: other }, [selfService])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
   });
 
-  it("denies unknown and suspended external identities promptly", async () => {
-    await expect(service.resolvePrincipal(identity("unknown-sub", "unknown@pino.invalid"))).rejects.toMatchObject({ code: "ACCESS_PRINCIPAL_UNKNOWN" });
+  it("denies unknown and suspended canonical principals promptly", async () => {
+    const unknown: AccessPrincipal = { userId: createCanonicalId<"access_user">(), staffMemberId: null, externalProvider: "local_password", externalSubject: "local-password:unknown", email: "unknown@pino.invalid" };
+    await expect(service.validatePrincipal(unknown)).rejects.toMatchObject({ code: "ACCESS_PRINCIPAL_UNKNOWN" });
     const staff = await createStaffUser("suspend-me@pino.invalid");
     await db.prepare(`UPDATE access_users SET status='suspended', updated_at=? WHERE id=?`).bind(new Date().toISOString(), staff.userId).run();
-    await expect(service.resolvePrincipal(identity(staff.subject, staff.email))).rejects.toMatchObject({ code: "ACCESS_USER_INACTIVE" });
+    await expect(service.validatePrincipal(staff.principal)).rejects.toMatchObject({ code: "ACCESS_USER_INACTIVE" });
   });
-
   it("duplicates eligible custom roles once and protects Founder from duplication", async () => {
     const source = await service.createRole(context(), founder, {
       roleKey: "source-role-test",
@@ -173,35 +173,27 @@ describe("TOS Access Control runtime", () => {
   });
 });
 
-function identity(subject: string, email: string): VerifiedAccessIdentity {
-  return { provider: "cloudflare_access", subject, email, issuer: "https://test.cloudflareaccess.com", audience: ["test-aud"], expiresAt: 4_000_000_000 };
-}
-
-async function createStaffUser(email: string): Promise<{ userId: ReturnType<typeof createCanonicalId<"access_user">>; staffMemberId: ReturnType<typeof createCanonicalId<"staff_member">>; principal: AccessPrincipal; subject: string; email: string }> {
+async function createStaffUser(email: string): Promise<{ userId: ReturnType<typeof createCanonicalId<"access_user">>; staffMemberId: ReturnType<typeof createCanonicalId<"staff_member">>; principal: AccessPrincipal; email: string }> {
   const userId = createCanonicalId<"access_user">();
   const staffMemberId = createCanonicalId<"staff_member">();
-  const identityId = createCanonicalId<"access_external_identity">();
-  const subject = `subject-${userId}`;
   const now = new Date().toISOString();
   await db.batch([
     db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(staffMemberId, email, now, now),
     db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, now, now),
-    db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(identityId, userId, subject, email, now, now),
   ]);
-  const principal = await service.resolvePrincipal(identity(subject, email));
-  return { userId, staffMemberId, principal, subject, email };
+  const principal = await service.validatePrincipal({ userId, staffMemberId, externalProvider: "local_password", externalSubject: `local-password:${userId}`, email });
+  return { userId, staffMemberId, principal, email };
 }
 
 function syntheticPrincipal(): AccessPrincipal {
   return {
     userId: createCanonicalId<"access_user">(),
     staffMemberId: createCanonicalId<"staff_member">(),
-    externalProvider: "cloudflare_access",
-    externalSubject: "synthetic",
+    externalProvider: "local_password",
+    externalSubject: "local-password:synthetic",
     email: "synthetic@pino.invalid",
   };
 }
-
 function grant(
   permissionKey: string,
   scopeType: "GLOBAL" | "CENTER" | "PATH" | "RUNNING_CLASS",

@@ -25,6 +25,8 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
       TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
       CENTER_ID: 019d1000-0001-7000-8000-000000000001
+      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
 
     steps:
       - name: Validate Founder staging request
@@ -77,18 +79,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Missing PINO staging staff password credentials" >&2; exit 1; }
+          cookie="$RUNNER_TEMP/pino-team-staff-cookie.txt"
+          login_payload="$(jq -n --arg email "$PINO_STAGING_STAFF_EMAIL" --arg password "$PINO_STAGING_STAFF_PASSWORD" '{email:$email,password:$password}')"
+          curl -fsS -c "$cookie" -X POST "${TEAM_STAGING_URL}/api/staff-auth/login" -H 'content-type: application/json' --data "$login_payload" >/dev/null
+          team_curl() { curl -fsS -b "$cookie" "$@"; }
           ids=()
           for spec in "2026-08-30|14:10|14:40" "2026-08-30|15:10|15:40"; do
             IFS='|' read -r d starts ends <<<"$spec"
-            day="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/sessions/day?centerId=${CENTER_ID}&localDate=${d}")"
+            day="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/sessions/day?centerId=${CENTER_ID}&localDate=${d}")"
             row="$(jq -c --arg d "$d" --arg starts "$starts" --arg ends "$ends" '.data.sessions[] | select(.scheduledStartsLocal==($d+"T"+$starts) and .scheduledEndsLocal==($d+"T"+$ends))' <<<"$day" | head -n1)"
             [ -n "$row" ] || { echo "Fixture Session missing for $d $starts-$ends" >&2; exit 1; }
             session_id="$(jq -r '.id' <<<"$row")"
             syllabus_id="$(jq -r '.primarySyllabusId' <<<"$row")"
             [ "$syllabus_id" != "null" ] || { echo "Primary Syllabus missing for $d $starts-$ends" >&2; exit 1; }
-            options="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/sessions/${session_id}/learning-options")"
+            options="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/sessions/${session_id}/learning-options")"
             jq -e --arg sid "$syllabus_id" '.data.primarySyllabusId==$sid and any(.data.syllabi[]; .id==$sid)' <<<"$options" >/dev/null
-            owner="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/sessions/${session_id}/learning-owner")"
+            owner="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/sessions/${session_id}/learning-owner")"
             jq -e '.data.owner != null and .data.owner.staffMemberId != null' <<<"$owner" >/dev/null
             ids+=("$session_id")
           done

@@ -14,10 +14,8 @@ import type {
   AccessScopeType,
   StaffMemberAccessProof,
   TeamSurface,
-  VerifiedAccessIdentity,
 } from "../domain/types";
 import { AccessRepository } from "../infrastructure/d1/access-repository";
-import { readStaffPinCredentialStateCompat } from "./staff-pin-schema";
 
 export class AccessService {
   private readonly repository: AccessRepository;
@@ -26,29 +24,14 @@ export class AccessService {
     this.repository = new AccessRepository(db);
   }
 
-  async resolvePrincipal(identity: VerifiedAccessIdentity, boundAt = new Date().toISOString()): Promise<AccessPrincipal> {
-    const bySubject = await this.repository.findIdentityBySubject(identity.subject);
-    if (bySubject) {
-      const principal = this.repository.toPrincipal(bySubject, identity.subject);
-      if (!principal) userInactive();
-      return principal;
-    }
-
-    const byEmail = await this.repository.findIdentityByEmail(identity.email);
-    if (!byEmail) principalUnknown();
-    if (byEmail.provider_subject !== null && byEmail.provider_subject !== identity.subject) principalUnknown();
-    if (byEmail.provider_subject === null) {
-      const bound = await this.repository.bindProviderSubject(parseCanonicalId(byEmail.identity_id), identity.subject, boundAt);
-      if (!bound) {
-        const raced = await this.repository.findIdentityBySubject(identity.subject);
-        if (!raced || raced.user_id !== byEmail.user_id) principalUnknown();
-      }
-    }
-    const principal = this.repository.toPrincipal(byEmail, identity.subject);
-    if (!principal) userInactive();
+  async validatePrincipal(principal: AccessPrincipal): Promise<AccessPrincipal> {
+    const state = await this.repository.getUserState(principal.userId);
+    if (!state) principalUnknown();
+    if (state.status !== "active") userInactive();
+    const linkedStaffMemberId = state.staffMemberId ? parseCanonicalId<"staff_member">(state.staffMemberId) : null;
+    if (linkedStaffMemberId !== principal.staffMemberId) principalUnknown();
     return principal;
   }
-
   async authorizeSurface(
     principal: AccessPrincipal,
     surface: TeamSurface,
@@ -56,17 +39,6 @@ export class AccessService {
     staffMemberProof: StaffMemberAccessProof | null = null,
     at = new Date().toISOString(),
   ): Promise<void> {
-    if (principal.externalProvider === "cloudflare_access" && principal.staffMemberId) {
-      const credentialState = await readStaffPinCredentialStateCompat(this.db, principal.userId);
-      if (credentialState === "ROTATION_REQUIRED") {
-        throw new DomainError({
-          code: ErrorCode.AccessStaffPinRotationRequired,
-          message: "Staff PIN must be changed after Cloudflare Access login",
-          category: "forbidden",
-          httpStatus: 428,
-        });
-      }
-    }
     const grants = await this.repository.listEffectiveGrants(principal.userId, at);
     const decision = evaluateSurfaceEntitlement(principal, surface, resource, grants, staffMemberProof);
     if (!decision.allowed) {
@@ -85,17 +57,6 @@ export class AccessService {
     surface: "BO",
     at = new Date().toISOString(),
   ): Promise<void> {
-    if (principal.externalProvider === "cloudflare_access" && principal.staffMemberId) {
-      const credentialState = await readStaffPinCredentialStateCompat(this.db, principal.userId);
-      if (credentialState === "ROTATION_REQUIRED") {
-        throw new DomainError({
-          code: ErrorCode.AccessStaffPinRotationRequired,
-          message: "Staff PIN must be changed after Cloudflare Access login",
-          category: "forbidden",
-          httpStatus: 428,
-        });
-      }
-    }
     const grants = await this.repository.listEffectiveGrants(principal.userId, at);
     const decision = evaluateBoSurfaceEntryEntitlement(grants);
     if (!decision.allowed) {
@@ -389,20 +350,6 @@ export class AccessService {
       if (String(cause).includes("last active founder")) protectedFounder();
       throw cause;
     }
-  }
-
-  async createUser(context: RequestContext, principal: AccessPrincipal, input: { email: string }): Promise<CanonicalId<"access_user">> {
-    await this.authorize(principal, "access.user.manage", {});
-    const normalizedEmail = input.email.trim().toLowerCase();
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail) || normalizedEmail.length > 320) invalid("A valid email is required");
-    const userId = createCanonicalId<"access_user">(); const identityId = createCanonicalId<"access_external_identity">(); const at = new Date().toISOString();
-    const statements = [
-      this.db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, at, at),
-      this.db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',NULL,?,?,NULL)`).bind(identityId, userId, normalizedEmail, at),
-      new AuditRepository(this.db).prepareAppend(createAuditEvent(context, "ACCESS_USER_CREATED", "access_user", userId, {}, { type: "user", id: principal.userId }, at)),
-    ];
-    await commitConflictSafe(this.db, statements, "User email already exists");
-    return userId;
   }
 
   async linkVerifiedStaffMember(

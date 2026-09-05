@@ -42,4 +42,4 @@ async function principalWith(entryKeys:string[],entryScope:"GLOBAL"|"PATH",entry
   ...featureKeys.map(key=>db.prepare(`INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key=?`).bind(featureRole,at,key)),
   db.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at) VALUES(?,?,?,?,?,?,'active',?)`).bind(createCanonicalId<"access_role_assignment">(),userId,entryRole,entryScope,entryScopeId,at,at),
   db.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at) VALUES(?,?,?,?,?,?,'active',?)`).bind(createCanonicalId<"access_role_assignment">(),userId,featureRole,featureScope,featureScopeId,at,at),
-]);return{userId,staffMemberId:null,externalProvider:"cloudflare_access",externalSubject:`syllabus-${userId}`,email:`syllabus-${userId.slice(-8)}@pino.invalid`};}
+]);return{userId,staffMemberId:null,externalProvider: "local_password",externalSubject:`syllabus-${userId}`,email:`syllabus-${userId.slice(-8)}@pino.invalid`};}

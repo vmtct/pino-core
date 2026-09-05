@@ -7,6 +7,7 @@ canonical_repo: pino-core
 authority: Founder-approved direct implementation authority
 surfaces: pino-team-os
 related_adrs:
+  - docs/adr/0040-first-party-staff-password-authentication.md
 code_modules:
 ---
 
@@ -17,6 +18,10 @@ code_modules:
 Establish access control as a first-class PINO platform capability for TOS so every current and future staff-facing feature can declare and enforce who may perform which action, on which resource scope, under which contextual conditions.
 
 This specification is Founder-approved implementation authority. Implementation must preserve the product semantics below unless a newer Founder-approved spec or accepted ADR supersedes them.
+
+## Local staff authentication amendment — 2026-09-03
+
+ADR 0040 is the newer Founder-approved authentication authority. First-party email + password is the target primary Staff authentication method; Staff PIN remains optional shared-device quick authentication. Cloudflare Access and provider identity mappings are transitional cutover mechanisms only and are not required in the target identity chain. Core User/Role/Permission/Scope authorization semantics remain unchanged.
 
 ## Approved Decisions
 

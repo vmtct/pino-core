@@ -74,7 +74,6 @@ await ensurePermissionRegistry(db, context);
 const managerUserId = createCanonicalId<"access_user">();
 const staffMemberId = createCanonicalId<"staff_member">();
 const staffUserId = createCanonicalId<"access_user">();
-const staffIdentityId = createCanonicalId<"access_external_identity">();
 const managerRoleId = createCanonicalId<"access_role">();
 const staffRoleId = createCanonicalId<"access_role">();
 const managerAssignmentId = createCanonicalId<"access_role_assignment">();
@@ -83,7 +82,6 @@ const staffEmail = "prod0045-staff@pino.invalid";
 sqlite.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).run(staffMemberId,"Prod 0045 Staff",at,at);
 sqlite.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).run(managerUserId,at,at);
 sqlite.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).run(staffUserId,staffMemberId,at,at);
-sqlite.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).run(staffIdentityId,staffUserId,"prod0045-staff-subject",staffEmail,at,at);
 sqlite.prepare(`INSERT INTO access_roles(id,role_key,display_name,role_type,status,description,created_at,updated_at,archived_at) VALUES(?,?,?,'custom','active',NULL,?,?,NULL)`).run(managerRoleId,"prod0045-manager","Prod 0045 Manager",at,at);
 sqlite.prepare(`INSERT INTO access_roles(id,role_key,display_name,role_type,status,description,created_at,updated_at,archived_at) VALUES(?,?,?,'custom','active',NULL,?,?,NULL)`).run(staffRoleId,"prod0045-staff","Prod 0045 Staff",at,at);
 sqlite.prepare(`INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key='access.user.manage'`).run(managerRoleId,at);
@@ -91,7 +89,7 @@ sqlite.prepare(`INSERT INTO access_role_permissions(role_id,permission_id,grante
 sqlite.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,effective_until,status,created_at,created_by_user_id,removed_at,removed_by_user_id) VALUES(?,?,?,'GLOBAL',NULL,?,NULL,'active',?,?,NULL,NULL)`).run(managerAssignmentId,managerUserId,managerRoleId,at,at,managerUserId);
 sqlite.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,effective_until,status,created_at,created_by_user_id,removed_at,removed_by_user_id) VALUES(?,?,?,'GLOBAL',NULL,?,NULL,'active',?,?,NULL,NULL)`).run(staffAssignmentId,staffUserId,staffRoleId,at,at,managerUserId);
 
-const staffPrincipal: AccessPrincipal = { userId: staffUserId, staffMemberId, externalProvider: "cloudflare_access", externalSubject: "prod0045-staff-subject", email: staffEmail };
+const staffPrincipal: AccessPrincipal = { userId: staffUserId, staffMemberId, externalProvider: "local_password", externalSubject: "prod0045-staff-subject", email: staffEmail };
 const access = new AccessService(db);
 await access.authorizeSurface(staffPrincipal,"BO",{});
 const pepper = "prod0045-staff-pin-pepper-32-bytes-minimum";

@@ -17,7 +17,6 @@ export interface StaffAccessAssignmentInput {
 
 export interface StaffAccessIds {
   userId: CanonicalId<"access_user">;
-  externalIdentityId: CanonicalId<"access_external_identity">;
   assignmentIds: CanonicalId<"access_role_assignment">[];
 }
 
@@ -43,7 +42,8 @@ export async function prepareStaffAccessProvisioning(
   if (ids.assignmentIds.length !== input.assignments.length) fail(ErrorCode.Internal, "Canonical assignment allocation is incomplete", 500, "internal");
   const normalizedEmail = normalizeStaffAccessEmail(input.email);
   const repository = new AccessRepository(db);
-  if (await repository.findIdentityByEmail(normalizedEmail)) fail(ErrorCode.WorkforceStaffAccessEmailConflict, "Access email already exists", 409, "conflict");
+  const existingCredential = await db.prepare(`SELECT user_id FROM access_staff_password_credentials WHERE login_identifier=? LIMIT 1`).bind(normalizedEmail).first<{ user_id: string }>();
+  if (existingCredential) fail(ErrorCode.WorkforceStaffAccessEmailConflict, "Access email already exists", 409, "conflict");
   const linked = await db.prepare(`SELECT id FROM access_users WHERE staff_member_id=? LIMIT 1`).bind(input.staffMemberId).first<{ id: string }>();
   if (linked) fail(ErrorCode.WorkforceStaffAccessLinkConflict, "StaffMember is already linked to an Access User", 409, "conflict");
 
@@ -68,8 +68,6 @@ export async function prepareStaffAccessProvisioning(
   const statements: D1PreparedStatement[] = [
     db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`)
       .bind(ids.userId, input.staffMemberId, at, at),
-    db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',NULL,?,?,NULL)`)
-      .bind(ids.externalIdentityId, ids.userId, normalizedEmail, at),
     audit.prepareAppend(createAuditEvent(context, "ACCESS_USER_CREATED", "access_user", ids.userId, {}, { type: "user", id: principal.userId }, at)),
     audit.prepareAppend(createAuditEvent(context, "ACCESS_USER_STAFF_MEMBER_LINKED", "access_user", ids.userId, { staffMemberId: input.staffMemberId, staffMemberActive: true }, { type: "user", id: principal.userId }, at)),
   ];

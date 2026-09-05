@@ -167,7 +167,7 @@ async function insertUser(staffMemberId: CanonicalId<"staff_member">): Promise<C
   return id;
 }
 function principal(userId: CanonicalId<"access_user">, staffMemberId: CanonicalId<"staff_member">, email: string): AccessPrincipal {
-  return { userId, staffMemberId, externalProvider: "cloudflare_access", externalSubject: userId, email };
+  return { userId, staffMemberId, externalProvider: "local_password", externalSubject: userId, email };
 }
 
 function uniqueKey() {

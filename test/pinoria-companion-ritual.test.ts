@@ -4,11 +4,11 @@ import {createRequestContext,type FounderActorContext} from "../src/app/request-
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
-import type {AccessPrincipal,VerifiedAccessIdentity} from "../src/modules/access-control/domain/types";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {PinoriaTvPresentationService} from "../src/modules/pinoria/application/pinoria-tv-presentation-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 import {executeFounderRequest,type FounderRequest} from "../src/transport/founder/founder-transport";
-import {executeTosLearningRequest,type TosLearningRequest} from "../src/transport/tos/tos-transport";
+import {executeTosLearningAsPrincipal,type TosLearningRequest} from "../src/transport/tos/tos-transport";
 
 const db=env.DB,at="2026-08-30T00:00:00.000Z",claimAt="2026-08-30T00:05:00.000Z";
 const founderActor:FounderActorContext={actorType:"founder",subject:"ritual-founder",email:"founder@pino.invalid"};
@@ -19,7 +19,7 @@ let operator:Awaited<ReturnType<typeof staffUser>>;
 beforeAll(async()=>{
   const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"ritual-founder@pino.invalid");
   await ensurePermissionRegistry(db,createRequestContext("development"));
-  access=new AccessService(db);founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"cloudflare_access",externalSubject:"founder",email:bootstrap.normalizedEmail};
+  access=new AccessService(db);founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider: "local_password",externalSubject:"founder",email:bootstrap.normalizedEmail};
   center=await seedCenter("ritual-center");learner=await seedLearner("Mori Ritual Learner");visitId=await seedVisit(learner,center);await seedCharacter(learner);
   operator=await staffUser("ritual-operator",["pinoria.activity.view","pinoria.companion.ritual"],center);
   const created=await founderCall({method:"POST",path:"pinoria/companions/species",body:speciesBody("mori-ritual-water")});
@@ -73,7 +73,7 @@ describe("Pinoria Companion Ritual runtime",()=>{
 function speciesBody(key:string){return{key,displayName:"Mori",eggAssetKey:"pinoria/Companion/Egg-water.png",companionAssetKey:"pinoria/Companion/mori-sleep.png",sigilAssetKey:"pinoria/Companion/Sigil-mori.png",presentationProfileKey:"egg-water-v1",metadata:{element:"water"}};}
 function activityBody(id:CanonicalId<"pinoria_companion_species">){return{key:`companion-ritual-${id.slice(-8)}`,handlerKey:"COMPANION_RITUAL",staffName:"Nghi thức Tiến hóa",learnerName:"Mori sắp tiến hóa",iconAssetKey:"pinoria/Companion/Sigil-mori.png",centerId:center,presentationProfileKey:"companion-ritual-v1",config:{speciesId:id},startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z"};}
 async function founderCall(request:FounderRequest){return executeFounderRequest(env,request,founderActor);}
-async function tosCall(staff:Awaited<ReturnType<typeof staffUser>>,request:TosLearningRequest){return executeTosLearningRequest(env,request,staff.identity);}
+async function tosCall(staff:Awaited<ReturnType<typeof staffUser>>,request:TosLearningRequest){return executeTosLearningAsPrincipal(env,request,staff.principal);}
 function data<T>(response:{body:unknown}):T{return(response.body as{data:T}).data;}
 async function seedCenter(prefix:string){const id=createCanonicalId<"center">();await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(id,`${prefix}-${id.slice(-6)}`,prefix,at,at).run();return id;}
 async function seedLearner(name:string){const id=createCanonicalId<"student_profile">();await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,name,at,at).run();return id;}
@@ -88,15 +88,13 @@ async function seedReadyCompanion(studentProfileId:CanonicalId<"student_profile"
   ]);return id;
 }
 async function staffUser(prefix:string,permissionKeys:string[],scopeId:CanonicalId<"center">){
-  const staffId=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">(),identityId=createCanonicalId<"access_external_identity">();
-  const subject=`${prefix}-${userId}`,email=`${prefix}-${userId.slice(-8)}@pino.invalid`;
+  const staffId=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">();
+  const email=`${prefix}-${userId.slice(-8)}@pino.invalid`;
   await db.batch([
     db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(staffId,prefix,email,at,at),
     db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId,staffId,at,at),
-    db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(identityId,userId,subject,email,at,at),
   ]);
   const roleId=await access.createRole(createRequestContext("development"),founder,{roleKey:`${prefix}-${userId.slice(-8)}`,displayName:prefix,permissionKeys});
   await access.assignRole(createRequestContext("development"),founder,{userId,roleId,scopeType:"CENTER",scopeId});
-  return{userId,identity:identity(subject,email)};
+  return{userId,principal:{userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:`local-password:${userId}`,email} satisfies AccessPrincipal};
 }
-function identity(subject:string,email:string):VerifiedAccessIdentity{return{provider:"cloudflare_access",subject,email,issuer:"https://pino.cloudflareaccess.com",audience:["tos"],expiresAt:4_102_444_800};}
