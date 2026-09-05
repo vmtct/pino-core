@@ -10,6 +10,7 @@ import {PinoriaCompanionRitualService} from "../../modules/pinoria/application/p
 import {PinoriaCompanionReadinessService} from "../../modules/pinoria/application/pinoria-companion-readiness-service";
 import {PinoriaLearningEvidenceProvider} from "../../modules/participation/application/pinoria-learning-evidence-provider";
 import {PINORIA_WARDROBE_SLOTS,PinoriaWardrobeService,type PinoriaWardrobeSlot} from "../../modules/pinoria/application/pinoria-wardrobe-service";
+import {PinoriaWardSessionService} from "../../modules/pinoria/application/pinoria-ward-session-service";
 import {PinoriaWishQueryService,projectWishDrawForStaff} from "../../modules/wish/application/pinoria-wish-query-service";
 import {PinoriaWishService} from "../../modules/wish/application/pinoria-wish-service";
 import {WorkforceStaffMemberAccessProofProvider} from "../../modules/workforce/application/staff-member-access-proof-provider";
@@ -58,7 +59,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const activities=new PinoriaActivityRuntimeService(env.DB);
     const readinessEvidence=new PinoriaLearningEvidenceProvider(env.DB);
     const readiness=new PinoriaCompanionReadinessService(env.DB,readinessEvidence);
-    const wardrobe=new PinoriaWardrobeService(env.DB);
+    const wardrobe=new PinoriaWardrobeService(env.DB),wardSession=new PinoriaWardSessionService(env.DB);
     if(method==="GET"&&path==="pinoria/companion/readiness"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
       await access.authorize(principal,"pinoria.activity.view",{centerId});
@@ -104,6 +105,23 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,false);
       const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
       return{status:200,body:{data:await wardrobe.apply(operatorContext,{...evidence,studentProfileId,expectedVersion:requiredNonNegativeInteger(body.expectedVersion),slots:wardrobeLoadoutSlots(body.slots),appliedByUserId:principal.userId})},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/wardrobe/session/open"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await access.authorize(principal,"pinoria.wardrobe.manage",{centerId});await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      return{status:201,body:{data:await wardSession.open(operatorContext,{...evidence,studentProfileId,centerId,createdByUserId:principal.userId})},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/wardrobe/session"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await access.authorize(principal,"pinoria.wardrobe.view",{centerId});await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      return{status:200,body:{data:await wardSession.current(studentProfileId,centerId)},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/wardrobe/session/select"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
+      await access.authorize(principal,"pinoria.wardrobe.manage",{centerId});await requirePinoriaLearnerCenterContext(env.DB,studentProfileId,centerId,true);
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      return{status:200,body:{data:await wardSession.select(operatorContext,{...evidence,candidateSetId:parseCanonicalId<"pinoria_ward_session_candidate_set">(requiredString(body.candidateSetId)),studentProfileId,centerId,variantId:parseCanonicalId<"pinoria_wearable_variant">(requiredString(body.variantId)),selectedByUserId:principal.userId})},requestId:context.requestId};
     }
     if(method==="GET"&&path==="pinoria/activities/available"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));

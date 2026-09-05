@@ -130,3 +130,19 @@ When an ACTIVE set has all required members equipped, its synthesized WEBM repla
 `AURA_BACK`, `AURA_GROUND`, and `PATH_MARK` are not suppressed by the set WEBM. Runtime composition is therefore synthesized Set WEBM plus any equipped effect-slot layers. Breaking set completion returns the same retained loadout to normal layered rendering.
 
 Revoke preserves acquisition history. F2 must fail closed when staff attempts to revoke a variant that is currently equipped; unequip is required first so revoke never performs an implicit avatar mutation.
+
+## F3-SESSION authority
+`PNR-WARD/F3-SESSION` owns one deterministic wearable-choice opportunity per canonical open `visitId`. F3 never grants ownership and never redefines F0/F1/F2 state; it snapshots eligible F2 ownership/loadout references, persists exactly three candidate variant IDs, and applies one confirmed candidate through the F2 loadout authority.
+
+### Candidate set
+For policy version `WARD_SESSION_V1`, Core considers ACTIVE, currently owned, non-revoked wearable variants whose own canonical slot is not already occupied by that same variant. It ranks candidates deterministically from `visitId + studentProfileId + policyVersion + variantId` and persists the first three distinct variants. Clients never randomize locally. If fewer than three eligible variants exist, F3 fails closed with no candidate set persisted.
+
+A persisted candidate set is immutable for that visit except for the one selection transition. Reloads, TOS and TV must observe the same candidate IDs and order even if later inventory reads would rank differently.
+
+### Selection
+Confirming a candidate replaces only that candidate variant's canonical slot and preserves the other seven F2 slots. Confirmation requires the same open visit, unchanged loadout version since candidate creation, and a candidate that remains ACTIVE, owned and non-revoked. The selection commits once with idempotency; a different second selection for the same visit is rejected.
+
+F2 render rules remain authoritative after selection, including Set WEBM replacing only the five STANDARD slots while AURA_BACK, AURA_GROUND and PATH_MARK continue to compose.
+
+### Surfaces
+TOS is the mutation surface: after successful House check-in it opens/resumes the visit candidate set and lets the learner choose one of three under the authenticated staff session. Pinoria TV is read-only and projects the same persisted candidate set/selection state; TV never creates, reranks or confirms choices.
