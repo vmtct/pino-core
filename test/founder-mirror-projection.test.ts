@@ -52,5 +52,13 @@ describe("Founder Mirror projection", () => {
     const serialized = JSON.stringify(response.body);
     expect(serialized).not.toContain("birth");
     expect(serialized).not.toContain("guardian");
+
+    const pinoria = await executeFounderRequest(env, {
+      method: "GET", path: `mirror/personas/learner/${learnerId}/pinoria`,
+    }, actor);
+    expect(pinoria.status).toBe(200);
+    expect(pinoria.body).toMatchObject({
+      data: { fruitBalance: 0, waterSigil: null, operationContext: { visitState: "NONE", openVisit: null }, companions: [] },
+    });
   });
 });
