@@ -88,3 +88,14 @@ CONFIRM: APPLY_PRODUCTION_MIGRATIONS_0060_0077
 ```
 
 The operator fails closed unless the approved SHA is current merged-PR `main` with successful exact-main CI, production D1 is exactly at `0059` (or already exactly complete through `0077`), and local migration files contain the exact reviewed `0060`-`0077` chain. Later migrations may exist on current `main`, but the operator copies only these 18 reviewed files into an isolated Wrangler migration directory so they cannot be applied by this wave. It re-reads both `main` and the production migration ledger immediately before mutation, applies through Linux-native Wrangler, then verifies exact `0077` ledger completion, preserves row counts across pre-existing load-bearing tables rebuilt by 0062/0077, and runs `PRAGMA foreign_key_check`. Merging the operator does not execute it and does not authorize a Worker production release.
+
+## Governed production D1 migration 0078
+
+Migration `0078_workforce_staff_duty_f1.sql` is a separate post-0077 production schema operator. It is authorized only by `.github/workflows/core-production-migration-0078.yml` using a Founder-created issue titled `[GPT] Core production migration 0078` with:
+
+```text
+CORE_SHA: <40-character current main SHA>
+CONFIRM: APPLY_PRODUCTION_MIGRATION_0078
+```
+
+The operator requires current merged-PR `main` with successful exact-main CI and a production migration ledger whose exact head is `0077` (or `0078` idempotently). Immediately before mutation it re-reads both `main` and the production ledger, then isolates only `0078_workforce_staff_duty_f1.sql` for the canonical D1 migration mechanism. Postflight requires exact `0078`, `PRAGMA foreign_key_check` PASS, both WFM-DUTY F1 tables, all four reviewed triggers, and both reviewed indexes. The newly created tables must remain empty immediately after the schema change. The operator never deploys Core runtime, changes routes/domains/secrets, or authorizes unrelated application-data mutation. Production Train retains runtime release authorization after the migration completes.
