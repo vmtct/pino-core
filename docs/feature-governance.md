@@ -256,7 +256,7 @@ IMPLEMENTED CODE + MIGRATIONS
 AUTOMATED TESTS + VALIDATION EVIDENCE
 ```
 
-The reviewer reports unresolved P0/P1 security, correctness, or spec drift instead of silently fixing product semantics during review. P0 blocks merge. P1 remains visible as deferred debt but does not block feature merge; a must-block finding must be classified P0.
+The reviewer reports unresolved P0/P1 security, correctness, or spec drift instead of silently fixing product semantics during review. Unresolved P0 or P1 blocks merge. Neither is eligible for `SHIP_WITH_DEBT`; remediation or disproof requires fresh audit evidence. Historical debt records remain unchanged. P2/LOWER may be deferred only when separate applicable governance explicitly permits it.
 
 ## Production authority
 

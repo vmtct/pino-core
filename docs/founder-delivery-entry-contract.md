@@ -262,7 +262,7 @@ The pre-main audit checks at least:
 - stable errors and observability are adequate;
 - migrations are safe and ordered;
 - tests prove load-bearing rules and failure paths;
-- no unresolved P0 security, correctness, privacy, data-loss, or spec-drift finding remains. P1 findings are recorded as deferred debt and do not block merge; a finding severe enough to require blocking must be classified P0.
+- no unresolved P0 or P1 security, correctness, privacy, data-loss, or spec-drift finding remains. Both severities block merge and require fresh remediation/disproof audit evidence; unresolved P1 is not `SHIP_WITH_DEBT` eligible. P2/LOWER deferral remains subject to separate applicable governance.
 
 Green CI does not replace this audit.
 

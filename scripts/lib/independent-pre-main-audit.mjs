@@ -627,3 +627,6 @@ function passInstruction(passKind) {
   }
   return "Contract pass: compare approved spec/handoff and platform foundations against code, migrations/config, and test coverage. Verify scope/non-goals, authority, lifecycle, mutation safety, audit/provenance, policy/config separation, errors/observability, and load-bearing failure paths.";
 }
+
+// Unresolved P0 and P1 share the existing candidate-bound HOLD lifecycle.
+export const resultBlocksMerge = (result) => Number(result?.p0 ?? 0) > 0 || Number(result?.p1 ?? 0) > 0;

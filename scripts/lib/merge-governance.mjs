@@ -30,6 +30,7 @@ export function evaluateMergeReadiness(input){
     if(!Number.isInteger(audit.p0)) reasons.push('P0_EVIDENCE_MISSING_OR_INVALID');
     else if(audit.p0!==0) reasons.push('P0_BLOCKING');
     if(!Number.isInteger(audit.p1)) reasons.push('P1_EVIDENCE_MISSING_OR_INVALID');
+    else if(audit.p1!==0) reasons.push('P1_BLOCKING');
     if(!same(audit.candidateSha,candidateSha)) reasons.push('AUDIT_CANDIDATE_BINDING_MISMATCH');
     if(!same(audit.mainSha,targetMainSha)) reasons.push('AUDIT_MAIN_BINDING_MISMATCH');
     if(!same(audit.mergeBaseSha,mergeBaseSha)) reasons.push('AUDIT_MERGE_BASE_BINDING_MISMATCH');
