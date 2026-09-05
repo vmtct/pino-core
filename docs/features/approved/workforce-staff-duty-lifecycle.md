@@ -6,7 +6,7 @@ feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
 implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved WFM-DUTY lifecycle direction on 2026-09-03
 surfaces: pino-core

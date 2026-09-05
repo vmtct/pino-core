@@ -619,7 +619,7 @@
         "docs/features/approved/workforce-timekeeping.md",
         "docs/features/approved/participation-attendance-visit-diary.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
