@@ -1,7 +1,7 @@
 import { handleRequest } from "./app/create-app";
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
-import { asPublicAnonymousRequestContext, createRequestContext, type FounderActorContext } from "./app/request-context";
+import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
 import {executeWorkforceRequest,executeWorkforceStaffPinRequest,executeWorkforcePasswordRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
 import {executeWorkforcePlanningRequest,executeWorkforcePlanningPasswordRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
@@ -22,7 +22,7 @@ import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequ
 import type { PinerHandoffIssuance, PinerHandoffRedemption } from "./modules/identity/domain/piner-handoff";
 import { StaffPasswordService } from "./modules/access-control/application/staff-password-service";
 import { AccessService } from "./modules/access-control/application/access-service";
-import type { VerifiedAccessIdentity } from "./modules/access-control/domain/types";
+import type { AccessPrincipal, VerifiedAccessIdentity } from "./modules/access-control/domain/types";
 import { ensureFounderLocalPasswordBootstrap } from "./modules/access-control/application/bootstrap";
 import { PinoriaPlsLedgerService } from "./modules/pinoria/application/pinoria-pls-ledger-service";
 import { executeCenterNetworkHeartbeat, type CenterNetworkHeartbeatRequest, type CenterNetworkHeartbeatResponse } from "./transport/workforce/center-network-presence-transport";
@@ -36,19 +36,25 @@ export default {
 } satisfies ExportedHandler<Env>;
 
 export class FounderControlPlane extends WorkerEntrypoint<Env> {
-  async execute(request: FounderRequest, actor: FounderActorContext): Promise<FounderResponse> {
-    return executeFounderRequest(this.env, request, actor);
+  async execute(request: FounderRequest, identity: VerifiedAccessIdentity): Promise<FounderResponse> {
+    const principal = await new AccessService(this.env.DB).resolvePrincipal(identity);
+    return this.executeAsFounder(request, principal);
   }
 
   async executeWithStaffPassword(request: FounderRequest, token: string): Promise<FounderResponse> {
     const principal = await new StaffPasswordService(this.env.DB, this.env.STAFF_PASSWORD_PEPPER ?? "").resolve(token);
+    return this.executeAsFounder(request, principal);
+  }
+
+  private async executeAsFounder(request: FounderRequest, principal: AccessPrincipal): Promise<FounderResponse> {
+    const now = new Date().toISOString();
     const founder = await this.env.DB.prepare(`SELECT 1 present FROM access_role_assignments a
       JOIN access_roles r ON r.id=a.role_id
-      WHERE a.user_id=? AND r.role_key='founder' AND r.status='active'
+      WHERE a.user_id=? AND a.status='active' AND r.role_key='founder' AND r.status='active'
       AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
       AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?) LIMIT 1`)
-      .bind(principal.userId, new Date().toISOString(), new Date().toISOString()).first<{ present: number }>();
-    if (!founder) throw new Error("FOUNDER_LOCAL_AUTH_REQUIRED");
+      .bind(principal.userId, now, now).first<{ present: number }>();
+    if (!founder) throw new Error("FOUNDER_AUTH_REQUIRED");
     return executeFounderRequest(this.env, request, { actorType: "founder", subject: principal.userId, email: principal.email });
   }
 }
