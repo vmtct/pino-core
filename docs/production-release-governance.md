@@ -77,3 +77,14 @@ The Arrival v0 production deployment workflow was candidate-specific and pinned 
 ## Future hardening
 
 When GitHub branch protection or rulesets become available for this private repository, enable them for `main` and require the `CI` check before merge. Keep the production exact-SHA, merged-PR provenance, Founder approval, and CI revalidation gates even after repository-level protection is enabled.
+
+## Governed production D1 migration wave 0060-0077
+
+Production schema advancement from exact migration `0059` through exact canonical migration `0077` is intentionally separate from Worker release. It is authorized only by `.github/workflows/core-production-migrations-0060-0077.yml` using a Founder-created issue titled `[GPT] Core production migrations 0060-0077` with:
+
+```text
+CORE_SHA: <40-character current main SHA>
+CONFIRM: APPLY_PRODUCTION_MIGRATIONS_0060_0077
+```
+
+The operator fails closed unless the approved SHA is current merged-PR `main` with successful exact-main CI, production D1 is exactly at `0059` (or already exactly complete through `0077`), and local migration files contain the exact reviewed `0060`-`0077` chain. Later migrations may exist on current `main`, but the operator copies only these 18 reviewed files into an isolated Wrangler migration directory so they cannot be applied by this wave. It re-reads both `main` and the production migration ledger immediately before mutation, applies through Linux-native Wrangler, then verifies exact `0077` ledger completion, preserves row counts across pre-existing load-bearing tables rebuilt by 0062/0077, and runs `PRAGMA foreign_key_check`. Merging the operator does not execute it and does not authorize a Worker production release.
