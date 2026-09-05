@@ -18,6 +18,11 @@ import { WorkforceTimekeepingService } from "../../modules/workforce/application
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
 import { CenterNetworkPresenceService } from "../../modules/workforce/application/center-network-presence-service";
 import { D1CenterNetworkAnchorRepository } from "../../modules/workforce/infrastructure/d1/center-network-anchor-repository";
+import { D1StaffDutyRepository } from "../../modules/workforce/infrastructure/d1/staff-duty-repository";
+import { WorkforceStaffDutyGateService } from "../../modules/workforce/application/staff-duty-gate-service";
+import { StaffDutyAcknowledgementObligationSource, LearningStaffDutyObligationSource, WorkforceShiftBriefingSource } from "../../modules/workforce/application/staff-duty-source-adapters";
+import { WorkforceStaffDutyService } from "../../modules/workforce/application/staff-duty-orchestration-service";
+import { StaffDutyLearningProjectionService } from "../../modules/participation/application/staff-duty-learning-projection-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -63,6 +68,7 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const shifts = shiftService(env, access);
   const timekeeping = timekeepingService(env, access);
   const training = new WorkforceInternalTrainingService(env.DB, access);
+  const duty = staffDutyService(env, access);
 
   if (path === "training/self" && method === "GET") return { data: await training.listSelf(principal) };
   const trainingLesson = path.match(/^training\/assignments\/([0-9a-f-]{36})\/lessons\/complete$/);
@@ -97,6 +103,9 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   }
   if (path === "availability/items" && method === "PUT") return { data: await shifts.replaceOwnAvailabilityItems(principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion), availabilityItems(input.items)) };
   if (path === "availability/submit" && method === "POST") return { data: await shifts.submitOwnAvailability(context, principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion)) };
+  if (path === "duty/board" && method === "GET") return { data: await duty.getSelfBoard(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), workDate: stringField(input.workDate), ...(input.action === undefined ? {} : { action: dutyAction(input.action) }), ...(input.milestoneRef === undefined ? {} : { milestoneRef: optionalStringField(input.milestoneRef) }) }) };
+  if (path === "duty/briefing/acknowledge" && method === "POST") return { data: await duty.acknowledgeSelf(context, principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), workDate: stringField(input.workDate), briefingRef: stringField(input.briefingRef), briefingRevision: stringField(input.briefingRevision) }) };
+  if (path === "duty/checkout-exceptions" && method === "POST") return { data: await duty.requestCheckoutException(context, principal, { reason: stringField(input.reason) }) };
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
   if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), input.assignmentId === undefined || input.assignmentId === null ? null : parseCanonicalId<"shift_assignment">(stringField(input.assignmentId))) };
@@ -115,6 +124,15 @@ function timekeepingService(env: Env, access: AccessService) {
   return new WorkforceTimekeepingService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), new PolicyCenterTimekeepingGate(new PolicyResolver(env.DB)), () => new Date(), new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(env.DB)));
 }
 
+function staffDutyService(env: Env, access: AccessService) {
+  const repository = new D1StaffDutyRepository(env.DB);
+  const briefings = new WorkforceShiftBriefingSource(env.DB);
+  const learning = new LearningStaffDutyObligationSource(new StaffDutyLearningProjectionService(env.DB));
+  const acknowledgements = new StaffDutyAcknowledgementObligationSource(briefings, repository);
+  const gate = new WorkforceStaffDutyGateService([acknowledgements, learning]);
+  const managerApproval = { authorize: () => Promise.reject(new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Fresh manager approval proof is unavailable on this staff transport", category: "forbidden", httpStatus: 403 })) };
+  return new WorkforceStaffDutyService(env.DB, access, briefings, gate, managerApproval);
+}
 function activeStaff(db: D1Database) {
   const provider = new WorkforceStaffMemberAccessProofProvider(db);
   return { getAccessProof: async (id: Parameters<typeof provider.getProof>[0]) => {
@@ -163,6 +181,7 @@ function objectBody(value: unknown): Record<string, unknown> { if (value === und
 function stringField(value: unknown): string { if (typeof value !== "string" || !value.trim()) invalid("Required string is missing"); return value.trim(); }
 function optionalStringField(value: unknown): string | null { if (value === null) return null; if (typeof value !== "string") invalid("Optional string must be a string or null"); return value.trim() || null; }
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
+function dutyAction(value: unknown): "CHECK_IN" | "TIMED_MILESTONE" | "CHECK_OUT" { if (value !== "CHECK_IN" && value !== "TIMED_MILESTONE" && value !== "CHECK_OUT") invalid("Duty action is invalid"); return value; }
 async function trainingReplay(request:WorkforceRequest,body:Record<string,unknown>){
   const key=request.idempotencyKey; if(typeof key!=="string"||!key.trim())invalid("Idempotency-Key is required");
   const path=request.path.replace(/^\/+|\/+$/g,"");

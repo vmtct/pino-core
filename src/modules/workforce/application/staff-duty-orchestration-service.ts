@@ -1,0 +1,117 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
+import type { CenterId } from "../../center/domain/center";
+import type { StaffDutyGateAction } from "../domain/staff-duty";
+import type { TimekeepingSession } from "../domain/timekeeping";
+import type {
+  StaffDutyBoard,
+  StaffDutyBriefingSource,
+  StaffDutyCheckoutException,
+  StaffDutyManagerApprovalAuthorizer,
+  StaffDutyManagerApprovalProof,
+} from "../domain/staff-duty-runtime";
+import { D1StaffDutyRepository } from "../infrastructure/d1/staff-duty-repository";
+import type { WorkforceStaffDutyGateService } from "./staff-duty-gate-service";
+
+export interface StaffDutySelfAuthorizer {
+  authorize(principal:AccessPrincipal,permission:string,resource:AccessResourceContext):Promise<void>;
+}
+
+export class WorkforceStaffDutyService {
+  private readonly repository:D1StaffDutyRepository;
+
+  constructor(
+    private readonly db:D1Database,
+    private readonly authorizer:StaffDutySelfAuthorizer,
+    private readonly briefings:StaffDutyBriefingSource,
+    private readonly gate:WorkforceStaffDutyGateService,
+    private readonly managerApproval:StaffDutyManagerApprovalAuthorizer,
+    private readonly clock:()=>Date=()=>new Date(),
+  ) { this.repository=new D1StaffDutyRepository(db); }
+
+  async getSelfBoard(principal:AccessPrincipal,input:{centerId:CenterId;workDate:string;action?:StaffDutyGateAction;milestoneRef?:string|null}):Promise<StaffDutyBoard>{
+    const staffMemberId=requireStaff(principal);
+    await this.authorizeSelf(principal,staffMemberId,input.centerId,"staff.timekeeping.view_self");
+    const current=await this.findOpenSession(staffMemberId);
+    const action=input.action??(current?"TIMED_MILESTONE":"CHECK_IN");
+    if(action!=="CHECK_IN"&&!current)conflict("An open TimekeepingSession is required for this duty phase");
+    if(action==="CHECK_IN"&&current)conflict("CHECK_IN duty board is unavailable while a TimekeepingSession is open");
+    const now=this.clock().toISOString();
+    const gate=await this.gate.evaluate({
+      action,staffMemberId,centerId:input.centerId,workDate:input.workDate,now,mode:"ADVISORY",
+      ...(current?{timekeepingSessionId:current.id}:{}),
+      ...(input.milestoneRef?{milestoneRef:input.milestoneRef}:{}),
+    });
+    const briefing=await this.briefings.getBriefing({staffMemberId,centerId:input.centerId,workDate:input.workDate});
+    const acknowledgement=briefing?await this.repository.find({staffMemberId,centerId:input.centerId,workDate:input.workDate,briefingRef:briefing.briefingRef,briefingRevision:briefing.revision}):null;
+    const checkoutException=current?await this.repository.findLatestForSession(current.id):null;
+    return {staffMemberId,centerId:input.centerId,workDate:input.workDate,briefing,acknowledgement,gate,duties:gate.obligations,checkoutException};
+  }
+
+  async acknowledgeSelf(context:RequestContext,principal:AccessPrincipal,input:{centerId:CenterId;workDate:string;briefingRef:string;briefingRevision:string}) {
+    const staffMemberId=requireStaff(principal);
+    await this.authorizeSelf(principal,staffMemberId,input.centerId,"staff.timekeeping.record_self");
+    const current=await this.findOpenSession(staffMemberId);
+    if(current)conflict("Briefing acknowledgement must occur before CHECK_IN");
+    const briefing=await this.briefings.getBriefing({staffMemberId,centerId:input.centerId,workDate:input.workDate});
+    if(!briefing||briefing.briefingRef!==input.briefingRef||briefing.revision!==input.briefingRevision)conflict("Briefing revision is stale");
+    const at=this.clock().toISOString();
+    const value={id:createCanonicalId<"staff_duty_acknowledgement">(),staffMemberId,centerId:input.centerId,workDate:input.workDate,briefingRef:briefing.briefingRef,briefingRevision:briefing.revision,acknowledgedAt:at,actorUserId:principal.userId};
+    const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_STAFF_DUTY_BRIEFING_ACKNOWLEDGED","staff_duty_acknowledgement",value.id,{staffMemberId,centerId:input.centerId,workDate:input.workDate,briefingRef:value.briefingRef,briefingRevision:value.briefingRevision},{type:"user",id:principal.userId},at));
+    return this.repository.createAcknowledgement(value,audit);
+  }
+
+  async requestCheckoutException(context:RequestContext,principal:AccessPrincipal,input:{reason:string}):Promise<StaffDutyCheckoutException>{
+    const staffMemberId=requireStaff(principal),current=await this.findOpenSession(staffMemberId);
+    if(!current)conflict("No open TimekeepingSession exists for checkout exception");
+    await this.authorizeSelf(principal,staffMemberId,current.centerId,"staff.timekeeping.record_self");
+    const gate=await this.gate.evaluate({action:"CHECK_OUT",staffMemberId,centerId:current.centerId,workDate:current.workDate,now:this.clock().toISOString(),timekeepingSessionId:current.id,mode:"ADVISORY"});
+    const ambiguous=gate.blockers.filter(item=>item.code!=="UNRESOLVED_OBLIGATION");
+    if(ambiguous.length)conflict("Checkout exception cannot bypass unavailable or ambiguous duty state");
+    const obligationRefs=unresolvedRefs(gate.obligations);
+    if(!obligationRefs.length)conflict("Checkout exception requires at least one unresolved duty");
+    const reason=boundedReason(input.reason),at=this.clock().toISOString(),obligationSetHash=await hashRefs(obligationRefs);
+    const value:StaffDutyCheckoutException={id:createCanonicalId<"staff_duty_checkout_exception">(),timekeepingSessionId:current.id,staffMemberId,centerId:current.centerId,reason,obligationRefs,obligationSetHash,status:"REQUESTED",requestedAt:at,requestedByUserId:principal.userId,approvedAt:null,approvedByUserId:null,approvalProofRef:null,version:1};
+    const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_STAFF_DUTY_CHECKOUT_EXCEPTION_REQUESTED","staff_duty_checkout_exception",value.id,{timekeepingSessionId:current.id,staffMemberId,centerId:current.centerId,reason,obligationRefs,obligationSetHash},{type:"user",id:principal.userId},at));
+    return this.repository.createException(value,audit);
+  }
+
+  async approveCheckoutException(context:RequestContext,input:{exceptionId:CanonicalId<"staff_duty_checkout_exception">;expectedVersion:number;proof:StaffDutyManagerApprovalProof}):Promise<StaffDutyCheckoutException>{
+    const exception=await this.repository.findById(input.exceptionId);
+    if(!exception||exception.status!=="REQUESTED")conflict("Checkout exception is missing or already resolved");
+    const now=this.clock(),verifiedAt=Date.parse(input.proof.verifiedAt);
+    if(!Number.isFinite(verifiedAt)||verifiedAt>now.valueOf()+30_000||now.valueOf()-verifiedAt>5*60_000)forbidden("Manager approval proof is not fresh");
+    await this.managerApproval.authorize({proof:input.proof,centerId:exception.centerId,targetStaffMemberId:exception.staffMemberId});
+    const current=await this.findOpenSession(exception.staffMemberId);
+    if(!current||current.id!==exception.timekeepingSessionId)conflict("Checkout exception no longer targets the current open session");
+    const gate=await this.gate.evaluate({action:"CHECK_OUT",staffMemberId:exception.staffMemberId,centerId:exception.centerId,workDate:current.workDate,now:now.toISOString(),timekeepingSessionId:current.id,mode:"ADVISORY"});
+    if(gate.blockers.some(item=>item.code!=="UNRESOLVED_OBLIGATION"))conflict("Checkout exception cannot approve ambiguous duty state");
+    const currentHash=await hashRefs(unresolvedRefs(gate.obligations));
+    if(currentHash!==exception.obligationSetHash)conflict("Outstanding duties changed after the exception request");
+    const at=now.toISOString();
+    const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_STAFF_DUTY_CHECKOUT_EXCEPTION_APPROVED","staff_duty_checkout_exception",exception.id,{timekeepingSessionId:exception.timekeepingSessionId,staffMemberId:exception.staffMemberId,centerId:exception.centerId,obligationRefs:exception.obligationRefs,obligationSetHash:exception.obligationSetHash,approvalProofRef:input.proof.proofRef},{type:"user",id:input.proof.managerUserId},at));
+    return this.repository.approve({id:exception.id,expectedVersion:input.expectedVersion,approvedAt:at,approvedByUserId:input.proof.managerUserId,approvalProofRef:input.proof.proofRef,expectedObligationSetHash:exception.obligationSetHash},audit);
+  }
+
+  private async authorizeSelf(principal:AccessPrincipal,staffMemberId:CanonicalId<"staff_member">,centerId:CenterId,permission:string){
+    await this.authorizer.authorize(principal,permission,{centerId,targetStaffMemberId:staffMemberId});
+  }
+
+  private async findOpenSession(staffMemberId:CanonicalId<"staff_member">):Promise<TimekeepingSession|null>{
+    const row=await this.db.prepare(`SELECT id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,created_at,updated_at FROM workforce_timekeeping_sessions WHERE staff_member_id=? AND status='OPEN'`).bind(staffMemberId).first<{id:string;staff_member_id:string;center_id:string;assignment_id:string|null;work_date:string;status:"OPEN"|"CLOSED";check_in_at:string;check_out_at:string|null;created_at:string;updated_at:string}>();
+    return row?{id:parseCanonicalId<"timekeeping_session">(row.id),staffMemberId:parseCanonicalId<"staff_member">(row.staff_member_id),centerId:parseCanonicalId<"center">(row.center_id),assignmentId:row.assignment_id?parseCanonicalId<"shift_assignment">(row.assignment_id):null,workDate:row.work_date,status:row.status,checkInAt:row.check_in_at,checkOutAt:row.check_out_at,createdAt:row.created_at,updatedAt:row.updated_at}:null;
+  }
+}
+
+function requireStaff(principal:AccessPrincipal):CanonicalId<"staff_member">{if(!principal.staffMemberId)forbidden("An active linked StaffMember is required");return principal.staffMemberId;}
+function unresolvedRefs(obligations:ReadonlyArray<{status:string;sourceDomain:string;sourceRef:string;type:string}>):string[]{return obligations.filter(item=>item.status==="PENDING"||item.status==="BLOCKED").map(item=>`${item.sourceDomain}::${item.type}::${item.sourceRef}`).sort();}
+async function hashRefs(refs:ReadonlyArray<string>):Promise<string>{const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(JSON.stringify([...refs].sort())));return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");}
+function boundedReason(value:string):string{const result=value.trim();if(result.length<1||result.length>500)invalid("Checkout exception reason must be 1-500 characters");return result;}
+function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
+function conflict(message:string):never{throw new DomainError({code:ErrorCode.WorkforceTimekeepingConflict,message,category:"conflict",httpStatus:409});}
+function forbidden(message:string):never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message,category:"forbidden",httpStatus:403});}
