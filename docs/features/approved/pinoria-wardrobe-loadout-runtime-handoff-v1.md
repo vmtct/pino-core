@@ -126,3 +126,23 @@ Core must persist and validate all eight slots. F2 render projection derives ACT
 BO uses a full learner list with right-side side peek. Detail surfaces character preview, eight-slot loadout and owned wardrobe. Equip/unequip/loadout save are real Core mutations. Grant/revoke use canonical F0 variant references; revoke is explicit, audited, history-preserving and denied while the variant is equipped.
 
 F2 permissions are BO-specific `pinoria.ward.learner.view`, `pinoria.ward.learner.manage`, and `pinoria.ward.learner.grant`. Existing TOS `pinoria.wardrobe.*` permissions remain compatibility/frontline authority and must consume the same Core service and eight-slot parser.
+
+## F3-SESSION implementation addendum
+F3 stacks on the canonical F2 Core head for this delivery packet. Reuse F2 ownership/loadout authority; do not create a second inventory or equip engine.
+
+Persist one candidate set per open `student_visit`. `WARD_SESSION_V1` is a versioned domain algorithm invariant, not editable Policy Center configuration. Candidate generation snapshots the current loadout/wardrobe state and persists exactly three distinct ACTIVE owned variants that are not already selected in their own slot. Fewer than three eligible variants is an explicit ineligible outcome and must not produce a partial set.
+
+Candidate ordering is deterministic from `visitId`, learner ID, policy version and variant ID. Once persisted, candidate IDs/order are immutable for the visit. TOS and Pinoria TV consume the same persisted state; neither client performs randomization.
+
+Selection must atomically transition the candidate set and the F2 loadout. It replaces only the chosen variant's slot, preserves the other seven slots, requires the visit to remain open and the loadout version to equal the creation snapshot, revalidates ACTIVE ownership, and is idempotent. A second different selection is rejected. Emit immutable audit evidence for candidate creation and confirmation.
+
+Team Surface Decision:
+- surface: `TOS` mutation flow; Pinoria TV read-only projection
+- primary device: `MOBILE`
+- TOS app family: `PINORIA`
+- entry context: immediately after successful House check-in; no new global navigation
+- primary action: choose one of exactly three Ward variants
+- TV: display the same candidate set and confirmed state; no mutation authority
+- founder layout review: `APPROVED` by inheritance from the existing Pinoria TOS/TV composition
+
+Required validation includes deterministic reload stability, exactly-three cardinality, insufficient-pool failure, open-visit binding, stale-loadout rejection, candidate ownership/lifecycle revalidation, exactly-once selection, one-slot replacement preserving the other seven slots, TOS/TV projection parity, and desktop/mobile browser coverage where applicable.
