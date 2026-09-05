@@ -57,7 +57,8 @@
     "audit:pre-main": "node scripts/independent-pre-main-audit.mjs",
     "test:pre-main-audit": "node --test scripts/independent-pre-main-audit.node-test.mjs",
     "verify:reviewer-adapters": "npm run verify:codex-audit-only",
-    "verify:codex-audit-only": "node scripts/verify-codex-audit-only.mjs"
+    "verify:codex-audit-only": "node scripts/verify-codex-audit-only.mjs",
+    "verify:prod-migration-wave-0060-0077": "node scripts/prod-migration-wave-0060-0077.mjs verify-files migrations && node --test scripts/prod-migration-wave-0060-0077.node-test.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
