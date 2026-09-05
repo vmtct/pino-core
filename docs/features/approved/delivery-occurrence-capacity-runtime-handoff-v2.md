@@ -3,7 +3,7 @@ title: Delivery Calendar Occurrence and Capacity Runtime Handoff v2 — House Sh
 document_type: IMPLEMENTATION_HANDOFF
 feature_id: delivery-occurrence-capacity
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Bounded F2 continuation subordinate to the approved Delivery Calendar Occurrence and Capacity spec and PINO House syllabus-content technical readiness plan
@@ -72,7 +72,7 @@ Implementation stays inside `src/modules/delivery`, its existing BO delivery tra
 
 ## Persistence and migration
 
-Add migration `0066_delivery_house_shared_syllabus_binding.sql` or the next available migration number after exact-main reconciliation.
+Implemented migration candidate: `0081_delivery_house_shared_syllabus_binding.sql`. Merge Tower must preserve the globally ordered dependency `0079_pinoria_ward_learner_f2.sql` → `0080_pinoria_ward_session_f3.sql` → `0081_delivery_house_shared_syllabus_binding.sql`; Engineering validated this composed queue against the exact pre-0081 schema with zero foreign-key violations.
 
 The migration may add:
 
@@ -254,6 +254,12 @@ Stop and return for governance review if implementation would require any of the
 - adding a new permission when `delivery.schedule.manage` cannot safely express the operator action;
 - destructive migration/backfill or production mutation;
 - unresolved P0/P1 security, correctness, migration, or approved-spec drift.
+
+## Engineering checkpoint
+
+Implementation is complete at **PRE-INDEPENDENT-AUDIT**. This statement records engineering readiness only: it does not claim independent audit, merge, staging, deployment, or production authority. The exact candidate must still satisfy full repository verification and PR CI before handoff is considered final.
+
+The implementation preserves `primary_syllabus_id`, persists only caller-selected exact shared version IDs, exposes `UNBOUND | READY | FROZEN`, and keeps TOS projection outside this packet.
 
 ## Independent audit
 
