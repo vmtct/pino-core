@@ -34,7 +34,7 @@ export interface ApplyWardrobeLoadoutInput extends WardrobeReplayEvidence{
 }
 interface OwnedVariantRow{
   variant_id:string;variant_key:string;variant_name:string;variant_metadata_json:string;
-  wearable_id:string;wearable_key:string;wearable_name:string;slot:TransitionalWearableSlot;rarity:string;
+  wearable_id:string;wearable_key:string;wearable_name:string;slot:TransitionalWearableSlot|null;rarity:string;
   wearable_metadata_json:string;acquisition_provenance:string;source_reference:string|null;acquired_at:string;
 }
 interface OwnershipRow{acquisition_provenance:string;source_reference:string|null;acquired_at:string}
@@ -59,7 +59,7 @@ export class PinoriaWardrobeService{
     await this.requireLearner(studentProfileId);const character=await this.character(studentProfileId);
     const owned=(await this.db.prepare(`WITH owned AS (SELECT student_profile_id,variant_id,'WISH_DRAW' acquisition_provenance,source_draw_id source_reference,acquired_at FROM pinoria_student_wearable_variants UNION ALL SELECT student_profile_id,variant_id,acquisition_provenance,source_reference,granted_at acquired_at FROM pinoria_manual_wearable_variant_grants) SELECT v.id variant_id,v.variant_key,v.display_name variant_name,v.metadata_json variant_metadata_json,w.id wearable_id,w.wearable_key,w.display_name wearable_name,w.slot,w.rarity,w.metadata_json wearable_metadata_json,o.acquisition_provenance,o.source_reference,o.acquired_at FROM owned o JOIN pinoria_wearable_variants v ON v.id=o.variant_id JOIN pinoria_wearable_items w ON w.id=v.wearable_id WHERE o.student_profile_id=? AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=o.student_profile_id AND r.variant_id=o.variant_id) AND v.status='ACTIVE' AND w.status='ACTIVE' ORDER BY w.slot,w.rarity,w.display_name,v.display_name,v.id`).bind(studentProfileId).all<OwnedVariantRow>()).results;
     return{studentProfileId,characterId:character?parseCanonicalId<"pinoria_character">(character.id):null,
-      ownedVariants:owned.map(row=>({id:parseCanonicalId<"pinoria_wearable_variant">(row.variant_id),key:row.variant_key,displayName:row.variant_name,slot:canonicalWardrobeSlot(row.slot),rarity:row.rarity,wearable:{id:parseCanonicalId<"pinoria_wearable_item">(row.wearable_id),key:row.wearable_key,displayName:row.wearable_name},metadata:{wearable:parseJson(row.wearable_metadata_json),variant:parseJson(row.variant_metadata_json)},acquisition:{provenance:row.acquisition_provenance,sourceReference:row.source_reference,acquiredAt:row.acquired_at}})),
+      ownedVariants:owned.map(row=>({id:parseCanonicalId<"pinoria_wearable_variant">(row.variant_id),key:row.variant_key,displayName:row.variant_name,slot:row.slot===null?null:canonicalWardrobeSlot(row.slot),rarity:row.rarity,wearable:{id:parseCanonicalId<"pinoria_wearable_item">(row.wearable_id),key:row.wearable_key,displayName:row.wearable_name},metadata:{wearable:parseJson(row.wearable_metadata_json),variant:parseJson(row.variant_metadata_json)},acquisition:{provenance:row.acquisition_provenance,sourceReference:row.source_reference,acquiredAt:row.acquired_at}})),
       loadout:character?await this.loadout(parseCanonicalId<"pinoria_character">(character.id),studentProfileId):null};
   }
   async projection(studentProfileId:CanonicalId<"student_profile">):Promise<LoadoutProjection|null>{

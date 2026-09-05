@@ -46,7 +46,7 @@ CREATE TRIGGER pinoria_ward_session_insert_candidate_guard BEFORE INSERT ON pino
 WHEN
   NOT EXISTS(
     SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id
-    WHERE v.id=NEW.candidate_1_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'
+    WHERE v.id=NEW.candidate_1_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE' AND w.item_type='WEARABLE' AND w.slot IS NOT NULL
       AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=NEW.student_profile_id AND o.variant_id=v.id)
         OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=NEW.student_profile_id AND g.variant_id=v.id))
       AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=NEW.student_profile_id AND r.variant_id=v.id)
@@ -54,7 +54,7 @@ WHEN
   )
   OR NOT EXISTS(
     SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id
-    WHERE v.id=NEW.candidate_2_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'
+    WHERE v.id=NEW.candidate_2_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE' AND w.item_type='WEARABLE' AND w.slot IS NOT NULL
       AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=NEW.student_profile_id AND o.variant_id=v.id)
         OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=NEW.student_profile_id AND g.variant_id=v.id))
       AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=NEW.student_profile_id AND r.variant_id=v.id)
@@ -62,7 +62,7 @@ WHEN
   )
   OR NOT EXISTS(
     SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id
-    WHERE v.id=NEW.candidate_3_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'
+    WHERE v.id=NEW.candidate_3_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE' AND w.item_type='WEARABLE' AND w.slot IS NOT NULL
       AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=NEW.student_profile_id AND o.variant_id=v.id)
         OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=NEW.student_profile_id AND g.variant_id=v.id))
       AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=NEW.student_profile_id AND r.variant_id=v.id)
@@ -103,7 +103,7 @@ WHEN NOT (
   )
   AND EXISTS(
     SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id
-    WHERE v.id=NEW.selected_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE'
+    WHERE v.id=NEW.selected_variant_id AND v.status='ACTIVE' AND w.status='ACTIVE' AND w.item_type='WEARABLE' AND w.slot IS NOT NULL
       AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=OLD.student_profile_id AND o.variant_id=v.id)
         OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=OLD.student_profile_id AND g.variant_id=v.id))
       AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=OLD.student_profile_id AND r.variant_id=v.id)

@@ -33,7 +33,7 @@ export class PinoriaWardSessionService{
     const wardrobe=new PinoriaWardrobeService(this.db,this.clock);
     const wardrobeVersion=Number((await this.db.prepare(`SELECT version FROM pinoria_wardrobe_state WHERE student_profile_id=?`).bind(input.studentProfileId).first<{version:number}>())?.version??0);
     const inventory=await wardrobe.inventory(input.studentProfileId);if(!inventory.characterId||!inventory.loadout)unavailable();
-    const eligible=inventory.ownedVariants.filter(item=>inventory.loadout!.slots[item.slot]!==item.id);
+    const eligible=inventory.ownedVariants.filter(item=>item.slot!==null&&inventory.loadout!.slots[item.slot]!==item.id);
     if(eligible.length<3)insufficient();
     const ranked=await Promise.all(eligible.map(async item=>({item,rank:await sha256(`${visit.id}\n${input.studentProfileId}\n${WARD_SESSION_POLICY_VERSION}\n${item.id}`)})));
     ranked.sort((a,b)=>a.rank.localeCompare(b.rank)||a.item.id.localeCompare(b.item.id));
