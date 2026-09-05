@@ -49,6 +49,7 @@ export class WorkforceStaffDutyService {
     const action=input.action??(current?"TIMED_MILESTONE":"CHECK_IN");
     if(action!=="CHECK_IN"&&!current)conflict("An open TimekeepingSession is required for this duty phase");
     if(action==="CHECK_IN"&&current)conflict("CHECK_IN duty board is unavailable while a TimekeepingSession is open");
+    if(action!=="CHECK_IN"&&current&&(current.centerId!==input.centerId||current.workDate!==input.workDate))conflict("Duty board context must match the current open TimekeepingSession");
     const now=this.clock().toISOString();
     const gate=await this.gate.evaluate({
       action,staffMemberId,centerId:input.centerId,workDate:input.workDate,now,mode:"ADVISORY",
