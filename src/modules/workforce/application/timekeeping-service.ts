@@ -47,20 +47,20 @@ export class WorkforceTimekeepingService {
     private readonly networkPresence?: CenterNetworkPresenceService,
   ) {}
 
-  async checkInSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, centerId: CenterId, assignmentId?: ShiftAssignmentId | null): Promise<TimekeepingSession> {
+  async checkInSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, centerId: CenterId, assignmentId: ShiftAssignmentId): Promise<TimekeepingSession> {
     const staffId = requireStaff(principal);
     await this.requireSelf(principal, staffId, centerId, "staff.timekeeping.record_self");
     const instant = this.clock();
     const now = instant.toISOString();
     const workDate = await this.resolveWorkDate(centerId, instant);
-    const assignment = assignmentId ? await this.requireEligibleAssignment(assignmentId, staffId, centerId, workDate) : null;
+    const assignment = await this.requireEligibleAssignment(assignmentId, staffId, centerId, workDate);
     const evidence = await this.resolvePolicyEvidence(context, centerId, "CHECK_IN", now);
     await this.requirePolicy({ action: "CHECK_IN", userId: principal.userId, staffMemberId: staffId, centerId, now, workDate, currentSession: null, assignment, ...(evidence ? { evidence } : {}) });
     const id = createCanonicalId<"timekeeping_session">(instant.valueOf());
-    const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_IN", "timekeeping_session", id, { staffMemberId: staffId, centerId, assignmentId: assignment?.id ?? null, workDate, checkInAt: now }, { type: "user", id: principal.userId }, now);
+    const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_IN", "timekeeping_session", id, { staffMemberId: staffId, centerId, assignmentId: assignment.id, workDate, checkInAt: now }, { type: "user", id: principal.userId }, now);
     try {
       await new D1AtomicWriter(this.db).commit([
-        this.db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)`).bind(id, staffId, centerId, assignment?.id ?? null, workDate, now, now, now),
+        this.db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)`).bind(id, staffId, centerId, assignment.id, workDate, now, now, now),
         new AuditRepository(this.db).prepareAppend(event),
       ]);
     } catch (cause) { mapWriteError(cause); }

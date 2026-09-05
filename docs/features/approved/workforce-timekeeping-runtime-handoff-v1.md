@@ -42,7 +42,7 @@ Derive target StaffMember from principal. Require active staff plus `staff.timek
 
 ## Lifecycle and time
 
-Add only `workforce_timekeeping_sessions`. `OPEN -> CLOSED` is the sole transition. A partial unique index protects one global OPEN per StaffMember; an insert trigger validates optional active assignment context; an immutable close-only trigger and mutation token protect exact-winner checkout; delete is forbidden.
+Add only `workforce_timekeeping_sessions`. `OPEN -> CLOSED` is the sole transition. A partial unique index protects one global OPEN per StaffMember; the service/transport boundary requires active assignment context and the insert guard validates assignment consistency; an immutable close-only trigger and mutation token protect exact-winner checkout; delete is forbidden.
 
 UTC stores actual instants and canonical Center timezone resolves the immutable local work date at check-in. Check-out must be strictly later.
 
@@ -70,7 +70,7 @@ Use stable authorization, invalid-time, open conflict/missing, assignment mismat
 
 ## Required tests
 
-Cover UUIDv7, UTC/local-date conversion, missing timezone, inactive/spoof denial, mandatory policy, optional assignment permutations and later cancellation, concurrency winners, time ordering, immutable history, split sessions, own reads, audit atomicity, scope exclusions, full migrations, portability, module boundaries, and `npm run verify`. Require an independent PRE-MAIN audit with no P0/P1.
+Cover UUIDv7, UTC/local-date conversion, missing timezone, inactive/spoof denial, mandatory policy, required assignment success/missing/mismatch permutations and later cancellation, concurrency winners, time ordering, immutable history, split sessions, own reads, audit atomicity, scope exclusions, full migrations, portability, module boundaries, and `npm run verify`. Require an independent PRE-MAIN audit with no P0/P1.
 
 ## Validation commands
 
