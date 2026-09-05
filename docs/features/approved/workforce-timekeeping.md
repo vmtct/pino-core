@@ -18,16 +18,16 @@ code_modules: src/modules/workforce
 
 ## Intent and model
 
-Core Workforce owns `TimekeepingSession` as the canonical actual-attendance fact. The relationship is `TermWeek/Availability -> StaffShiftAssignment (planned/final) -> TimekeepingSession (actual)`. Scheduling may create assignments later but Timekeeping does not depend on a scheduler.
+Core Workforce owns `TimekeepingSession` as the canonical actual-attendance fact. The relationship is `TermWeek/Availability -> StaffShiftAssignment (planned/final) -> TimekeepingSession (actual)`. New self-service check-in requires the Staff member's ACTIVE assignment for the same Center and Center-local work date; Timekeeping therefore consumes Shift Operations assignment state at the check-in boundary.
 
-A UUIDv7 session is `OPEN` after check-in and `CLOSED` after check-out. It stores required StaffMember, Center, Center-local `work_date`, UTC `check_in_at`, nullable UTC `check_out_at`, and an optional immutable assignment reference. One StaffMember may have only one OPEN session globally; multiple CLOSED intervals on one date are valid. CLOSED history is not edited, reopened, voided, or deleted in this slice.
+A UUIDv7 session is `OPEN` after check-in and `CLOSED` after check-out. It stores required StaffMember, Center, Center-local `work_date`, UTC `check_in_at`, nullable UTC `check_out_at`, and an immutable assignment reference. Existing historical rows may remain nullable for compatibility, but new check-in cannot create an unassigned session. One StaffMember may have only one OPEN session globally; multiple CLOSED intervals on one date are valid. CLOSED history is not edited, reopened, voided, or deleted in this slice.
 
 ## Behavior
 
 - Self commands derive StaffMember only from the canonical principal and require an active link.
 - Check-in resolves `work_date` from the canonical Center IANA timezone and fails closed when Center time is unavailable or invalid.
-- Optional assignment linkage requires an ACTIVE assignment for the same StaffMember, Center, and `work_date` at the protected insert boundary. Later assignment cancellation never changes attendance history.
-- A mandatory narrow policy port decides CHECK_IN/CHECK_OUT using actor/staff, Center, instant, work date, current session where relevant, optional assignment, and optional ephemeral request evidence. Missing/failed/denied decisions fail closed.
+- Check-in requires an ACTIVE assignment owned by the same StaffMember and matching the same Center and `work_date`. Missing, cancelled, cross-staff, cross-Center, or wrong-date assignment input fails closed. Later assignment cancellation never changes attendance history.
+- A mandatory narrow policy port decides CHECK_IN/CHECK_OUT using actor/staff, Center, instant, work date, current session where relevant, assignment context, and optional ephemeral request evidence. Missing/failed/denied decisions fail closed.
 - Check-out closes the exact OPEN row and must be strictly later than check-in.
 - State and success audit commit atomically. Stable actions are `WORKFORCE_TIMEKEEPING_CHECKED_IN` and `WORKFORCE_TIMEKEEPING_CHECKED_OUT`.
 - Own current/history reads require the existing self-view permission. No anonymous HTTP, admin writes, or Team OS transport is introduced.
@@ -52,12 +52,12 @@ A D1 partial unique index enforces one OPEN session per StaffMember globally. As
 
 ### F5. Audit and Change Provenance
 
-Check-in/out success audit includes actor, StaffMember, Center, session, optional assignment, UTC instant, and work date. Insert plus audit is one D1 batch; close audit is conditional on the exact mutation token. Policy/network evidence is excluded.
+Check-in/out success audit includes actor, StaffMember, Center, session, assignment, UTC instant, and work date. Insert plus audit is one D1 batch; close audit is conditional on the exact mutation token. Policy/network evidence is excluded.
 
 ### F6. Policy, Configuration, and Decision Ownership
 
-- `INVARIANT`: identity, self-targeting, active staff, lifecycle, actual timestamps, Center-local work date, one global OPEN, optional immutable assignment consistency, no history rewrite.
-- `POLICY`: action eligibility, assignment-required behavior, IP/location/window/grace rules; invoked through the narrow fail-closed port and later owned by Policy Center.
+- `INVARIANT`: identity, self-targeting, active staff, lifecycle, actual timestamps, Center-local work date, one global OPEN, required assignment consistency for new check-in, no history rewrite.
+- `POLICY`: action eligibility, IP/location/window/grace rules; invoked through the narrow fail-closed port and later owned by Policy Center. Assignment presence and ownership/date/Center matching are product invariants, not optional policy.
 - `OPERATIONAL_DECISION`: staff check-in/check-out and assignment cancellation.
 - `DEPLOYMENT_CONFIG`: D1/environment bindings only.
 
