@@ -58,19 +58,20 @@ export class PinoriaWardSessionService{
   async select(context:RequestContext,input:SelectWardSessionInput):Promise<WardSessionSelectionResult>{
     validateReplay(input);const replayed=await this.replay<WardSessionSelectionResult>(SELECT_SCOPE,input);if(replayed)return replayed;
     const row=await this.row(input.candidateSetId);if(!row||row.student_profile_id!==input.studentProfileId||row.center_id!==input.centerId)unavailable();
-    const existing=await this.project(row);if(existing.status==="SELECTED"){if(existing.selectedVariantId!==input.variantId)conflict("A different Ward choice is already confirmed for this visit");const loadout=await new PinoriaWardrobeService(this.db,this.clock).projection(input.studentProfileId);if(!loadout)unavailable();return{session:existing,loadout};}
+    const existing=await this.project(row);if(existing.status==="SELECTED"){if(existing.selectedVariantId!==input.variantId)conflict("A different Ward choice is already confirmed for this visit");conflict("Ward choice is already confirmed for this visit");}
     const candidateIds=[row.candidate_1_variant_id,row.candidate_2_variant_id,row.candidate_3_variant_id];if(!candidateIds.includes(input.variantId))invalidCandidate();
     const visit=await this.openVisit(input.studentProfileId,input.centerId);if(!visit||visit.id!==row.visit_id)unavailable();
     const wardrobe=new PinoriaWardrobeService(this.db,this.clock),current=await wardrobe.projection(input.studentProfileId);if(!current||current.version!==row.loadout_version_before)stale();
     const candidate=await this.candidate(input.variantId);if(!candidate||!await this.ownsActive(input.studentProfileId,input.variantId))invalidCandidate();
     const nextSlots={...current.slots,[candidate.slot]:input.variantId} as PinoriaWardrobeSlotSelection;
-    const prepared=await wardrobe.prepareApply(context,{idempotencyKeyHash:input.idempotencyKeyHash,requestFingerprint:input.requestFingerprint,studentProfileId:input.studentProfileId,expectedVersion:current.version,slots:nextSlots,appliedByUserId:input.selectedByUserId});
+    const loadoutEvidence={idempotencyKeyHash:await sha256(`${SELECT_SCOPE}\nloadout\n${input.idempotencyKeyHash}`),requestFingerprint:await sha256(`${SELECT_SCOPE}\nloadout\n${input.requestFingerprint}`)};
+    const prepared=await wardrobe.prepareApply(context,{...loadoutEvidence,studentProfileId:input.studentProfileId,expectedVersion:current.version,slots:nextSlots,appliedByUserId:input.selectedByUserId});
     const at=this.clock().toISOString(),event=createAuditEvent(context,"PINORIA_WARD_SESSION_SELECTED","pinoria_ward_session_candidate_set",input.candidateSetId,{visitId:visit.id,studentProfileId:input.studentProfileId,centerId:input.centerId,selectedVariantId:input.variantId,slot:candidate.slot,loadoutVersionBefore:current.version,loadoutVersionAfter:prepared.result.version},undefined,at);
     const session=await this.projectValues({id:input.candidateSetId,visitId:visit.id,studentProfileId:input.studentProfileId,centerId:input.centerId,policyVersion:row.policy_version,loadoutVersionBefore:row.loadout_version_before,wardrobeVersionBefore:row.wardrobe_version_before,candidateIds:[parseCanonicalId(row.candidate_1_variant_id),parseCanonicalId(row.candidate_2_variant_id),parseCanonicalId(row.candidate_3_variant_id)],selectedVariantId:input.variantId,selectedAt:at,loadoutVersionAfter:prepared.result.version,createdAt:row.created_at,version:2});
     const result:WardSessionSelectionResult={session,loadout:prepared.result};
     try{await new D1AtomicWriter(this.db).commit([
       ...prepared.statements,
-      this.db.prepare(`UPDATE pinoria_ward_session_candidate_sets SET selected_variant_id=?,selected_by_user_id=?,selected_command_key_hash=?,selected_at=?,loadout_version_after=?,updated_at=?,version=2 WHERE id=?`).bind(input.variantId,input.selectedByUserId,input.idempotencyKeyHash,at,prepared.result.version,at,input.candidateSetId),
+      this.db.prepare(`UPDATE pinoria_ward_session_candidate_sets SET selected_variant_id=?,selected_by_user_id=?,selected_command_key_hash=?,selected_at=?,loadout_version_after=?,updated_at=?,version=2 WHERE id=?`).bind(input.variantId,input.selectedByUserId,loadoutEvidence.idempotencyKeyHash,at,prepared.result.version,at,input.candidateSetId),
       new AuditRepository(this.db).prepareAppend(event),this.receipt(SELECT_SCOPE,input,input.candidateSetId,result,at),
     ]);return result;}catch(error){const raced=await this.replay<WardSessionSelectionResult>(SELECT_SCOPE,input);if(raced)return raced;try{mapPinoriaWardrobePersistenceError(error);}catch(mapped){if(mapped!==error)throw mapped;}mapSessionError(error);}
   }
