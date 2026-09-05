@@ -4,6 +4,7 @@ import test from "node:test";
 import { findCodexInvocationViolations } from "./lib/codex-audit-boundary.mjs";
 import {
   buildAuditPrompt,
+  resultBlocksMerge,
   buildDurableHoldStatus,
   buildManualAuditContext,
   buildManualAuditPrompt,
@@ -150,11 +151,15 @@ test("canonical Core authority aliases are rechecked after audit", () => {
   assert.doesNotMatch(source, /authorityRef === ["']origin\/main["']/);
 });
 
-test("P0-only merge blocking defers P1 findings without erasing them", () => {
+test("P0 and P1 block merge while P2/LOWER remain outside this blocker", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
-  assert.match(source, /resultBlocksMerge = .*p0/);
-  assert.match(source, /deferredFindings/);
-  assert.match(source, /SHIP_WITH_DEBT/);
+  for (const [p0, p1, expected] of [[0, 0, false], [1, 0, true], [0, 1, true], [1, 1, true]]) {
+    assert.equal(resultBlocksMerge({ p0, p1 }), expected);
+  }
+  assert.equal(resultBlocksMerge({ p0: 0, p1: 0, findings: [{ priority: 2 }] }), false);
+  assert.match(source, /const auditHold = .*passResults.some\(resultBlocksMerge\)/);
+  assert.match(source, /const mergeDisposition = verdict;/);
+  assert.doesNotMatch(source, /deferredFindings|SHIP_WITH_DEBT/);
   assert.match(source, /persistDurableHoldAnchors[\s\S]*resultBlocksMerge/);
 });
 
@@ -288,6 +293,7 @@ test("accepted exact-context HOLD remains blocking after the same GitHub comment
   const merged = mergeGitHubManualAuditResults(mutableOnly, durable);
   assert.equal(merged.get("CONTRACT").verdict, "HOLD");
   assert.equal(merged.get("CONTRACT").p1, 1);
+  assert.equal(resultBlocksMerge(merged.get("CONTRACT")), true);
   assert.equal(merged.get("CONTRACT").githubStatusId, 99);
 });
 
@@ -301,6 +307,7 @@ test("durable HOLD is candidate-monotonic across audit-context movement and trus
   assert.equal(collectDurableGitHubHoldResults([status], [ctx], { trustedCreatorLogin: "orchestrator" }).get("CONTRACT").verdict, "HOLD");
   const afterContextMove = collectDurableGitHubHoldResults([status], [moved], { trustedCreatorLogin: "orchestrator" });
   assert.equal(afterContextMove.get("CONTRACT").verdict, "HOLD");
+  assert.equal(resultBlocksMerge(afterContextMove.get("CONTRACT")), true);
   assert.equal(afterContextMove.get("CONTRACT").githubStatusId, 100);
   assert.equal(anchor.context, movedAnchor.context);
   assert.notEqual(anchor.description.match(/\baudit=([0-9a-f]{24})\b/)[1], movedAnchor.description.match(/\baudit=([0-9a-f]{24})\b/)[1]);

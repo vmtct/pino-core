@@ -22,6 +22,12 @@ This authority is reconciled from the Founder's direct 2026-09-04 instruction to
 
 This PR establishes governance authority only. It does not itself implement merge execution, grant production authority, or make PLT-MERGE `LOCAL_INTEGRATED`.
 
+## Issue #553 Founder amendment — 2026-09-05
+
+The Founder restores unresolved P1 as a merge blocker exactly like P0, reversing only the severity semantics of PR #505. P1-only HOLD must use the existing durable candidate-bound failure status and require fresh remediation/disproof evidence on a new candidate after an anchored HOLD. Unresolved P1 is not `SHIP_WITH_DEBT` eligible. The evaluator reports `P1_BLOCKING` when P1 is nonzero; P0=0/P1=0 remains eligible subject to every other gate.
+
+Trust-root, freshness, reviewer identity, candidate binding, and durable-status hardening remain required. Historical debt remains unchanged. P2/LOWER may be deferred only when separate applicable governance explicitly permits it. This amendment authorizes only the bounded local governance implementation for issue #553; it grants no merge or release authority.
+
 ## Intent
 
 Own the exact-candidate transition from builder handoff to canonical main without conflating CI, audit, merge, or production authority.

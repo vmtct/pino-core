@@ -16,8 +16,8 @@ Independence means **fresh context + separate reviewer role + immutable candidat
 IMPLEMENT -> local verification -> immutable pushed candidate -> exact-head CI
   -> current-main / PLT-ENTRY reconciliation
   -> fresh independent PRE-MAIN audit
-  -> reproduce or disprove P0 findings; log P1 as deferred debt
-  -> new SHA and fresh audit when a blocking P0 or material context changes
+  -> reproduce or disprove P0/P1 findings before merge
+  -> new SHA and fresh audit when a blocking P0/P1 or material context changes
   -> caller rechecks live head/main/CI before any merge decision
 ```
 
@@ -140,7 +140,7 @@ npm run audit:pre-main -- \
   --manual-result UNGUIDED=/path/to/unguided.txt
 ```
 
-GitHub PR comments are transport/evidence containers, not merge authority and not a substitute for PLT-ENTRY, CI, or live Git proof. Fresh-review results are accepted only when their embedded repository, feature code/id, candidate SHA, target-main SHA, merge-base, Core-authority SHA, risk tier, pass kind, and candidate patch-id and exact PLT-ENTRY fingerprint exactly match the current audit context, **and** when the GitHub author matches the explicitly bound reviewer identity with trusted repository association and that reviewer is neither the PR author nor any candidate commit author. A result from an older SHA, different pass, unbound author, PR/candidate author, or untrusted association fails closed. Blocking `HOLD` is candidate-monotonic only when the accepted result contains P0 > 0: that P0-bearing HOLD is anchored as an append-only failure commit status on the candidate commit. P1-only HOLD results remain audit evidence but are deferred debt and do not create a blocking durable failure status. The status context still hashes the full audit context for provenance, but every later audit of that same candidate SHA treats any historical P0 HOLD anchor for the pass as blocking even if mutable evidence is edited/deleted or target-main, authority, merge-base, or PLT-ENTRY fingerprint changes. A new candidate SHA is the required remediation boundary. After ingesting external results, the runner still performs the same candidate-equivalence, tamper, remote-head, target-main, and Core-authority drift checks as the automated-adapter path.
+GitHub PR comments are transport/evidence containers, not merge authority and not a substitute for PLT-ENTRY, CI, or live Git proof. Fresh-review results are accepted only when their embedded repository, feature code/id, candidate SHA, target-main SHA, merge-base, Core-authority SHA, risk tier, pass kind, and candidate patch-id and exact PLT-ENTRY fingerprint exactly match the current audit context, **and** when the GitHub author matches the explicitly bound reviewer identity with trusted repository association and that reviewer is neither the PR author nor any candidate commit author. A result from an older SHA, different pass, unbound author, PR/candidate author, or untrusted association fails closed. Blocking `HOLD` is candidate-monotonic only when the accepted result contains P0 > 0 or P1 > 0: that blocking HOLD is anchored as an append-only failure commit status on the candidate commit. P1-only HOLD results create the same durable candidate-bound blocking failure status as P0. The status context still hashes the full audit context for provenance, but every later audit of that same candidate SHA treats any historical P0/P1 HOLD anchor for the pass as blocking even if mutable evidence is edited/deleted or target-main, authority, merge-base, or PLT-ENTRY fingerprint changes. A new candidate SHA is the required remediation boundary. After ingesting external results, the runner still performs the same candidate-equivalence, tamper, remote-head, target-main, and Core-authority drift checks as the automated-adapter path.
 
 Use `--reviewer manual` to generate the fresh-review handoff prompts proactively without attempting an automated adapter. `--manual` remains a compatibility alias. Prompt-generation mode itself can never produce PASS; it returns `MANUAL_AUDIT_REQUIRED` until independent results are supplied back through PR comments or `--manual-result`.
 
@@ -158,7 +158,7 @@ Before using a finding as a confirmed blocker or dismissing it, the implementati
 
 Builder intuition or PR-description claims are not disproof.
 
-If a P0 finding is confirmed, fix it and produce a new candidate SHA. The old audit is stale. A confirmed P1 may be fixed now or explicitly deferred; deferred P1 remains recorded in `passResults` and `deferredFindings` and yields merge disposition `SHIP_WITH_DEBT` when all other gates pass. If a finding is disproved, record the evidence and run a fresh audit with that evidence available.
+If a P0 or P1 finding is confirmed, fix it and produce a new candidate SHA. The old audit is stale. Unresolved P1 is not `SHIP_WITH_DEBT` eligible. If a finding is disproved, record the evidence and run a fresh audit with that evidence available; an existing durable HOLD still requires a new candidate SHA and cannot be cleared by editing comments or refreshing context. Historical debt records remain unchanged. P2/LOWER may be deferred only when separate applicable governance explicitly permits it.
 
 ## Runner
 
@@ -194,13 +194,15 @@ Authoritative PRE-MAIN evidence requires the candidate to be pushed and the exac
 
 ## Verdict semantics
 
+The report's `mergeDisposition` equals its `verdict` (`PASS` or `HOLD`). Findings remain evidence in `passResults`; unresolved P0 or P1 requires `HOLD` and cannot be deferred to permit merge.
+
 `PASS` requires all of the following:
 
 - every selected reviewer result is parseable as an exact-context independent result; for the current Codex adapter, only the schema-bound isolated final JSON result is authoritative; prose/native review output and transcript markers are never accepted as verdict authority; PR-comment manual evidence must additionally come from the explicitly bound trusted GitHub reviewer who is neither the PR author nor any candidate commit author; file-only manual evidence is non-authoritative;
 
 - every configured canonical authority path exists at the exact authority SHA;
 - a fresh exact-worktree PLT-ENTRY result is bound to the candidate and has no unresolved CONTRACT/DESTRUCTIVE/care blocker;
-- every required independent reviewer pass returned no unresolved P0; unresolved P1 is permitted only as explicit deferred debt in the audit report;
+- every required independent reviewer pass returned no unresolved P0 or P1; neither severity may be deferred to permit merge;
 - candidate equivalence proof remained valid;
 - audit authority mirror remained unchanged;
 - source worktree remained clean at the same candidate SHA;

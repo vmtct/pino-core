@@ -16,6 +16,7 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   AUDIT_RISKS,
+  resultBlocksMerge,
   DURABLE_HOLD_STATUS_MARKER,
   buildAuditPrompt,
   buildDurableHoldStatus,
@@ -312,7 +313,6 @@ const materializeManualHandoff = (reason) => {
 const expectedAuditContexts = passKinds.map((passKind) => buildManualAuditContext(manualAuditInput(passKind)));
 const statusTransport = authoritativeRun && repoFullName ? { repoFullName, headSha: candidateSha } : null;
 const statusCreatorLogin = statusTransport ? fetchAuthenticatedGitHubLogin() : null;
-const resultBlocksMerge = (result) => Number(result?.p0 ?? 0) > 0;
 if (statusTransport) {
   const durable = collectDurableGitHubHoldResults(fetchCommitStatuses(statusTransport), expectedAuditContexts, { trustedCreatorLogin: statusCreatorLogin });
   const priorHold = passKinds.map((passKind) => durable.get(passKind)).find((result) => result && resultBlocksMerge(result));
@@ -477,15 +477,13 @@ const auditContextTrusted = authoritativeRun
   && remoteMainStart === mainSha
   && authorityMainStart === authoritySha;
 const verdict = !auditHold && staleReasons.length === 0 && auditContextTrusted ? "PASS" : "HOLD";
-const deferredFindings = passResults.flatMap((result) => (result.findings ?? []).filter((finding) => finding.priority === 1).map((finding) => ({ passKind: result.passKind, reviewer: result.reviewer, ...finding })));
-const mergeDisposition = verdict === "PASS" && deferredFindings.length > 0 ? "SHIP_WITH_DEBT" : verdict;
+const mergeDisposition = verdict;
 const externalReportPath = args.report ? resolve(args.report) : null;
 if (externalReportPath && reportOutputTargetsProtectedPath(externalReportPath, [worktree, coreRoot, auditRoot])) fail("--report must not target the candidate, canonical Core, or audit workspace");
 const reportPath = join(auditRoot, "audit-report.json");
 const report = {
   verdict,
   mergeDisposition,
-  deferredFindings,
   auditState: manualAudit?.required ? "MANUAL_AUDIT_REQUIRED" : "COMPLETED",
   auditContextTrusted,
   mergeAuthority: "NOT_GRANTED_BY_AUDIT",
