@@ -44,3 +44,13 @@ Historical review documents may retain the names of retired feature staging reso
 - If schema, binding, secret or identity checks fail, stop before fixture mutation or dependent-surface verification.
 
 Production release remains a separately governed exact-SHA operation.
+
+## Governed runtime-secret bootstrap
+
+The staging-only workflow `.github/workflows/staging-runtime-secret-bootstrap.yml` is the canonical create-if-absent operator for `STAFF_REGISTRATION_PII_KEY`, `PRACTICE_PUBLICATION_HMAC_KEY_V1`, and `CENTER_NETWORK_AGENT_TOKEN`. It may run only for an exact current merged Core `main` SHA with successful main CI and the explicit issue confirmation `CONFIRM: SET_STAGING_RUNTIME_SECRETS`. It reads secret **names from the latest uploaded Worker version** before mutation, never rotates an existing binding, verifies the resulting latest version explicitly, verifies the staging ingress perimeter separately, and proves the active staging deployment version is unchanged after versioned secret materialization. It does not authorize production mutation.
+
+`STAFF_REGISTRATION_PII_KEY` and `PRACTICE_PUBLICATION_HMAC_KEY_V1` are generated as fresh 32-byte random values only when absent. Existing values must not be rotated implicitly because encrypted registration payloads and publication certificates depend on stable key material.
+
+`CENTER_NETWORK_AGENT_TOKEN` must share one credential with the staging Center-agent consumer. Before invoking the GitHub workflow, an authorized operator on the actual staging Center-agent host must create one fresh token once, persist it only in the agent's protected local environment store (mode `0600`) as `PINO_CENTER_NETWORK_AGENT_TOKEN`, and seed the same value into the GitHub Actions source secret `PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN` through stdin without printing it. The procedure must refuse either pre-existing sink, remove newly written local material if GitHub storage fails, and never rotate or reconcile an existing credential implicitly.
+
+The staging runtime workflow requires that source secret and materializes that exact value into Core as `CENTER_NETWORK_AGENT_TOKEN`; it never reads the Worker secret back. Any later rotation or recovery from a partially pre-existing state requires a separate coordinated operator.
