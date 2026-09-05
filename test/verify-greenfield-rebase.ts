@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0072_public_web_editorial_cms.sql");
+assert.equal(migrationNames.at(-1), "0073_pinoria_ward_set_f1.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -31,7 +31,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0072 and representative upgrade paths through Pinoria Ward F0 catalog, Public Web Editorial CMS F0, PINO House child syllabus profiles, Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0073 and representative upgrade paths through Pinoria Ward F0 catalog, Public Web Editorial CMS F0, PINO House child syllabus profiles, Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifySharedLearningSyllabusUpgrade() {
   const db = new DatabaseSync(":memory:");
