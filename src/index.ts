@@ -30,7 +30,34 @@ export default {
   },
 } satisfies ExportedHandler<Env>;
 
+export type RuntimeIdentity = {
+  service: "pino-core";
+  appEnv: string;
+  workerVersionId: string | null;
+  workerVersionTag: string | null;
+  workerVersionTimestamp: string | null;
+  sourceCommitSha: string | null;
+  releaseTrainId: string | null;
+};
+
 export class FounderControlPlane extends WorkerEntrypoint<Env> {
+  async runtimeIdentity(): Promise<RuntimeIdentity> {
+    const env = this.env as Env & {
+      CF_VERSION_METADATA?: WorkerVersionMetadata;
+      PINO_COMMIT_SHA?: string;
+      PINO_RELEASE_TRAIN?: string;
+    };
+    return {
+      service: "pino-core",
+      appEnv: env.APP_ENV,
+      workerVersionId: env.CF_VERSION_METADATA?.id ?? null,
+      workerVersionTag: env.CF_VERSION_METADATA?.tag ?? null,
+      workerVersionTimestamp: env.CF_VERSION_METADATA?.timestamp ?? null,
+      sourceCommitSha: env.PINO_COMMIT_SHA ?? null,
+      releaseTrainId: env.PINO_RELEASE_TRAIN ?? null,
+    };
+  }
+
   async executeWithStaffPassword(request: FounderRequest, token: string): Promise<FounderResponse> {
     const principal = await new StaffPasswordService(this.env.DB, this.env.STAFF_PASSWORD_PEPPER ?? "").resolve(token);
     const founder = await this.env.DB.prepare(`SELECT 1 present FROM access_role_assignments a
