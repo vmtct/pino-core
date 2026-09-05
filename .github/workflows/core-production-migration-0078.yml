@@ -147,7 +147,7 @@ jobs:
           cp wrangler.jsonc "$wave_dir/wrangler.jsonc"
           cp migrations/0078_workforce_staff_duty_f1.sql "$wave_dir/migrations/"
           test "$(find "$wave_dir/migrations" -maxdepth 1 -type f -name '*.sql' | wc -l)" -eq 1
-          node scripts/prod-migration-0078.mjs verify-files "$wave_dir/migrations"
+          node scripts/prod-migration-0078.mjs verify-target-files "$wave_dir/migrations"
           npx wrangler d1 migrations apply "$PROD_DB" --config "$wave_dir/wrangler.jsonc" --env production --remote
 
       - name: Postflight exact 0078 invariants

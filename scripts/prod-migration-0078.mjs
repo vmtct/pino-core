@@ -22,6 +22,38 @@ export function validateCanonicalTargetSet(files) {
   return selected;
 }
 
+export function validateIsolatedTargetSet(files) {
+  const sqlFiles = files.filter((name) => name.endsWith('.sql')).sort();
+  if (sqlFiles.length !== 1 || sqlFiles[0] !== TARGET_FILENAME) {
+    throw new Error(`Isolated 0078 migration set drift: expected only ${TARGET_FILENAME}, got ${sqlFiles.join(', ')}`);
+  }
+  return sqlFiles;
+}
+
+export function canonicalLedgerPrefix(files, head) {
+  if (!Number.isInteger(head) || head < 1 || head > 78) throw new Error(`Unsupported canonical ledger head: ${head}`);
+  const byNumber = new Map();
+  for (const name of files.filter((value) => /^\d{4}_.+\.sql$/.test(value))) {
+    const number = Number(name.slice(0, 4));
+    if (number < 1 || number > head) continue;
+    if (byNumber.has(number)) throw new Error(`Duplicate canonical migration number ${String(number).padStart(4, '0')}.`);
+    byNumber.set(number, name);
+  }
+  const expected = [];
+  for (let id = 1; id <= head; id += 1) {
+    const name = byNumber.get(id);
+    if (!name) throw new Error(`Canonical migration ${String(id).padStart(4, '0')} is missing.`);
+    expected.push({ id, name });
+  }
+  if (head >= 77 && expected[76]?.name !== BASELINE_FILENAME) {
+    throw new Error(`Canonical 0077 migration drift: expected ${BASELINE_FILENAME}, got ${expected[76]?.name ?? 'missing'}.`);
+  }
+  if (head >= 78 && expected[77]?.name !== TARGET_FILENAME) {
+    throw new Error(`Canonical 0078 migration drift: expected ${TARGET_FILENAME}, got ${expected[77]?.name ?? 'missing'}.`);
+  }
+  return expected;
+}
+
 export function normalizeRows(payload) {
   const containers = Array.isArray(payload) ? payload : [payload];
   const rows = [];
@@ -30,29 +62,42 @@ export function normalizeRows(payload) {
 }
 
 export function normalizeLedgerRows(payload) {
-  return normalizeRows(payload).map((row) => row?.name).filter((name) => typeof name === 'string');
+  return normalizeRows(payload).map((row) => {
+    const id = Number(row?.id);
+    const name = row?.name;
+    if (!Number.isInteger(id) || id < 1 || typeof name !== 'string' || name.length === 0) {
+      throw new Error('Production migration ledger contains an invalid id/name row.');
+    }
+    return { id, name };
+  });
 }
 
-function migrationNumber(name) {
-  return /^\d{4}_/.test(name) ? Number(name.slice(0, 4)) : null;
+function mismatch(applied, expected) {
+  if (applied.length !== expected.length) return `row count ${applied.length}, expected ${expected.length}`;
+  for (let i = 0; i < expected.length; i += 1) {
+    const actual = applied[i];
+    const wanted = expected[i];
+    if (actual.id !== wanted.id || actual.name !== wanted.name) {
+      return `row ${i + 1} is ${actual.id}:${actual.name}, expected ${wanted.id}:${wanted.name}`;
+    }
+  }
+  return null;
 }
 
-export function classifyProductionLedger(appliedNames) {
-  const applied = new Set(appliedNames);
-  const numbered = appliedNames.map((name) => [name, migrationNumber(name)]).filter(([, n]) => n !== null);
-  const later = numbered.filter(([, n]) => n > 78).map(([name]) => name);
-  if (later.length) throw new Error(`Unexpected production migrations exist after 0078: ${later.join(', ')}`);
-  const highest = numbered.reduce((max, [, n]) => Math.max(max, n), 0);
-  const baseline = applied.has(BASELINE_FILENAME);
-  const target = applied.has(TARGET_FILENAME);
-  if (target && baseline && highest === 78) return { state: 'ALREADY_COMPLETE', head: '0078' };
-  if (!target && baseline && highest === 77) return { state: 'READY', head: '0077' };
-  throw new Error(`Production migration ledger is not exact 0077 baseline or exact 0078 completion (highest=${String(highest).padStart(4, '0')}).`);
+export function classifyProductionLedger(appliedRows, canonicalFiles) {
+  const expected77 = canonicalLedgerPrefix(canonicalFiles, 77);
+  const expected78 = canonicalLedgerPrefix(canonicalFiles, 78);
+  const mismatch78 = mismatch(appliedRows, expected78);
+  if (!mismatch78) return { state: 'ALREADY_COMPLETE', head: '0078' };
+  const mismatch77 = mismatch(appliedRows, expected77);
+  if (!mismatch77) return { state: 'READY', head: '0077' };
+  throw new Error(`Production migration ledger is not the exact canonical 0001-0077 baseline or exact 0001-0078 completion (${mismatch77}; 0078=${mismatch78}).`);
 }
 
-export function verifyPostflight(appliedNames) {
-  const state = classifyProductionLedger(appliedNames);
-  if (state.state !== 'ALREADY_COMPLETE') throw new Error('Postflight migration ledger is not exact 0078.');
+export function verifyPostflight(appliedRows, canonicalFiles) {
+  const expected78 = canonicalLedgerPrefix(canonicalFiles, 78);
+  const drift = mismatch(appliedRows, expected78);
+  if (drift) throw new Error(`Postflight migration ledger is not exact canonical 0001-0078 (${drift}).`);
   return { state: 'PASS', head: '0078' };
 }
 
@@ -65,24 +110,29 @@ export function verifySchemaObjects(payload) {
 }
 
 function readJson(file) { return JSON.parse(fs.readFileSync(file, 'utf8')); }
+function canonicalFiles(dir = 'migrations') { return fs.readdirSync(path.resolve(dir)); }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
   const [command, arg] = process.argv.slice(2);
   try {
     if (command === 'verify-files') {
-      validateCanonicalTargetSet(fs.readdirSync(path.resolve(arg ?? 'migrations')));
+      validateCanonicalTargetSet(canonicalFiles(arg ?? 'migrations'));
+      canonicalLedgerPrefix(canonicalFiles(arg ?? 'migrations'), 78);
       console.log('PROD_MIGRATION_0078_FILES: PASS');
+    } else if (command === 'verify-target-files') {
+      validateIsolatedTargetSet(canonicalFiles(arg ?? 'migrations'));
+      console.log('PROD_MIGRATION_0078_TARGET_FILES: PASS');
     } else if (command === 'preflight-ledger') {
       if (!arg) throw new Error('ledger JSON file is required');
-      console.log(JSON.stringify(classifyProductionLedger(normalizeLedgerRows(readJson(arg)))));
+      console.log(JSON.stringify(classifyProductionLedger(normalizeLedgerRows(readJson(arg)), canonicalFiles())));
     } else if (command === 'postflight-ledger') {
       if (!arg) throw new Error('ledger JSON file is required');
-      console.log(JSON.stringify(verifyPostflight(normalizeLedgerRows(readJson(arg)))));
+      console.log(JSON.stringify(verifyPostflight(normalizeLedgerRows(readJson(arg)), canonicalFiles())));
     } else if (command === 'postflight-schema') {
       if (!arg) throw new Error('schema JSON file is required');
       console.log(JSON.stringify(verifySchemaObjects(readJson(arg))));
     } else {
-      throw new Error('usage: verify-files [dir] | preflight-ledger <json> | postflight-ledger <json> | postflight-schema <json>');
+      throw new Error('usage: verify-files [dir] | verify-target-files [dir] | preflight-ledger <json> | postflight-ledger <json> | postflight-schema <json>');
     }
   } catch (error) {
     console.error(`PROD_MIGRATION_0078_GUARD: FAIL_SAFE ${error instanceof Error ? error.message : String(error)}`);
