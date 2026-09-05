@@ -1,23 +1,24 @@
-import { getPlatformProxy } from "wrangler";
+﻿import { getPlatformProxy } from "wrangler";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
-import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import type { BoAccessRequest, BoAccessResponse } from "../src/transport/bo/bo-transport";
 
 interface ProbeEnv {
   DB: D1Database;
-  BO_ACCESS: { execute(request: BoAccessRequest, identity: VerifiedAccessIdentity): Promise<BoAccessResponse> };
+  BO_ACCESS: { executeWithStaffPassword(request: BoAccessRequest, token: string): Promise<BoAccessResponse> };
+  STAFF_PASSWORD: { login(input: { email: string; password: string }): Promise<{ token: string }> };
 }
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
 interface RoleRow { id: string; status: string }
-interface UserRow { user_id: string; provider_subject: string | null; status: string }
+interface UserRow { user_id: string; staff_member_id: string | null; status: string }
 interface PermissionRow { permission_key: string }
 interface AssignmentRow { id: string; scope_type: string; scope_id: string | null }
 
-export const OPEN_STUDIO_BO_PROBE_EMAIL = "open-studio-control-loop-staging-probe@pino.invalid";
-export const OPEN_STUDIO_BO_PROBE_SUBJECT = "open-studio-control-loop-staging-probe-v1";
+export const OPEN_STUDIO_BO_PROBE_EMAIL=(process.env.PINO_STAGING_STAFF_EMAIL??"").trim().toLowerCase();
+const OPEN_STUDIO_BO_PROBE_PASSWORD=process.env.PINO_STAGING_STAFF_PASSWORD??"";
 const ROLE_KEY = "open-studio-control-loop-staging-probe";
 const PERMISSIONS = [
   "team.bo.access",
@@ -29,14 +30,6 @@ const PERMISSIONS = [
   "session.participation.manage",
 ] as const;
 const context = createRequestContext("staging");
-const identity: VerifiedAccessIdentity = {
-  provider: "cloudflare_access",
-  subject: OPEN_STUDIO_BO_PROBE_SUBJECT,
-  email: OPEN_STUDIO_BO_PROBE_EMAIL,
-  issuer: "https://open-studio-control-loop-staging.invalid",
-  audience: ["open-studio-control-loop-staging"],
-  expiresAt: 4_102_444_800,
-};
 const platform = await getPlatformProxy<ProbeEnv>({
   configPath: "ops/wrangler.workforce-onboarding-staging.jsonc",
   remoteBindings: true,
@@ -47,7 +40,9 @@ const platform = await getPlatformProxy<ProbeEnv>({
 try {
   const db = platform.env.DB;
   const bo = platform.env.BO_ACCESS;
-  assert(db && bo && typeof bo.execute === "function", "STAGING_BINDING_UNAVAILABLE");
+  const passwords = platform.env.STAFF_PASSWORD;
+  assert(db && bo && passwords && typeof bo.executeWithStaffPassword === "function" && typeof passwords.login === "function", "STAGING_BINDING_UNAVAILABLE");
+  assert(OPEN_STUDIO_BO_PROBE_EMAIL && OPEN_STUDIO_BO_PROBE_PASSWORD, "STAGING_STAFF_PASSWORD_REQUIRED");
   await ensurePermissionRegistry(db, context);
   const bootstrap = await db.prepare(`
     SELECT founder_user_id, normalized_email
@@ -58,24 +53,23 @@ try {
   const founder: AccessPrincipal = {
     userId: parseCanonicalId<"access_user">(bootstrap.founder_user_id),
     staffMemberId: null,
-    externalProvider: "cloudflare_access",
+    externalProvider: "local_password",
     externalSubject: "open-studio-control-loop-staging-fixture-operator",
     email: bootstrap.normalized_email,
   };
   const access = new AccessService(db);
   const roleId = await ensureRole(db, access, founder);
-  const userId = await ensureUser(db, access, founder);
+  const userId = await ensureUser(db, access);
+  const session = await passwords.login({ email: OPEN_STUDIO_BO_PROBE_EMAIL, password: OPEN_STUDIO_BO_PROBE_PASSWORD });
   const assignmentId = await ensureAssignment(db, access, founder, userId, roleId);
-  const principal = await access.resolvePrincipal(identity);
-  assert(principal.userId === userId, "OPEN_STUDIO_BO_PROBE_PRINCIPAL_DRIFT");
 
-  await expectOk(bo, { method: "GET", path: "context" }, "BO_CONTEXT");
-  await expectOk(bo, { method: "GET", path: "centers" }, "BO_CENTERS");
-  await expectOk(bo, { method: "GET", path: "learners", body: { limit: 1 } }, "BO_LEARNERS");
-  await expectOk(bo, { method: "GET", path: "open-studio/operations" }, "OPEN_STUDIO_OPERATIONS");
-  await expectOk(bo, { method: "GET", path: "open-studio/listing-catalog", body: { effectiveAt: new Date().toISOString() } }, "OPEN_STUDIO_LISTING_CATALOG");
-  await expectOk(bo, { method: "GET", path: "open-studio/learners", body: { limit: 1 } }, "OPEN_STUDIO_LEARNERS");
-  await expectOk(bo, {
+  await expectOk(bo, session.token, { method: "GET", path: "context" }, "BO_CONTEXT");
+  await expectOk(bo, session.token, { method: "GET", path: "centers" }, "BO_CENTERS");
+  await expectOk(bo, session.token, { method: "GET", path: "learners", body: { limit: 1 } }, "BO_LEARNERS");
+  await expectOk(bo, session.token, { method: "GET", path: "open-studio/operations" }, "OPEN_STUDIO_OPERATIONS");
+  await expectOk(bo, session.token, { method: "GET", path: "open-studio/listing-catalog", body: { effectiveAt: new Date().toISOString() } }, "OPEN_STUDIO_LISTING_CATALOG");
+  await expectOk(bo, session.token, { method: "GET", path: "open-studio/learners", body: { limit: 1 } }, "OPEN_STUDIO_LEARNERS");
+  await expectOk(bo, session.token, {
     method: "GET",
     path: "policies/open_studio/monthly_path_pass.v1/stream",
     body: { targetType: "GLOBAL", targetId: null },
@@ -84,7 +78,7 @@ try {
   console.log(JSON.stringify({
     status: "PASS",
     email: OPEN_STUDIO_BO_PROBE_EMAIL,
-    subject: OPEN_STUDIO_BO_PROBE_SUBJECT,
+    authentication: "local_password",
     roleId,
     assignmentId,
     permissions: [...PERMISSIONS],
@@ -112,18 +106,11 @@ async function ensureRole(db: D1Database, access: AccessService, founder: Access
   return parseCanonicalId<"access_role">(existing.id);
 }
 
-async function ensureUser(db: D1Database, access: AccessService, founder: AccessPrincipal): Promise<CanonicalId<"access_user">> {
-  let row = await db.prepare(`
-    SELECT i.user_id,i.provider_subject,u.status
-    FROM access_user_external_identities i
-    JOIN access_users u ON u.id=i.user_id
-    WHERE i.provider='cloudflare_access' AND i.normalized_email=?
-  `).bind(OPEN_STUDIO_BO_PROBE_EMAIL).first<UserRow>();
-  const userId = row ? parseCanonicalId<"access_user">(row.user_id) : await access.createUser(context, founder, { email: OPEN_STUDIO_BO_PROBE_EMAIL });
-  if (!row) row = { user_id: userId, provider_subject: null, status: "active" };
-  assert(row.status === "active", "OPEN_STUDIO_BO_PROBE_USER_INACTIVE");
-  assert(row.provider_subject === null || row.provider_subject === OPEN_STUDIO_BO_PROBE_SUBJECT, "OPEN_STUDIO_BO_PROBE_SUBJECT_CONFLICT");
-  await access.resolvePrincipal(identity);
+async function ensureUser(db: D1Database, access: AccessService): Promise<CanonicalId<"access_user">> {
+  const row = await db.prepare(`SELECT u.id user_id,u.staff_member_id,u.status FROM access_staff_password_credentials p JOIN access_users u ON u.id=p.user_id WHERE p.login_identifier=?`).bind(OPEN_STUDIO_BO_PROBE_EMAIL).first<UserRow>();
+  assert(row && row.status === "active", "OPEN_STUDIO_BO_PASSWORD_USER_UNAVAILABLE");
+  const userId=parseCanonicalId<"access_user">(row.user_id);
+  await access.validatePrincipal({ userId, staffMemberId: row.staff_member_id ? parseCanonicalId<"staff_member">(row.staff_member_id) : null, externalProvider: "local_password", externalSubject: `local-password:${userId}`, email: OPEN_STUDIO_BO_PROBE_EMAIL });
   return userId;
 }
 
@@ -149,10 +136,11 @@ async function ensureAssignment(
 }
 async function expectOk(
   bo: ProbeEnv["BO_ACCESS"],
+  token: string,
   request: BoAccessRequest,
   label: string,
 ): Promise<void> {
-  const response = await bo.execute(request, identity);
+  const response = await bo.executeWithStaffPassword(request, token);
   assert(response.status === 200, `${label}_FAILED_${response.status}`);
 }
 

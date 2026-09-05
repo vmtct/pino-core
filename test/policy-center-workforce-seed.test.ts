@@ -38,7 +38,7 @@ describe("Policy Center runtime — Workforce seed", () => {
     const at = "2026-08-21T00:00:00.000Z";
     await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'policy-other','Policy Other','UTC','active',?,?)`).bind(otherCenterId,at,at).run();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId,at,at).run();
-    principal = { userId, staffMemberId: null, externalProvider: "cloudflare_access", externalSubject: "policy-founder", email: "policy@example.com" };
+    principal = { userId, staffMemberId: null, externalProvider: "local_password", externalSubject: "policy-founder", email: "policy@example.com" };
   });
 
   it("creates canonical Center-scoped drafts, validates typed values, target existence, and access", async () => {

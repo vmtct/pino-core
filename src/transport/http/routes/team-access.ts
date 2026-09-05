@@ -1,9 +1,9 @@
 import type { RequestContext } from "../../../app/request-context";
 import { AccessService } from "../../../modules/access-control/application/access-service";
+import { StaffPasswordService } from "../../../modules/access-control/application/staff-password-service";
 import { preflightAccessRuntime } from "../../../modules/access-control/application/access-runtime-preflight";
 import { ensureFounderBootstrap } from "../../../modules/access-control/application/bootstrap";
-import type { AccessResourceContext, TeamSurface } from "../../../modules/access-control/domain/types";
-import { verifyCloudflareAccessJwt } from "../../../modules/access-control/infrastructure/cloudflare/access-jwt-verifier";
+import type { AccessPrincipal, AccessResourceContext, TeamSurface } from "../../../modules/access-control/domain/types";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../../platform/ids/canonical-id";
@@ -11,29 +11,21 @@ import { WorkforceStaffMemberAccessProofProvider } from "../../../modules/workfo
 
 interface TeamAccessEnv {
   PINO_BOOTSTRAP_FOUNDER_EMAIL?: string;
-  CF_ACCESS_TEAM_DOMAIN?: string;
-  CF_ACCESS_TOS_AUD?: string;
-  CF_ACCESS_BO_AUD?: string;
+  STAFF_PASSWORD_PEPPER?: string;
 }
 
 export async function teamAccess(request: Request, env: Env, context: RequestContext): Promise<Response> {
   const config = env as Env & TeamAccessEnv;
   const surface = resolveSurface(request, env.APP_ENV);
-  const identity = await verifyCloudflareAccessJwt(
-    request.headers.get("Cf-Access-Jwt-Assertion"),
-    surface,
-    {
-      teamDomain: requiredConfig(config.CF_ACCESS_TEAM_DOMAIN, "CF_ACCESS_TEAM_DOMAIN"),
-      tosAudience: requiredConfig(config.CF_ACCESS_TOS_AUD, "CF_ACCESS_TOS_AUD"),
-      boAudience: requiredConfig(config.CF_ACCESS_BO_AUD, "CF_ACCESS_BO_AUD"),
-    },
-  );
-
   await ensureFounderBootstrap(env.DB, context, config.PINO_BOOTSTRAP_FOUNDER_EMAIL);
   await preflightAccessRuntime(env.DB, context);
 
   const service = new AccessService(env.DB);
-  const principal = await service.resolvePrincipal(identity);
+  const localToken = requiredBearerToken(request.headers.get("authorization"));
+  const principal = await new StaffPasswordService(
+    env.DB,
+    requiredConfig(config.STAFF_PASSWORD_PEPPER, "STAFF_PASSWORD_PEPPER"),
+  ).resolve(localToken);
   const url = new URL(request.url);
   const resource = parseResourceContext(url);
 
@@ -137,7 +129,7 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
 export async function authorizeTeamSurfaceWithWorkforceProof(
   service: AccessService,
   db: D1Database,
-  principal: Awaited<ReturnType<AccessService["resolvePrincipal"]>>,
+  principal: AccessPrincipal,
   surface: TeamSurface,
   resource: AccessResourceContext,
 ) {
@@ -172,6 +164,11 @@ function parseResourceContext(url: URL): AccessResourceContext {
   return context;
 }
 
+function requiredBearerToken(header: string | null): string {
+  const match = /^Bearer\s+([^\s]+)$/i.exec(header?.trim() ?? "");
+  if (!match) throw new DomainError({ code: ErrorCode.AccessStaffPasswordSessionInvalid, message: "Staff session is invalid or expired", category: "unauthorized", httpStatus: 401 });
+  return match[1]!;
+}
 function requiredConfig(value: string | undefined, name: string): string {
   if (!value?.trim()) throw new DomainError({ code: ErrorCode.DatabaseUnavailable, message: `${name} is not configured`, category: "infrastructure", httpStatus: 503 });
   return value.trim();

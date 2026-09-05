@@ -14,14 +14,13 @@ let access:AccessService,founder:AccessPrincipal,centerId:CanonicalId<"center">,
 
 beforeAll(async()=>{
   const bootstrap=await ensureFounderBootstrap(db,context,"pinoria-founder@pino.invalid");
-  await ensurePermissionRegistry(db,context);access=new AccessService(db);founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"cloudflare_access",externalSubject:"founder",email:bootstrap.normalizedEmail};
+  await ensurePermissionRegistry(db,context);access=new AccessService(db);founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider: "local_password",externalSubject:"founder",email:bootstrap.normalizedEmail};
   centerId=createCanonicalId<"center">();studentId=createCanonicalId<"student_profile">();staffId=createCanonicalId<"staff_member">();userId=createCanonicalId<"access_user">();
   await db.batch([
     db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'pinoria-house','Pinoria House','Asia/Ho_Chi_Minh','active',?,?)`).bind(centerId,at,at),
     db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'An Learner',2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(studentId,at,at),
     db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(staffId,"Front Desk","frontdesk@pino.invalid",at,at),
     db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId,staffId,at,at),
-    db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(),userId,"frontdesk","frontdesk@pino.invalid",at,at),
   ]);
   const roleId=await access.createRole(context,founder,{roleKey:"pinoria-tos",displayName:"PINO TOS",permissionKeys:["student.arrival.manage"]});
   await access.assignRole(context,founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});

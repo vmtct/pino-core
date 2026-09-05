@@ -4,7 +4,7 @@ import { createRequestContext, type RequestContext } from "../src/app/request-co
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
-import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
 import { CenterService } from "../src/modules/center/application/center-service";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
@@ -23,7 +23,7 @@ import {
 import { D1ToppiEnrollmentRepository } from "../src/modules/toppi/infrastructure/d1/toppi-enrollment-repository";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
-import { executeBoAccessRequest } from "../src/transport/bo/bo-transport";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 
 const db = env.DB;
 const fixedNow = new Date("2026-08-28T08:00:00.000Z");
@@ -50,7 +50,7 @@ describe.sequential("Toppi Enrollment Management", () => {
     founder = {
       userId: bootstrap.founderUserId,
       staffMemberId: null,
-      externalProvider: "cloudflare_access",
+      externalProvider: "local_password",
       externalSubject: "toppi-founder-subject",
       email: bootstrap.normalizedEmail,
     };
@@ -85,10 +85,10 @@ describe.sequential("Toppi Enrollment Management", () => {
     const parent = await new ParentUserService(db, () => fixedNow).create(context(), { displayName: "Future Parent" });
     await new GuardianRelationshipService(db, () => fixedNow).create(context(), { studentId: student.id, parentUserId: parent.id, relationshipType: "PARENT", isPrimaryGuardian: true, effectiveFrom: "2026-09-10T00:00:00.000Z" });
     const operator = await provisionBoUser("toppi-server-time", ["team.bo.access", "toppi.enrollment.manage"], centerId);
-    const response = await executeBoAccessRequest(env, {
+    const response = await executeBoAccessAsPrincipal(env, {
       method: "POST", path: "toppi/enrollments", idempotencyKey: "server-time-eligibility",
       body: { studentProfileId: student.id, centerId, program: "CONFIDENT_COMMUNICATION", level: 1, effectiveAt: "2026-09-15T00:00:00.000Z" },
-    }, operator.identity);
+    }, operator.principal);
     expect(response.status).toBe(409);
     expect(response.body).toMatchObject({ error: { code: "TOPPI_GUARDIAN_REQUIRED" } });
     expect(await scalar("SELECT count(*) value FROM toppi_enrollments WHERE student_profile_id=?", student.id)).toBe(0);
@@ -248,69 +248,69 @@ describe.sequential("Toppi Enrollment Management", () => {
   it("executes the governed private BO read and command route set", async () => {
     const operator = await provisionBoUser("toppi-route-operator", ["team.bo.access", "toppi.enrollment.view", "toppi.enrollment.manage"], centerId);
     const student = await eligibleStudent("BO Route Learner");
-    const slotResponse = await executeBoAccessRequest(env, {
+    const slotResponse = await executeBoAccessAsPrincipal(env, {
       method: "POST",
       path: "toppi/delivery-slots",
       idempotencyKey: "bo-route-slot",
       body: { centerId, displayName: "BO Route Slot", weekdayIso: 5, startsLocal: "18:30", endsLocal: "19:30", capacity: 2 },
-    }, operator.identity);
+    }, operator.principal);
     expect(slotResponse.status).toBe(201);
     const slot = (slotResponse.body as { data: ToppiDeliverySlot }).data;
 
-    const students = await executeBoAccessRequest(env, { method: "GET", path: `toppi/students?centerId=${centerId}&query=BO%20Route&effectiveAt=${encodeURIComponent(effectiveAt)}` }, operator.identity);
+    const students = await executeBoAccessAsPrincipal(env, { method: "GET", path: `toppi/students?centerId=${centerId}&query=BO%20Route&effectiveAt=${encodeURIComponent(effectiveAt)}` }, operator.principal);
     expect(students.status).toBe(200);
     expect((students.body as { data: Array<{ student: { id: string } }> }).data.map((item) => item.student.id)).toContain(student.id);
 
-    const created = await executeBoAccessRequest(env, {
+    const created = await executeBoAccessAsPrincipal(env, {
       method: "POST",
       path: "toppi/enrollments",
       idempotencyKey: "bo-route-enrollment",
       body: { studentProfileId: student.id, centerId, program: "CONFIDENT_COMMUNICATION", level: 1, deliverySlotId: slot.id, effectiveFromLocalDate: localDate },
-    }, operator.identity);
+    }, operator.principal);
     expect(created.status).toBe(201);
     const enrollment = (created.body as { data: ToppiEnrollmentProjection }).data;
 
-    const detail = await executeBoAccessRequest(env, { method: "GET", path: `toppi/enrollments/${enrollment.id}?onLocalDate=${localDate}&effectiveAt=${encodeURIComponent(effectiveAt)}` }, operator.identity);
+    const detail = await executeBoAccessAsPrincipal(env, { method: "GET", path: `toppi/enrollments/${enrollment.id}?onLocalDate=${localDate}&effectiveAt=${encodeURIComponent(effectiveAt)}` }, operator.principal);
     expect(detail.status).toBe(200);
     expect((detail.body as { data: ToppiEnrollmentProjection }).data.id).toBe(enrollment.id);
-    const listed = await executeBoAccessRequest(env, { method: "GET", path: `toppi/enrollments?centerId=${centerId}&onLocalDate=${localDate}` }, operator.identity);
+    const listed = await executeBoAccessAsPrincipal(env, { method: "GET", path: `toppi/enrollments?centerId=${centerId}&onLocalDate=${localDate}` }, operator.principal);
     expect((listed.body as { data: ToppiEnrollmentProjection[] }).data.some((item) => item.id === enrollment.id)).toBe(true);
 
-    const activated = await executeBoAccessRequest(env, {
+    const activated = await executeBoAccessAsPrincipal(env, {
       method: "POST",
       path: `toppi/enrollments/${enrollment.id}/activate`,
       idempotencyKey: "bo-route-activate",
       body: { expectedRevision: enrollment.revision, serviceStartsOnLocalDate: localDate },
-    }, operator.identity);
+    }, operator.principal);
     expect(activated.status).toBe(200);
     const active = (activated.body as { data: ToppiEnrollmentProjection }).data;
 
-    const destinationResponse = await executeBoAccessRequest(env, {
+    const destinationResponse = await executeBoAccessAsPrincipal(env, {
       method: "POST",
       path: "toppi/delivery-slots",
       idempotencyKey: "bo-route-destination-slot",
       body: { centerId, displayName: "BO Route Destination", weekdayIso: 5, startsLocal: "19:30", endsLocal: "20:30", capacity: 2 },
-    }, operator.identity);
+    }, operator.principal);
     const destination = (destinationResponse.body as { data: ToppiDeliverySlot }).data;
-    const transferred = await executeBoAccessRequest(env, {
+    const transferred = await executeBoAccessAsPrincipal(env, {
       method: "POST",
       path: `toppi/enrollments/${active.id}/transfer`,
       idempotencyKey: "bo-route-transfer",
       body: { sourcePlacementId: active.currentPlacement!.id, sourceExpectedRevision: active.currentPlacement!.revision, destinationSlotId: destination.id, transferLocalDate: "2026-09-04", reason: "Route test", onLocalDate: "2026-09-04" },
-    }, operator.identity);
+    }, operator.principal);
     expect(transferred.status).toBe(200);
     expect((transferred.body as { data: ToppiEnrollmentProjection }).data.currentPlacement?.slot.id).toBe(destination.id);
 
-    const renewal = await executeBoAccessRequest(env, {
+    const renewal = await executeBoAccessAsPrincipal(env, {
       method: "POST",
       path: `toppi/enrollments/${active.id}/renewal`,
       idempotencyKey: "bo-route-renewal",
       body: { predecessorExpectedRevision: active.revision },
-    }, operator.identity);
+    }, operator.principal);
     expect(renewal.status).toBe(201);
     expect((renewal.body as { data: ToppiEnrollmentProjection }).data).toMatchObject({ level: 2, lifecycle: "DRAFT", predecessorEnrollmentId: active.id });
 
-    const renewals = await executeBoAccessRequest(env, { method: "GET", path: `toppi/renewals?centerId=${centerId}&onLocalDate=${localDate}` }, operator.identity);
+    const renewals = await executeBoAccessAsPrincipal(env, { method: "GET", path: `toppi/renewals?centerId=${centerId}&onLocalDate=${localDate}` }, operator.principal);
     expect(renewals.status).toBe(200);
     expect((renewals.body as { data: ToppiEnrollmentProjection[] }).data.some((item) => item.id === active.id)).toBe(true);
   });
@@ -321,16 +321,16 @@ describe.sequential("Toppi Enrollment Management", () => {
     const wrongCenterId = await createOtherCenter();
     const wrongCenter = await provisionBoUser("toppi-wrong-center", ["team.bo.access", "toppi.enrollment.view"], wrongCenterId);
 
-    const allowed = await executeBoAccessRequest(env, { method: "GET", path: `toppi/delivery-slots?centerId=${centerId}&onLocalDate=${localDate}` }, permitted.identity);
+    const allowed = await executeBoAccessAsPrincipal(env, { method: "GET", path: `toppi/delivery-slots?centerId=${centerId}&onLocalDate=${localDate}` }, permitted.principal);
     expect(allowed.status).toBe(200);
     expect(Array.isArray((allowed.body as { data: unknown }).data)).toBe(true);
-    const noFeature = await executeBoAccessRequest(env, { method: "GET", path: `toppi/enrollments?centerId=${centerId}` }, entryOnly.identity);
+    const noFeature = await executeBoAccessAsPrincipal(env, { method: "GET", path: `toppi/enrollments?centerId=${centerId}` }, entryOnly.principal);
     expect(noFeature.status).toBe(403);
     expect(noFeature.body).toMatchObject({ error: { code: "TOPPI_FORBIDDEN" } });
-    const scopeDenied = await executeBoAccessRequest(env, { method: "GET", path: `toppi/enrollments?centerId=${centerId}` }, wrongCenter.identity);
+    const scopeDenied = await executeBoAccessAsPrincipal(env, { method: "GET", path: `toppi/enrollments?centerId=${centerId}` }, wrongCenter.principal);
     expect(scopeDenied.status).toBe(403);
     expect(scopeDenied.body).toMatchObject({ error: { code: "ACCESS_SURFACE_DENIED" } });
-    const unknown = await executeBoAccessRequest(env, { method: "DELETE", path: "toppi/not-allowlisted" }, permitted.identity);
+    const unknown = await executeBoAccessAsPrincipal(env, { method: "DELETE", path: "toppi/not-allowlisted" }, permitted.principal);
     expect(unknown.status).toBe(404);
   });
 });
@@ -400,21 +400,12 @@ async function scalar(sql: string, ...args: unknown[]): Promise<number> {
 
 async function provisionBoUser(prefix: string, permissionKeys: string[], scopeId: CanonicalId<"center">) {
   const userId = createCanonicalId<"access_user">();
-  const identityId = createCanonicalId<"access_external_identity">();
-  const subject = `${prefix}-${userId}`;
   const email = `${prefix}-${userId.slice(-8)}@pino.invalid`;
-  await db.batch([
-    db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)").bind(userId, effectiveAt, effectiveAt),
-    db.prepare("INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)")
-      .bind(identityId, userId, subject, email, effectiveAt, effectiveAt),
-  ]);
+  await db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)").bind(userId, effectiveAt, effectiveAt).run();
   const roleId = await access.createRole(context(), founder, { roleKey: `${prefix}-${userId.slice(-8)}`, displayName: prefix, permissionKeys });
   await access.assignRole(context(), founder, { userId, roleId, scopeType: "CENTER", scopeId });
-  return { identity: verifiedIdentity(subject, email) };
-}
-
-function verifiedIdentity(subject: string, email: string): VerifiedAccessIdentity {
-  return { provider: "cloudflare_access", subject, email, issuer: "https://pino.cloudflareaccess.com", audience: ["bo"], expiresAt: 4_102_444_800 };
+  const principal: AccessPrincipal = { userId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${userId}`, email };
+  return { principal };
 }
 
 async function createOtherCenter(): Promise<CanonicalId<"center">> {

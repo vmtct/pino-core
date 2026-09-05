@@ -24,6 +24,8 @@ jobs:
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       ISSUE_BODY: ${{ github.event.issue.body }}
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
     steps:
       - name: Validate Founder staging request
         id: gate
@@ -78,7 +80,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CONTROL_LOOP_STAGING_FIXTURE: PASS\n\nCore source: ${CORE_SHA}\nSynthetic BO identity: open-studio-control-loop-staging-probe@pino.invalid\nPermissions: team.bo.access, bo.operations.view, open_studio.manage, learning.policy.manage, student.profile.view, membership.subscription.view, session.participation.manage\nCanonical BO context + Centers + Learners + Open Studio operations + Policy stream: PASS\n\nStaging-only canonical Access data was prepared. No Core Worker, migration, production D1, route/domain, production Access policy, or real production Staff was changed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CONTROL_LOOP_STAGING_FIXTURE: PASS\n\nCore source: ${CORE_SHA}\nPassword-backed staging Staff: ${PINO_STAGING_STAFF_EMAIL}\nPermissions: team.bo.access, bo.operations.view, open_studio.manage, learning.policy.manage, student.profile.view, membership.subscription.view, session.participation.manage\nCanonical BO context + Centers + Learners + Open Studio operations + Policy stream: PASS\n\nStaging-only canonical Access data was prepared. No Core Worker, migration, production D1, route/domain, production Access policy, or real production Staff was changed."
 
       - name: Report staging failure
         if: failure()

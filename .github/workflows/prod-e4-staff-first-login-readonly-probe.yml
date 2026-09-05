@@ -56,11 +56,8 @@ jobs:
             u.id AS access_user_id,
             u.staff_member_id,
             u.status AS access_status,
-            e.provider,
-            e.provider_subject,
-            e.normalized_email,
-            CASE WHEN e.provider_subject IS NOT NULL AND length(e.provider_subject) > 0 THEN 1 ELSE 0 END AS provider_subject_bound,
-            CASE WHEN e.bound_at IS NOT NULL THEN 1 ELSE 0 END AS bound_at_present,
+            p.login_identifier AS normalized_email,
+            CASE WHEN p.configured_at IS NOT NULL THEN 1 ELSE 0 END AS password_configured,
             a.id AS assignment_id,
             a.status AS assignment_status,
             a.scope_type,
@@ -68,8 +65,8 @@ jobs:
             r.role_key,
             r.status AS role_status
           FROM access_users u
-          JOIN access_user_external_identities e
-            ON e.user_id = u.id AND e.provider = 'cloudflare_access'
+          JOIN access_staff_password_credentials p
+            ON p.user_id = u.id
           JOIN access_role_assignments a
             ON a.user_id = u.id
           JOIN access_roles r
@@ -91,9 +88,7 @@ jobs:
 
           row="$(jq -c '.result[0].results[0]' <<<"$body")"
           [ "$(jq -r '.access_status' <<<"$row")" = "active" ] || fail "Access user is not active."
-          [ "$(jq -r '.provider' <<<"$row")" = "cloudflare_access" ] || fail "External identity provider mismatch."
-          [ "$(jq -r '.provider_subject_bound' <<<"$row")" = "1" ] || fail "Cloudflare Access provider subject is still unbound."
-          [ "$(jq -r '.bound_at_present' <<<"$row")" = "1" ] || fail "External identity bound_at is absent."
+          [ "$(jq -r '.password_configured' <<<"$row")" = "1" ] || fail "Local password credential is not configured."
           [ "$(jq -r '.assignment_status' <<<"$row")" = "active" ] || fail "Role assignment is not active."
           [ "$(jq -r '.role_key' <<<"$row")" = "tos-staff-self-service" ] || fail "Role key drifted from tos-staff-self-service."
           [ "$(jq -r '.role_status' <<<"$row")" = "active" ] || fail "Role is not active."
@@ -102,8 +97,5 @@ jobs:
 
           email="$(jq -r '.normalized_email' <<<"$row")"
           email_hash="$(printf '%s' "$email" | sha256sum | awk '{print $1}')"
-          [ "$email_hash" = "$EXPECTED_EMAIL_SHA256" ] || fail "Bound external identity email does not match the onboarded Staff identity."
-          provider_subject="$(jq -r '.provider_subject' <<<"$row")"
-          provider_subject_hash="$(printf '%s' "$provider_subject" | sha256sum | awk '{print $1}')"
-
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "E4_STAFF_FIRST_LOGIN_READONLY_PROBE: **PASS**\n\n- Access user: ${access_user_id}\n- Staff link: ${staff_id}\n- Assignment: ${assignment_id}\n- Provider: cloudflare_access\n- Provider subject bound: true\n- Provider subject: sha256:${provider_subject_hash}\n- Identity email: sha256:${email_hash}\n- Role: tos-staff-self-service\n- Scope: GLOBAL\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo PII or raw provider subject was emitted. No production mutation was performed."
+          [ "$email_hash" = "$EXPECTED_EMAIL_SHA256" ] || fail "Local password login identifier does not match the onboarded Staff identity."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "E4_STAFF_FIRST_LOGIN_READONLY_PROBE: **PASS**\n\n- Access user: ${access_user_id}\n- Staff link: ${staff_id}\n- Assignment: ${assignment_id}\n- Authentication: local_password\n- Password credential configured: true\n- Login identifier: sha256:${email_hash}\n- Role: tos-staff-self-service\n- Scope: GLOBAL\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo PII or credential secret was emitted. No production mutation was performed."

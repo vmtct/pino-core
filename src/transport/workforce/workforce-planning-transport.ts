@@ -1,7 +1,8 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import type { VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
+import type { AccessPrincipal } from "../../modules/access-control/domain/types";
+import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
@@ -27,16 +28,24 @@ export interface WorkforcePlanningResponse {
   requestId: string;
 }
 
-export async function executeWorkforcePlanningRequest(
-  env: Env,
-  request: WorkforcePlanningRequest,
-  identity: VerifiedAccessIdentity,
+export async function executeWorkforcePlanningAsPrincipal(env: Env, request: WorkforcePlanningRequest, principal: AccessPrincipal): Promise<WorkforcePlanningResponse> {
+  return executePlanningWithPrincipal(env, request, access => access.validatePrincipal(principal));
+}
+
+export async function executeWorkforcePlanningPasswordRequest(
+  env: Env, request: WorkforcePlanningRequest, token: string,
+): Promise<WorkforcePlanningResponse> {
+  return executePlanningWithPrincipal(env, request, async () => new StaffPasswordService(env.DB, env.STAFF_PASSWORD_PEPPER ?? "").resolve(token));
+}
+
+async function executePlanningWithPrincipal(
+  env: Env, request: WorkforcePlanningRequest, resolve: (access: AccessService) => Promise<AccessPrincipal>,
 ): Promise<WorkforcePlanningResponse> {
   const context = createRequestContext(env.APP_ENV);
   try {
     await preflightAccessRuntime(env.DB, context);
     const access = new AccessService(env.DB);
-    const principal = await access.resolvePrincipal(identity);
+    const principal = await resolve(access);
     const shifts = shiftService(env, access);
     const method = request.method.toUpperCase();
     const path = request.path.replace(/^\/+|\/+$/g, "");

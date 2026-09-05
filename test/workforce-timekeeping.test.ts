@@ -47,7 +47,7 @@ describe("Workforce timekeeping", () => {
     otherStaffId = await insertStaff("Other Timekeeping Staff", "active");
     userId = createCanonicalId<"access_user">();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffId, at, at).run();
-    principal = { userId, staffMemberId: staffId, externalProvider: "cloudflare_access", externalSubject: "timekeeping-user", email: "timekeeping@example.com" };
+    principal = { userId, staffMemberId: staffId, externalProvider: "local_password", externalSubject: "timekeeping-user", email: "timekeeping@example.com" };
   });
 
   beforeEach(() => {

@@ -3,6 +3,7 @@ import { ErrorCode } from "../../platform/errors/error-codes";
 import { live, ready } from "./routes/health";
 import type { RequestContext } from "../../app/request-context";
 import { teamAccess } from "./routes/team-access";
+import { teamAuth } from "./routes/team-auth";
 import { publicOpenStudio } from "./routes/public-open-studio";
 import { publicAcquisitionIntents } from "./routes/public-acquisition-intents";
 import { parentMemberAuth } from "./routes/parent-member-auth";
@@ -22,6 +23,8 @@ export async function route(request: Request, env: Env, context: RequestContext)
   if (publicOpenStudioResponse) return publicOpenStudioResponse;
   const publicWebCmsResponse = await publicWebCms(request, env, context);
   if (publicWebCmsResponse) return publicWebCmsResponse;
+  const teamAuthResponse = await teamAuth(request, env, context);
+  if (teamAuthResponse) return teamAuthResponse;
   const parentMemberResponse = await parentMemberAuth(request, env, context);
   if (parentMemberResponse) return parentMemberResponse;
   const memberPracticeResponse = await memberPianoPractice(request, env, context);

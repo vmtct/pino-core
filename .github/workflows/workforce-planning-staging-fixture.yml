@@ -24,6 +24,8 @@ jobs:
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       ISSUE_BODY: ${{ github.event.issue.body }}
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
     steps:
       - name: Validate Founder staging request
         id: gate
@@ -73,6 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Missing PINO staging staff password credentials" >&2; exit 1; }
           npx vitest run --config ops/vitest.workforce-planning-staging.config.ts 2>&1 | tee "${RUNNER_TEMP}/workforce-planning-staging-fixture.log"
 
       - name: Report staging PASS
@@ -80,7 +83,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PLANNING_STAGING_FIXTURE: PASS\n\nCore source: ${CORE_SHA}\nSynthetic planner identity: workforce-planning-staging-probe@pino.invalid\nPermissions: team.bo.access, bo.operations.view, workforce.plan.view, workforce.assignment.assign, staff.record.view, staff.record.create, access.role.view, access.user.view, access.user.manage, access.role.assign\nSynthetic Staff + active ShiftTemplate: READY\nPrivate Workforce planning projection: PASS\n\nStaging-only canonical data was prepared. No production Worker, production D1, production route/domain, production Access policy, or real production Staff was changed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "WORKFORCE_PLANNING_STAGING_FIXTURE: PASS\n\nCore source: ${CORE_SHA}\nPassword-backed staging planner: ${PINO_STAGING_STAFF_EMAIL}\nPermissions: team.bo.access, bo.operations.view, workforce.plan.view, workforce.assignment.assign, staff.record.view, staff.record.create, access.role.view, access.user.view, access.user.manage, access.role.assign\nSynthetic Staff + active ShiftTemplate: READY\nPrivate Workforce planning projection: PASS\n\nStaging-only canonical data was prepared. No production Worker, production D1, production route/domain, production Access policy, or real production Staff was changed."
 
       - name: Report staging failure
         if: failure()

@@ -23,6 +23,8 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       APPROVED_CORE_VERSION: 73be57df-defe-43ea-8d40-cd0399b259d9
+      PINO_PROD_ARRIVAL_PROBE_EMAIL: ${{ secrets.PINO_PROD_ARRIVAL_PROBE_EMAIL }}
+      PINO_PROD_ARRIVAL_PROBE_PASSWORD: ${{ secrets.PINO_PROD_ARRIVAL_PROBE_PASSWORD }}
 
     steps:
       - name: Checkout
@@ -68,6 +70,11 @@ jobs:
               "service": "pino-core",
               "entrypoint": "TosLearningControlPlane",
               "remote": true
+            }, {
+              "binding": "PASSWORD",
+              "service": "pino-core",
+              "entrypoint": "StaffPasswordControlPlane",
+              "remote": true
             }]
           }
           JSON
@@ -101,28 +108,28 @@ jobs:
           };
 
           const platform = await getPlatformProxy({ configPath: ".arrival-live-wrangler.jsonc", remoteBindings: true, persist: false });
-          const { DB, CORE } = platform.env;
-          let identity = null;
+          const { DB, CORE, PASSWORD } = platform.env;
+          let token = null;
           let selected = null;
           let checkedOut = false;
           let selectionMode = "rostered";
 
           async function execute(request, label) {
-            return unwrap(await CORE.execute(request, identity), label);
+            return unwrap(await CORE.executeWithStaffPassword(request, token), label);
           }
           async function desk(centerId, date) {
             return execute({ method: "GET", path: "arrival-desk", body: { centerId, localDate: date } }, "arrival-desk");
           }
           async function cleanupOpenVisit() {
-            if (!selected || !identity) return;
+            if (!selected || !token) return;
             try {
               const open = await execute({ method: "GET", path: `students/${selected.studentProfileId}/visits/open`, body: { centerId: selected.centerId } }, "cleanup-read-open");
               if (!open) return;
-              const response = await CORE.execute({
+              const response = await CORE.executeWithStaffPassword({
                 method: "POST",
                 path: `visits/${open.id}/check-out`,
                 body: { checkedOutAt: currentDate().toISOString(), reason: "arrival-v0-production-live-test-failsafe-cleanup", expectedVersion: open.version }
-              }, identity);
+              }, token);
               if (response.status >= 400) console.error("FAILSAFE_CLEANUP_CORE_ERROR", JSON.stringify(response.body));
             } catch (error) {
               console.error("FAILSAFE_CLEANUP_ERROR", String(error));
@@ -130,16 +137,12 @@ jobs:
           }
 
           try {
-            const founder = await DB.prepare(`
-              SELECT b.normalized_email AS email, e.provider_subject AS subject
-              FROM access_bootstrap_state b
-              JOIN access_users u ON u.id=b.founder_user_id
-              JOIN access_user_external_identities e ON e.user_id=b.founder_user_id AND e.provider='cloudflare_access'
-              WHERE b.bootstrap_key='founder-v1' AND u.status='active'
-              LIMIT 1
-            `).first();
-            if (!founder?.subject || !founder?.email) throw new Error("Active Founder Cloudflare identity is not fully bound");
-            identity = { provider: "cloudflare_access", subject: founder.subject, email: founder.email, issuer: "arrival-v0-live-test-harness", audience: [], expiresAt: Math.floor(Date.now() / 1000) + 600 };
+            const email=(process.env.PINO_PROD_ARRIVAL_PROBE_EMAIL??"").trim().toLowerCase();
+            const password=process.env.PINO_PROD_ARRIVAL_PROBE_PASSWORD??"";
+            if(!email||!password)throw new Error("Production Arrival probe password credentials are unavailable");
+            const login=await PASSWORD.login({email,password});
+            if(!login?.token||!login?.staffMemberId)throw new Error("Production Arrival probe Staff login is unavailable");
+            token=login.token;
 
             const centers = (await DB.prepare(`SELECT id, display_name, time_zone FROM centers WHERE status='active' ORDER BY center_key`).all()).results;
             if (!centers.length) throw new Error("No active Center exists in production");
@@ -228,6 +231,7 @@ jobs:
             if (!checkedOut) await cleanupOpenVisit();
             throw error;
           } finally {
+            if (token) { try { await PASSWORD.logout(token); } catch (error) { console.error("SESSION_REVOKE_ERROR", String(error)); } }
             await platform.dispose();
           }
           NODE
@@ -249,4 +253,4 @@ jobs:
           center_ref="$(jq -r '.centerRef' <<<"$result")"
           visit_ref="$(jq -r '.visitRef' <<<"$result")"
           selection_mode="$(jq -r '.selectionMode' <<<"$result")"
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "ARRIVAL_V0_LIVE_TEST: **PASS**\n\n- Real learner ref: ${learner_ref}…\n- Center ref: ${center_ref}…\n- Visit ref: ${visit_ref}…\n- Selection: ${selection_mode}\n- Check-in: canonical Visit v1 via TosLearningControlPlane\n- Arrival projection: absent → present observed\n- TV poll observation window: 5 seconds\n- Check-out: same Visit closed at v2 via TosLearningControlPlane\n- Departure projection: no open Visit remains in Arrival Desk\n- Final open Visit: none\n- No Attendance/Participation/reward command invoked\n\nThe closed Visit remains intentional production live-test audit evidence."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "ARRIVAL_V0_LIVE_TEST: **PASS**\n\n- Real learner ref: ${learner_ref}â€¦\n- Center ref: ${center_ref}â€¦\n- Visit ref: ${visit_ref}â€¦\n- Selection: ${selection_mode}\n- Authentication: dedicated production Arrival Staff local-password session\n- Check-in: canonical Visit v1 via TosLearningControlPlane\n- Arrival projection: absent â†’ present observed\n- TV poll observation window: 5 seconds\n- Check-out: same Visit closed at v2 via TosLearningControlPlane\n- Departure projection: no open Visit remains in Arrival Desk\n- Final open Visit: none\n- No Attendance/Participation/reward command invoked\n\nThe closed Visit remains intentional production live-test audit evidence."

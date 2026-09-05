@@ -15,6 +15,12 @@
       "service": "pino-core-staging",
       "entrypoint": "TosLearningControlPlane",
       "remote": true
+    },
+    {
+      "binding": "STAFF_PASSWORD",
+      "service": "pino-core-staging",
+      "entrypoint": "StaffPasswordControlPlane",
+      "remote": true
     }
   ]
 }

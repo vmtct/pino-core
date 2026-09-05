@@ -4,9 +4,9 @@ import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
-import type {AccessPrincipal,VerifiedAccessIdentity} from "../src/modules/access-control/domain/types";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
-import {executeBoAccessRequest} from "../src/transport/bo/bo-transport";
+import {executeBoAccessAsPrincipal} from "../src/transport/bo/bo-transport";
 
 const db=env.DB,at="2026-09-02T14:00:00.000Z";
 let access:AccessService,founder:AccessPrincipal;
@@ -15,7 +15,7 @@ beforeAll(async()=>{
   const bootstrap=await ensureFounderBootstrap(db,createRequestContext("development"),"f3-pinoria-founder@pino.invalid");
   await ensurePermissionRegistry(db,createRequestContext("development"));
   access=new AccessService(db);
-  founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"cloudflare_access",externalSubject:"f3-founder",email:bootstrap.normalizedEmail};
+  founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:"f3-founder",email:bootstrap.normalizedEmail};
 });
 
 describe("PLT-BO F3 Student Pinoria read",()=>{
@@ -25,7 +25,7 @@ describe("PLT-BO F3 Student Pinoria read",()=>{
     await seedCompanion(student,"lumi-f3","Lumi",0,"RETIRED");
     await db.prepare(`INSERT INTO pinoria_resource_wallets(student_profile_id,resource_type,balance,version,last_mutation_id,created_at,updated_at) VALUES(?,'FRUIT',4,1,NULL,?,?)`).bind(student,at,at).run();
     const reader=await boUser("pinoria-reader",["team.bo.access","student.profile.view"]);
-    const response=await executeBoAccessRequest(env,{method:"GET",path:`students/${student}/pinoria`},reader.identity);
+    const response=await executeBoAccessAsPrincipal(env,{method:"GET",path:`students/${student}/pinoria`},reader.identity);
     expect(response.status).toBe(200);
     expect(data(response)).toMatchObject({fruitBalance:4,waterSigil:null,companions:[{species:{key:"mori-f3",displayName:"Mori"},materializationLevel:1,state:"READY_FOR_RITUAL",stageFeedCount:3,readinessRuleKey:"FEED_2"}]});
     expect((data(response) as {companions:unknown[]}).companions).toHaveLength(1);
@@ -34,14 +34,14 @@ describe("PLT-BO F3 Student Pinoria read",()=>{
   it("requires Student read authority and fails closed for an unknown Student",async()=>{
     const student=await seedStudent("F3 Auth Learner");
     const denied=await boUser("pinoria-denied",["team.bo.access"]);
-    expect((await executeBoAccessRequest(env,{method:"GET",path:`students/${student}/pinoria`},denied.identity)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:`students/${student}/pinoria`},denied.identity)).status).toBe(403);
     const reader=await boUser("pinoria-known",["team.bo.access","student.profile.view"]);
-    expect((await executeBoAccessRequest(env,{method:"GET",path:`students/${createCanonicalId<"student_profile">()}/pinoria`},reader.identity)).status).toBe(404);
-    expect((await executeBoAccessRequest(env,{method:"POST",path:`students/${student}/pinoria`},reader.identity)).status).toBe(404);
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:`students/${createCanonicalId<"student_profile">()}/pinoria`},reader.identity)).status).toBe(404);
+    expect((await executeBoAccessAsPrincipal(env,{method:"POST",path:`students/${student}/pinoria`},reader.identity)).status).toBe(404);
   });
 });
 
-function data(response:Awaited<ReturnType<typeof executeBoAccessRequest>>){return(response.body as{data:unknown}).data;}
+function data(response:Awaited<ReturnType<typeof executeBoAccessAsPrincipal>>){return(response.body as{data:unknown}).data;}
 async function seedStudent(name:string){const id=createCanonicalId<"student_profile">();await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,name,at,at).run();return id;}
 async function seedCenter(prefix:string){const id=createCanonicalId<"center">();await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(id,`${prefix}-${id.slice(-6)}`,prefix,at,at).run();return id;}
 async function seedVisit(student:CanonicalId<"student_profile">,center:CanonicalId<"center">){const id=createCanonicalId<"student_visit">();await db.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(id,student,center,at,at,at).run();return id;}
@@ -56,10 +56,10 @@ async function seedCompanion(student:CanonicalId<"student_profile">,key:string,n
 }
 
 async function boUser(prefix:string,permissionKeys:string[]){
-  const userId=createCanonicalId<"access_user">(),identityId=createCanonicalId<"access_external_identity">(),subject=`${prefix}-${userId}`,email=`${prefix}-${userId.slice(-8)}@pino.invalid`;
-  await db.batch([db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(userId,at,at),db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(identityId,userId,subject,email,at,at)]);
+  const userId=createCanonicalId<"access_user">(),subject=`${prefix}-${userId}`,email=`${prefix}-${userId.slice(-8)}@pino.invalid`;
+  await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(userId,at,at).run();
   const roleId=await access.createRole(createRequestContext("development"),founder,{roleKey:`${prefix}-${userId.slice(-8)}`,displayName:prefix,permissionKeys});
   await access.assignRole(createRequestContext("development"),founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
-  return{identity:identity(subject,email)};
+  return{identity:identity(userId,subject,email)};
 }
-function identity(subject:string,email:string):VerifiedAccessIdentity{return{provider:"cloudflare_access",subject,email,issuer:"https://pino.cloudflareaccess.com",audience:["bo"],expiresAt:4_102_444_800};}
+function identity(userId:CanonicalId<"access_user">,subject:string,email:string):AccessPrincipal{return{userId,staffMemberId:null,externalProvider:"local_password",externalSubject:subject,email};}

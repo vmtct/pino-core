@@ -212,7 +212,7 @@ function principal(userId: CanonicalId<"access_user">, staffMemberId: CanonicalI
   return {
     userId,
     staffMemberId,
-    externalProvider: "cloudflare_access",
+    externalProvider: "local_password",
     externalSubject: `test-subject-${userId}`,
     email,
   };

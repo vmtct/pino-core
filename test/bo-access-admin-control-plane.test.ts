@@ -3,9 +3,9 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
-import type { VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
-import { executeBoAccessRequest } from "../src/transport/bo/bo-transport";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 
 const db = env.DB;
 const DAY_OF_LEARNING_PERMISSIONS = [
@@ -18,7 +18,7 @@ const DAY_OF_LEARNING_PERMISSIONS = [
 ].sort();
 
 let founderUserId: string;
-let founderIdentity: VerifiedAccessIdentity;
+let founder: AccessPrincipal;
 let roleId: string;
 
 beforeAll(async () => {
@@ -29,20 +29,20 @@ beforeAll(async () => {
   );
   await ensurePermissionRegistry(db, createRequestContext("development"));
   founderUserId = bootstrap.founderUserId;
-  const identity = await db.prepare(`
-    SELECT provider_subject, normalized_email
-    FROM access_user_external_identities
-    WHERE user_id=? AND provider='cloudflare_access'
-  `).bind(founderUserId).first<{ provider_subject: string | null; normalized_email: string }>();
-  if (!identity) throw new Error("Founder external identity missing");
-  founderIdentity = verifiedIdentity(identity.provider_subject ?? "bo-access-admin-founder-subject", identity.normalized_email);
+  founder = {
+    userId: bootstrap.founderUserId,
+    staffMemberId: null,
+    externalProvider: "local_password",
+    externalSubject: `local-password:${bootstrap.founderUserId}`,
+    email: bootstrap.normalizedEmail,
+  };
 });
 
 describe("private BO access administration control plane", () => {
   it("exposes role and permission reads only through canonical AccessService authorization", async () => {
     const [roles, permissions] = await Promise.all([
-      executeBoAccessRequest(env, { method: "GET", path: "access/roles" }, founderIdentity),
-      executeBoAccessRequest(env, { method: "GET", path: "access/permissions" }, founderIdentity),
+      executeBoAccessAsPrincipal(env, { method: "GET", path: "access/roles" }, founder),
+      executeBoAccessAsPrincipal(env, { method: "GET", path: "access/permissions" }, founder),
     ]);
 
     expect(roles.status).toBe(200);
@@ -54,7 +54,7 @@ describe("private BO access administration control plane", () => {
 
   it("creates a least-privilege TOS learning operator role with exactly the reviewed permissions", async () => {
     const suffix = createCanonicalId<"access_role">().slice(-8);
-    const response = await executeBoAccessRequest(env, {
+    const response = await executeBoAccessAsPrincipal(env, {
       method: "POST",
       path: "access/roles",
       body: {
@@ -63,7 +63,7 @@ describe("private BO access administration control plane", () => {
         description: "Day-of-learning attendance, participation, arrival, roster, profile, and evidence operations",
         permissionKeys: DAY_OF_LEARNING_PERMISSIONS,
       },
-    }, founderIdentity);
+    }, founder);
 
     expect(response.status).toBe(201);
     roleId = (response.body as { data: { id: string } }).data.id;
@@ -87,11 +87,11 @@ describe("private BO access administration control plane", () => {
       VALUES(?,NULL,'active',?,?)
     `).bind(targetUserId, now, now).run();
 
-    const assigned = await executeBoAccessRequest(env, {
+    const assigned = await executeBoAccessAsPrincipal(env, {
       method: "POST",
       path: "access/assignments",
       body: { userId: targetUserId, roleId, scopeType: "CENTER", scopeId: centerId },
-    }, founderIdentity);
+    }, founder);
     expect(assigned.status).toBe(201);
     const assignmentId = (assigned.body as { data: { id: string } }).data.id;
     const row = await db.prepare(`
@@ -100,23 +100,12 @@ describe("private BO access administration control plane", () => {
     `).bind(assignmentId).first<{ userId: string; roleId: string; scopeType: string; scopeId: string; status: string }>();
     expect(row).toEqual({ userId: targetUserId, roleId, scopeType: "CENTER", scopeId: centerId, status: "active" });
 
-    const selfAssignment = await executeBoAccessRequest(env, {
+    const selfAssignment = await executeBoAccessAsPrincipal(env, {
       method: "POST",
       path: "access/assignments",
       body: { userId: founderUserId, roleId, scopeType: "CENTER", scopeId: centerId },
-    }, founderIdentity);
+    }, founder);
     expect(selfAssignment.status).toBe(403);
     expect(selfAssignment.body).toMatchObject({ error: { code: "ACCESS_PROTECTED_FOUNDER" } });
   });
 });
-
-function verifiedIdentity(subject: string, email: string): VerifiedAccessIdentity {
-  return {
-    provider: "cloudflare_access",
-    subject,
-    email,
-    issuer: "https://pino.cloudflareaccess.com",
-    audience: ["bo"],
-    expiresAt: 4_102_444_800,
-  };
-}

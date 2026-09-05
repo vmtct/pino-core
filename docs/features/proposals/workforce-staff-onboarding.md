@@ -34,6 +34,16 @@ Approved flow and invariants:
 10. `join.pinohouse.art` is host-bounded to the employee registration page, its public registration API facade, framework assets, and favicon; BO/TOS/Founder surfaces are not reachable from that host.
 11. The intake toggle is an operational abuse kill-switch, not an authentication boundary. Rate limiting/Turnstile may be added as defense in depth without changing Staff/Access authority.
 
+### Local password authentication amendment — 2026-09-03
+
+This amendment supersedes the Cloudflare-identity and temporary-PIN bootstrap portions of the self-registration flow above. The registration form now collects a Staff password together with confirmation. Core immediately converts that password into Access-owned PBKDF2-SHA256 verifier material using the deployment `STAFF_PASSWORD_PEPPER`; plaintext password and confirmation are never persisted.
+
+A `PENDING` registration remains non-authoritative and still creates no StaffMember, AccessUser, role assignment, session, or surface entitlement. It may persist only the prepared password verifier material needed to provision the approved account. Approval atomically creates the canonical StaffMember, local-only AccessUser, explicit role/scope assignments, and `access_staff_password_credentials`; it creates **no** `access_user_external_identities` row and issues **no** temporary Staff PIN. The approved request clears its pending verifier columns in the same transaction. Rejection also clears those columns.
+
+For this registration path, `access_users.id` is canonical identity, email is the normalized login identifier, and password is the primary credential. Google identity and Cloudflare Access identity are not part of the target staff identity chain. Existing Cloudflare and Staff-PIN paths remain temporary compatibility ingress for already-provisioned accounts until their separately gated cutover is complete. Staff PIN is retained only as an optional shared-device authentication method and is no longer the self-registration bootstrap credential.
+
+The normal Team session is an opaque local-password session in an HttpOnly + Secure + SameSite=Strict cookie. BO, Workforce, Workforce Planning, and TOS Learning resolve that session in Core before considering the transitional Cloudflare fallback. Legacy Staff-PIN sessions remain distinct during cutover so a PIN token cannot be misinterpreted as a password session.
+
 ### Self-registration Platform Foundations addendum
 
 #### Authority and permissions

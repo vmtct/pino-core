@@ -4,19 +4,19 @@ import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
-import type {AccessPrincipal,VerifiedAccessIdentity} from "../src/modules/access-control/domain/types";
+import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {ParticipationSettlementService} from "../src/modules/participation/application/participation-settlement-service";
 import {PinoriaCompanionReadinessService} from "../src/modules/pinoria/application/pinoria-companion-readiness-service";
 import {PinoriaCompanionRitualService} from "../src/modules/pinoria/application/pinoria-companion-ritual-service";
 import {PinoriaLearningEvidenceProvider} from "../src/modules/participation/application/pinoria-learning-evidence-provider";
 import {createCanonicalId,parseCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
-import {executeTosLearningRequest,type TosLearningRequest} from "../src/transport/tos/tos-transport";
+import {executeTosLearningAsPrincipal,type TosLearningRequest} from "../src/transport/tos/tos-transport";
 
 const db=env.DB,now="2026-08-30T06:30:00.000Z",clock=()=>new Date(now),ctx=()=>createRequestContext("development"),settlements=new ParticipationSettlementService(db,clock);
 let access:AccessService,founder:AccessPrincipal,sequence=10_000;
 const permissions=["pinoria.activity.view","pinoria.reward.grant","pinoria.competency.award","pinoria.companion.feed","pinoria.companion.ritual"];
 
-beforeAll(async()=>{const bootstrap=await ensureFounderBootstrap(db,ctx(),"readiness-founder@pino.invalid");await ensurePermissionRegistry(db,ctx());access=new AccessService(db);founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider:"cloudflare_access",externalSubject:"readiness-founder",email:bootstrap.normalizedEmail};});
+beforeAll(async()=>{const bootstrap=await ensureFounderBootstrap(db,ctx(),"readiness-founder@pino.invalid");await ensurePermissionRegistry(db,ctx());access=new AccessService(db);founder={userId:bootstrap.founderUserId,staffMemberId:null,externalProvider: "local_password",externalSubject:"readiness-founder",email:bootstrap.normalizedEmail};});
 
 describe("Pinoria Companion readiness",()=>{
   it("grants Fruit once per ACTIVE Diary, replays, denies bad evidence/permission, and serializes concurrent grants",async()=>{
@@ -25,9 +25,9 @@ describe("Pinoria Companion readiness",()=>{
     const semanticReplay=await tos(f,{...request,idempotencyKey:"grant-same-diary-new-key"});expect(semanticReplay.status).toBe(201);expect(data<{grantEventId:string}>(semanticReplay).grantEventId).toBe(data<{grantEventId:string}>(first).grantEventId);
     const d2=await diary(f),changed=await tos(f,{...grantRequest(f,d2,"grant-once")});expect(changed.status).toBe(409);
     const other=await seedLearner("wrong-evidence"),mismatch=await tos(f,{...grantRequest(f,d1,"grant-wrong-learner"),body:{centerId:f.centerId,studentProfileId:other,classroomDiaryId:d1}});expect(mismatch.status).toBe(409);
-    const otherCenter=await seedCenter("wrong-evidence-center"),otherCenterStaff=await staffUser("wrong-center-grant",["pinoria.reward.grant"],otherCenter),wrongCenter=await executeTosLearningRequest(env,{...grantRequest(f,d1,"grant-wrong-center"),body:{centerId:otherCenter,studentProfileId:f.studentId,classroomDiaryId:d1}},otherCenterStaff.identity);expect(wrongCenter.status).toBe(409);
+    const otherCenter=await seedCenter("wrong-evidence-center"),otherCenterStaff=await staffUser("wrong-center-grant",["pinoria.reward.grant"],otherCenter),wrongCenter=await executeTosLearningAsPrincipal(env,{...grantRequest(f,d1,"grant-wrong-center"),body:{centerId:otherCenter,studentProfileId:f.studentId,classroomDiaryId:d1}},otherCenterStaff.principal);expect(wrongCenter.status).toBe(409);
     const inactiveDiary=await diary(f),attendance=await attendanceForDiary(inactiveDiary);await settlements.correctAttendanceOutcome(ctx(),attendance.id,{...replay(),expectedAttendanceVersion:attendance.version,status:"ABSENT",expectedDiaryVersion:1,correctedByUserId:f.userId,reason:"Void readiness evidence"});const inactive=await tos(f,grantRequest(f,inactiveDiary,"grant-inactive-diary"));expect(inactive.status).toBe(409);
-    const limited=await staffUser("readiness-limited",["pinoria.activity.view"],f.centerId),denied=await executeTosLearningRequest(env,grantRequest(f,d2,"grant-denied"),limited.identity);expect(denied.status).toBe(403);
+    const limited=await staffUser("readiness-limited",["pinoria.activity.view"],f.centerId),denied=await executeTosLearningAsPrincipal(env,grantRequest(f,d2,"grant-denied"),limited.principal);expect(denied.status).toBe(403);
     const d3=await diary(f),d4=await diary(f),[c1,c2]=await Promise.all([tos(f,grantRequest(f,d3,"grant-concurrent-a")),tos(f,grantRequest(f,d4,"grant-concurrent-b"))]);expect([c1.status,c2.status]).toEqual([201,201]);
     const state=await new PinoriaCompanionReadinessService(db,new PinoriaLearningEvidenceProvider(db),clock).state(f.studentId);expect(state.fruitBalance).toBe(3);expect(await count(`pinoria_fruit_grant_events`,`student_profile_id=?`,f.studentId)).toBe(3);
   });
@@ -57,8 +57,8 @@ describe("Pinoria Companion readiness",()=>{
   });
 });
 
-interface Fixture{centerId:CanonicalId<"center">;studentId:CanonicalId<"student_profile">;pathId:CanonicalId<"path_program">;syllabusId:CanonicalId<"syllabus">;staffId:CanonicalId<"staff_member">;userId:CanonicalId<"access_user">;identity:VerifiedAccessIdentity;visitId:CanonicalId<"student_visit">;speciesId:CanonicalId<"pinoria_companion_species">;companionId:CanonicalId<"pinoria_companion">;}
-async function fixture(prefix:string,level=1,feedCount=0):Promise<Fixture>{const centerId=await seedCenter(prefix),studentId=await seedLearner(prefix),pathId=await seedPath(prefix),operator=await staffUser(prefix,permissions,centerId),syllabusId=await seedSyllabus(pathId,prefix),visitId=await seedVisit(studentId,centerId);await seedCharacter(studentId);const base={centerId,studentId,pathId,syllabusId,staffId:operator.staffId,userId:operator.userId,identity:operator.identity,visitId} as Omit<Fixture,"speciesId"|"companionId">,companion=await seedCompanion(base,prefix,level,feedCount);return{...base,...companion};}
+interface Fixture{centerId:CanonicalId<"center">;studentId:CanonicalId<"student_profile">;pathId:CanonicalId<"path_program">;syllabusId:CanonicalId<"syllabus">;staffId:CanonicalId<"staff_member">;userId:CanonicalId<"access_user">;principal:AccessPrincipal;visitId:CanonicalId<"student_visit">;speciesId:CanonicalId<"pinoria_companion_species">;companionId:CanonicalId<"pinoria_companion">;}
+async function fixture(prefix:string,level=1,feedCount=0):Promise<Fixture>{const centerId=await seedCenter(prefix),studentId=await seedLearner(prefix),pathId=await seedPath(prefix),operator=await staffUser(prefix,permissions,centerId),syllabusId=await seedSyllabus(pathId,prefix),visitId=await seedVisit(studentId,centerId);await seedCharacter(studentId);const base={centerId,studentId,pathId,syllabusId,staffId:operator.staffId,userId:operator.userId,principal:operator.principal,visitId} as Omit<Fixture,"speciesId"|"companionId">,companion=await seedCompanion(base,prefix,level,feedCount);return{...base,...companion};}
 async function diary(f:Fixture){
   const sessionId=createCanonicalId<"session">(),at=clock().toISOString(),local="2026-08-30";
   await db.batch([
@@ -81,16 +81,15 @@ async function seedPath(prefix:string){const id=createCanonicalId<"path_program"
 async function seedSyllabus(pathId:CanonicalId<"path_program">,prefix:string){const id=createCanonicalId<"syllabus">();await db.prepare(`INSERT INTO syllabi(id,path_program_id,title,publication_status,sort_order,version,created_at,updated_at) VALUES(?,?,?,'PUBLISHED',0,1,?,?)`).bind(id,pathId,`${prefix} syllabus`,now,now).run();return id;}
 async function seedVisit(studentId:CanonicalId<"student_profile">,centerId:CanonicalId<"center">){const id=createCanonicalId<"student_visit">();await db.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(id,studentId,centerId,now,now,now).run();return id;}
 async function seedCharacter(studentId:CanonicalId<"student_profile">){const id=createCanonicalId<"pinoria_character">();await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,'019c0000-0001-7000-8000-000000000001',?,?,?,1)`).bind(id,studentId,JSON.stringify({hair:"mori-hair",face:"mori-face",outfit:"mori-outfit"}),now,now).run();return id;}
-async function staffUser(prefix:string,permissionKeys:string[],centerId:CanonicalId<"center">){const staffId=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">(),identityId=createCanonicalId<"access_external_identity">(),subject=`${prefix}-${userId}`,email=`${prefix}-${userId.slice(-8)}@pino.invalid`;await db.batch([
+async function staffUser(prefix:string,permissionKeys:string[],centerId:CanonicalId<"center">){const staffId=createCanonicalId<"staff_member">(),userId=createCanonicalId<"access_user">(),email=`${prefix}-${userId.slice(-8)}@pino.invalid`;await db.batch([
   db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(staffId,prefix,email,now,now),
   db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId,staffId,now,now),
-  db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(identityId,userId,subject,email,now,now),
-]);const roleId=await access.createRole(ctx(),founder,{roleKey:unique(prefix),displayName:prefix,permissionKeys});await access.assignRole(ctx(),founder,{userId,roleId,scopeType:"CENTER",scopeId:centerId});return{staffId,userId,identity:identity(subject,email)};}
-function identity(subject:string,email:string):VerifiedAccessIdentity{return{provider:"cloudflare_access",subject,email,issuer:"https://pino.cloudflareaccess.com",audience:["tos"],expiresAt:4_102_444_800};}
+]);const roleId=await access.createRole(ctx(),founder,{roleKey:unique(prefix),displayName:prefix,permissionKeys});await access.assignRole(ctx(),founder,{userId,roleId,scopeType:"CENTER",scopeId:centerId});return{staffId,userId,principal:{userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:`local-password:${userId}`,email} satisfies AccessPrincipal};}
+
 function grantRequest(f:Fixture,diaryId:CanonicalId<"classroom_diary">,key:string):TosLearningRequest{return{method:"POST",path:"pinoria/rewards/fruit/grant",idempotencyKey:key,body:{centerId:f.centerId,studentProfileId:f.studentId,classroomDiaryId:diaryId}};}
 function awardRequest(f:Fixture,diaryId:CanonicalId<"classroom_diary">,key:string):TosLearningRequest{return{method:"POST",path:"pinoria/competencies/water-sigil/award",idempotencyKey:key,body:{centerId:f.centerId,studentProfileId:f.studentId,classroomDiaryId:diaryId,assessmentNote:"Water competency observed"}};}
 function feedRequest(f:Fixture,companionId:CanonicalId<"pinoria_companion">,key:string):TosLearningRequest{return{method:"POST",path:"pinoria/companions/feed",idempotencyKey:key,body:{centerId:f.centerId,studentProfileId:f.studentId,companionId}};}
-async function tos(f:Fixture,request:TosLearningRequest){return executeTosLearningRequest(env,request,f.identity);}
+async function tos(f:Fixture,request:TosLearningRequest){return executeTosLearningAsPrincipal(env,request,f.principal);}
 function data<T>(response:{body:unknown}):T{return(response.body as{data:T}).data;}
 function replay(){return{idempotencyKeyHash:(sequence++).toString(16).padStart(64,"0"),requestFingerprint:(sequence++).toString(16).padStart(64,"0")};}
 function unique(prefix:string){return`${prefix}-${createCanonicalId().slice(-8)}`.toLowerCase();}

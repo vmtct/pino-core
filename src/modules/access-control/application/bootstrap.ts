@@ -6,6 +6,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { PERMISSION_REGISTRY } from "../domain/permission-registry";
+import { prepareNewStaffPasswordCredential, prepareStaffPasswordMaterial } from "./staff-password-service";
 
 export interface FounderBootstrapResult {
   founderUserId: CanonicalId<"access_user">;
@@ -32,7 +33,6 @@ export async function ensureFounderBootstrap(
   const at = new Date().toISOString();
   const founderUserId = createCanonicalId<"access_user">();
   const founderRoleId = createCanonicalId<"access_role">();
-  const externalIdentityId = createCanonicalId<"access_external_identity">();
   const assignmentId = createCanonicalId<"access_role_assignment">();
   const permissionRows = PERMISSION_REGISTRY.map((definition) => ({
     id: createCanonicalId<"access_permission">(),
@@ -44,11 +44,6 @@ export async function ensureFounderBootstrap(
       INSERT INTO access_users (id, staff_member_id, status, created_at, updated_at)
       VALUES (?, NULL, 'active', ?, ?)
     `).bind(founderUserId, at, at),
-    db.prepare(`
-      INSERT INTO access_user_external_identities (
-        id, user_id, provider, provider_subject, normalized_email, created_at, bound_at
-      ) VALUES (?, ?, 'cloudflare_access', NULL, ?, ?, NULL)
-    `).bind(externalIdentityId, founderUserId, normalizedEmail, at),
     db.prepare(`
       INSERT INTO access_roles (
         id, role_key, display_name, role_type, status, description, created_at, updated_at, archived_at
@@ -132,6 +127,34 @@ export async function ensureFounderBootstrap(
   }
 }
 
+export async function ensureFounderLocalPasswordBootstrap(
+  db: D1Database,
+  context: RequestContext,
+  configuredEmail: string | undefined,
+  bootstrapPassword: string | undefined,
+  passwordPepper: string | undefined,
+): Promise<FounderBootstrapResult> {
+  const bootstrap = await ensureFounderBootstrap(db, context, configuredEmail);
+  const existing = await db.prepare(`SELECT 1 present FROM access_staff_password_credentials WHERE user_id=?`)
+    .bind(bootstrap.founderUserId).first<{ present: number }>();
+  if (existing) return bootstrap;
+  if (!bootstrapPassword || !passwordPepper) {
+    throw new DomainError({ code: ErrorCode.AccessStaffPasswordConfigurationUnavailable, message: "Founder local password bootstrap is unavailable", category: "infrastructure", httpStatus: 503 });
+  }
+  const material = await prepareStaffPasswordMaterial(bootstrap.normalizedEmail, bootstrapPassword, passwordPepper);
+  const at = new Date().toISOString();
+  try {
+    await new D1AtomicWriter(db).commit([
+      prepareNewStaffPasswordCredential(db, bootstrap.founderUserId, material, at),
+      new AuditRepository(db).prepareAppend(createAuditEvent(context, "ACCESS_STAFF_PASSWORD_PROVISIONED", "access_user", bootstrap.founderUserId,
+        { bootstrap: true, authenticationMethod: "LOCAL_PASSWORD" }, { type: "system", id: null }, at)),
+    ]);
+  } catch (cause) {
+    const raced = await db.prepare(`SELECT 1 present FROM access_staff_password_credentials WHERE user_id=?`).bind(bootstrap.founderUserId).first<{ present: number }>();
+    if (!raced) throw cause;
+  }
+  return bootstrap;
+}
 async function readBootstrap(db: D1Database): Promise<BootstrapRow | null> {
   return db.prepare(`
     SELECT founder_user_id, founder_role_id, normalized_email

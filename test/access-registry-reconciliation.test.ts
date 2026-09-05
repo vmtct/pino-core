@@ -1,16 +1,17 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
-import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensureFounderLocalPasswordBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { permissionRegistryRevision, serializePermissionRegistry } from "../src/modules/access-control/application/permission-registry-revision";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import { PERMISSION_REGISTRY } from "../src/modules/access-control/domain/permission-registry";
-import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
-import { executeBoAccessRequest } from "../src/transport/bo/bo-transport";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import { teamAccess } from "../src/transport/http/routes/team-access";
-import { executeWorkforceRequest } from "../src/transport/workforce/workforce-transport";
+import { executeWorkforceAsPrincipal } from "../src/transport/workforce/workforce-transport";
+import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
 
 const db = env.DB;
 const retainedProductionKeys = [
@@ -25,20 +26,17 @@ const expectedAddedKeys = PERMISSION_REGISTRY
   .map((definition) => definition.key)
   .filter((key) => !(retainedProductionKeys as readonly string[]).includes(key));
 let founder: AccessPrincipal;
-let founderIdentity: VerifiedAccessIdentity;
-let testUser: { principal: AccessPrincipal; identity: VerifiedAccessIdentity };
+let testUser: { principal: AccessPrincipal };
 let revision: string;
 
 beforeAll(async () => {
-  const bootstrap = await ensureFounderBootstrap(db, createRequestContext("development"), "registry-founder@pino.invalid");
+  const bootstrap = await ensureFounderLocalPasswordBootstrap(db, createRequestContext("development"), "registry-founder@pino.invalid", "registry-founder-password", "registry-test-pepper-at-least-thirty-two-characters");
   const access = new AccessService(db);
-  founderIdentity = identity("registry-founder-subject", bootstrap.normalizedEmail, "bo");
-  founder = await access.resolvePrincipal(founderIdentity);
+  founder = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${bootstrap.founderUserId}`, email: bootstrap.normalizedEmail };
   testUser = await provisionStaffUser(access, founder);
   await reduceToObservedProductionRegistry();
   revision = await permissionRegistryRevision();
 });
-
 describe("canonical permission registry revision", () => {
   it("is deterministic across input ordering and changes with canonical metadata", async () => {
     const reversed = [...PERMISSION_REGISTRY].reverse();
@@ -60,9 +58,9 @@ describe("production-baseline private Access reconciliation", () => {
     expect(before.permissionKeys).toHaveLength(6);
 
     const responses = await Promise.all([
-      executeBoAccessRequest(env, { method: "GET", path: "context" }, founderIdentity),
-      executeBoAccessRequest(env, { method: "GET", path: "context" }, founderIdentity),
-      executeBoAccessRequest(env, { method: "GET", path: "context" }, founderIdentity),
+      executeBoAccessAsPrincipal(env, { method: "GET", path: "context" }, founder),
+      executeBoAccessAsPrincipal(env, { method: "GET", path: "context" }, founder),
+      executeBoAccessAsPrincipal(env, { method: "GET", path: "context" }, founder),
     ]);
     expect(responses.map((response) => response.status)).toEqual([200, 200, 200]);
 
@@ -105,56 +103,29 @@ describe("production-baseline private Access reconciliation", () => {
       code: "ACCESS_PERMISSION_DENIED",
     });
 
-    const second = await executeBoAccessRequest(env, { method: "GET", path: "context" }, founderIdentity);
+    const second = await executeBoAccessAsPrincipal(env, { method: "GET", path: "context" }, founder);
     expect(second.status).toBe(200);
     expect(await accessSnapshot()).toEqual(after);
 
-    const sessions = await executeBoAccessRequest(env, { method: "GET", path: "sessions" }, founderIdentity);
+    const sessions = await executeBoAccessAsPrincipal(env, { method: "GET", path: "sessions" }, founder);
     expect(sessions.status).toBe(503);
     expect(sessions.body).toMatchObject({ error: { code: "LEARNER_DELIVERY_REBASE_IN_PROGRESS" } });
     expect(await accessSnapshot()).toEqual(after);
 
-    const workforce = await executeWorkforceRequest(env, { method: "GET", path: "context" }, testUser.identity);
+    const workforce = await executeWorkforceAsPrincipal(env, { method: "GET", path: "context" }, testUser.principal);
     expect(workforce.status).toBe(200);
     expect(await accessSnapshot()).toEqual(after);
   });
 
   it("keeps HTTP Team Access on the same shared steady-state reconciliation", async () => {
     const before = await accessSnapshot();
-    const issuer = "https://registry-http.cloudflareaccess.com";
-    const pair = await crypto.subtle.generateKey({
-      name: "RSASSA-PKCS1-v1_5",
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: "SHA-256",
-    }, true, ["sign", "verify"]);
-    const jwk = { ...await crypto.subtle.exportKey("jwk", pair.publicKey), kid: "registry-http-key" };
-    vi.stubGlobal("fetch", () => Promise.resolve(Response.json({ keys: [jwk] })));
-    try {
-      const token = await signToken(pair.privateKey, jwk.kid, {
-        iss: issuer,
-        sub: founder.externalSubject,
-        email: founder.email,
-        aud: "bo-aud",
-        exp: Math.floor(Date.now() / 1000) + 3600,
-      });
-      const response = await teamAccess(new Request("https://bo.pinohouse.art/v1/team/access/context", {
-        headers: { "Cf-Access-Jwt-Assertion": token },
-      }), {
-        DB: db,
-        APP_ENV: "development",
-        PINO_BOOTSTRAP_FOUNDER_EMAIL: founder.email,
-        CF_ACCESS_TEAM_DOMAIN: issuer,
-        CF_ACCESS_TOS_AUD: "tos-aud",
-        CF_ACCESS_BO_AUD: "bo-aud",
-      } as unknown as Env, createRequestContext("development"));
-      expect(response.status).toBe(200);
-      expect(await accessSnapshot()).toEqual(before);
-    } finally {
-      vi.unstubAllGlobals();
-    }
+    const login = await new StaffPasswordService(db, "registry-test-pepper-at-least-thirty-two-characters").login(createRequestContext("development"), { loginIdentifier: "registry-founder@pino.invalid", password: "registry-founder-password" });
+    const response = await teamAccess(new Request("https://bo.pinohouse.art/v1/team/access/context", {
+      headers: { authorization: `Bearer ${login.token}`, "x-pino-team-surface": "BO" },
+    }), { DB: db, APP_ENV: "development", STAFF_PASSWORD_PEPPER: "registry-test-pepper-at-least-thirty-two-characters" } as Env, createRequestContext("development"));
+    expect(response.status).toBe(200);
+    expect(await accessSnapshot()).toEqual(before);
   });
-
   it("fails closed on metadata drift and on a claimed revision with missing rows", async () => {
     await db.prepare(`UPDATE access_permissions SET display_label='DRIFTED' WHERE permission_key='bo.operations.view'`).run();
     await expect(ensurePermissionRegistry(db, createRequestContext("development"))).rejects.toMatchObject({
@@ -183,35 +154,18 @@ async function reduceToObservedProductionRegistry(): Promise<void> {
 async function provisionStaffUser(access: AccessService, actor: AccessPrincipal) {
   const userId = createCanonicalId<"access_user">();
   const staffMemberId = createCanonicalId<"staff_member">();
-  const identityId = createCanonicalId<"access_external_identity">();
-  const subject = `registry-test-user-${userId}`;
   const email = `registry-test-${userId.slice(-8)}@pino.invalid`;
   const at = new Date().toISOString();
   await db.batch([
-    db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`)
-      .bind(staffMemberId, "Registry Test User", at, at),
-    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`)
-      .bind(userId, staffMemberId, at, at),
-    db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`)
-      .bind(identityId, userId, subject, email, at, at),
+    db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(staffMemberId, "Registry Test User", at, at),
+    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
   ]);
   const roleId = await access.createRole(createRequestContext("development"), actor, {
-    roleKey: "registry-test-user",
-    displayName: "Registry Test User",
-    permissionKeys: ["staff.profile.view_self"],
+    roleKey: "registry-test-user", displayName: "Registry Test User", permissionKeys: ["staff.profile.view_self"],
   });
-  await access.assignRole(createRequestContext("development"), actor, {
-    userId,
-    roleId,
-    scopeType: "GLOBAL",
-    scopeId: null,
-  });
-  return {
-    principal: principal(userId, staffMemberId, subject, email),
-    identity: identity(subject, email, "tos"),
-  };
+  await access.assignRole(createRequestContext("development"), actor, { userId, roleId, scopeType: "GLOBAL", scopeId: null });
+  return { principal: principal(userId, staffMemberId, email) };
 }
-
 async function accessSnapshot() {
   const [permissions, roles, assignments, rolePermissions, audits, domainCounts] = await Promise.all([
     permissionKeys(),
@@ -259,41 +213,6 @@ async function registryEvidence() {
   };
 }
 
-function identity(subject: string, email: string, audience: "bo" | "tos"): VerifiedAccessIdentity {
-  return {
-    provider: "cloudflare_access",
-    subject,
-    email,
-    issuer: "https://registry.cloudflareaccess.com",
-    audience: [audience],
-    expiresAt: 4_102_444_800,
-  };
-}
-
-function principal(
-  userId: CanonicalId<"access_user">,
-  staffMemberId: CanonicalId<"staff_member">,
-  subject: string,
-  email: string,
-): AccessPrincipal {
-  return { userId, staffMemberId, externalProvider: "cloudflare_access", externalSubject: subject, email };
-}
-
-async function signToken(key: CryptoKey, kid: string, payload: Record<string, unknown>): Promise<string> {
-  const header = encode({ alg: "RS256", kid, typ: "JWT" });
-  const body = encode(payload);
-  const input = `${header}.${body}`;
-  const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", key, new TextEncoder().encode(input));
-  return `${input}.${base64Url(signature)}`;
-}
-
-function encode(value: unknown): string {
-  return base64Url(new TextEncoder().encode(JSON.stringify(value)));
-}
-
-function base64Url(value: ArrayBuffer | Uint8Array): string {
-  const bytes = value instanceof Uint8Array ? value : new Uint8Array(value);
-  let binary = "";
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+function principal(userId: CanonicalId<"access_user">, staffMemberId: CanonicalId<"staff_member">, email: string): AccessPrincipal {
+  return { userId, staffMemberId, externalProvider: "local_password", externalSubject: `local-password:${userId}`, email };
 }

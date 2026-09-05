@@ -35,8 +35,8 @@ jobs:
             (SELECT COUNT(*) FROM workforce_staff_members WHERE status='active') AS active_staff_members,
             (SELECT COUNT(*) FROM access_users WHERE status='active') AS active_access_users,
             (SELECT COUNT(*) FROM access_users WHERE status='active' AND staff_member_id IS NOT NULL) AS active_linked_access_users,
-            (SELECT COUNT(DISTINCT e.user_id) FROM access_user_external_identities e JOIN access_users u ON u.id=e.user_id WHERE u.status='active' AND e.provider='cloudflare_access') AS active_cf_identity_users,
-            (SELECT COUNT(DISTINCT u.id) FROM access_users u JOIN workforce_staff_members s ON s.id=u.staff_member_id AND s.status='active' JOIN access_user_external_identities e ON e.user_id=u.id AND e.provider='cloudflare_access' WHERE u.status='active') AS staff_login_ready,
+            (SELECT COUNT(DISTINCT p.user_id) FROM access_staff_password_credentials p JOIN access_users u ON u.id=p.user_id WHERE u.status='active') AS active_password_users,
+            (SELECT COUNT(DISTINCT u.id) FROM access_users u JOIN workforce_staff_members s ON s.id=u.staff_member_id AND s.status='active' JOIN access_staff_password_credentials p ON p.user_id=u.id WHERE u.status='active') AS staff_login_ready,
             (SELECT COUNT(DISTINCT a.user_id) FROM access_role_assignments a JOIN access_users u ON u.id=a.user_id AND u.status='active' WHERE a.status='active' AND unixepoch(a.effective_from) <= unixepoch('now') AND (a.effective_until IS NULL OR unixepoch('now') < unixepoch(a.effective_until))) AS users_with_effective_role_assignment;
           SQL
           grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && exit 1

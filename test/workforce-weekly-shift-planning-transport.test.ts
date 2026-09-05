@@ -4,18 +4,18 @@ import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
-import type { VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
 import { CenterService } from "../src/modules/center/application/center-service";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { OperatingCycleService } from "../src/modules/operating-cycle/application/operating-cycle-service";
 import { D1OperatingCycleRepository } from "../src/modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
-import { executeWorkforcePlanningRequest } from "../src/transport/workforce/workforce-planning-transport";
+import { executeWorkforcePlanningAsPrincipal } from "../src/transport/workforce/workforce-planning-transport";
 
 const db = env.DB;
-let identity: VerifiedAccessIdentity;
-let scopedIdentity: VerifiedAccessIdentity;
+let principal: AccessPrincipal;
+let scopedPrincipal: AccessPrincipal;
 let centerId: CanonicalId<"center">;
 let termWeekId: CanonicalId<"term-week">;
 let templateId: CanonicalId<"shift_template">;
@@ -27,28 +27,16 @@ describe("private Workforce weekly planning transport", () => {
     const context = createRequestContext("development");
     const bootstrap = await ensureFounderBootstrap(db, context, "weekly-planning-founder@pino.invalid");
     await ensurePermissionRegistry(db, context);
-    const linkedIdentity = await db.prepare(`SELECT provider_subject,normalized_email FROM access_user_external_identities WHERE user_id=? AND provider='cloudflare_access'`).bind(bootstrap.founderUserId).first<{ provider_subject: string; normalized_email: string }>();
-    if (!linkedIdentity) throw new Error("Founder Cloudflare identity bootstrap is missing");
-    identity = {
-      provider: "cloudflare_access",
-      subject: linkedIdentity.provider_subject,
-      email: linkedIdentity.normalized_email,
-      issuer: "https://pino.cloudflareaccess.com",
-      audience: ["bo"],
-      expiresAt: 4_102_444_800,
-    };
-
+    principal = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${bootstrap.founderUserId}`, email: bootstrap.normalizedEmail };
     centerId = (await ensureInitialCenter(new D1CenterRepository(db))).id;
 
     const access = new AccessService(db);
-    const founderPrincipal = await access.resolvePrincipal(identity);
+    const founderPrincipal = principal;
     const scopedUserId = createCanonicalId<"access_user">();
-    const scopedSubject = `weekly-center-manager-${createCanonicalId()}`;
     const scopedEmail = `weekly-center-manager-${scopedUserId.slice(-8)}@pino.invalid`;
     const scopedAt = "2026-08-30T00:00:00.000Z";
     await db.batch([
       db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(scopedUserId, scopedAt, scopedAt),
-      db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,? ,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), scopedUserId, scopedSubject, scopedEmail, scopedAt, scopedAt),
     ]);
     const scopedRoleId = await access.createRole(context, founderPrincipal, {
       roleKey: `weekly-center-manager-${scopedUserId.slice(-8)}`,
@@ -56,7 +44,7 @@ describe("private Workforce weekly planning transport", () => {
       permissionKeys: ["team.bo.access", "workforce.plan.view", "workforce.assignment.assign"],
     });
     await access.assignRole(context, founderPrincipal, { userId: scopedUserId, roleId: scopedRoleId, scopeType: "CENTER", scopeId: centerId });
-    scopedIdentity = { provider: "cloudflare_access", subject: scopedSubject, email: scopedEmail, issuer: "https://pino.cloudflareaccess.com", audience: ["bo"], expiresAt: 4_102_444_800 };
+    scopedPrincipal = { userId: scopedUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${scopedUserId}`, email: scopedEmail };
     const cycles = new OperatingCycleService(
       new D1OperatingCycleRepository(db),
       new CenterService(new D1CenterRepository(db)),
@@ -94,11 +82,11 @@ describe("private Workforce weekly planning transport", () => {
   });
 
   it("returns the bounded weekly projection and excludes DRAFT availability/PII", async () => {
-    const response = await executeWorkforcePlanningRequest(env, {
+    const response = await executeWorkforcePlanningAsPrincipal(env, {
       method: "GET",
       path: "weekly",
       body: { centerId, termWeekId },
-    }, identity);
+    }, principal);
 
     expect(response.status).toBe(200);
     const data = (response.body as { data: {
@@ -116,7 +104,7 @@ describe("private Workforce weekly planning transport", () => {
   });
 
   it("creates and cancels canonical assignments through the private BO contract", async () => {
-    const created = await executeWorkforcePlanningRequest(env, {
+    const created = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST",
       path: "assignment",
       idempotencyKey: "weekly-create-existing-flow",
@@ -127,17 +115,17 @@ describe("private Workforce weekly planning transport", () => {
         shiftTemplateId: templateId,
         termWeekId,
       },
-    }, identity);
+    }, principal);
     expect(created.status).toBe(201);
     const assignment = (created.body as { data: { id: CanonicalId<"shift_assignment">; status: string } }).data;
     expect(assignment.status).toBe("ACTIVE");
 
-    const cancelled = await executeWorkforcePlanningRequest(env, {
+    const cancelled = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST",
       path: "assignment/cancel",
       idempotencyKey: "weekly-cancel-existing-flow",
       body: { assignmentId: assignment.id, reason: "Planning correction" },
-    }, identity);
+    }, principal);
     expect(cancelled.status).toBe(200);
     expect(cancelled.body).toMatchObject({
       data: { id: assignment.id, status: "CANCELLED", cancellationReason: "Planning correction" },
@@ -145,11 +133,11 @@ describe("private Workforce weekly planning transport", () => {
   });
 
   it("requires Idempotency-Key for every assignment mutation", async () => {
-    const denied = await executeWorkforcePlanningRequest(env, {
+    const denied = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST",
       path: "assignment",
       body: { staffMemberId: draftStaffId, centerId, workDate: "2026-10-10", shiftTemplateId: templateId, termWeekId },
-    }, identity);
+    }, principal);
     expect(denied.status).toBe(400);
     expect(denied.body).toMatchObject({ error: { code: "PLATFORM_INVALID_INPUT" } });
   });
@@ -162,8 +150,8 @@ describe("private Workforce weekly planning transport", () => {
       body: { staffMemberId: draftStaffId, centerId, workDate: "2026-10-08", shiftTemplateId: templateId, termWeekId },
     };
     const [firstCreate, secondCreate] = await Promise.all([
-      executeWorkforcePlanningRequest(env, createRequest, identity),
-      executeWorkforcePlanningRequest(env, createRequest, identity),
+      executeWorkforcePlanningAsPrincipal(env, createRequest, principal),
+      executeWorkforcePlanningAsPrincipal(env, createRequest, principal),
     ]);
     expect(firstCreate.status).toBe(201);
     expect(secondCreate.status).toBe(201);
@@ -171,10 +159,10 @@ describe("private Workforce weekly planning transport", () => {
     const secondAssignment = (secondCreate.body as { data: { id: CanonicalId<"shift_assignment"> } }).data;
     expect(secondAssignment.id).toBe(firstAssignment.id);
 
-    const changedCreate = await executeWorkforcePlanningRequest(env, {
+    const changedCreate = await executeWorkforcePlanningAsPrincipal(env, {
       ...createRequest,
       body: { ...createRequest.body, workDate: "2026-10-09" },
-    }, identity);
+    }, principal);
     expect(changedCreate.status).toBe(409);
     expect(changedCreate.body).toMatchObject({ error: { code: "WORKFORCE_SHIFT_CONFLICT" } });
 
@@ -185,17 +173,17 @@ describe("private Workforce weekly planning transport", () => {
       body: { assignmentId: firstAssignment.id, reason: "Replay-safe cancellation" },
     };
     const [firstCancel, secondCancel] = await Promise.all([
-      executeWorkforcePlanningRequest(env, cancelRequest, identity),
-      executeWorkforcePlanningRequest(env, cancelRequest, identity),
+      executeWorkforcePlanningAsPrincipal(env, cancelRequest, principal),
+      executeWorkforcePlanningAsPrincipal(env, cancelRequest, principal),
     ]);
     expect(firstCancel.status).toBe(200);
     expect(secondCancel.status).toBe(200);
     expect((secondCancel.body as { data: { id: string } }).data.id).toBe(firstAssignment.id);
 
-    const changedCancel = await executeWorkforcePlanningRequest(env, {
+    const changedCancel = await executeWorkforcePlanningAsPrincipal(env, {
       ...cancelRequest,
       body: { assignmentId: firstAssignment.id, reason: "Different reason" },
-    }, identity);
+    }, principal);
     expect(changedCancel.status).toBe(409);
 
     const receipts = await db.prepare(`SELECT command_scope,count(*) count FROM command_receipts WHERE subject_id=? AND command_scope LIKE 'workforce.assignment.%' GROUP BY command_scope ORDER BY command_scope`).bind(firstAssignment.id).all<{ command_scope: string; count: number }>();
@@ -211,22 +199,18 @@ describe("private Workforce weekly planning transport", () => {
   });
 
   it("enforces real CENTER-scoped planner authority", async () => {
-    const allowed = await executeWorkforcePlanningRequest(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, scopedIdentity);
+    const allowed = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, scopedPrincipal);
     expect(allowed.status).toBe(200);
 
     const otherCenterId = createCanonicalId<"center">();
-    const denied = await executeWorkforcePlanningRequest(env, { method: "GET", path: "weekly", body: { centerId: otherCenterId, termWeekId } }, scopedIdentity);
+    const denied = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId: otherCenterId, termWeekId } }, scopedPrincipal);
     expect(denied.status).toBe(403);
     expect(denied.body).toMatchObject({ error: { code: "ACCESS_SURFACE_DENIED" } });
   });
 
   it("fails closed for unknown Access identity and is not exposed by public fetch", async () => {
-    const unknown: VerifiedAccessIdentity = {
-      ...identity,
-      subject: `unknown-${createCanonicalId()}`,
-      email: "unknown-weekly-planning@pino.invalid",
-    };
-    const denied = await executeWorkforcePlanningRequest(env, {
+    const unknown: AccessPrincipal = { userId: createCanonicalId<"access_user">(), staffMemberId: null, externalProvider: "local_password", externalSubject: "local-password:unknown-weekly-planning", email: "unknown-weekly-planning@pino.invalid" };
+    const denied = await executeWorkforcePlanningAsPrincipal(env, {
       method: "GET",
       path: "weekly",
       body: { centerId, termWeekId },

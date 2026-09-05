@@ -25,6 +25,8 @@ jobs:
       TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
       CENTER_ID: 019d1000-0001-7000-8000-000000000001
       LEARNER_ID: 019d1000-0002-7000-8000-000000000002
+      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
     steps:
       - name: Validate Founder staging request
         id: gate
@@ -75,11 +77,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          day="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/sessions/day?centerId=${CENTER_ID}&localDate=2026-08-30")"
+          [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Missing PINO staging staff password credentials" >&2; exit 1; }
+          cookie="$RUNNER_TEMP/pino-team-staff-cookie.txt"
+          login_payload="$(jq -n --arg email "$PINO_STAGING_STAFF_EMAIL" --arg password "$PINO_STAGING_STAFF_PASSWORD" '{email:$email,password:$password}')"
+          curl -fsS -c "$cookie" -X POST "${TEAM_STAGING_URL}/api/staff-auth/login" -H 'content-type: application/json' --data "$login_payload" >/dev/null
+          team_curl() { curl -fsS -b "$cookie" "$@"; }
+          day="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/sessions/day?centerId=${CENTER_ID}&localDate=2026-08-30")"
           jq -e '.data.centerId and (.data.sessions|type=="array")' <<<"$day" >/dev/null
-          readiness="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/pinoria/companion/readiness?centerId=${CENTER_ID}&studentProfileId=${LEARNER_ID}")"
+          readiness="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/pinoria/companion/readiness?centerId=${CENTER_ID}&studentProfileId=${LEARNER_ID}")"
           jq -e '.data.fruitBalance>=0 and (.data.companions|type=="array")' <<<"$readiness" >/dev/null
-          visit="$(curl -fsS "${TEAM_STAGING_URL}/api/tos-learning/students/${LEARNER_ID}/visits/open?centerId=${CENTER_ID}")"
+          visit="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/students/${LEARNER_ID}/visits/open?centerId=${CENTER_ID}")"
           jq -e 'has("data")' <<<"$visit" >/dev/null
           echo "session_count=$(jq -r '.data.sessions|length' <<<"$day")" >> "$GITHUB_OUTPUT"
           echo "fruit_balance=$(jq -r '.data.fruitBalance' <<<"$readiness")" >> "$GITHUB_OUTPUT"
@@ -89,7 +96,7 @@ jobs:
         if: success()
         shell: bash
         run: |
-          body="PINORIA_READINESS_STAGING_ACCESS: PASS\n\n- Core source: ${{ steps.gate.outputs.core_sha }}\n- Synthetic operator: dedicated CENTER-scoped readiness role with exact reviewed permissions\n- sessions/day authorized: count=${{ steps.e2e.outputs.session_count }}\n- readiness authorized: Fruit=${{ steps.e2e.outputs.fruit_balance }}, Companions=${{ steps.e2e.outputs.companion_count }}\n- open Visit read authorized\n\nThe existing ritual-only role was not widened. No Fruit, Water Sigil, feed, Ritual, TV presentation, production Worker, production D1, or production Access policy was created or changed."
+          body="PINORIA_READINESS_STAGING_ACCESS: PASS\n\n- Core source: ${{ steps.gate.outputs.core_sha }}\n- Password-backed staging Staff: dedicated CENTER-scoped readiness role with exact reviewed permissions\n- sessions/day authorized: count=${{ steps.e2e.outputs.session_count }}\n- readiness authorized: Fruit=${{ steps.e2e.outputs.fruit_balance }}, Companions=${{ steps.e2e.outputs.companion_count }}\n- open Visit read authorized\n\nThe existing ritual-only role was not widened. No Fruit, Water Sigil, feed, Ritual, TV presentation, production Worker, production D1, or production Access policy was created or changed."
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
 
       - name: Report failure

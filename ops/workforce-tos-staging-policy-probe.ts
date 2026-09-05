@@ -46,7 +46,7 @@ try {
   const founder: AccessPrincipal = {
     userId: parseCanonicalId<"access_user">(bootstrap.founder_user_id),
     staffMemberId: null,
-    externalProvider: "cloudflare_access",
+    externalProvider: "local_password",
     externalSubject: "workforce-tos-staging-policy-reconciler",
     email: bootstrap.normalized_email,
   };

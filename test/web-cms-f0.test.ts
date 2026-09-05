@@ -112,4 +112,4 @@ async function principalWith(keys:string[]):Promise<AccessPrincipal>{const userI
   db.prepare(`INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key='team.bo.access'`).bind(roleId,at),
   ...keys.map(key=>db.prepare(`INSERT INTO access_role_permissions(role_id,permission_id,granted_at) SELECT ?,id,? FROM access_permissions WHERE permission_key=?`).bind(roleId,at,key)),
   db.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,status,created_at) VALUES(?,?,?,'GLOBAL',NULL,?,'active',?)`).bind(createCanonicalId<"access_role_assignment">(),userId,roleId,at,at),
-]);return{userId,staffMemberId:null,externalProvider:"cloudflare_access",externalSubject:`web-cms-${userId}`,email:`web-cms-${userId.slice(-8)}@pino.invalid`};}
+]);return{userId,staffMemberId:null,externalProvider:"local_password",externalSubject:`web-cms-${userId}`,email:`web-cms-${userId.slice(-8)}@pino.invalid`};}

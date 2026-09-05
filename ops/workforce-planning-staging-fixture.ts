@@ -2,7 +2,7 @@ import { getPlatformProxy } from "wrangler";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
-import type { AccessPrincipal, VerifiedAccessIdentity } from "../src/modules/access-control/domain/types";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { StaffRecordsService } from "../src/modules/workforce/application/staff-records-service";
 import { WorkforceShiftOperationsService } from "../src/modules/workforce/application/shift-operations-service";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -10,19 +10,20 @@ import type { WorkforcePlanningRequest, WorkforcePlanningResponse } from "../src
 
 interface ProbeEnv {
   DB: D1Database;
-  PLANNING: { executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity): Promise<WorkforcePlanningResponse> };
+  PLANNING: { executePlanningWithStaffPassword(request: WorkforcePlanningRequest, token: string): Promise<WorkforcePlanningResponse> };
+  STAFF_PASSWORD: { login(input: { email: string; password: string }): Promise<{ token: string }> };
 }
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
 interface RoleRow { id: string; updated_at: string }
-interface UserRow { user_id: string; provider_subject: string | null; status: string }
+interface UserRow { user_id: string; staff_member_id: string | null; status: string; staff_status: string | null }
 interface WeekRow { id: string; center_id: string; start_date: string; end_date: string }
 interface CenterRow { id: string; status: "active" | "inactive" }
 interface TermRow { id: string; start_date: string; end_date: string }
 interface StaffRow { id: string; status: "active" | "inactive" }
 interface TemplateRow { id: string; status: "ACTIVE" | "INACTIVE" }
 
-export const PLANNER_PROBE_EMAIL = "workforce-planning-staging-probe@pino.invalid";
-export const PLANNER_PROBE_SUBJECT = "workforce-planning-staging-probe-v1";
+export const PLANNER_PROBE_EMAIL=(process.env.PINO_STAGING_STAFF_EMAIL??"").trim().toLowerCase();
+const PLANNER_PROBE_PASSWORD=process.env.PINO_STAGING_STAFF_PASSWORD??"";
 const ROLE_KEY = "workforce-planning-staging-probe";
 const STAFF_LABEL = "Staging Workforce Planner Probe";
 const TEMPLATE_CODE = "staging-workforce-planner";
@@ -54,7 +55,9 @@ const platform = await getPlatformProxy<ProbeEnv>({
 try {
   const db = platform.env.DB;
   const planning = platform.env.PLANNING;
-  assert(db && planning && typeof planning.executePlanning === "function", "STAGING_BINDING_UNAVAILABLE");
+  const passwords = platform.env.STAFF_PASSWORD;
+  assert(db && planning && passwords && typeof planning.executePlanningWithStaffPassword === "function" && typeof passwords.login === "function", "STAGING_BINDING_UNAVAILABLE");
+  assert(PLANNER_PROBE_EMAIL && PLANNER_PROBE_PASSWORD, "STAGING_STAFF_PASSWORD_REQUIRED");
   await ensurePermissionRegistry(db, context);
   const access = new AccessService(db);
 
@@ -62,18 +65,19 @@ try {
   assert(bootstrap, "STAGING_FOUNDER_BOOTSTRAP_MISSING");
   const founder: AccessPrincipal = {
     userId: parseCanonicalId<"access_user">(bootstrap.founder_user_id), staffMemberId: null,
-    externalProvider: "cloudflare_access", externalSubject: "staging-workforce-planning-fixture-operator",
+    externalProvider: "local_password", externalSubject: "staging-workforce-planning-fixture-operator",
     email: bootstrap.normalized_email,
   };
 
   const roleId = await ensurePlannerRole(db, access, founder);
-  const identity = await ensurePlannerUser(db, access, founder, roleId);
+  const operator = await ensurePlannerUser(db, access, founder, roleId);
+  const login = await passwords.login({email:PLANNER_PROBE_EMAIL,password:PLANNER_PROBE_PASSWORD});
   const week = await ensureSyntheticWeek(db);
   const staffId = await ensureProbeStaff(db, access, founder);
   const templateId = await ensureProbeTemplate(db, access, founder, week.center_id);
-  const response = await planning.executePlanning({
+  const response = await planning.executePlanningWithStaffPassword({
     method: "GET", path: "weekly", body: { centerId: week.center_id, termWeekId: week.id },
-  }, identity);
+  }, login.token);
   assert(response.status === 200, `PLANNER_PROJECTION_FAILED_${response.status}`);
   const projection = record(record(response.body).data);
   const staff = array(projection.staff);
@@ -82,7 +86,7 @@ try {
   assert(templates.some((item) => record(item).id === templateId && record(item).code === TEMPLATE_CODE), "PROBE_TEMPLATE_NOT_PROJECTED");
 
   console.log(JSON.stringify({
-    status: "PASS", email: PLANNER_PROBE_EMAIL, subject: PLANNER_PROBE_SUBJECT,
+    status: "PASS", email: PLANNER_PROBE_EMAIL, authentication: "local_password", operatorUserId: operator.userId,
     centerId: week.center_id, termWeekId: week.id, workDate: week.start_date,
     staffMemberId: staffId, shiftTemplateId: templateId,
   }));
@@ -105,20 +109,14 @@ async function ensurePlannerRole(db: D1Database, access: AccessService, founder:
   return roleId;
 }
 
-async function ensurePlannerUser(db: D1Database, access: AccessService, founder: AccessPrincipal, roleId: CanonicalId<"access_role">): Promise<VerifiedAccessIdentity> {
-  let row = await db.prepare(`SELECT i.user_id,i.provider_subject,u.status FROM access_user_external_identities i JOIN access_users u ON u.id=i.user_id WHERE i.provider='cloudflare_access' AND i.normalized_email=?`).bind(PLANNER_PROBE_EMAIL).first<UserRow>();
-  const userId = row ? parseCanonicalId<"access_user">(row.user_id) : await access.createUser(context, founder, { email: PLANNER_PROBE_EMAIL });
-  if (!row) row = { user_id: userId, provider_subject: null, status: "active" };
-  assert(row.status === "active", "PLANNER_PROBE_USER_INACTIVE");
-  assert(row.provider_subject === null || row.provider_subject === PLANNER_PROBE_SUBJECT, "PLANNER_PROBE_SUBJECT_CONFLICT");
-  const identity: VerifiedAccessIdentity = {
-    provider: "cloudflare_access", subject: PLANNER_PROBE_SUBJECT, email: PLANNER_PROBE_EMAIL,
-    issuer: "https://staging-probe.pino.invalid", audience: ["workforce-planning-staging-probe"], expiresAt: 4_102_444_800,
-  };
-  await access.resolvePrincipal(identity);
-  const assigned = await db.prepare(`SELECT id FROM access_role_assignments WHERE user_id=? AND role_id=? AND scope_type='GLOBAL' AND scope_id IS NULL AND status='active' LIMIT 1`).bind(userId, roleId).first<{ id: string }>();
-  if (!assigned) await access.assignRole(context, founder, { userId, roleId, scopeType: "GLOBAL", scopeId: null });
-  return identity;
+async function ensurePlannerUser(db: D1Database, access: AccessService, founder: AccessPrincipal, roleId: CanonicalId<"access_role">) {
+  const row=await db.prepare(`SELECT u.id user_id,u.staff_member_id,u.status,w.status staff_status FROM access_staff_password_credentials p JOIN access_users u ON u.id=p.user_id LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id WHERE p.login_identifier=?`).bind(PLANNER_PROBE_EMAIL).first<UserRow>();
+  assert(row && row.status === "active" && row.staff_member_id && row.staff_status === "active", "PLANNER_PROBE_STAFF_UNAVAILABLE");
+  const userId=parseCanonicalId<"access_user">(row.user_id),staffMemberId=parseCanonicalId<"staff_member">(row.staff_member_id);
+  await access.validatePrincipal({userId,staffMemberId,externalProvider:"local_password",externalSubject:`local-password:${userId}`,email:PLANNER_PROBE_EMAIL});
+  const assigned=await db.prepare(`SELECT id FROM access_role_assignments WHERE user_id=? AND role_id=? AND scope_type='GLOBAL' AND scope_id IS NULL AND status='active' LIMIT 1`).bind(userId,roleId).first<{id:string}>();
+  if(!assigned) await access.assignRole(context,founder,{userId,roleId,scopeType:"GLOBAL",scopeId:null});
+  return {userId,staffMemberId};
 }
 async function ensureSyntheticWeek(db: D1Database): Promise<WeekRow> {
   const at = new Date().toISOString();

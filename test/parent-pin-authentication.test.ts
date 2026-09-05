@@ -174,7 +174,7 @@ describe("Parent PIN issuance, authentication, and change", () => {
 
   it("exposes issue/reset only through a BO permission check and never through public fetch", async () => {
     const f = await fixture("bo-command");
-    const principal: AccessPrincipal = { userId: createCanonicalId(), staffMemberId: null, externalProvider: "cloudflare_access", externalSubject: "pin-staff", email: "pin-staff@pino.invalid" };
+    const principal: AccessPrincipal = { userId: createCanonicalId(), staffMemberId: null, externalProvider: "local_password", externalSubject: "pin-staff", email: "pin-staff@pino.invalid" };
     const authorizeSurface = vi.fn(() => Promise.resolve());
     const authorize = vi.fn(() => Promise.resolve());
     const access = { authorizeSurface, authorize } as unknown as AccessService;

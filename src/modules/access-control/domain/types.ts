@@ -11,7 +11,7 @@ export type AccessKind = "read" | "mutation";
 export interface AccessPrincipal {
   userId: CanonicalId<"access_user">;
   staffMemberId: CanonicalId<"staff_member"> | null;
-  externalProvider: "cloudflare_access" | "staff_pin";
+  externalProvider: "staff_pin" | "local_password";
   externalSubject: string;
   email: string;
 }
@@ -66,12 +66,3 @@ export type AuthorizationDenyReason =
 export type AuthorizationDecision =
   | { allowed: true; grant: EffectiveGrant }
   | { allowed: false; reason: AuthorizationDenyReason };
-
-export interface VerifiedAccessIdentity {
-  provider: "cloudflare_access";
-  subject: string;
-  email: string;
-  issuer: string;
-  audience: readonly string[];
-  expiresAt: number;
-}

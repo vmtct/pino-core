@@ -20,7 +20,7 @@ export async function executeCenterNetworkHeartbeat(
   env: Env,
   request: CenterNetworkHeartbeatRequest,
 ): Promise<CenterNetworkHeartbeatResponse> {
-  const configuredToken = env.CENTER_NETWORK_AGENT_TOKEN?.trim();
+  const configuredToken = (env as Env & { CENTER_NETWORK_AGENT_TOKEN?: string }).CENTER_NETWORK_AGENT_TOKEN?.trim();
   if (!configuredToken || !request.agentToken || request.agentToken !== configuredToken) unauthorized();
   const centerId = parseCanonicalId<"center">(request.centerId);
   const sourceIp = request.serverObservedIp.trim();

@@ -1,7 +1,8 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
-import type { VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
+import type { AccessPrincipal } from "../../modules/access-control/domain/types";
+import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { WorkforceInternalTrainingService, type TrainingDraftInput } from "../../modules/workforce/application/internal-training-service";
 import type { TrainingLesson } from "../../modules/workforce/domain/internal-training";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -16,11 +17,13 @@ export interface WorkforceTrainingRequest {
 }
 export interface WorkforceTrainingResponse {status:number;body:unknown;requestId:string}
 
-export async function executeWorkforceTrainingRequest(env:Env,request:WorkforceTrainingRequest,identity:VerifiedAccessIdentity):Promise<WorkforceTrainingResponse>{
+export async function executeWorkforceTrainingAsPrincipal(env:Env,request:WorkforceTrainingRequest,principal:AccessPrincipal):Promise<WorkforceTrainingResponse>{ return executeWorkforceTrainingWithPrincipal(env,request,async access=>access.validatePrincipal(principal)); }
+export async function executeWorkforceTrainingPasswordRequest(env:Env,request:WorkforceTrainingRequest,token:string):Promise<WorkforceTrainingResponse>{ return executeWorkforceTrainingWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token)); }
+async function executeWorkforceTrainingWithPrincipal(env:Env,request:WorkforceTrainingRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>):Promise<WorkforceTrainingResponse>{
   const context=createRequestContext(env.APP_ENV);
   try{
     await preflightAccessRuntime(env.DB,context);
-    const access=new AccessService(env.DB); const principal=await access.resolvePrincipal(identity);
+    const access=new AccessService(env.DB); const principal=await resolve(access);
     await access.authorizeSurface(principal,"BO",{});
     const service=new WorkforceInternalTrainingService(env.DB,access);
     const method=request.method.toUpperCase(); const path=request.path.replace(/^\/+|\/+$/g,""); const body=objectBody(request.body);
