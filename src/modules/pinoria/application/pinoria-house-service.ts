@@ -71,9 +71,10 @@ export class PinoriaHouseService{
       return{centerId,after,cursor:rows.at(-1)?.sequence??after,events:rows.map(row=>event(row.sequence,row))};
     }
     const rows=(await this.db.prepare(`SELECT p.sequence,p.stream_kind,e.id,e.center_id,e.event_type,e.student_profile_id,e.visit_id,e.character_id,e.occurred_at,e.payload_json FROM pinoria_house_projection_stream p LEFT JOIN pinoria_house_events e ON e.id=p.house_event_id WHERE p.center_id=? AND p.sequence>? ORDER BY p.sequence LIMIT ?`).bind(centerId,after,bounded).all<ProjectionStreamRow>()).results;
-    if(rows.some(row=>row.stream_kind==="RECONCILE_REQUIRED"))reconcileRequired();
-    const visible=rows.map(row=>projectionEvent(row));
-    return{centerId,after,cursor:rows.at(-1)?.sequence??after,events:visible};
+    const reconcileIndex=rows.findIndex(row=>row.stream_kind==="RECONCILE_REQUIRED");
+    if(reconcileIndex===0)reconcileRequired();
+    const visibleRows=reconcileIndex<0?rows:rows.slice(0,reconcileIndex),visible=visibleRows.map(row=>projectionEvent(row));
+    return{centerId,after,cursor:visibleRows.at(-1)?.sequence??after,events:visible};
   }
   private async projectionStreamAvailable(){return Boolean(await this.db.prepare(`SELECT 1 present FROM sqlite_master WHERE type='table' AND name='pinoria_house_projection_stream'`).first<{present:number}>());}
   private houseEventStatements(input:{eventId:CanonicalId<"pinoria_house_event">;centerId:CanonicalId<"center">;eventType:"ARRIVAL"|"DEPARTURE";studentProfileId:CanonicalId<"student_profile">;visitId:CanonicalId<"student_visit">;characterId:CanonicalId<"pinoria_character">;occurredAt:string;displayName:string;configJson:string;createdAt:string},projectionStream:boolean):D1PreparedStatement[]{
