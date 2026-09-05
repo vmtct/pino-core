@@ -1,0 +1,2 @@
+-- PROMOTED: canonical executable migration is migrations/0077_pinoria_companion_progression_f1.sql
+-- This file intentionally remains as historical planning provenance only.
