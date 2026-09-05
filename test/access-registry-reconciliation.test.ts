@@ -126,6 +126,15 @@ describe("production-baseline private Access reconciliation", () => {
     expect(response.status).toBe(200);
     expect(await accessSnapshot()).toEqual(before);
   });
+  it("upgrades the approved Pinoria Feed surface metadata transition without opening generic drift", async () => {
+    await db.prepare(`UPDATE access_permissions SET surface_applicability='TOS' WHERE permission_key='pinoria.companion.feed'`).run();
+    await expect(ensurePermissionRegistry(db, createRequestContext("development"))).resolves.toBeUndefined();
+    const row = await db.prepare(`SELECT surface_applicability FROM access_permissions WHERE permission_key='pinoria.companion.feed'`).first<{ surface_applicability:string }>();
+    expect(row?.surface_applicability).toBe("BOTH");
+    const audit = await db.prepare(`SELECT payload_json FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED' ORDER BY occurred_at DESC,id DESC LIMIT 1`).first<{ payload_json:string }>();
+    expect(JSON.parse(audit!.payload_json)).toMatchObject({ permissionKey:"pinoria.companion.feed", from:"TOS", to:"BOTH", mode:"approved-metadata-transition" });
+  });
+
   it("fails closed on metadata drift and on a claimed revision with missing rows", async () => {
     await db.prepare(`UPDATE access_permissions SET display_label='DRIFTED' WHERE permission_key='bo.operations.view'`).run();
     await expect(ensurePermissionRegistry(db, createRequestContext("development"))).rejects.toMatchObject({

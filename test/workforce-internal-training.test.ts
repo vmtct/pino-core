@@ -161,6 +161,20 @@ describe("WFM-TRAIN internal training authority", () => {
     expect(a.assignment.status).toBe("COMPLETED");expect(b.assignment.id).toBe(a.assignment.id);
   });
 
+  it("never replays lesson or assessment recovery across Staff ownership", async () => {
+    const svc = service();
+    const module = await svc.createDraft(ctx(), manager, { moduleKey: uniqueKey(), draft, replay: replay() });
+    const version = await svc.publish(ctx(), manager, module.versions[0]!.id, { expectedRevision: 1, replay: replay() });
+    const assigned = await svc.assign(ctx(), manager, { staffMemberId: learnerStaffId, moduleVersionId: version.id, reason: "Replay ownership", replay: replay() });
+    const lessonEvidence = replay();
+    await svc.completeLesson(ctx(), learner, assigned.assignment.id, { lessonKey: "diary", replay: lessonEvidence });
+    await expect(svc.completeLesson(ctx(), manager, assigned.assignment.id, { lessonKey: "diary", replay: lessonEvidence })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    await svc.completeLesson(ctx(), learner, assigned.assignment.id, { lessonKey: "closing", replay: replay() });
+    const assessmentEvidence = replay();
+    await svc.submitAssessment(ctx(), learner, assigned.assignment.id, { score: 90, replay: assessmentEvidence });
+    await expect(svc.submitAssessment(ctx(), manager, assigned.assignment.id, { score: 90, replay: assessmentEvidence })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+  });
+
   it("converges duplicate final completion to one qualification", async () => {
     const svc = service();
     const noSignoff = { ...draft, assessmentThreshold: null, requiresSignoff: false, qualificationCode: "HOUSE_READY" };

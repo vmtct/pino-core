@@ -185,7 +185,7 @@ export class WorkforceInternalTrainingService {
 
   async completeLesson(context:RequestContext,principal:AccessPrincipal,assignmentId:TrainingAssignmentId,input:{lessonKey:string;replay:TrainingReplayEvidence}):Promise<TrainingAssignmentDetail>{
     const staffMemberId=requireStaff(principal); await this.authorizer.authorize(principal,"workforce.training.progress_self",{targetStaffMemberId:staffMemberId}); validateReplay(input.replay);
-    const prior=await this.replay<{assignmentId:string}>(LESSON_SCOPE,input.replay); if(prior){const replayedId=parseCanonicalId<"workforce_training_assignment">(prior.assignmentId);await this.reconcileCompletion(context,principal,replayedId);return this.assignmentDetail(replayedId);}
+    const prior=await this.replay<{assignmentId:string}>(LESSON_SCOPE,input.replay); if(prior){const replayedId=parseCanonicalId<"workforce_training_assignment">(prior.assignmentId),replayed=await this.assignmentDetail(replayedId);requireOwn(replayed.assignment,staffMemberId);await this.reconcileCompletion(context,principal,replayedId);return this.assignmentDetail(replayedId);}
     const detail=await this.assignmentDetail(assignmentId); requireOwn(detail.assignment,staffMemberId); if(detail.assignment.status==="COMPLETED")immutableAssignment();
     const lessonKey=text(input.lessonKey,"lessonKey",120); if(!detail.version.lessons.some((lesson)=>lesson.key===lessonKey))invalid("lessonKey is not part of the assigned ModuleVersion");
     const at=this.now(); const event=createAuditEvent(context,"WORKFORCE_TRAINING_LESSON_COMPLETED","workforce_training_assignment",assignmentId,{lessonKey,moduleVersionId:detail.version.id},{type:"user",id:principal.userId},at);
@@ -196,14 +196,14 @@ export class WorkforceInternalTrainingService {
       this.db.prepare(`UPDATE workforce_training_assignments SET status=CASE WHEN status='ASSIGNED' THEN 'IN_PROGRESS' ELSE status END,updated_at=? WHERE id=? AND status!='COMPLETED'`).bind(at,assignmentId),
       conditionalAudit(this.db,event,guard,[assignmentId,lessonKey,at]),
       receipt(this.db,LESSON_SCOPE,input.replay,assignmentId,{assignmentId},at),
-    ]);}catch(cause){const won=await this.replay<{assignmentId:string}>(LESSON_SCOPE,input.replay);if(!won)mapWrite(cause);const wonId=parseCanonicalId<"workforce_training_assignment">(won.assignmentId);await this.reconcileCompletion(context,principal,wonId);return this.assignmentDetail(wonId);}
+    ]);}catch(cause){const won=await this.replay<{assignmentId:string}>(LESSON_SCOPE,input.replay);if(!won)mapWrite(cause);const wonId=parseCanonicalId<"workforce_training_assignment">(won.assignmentId),wonDetail=await this.assignmentDetail(wonId);requireOwn(wonDetail.assignment,staffMemberId);await this.reconcileCompletion(context,principal,wonId);return this.assignmentDetail(wonId);}
     await this.reconcileCompletion(context,principal,assignmentId);
     return this.assignmentDetail(assignmentId);
   }
 
   async submitAssessment(context:RequestContext,principal:AccessPrincipal,assignmentId:TrainingAssignmentId,input:{score:number;replay:TrainingReplayEvidence}):Promise<TrainingAssignmentDetail>{
     const staffMemberId=requireStaff(principal); await this.authorizer.authorize(principal,"workforce.training.progress_self",{targetStaffMemberId:staffMemberId}); validateReplay(input.replay);
-    const prior=await this.replay<{assignmentId:string}>(ASSESS_SCOPE,input.replay); if(prior){const replayedId=parseCanonicalId<"workforce_training_assignment">(prior.assignmentId);await this.reconcileCompletion(context,principal,replayedId);return this.assignmentDetail(replayedId);}
+    const prior=await this.replay<{assignmentId:string}>(ASSESS_SCOPE,input.replay); if(prior){const replayedId=parseCanonicalId<"workforce_training_assignment">(prior.assignmentId),replayed=await this.assignmentDetail(replayedId);requireOwn(replayed.assignment,staffMemberId);await this.reconcileCompletion(context,principal,replayedId);return this.assignmentDetail(replayedId);}
     const detail=await this.assignmentDetail(assignmentId); requireOwn(detail.assignment,staffMemberId); if(detail.assignment.status==="COMPLETED")immutableAssignment();
     const threshold=detail.version.assessmentThreshold; if(threshold===null)invalid("This ModuleVersion has no scored assessment");
     const score=boundedInt(input.score,0,100,"score"); const passed=score>=threshold; const id=createCanonicalId<"workforce_training_assessment_result">(); const at=this.now();
@@ -212,7 +212,7 @@ export class WorkforceInternalTrainingService {
       this.db.prepare(`INSERT INTO workforce_training_assessment_results(id,assignment_id,score,passed,attempted_by_user_id,attempted_at) VALUES(?,?,?,?,?,?)`).bind(id,assignmentId,score,passed?1:0,principal.userId,at),
       this.db.prepare(`UPDATE workforce_training_assignments SET status=CASE WHEN status='ASSIGNED' THEN 'IN_PROGRESS' ELSE status END,updated_at=? WHERE id=? AND status!='COMPLETED'`).bind(at,assignmentId),
       audit(this.db,event),receipt(this.db,ASSESS_SCOPE,input.replay,assignmentId,{assignmentId,assessmentResultId:id},at),
-    ]);}catch(cause){const won=await this.replay<{assignmentId:string}>(ASSESS_SCOPE,input.replay);if(!won)mapWrite(cause);const wonId=parseCanonicalId<"workforce_training_assignment">(won.assignmentId);await this.reconcileCompletion(context,principal,wonId);return this.assignmentDetail(wonId);}
+    ]);}catch(cause){const won=await this.replay<{assignmentId:string}>(ASSESS_SCOPE,input.replay);if(!won)mapWrite(cause);const wonId=parseCanonicalId<"workforce_training_assignment">(won.assignmentId),wonDetail=await this.assignmentDetail(wonId);requireOwn(wonDetail.assignment,staffMemberId);await this.reconcileCompletion(context,principal,wonId);return this.assignmentDetail(wonId);}
     await this.reconcileCompletion(context,principal,assignmentId);
     return this.assignmentDetail(assignmentId);
   }

@@ -46,7 +46,14 @@ export async function ensurePermissionRegistry(db: D1Database, context: RequestC
 
   for (const row of permissions.results) {
     const definition = canonical.get(row.permission_key);
-    if (!definition || !matches(row, definition)) registryConflict(row.permission_key);
+    if (!definition) registryConflict(row.permission_key);
+    if (matches(row, definition)) continue;
+    if (isApprovedMetadataTransition(row, definition)) {
+      await applyApprovedMetadataTransition(db, context, row, definition, revision);
+      row.surface_applicability = definition.surfaceApplicability;
+      continue;
+    }
+    registryConflict(row.permission_key);
   }
 
   const missing = PERMISSION_REGISTRY.filter((definition) => !existing.has(definition.key));
@@ -200,6 +207,46 @@ function prepareRegistryAudit(
     revision,
     context.requestId,
   );
+}
+
+function isApprovedMetadataTransition(row: PermissionRow, definition: (typeof PERMISSION_REGISTRY)[number]): boolean {
+  return row.permission_key === "pinoria.companion.feed"
+    && row.surface_applicability === "TOS"
+    && definition.surfaceApplicability === "BOTH"
+    && row.domain === definition.domain
+    && row.display_label === definition.displayLabel
+    && row.description === definition.description
+    && row.access_kind === definition.accessKind
+    && row.allowed_scopes_json === JSON.stringify(definition.allowedScopes)
+    && row.contextual_policy === definition.contextualPolicy;
+}
+
+async function applyApprovedMetadataTransition(
+  db: D1Database,
+  context: RequestContext,
+  row: PermissionRow,
+  definition: (typeof PERMISSION_REGISTRY)[number],
+  revision: string,
+): Promise<void> {
+  const at = new Date().toISOString();
+  const event = createAuditEvent(
+    context,
+    "ACCESS_PERMISSION_REGISTRY_CHANGED",
+    "access_permission_registry",
+    null,
+    { permissionKey: row.permission_key, field: "surfaceApplicability", from: row.surface_applicability, to: definition.surfaceApplicability, registryRevision: revision, mode: "approved-metadata-transition" },
+    { type: "system", id: null },
+    at,
+  );
+  const results = await new D1AtomicWriter(db).commit([
+    db.prepare(`UPDATE access_permissions SET surface_applicability=?,updated_at=? WHERE permission_key=? AND surface_applicability=? AND domain=? AND display_label=? AND description=? AND access_kind=? AND allowed_scopes_json=? AND contextual_policy IS ?`).bind(
+      definition.surfaceApplicability, at, row.permission_key, row.surface_applicability, row.domain, row.display_label, row.description, row.access_kind, row.allowed_scopes_json, row.contextual_policy,
+    ),
+    db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+      event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,
+    ),
+  ]);
+  if (Number(results[0]?.meta.changes ?? 0) !== 1) registryConflict(row.permission_key);
 }
 
 function matches(row: PermissionRow, definition: (typeof PERMISSION_REGISTRY)[number]): boolean {
