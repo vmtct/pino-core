@@ -52,6 +52,10 @@ Staff self actions derive the StaffMember from the authenticated principal. Mana
 
 The staff request reason is required before manager approval. The approval record must bind the exact open TimekeepingSession and exact unresolved obligation references being excepted.
 
+F4 manager review is exposed only through the BO trust boundary. The canonical permission contracts are `workforce.duty_exception.view` and `workforce.duty_exception.approve`, each scoped to `GLOBAL` or `CENTER` and applicable only to BO. The approval transport must re-verify the authenticated Manager's own current password in Access Control before mutation. Only the resulting `{ managerUserId, verifiedAt, proofRef }` proof crosses into WFM-DUTY; re-verification must not mint a new Staff password session, and password material must not appear in Workforce state or audit payloads.
+
+The BO approval command is bounded to the existing `REQUESTED -> APPROVED` transition. No reject transition is authorized by this handoff. Center scope, exception version, exact open TimekeepingSession, and unresolved-obligation hash must all remain valid before approval commits.
+
 ## Lifecycle and time
 
 CHECK_IN composition order is: briefing projection -> acknowledgement state -> WFM-TIME Center Presence verification -> WFM-TIME CHECK_IN mutation when enforcement is eventually enabled.
