@@ -53,8 +53,9 @@ beforeAll(async () => {
     wearable(pool.common,"wish-test-common","HEADWEAR","COMMON",null),
   ]);
   await db.batch([
-    db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at)
-      VALUES(?,?,'wish-test-common-v1','Common Variant','ACTIVE',?,?)`).bind(pool.commonVariant,pool.common,at,at),
+    renderVariant(createCanonicalId<"pinoria_wearable_variant">(),pool.mythic,"wish-test-mythic-v1","Mythic Variant"),
+    renderVariant(createCanonicalId<"pinoria_wearable_variant">(),pool.rare,"wish-test-rare-v1","Rare Variant"),
+    renderVariant(pool.commonVariant,pool.common,"wish-test-common-v1","Common Variant"),
     db.prepare(`INSERT INTO pinoria_wish_banners(
       id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,
       created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key
@@ -81,6 +82,14 @@ function wearable(id:string,key:string,slot:string,rarity:string,set:string|null
 function poolEntry(wearableId:string,kind:string) {
   return db.prepare(`INSERT INTO pinoria_wish_banner_pool_entries(id,banner_id,wearable_id,pool_kind,weight)
     VALUES(?,?,?,?,1)`).bind(createCanonicalId<"pinoria_wish_pool_entry">(),bannerId,wearableId,kind);
+}
+
+function renderVariant(id:string,wearableId:string,key:string,name:string) {
+  return db.prepare(`INSERT INTO pinoria_wearable_variants(
+    id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,render_mode,asset_key,poster_asset_key,render_metadata_json,asset_revision,asset_checksum
+  ) VALUES(?,?,?,?,'ACTIVE',?,?,'{}','LAYER',?,NULL,?,?,?)`).bind(
+    id,wearableId,key,name,at,at,`pinoria/test/${key}.png`,JSON.stringify({anchor:"CENTER",zIndex:20}),"test-v1",`sha256-${key}`,
+  );
 }
 
 async function student(label:string): Promise<CanonicalId<"student_profile">> {

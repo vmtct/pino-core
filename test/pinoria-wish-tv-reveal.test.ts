@@ -42,6 +42,9 @@ beforeAll(async()=>{
     wearable(commonId,"tv-common","Cloud Pin Frozen","HEADWEAR","COMMON",null,{layerAssetKey:"pinoria/wish/cloud-pin/v001"}),
   ]);
   await db.batch([
+    renderVariant(off,"tv-off-render-v1","Windglass Wings Render"),
+    renderVariant(rare,"tv-rare-render-v1","Dewdrop Mantle Render"),
+    renderVariant(commonId,"tv-common-render-v1","Cloud Pin Render"),
     db.prepare(`INSERT INTO pinoria_wish_banners(id,banner_key,family_key,bearer_id,signature_set_id,rules_version,status,starts_at,ends_at,created_at,updated_at,version,display_name,story_hook,hero_asset_key,region_key,presentation_json) VALUES(?,'aerin-tv-banner','LIMITED_WARDROBE',?,?,'pinoria-wish-v1-draft','DRAFT','2026-08-01T00:00:00.000Z','2026-10-01T00:00:00.000Z',?,?,1,'Dư Âm của Aerin','Aerin vẫn nhớ lối về.','pinoria/wish/aerin/hero/v001','sky-garden',?)`).bind(bannerId,bearerId,setId,at,at,JSON.stringify({profileKey:"wish-reveal-v1",themeKey:"aerin-sky",backgroundAssetKey:"pinoria/wish/aerin/background/v001",vfxProfileKey:"sky-memory-v1",musicAssetKey:"pinoria/wish/aerin/music/v001"})),
     poolEntry(off,"OFF_BANNER"),poolEntry(rare,"RARE_POOL"),poolEntry(commonId,"COMMON_POOL"),
     db.prepare(`INSERT INTO pinoria_bearer_resonance_unlocks(bearer_id,resonance_level,entitlement_key) VALUES(?,0,'codex:aerin-tv:fragment-01')`).bind(bearerId),
@@ -56,6 +59,11 @@ function wearable(id:string,key:string,name:string,slot:string,rarity:string,set
 }
 function poolEntry(wearableId:string,kind:string){
   return db.prepare(`INSERT INTO pinoria_wish_banner_pool_entries(id,banner_id,wearable_id,pool_kind,weight) VALUES(?,?,?,?,1)`).bind(createCanonicalId<"pinoria_wish_pool_entry">(),bannerId,wearableId,kind);
+}
+function renderVariant(wearableId:string,key:string,name:string){
+  return db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,render_mode,asset_key,poster_asset_key,render_metadata_json,asset_revision,asset_checksum) VALUES(?,?,?,?,'ACTIVE',?,?,'{}','LAYER',?,NULL,?,?,?)`).bind(
+    createCanonicalId<"pinoria_wearable_variant">(),wearableId,key,name,at,at,`pinoria/test/${key}.png`,JSON.stringify({anchor:"CENTER",zIndex:20}),"test-v1",`sha256-${key}`,
+  );
 }
 async function learner(label:string){
   const studentProfileId=createCanonicalId<"student_profile">();
