@@ -33,7 +33,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0084 and representative upgrade paths through Pinoria Ward F2 learner loadout, Workforce timekeeping corrections, Workforce unscheduled check-in exception, Delivery House shared Syllabus binding, and existing representative domains.");
+console.log("Verified fresh 0001..0084 and representative upgrade paths through Pinoria Ward F2/F3, Workforce timekeeping corrections, Workforce unscheduled check-in exception, Delivery House shared Syllabus binding, and existing representative domains.");
 
 function verifyPinoriaWardF0HardeningUpgrade() {
   const db = new DatabaseSync(":memory:");
