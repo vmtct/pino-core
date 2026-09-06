@@ -45,13 +45,24 @@ export class D1CenterRepository implements CenterRepository {
     }
   }
 
+  prepareInsert(center: Center): D1PreparedStatement {
+    return this.executor.prepare(`
+      INSERT INTO centers(id, center_key, display_name, time_zone, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(center.id, center.key, center.displayName, center.timeZone, center.status, center.createdAt, center.updatedAt);
+  }
+
+  prepareInsertIfMissing(center: Center): D1PreparedStatement {
+    return this.executor.prepare(`
+      INSERT INTO centers(id, center_key, display_name, time_zone, status, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(center_key) DO NOTHING
+    `).bind(center.id, center.key, center.displayName, center.timeZone, center.status, center.createdAt, center.updatedAt);
+  }
+
   async insertIfMissing(center: Center): Promise<void> {
     try {
-      await this.executor.prepare(`
-        INSERT INTO centers(id, center_key, display_name, time_zone, status, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(center_key) DO NOTHING
-      `).bind(center.id, center.key, center.displayName, center.timeZone, center.status, center.createdAt, center.updatedAt).run();
+      await this.prepareInsertIfMissing(center).run();
     } catch (cause) {
       persistenceUnavailable(cause);
     }
