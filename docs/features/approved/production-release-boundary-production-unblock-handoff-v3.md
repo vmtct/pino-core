@@ -47,6 +47,8 @@ No new schema migration is authorized by this handoff. #578 may create only the 
 
 Every new operator must bind exact current merged Core main, require successful exact-main CI, require explicit Founder confirmation, inspect secret names only, and fail closed on missing custody or trust material. Founder password material must originate from authorized external custody and must never be generated and discarded without retrievable custody.
 
+#579 production-secret mutation is authorized only by one newly opened issue in repository `vmtct/pino-core` created by Founder login `vmtct` with the exact title `[GPT] Production runtime secret bootstrap`. Its body must contain exactly one `CORE_SHA: <40-hex>` line equal to current merged `main` and the exact confirmation token `CONFIRM: SET_PRODUCTION_RUNTIME_SECRETS`. The workflow must independently re-resolve repository identity, initiating actor, current `main`, merged-PR provenance, and successful exact-main CI immediately before entering the serialized mutation boundary. Wrong repository, actor, title, missing/duplicate/stale SHA, wrong token, edited/reused unrelated issue semantics, or any mismatch is REJECTED before Cloudflare mutation. Merge permission, CI success, prior staging approval, #579 implementation approval, or a production-release issue do not substitute for this separate production-configuration authorization event.
+
 ## Lifecycle and time
 
 1. merge this governance re-authorization;
@@ -85,7 +87,7 @@ Missing exact-main CI, stale main, missing merged-PR provenance, missing custody
 ## Required tests
 
 - #578: owner-authority reuse, atomic Center + command-receipt + audit winner, same-receipt replay, mismatched-receipt deny, concurrent winner/loser convergence, idempotent existing-Center no-op, exact-main/CI gate, staging-only target, and no production mutation path;
-- #579: fixed workflow concurrency serialization, same-operation retry, different-operation serialization, immediate pre-write re-read, create-if-absent secret handling, partial-run recovery, out-of-band version-drift HOLD, externally-custodied Founder credential requirement, complete production secret inventory, append-only release-provenance receipt, provenance-write failure HOLD/recovery, missing-secret release block, serving-version preservation, and no secret output;
+- #579: exact `vmtct/pino-core` repository + `vmtct` actor + `[GPT] Production runtime secret bootstrap` title + single current `CORE_SHA` + `CONFIRM: SET_PRODUCTION_RUNTIME_SECRETS` authorization, negative wrong-repo/actor/title/token/duplicate-or-stale-SHA cases, fixed workflow concurrency serialization, same-operation retry, different-operation serialization, immediate pre-write re-read, create-if-absent secret handling, partial-run recovery, out-of-band version-drift HOLD, externally-custodied Founder credential requirement, complete production secret inventory, append-only release-provenance receipt, provenance-write failure HOLD/recovery, missing-secret release block, serving-version preservation, and no secret output;
 - full typecheck, runtime-config verification, feature contracts, migration portability, module boundaries, repository verify, and `git diff --check`.
 
 ## Validation commands
