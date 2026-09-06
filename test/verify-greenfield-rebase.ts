@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0080_pinoria_companion_readiness_preprod_hardening.sql");
+assert.equal(migrationNames.at(-1), "0081_pinoria_ward_learner_f2.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -33,7 +33,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0080 and representative upgrade paths through Pinoria Companion readiness hardening, Pinoria Ward F0 hardening, Workforce Staff Duty F1, Pinoria Companion progression F1, Pinoria Ward F0 catalog, Public Web Editorial CMS F0, PINO House child syllabus profiles, Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0081 and representative upgrade paths through Pinoria Ward F2 learner loadout, Pinoria Companion readiness hardening, Pinoria Ward F0 hardening, Workforce Staff Duty F1, Pinoria Companion progression F1, Pinoria Ward F0 catalog, Public Web Editorial CMS F0, PINO House child syllabus profiles, Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
 
 function verifyPinoriaWardF0HardeningUpgrade() {
   const db = new DatabaseSync(":memory:");
