@@ -199,15 +199,15 @@ jobs:
           latest="$(jq -r 'sort_by(.created_on) | last | .id // empty' <<<"$versions")"
           [ "$latest" = "${{ steps.recovery_version.outputs.version_id }}" ] || { echo "Staging latest version drifted before recovery cleanup" >&2; exit 1; }
           tag="founder-recovery-clean-${CORE_SHA:0:12}-${ISSUE_NUMBER}"
-          file="$RUNNER_TEMP/founder-recovery-clean.json"
-          trap 'rm -f "$file"' EXIT
-          jq -n '{PINO_FOUNDER_RECOVERY_PASSWORD:null,PINO_FOUNDER_RECOVERY_REF:null}' > "$file"
-          npx wrangler versions secret bulk "$file" --env staging --tag "$tag" --message "Remove one-shot Founder recovery bindings" >/dev/null
+          npx wrangler versions secret delete PINO_FOUNDER_RECOVERY_PASSWORD --env staging --tag "$tag" --message "Remove one-shot Founder recovery password" >/dev/null
+          npx wrangler versions secret delete PINO_FOUNDER_RECOVERY_REF --env staging --tag "$tag" --message "Remove one-shot Founder recovery ref" >/dev/null
           versions="$(npx wrangler versions list --env staging --json)"
           clean_version="$(jq -r --arg tag "$tag" '[.[] | select(.annotations["workers/tag"] == $tag)] | sort_by(.created_on) | last | .id // empty' <<<"$versions")"
           [ -n "$clean_version" ] || { echo "Cannot resolve recovery cleanup version" >&2; exit 1; }
           latest="$(jq -r 'sort_by(.created_on) | last | .id // empty' <<<"$versions")"
           [ "$latest" = "$clean_version" ] || { echo "Staging latest version drifted during recovery cleanup" >&2; exit 1; }
+          secrets="$(npx wrangler versions secret list --env staging --latest-version --json)"
+          jq -e '[.[]?.name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$secrets" >/dev/null || { echo "Recovery bindings still present after cleanup" >&2; exit 1; }
           npx wrangler versions deploy "${clean_version}@100%" --env staging -y >/dev/null
           echo "clean_version=$clean_version" >> "$GITHUB_OUTPUT"
 

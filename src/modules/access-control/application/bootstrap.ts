@@ -192,16 +192,25 @@ export async function recoverFounderLocalPasswordIfRequested(
   const material = await prepareStaffPasswordMaterial(bootstrap.normalized_email, recoveryPassword, passwordPepper);
   const at = new Date().toISOString();
   const nextVersion = credential.version + 1;
-  await new D1AtomicWriter(db).commit([
-    db.prepare(`UPDATE access_staff_password_credentials SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,failed_attempt_count=0,locked_until=NULL,updated_at=?,version=? WHERE user_id=? AND version=? AND password_hash=?`)
-      .bind(material.passwordHash, material.passwordSalt, material.kdf, material.iterations, at, nextVersion, founderUserId, credential.version, credential.password_hash),
-    db.prepare(`UPDATE access_staff_password_credentials SET pepper_version=2 WHERE user_id=? AND NOT EXISTS (SELECT 1 FROM access_staff_password_credentials WHERE user_id=? AND version=? AND password_hash=?)`)
-      .bind(founderUserId, founderUserId, nextVersion, material.passwordHash),
-    db.prepare(`UPDATE access_staff_sessions SET revoked_at=?,revocation_reason='Founder password recovery',version=version+1 WHERE user_id=? AND revoked_at IS NULL`)
-      .bind(at, founderUserId),
-    new AuditRepository(db).prepareAppend(createAuditEvent(context, "ACCESS_FOUNDER_PASSWORD_RECOVERED", "access_user", founderUserId,
-      { recoveryRef: normalizedRef, authenticationMethod: "LOCAL_PASSWORD" }, { type: "system", id: null }, at)),
-  ]);
+  try {
+    await new D1AtomicWriter(db).commit([
+      db.prepare(`UPDATE access_staff_password_credentials SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,failed_attempt_count=0,locked_until=NULL,updated_at=?,version=? WHERE user_id=? AND version=? AND password_hash=? AND NOT EXISTS (SELECT 1 FROM audit_events WHERE action='ACCESS_FOUNDER_PASSWORD_RECOVERED' AND json_extract(payload_json,'$.recoveryRef')=?)`)
+        .bind(material.passwordHash, material.passwordSalt, material.kdf, material.iterations, at, nextVersion, founderUserId, credential.version, credential.password_hash, normalizedRef),
+      db.prepare(`UPDATE access_staff_password_credentials SET pepper_version=2 WHERE user_id=? AND NOT EXISTS (SELECT 1 FROM access_staff_password_credentials WHERE user_id=? AND version=? AND password_hash=?)`)
+        .bind(founderUserId, founderUserId, nextVersion, material.passwordHash),
+      db.prepare(`UPDATE access_staff_sessions SET revoked_at=?,revocation_reason='Founder password recovery',version=version+1 WHERE user_id=? AND revoked_at IS NULL`)
+        .bind(at, founderUserId),
+      new AuditRepository(db).prepareAppend(createAuditEvent(context, "ACCESS_FOUNDER_PASSWORD_RECOVERED", "access_user", founderUserId,
+        { recoveryRef: normalizedRef, authenticationMethod: "LOCAL_PASSWORD" }, { type: "system", id: null }, at)),
+    ]);
+  } catch (cause) {
+    if (String(cause).toLowerCase().includes("pepper_version")) {
+      const raced = await db.prepare(`SELECT 1 present FROM audit_events WHERE action='ACCESS_FOUNDER_PASSWORD_RECOVERED' AND json_extract(payload_json,'$.recoveryRef')=? LIMIT 1`)
+        .bind(normalizedRef).first<{ present: number }>();
+      if (raced) return { recovered: false, founderUserId };
+    }
+    throw cause;
+  }
   return { recovered: true, founderUserId };
 }
 

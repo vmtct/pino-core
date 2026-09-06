@@ -66,6 +66,16 @@ describe("greenfield Founder bootstrap", () => {
     expect(recoveryAudit?.payload_json).toContain(recoveryRef);
     expect(recoveryAudit?.payload_json).not.toContain(recoveryPassword);
 
+    const concurrentRef = "staging-recovery-543-concurrent";
+    const concurrent = await Promise.all(Array.from({ length: 3 }, () => recoverFounderLocalPasswordIfRequested(
+      db, createRequestContext("staging"), { loginIdentifier: founderEmail, password: recoveryPassword },
+      recoveryPassword, concurrentRef, passwordPepper,
+    )));
+    expect(concurrent.filter((result) => result.recovered)).toHaveLength(1);
+    const concurrentAudit = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='ACCESS_FOUNDER_PASSWORD_RECOVERED' AND json_extract(payload_json,'$.recoveryRef')=?`)
+      .bind(concurrentRef).first<{ count: number }>();
+    expect(concurrentAudit?.count).toBe(1);
+
     const role = await db.prepare(`SELECT 1 present FROM access_role_assignments a
       JOIN access_roles r ON r.id=a.role_id
       WHERE a.user_id=? AND r.role_key='founder' AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
