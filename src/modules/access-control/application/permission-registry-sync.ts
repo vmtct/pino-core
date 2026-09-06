@@ -242,11 +242,14 @@ async function applyApprovedMetadataTransition(
     db.prepare(`UPDATE access_permissions SET surface_applicability=?,updated_at=? WHERE permission_key=? AND surface_applicability=? AND domain=? AND display_label=? AND description=? AND access_kind=? AND allowed_scopes_json=? AND contextual_policy IS ?`).bind(
       definition.surfaceApplicability, at, row.permission_key, row.surface_applicability, row.domain, row.display_label, row.description, row.access_kind, row.allowed_scopes_json, row.contextual_policy,
     ),
-    db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`).bind(
+    db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(
       event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,
     ),
   ]);
-  if (Number(results[0]?.meta.changes ?? 0) !== 1) registryConflict(row.permission_key);
+  if (Number(results[0]?.meta.changes ?? 0) === 1) return;
+  const current = await db.prepare(`SELECT permission_key,domain,display_label,description,access_kind,surface_applicability,allowed_scopes_json,contextual_policy FROM access_permissions WHERE permission_key=?`).bind(row.permission_key).first<PermissionRow>();
+  if (current && matches(current, definition)) return;
+  registryConflict(row.permission_key);
 }
 
 function matches(row: PermissionRow, definition: (typeof PERMISSION_REGISTRY)[number]): boolean {

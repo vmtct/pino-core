@@ -1918,7 +1918,10 @@
       "featureId": "production-release-boundary",
       "title": "Production Release Boundary",
       "specPath": "docs/features/approved/production-release-boundary.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/production-release-boundary-runtime-handoff-v1.md",
+        "docs/features/approved/production-release-boundary-preprod-hardening-handoff-v2.md"
+      ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
@@ -1927,8 +1930,8 @@
         "docs/features/approved/production-release-boundary.md",
         "docs/production-release-governance.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
-      "handoffPath": "docs/features/approved/production-release-boundary-runtime-handoff-v1.md",
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": "docs/features/approved/production-release-boundary-preprod-hardening-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {

@@ -1,6 +1,6 @@
 import type { RequestContext } from "../../../app/request-context";
 import { StaffPasswordService } from "../../../modules/access-control/application/staff-password-service";
-import { ensureFounderLocalPasswordBootstrap } from "../../../modules/access-control/application/bootstrap";
+import { ensureFounderLocalPasswordBootstrap, recoverFounderLocalPasswordIfRequested } from "../../../modules/access-control/application/bootstrap";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { boundedObjectBody, exactKeys } from "../bounded-json-body";
@@ -13,6 +13,8 @@ const MAX_AUTH_BODY_BYTES = 4_096;
 type TeamAuthEnv = Pick<Env, "DB" | "STAFF_PASSWORD_PEPPER"> & {
   PINO_BOOTSTRAP_FOUNDER_EMAIL?: string;
   PINO_BOOTSTRAP_FOUNDER_PASSWORD?: string;
+  PINO_FOUNDER_RECOVERY_PASSWORD?: string;
+  PINO_FOUNDER_RECOVERY_REF?: string;
 };
 
 export async function teamAuth(
@@ -34,10 +36,14 @@ export async function teamAuth(
     );
     const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
     exactKeys(body, ["email", "password"]);
-    const result = await service.login(context, {
+    const input = {
       loginIdentifier: boundedString(body.email, 320),
       password: boundedString(body.password, 128, false),
-    });
+    };
+    await recoverFounderLocalPasswordIfRequested(
+      env.DB, context, input, env.PINO_FOUNDER_RECOVERY_PASSWORD, env.PINO_FOUNDER_RECOVERY_REF, env.STAFF_PASSWORD_PEPPER,
+    );
+    const result = await service.login(context, input);
     return json({
       data: {
         token: result.token,

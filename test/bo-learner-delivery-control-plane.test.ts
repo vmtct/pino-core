@@ -1,5 +1,5 @@
 import {env} from "cloudflare:test";
-import {beforeAll,describe,expect,it} from "vitest";
+import {beforeAll,describe,expect,it,vi} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {AccessService} from "../src/modules/access-control/application/access-service";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
@@ -79,8 +79,11 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     await guardianService.create(ctx,{studentId,parentUserId:past.id,relationshipType:"PARENT",isPrimaryGuardian:false,effectiveFrom:"2026-01-01T00:00:00.000Z",effectiveUntilExclusive:"2026-08-01T00:00:00.000Z"});
     await guardianService.create(ctx,{studentId,parentUserId:current.id,relationshipType:"PARENT",isPrimaryGuardian:true,effectiveFrom:"2026-08-01T00:00:00.000Z",effectiveUntilExclusive:"2026-10-01T00:00:00.000Z"});
     await guardianService.create(ctx,{studentId,parentUserId:future.id,relationshipType:"GUARDIAN",isPrimaryGuardian:false,effectiveFrom:"2026-10-01T00:00:00.000Z"});
-    const lifecycle=data<{guardians:Array<{parent:{id:string;contacts:Array<{value:string}>}}>}>(await call(operator,{method:"GET",path:`students/${studentId}/lifecycle`,body:{effectiveAt:"2026-07-01T00:00:00.000Z"}}));
-    expect(lifecycle.guardians).toHaveLength(1);expect(lifecycle.guardians[0]!.parent.id).toBe(current.id);expect(lifecycle.guardians[0]!.parent.contacts.map(contact=>contact.value)).toContain("current@example.com");
+    vi.useFakeTimers();vi.setSystemTime(new Date("2026-09-15T00:00:00.000Z"));
+    try{
+      const lifecycle=data<{guardians:Array<{parent:{id:string;contacts:Array<{value:string}>}}>}>(await call(operator,{method:"GET",path:`students/${studentId}/lifecycle`,body:{effectiveAt:"2026-07-01T00:00:00.000Z"}}));
+      expect(lifecycle.guardians).toHaveLength(1);expect(lifecycle.guardians[0]!.parent.id).toBe(current.id);expect(lifecycle.guardians[0]!.parent.contacts.map(contact=>contact.value)).toContain("current@example.com");
+    }finally{vi.useRealTimers();}
   });
   it("keeps F1B2B and F1C operations explicitly unavailable",async()=>{const operator=await user("deferred",["team.bo.access","bo.operations.view"]);for(const path of ["attendance","visits","first-attendance/promote","open-studio/settlement","open-studio/public-acquisition","member-content/library"])expect((await call(operator,{method:"POST",path})).status).toBe(503);});
 });

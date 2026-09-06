@@ -126,13 +126,15 @@ describe("production-baseline private Access reconciliation", () => {
     expect(response.status).toBe(200);
     expect(await accessSnapshot()).toEqual(before);
   });
-  it("upgrades the approved Pinoria Feed surface metadata transition without opening generic drift", async () => {
+  it("converges concurrent approved Pinoria Feed metadata transitions with exactly one success audit", async () => {
     await db.prepare(`UPDATE access_permissions SET surface_applicability='TOS' WHERE permission_key='pinoria.companion.feed'`).run();
-    await expect(ensurePermissionRegistry(db, createRequestContext("development"))).resolves.toBeUndefined();
+    const before = Number((await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED' AND json_extract(payload_json,'$.mode')='approved-metadata-transition'`).first<{count:number}>())?.count ?? 0);
+    await Promise.all(Array.from({length:3},()=>ensurePermissionRegistry(db, createRequestContext("development"))));
     const row = await db.prepare(`SELECT surface_applicability FROM access_permissions WHERE permission_key='pinoria.companion.feed'`).first<{ surface_applicability:string }>();
     expect(row?.surface_applicability).toBe("BOTH");
-    const audit = await db.prepare(`SELECT payload_json FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED' ORDER BY occurred_at DESC,id DESC LIMIT 1`).first<{ payload_json:string }>();
-    expect(JSON.parse(audit!.payload_json)).toMatchObject({ permissionKey:"pinoria.companion.feed", from:"TOS", to:"BOTH", mode:"approved-metadata-transition" });
+    const audits = await db.prepare(`SELECT payload_json FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED' AND json_extract(payload_json,'$.mode')='approved-metadata-transition' ORDER BY occurred_at,id`).all<{payload_json:string}>();
+    expect(audits.results).toHaveLength(before+1);
+    expect(JSON.parse(audits.results.at(-1)!.payload_json)).toMatchObject({ permissionKey:"pinoria.companion.feed", from:"TOS", to:"BOTH", mode:"approved-metadata-transition" });
   });
 
   it("fails closed on metadata drift and on a claimed revision with missing rows", async () => {

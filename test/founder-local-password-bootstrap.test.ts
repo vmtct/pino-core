@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
-import { ensureFounderLocalPasswordBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensureFounderLocalPasswordBootstrap, recoverFounderLocalPasswordIfRequested } from "../src/modules/access-control/application/bootstrap";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
 
 const db = env.DB;
@@ -35,6 +35,36 @@ describe("greenfield Founder bootstrap", () => {
       externalProvider: "local_password",
       email: founderEmail,
     });
+
+    const recoveryPassword = "Founder-Recovered-2026!";
+    const recoveryRef = "staging-recovery-543-test";
+    await expect(recoverFounderLocalPasswordIfRequested(
+      db, createRequestContext("production"), { loginIdentifier: founderEmail, password: recoveryPassword },
+      recoveryPassword, recoveryRef, passwordPepper,
+    )).rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_CONFIGURATION_UNAVAILABLE", httpStatus: 503 });
+
+    const recovered = await recoverFounderLocalPasswordIfRequested(
+      db, createRequestContext("staging"), { loginIdentifier: founderEmail, password: recoveryPassword },
+      recoveryPassword, recoveryRef, passwordPepper,
+    );
+    expect(recovered).toEqual({ recovered: true, founderUserId: bootstrap.founderUserId });
+    await expect(new StaffPasswordService(db, passwordPepper).resolve(login.token)).rejects.toMatchObject({
+      code: "ACCESS_STAFF_PASSWORD_SESSION_INVALID",
+    });
+    await expect(new StaffPasswordService(db, passwordPepper).login(context, {
+      loginIdentifier: founderEmail, password: founderPassword,
+    })).rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+    const recoveredLogin = await new StaffPasswordService(db, passwordPepper).login(context, {
+      loginIdentifier: founderEmail, password: recoveryPassword,
+    });
+    expect(recoveredLogin.principal.userId).toBe(bootstrap.founderUserId);
+    expect(await recoverFounderLocalPasswordIfRequested(
+      db, createRequestContext("staging"), { loginIdentifier: founderEmail, password: recoveryPassword },
+      recoveryPassword, recoveryRef, passwordPepper,
+    )).toEqual({ recovered: false, founderUserId: bootstrap.founderUserId });
+    const recoveryAudit = await db.prepare(`SELECT payload_json FROM audit_events WHERE action='ACCESS_FOUNDER_PASSWORD_RECOVERED'`).first<{ payload_json: string }>();
+    expect(recoveryAudit?.payload_json).toContain(recoveryRef);
+    expect(recoveryAudit?.payload_json).not.toContain(recoveryPassword);
 
     const role = await db.prepare(`SELECT 1 present FROM access_role_assignments a
       JOIN access_roles r ON r.id=a.role_id

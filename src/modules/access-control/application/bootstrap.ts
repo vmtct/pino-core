@@ -155,6 +155,57 @@ export async function ensureFounderLocalPasswordBootstrap(
   }
   return bootstrap;
 }
+
+export interface FounderPasswordRecoveryResult {
+  recovered: boolean;
+  founderUserId: CanonicalId<"access_user"> | null;
+}
+
+
+export async function recoverFounderLocalPasswordIfRequested(
+  db: D1Database,
+  context: RequestContext,
+  input: { loginIdentifier: string; password: string },
+  recoveryPassword: string | undefined,
+  recoveryRef: string | undefined,
+  passwordPepper: string | undefined,
+): Promise<FounderPasswordRecoveryResult> {
+  if (!recoveryPassword && !recoveryRef) return { recovered: false, founderUserId: null };
+  if (context.environment !== "staging" || !recoveryPassword || !recoveryRef || !passwordPepper) {
+    throw new DomainError({ code: ErrorCode.AccessStaffPasswordConfigurationUnavailable, message: "Founder password recovery is unavailable", category: "infrastructure", httpStatus: 503 });
+  }
+  const normalizedRef = recoveryRef.trim();
+  if (!/^[A-Za-z0-9._:-]{8,128}$/.test(normalizedRef)) {
+    throw new DomainError({ code: ErrorCode.AccessStaffPasswordConfigurationUnavailable, message: "Founder password recovery reference is invalid", category: "infrastructure", httpStatus: 503 });
+  }
+  const bootstrap = await readBootstrap(db);
+  const founderUserId = bootstrap ? parseCanonicalId<"access_user">(bootstrap.founder_user_id) : null;
+  if (!bootstrap || input.loginIdentifier.trim().toLowerCase() !== bootstrap.normalized_email || input.password !== recoveryPassword) {
+    return { recovered: false, founderUserId };
+  }
+  const consumed = await db.prepare(`SELECT 1 present FROM audit_events WHERE action='ACCESS_FOUNDER_PASSWORD_RECOVERED' AND json_extract(payload_json,'$.recoveryRef')=? LIMIT 1`)
+    .bind(normalizedRef).first<{ present: number }>();
+  if (consumed) return { recovered: false, founderUserId };
+  const credential = await db.prepare(`SELECT version,password_hash FROM access_staff_password_credentials WHERE user_id=?`)
+    .bind(founderUserId).first<{ version: number; password_hash: string }>();
+  if (!credential) return { recovered: false, founderUserId };
+  const material = await prepareStaffPasswordMaterial(bootstrap.normalized_email, recoveryPassword, passwordPepper);
+  const at = new Date().toISOString();
+  const nextVersion = credential.version + 1;
+  await new D1AtomicWriter(db).commit([
+    db.prepare(`UPDATE access_staff_password_credentials SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,failed_attempt_count=0,locked_until=NULL,updated_at=?,version=? WHERE user_id=? AND version=? AND password_hash=?`)
+      .bind(material.passwordHash, material.passwordSalt, material.kdf, material.iterations, at, nextVersion, founderUserId, credential.version, credential.password_hash),
+    db.prepare(`UPDATE access_staff_password_credentials SET pepper_version=2 WHERE user_id=? AND NOT EXISTS (SELECT 1 FROM access_staff_password_credentials WHERE user_id=? AND version=? AND password_hash=?)`)
+      .bind(founderUserId, founderUserId, nextVersion, material.passwordHash),
+    db.prepare(`UPDATE access_staff_sessions SET revoked_at=?,revocation_reason='Founder password recovery',version=version+1 WHERE user_id=? AND revoked_at IS NULL`)
+      .bind(at, founderUserId),
+    new AuditRepository(db).prepareAppend(createAuditEvent(context, "ACCESS_FOUNDER_PASSWORD_RECOVERED", "access_user", founderUserId,
+      { recoveryRef: normalizedRef, authenticationMethod: "LOCAL_PASSWORD" }, { type: "system", id: null }, at)),
+  ]);
+  return { recovered: true, founderUserId };
+}
+
+
 async function readBootstrap(db: D1Database): Promise<BootstrapRow | null> {
   return db.prepare(`
     SELECT founder_user_id, founder_role_id, normalized_email

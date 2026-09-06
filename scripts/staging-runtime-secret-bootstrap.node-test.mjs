@@ -65,3 +65,41 @@ test("runbook records non-leaking Center-agent handoff and no implicit rotation"
   assert.match(text, /GitHub Actions source secret `PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN`/);
   assert.match(text, /through stdin without printing it/);
 });
+
+test("Founder bootstrap uses governed recoverable custody instead of discarded random password", async () => {
+  const text = await readFile(".github/workflows/staging-founder-auth-secret-bootstrap.yml", "utf8");
+  assert.match(text, /secrets\.STAGING_FOUNDER_RECOVERY_PASSWORD/);
+  assert.match(text, /STAGING_FOUNDER_RECOVERY_PASSWORD custody secret unavailable or invalid/);
+  assert.doesNotMatch(text, /Pino-Staging-\$\(openssl rand/);
+  assert.doesNotMatch(text, /versions secret .*--env production/);
+});
+
+test("Founder recovery operator is exact-main, staging-only, one-shot, and proves Team login before cleanup", async () => {
+  const text = await readFile(".github/workflows/staging-founder-auth-recovery.yml", "utf8");
+  assert.match(text, /RESET_STAGING_FOUNDER_PASSWORD/);
+  assert.match(text, /RECOVERY_REF/);
+  assert.match(text, /git\/ref\/heads\/main/);
+  assert.match(text, /actions\/workflows\/ci\.yml\/runs/);
+  assert.match(text, /PINO_FOUNDER_RECOVERY_PASSWORD/);
+  assert.match(text, /PINO_FOUNDER_RECOVERY_REF/);
+  assert.match(text, /TEAM_STAGING_URL.*pino-team-os-staging/);
+  assert.match(text, /ACCESS_FOUNDER_PASSWORD_RECOVERED/);
+  assert.match(text, /PINO_FOUNDER_RECOVERY_PASSWORD:null/);
+  assert.match(text, /PINO_FOUNDER_RECOVERY_REF:null/);
+  assert.match(text, /old_version/);
+  assert.match(text, /versions upload --env staging.*Founder recovery base/);
+  assert.match(text, /Staging latest version drifted after exact reviewed recovery-base upload/);
+  assert.match(text, /Staging latest version drifted before recovery cleanup/);
+  assert.match(text, /Staging latest version drifted during recovery cleanup/);
+  assert.match(text, /versions deploy.*--env staging/);
+  assert.doesNotMatch(text, /--env production/);
+});
+
+test("runbook defines retrievable Founder custody and bounded recovery proof", async () => {
+  const text = await readFile("docs/staging-integration-runbook.md", "utf8");
+  assert.match(text, /authorized external custody/);
+  assert.match(text, /staging-founder-auth-recovery\.yml/);
+  assert.match(text, /exactly one `ACCESS_FOUNDER_PASSWORD_RECOVERED` audit event/);
+  assert.match(text, /removes the recovery bindings from the active serving version/);
+  assert.match(text, /never the password/);
+});

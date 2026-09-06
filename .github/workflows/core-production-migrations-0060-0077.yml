@@ -92,9 +92,6 @@ jobs:
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT 'pinoria_wearable_items' table_name,count(*) row_count FROM pinoria_wearable_items UNION ALL SELECT 'pinoria_competency_credentials',count(*) FROM pinoria_competency_credentials UNION ALL SELECT 'pinoria_companion_feed_events',count(*) FROM pinoria_companion_feed_events UNION ALL SELECT 'pinoria_companion_progression',count(*) FROM pinoria_companion_progression UNION ALL SELECT 'pinoria_companion_materialization_events',count(*) FROM pinoria_companion_materialization_events ORDER BY table_name" --json > "$RUNNER_TEMP/preflight-preservation.json" || fail_safe "Cannot capture pre-migration preservation counts."
           state="$(jq -r '.state' <<<"$verdict")"
           echo "state=$state" >> "$GITHUB_OUTPUT"
-          if [ "$state" = "ALREADY_COMPLETE" ]; then
-            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0060_0077: **PASS**\n\nProduction ledger is already complete through exact 0077. No mutation was required."
-          fi
 
       - name: Re-read main and production state immediately before mutation
         if: steps.preflight.outputs.state == 'READY'
@@ -133,7 +130,7 @@ jobs:
           npx wrangler d1 migrations apply "$PROD_DB" --config "$wave_dir/wrangler.jsonc" --env production --remote
 
       - name: Postflight production ledger and database invariants
-        if: steps.preflight.outputs.state == 'READY'
+        if: steps.preflight.outputs.state == 'READY' || steps.preflight.outputs.state == 'ALREADY_COMPLETE'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
@@ -150,9 +147,16 @@ jobs:
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT 'pinoria_wearable_items' table_name,count(*) row_count FROM pinoria_wearable_items UNION ALL SELECT 'pinoria_competency_credentials',count(*) FROM pinoria_competency_credentials UNION ALL SELECT 'pinoria_companion_feed_events',count(*) FROM pinoria_companion_feed_events UNION ALL SELECT 'pinoria_companion_progression',count(*) FROM pinoria_companion_progression UNION ALL SELECT 'pinoria_companion_materialization_events',count(*) FROM pinoria_companion_materialization_events ORDER BY table_name" --json > "$RUNNER_TEMP/postflight-preservation.json" || fail_safe "Cannot capture post-migration preservation counts."
           pre_counts="$(jq -c '[.[] | (.results // .result[0].results // [])[] | {table_name,row_count}] | sort_by(.table_name)' "$RUNNER_TEMP/preflight-preservation.json")"
           post_counts="$(jq -c '[.[] | (.results // .result[0].results // [])[] | {table_name,row_count}] | sort_by(.table_name)' "$RUNNER_TEMP/postflight-preservation.json")"
-          [ "$pre_counts" = "$post_counts" ] || fail_safe "Load-bearing table rebuild row counts changed unexpectedly. Before: $pre_counts After: $post_counts"
+          state="${{ steps.preflight.outputs.state }}"
+          if [ "$state" = "READY" ]; then
+            [ "$pre_counts" = "$post_counts" ] || fail_safe "Load-bearing table rebuild row counts changed unexpectedly. Before: $pre_counts After: $post_counts"
+          fi
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/fk.json" || fail_safe "Foreign-key verification could not run."
           jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/fk.json" >/dev/null || fail_safe "PRAGMA foreign_key_check reported violations."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name FROM sqlite_master WHERE (type='table' AND name IN ('pinoria_wearable_items','pinoria_competency_credentials','pinoria_companion_feed_events','pinoria_companion_progression','pinoria_companion_materialization_events')) OR (type='trigger' AND name='pinoria_companion_ready_snapshot_guard') ORDER BY type,name" --json > "$RUNNER_TEMP/schema-integrity.json" || fail_safe "Critical 0077 schema verification could not run."
+          schema_count="$(jq '[.[] | (.results // .result[0].results // [])[]] | length' "$RUNNER_TEMP/schema-integrity.json")"
+          [ "$schema_count" -eq 6 ] || fail_safe "Critical 0077 schema objects are incomplete (found ${schema_count}/6)."
           main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail_safe "Cannot resolve final main HEAD."
-          [ "$main_sha" = "$CORE_SHA" ] || fail_safe "Main changed during migration execution; schema completed, but release train must re-evaluate runtime composition."
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0060_0077: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Migration baseline: exact 0059\n- Applied reviewed chain: 0060 through 0077\n- Final ledger head: exact 0077\n- Foreign-key check: PASS\n- Runtime deploy/routes/domains/application-data mutation: not authorized by this operator\n\nProduction Train retains runtime release authorization."
+          [ "$main_sha" = "$CORE_SHA" ] || fail_safe "Main changed during migration verification; release train must re-evaluate runtime composition."
+          if [ "$state" = "ALREADY_COMPLETE" ]; then wave="already complete; no migration mutation performed"; else wave="0060 through 0077 applied from exact 0059 baseline"; fi
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0060_0077: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Migration wave: ${wave}\n- Complete canonical ledger: PASS\n- Final ledger head: exact 0077\n- Critical 0077 schema objects: PASS\n- Foreign-key check: PASS\n- Runtime deploy/routes/domains/application-data mutation: not authorized by this operator\n\nProduction Train retains runtime release authorization."

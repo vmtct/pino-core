@@ -3,6 +3,9 @@ import path from 'node:path';
 
 export const START = 60;
 export const END = 77;
+const MIGRATIONS_DIR = new URL('../migrations/', import.meta.url);
+export const EXPECTED_BASELINE_FILENAMES = fs.readdirSync(MIGRATIONS_DIR).filter((name) => /^\d{4}_.+\.sql$/.test(name) && Number(name.slice(0, 4)) <= 59).sort();
+if (EXPECTED_BASELINE_FILENAMES.at(-1) !== '0059_workforce_staff_pin_rotation.sql') throw new Error('Canonical migration baseline must end at 0059');
 export const EXPECTED_FILENAMES = [
   '0060_toppi_session_attendance_settlement.sql',
   '0061_shared_learning_syllabus_catalog.sql',
@@ -49,25 +52,52 @@ export function normalizeLedgerRows(payload) {
   return names;
 }
 
-export function classifyProductionLedger(appliedNames) {
-  const applied = new Set(appliedNames);
-  const later = appliedNames.filter((name) => /^\d{4}_/.test(name) && Number(name.slice(0, 4)) > END);
-  if (later.length) throw new Error(`Unexpected production migrations exist after 0077: ${later.join(', ')}`);
-  const head59 = applied.has('0059_workforce_staff_pin_rotation.sql');
-  const wave = EXPECTED_FILENAMES.filter((name) => applied.has(name));
-  if (wave.length === EXPECTED_FILENAMES.length) return { state: 'ALREADY_COMPLETE', head: '0077' };
-  if (!head59 || wave.length !== 0) {
-    throw new Error(`Production migration head is not the required exact 0059 baseline and is not complete through 0077 (waveApplied=${wave.length}).`);
+function assertNoDuplicateLedgerNames(appliedNames) {
+  const seen = new Set();
+  const duplicates = new Set();
+  for (const name of appliedNames) {
+    if (seen.has(name)) duplicates.add(name);
+    seen.add(name);
   }
-  return { state: 'READY', head: '0059' };
+  if (duplicates.size) throw new Error(`Duplicate production migration names detected: ${[...duplicates].sort().join(', ')}`);
+}
+
+function assertExactLedger(appliedNames, expected, label) {
+  assertNoDuplicateLedgerNames(appliedNames);
+  const expectedSet = new Set(expected);
+  const actualSet = new Set(appliedNames);
+  const missing = expected.filter((name) => !actualSet.has(name));
+  const unexpected = appliedNames.filter((name) => !expectedSet.has(name));
+  if (missing.length || unexpected.length || appliedNames.length !== expected.length) {
+    throw new Error(`${label} migration ledger is not canonical (missing=${missing.join(', ') || 'none'}; unexpected=${unexpected.join(', ') || 'none'}).`);
+  }
+  for (let index = 0; index < expected.length; index += 1) {
+    if (appliedNames[index] !== expected[index]) throw new Error(`${label} migration ledger order is not canonical at index ${index}: expected ${expected[index]}, got ${appliedNames[index]}.`);
+  }
+}
+
+export function classifyProductionLedger(appliedNames) {
+  assertNoDuplicateLedgerNames(appliedNames);
+  const baselineAndWave = [...EXPECTED_BASELINE_FILENAMES, ...EXPECTED_FILENAMES];
+  const waveNames = appliedNames.filter((name) => {
+    const match = /^(\d{4})_/.exec(name);
+    if (!match) return false;
+    const number = Number(match[1]);
+    return number >= START && number <= END;
+  });
+  if (waveNames.length === 0) {
+    assertExactLedger(appliedNames, EXPECTED_BASELINE_FILENAMES, 'Production baseline');
+    return { state: 'READY', head: '0059' };
+  }
+  if (waveNames.length === EXPECTED_FILENAMES.length) {
+    assertExactLedger(appliedNames, baselineAndWave, 'Completed production');
+    return { state: 'ALREADY_COMPLETE', head: '0077' };
+  }
+  throw new Error(`Production migration wave is partial or non-canonical (waveApplied=${waveNames.length}).`);
 }
 
 export function verifyPostflight(appliedNames) {
-  const applied = new Set(appliedNames);
-  const missing = EXPECTED_FILENAMES.filter((name) => !applied.has(name));
-  if (missing.length) throw new Error(`Postflight migration ledger missing: ${missing.join(', ')}`);
-  const later = appliedNames.filter((name) => /^\d{4}_/.test(name) && Number(name.slice(0, 4)) > END);
-  if (later.length) throw new Error(`Postflight found migrations after 0077: ${later.join(', ')}`);
+  assertExactLedger(appliedNames, [...EXPECTED_BASELINE_FILENAMES, ...EXPECTED_FILENAMES], 'Postflight');
   return { state: 'PASS', head: '0077' };
 }
 
