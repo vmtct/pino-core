@@ -1997,7 +1997,17 @@
       ],
       "featureCode": "PLT-RELEASE",
       "domain": "PLATFORM",
-      "featureKind": "GOVERNANCE"
+      "featureKind": "GOVERNANCE",
+      "releasePolicy": {
+        "riskClass": "C",
+        "riskSignals": [
+          "DATABASE_OR_DATA_MIGRATION",
+          "AUTHN_OR_AUTHZ",
+          "CROSS_RUNTIME",
+          "EXTERNAL_INTEGRATION"
+        ],
+        "rationale": "#578/#579 govern staging D1 bootstrap, production authentication/cryptographic secret readiness, Cloudflare runtime configuration, and composed Core/Team release verification; canonical Class C FULL_E2E staging and production preflight/promotion/rollback/smoke evidence are mandatory."
+      }
     },
     {
       "featureCode": "PNR-WISH",

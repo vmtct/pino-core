@@ -96,6 +96,12 @@ Missing exact-main CI, stale main, missing merged-PR provenance, invalid #578/#5
 
 Run focused operator tests first, then `npm run types`, `npm run typecheck`, `npm run verify:runtime-config`, clean-env `npm run verify:feature-contracts`, `npm run verify:migrations:portable`, `npm run verify:module-boundaries`, clean-env full `npm run verify`, and `git diff --check`.
 
+## Release risk classification
+
+**Class C / HIGH** under `PLT-RELEASE`. This bounded production-unblock slice carries the canonical `DATABASE_OR_DATA_MIGRATION`, `AUTHN_OR_AUTHZ`, `CROSS_RUNTIME`, and `EXTERNAL_INTEGRATION` signals: it authorizes a governed staging D1 Center bootstrap path, production credential/cryptographic-secret readiness, Cloudflare Worker secret configuration, and exact composed Core/Team release verification. The required staging mode is `FULL_E2E`.
+
+Before any production promotion, Production Train must collect the Class C evidence set from `docs/release-risk-policy.json`: `EXACT_ARTIFACT`, `CI_PASS`, `SPEC_CODE_TEST_REVIEW`, `FULL_STAGING_E2E`, `PRODUCTION_PREFLIGHT`, `CONTROLLED_PROMOTION`, `PRODUCTION_ROLLBACK_READY`, and `PRODUCTION_SMOKE`. Merge or operator availability does not satisfy these gates. #578 must prove the exact merged Core candidate can materialize the canonical staging Center and preserve its audit/idempotency invariants; #579 must prove required runtime-secret readiness and the Core/Team composed staging journeys without exposing or rotating secret material. Missing any Class C evidence keeps production on HOLD.
+
 ## Rollout and rollback safety
 
 Engineering stops before staging or production mutation. Merge does not authorize execution. Production Train must re-read exact merged main, PRE_PROD ledger, environment bindings, schema state, and active versions immediately before each environment operation. Runtime promotion must preserve a known rollback version.
