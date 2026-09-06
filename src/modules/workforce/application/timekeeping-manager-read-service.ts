@@ -44,6 +44,7 @@ export interface ManagerTimekeepingProjection {
 export interface ManagerTimekeepingPage {
   data: ManagerTimekeepingProjection[];
   nextCursor: string | null;
+  summary: { totalSessions: number; openSessions: number; closedSessions: number };
 }
 
 interface Row {
@@ -108,12 +109,16 @@ export class WorkforceTimekeepingManagerReadService {
       LEFT JOIN workforce_shift_templates st ON st.id=a.shift_template_id
       WHERE ${where.join(" AND ")}
       ORDER BY s.check_in_at DESC,s.id DESC LIMIT ?`;
-    const result = await this.db.prepare(sql).bind(...args, limit + 1).all<Row>();
+    const [result, summary] = await Promise.all([
+      this.db.prepare(sql).bind(...args, limit + 1).all<Row>(),
+      this.db.prepare(`SELECT count(*) total, sum(CASE WHEN s.status='OPEN' THEN 1 ELSE 0 END) open_count, sum(CASE WHEN s.status='CLOSED' THEN 1 ELSE 0 END) closed_count FROM workforce_timekeeping_sessions s WHERE ${where.join(" AND ")}`).bind(...args).first<{ total:number; open_count:number|null; closed_count:number|null }>(),
+    ]);
     const rows = result.results.slice(0, limit);
     const last = rows.at(-1);
     return {
       data: rows.map(mapRow),
       nextCursor: result.results.length > limit && last ? encodeCursor(last.check_in_at, last.id) : null,
+      summary: { totalSessions: Number(summary?.total ?? 0), openSessions: Number(summary?.open_count ?? 0), closedSessions: Number(summary?.closed_count ?? 0) },
     };
   }
 }

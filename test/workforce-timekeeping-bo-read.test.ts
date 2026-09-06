@@ -61,6 +61,7 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     expect(response.status).toBe(200);
     const page = (response.body as { data: { data: Array<Record<string, unknown>>; nextCursor: string | null } }).data;
     expect(page.nextCursor).toBeNull();
+    expect(page.summary).toEqual({ totalSessions: 2, openSessions: 1, closedSessions: 1 });
     expect(page.data.map(row => row.id)).toEqual([openId, closedId]);
     expect(page.data[0]).toMatchObject({
       id: openId, staff: { id: staffId, displayLabel: "Manager Read Staff" }, centerId,
