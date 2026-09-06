@@ -59,6 +59,7 @@ test("runbook records non-leaking Center-agent handoff and no implicit rotation"
   const text = await readFile("docs/staging-integration-runbook.md", "utf8");
   assert.match(text, /PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN/);
   assert.match(text, /PINO_CENTER_NETWORK_AGENT_TOKEN/);
+  assert.match(text, /CENTER_NETWORK_AGENT_CENTER_KEY/);
   assert.match(text, /must not be rotated/);
   assert.match(text, /protected local environment store/);
   assert.match(text, /GitHub Actions source secret `PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN`/);

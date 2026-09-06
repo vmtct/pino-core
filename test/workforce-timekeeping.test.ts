@@ -6,6 +6,7 @@ import { ensureInitialCenter } from "../src/modules/center/application/bootstrap
 import { CenterService } from "../src/modules/center/application/center-service";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { CenterTimeContextAdapter } from "../src/modules/workforce/application/center-time-context-adapter";
+import { CenterNetworkCenterAdapter } from "../src/modules/workforce/application/center-network-center-adapter";
 import type { WorkforceShiftAuthorizer } from "../src/modules/workforce/application/shift-operations-service";
 import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
 import { WorkforceTimekeepingService, type TimekeepingPolicyGate } from "../src/modules/workforce/application/timekeeping-service";
@@ -17,7 +18,9 @@ import { createCanonicalId, isCanonicalId, type CanonicalId } from "../src/platf
 
 const db = env.DB;
 const centerRepository = new D1CenterRepository(db);
-const centerTime = new CenterTimeContextAdapter(new CenterService(centerRepository));
+const centerService = new CenterService(centerRepository);
+const centerTime = new CenterTimeContextAdapter(centerService);
+const centerNetworkCenters = new CenterNetworkCenterAdapter(centerService);
 let centerId: CanonicalId<"center">;
 let otherCenterId: CanonicalId<"center">;
 let staffId: CanonicalId<"staff_member">;
@@ -56,7 +59,7 @@ describe("Workforce timekeeping", () => {
     policyAllowed = true;
     policyThrows = false;
     policyCalls = [];
-    service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db)));
+    service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters));
   });
 
   it("creates an assigned UUIDv7 OPEN session with UTC instant and Center-local work_date", async () => {
@@ -182,7 +185,7 @@ describe("Workforce timekeeping", () => {
   });
 
   it("does not enforce network presence before policy enables it", async () => {
-    const network = new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db));
+    const network = new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters);
     const preEnforcement = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, network);
     const session = await preEnforcement.checkInSelf({ ...context(), serverObservedIp: "203.0.113.99" }, principal, centerId, await activeAssignment());
     expect(session.status).toBe("OPEN");
@@ -191,7 +194,7 @@ describe("Workforce timekeeping", () => {
   });
 
   it("replaces forged client centerNetwork evidence with server-verified network proof", async () => {
-    const network = new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db));
+    const network = new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters);
     await network.recordHeartbeat({ centerId, serverObservedIp: "203.0.113.44", now: now.toISOString() });
     const requestContext = { ...context(), serverObservedIp: "203.0.113.44", policyEvidence: { centerNetwork: { forged: true }, device: "tos" } };
     await service.checkInSelf(requestContext, principal, centerId, await activeAssignment());
