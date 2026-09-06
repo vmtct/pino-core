@@ -1965,7 +1965,8 @@
       "specPath": "docs/features/approved/production-release-boundary.md",
       "supplementalPaths": [
         "docs/features/approved/production-release-boundary-runtime-handoff-v1.md",
-        "docs/features/approved/production-release-boundary-preprod-hardening-handoff-v2.md"
+        "docs/features/approved/production-release-boundary-preprod-hardening-handoff-v2.md",
+        "docs/governance/approvals/plt-release-production-unblock-founder-approval-2026-09-06.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -1973,7 +1974,8 @@
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/production-release-boundary.md",
-        "docs/production-release-governance.md"
+        "docs/production-release-governance.md",
+        "docs/governance/evidence/plt-release-founder-approval-580-source.json"
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/production-release-boundary-preprod-hardening-handoff-v2.md",
