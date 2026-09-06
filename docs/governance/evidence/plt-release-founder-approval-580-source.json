@@ -1,0 +1,35 @@
+{
+  "schema": "PINO_FOUNDER_APPROVAL_SOURCE_V1",
+  "captured_at": "2026-09-06T14:18:05Z",
+  "repository": "vmtct/pino-core",
+  "issue": {
+    "id": "I_kwDOT3MJa88AAAABP7q6Ww",
+    "number": 580,
+    "title": "Founder: reauthorize PLT-RELEASE implementation for production unblock #578/#579",
+    "body": "Founder approval in Production Train authorizes a bounded PLT-RELEASE implementation reopen for Core #578 (governed staging initial Center bootstrap operator) and Core #579 (governed production secret bootstrap/release gate). Re-open must be encoded through canonical feature registry/handoff/epoch, then exact-head verified and independently audited before merge. No staging or production mutation is authorized by this governance packet.",
+    "createdAt": "2026-09-06T09:33:32Z",
+    "updatedAt": "2026-09-06T09:33:32Z",
+    "lastEditedAt": null,
+    "author": {
+      "login": "vmtct"
+    },
+    "editor": null,
+    "url": "https://github.com/vmtct/pino-core/issues/580",
+    "state": "OPEN"
+  },
+  "issue_integrity": {
+    "title_sha256": "c1a5a9fc5f310fc7c446182b367c504c268abc7771b7da6b439f3a9a752293c6",
+    "body_sha256": "d0990e4cd3b5e05757d7ec7d044a5841f2c3cab4780cac9c1f9c5a94b876ebfa",
+    "edit_or_rename_events": [],
+    "never_edited_at_capture": true
+  },
+  "canonicalization_pr": {
+    "number": 582,
+    "author": "vmtct",
+    "merged_by": "vmtct",
+    "merged_at": "2026-09-06T13:25:39Z",
+    "merge_sha": "c382323dd04e11e1eb7ec3b8a127aa8dd2ab5fb0",
+    "head_sha": "a62be2edc9357a902d28751f2b12ffd19cb90307",
+    "state": "MERGED"
+  }
+}
