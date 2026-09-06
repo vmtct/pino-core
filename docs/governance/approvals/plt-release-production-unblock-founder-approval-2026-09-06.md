@@ -1,5 +1,8 @@
 ---
 title: PLT-RELEASE Production Unblock Founder Approval Record
+document_type: FOUNDER_APPROVAL_EVIDENCE
+spec_status: APPROVED
+canonical_repo: pino-core
 date: 2026-09-06
 authority: Founder approval evidence for bounded PLT-RELEASE production-unblock implementation; no environment mutation authority
 feature_code: PLT-RELEASE
