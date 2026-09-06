@@ -23,7 +23,7 @@ import type { PinerHandoffIssuance, PinerHandoffRedemption } from "./modules/ide
 import { StaffPasswordService } from "./modules/access-control/application/staff-password-service";
 import { AccessService } from "./modules/access-control/application/access-service";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "./modules/access-control/domain/types";
-import { ensureFounderLocalPasswordBootstrap } from "./modules/access-control/application/bootstrap";
+import { ensureFounderLocalPasswordBootstrap, recoverFounderLocalPasswordIfRequested } from "./modules/access-control/application/bootstrap";
 import { PinoriaPlsLedgerService } from "./modules/pinoria/application/pinoria-pls-ledger-service";
 import { executeCenterNetworkHeartbeat, type CenterNetworkHeartbeatRequest, type CenterNetworkHeartbeatResponse } from "./transport/workforce/center-network-presence-transport";
 import { executeWorkforceTrainingRequest, executeWorkforceTrainingPasswordRequest, type WorkforceTrainingRequest, type WorkforceTrainingResponse } from "./transport/workforce/workforce-training-transport";
@@ -117,9 +117,11 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
   }
   async login(input:{email:string;password:string}){
     const context=createRequestContext(this.env.APP_ENV);
-    const config=this.env as Env & {PINO_BOOTSTRAP_FOUNDER_EMAIL?:string;PINO_BOOTSTRAP_FOUNDER_PASSWORD?:string};
+    const config=this.env as Env & {PINO_BOOTSTRAP_FOUNDER_EMAIL?:string;PINO_BOOTSTRAP_FOUNDER_PASSWORD?:string;PINO_FOUNDER_RECOVERY_PASSWORD?:string;PINO_FOUNDER_RECOVERY_REF?:string};
     await ensureFounderLocalPasswordBootstrap(this.env.DB,context,config.PINO_BOOTSTRAP_FOUNDER_EMAIL,config.PINO_BOOTSTRAP_FOUNDER_PASSWORD,this.env.STAFF_PASSWORD_PEPPER);
-    const result=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").login(context,{loginIdentifier:input.email,password:input.password});
+    const loginInput={loginIdentifier:input.email,password:input.password};
+    await recoverFounderLocalPasswordIfRequested(this.env.DB,context,loginInput,config.PINO_FOUNDER_RECOVERY_PASSWORD,config.PINO_FOUNDER_RECOVERY_REF,this.env.STAFF_PASSWORD_PEPPER);
+    const result=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").login(context,loginInput);
     return {token:result.token,expiresAt:result.expiresAt,userId:result.principal.userId,staffMemberId:result.principal.staffMemberId,email:result.principal.email};
   }
   async status(token:string){const principal=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").resolve(token);return {userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email};}
