@@ -3,13 +3,18 @@ title: Staff Pinoria Identity & Presence Runtime Handoff v1
 feature_id: pinoria-staff-identity-presence
 document_type: IMPLEMENTATION_HANDOFF
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 parent_spec: docs/features/approved/pinoria-staff-identity-presence.md
 ---
 
 # PNR-SELF Runtime Handoff v1
+
+## Current implementation state
+`F0-STAFF-IDENTITY` has an Engineering candidate that materializes neutral `Person`, explicit StudentProfile/StaffMember relationships, one `PinoriaSelf` per Person, and learner-character compatibility anchoring. The family remains `PARTIAL / IMPLEMENTING`; F2/F3/F1/F4/F5 are not implied complete.
+
+F0 uses migration slot `0086` in its Engineering branch after inspecting the live global queue: current main through 0080; WFM-EXC 0081; WFM-TIME correction 0082; and three stale queued migration packets that Merge Tower must serialize ahead of F0. `0086` is therefore a dependency-order reservation, not permission to bypass Merge Tower migration reconciliation. If the queue changes before merge, Merge Tower must renumber this migration and refresh the schema epoch rather than creating a second identity substrate.
 
 ## Purpose
 Implement Staff participation in the same canonical Pinoria identity and House-presence world as learners and other Person roles, while preserving Workforce and Participation as source-domain authorities.
