@@ -63,7 +63,7 @@ export class PinoriaWardSessionService{
     const visit=await this.openVisit(input.studentProfileId,input.centerId);if(!visit||visit.id!==row.visit_id)unavailable();
     const wardrobe=new PinoriaWardrobeService(this.db,this.clock),current=await wardrobe.projection(input.studentProfileId);if(!current||current.version!==row.loadout_version_before)stale();
     const candidate=await this.candidate(input.variantId);if(!candidate||!await this.ownsActive(input.studentProfileId,input.variantId))invalidCandidate();
-    const nextSlots={...current.slots,[candidate.slot]:input.variantId} as PinoriaWardrobeSlotSelection;
+    const nextSlots={...current.slots,[candidate.slot]:input.variantId};
     const loadoutEvidence={idempotencyKeyHash:await sha256(`${SELECT_SCOPE}\nloadout\n${input.idempotencyKeyHash}`),requestFingerprint:await sha256(`${SELECT_SCOPE}\nloadout\n${input.requestFingerprint}`)};
     const prepared=await wardrobe.prepareApply(context,{...loadoutEvidence,studentProfileId:input.studentProfileId,expectedVersion:current.version,slots:nextSlots,appliedByUserId:input.selectedByUserId});
     const at=this.clock().toISOString(),event=createAuditEvent(context,"PINORIA_WARD_SESSION_SELECTED","pinoria_ward_session_candidate_set",input.candidateSetId,{visitId:visit.id,studentProfileId:input.studentProfileId,centerId:input.centerId,selectedVariantId:input.variantId,slot:candidate.slot,loadoutVersionBefore:current.version,loadoutVersionAfter:prepared.result.version},undefined,at);
