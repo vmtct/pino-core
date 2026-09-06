@@ -2,7 +2,7 @@
 
 > Generated from `docs/features/feature-registry.json`. Do not edit by hand.
 
-Governance version: **2026-09-06-v1**
+Governance version: **2026-09-07-v1**
 
 | Code | Domain | Kind | Feature | Spec | Implementation | Readiness | Handoff | Scope relations |
 |---|---|---|---|---|---|---|---|---|
@@ -37,7 +37,7 @@ Governance version: **2026-09-06-v1**
 | `PNR-COMP-READY` | PINORIA | PRODUCT_CAPABILITY | `pinoria-companion-materialization-readiness` — Pinoria Companion Progression & Ritual Readiness | [APPROVED](./approved/pinoria-companion-materialization-readiness.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/pinoria-companion-readiness-preprod-hardening-handoff-v2.md) | overlap: PNR-COMP, PNR-COMP-CATALOG |
 | `PNR-HOUSE` | PINORIA | INTEGRATION_SLICE | `pinoria-house-rollout` — Pinoria House Operational Rollout | [APPROVED](./approved/pinoria-house-rollout.md) | IMPLEMENTED | **LOCAL_INTEGRATED** | [READY_FOR_IMPLEMENTATION](./approved/pinoria-house-rollout-runtime-handoff-v1.md) | overlap: PNR-ACT, PNR-HOUSE-VIS, PNR-SELF |
 | `PNR-HOUSE-VIS` | PINORIA | EXPERIENCE_SLICE | `pinoria-house-presence-experience` — Pinoria House Presence Experience | [APPROVED](./approved/pinoria-house-presence-experience.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/pinoria-house-presence-experience-runtime-handoff-v1.md) | overlap: PNR-HOUSE |
-| `PNR-SELF` | PINORIA | INTEGRATION_SLICE | `pinoria-staff-identity-presence` — Staff Pinoria Identity & Presence | [APPROVED](./approved/pinoria-staff-identity-presence.md) | NOT_STARTED | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/pinoria-staff-identity-presence-runtime-handoff-v1.md) | overlap: PNR-HOUSE, PNR-WARD |
+| `PNR-SELF` | PINORIA | INTEGRATION_SLICE | `pinoria-staff-identity-presence` — Staff Pinoria Identity & Presence | [APPROVED](./approved/pinoria-staff-identity-presence.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/pinoria-staff-identity-presence-runtime-handoff-v1.md) | overlap: PNR-HOUSE, PNR-WARD |
 | `PNR-WARD` | PINORIA | PRODUCT_CAPABILITY | `pinoria-wardrobe-loadout` — Pinoria Wardrobe & Loadout | [APPROVED](./approved/pinoria-wardrobe-loadout.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/pinoria-wardrobe-loadout-runtime-handoff-v1.md) | overlap: PNR-WISH, PNR-SELF |
 | `PNR-WISH` | PINORIA | PRODUCT_CAPABILITY | `pinoria-wish-management` — Pinoria Wish Management | [APPROVED](./approved/pinoria-wish-management.md) | PARTIAL | **READY_FOR_IMPLEMENTATION** | [READY_FOR_IMPLEMENTATION](./approved/pinoria-wish-management-runtime-handoff-v2.md) | overlap: PNR-WARD |
 | `PSP-ART-SYL` | PINER_SPACE | PRODUCT_CAPABILITY | `art-syllabus-content` — Art Syllabus Content | [APPROVED](./approved/art-syllabus-content.md) | PARTIAL | **IMPLEMENTING** | [READY_FOR_IMPLEMENTATION](./approved/art-syllabus-content-runtime-handoff-v1.md) | child of PLT-SYLLABUS |
