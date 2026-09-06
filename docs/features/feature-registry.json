@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-09-01-v3",
+  "governanceVersion": "2026-09-06-v1",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -1447,7 +1447,8 @@
       "featureKind": "INTEGRATION_SLICE",
       "overlapsWithFeatureIds": [
         "pinoria-activity-management",
-        "pinoria-house-presence-experience"
+        "pinoria-house-presence-experience",
+        "pinoria-staff-identity-presence"
       ],
       "scopeNote": "Integration/rollout slice for the daily Pinoria operational loop. It composes existing capabilities and does not own their domain semantics."
     },
@@ -1486,6 +1487,49 @@
       "scopeNote": "Presentation/runtime slice only: arrival, ambient layered House, movement mesh, and departure. PNR-HOUSE remains canonical presence authority."
     },
     {
+      "featureId": "pinoria-staff-identity-presence",
+      "title": "Staff Pinoria Identity & Presence",
+      "specPath": "docs/features/approved/pinoria-staff-identity-presence.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-staff-identity-presence.md",
+        "docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/pinoria-staff-identity-presence-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "workforce-timekeeping",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PNR-SELF",
+      "domain": "PINORIA",
+      "featureKind": "INTEGRATION_SLICE",
+      "overlapsWithFeatureIds": [
+        "pinoria-house-rollout",
+        "pinoria-wardrobe-loadout"
+      ],
+      "scopeNote": "Integrates neutral Person/Pinoria Self continuity with Staff Timekeeping presence and the existing House projection. TimekeepingSession and StudentVisit remain source authorities; Team TV remains read-only. Staff Wardrobe reuses PNR-WARD and is a deferred packet dependency."
+    },
+    {
       "featureId": "pinoria-wardrobe-loadout",
       "title": "Pinoria Wardrobe & Loadout",
       "specPath": "docs/features/approved/pinoria-wardrobe-loadout.md",
@@ -1522,7 +1566,8 @@
       "domain": "PINORIA",
       "featureKind": "PRODUCT_CAPABILITY",
       "overlapsWithFeatureIds": [
-        "pinoria-wish-management"
+        "pinoria-wish-management",
+        "pinoria-staff-identity-presence"
       ],
       "scopeNote": "Owns learner wearable possession and the canonical 8-slot visual loadout: HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK, AURA_BACK, AURA_GROUND, PATH_MARK. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned. ACCESSORY remains catalog-owned but outside the 8-slot loadout."
     },
