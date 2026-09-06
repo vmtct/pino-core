@@ -2,7 +2,7 @@ import type { FounderActorContext } from "../../app/request-context";
 import { createFounderRequestContext } from "../../app/request-context";
 import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../modules/wish/application/founder-wish-banner-service";
 import { FounderWishReleasePhaseService, type WishReleaseRole } from "../../modules/wish/application/founder-wish-release-phase-service";
-import { FounderWishCatalogService } from "../../modules/wish/application/founder-wish-catalog-service";
+import { FounderWishCatalogService, type WishWearableProjectionInput } from "../../modules/wish/application/founder-wish-catalog-service";
 import { FounderWishRuleService } from "../../modules/wish/application/founder-wish-rule-service";
 import { FounderPinoriaActivityService, type PinoriaActivityDraftInput } from "../../modules/pinoria/application/founder-pinoria-activity-service";
 import { FounderPinoriaCompanionService, type CompanionSpeciesInput } from "../../modules/pinoria/application/founder-pinoria-companion-service";
@@ -51,6 +51,12 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
     if(method==="POST"&&wardVariant&&!wardVariant[1])return created(await wardCatalog.createVariant(context,wardVariantDraftInput(body)),context.requestId);
     if(method==="PATCH"&&wardVariant?.[1])return ok(await wardCatalog.updateVariant(context,parseCanonicalId<"pinoria_wearable_variant">(wardVariant[1]),requiredInteger(body.expectedVersion),wardVariantEditInput(body)),context.requestId);
     if(method==="GET"&&path==="pinoria/wish/catalog")return ok(await catalog.catalog(),context.requestId);
+    const wishWearableProjection=/^pinoria\/wish\/catalog\/wearables\/([0-9a-f-]{36})\/projection$/.exec(path);
+    if(method==="PATCH"&&wishWearableProjection){
+      const wearableId=parseCanonicalId<"pinoria_wearable_item">(wishWearableProjection[1]!),projection=wishWearableProjectionInput(body);
+      await catalog.configureWearableProjection(context,wearableId,projection);
+      return ok({wearableId,...projection},context.requestId);
+    }
     if((method==="POST"||method==="PATCH")&&/^pinoria\/wish\/catalog\/(wearables|variants)(?:\/[0-9a-f-]{36})?$/.test(path))notFound("Legacy Wish wearable definition mutation is retired; use the canonical Ward catalog");
     const bearer=/^pinoria\/wish\/catalog\/bearers(?:\/([0-9a-f-]{36}))?$/.exec(path);
     if(method==="POST"&&bearer&&!bearer[1])return created(await catalog.createBearer(context,bearerDraftInput(body)),context.requestId);
@@ -113,6 +119,7 @@ function bearerDraftInput(body:Record<string,unknown>){return{key:requiredString
 function bearerEditInput(body:Record<string,unknown>){return{displayName:requiredString(body.displayName),title:requiredString(body.title),loreText:stringField(body.loreText),regionKey:stringField(body.regionKey),heroAssetKey:stringField(body.heroAssetKey),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}
 function setDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),displayName:requiredString(body.displayName),descriptionText:stringField(body.descriptionText),metadata:optionalObject(body.metadata)}}
 function setEditInput(body:Record<string,unknown>){return{bearerId:parseCanonicalId<"pinoria_wish_bearer">(requiredString(body.bearerId)),displayName:requiredString(body.displayName),descriptionText:stringField(body.descriptionText),metadata:optionalObject(body.metadata),status:catalogStatus(body.status)}}
+function wishWearableProjectionInput(body:Record<string,unknown>):WishWearableProjectionInput{const rarity=requiredString(body.rarity);if(rarity!=="COMMON"&&rarity!=="RARE"&&rarity!=="MYTHIC")invalid("Wish wearable rarity is invalid");return{rarity,setId:body.setId==null?null:parseCanonicalId<"pinoria_wearable_set">(requiredString(body.setId))};}
 function ruleDraftInput(body:Record<string,unknown>){return{key:requiredString(body.key),displayName:requiredString(body.displayName),definition:objectBody(body.definition)}}
 function ruleEditInput(body:Record<string,unknown>){return{displayName:requiredString(body.displayName),definition:objectBody(body.definition)}}
 function releasePhaseDraftInput(body:Record<string,unknown>){return{phaseKey:requiredString(body.phaseKey),familyKey:requiredString(body.familyKey),startsAt:requiredString(body.startsAt),endsAt:requiredString(body.endsAt),rulesVersion:requiredString(body.rulesVersion),...(body.maxFeaturedSlots===undefined?{}:{maxFeaturedSlots:requiredInteger(body.maxFeaturedSlots)})};}

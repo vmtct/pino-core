@@ -10,6 +10,8 @@ type Bearer={id:string;key:string;displayName:string;title:string;loreText:strin
 type SetRow={id:string;key:string;bearerId:string;displayName:string;descriptionText:string;metadata:Meta;status:Status;version:number};
 type Wearable={id:string;key:string;displayName:string;slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK";rarity:"COMMON"|"RARE"|"MYTHIC";setId:string|null;metadata:Meta;status:Status;version:number};
 type Variant={id:string;key:string;wearableId:string;displayName:string;metadata:Meta;status:Status;version:number};
+type WardItem={id:string;displayName:string;status:Status;version:number;defaultVariantId:string|null};
+type WardVariant={id:string;wearableId:string;displayName:string;renderMode:"LAYER";assetKey:string|null;status:Status;version:number};
 type Catalog={bearers:Bearer[];sets:SetRow[];wearables:Wearable[];variants:Variant[]};
 type Banner={id:string};
 type Validation={valid:boolean;snapshot:{presentation:{signatureSet:{pieces:unknown[]};experience?:{profileKey:string;themeKey:string}};definition:{rarePool:Array<{variantIds:string[]}>}}};
@@ -30,11 +32,14 @@ describe("Founder Pinoria Wish catalog configuration",()=>{
   const activeSet=data<SetRow>(await call({method:"PATCH",path:`pinoria/wish/catalog/sets/${prematureSet.id}`,body:{expectedVersion:1,bearerId:bearer.id,displayName:prematureSet.displayName,descriptionText:prematureSet.descriptionText,metadata:{collectionEffectKey:"aerin-complete"},status:"ACTIVE"}}));
   expect(activeSet).toMatchObject({status:"ACTIVE",version:2});
   const makeWearable=async(key:string,name:string,slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK",rarity:"COMMON"|"RARE"|"MYTHIC",setId:string|null)=>{
-   const itemId=createCanonicalId<"pinoria_wearable_item">(),variantId=createCanonicalId<"pinoria_wearable_variant">(),now="2026-08-01T00:00:00.000Z";
-   await env.DB.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,metadata_json,status,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,'DRAFT',?,?,1)`).bind(itemId,key,name,slot,rarity,setId,JSON.stringify({layerAssetKey:`pinoria/assets/${key}/v001/layer.png`,flavorText:`Lore ${name}`}),now,now).run();
-   await env.DB.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,version,render_mode,asset_key,render_metadata_json,asset_revision,asset_checksum) VALUES(?,?,?,?,'ACTIVE',?,?,?,1,'LAYER',?,?,?,?)`).bind(variantId,itemId,`${key}-default`,`${name} Default`,now,now,JSON.stringify({layerAssetKey:`pinoria/assets/${key}/v001/layer.png`}),`pinoria/assets/${key}/v001/layer.png`,JSON.stringify({anchor:"CENTER",zIndex:10}),"v001",`checksum-${key}`).run();
-   await env.DB.prepare(`UPDATE pinoria_wearable_items SET status='ACTIVE',default_variant_id=?,updated_at=?,version=version+1 WHERE id=?`).bind(variantId,now,itemId).run();
-   return{item:{id:itemId,key,displayName:name,slot,rarity,setId,metadata:{layerAssetKey:`pinoria/assets/${key}/v001/layer.png`,flavorText:`Lore ${name}`},status:"ACTIVE" as Status,version:2},variant:{id:variantId,key:`${key}-default`,wearableId:itemId,displayName:`${name} Default`,metadata:{layerAssetKey:`pinoria/assets/${key}/v001/layer.png`},status:"ACTIVE" as Status,version:1}};
+    const rarityStars=rarity==="MYTHIC"?5:rarity==="RARE"?3:1,assetKey=`pinoria/assets/${key}/v001/layer.png`,checksum=`checksum-${key}`;
+    const draft=data<WardItem>(await call({method:"POST",path:"pinoria/ward/catalog/items",body:{key,displayName:name,descriptionText:`Ward ${name}`,itemType:"WEARABLE",wearableKind:"STANDARD",slot,collectionKey:null,seasonKey:null,gender:"ALL",rarityStars,tags:[],metadata:{layerAssetKey:assetKey,flavorText:`Lore ${name}`}}}));
+    const variantDraft=data<WardVariant>(await call({method:"POST",path:"pinoria/ward/catalog/variants",body:{key:`${key}-default`,wearableId:draft.id,displayName:`${name} Default`,renderMode:"LAYER",assetKey,posterAssetKey:null,renderMetadata:{anchor:"CENTER",zIndex:10},assetRevision:"v001",assetChecksum:checksum,metadata:{layerAssetKey:assetKey}}}));
+    const activeVariant=data<WardVariant>(await call({method:"PATCH",path:`pinoria/ward/catalog/variants/${variantDraft.id}`,body:{expectedVersion:1,displayName:variantDraft.displayName,renderMode:"LAYER",assetKey,posterAssetKey:null,renderMetadata:{anchor:"CENTER",zIndex:10},assetRevision:"v001",assetChecksum:checksum,metadata:{layerAssetKey:assetKey},status:"ACTIVE"}}));
+    const activeItem=data<WardItem>(await call({method:"PATCH",path:`pinoria/ward/catalog/items/${draft.id}`,body:{expectedVersion:1,displayName:name,descriptionText:`Ward ${name}`,itemType:"WEARABLE",wearableKind:"STANDARD",slot,collectionKey:null,seasonKey:null,gender:"ALL",rarityStars,tags:[],metadata:{layerAssetKey:assetKey,flavorText:`Lore ${name}`},status:"ACTIVE",defaultVariantId:activeVariant.id}}));
+    const projection=await call({method:"PATCH",path:`pinoria/wish/catalog/wearables/${activeItem.id}/projection`,body:{rarity,setId}});
+    expect(projection).toMatchObject({status:200,body:{data:{wearableId:activeItem.id,rarity,setId}}});
+    return{item:{id:activeItem.id,key,displayName:name,slot,rarity,setId,metadata:{layerAssetKey:assetKey,flavorText:`Lore ${name}`},status:"ACTIVE" as Status,version:activeItem.version},variant:{id:activeVariant.id,key:`${key}-default`,wearableId:activeItem.id,displayName:activeVariant.displayName,metadata:{layerAssetKey:assetKey},status:"ACTIVE" as Status,version:activeVariant.version}};
   };
   const {item:head}=await makeWearable("aerin-bo-crown","Vương Miện Sương","HEADWEAR","MYTHIC",activeSet.id);
   const {item:wings}=await makeWearable("aerin-bo-wings","Cánh Màn Trời","BACK","MYTHIC",activeSet.id);
@@ -74,6 +79,6 @@ describe("Founder Pinoria Wish catalog configuration",()=>{
   expect(invalidValidation.valid).toBe(false);
   expect(invalidValidation.issues).toContain("Wish pool item must have at least one ACTIVE render-valid Ward variant");
   const audits=await env.DB.prepare(`SELECT action FROM audit_events WHERE action LIKE 'PINORIA_%' AND subject_id IN (?,?,?,?)`).bind(bearer.id,activeSet.id,rare.id,variant.id).all<{action:string}>();
-  expect(audits.results.map(row=>row.action)).toEqual(expect.arrayContaining(["PINORIA_WISH_BEARER_CREATED","PINORIA_WISH_BEARER_EDITED","PINORIA_WEARABLE_SET_CREATED"]));
+  expect(audits.results.map(row=>row.action)).toEqual(expect.arrayContaining(["PINORIA_WISH_BEARER_CREATED","PINORIA_WISH_BEARER_EDITED","PINORIA_WEARABLE_SET_CREATED","PINORIA_WISH_WEARABLE_PROJECTION_CONFIGURED"]));
  });
 });
