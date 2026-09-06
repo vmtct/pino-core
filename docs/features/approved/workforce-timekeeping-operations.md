@@ -18,7 +18,7 @@ code_modules: src/modules/workforce, src/transport/bo
 
 ## Scope classification
 
-WFM-TIME-BO is a WORKFORCE experience slice coordinated by PRJ-WFM, intentionally overlapping WFM-TIME. Entry classification is NEW_MATERIAL_FEATURE. The Founder instruction above is reconciled here before runtime implementation. F0-MANAGER-READ and F2-CORRECTION-AUTHORITY are approved implementation packets under the Founder-approved family contract, subject to PLT-ENTRY and PLT-CARE PASS. Branch-local registration never bypasses those gates.
+WFM-TIME-BO is a WORKFORCE experience slice coordinated by PRJ-WFM, intentionally overlapping WFM-TIME. Entry classification is NEW_MATERIAL_FEATURE. The Founder instruction above is reconciled here before runtime implementation. F0-MANAGER-READ, F2-CORRECTION-AUTHORITY and F4-MISSED-CHECKOUT are approved implementation packets under the Founder-approved family contract, subject to PLT-ENTRY and PLT-CARE PASS. Branch-local registration never bypasses those gates.
 
 ## Intent
 
@@ -38,7 +38,7 @@ Optional anomaly flags are limited to directly provable missing historical assig
 
 ## Domain Rules
 
-F0 performs no mutation. F2 may append `TimekeepingCorrection` for CLOSED sessions only; it never updates/deletes the raw session, closes an OPEN session, rewrites assignment linkage, approves Duty exceptions, evaluates payroll policy, or rewrites history. New WFM-TIME check-in still requires an ACTIVE same-Staff/same-Center/same-workDate assignment. Later cancellation never changes attendance truth.
+F0 performs no mutation. F2 may append `TimekeepingCorrection` for CLOSED sessions only. F4 may close one exact OPEN session with explicit checkout timestamp, mandatory reason, CAS, idempotency and audit; it never mutates Duty exception state or invents checkout time. New WFM-TIME check-in still requires an ACTIVE same-Staff/same-Center/same-workDate assignment. Later cancellation never changes attendance truth.
 
 ## UX Implications
 
@@ -87,8 +87,8 @@ Tests prove filters/range bounds/pagination, GLOBAL and matching CENTER access, 
 
 ## Non-goals
 
-F3+ UI, F4 OPEN/missed-checkout resolution, assignment-link correction, void/reopen, approval workflow, exports, payroll, attendance-policy compliance, WFM-DUTY exception redesign, network evidence, merge, audit execution, shared/production state, deployment.
+F5+ anomalies/composed acceptance, assignment-link correction, void/reopen, approval workflow, exports, payroll, attendance-policy compliance, WFM-DUTY exception redesign, network evidence, merge, audit execution, shared/production state, deployment.
 
 ## Technical Readiness
 
-Registered F0 handoff: `docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md`. Registered F2 handoff: `docs/features/approved/workforce-timekeeping-operations-f2-correction-authority-runtime-handoff-v1.md`. Dependencies: workforce-timekeeping, workforce-weekly-shift-planning, workforce-staff-records, tos-access-control and center-identity. F0-MANAGER-READ and F2-CORRECTION-AUTHORITY are implemented locally. F2 adds append-only migration 0082 without superseding WFM-TIME raw-session immutability; F3+ remain future packets. Further runtime work requires exact entry/care gates to pass. Stop if canonical remote governance cannot recognize the new branch-local slice.
+Registered F0 handoff: `docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md`. Registered F2 handoff: `docs/features/approved/workforce-timekeeping-operations-f2-correction-authority-runtime-handoff-v1.md`. Registered F4 handoff: `docs/features/approved/workforce-timekeeping-operations-f4-missed-checkout-runtime-handoff-v1.md`. Dependencies: workforce-timekeeping, workforce-weekly-shift-planning, workforce-staff-records, tos-access-control and center-identity. F0-MANAGER-READ, F2-CORRECTION-AUTHORITY and Core F4-MISSED-CHECKOUT are implemented locally. F2 adds append-only migration 0082; F4 adds no migration and preserves WFM-DUTY ownership. F5+ remain future packets. Further runtime work requires exact entry/care gates to pass. Stop if canonical remote governance cannot recognize the new branch-local slice.

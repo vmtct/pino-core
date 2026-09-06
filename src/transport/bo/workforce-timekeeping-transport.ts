@@ -2,6 +2,7 @@ import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { TimekeepingCorrectionService } from "../../modules/workforce/application/timekeeping-correction-service";
+import { TimekeepingManagerCloseService } from "../../modules/workforce/application/timekeeping-manager-close-service";
 import {
   WorkforceTimekeepingManagerReadService,
   type ManagerTimekeepingQuery,
@@ -39,6 +40,13 @@ export async function dispatchWorkforceTimekeepingTransport(
     };
     const page = await new WorkforceTimekeepingManagerReadService(env.DB, access).list(principal, input);
     return { status: 200, body: { data: page } };
+  }
+  const missedMatch = /^workforce\/timekeeping\/([0-9a-f-]{36})\/resolve-missed-checkout$/.exec(parsed.path);
+  if (missedMatch && method === "POST") {
+    const body = objectBody(request.body);
+    const replay = await commandReplayEvidence({method,path:parsed.path,idempotencyKey:request.idempotencyKey,body:{sessionId:missedMatch[1],checkOutAt:requiredString(body.checkOutAt),reason:requiredString(body.reason),actorUserId:principal.userId}});
+    const result = await new TimekeepingManagerCloseService(env.DB, access).resolve(context, principal, {sessionId:parseCanonicalId<"timekeeping_session">(missedMatch[1]),checkOutAt:requiredString(body.checkOutAt),reason:requiredString(body.reason),...replay});
+    return { status: 200, body: { data: result } };
   }
   const correctionMatch = /^workforce\/timekeeping\/([0-9a-f-]{36})\/corrections$/.exec(parsed.path);
   if (correctionMatch && method === "POST") {
