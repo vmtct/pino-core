@@ -18,6 +18,7 @@ import { dispatchPinoriaWardSetTransport } from "./pinoria-ward-set-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 import { dispatchWebCmsTransport } from "./web-cms-transport";
 import { dispatchBoWorkforceDutyExceptionTransport } from "./workforce-duty-exception-transport";
+import { dispatchWorkforceTimekeepingTransport } from "./workforce-timekeeping-transport";
 
 export interface BoAccessRequest {
   method: string;
@@ -99,6 +100,8 @@ async function executeBoWithPrincipal(
     if(toppi)return{status:toppi.status,body:toppi.body,requestId:context.requestId};
     const dutyException=await dispatchBoWorkforceDutyExceptionTransport(env,actorContext,access,principal,request);
     if(dutyException)return{status:dutyException.status,body:dutyException.body,requestId:context.requestId};
+    const workforceTimekeeping=await dispatchWorkforceTimekeepingTransport(env,access,principal,request);
+    if(workforceTimekeeping)return{status:workforceTimekeeping.status,body:workforceTimekeeping.body,requestId:context.requestId};
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
     return{status:result.status,body:result.body,requestId:context.requestId};
   } catch (error) {

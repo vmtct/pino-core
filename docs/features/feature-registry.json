@@ -602,8 +602,10 @@
       "domain": "WORKFORCE",
       "featureKind": "PRODUCT_CAPABILITY",
       "overlapsWithFeatureIds": [
-        "team-os-workforce-core-cutover"
-      ]
+        "team-os-workforce-core-cutover",
+        "workforce-timekeeping-operations"
+      ],
+      "scopeNote": "Owns canonical actual attendance and all TimekeepingSession writes. WFM-TIME-BO adds bounded BO manager reads only and cannot become a second timekeeping authority."
     },
     {
       "featureId": "workforce-staff-duty-lifecycle",
@@ -2325,6 +2327,55 @@
         }
       ],
       "scopeNote": "Public editorial copy/media for PINO House, Toppi and Afterwork only; business truth, page structure, PSP-CMS and campaign-content remain separate."
+    },
+    {
+      "featureId": "workforce-timekeeping-operations",
+      "featureCode": "WFM-TIME-BO",
+      "domain": "WORKFORCE",
+      "title": "Workforce Timekeeping Operations",
+      "featureKind": "EXPERIENCE_SLICE",
+      "specPath": "docs/features/approved/workforce-timekeeping-operations.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/workforce-timekeeping-operations.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "workforce-timekeeping",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "workforce-weekly-shift-planning",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "workforce-staff-records",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "overlapsWithFeatureIds": [
+        "workforce-timekeeping"
+      ],
+      "scopeNote": "PRJ-WFM F0-MANAGER-READ only. Projects canonical WFM-TIME attendance for BO; no second attendance authority, mutation, payroll or F1+. WFM-PLAN assignments and WFM-DUTY checkout exceptions retain their owners."
     }
   ]
 }

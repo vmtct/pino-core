@@ -40,7 +40,7 @@ Workforce owns TimekeepingSession and its Core UUIDv7 identity. StaffMember and 
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-Authenticated self-service only. Record requires `staff.timekeeping.record_self`; current/history requires `staff.timekeeping.view_self`. Target self comes exclusively from `AccessPrincipal.staffMemberId`, inactive staff is denied, and no `team.tos.access` permission or public transport is added. No BO read is justified for v1.
+Authenticated self-service only. Record requires `staff.timekeeping.record_self`; current/history requires `staff.timekeeping.view_self`. Target self comes exclusively from `AccessPrincipal.staffMemberId`, inactive staff is denied, and no `team.tos.access` permission or public transport is added. The original WFM-TIME v1 does not authorize BO reads. The Founder-approved 2026-09-06 [WFM-TIME-BO F0 contract](workforce-timekeeping-operations.md) separately authorizes bounded BO manager reads only; WFM-TIME retains sole TimekeepingSession truth and write authority, including assignment-required new check-in.
 
 ### F3. Lifecycle and Time
 
