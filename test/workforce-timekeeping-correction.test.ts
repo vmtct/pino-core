@@ -40,7 +40,8 @@ describe("WFM-TIME-BO F2 append-only correction authority",()=>{
     const read=await executeBoAccessAsPrincipal(env,{method:"GET",path:"workforce/timekeeping",body:{centerId,workDate:"2026-09-06",staffMemberId:staffId,status:"CLOSED"}},scoped);
     const page=(read.body as {data:ManagerTimekeepingPage}).data;
     const row=page.data.find((item)=>item.id===closedId);
-    expect(row).toMatchObject({checkInAt:rawIn,checkOutAt:rawOut,durationSeconds:12600,recorded:{checkInAt:rawIn,checkOutAt:rawOut,durationSeconds:12600},effective:{checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:rawOut,durationSeconds:11700},latestCorrection:{id:result.correction.id,correctionType:"CHECK_IN_AT",reason:"Manager verified late recorded check-in"}});
+    expect(row).toMatchObject({checkInAt:rawIn,checkOutAt:rawOut,durationSeconds:12600,anomalyFlags:["CORRECTED"],recorded:{checkInAt:rawIn,checkOutAt:rawOut,durationSeconds:12600},effective:{checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:rawOut,durationSeconds:11700},latestCorrection:{id:result.correction.id,correctionType:"CHECK_IN_AT",reason:"Manager verified late recorded check-in"}});
+
   });
 
   it("supports linear supersession and rejects stale lineage",async()=>{

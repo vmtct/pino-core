@@ -6,7 +6,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 
 export type ManagerTimekeepingStatus = "OPEN" | "CLOSED";
-export type ManagerTimekeepingAnomaly = "MISSING_ASSIGNMENT" | "ASSIGNMENT_UNAVAILABLE";
+export type ManagerTimekeepingAnomaly = "MISSING_ASSIGNMENT" | "ASSIGNMENT_UNAVAILABLE" | "CORRECTED";
 
 export interface ManagerTimekeepingQuery {
   centerId: CenterId;
@@ -151,6 +151,8 @@ function mapRow(row: Row): ManagerTimekeepingProjection {
   const assignmentId = row.assignment_id ? parseCanonicalId<"shift_assignment">(row.assignment_id) : null;
   let assignment: ManagerTimekeepingProjection["assignment"] = null;
   const anomalyFlags: ManagerTimekeepingAnomaly[] = [];
+
+  if (row.correction_id) anomalyFlags.push("CORRECTED");
 
   if (!assignmentId) {
     anomalyFlags.push("MISSING_ASSIGNMENT");

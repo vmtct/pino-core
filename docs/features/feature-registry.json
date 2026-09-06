@@ -2337,7 +2337,9 @@
       "specPath": "docs/features/approved/workforce-timekeeping-operations.md",
       "supplementalPaths": [
         "docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md",
-        "docs/features/approved/workforce-timekeeping-operations-f2-correction-authority-runtime-handoff-v1.md"
+        "docs/features/approved/workforce-timekeeping-operations-f2-correction-authority-runtime-handoff-v1.md",
+        "docs/features/approved/workforce-timekeeping-operations-f4-missed-checkout-runtime-handoff-v1.md",
+        "docs/features/approved/workforce-timekeeping-operations-f5-safe-anomalies-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -2347,7 +2349,7 @@
         "docs/features/approved/workforce-timekeeping-operations.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/workforce-timekeeping-operations-f4-missed-checkout-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/workforce-timekeeping-operations-f5-safe-anomalies-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -2378,7 +2380,7 @@
       "overlapsWithFeatureIds": [
         "workforce-timekeeping"
       ],
-      "scopeNote": "PRJ-WFM F0 manager read + F2 append-only CLOSED correction + F4 exact OPEN missed-checkout resolution. WFM-TIME remains attendance authority; WFM-DUTY exception state remains separate; no payroll."
+      "scopeNote": "PRJ-WFM F0 manager read + F2 append-only CLOSED correction + F4 exact OPEN missed-checkout resolution + F5 safe anomaly provenance. WFM-TIME remains attendance authority; WFM-DUTY remains separate; no payroll."
     }
   ]
 }

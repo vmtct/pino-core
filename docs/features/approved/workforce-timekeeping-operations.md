@@ -18,7 +18,7 @@ code_modules: src/modules/workforce, src/transport/bo
 
 ## Scope classification
 
-WFM-TIME-BO is a WORKFORCE experience slice coordinated by PRJ-WFM, intentionally overlapping WFM-TIME. Entry classification is NEW_MATERIAL_FEATURE. The Founder instruction above is reconciled here before runtime implementation. F0-MANAGER-READ, F2-CORRECTION-AUTHORITY and F4-MISSED-CHECKOUT are approved implementation packets under the Founder-approved family contract, subject to PLT-ENTRY and PLT-CARE PASS. Branch-local registration never bypasses those gates.
+WFM-TIME-BO is a WORKFORCE experience slice coordinated by PRJ-WFM, intentionally overlapping WFM-TIME. Entry classification is NEW_MATERIAL_FEATURE. The Founder instruction above is reconciled here before runtime implementation. F0-MANAGER-READ, F2-CORRECTION-AUTHORITY, F4-MISSED-CHECKOUT and F5-SAFE-ANOMALIES are approved implementation packets under the Founder-approved family contract, subject to PLT-ENTRY and PLT-CARE PASS. Branch-local registration never bypasses those gates.
 
 ## Intent
 
@@ -91,4 +91,4 @@ F5+ anomalies/composed acceptance, assignment-link correction, void/reopen, appr
 
 ## Technical Readiness
 
-Registered F0 handoff: `docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md`. Registered F2 handoff: `docs/features/approved/workforce-timekeeping-operations-f2-correction-authority-runtime-handoff-v1.md`. Registered F4 handoff: `docs/features/approved/workforce-timekeeping-operations-f4-missed-checkout-runtime-handoff-v1.md`. Dependencies: workforce-timekeeping, workforce-weekly-shift-planning, workforce-staff-records, tos-access-control and center-identity. F0-MANAGER-READ, F2-CORRECTION-AUTHORITY and Core F4-MISSED-CHECKOUT are implemented locally. F2 adds append-only migration 0082; F4 adds no migration and preserves WFM-DUTY ownership. F5+ remain future packets. Further runtime work requires exact entry/care gates to pass. Stop if canonical remote governance cannot recognize the new branch-local slice.
+Registered F0 handoff: `docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md`. Registered F2 handoff: `docs/features/approved/workforce-timekeeping-operations-f2-correction-authority-runtime-handoff-v1.md`. Registered F4 handoff: `docs/features/approved/workforce-timekeeping-operations-f4-missed-checkout-runtime-handoff-v1.md`. Dependencies: workforce-timekeeping, workforce-weekly-shift-planning, workforce-staff-records, tos-access-control and center-identity. F0-MANAGER-READ, F2-CORRECTION-AUTHORITY, Core F4-MISSED-CHECKOUT and F5-SAFE-ANOMALIES are implemented locally. F2 adds append-only migration 0082; F4 adds no migration and preserves WFM-DUTY ownership. F6 composed acceptance remains the final future packet. Further runtime work requires exact entry/care gates to pass. Stop if canonical remote governance cannot recognize the new branch-local slice.
