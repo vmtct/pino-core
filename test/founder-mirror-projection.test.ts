@@ -61,4 +61,59 @@ describe("Founder Mirror projection", () => {
       data: { fruitBalance: 0, waterSigil: null, operationContext: { visitState: "NONE", openVisit: null }, companions: [] },
     });
   });
+
+  it("treats LIKE wildcards literally and rejects oversized search input", async () => {
+    const at = "2026-09-04T13:00:00.000Z";
+    const percentId = createCanonicalId<"student_profile">();
+    const underscoreId = createCanonicalId<"student_profile">();
+    const ordinaryId = createCanonicalId<"student_profile">();
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Literal % Mirror','UNKNOWN','ACTIVE',?,?,1)`).bind(percentId, at, at),
+      env.DB.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Literal _ Mirror','UNKNOWN','ACTIVE',?,?,1)`).bind(underscoreId, at, at),
+      env.DB.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Literal X Mirror','UNKNOWN','ACTIVE',?,?,1)`).bind(ordinaryId, at, at),
+    ]);
+
+    const percent = await executeFounderRequest(env, { method: "GET", path: "mirror/personas", body: { kind: "learner", query: "%" } }, actor);
+    const underscore = await executeFounderRequest(env, { method: "GET", path: "mirror/personas", body: { kind: "learner", query: "_" } }, actor);
+    expect(percent).toMatchObject({ status: 200, body: { data: [{ id: percentId }] } });
+    expect(underscore).toMatchObject({ status: 200, body: { data: [{ id: underscoreId }] } });
+
+    const oversized = await executeFounderRequest(env, { method: "GET", path: "mirror/personas", body: { kind: "learner", query: "x".repeat(121) } }, actor);
+    expect(oversized).toMatchObject({ status: 400, body: { error: { code: "PLATFORM_INVALID_INPUT" } } });
+  });
+
+  it("caps search at 100 rows with canonical-ID tie breaking", async () => {
+    const at = "2026-09-04T13:10:00.000Z";
+    const ids = Array.from({ length: 105 }, () => createCanonicalId<"student_profile">());
+    await env.DB.batch(ids.map((id) => env.DB.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Cap Tie Mirror','UNKNOWN','ACTIVE',?,?,1)`).bind(id, at, at)));
+    const response = await executeFounderRequest(env, { method: "GET", path: "mirror/personas", body: { kind: "learner", query: "Cap Tie Mirror", limit: 1000 } }, actor);
+    expect(response.status).toBe(200);
+    const rows = (response.body as { data: Array<{ id: string }> }).data;
+    expect(rows).toHaveLength(100);
+    expect(rows.map((row) => row.id)).toEqual([...ids].sort().slice(0, 100));
+  });
+
+  it("rejects invalid persona selectors and canonical IDs", async () => {
+    const invalidKind = await executeFounderRequest(env, { method: "GET", path: "mirror/personas", body: { kind: "robot", query: "Mirror" } }, actor);
+    const invalidId = await executeFounderRequest(env, { method: "GET", path: "mirror/personas/learner/not-a-uuid" }, actor);
+    const wrongUuidVersion = await executeFounderRequest(env, { method: "GET", path: "mirror/personas/staff/00000000-0000-4000-8000-000000000000" }, actor);
+    const invalidPinoriaId = await executeFounderRequest(env, { method: "GET", path: "mirror/personas/learner/not-a-uuid/pinoria" }, actor);
+    for (const response of [invalidKind, invalidId, wrongUuidVersion, invalidPinoriaId]) {
+      expect(response).toMatchObject({ status: 400, body: { error: { code: "PLATFORM_INVALID_INPUT" } } });
+    }
+  });
+
+  it("hydrates staff snapshots without exposing staff PII", async () => {
+    const staffId = createCanonicalId<"staff_member">();
+    const at = "2026-09-04T13:20:00.000Z";
+    await env.DB.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,government_id,legal_address,created_at,updated_at)
+      VALUES(?,'Snapshot Mirror Staff','active','mirror-secret@pino.invalid','0900000000','012345678901','Private address',?,?)`).bind(staffId, at, at).run();
+    const response = await executeFounderRequest(env, { method: "GET", path: `mirror/personas/staff/${staffId}` }, actor);
+    expect(response).toMatchObject({ status: 200, body: { data: { id: staffId, kind: "staff", displayName: "Snapshot Mirror Staff", aggregates: { activeAssignments: 0 } } } });
+    const serialized = JSON.stringify(response.body);
+    for (const sensitive of ["mirror-secret@pino.invalid", "0900000000", "012345678901", "Private address", "government_id", "mobile", "email"]) {
+      expect(serialized).not.toContain(sensitive);
+    }
+  });
+
 });
