@@ -5,6 +5,7 @@ import type { WearablePoolEntry, WishBannerDefinition } from "../domain/wish-typ
 import type { WishBannerSnapshot, WishBannerSnapshotItem } from "../domain/wish-banner-snapshot";
 import { parseWishBannerExperienceJson } from "../domain/wish-presentation-config";
 import { loadWishRules } from "./wish-rules-registry";
+import {isUsableWardRender,type WardRenderMode} from "../../pinoria/domain/ward-render-contract";
 
 interface BannerRow {
   id:string; banner_key:string; family_key:string; bearer_id:string; signature_set_id:string; rules_version:string;
@@ -51,8 +52,11 @@ export async function buildWishBannerSnapshot(
   validatePools(row,pools,pieces);
   const entries=await Promise.all(pools.map(async(pool):Promise<[PoolRow,WearablePoolEntry]>=>{
     const variants=(await db.prepare(`
-      SELECT id FROM pinoria_wearable_variants WHERE wearable_id=? AND status='ACTIVE' ORDER BY id
-    `).bind(pool.id).all<{id:string}>()).results;
+      SELECT id,render_mode renderMode,asset_key assetKey,poster_asset_key posterAssetKey,render_metadata_json renderMetadataJson,asset_revision assetRevision,asset_checksum assetChecksum
+      FROM pinoria_wearable_variants WHERE wearable_id=? AND status='ACTIVE' ORDER BY id
+    `).bind(pool.id).all<{id:string;renderMode:WardRenderMode;assetKey:string|null;posterAssetKey:string|null;renderMetadataJson:string;assetRevision:string|null;assetChecksum:string|null}>()).results
+      .filter((variant)=>usableVariant(variant));
+    if(variants.length===0)invalid("Wish pool item must have at least one ACTIVE render-valid Ward variant");
     return [pool,{wearableId:pool.id,slot:pool.slot,variantIds:variants.map((variant)=>variant.id),weight:pool.weight}];
   }));
   const unlockRows=(await db.prepare(`
@@ -132,6 +136,13 @@ function readLayerAssetKey(value:string):string|null{
   if(!parsed||typeof parsed!=="object"||Array.isArray(parsed))return null;
   const candidate=(parsed as Record<string,unknown>).layerAssetKey;
   return typeof candidate==="string"&&candidate.trim()?candidate.trim():null;
+}
+
+function usableVariant(variant:{renderMode:WardRenderMode;assetKey:string|null;posterAssetKey:string|null;renderMetadataJson:string;assetRevision:string|null;assetChecksum:string|null}){
+  try{
+    const renderMetadata=JSON.parse(variant.renderMetadataJson) as Record<string,unknown>;
+    return isUsableWardRender({renderMode:variant.renderMode,assetKey:variant.assetKey,posterAssetKey:variant.posterAssetKey,renderMetadata,assetRevision:variant.assetRevision,assetChecksum:variant.assetChecksum});
+  }catch{return false;}
 }
 
 function invalid(message:string):never {

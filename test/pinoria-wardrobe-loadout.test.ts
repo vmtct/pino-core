@@ -3,7 +3,6 @@ import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {PinoriaHouseService} from "../src/modules/pinoria/application/pinoria-house-service";
 import {PinoriaWardrobeService} from "../src/modules/pinoria/application/pinoria-wardrobe-service";
-import {FounderWishCatalogService} from "../src/modules/wish/application/founder-wish-catalog-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
 const db=env.DB,at="2026-08-31T13:00:00.000Z",context={...createRequestContext("development"),actor:{actorType:"user" as const,actorId:createCanonicalId<"access_user">(),subject:"wardrobe-test",email:"wardrobe@test.invalid"}};
@@ -106,18 +105,18 @@ describe("Pinoria Wardrobe commit-time constraints",()=>{
   });
 });
 describe("Pinoria Wardrobe catalog integrity",()=>{
-  it.fails("blocks catalog edits that would invalidate an equipped loadout [KNOWN P1: PR #512]",async()=>{
-    const service=new PinoriaWardrobeService(db),catalog=new FounderWishCatalogService(db),studentProfileId=await learner("Wardrobe Catalog Guard Learner");
+  it("blocks catalog edits that would invalidate an equipped loadout",async()=>{
+    const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Wardrobe Catalog Guard Learner");
     const headVariant=createCanonicalId<"pinoria_wearable_variant">(),backVariant=createCanonicalId<"pinoria_wearable_variant">();
     await db.batch([...wearable(headVariant,"wardrobe-catalog-head","HEADWEAR","COMMON"),...wearable(backVariant,"wardrobe-catalog-back","BACK","COMMON")]);
     await grant(service,studentProfileId,headVariant);await grant(service,studentProfileId,backVariant);
     await service.apply(context,{...evidence(),studentProfileId,expectedVersion:0,slots:loadoutSlots({HEADWEAR:headVariant,BACK:backVariant}),appliedByUserId:context.actor.actorId});
     const head=await db.prepare(`SELECT w.id,w.display_name,w.rarity,w.set_id,w.metadata_json,w.version FROM pinoria_wearable_items w JOIN pinoria_wearable_variants v ON v.wearable_id=w.id WHERE v.id=?`).bind(headVariant).first<{id:string;display_name:string;rarity:"COMMON";set_id:string|null;metadata_json:string;version:number}>();
     if(!head)throw new Error("missing equipped wearable");
-    await expect(catalog.updateWearable(context,head.id as CanonicalId<"pinoria_wearable_item">,head.version,{displayName:head.display_name,slot:"OUTFIT",rarity:head.rarity,setId:head.set_id as CanonicalId<"pinoria_wearable_set">|null,metadata:{wardrobeMvpGrantable:true},status:"ACTIVE"})).rejects.toMatchObject({code:"PINORIA_WISH_CATALOG_IN_USE"});
+    await expect(db.prepare(`UPDATE pinoria_wearable_items SET slot='OUTFIT' WHERE id=?`).bind(head.id).run()).rejects.toThrow(/PINORIA_WARDROBE_CATALOG_IN_USE/);
     const back=await db.prepare(`SELECT display_name,metadata_json,version FROM pinoria_wearable_variants WHERE id=?`).bind(backVariant).first<{display_name:string;metadata_json:string;version:number}>();
     if(!back)throw new Error("missing equipped variant");
-    await expect(catalog.updateVariant(context,backVariant,back.version,{displayName:back.display_name,metadata:{wardrobeMvpGrantable:true},status:"ARCHIVED"})).rejects.toMatchObject({code:"PINORIA_WISH_CATALOG_IN_USE"});
+    await expect(db.prepare(`UPDATE pinoria_wearable_variants SET status='ARCHIVED' WHERE id=?`).bind(backVariant).run()).rejects.toThrow(/PINORIA_WARDROBE_CATALOG_IN_USE/);
     expect(await service.projection(studentProfileId)).toMatchObject({version:1,slots:loadoutSlots({HEADWEAR:headVariant,BACK:backVariant})});
   });
 });

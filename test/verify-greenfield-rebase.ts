@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0078_workforce_staff_duty_f1.sql");
+assert.equal(migrationNames.at(-1), "0079_pinoria_ward_f0_preprod_hardening.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -13,6 +13,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 ]));
 
 verifyFreshChain();
+verifyPinoriaWardF0HardeningUpgrade();
 verifySharedLearningSyllabusUpgrade();
 verifySharedLearningSyllabusProfilesF1Upgrade();
 verifyPinoHouseSyllabusChildProfilesUpgrade();
@@ -31,7 +32,25 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0078 and representative upgrade paths through Workforce Staff Duty F1, Pinoria Companion progression F1, Pinoria Ward F0 catalog, Public Web Editorial CMS F0, PINO House child syllabus profiles, Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+console.log("Verified fresh 0001..0079 and representative upgrade paths through Pinoria Ward F0 hardening, Workforce Staff Duty F1, Pinoria Companion progression F1, Pinoria Ward F0 catalog, Public Web Editorial CMS F0, PINO House child syllabus profiles, Workforce Center Network Presence, Shared Acquisition Lead, Workforce Internal Training F0, Workforce staff registration, Shared Learning Syllabus F1 Profiles, Piano Practice F1 repertoire access and F0, Pinoria Wardrobe loadout, Toppi session attendance settlement, Workforce Staff PIN rotation, Pinoria Wish release phases, Companion readiness, ritual permission reconciliation, and Wish economy control.");
+
+function verifyPinoriaWardF0HardeningUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0078_workforce_staff_duty_f1.sql")) db.exec(requiredMigration(name));
+  const item="00000000-0000-7000-8000-000000007901",variant="00000000-0000-7000-8000-000000007902",at="2026-09-06T00:00:00.000Z";
+  db.prepare("INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,status,created_at,updated_at,version) VALUES(?,'ward-hardening-upgrade','Ward Hardening','HEADWEAR','COMMON','ACTIVE',?,?,1)").run(item,at,at);
+  db.prepare("INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,version,render_mode,asset_key,render_metadata_json,asset_revision,asset_checksum) VALUES(?,?,'ward-hardening-upgrade-v1','Ward Hardening v1','ACTIVE',?,?,'{}',1,'LAYER','ward/hardening/v1.webp','{\"anchor\":\"HEAD\",\"zIndex\":10}','v1','checksum')").run(variant,item,at,at);
+  db.exec(requiredMigration("0079_pinoria_ward_f0_preprod_hardening.sql"));
+  assert.equal((db.prepare("SELECT default_variant_id defaultVariantId FROM pinoria_wearable_items WHERE id=?").get(item) as {defaultVariantId:string}).defaultVariantId,variant);
+  assert.throws(()=>db.prepare("UPDATE pinoria_wearable_variants SET status='ARCHIVED' WHERE id=?").run(variant),/PINORIA_WARD_CATALOG_DEFAULT_VARIANT_IN_USE/);
+  db.close();
+
+  const invalidDb = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0078_workforce_staff_duty_f1.sql")) invalidDb.exec(requiredMigration(name));
+  invalidDb.prepare("INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,status,created_at,updated_at,version) VALUES(?,'ward-hardening-invalid','Ward Hardening Invalid','HEADWEAR','COMMON','ACTIVE',?,?,1)").run("00000000-0000-7000-8000-000000007903",at,at);
+  assert.throws(()=>invalidDb.exec(requiredMigration("0079_pinoria_ward_f0_preprod_hardening.sql")),/CHECK constraint failed/);
+  invalidDb.close();
+}
 
 function verifySharedLearningSyllabusUpgrade() {
   const db = new DatabaseSync(":memory:");

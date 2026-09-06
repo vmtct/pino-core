@@ -11,6 +11,7 @@ const at="2026-08-29T02:30:00.000Z";
 let bearerId:CanonicalId<"pinoria_wish_bearer">,setId:CanonicalId<"pinoria_wearable_set">;
 let signature:CanonicalId<"pinoria_wearable_item">[],off:CanonicalId<"pinoria_wearable_item">;
 let rare:CanonicalId<"pinoria_wearable_item">,common:CanonicalId<"pinoria_wearable_item">;
+const seedVariants=new Map<string,CanonicalId<"pinoria_wearable_variant">>();
 
 beforeAll(async()=>{
   bearerId=createCanonicalId<"pinoria_wish_bearer">();setId=createCanonicalId<"pinoria_wearable_set">();
@@ -66,7 +67,8 @@ describe("Founder Pinoria Wish banner publishing",()=>{
     const learnerBanner=(await new PinoriaWishQueryService(db).listActiveBanners())[0];
     expect(learnerBanner?.pool.common[0]?.displayName).toBe("Cloud Pin");
     const runtime=await new WishRuntimeRepository(db).loadBanner(draft.id,at);
-    expect(runtime?.definition.commonPool[0]?.variantIds).toEqual([]);
+    expect(runtime?.definition.commonPool[0]?.variantIds).toEqual([seedVariants.get(common)]);
+    expect(runtime?.definition.commonPool[0]?.variantIds).not.toContain(lateVariant);
 
     const retired=await call({method:"POST",path:`pinoria/wish/banners/${draft.id}/retire`,body:{expectedVersion:4}});
     expect(data<Record<string,unknown>>(retired)).toMatchObject({status:"RETIRED",version:5});
@@ -176,17 +178,21 @@ async function seedCatalog(){
   await db.batch([
     db.prepare(`INSERT INTO pinoria_wish_bearers(id,bearer_key,display_name,title,status,created_at,updated_at,version) VALUES(?,'aerin-founder','Aerin','Skykeeper','ACTIVE',?,?,1)`).bind(bearerId,at,at),
     db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version) VALUES(?,'aerin-founder-set',?,'Aerin Founder Set','ACTIVE',?,?,1)`).bind(setId,bearerId,at,at),
-    wearable(signature[0]!,"aerin-founder-head","Crown of Mist","HEADWEAR","MYTHIC",setId),
-    wearable(signature[1]!,"aerin-founder-wings","Skyveil Wings","BACK","MYTHIC",setId),
-    wearable(signature[2]!,"aerin-founder-outfit","Keeper Robe","OUTFIT","MYTHIC",setId),
-    wearable(off,"founder-off","Windglass Wings","BACK","MYTHIC",null),
-    wearable(rare,"founder-rare","Dewdrop Mantle","OUTFIT","RARE",null),
-    wearable(common,"founder-common","Cloud Pin","HEADWEAR","COMMON",null),
+    ...wishWearable(signature[0]!,"aerin-founder-head","Crown of Mist","HEADWEAR","MYTHIC",setId),
+    ...wishWearable(signature[1]!,"aerin-founder-wings","Skyveil Wings","BACK","MYTHIC",setId),
+    ...wishWearable(signature[2]!,"aerin-founder-outfit","Keeper Robe","OUTFIT","MYTHIC",setId),
+    ...wishWearable(off,"founder-off","Windglass Wings","BACK","MYTHIC",null),
+    ...wishWearable(rare,"founder-rare","Dewdrop Mantle","OUTFIT","RARE",null),
+    ...wishWearable(common,"founder-common","Cloud Pin","HEADWEAR","COMMON",null),
   ]);
   await db.prepare(`INSERT INTO pinoria_bearer_resonance_unlocks(bearer_id,resonance_level,entitlement_key) VALUES(?,0,'codex:aerin:fragment-01')`).bind(bearerId).run();
 }
-function wearable(id:string,key:string,name:string,slot:string,rarity:string,set:string|null){
-  return db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,1)`).bind(id,key,name,slot,rarity,set,at,at);
+function wishWearable(id:CanonicalId<"pinoria_wearable_item">,key:string,name:string,slot:string,rarity:string,set:string|null){
+  const variantId=createCanonicalId<"pinoria_wearable_variant">();seedVariants.set(id,variantId);
+  return [
+    db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,1)`).bind(id,key,name,slot,rarity,set,at,at),
+    db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,render_mode,asset_key,poster_asset_key,render_metadata_json,asset_revision,asset_checksum) VALUES(?,?,?,?,'ACTIVE',?,?,'{}','LAYER',?,NULL,?,?,?)`).bind(variantId,id,`${key}-render-v1`,`${name} Render`,at,at,`pinoria/test/${key}.png`,JSON.stringify({anchor:"CENTER",zIndex:20}),"test-v1",`sha256-${key}`),
+  ];
 }
 async function call(request:FounderRequest){return executeFounderRequest(env,request,actor);}
 function data<T>(response:Awaited<ReturnType<typeof executeFounderRequest>>):T{return(response.body as{data:T}).data;}

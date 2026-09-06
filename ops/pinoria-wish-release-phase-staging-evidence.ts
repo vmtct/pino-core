@@ -3,6 +3,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { FounderWishCatalogService } from "../src/modules/wish/application/founder-wish-catalog-service";
+import { FounderPinoriaWardCatalogService } from "../src/modules/pinoria/application/founder-pinoria-ward-catalog-service";
 import { FounderWishBannerService } from "../src/modules/wish/application/founder-wish-banner-service";
 import { FounderWishReleasePhaseService } from "../src/modules/wish/application/founder-wish-release-phase-service";
 import { EnergySeedLedgerService } from "../src/modules/wish/application/energy-seed-ledger-service";
@@ -39,10 +40,10 @@ try{
   await preflight(db);
   const founder=await founderPrincipal(db);
   const operator=await ensureOperatorAccess(db,founder);
-  const catalog=new FounderWishCatalogService(db);
-  const first=await ensureSignatureCatalog(catalog,"aerin",1);
-  const second=await ensureSignatureCatalog(catalog,"luno",2);
-  const pools=await ensurePools(catalog);
+  const catalog=new FounderWishCatalogService(db),ward=new FounderPinoriaWardCatalogService(db);
+  const first=await ensureSignatureCatalog(catalog,ward,"aerin",1);
+  const second=await ensureSignatureCatalog(catalog,ward,"luno",2);
+  const pools=await ensurePools(catalog,ward);
   const phase=await ensurePhase(db);
   const wish=new FounderWishBannerService(db);
   const bannerOne=await ensureBanner(wish,phase.id,first,pools,1,"NEW");
@@ -156,12 +157,12 @@ async function assertRolePermissions(db:D1Database,roleId:CanonicalId<"access_ro
   assert(actual.length===expected.length&&actual.every((value,index)=>value===expected[index]),"STAGING_WISH_ROLE_PERMISSION_DRIFT");
 }
 
-async function ensureSignatureCatalog(catalog:FounderWishCatalogService,prefix:string,index:number){
+async function ensureSignatureCatalog(catalog:FounderWishCatalogService,ward:FounderPinoriaWardCatalogService,prefix:string,index:number){
   const bearer=await ensureBearer(catalog,`${prefix}-wish-0058-staging`,`${prefix.toUpperCase()} 0058`,`Keeper ${index}`);
   const set=await ensureSet(catalog,`${prefix}-wish-0058-set`,bearer.id,`${prefix.toUpperCase()} Evidence Set`);
-  const head=await ensureWearable(catalog,`${prefix}-wish-0058-head`,"HEADWEAR","MYTHIC",set.id);
-  const wings=await ensureWearable(catalog,`${prefix}-wish-0058-wings`,"BACK","MYTHIC",set.id);
-  const outfit=await ensureWearable(catalog,`${prefix}-wish-0058-outfit`,"OUTFIT","MYTHIC",set.id);
+  const head=await ensureWearable(catalog,ward,`${prefix}-wish-0058-head`,`HEADWEAR`,`MYTHIC`,set.id);
+  const wings=await ensureWearable(catalog,ward,`${prefix}-wish-0058-wings`,`BACK`,`MYTHIC`,set.id);
+  const outfit=await ensureWearable(catalog,ward,`${prefix}-wish-0058-outfit`,`OUTFIT`,`MYTHIC`,set.id);
   return{bearerId:parseCanonicalId<"pinoria_wish_bearer">(bearer.id),setId:parseCanonicalId<"pinoria_wearable_set">(set.id),signature:[head,wings,outfit]};
 }
 async function ensureBearer(catalog:FounderWishCatalogService,key:string,displayName:string,title:string){
@@ -170,35 +171,36 @@ async function ensureBearer(catalog:FounderWishCatalogService,key:string,display
   const created=await catalog.createBearer(context,{key,displayName,title,loreText:"Synthetic Wish 0058 staging evidence.",regionKey:"staging",heroAssetKey:`pinoria/staging/${key}`,metadata:{fixture:"wish-0058"}}) as unknown as CatalogItem;
   return catalog.updateBearer(context,parseCanonicalId<"pinoria_wish_bearer">(created.id),created.version,{displayName,title,loreText:"Synthetic Wish 0058 staging evidence.",regionKey:"staging",heroAssetKey:`pinoria/staging/${key}`,metadata:{fixture:"wish-0058"},status:"ACTIVE"}) as unknown as Promise<CatalogItem>;
 }
-
 async function ensureSet(catalog:FounderWishCatalogService,key:string,bearerId:string,displayName:string){
   const current=(await catalog.catalog() as unknown as CatalogProjection).sets.find(item=>item.key===key);
   if(current){assert(current.bearerId===bearerId&&current.status!=="ARCHIVED","STAGING_SET_DRIFT");if(current.status==="ACTIVE")return current;return catalog.updateSet(context,parseCanonicalId<"pinoria_wearable_set">(current.id),current.version,{bearerId:parseCanonicalId<"pinoria_wish_bearer">(bearerId),displayName,descriptionText:"Synthetic Wish 0058 staging evidence set.",metadata:{fixture:"wish-0058"},status:"ACTIVE"}) as unknown as Promise<CatalogItem>;}
   const created=await catalog.createSet(context,{key,bearerId:parseCanonicalId<"pinoria_wish_bearer">(bearerId),displayName,descriptionText:"Synthetic Wish 0058 staging evidence set.",metadata:{fixture:"wish-0058"}}) as unknown as CatalogItem;
   return catalog.updateSet(context,parseCanonicalId<"pinoria_wearable_set">(created.id),created.version,{bearerId:parseCanonicalId<"pinoria_wish_bearer">(bearerId),displayName,descriptionText:"Synthetic Wish 0058 staging evidence set.",metadata:{fixture:"wish-0058"},status:"ACTIVE"}) as unknown as Promise<CatalogItem>;
 }
-async function ensureWearable(catalog:FounderWishCatalogService,key:string,slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK",rarity:"COMMON"|"RARE"|"MYTHIC",setId:string|null){
-  const current=(await catalog.catalog() as unknown as CatalogProjection).wearables.find(item=>item.key===key);
-  const typedSet=setId?parseCanonicalId<"pinoria_wearable_set">(setId):null;
-  if(current){
-    assert(current.slot===slot&&current.rarity===rarity&&current.setId===setId&&current.status!=="ARCHIVED","STAGING_WEARABLE_DRIFT");
-    if(current.status==="ACTIVE")return current;
-    return catalog.updateWearable(context,parseCanonicalId<"pinoria_wearable_item">(current.id),current.version,{displayName:key,slot,rarity,setId:typedSet,metadata:{fixture:"wish-0058",layerAssetKey:null},status:"ACTIVE"}) as unknown as Promise<CatalogItem>;
-  }
-  const created=await catalog.createWearable(context,{key,displayName:key,slot,rarity,setId:typedSet,metadata:{fixture:"wish-0058",layerAssetKey:null}}) as unknown as CatalogItem;
-  return catalog.updateWearable(context,parseCanonicalId<"pinoria_wearable_item">(created.id),created.version,{displayName:key,slot,rarity,setId:typedSet,metadata:{fixture:"wish-0058",layerAssetKey:null},status:"ACTIVE"}) as unknown as Promise<CatalogItem>;
+async function ensureWearable(catalog:FounderWishCatalogService,ward:FounderPinoriaWardCatalogService,key:string,slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK",rarity:"COMMON"|"RARE"|"MYTHIC",setId:string|null):Promise<CatalogItem>{
+  const view=await ward.catalog();let item=view.items.find(candidate=>candidate.key===key);
+  if(item){assert(item.status!=="ARCHIVED"&&item.itemType==="WEARABLE"&&item.wearableKind==="STANDARD"&&item.slot===slot,"STAGING_WARD_ITEM_DRIFT");}
+  else item=await ward.createItem(context,{key,displayName:key,descriptionText:"Synthetic Wish 0058 staging evidence wearable.",itemType:"WEARABLE",wearableKind:"STANDARD",slot,collectionKey:"wish-0058-staging",seasonKey:null,gender:"ALL",rarityStars:rarity==="MYTHIC"?5:rarity==="RARE"?3:1,tags:["wish-0058","staging"],metadata:{fixture:"wish-0058"}});
+  const refreshed=await ward.catalog();let variant=refreshed.variants.find(candidate=>candidate.wearableId===item!.id&&candidate.key===`${key}-default`);
+  const render={displayName:`${key} default`,renderMode:"LAYER" as const,assetKey:`pinoria/staging/${key}.png`,posterAssetKey:null,renderMetadata:{anchor:"CENTER",zIndex:slot==="BACK"?10:slot==="OUTFIT"?20:30},assetRevision:"wish-0058-staging-v1",assetChecksum:`wish-0058-${key}`,metadata:{fixture:"wish-0058"}};
+  if(!variant)variant=await ward.createVariant(context,{key:`${key}-default`,wearableId:parseCanonicalId<"pinoria_wearable_item">(item.id),...render});
+  assert(variant.status!=="ARCHIVED","STAGING_WARD_VARIANT_ARCHIVED");
+  if(variant.status!=="ACTIVE")variant=await ward.updateVariant(context,parseCanonicalId<"pinoria_wearable_variant">(variant.id),variant.version,{...render,status:"ACTIVE"});
+  if(item.status!=="ACTIVE"||item.defaultVariantId!==variant.id)item=await ward.updateItem(context,parseCanonicalId<"pinoria_wearable_item">(item.id),item.version,{displayName:item.displayName,descriptionText:item.descriptionText,itemType:item.itemType,wearableKind:item.wearableKind,slot:item.slot,collectionKey:item.collectionKey,seasonKey:item.seasonKey,gender:item.gender,rarityStars:item.rarityStars,tags:item.tags,metadata:item.metadata,status:"ACTIVE",defaultVariantId:parseCanonicalId<"pinoria_wearable_variant">(variant.id)});
+  await catalog.configureWearableProjection(context,parseCanonicalId<"pinoria_wearable_item">(item.id),{rarity,setId:setId?parseCanonicalId<"pinoria_wearable_set">(setId):null});
+  return{id:item.id,key:item.key,status:item.status,version:item.version,slot,rarity,setId};
 }
-
-async function ensurePools(catalog:FounderWishCatalogService){
-  const off=await ensureWearable(catalog,"wish-0058-staging-off-mythic","BACK","MYTHIC",null);
-  const rare=await ensureWearable(catalog,"wish-0058-staging-rare","OUTFIT","RARE",null);
-  const common=await ensureWearable(catalog,"wish-0058-staging-common","HEADWEAR","COMMON",null);
+async function ensurePools(catalog:FounderWishCatalogService,ward:FounderPinoriaWardCatalogService){
+  const off=await ensureWearable(catalog,ward,"wish-0058-staging-off-mythic","BACK","MYTHIC",null);
+  const rare=await ensureWearable(catalog,ward,"wish-0058-staging-rare","OUTFIT","RARE",null);
+  const common=await ensureWearable(catalog,ward,"wish-0058-staging-common","HEADWEAR","COMMON",null);
   return{
     offBannerMythic:[{wearableId:parseCanonicalId<"pinoria_wearable_item">(off.id)}],
     rare:[{wearableId:parseCanonicalId<"pinoria_wearable_item">(rare.id)}],
     common:[{wearableId:parseCanonicalId<"pinoria_wearable_item">(common.id)}],
   };
 }
+
 async function ensurePhase(db:D1Database){
   const service=new FounderWishReleasePhaseService(db);
   let phase=(await service.list()).find(item=>item.key===PHASE_KEY);
