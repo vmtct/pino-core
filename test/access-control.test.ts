@@ -23,6 +23,13 @@ beforeAll(async () => {
 describe("TOS Access Control runtime", () => {
   it("registers the approved learner-delivery permissions exactly once without staff grants",()=>{const expected={"catalog.learning.manage":{surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER","PATH"]},"delivery.schedule.manage":{surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER","PATH","RUNNING_CLASS"]},"session.roster.view":{surfaceApplicability:"BOTH",allowedScopes:["GLOBAL","CENTER","PATH","RUNNING_CLASS"]}} as const;for(const [key,shape] of Object.entries(expected)){expect(PERMISSION_REGISTRY.filter(item=>item.key===key)).toHaveLength(1);expect(getPermissionDefinition(key)).toMatchObject(shape);}});
 
+  it("registers bounded BO-only Center-scoped WFM-DUTY exception permissions",()=>{
+    for(const key of ["workforce.duty_exception.view","workforce.duty_exception.approve"]){
+      expect(PERMISSION_REGISTRY.filter(item=>item.key===key)).toHaveLength(1);
+      expect(getPermissionDefinition(key)).toMatchObject({surfaceApplicability:"BO",allowedScopes:["GLOBAL","CENTER"],contextualPolicy:null});
+    }
+  });
+
   it("bootstraps exactly one protected Founder and all canonical permissions", async () => {
     const rerun = await ensureFounderBootstrap(db, context(), "changed-email@pino.invalid");
     expect(rerun.created).toBe(false);

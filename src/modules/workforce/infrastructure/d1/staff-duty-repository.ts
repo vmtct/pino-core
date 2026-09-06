@@ -51,6 +51,18 @@ export class D1StaffDutyRepository implements StaffDutyAcknowledgementRepository
     return row?mapException(row):null;
   }
 
+  async listForCenter(centerId:CanonicalId<"center">,input:{limit?:number;cursor?:{requestedAt:string;id:CanonicalId<"staff_duty_checkout_exception">}|null}={}):Promise<{items:StaffDutyCheckoutException[];nextCursor:{requestedAt:string;id:CanonicalId<"staff_duty_checkout_exception">}|null}>{
+    const bounded=Math.max(1,Math.min(200,Math.trunc(input.limit??100)));
+    const cursor=input.cursor;
+    const statement=cursor
+      ? this.db.prepare(`SELECT * FROM workforce_staff_duty_checkout_exceptions WHERE center_id=? AND (requested_at<? OR (requested_at=? AND id<?)) ORDER BY requested_at DESC,id DESC LIMIT ?`).bind(centerId,cursor.requestedAt,cursor.requestedAt,cursor.id,bounded+1)
+      : this.db.prepare(`SELECT * FROM workforce_staff_duty_checkout_exceptions WHERE center_id=? ORDER BY requested_at DESC,id DESC LIMIT ?`).bind(centerId,bounded+1);
+    const rows=await statement.all<ExceptionRow>();
+    const mapped=rows.results.map(mapException),hasMore=mapped.length>bounded,items=hasMore?mapped.slice(0,bounded):mapped;
+    const tail=items.at(-1)??null;
+    return{items,nextCursor:hasMore&&tail?{requestedAt:tail.requestedAt,id:tail.id}:null};
+  }
+
   async createException(value:StaffDutyCheckoutException,audit?:D1PreparedStatement):Promise<StaffDutyCheckoutException>{
     try{
       const insert=this.db.prepare(`INSERT INTO workforce_staff_duty_checkout_exceptions(id,timekeeping_session_id,staff_member_id,center_id,reason,obligation_refs_json,obligation_set_hash,status,requested_at,requested_by_user_id,approved_at,approved_by_user_id,approval_proof_ref,version,created_at,updated_at) VALUES(?,?,?,?,?,?,?,'REQUESTED',?,?,NULL,NULL,NULL,1,?,?)`).bind(value.id,value.timekeepingSessionId,value.staffMemberId,value.centerId,value.reason,JSON.stringify(value.obligationRefs),value.obligationSetHash,value.requestedAt,value.requestedByUserId,value.requestedAt,value.requestedAt);

@@ -22,6 +22,16 @@ export interface StaffDutySelfAuthorizer {
   authorize(principal:AccessPrincipal,permission:string,resource:AccessResourceContext):Promise<void>;
 }
 
+export interface StaffDutyCenterReader { getCenter(centerId:CenterId):Promise<{id:CenterId;displayName:string}|null>; }
+
+export interface StaffDutyCheckoutExceptionReview {
+  exception: StaffDutyCheckoutException;
+  staff: { id: CanonicalId<"staff_member">; displayLabel: string };
+  center: { id: CenterId; displayName: string };
+  session: { id: CanonicalId<"timekeeping_session">; status: "OPEN" | "CLOSED"; workDate: string; checkInAt: string; checkOutAt: string | null };
+  shift: { displayLabel: string; startLocalTime: string; endLocalTime: string } | null;
+}
+
 export class WorkforceStaffDutyService {
   private readonly repository:D1StaffDutyRepository;
 
@@ -32,6 +42,7 @@ export class WorkforceStaffDutyService {
     private readonly gate:WorkforceStaffDutyGateService,
     private readonly managerApproval:StaffDutyManagerApprovalAuthorizer,
     private readonly clock:()=>Date=()=>new Date(),
+    private readonly centers?:StaffDutyCenterReader,
   ) { this.repository=new D1StaffDutyRepository(db); }
 
   async getSelfBoard(principal:AccessPrincipal,input:{centerId:CenterId;workDate:string;action?:StaffDutyGateAction;milestoneRef?:string|null}):Promise<StaffDutyBoard>{
@@ -81,6 +92,15 @@ export class WorkforceStaffDutyService {
     return this.repository.createException(value,audit);
   }
 
+  async listCheckoutExceptionReviews(
+    principal: AccessPrincipal,
+    input: { centerId: CenterId; limit?: number; cursor?: string | null },
+  ): Promise<{items:StaffDutyCheckoutExceptionReview[];nextCursor:string|null}> {
+    await this.authorizer.authorize(principal, "workforce.duty_exception.view", { centerId: input.centerId });
+    const page = await this.repository.listForCenter(input.centerId, { ...(input.limit===undefined?{}:{limit:input.limit}), cursor: decodeReviewCursor(input.cursor) });
+    return { items: await Promise.all(page.items.map((exception) => this.review(exception))), nextCursor: page.nextCursor ? encodeReviewCursor(page.nextCursor) : null };
+  }
+
   async approveCheckoutException(context:RequestContext,input:{exceptionId:CanonicalId<"staff_duty_checkout_exception">;expectedVersion:number;proof:StaffDutyManagerApprovalProof}):Promise<StaffDutyCheckoutException>{
     const exception=await this.repository.findById(input.exceptionId);
     if(!exception||exception.status!=="REQUESTED")conflict("Checkout exception is missing or already resolved");
@@ -96,6 +116,34 @@ export class WorkforceStaffDutyService {
     const at=now.toISOString();
     const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_STAFF_DUTY_CHECKOUT_EXCEPTION_APPROVED","staff_duty_checkout_exception",exception.id,{timekeepingSessionId:exception.timekeepingSessionId,staffMemberId:exception.staffMemberId,centerId:exception.centerId,obligationRefs:exception.obligationRefs,obligationSetHash:exception.obligationSetHash,approvalProofRef:input.proof.proofRef},{type:"user",id:input.proof.managerUserId},at));
     return this.repository.approve({id:exception.id,expectedVersion:input.expectedVersion,approvedAt:at,approvedByUserId:input.proof.managerUserId,approvalProofRef:input.proof.proofRef,expectedObligationSetHash:exception.obligationSetHash},audit);
+  }
+
+  private async review(exception: StaffDutyCheckoutException): Promise<StaffDutyCheckoutExceptionReview> {
+    const row = await this.db.prepare(`SELECT
+      e.staff_member_id,s.display_label staff_display_label,e.center_id,
+      t.id timekeeping_session_id,t.status session_status,t.work_date,t.check_in_at,t.check_out_at,
+      st.display_label shift_display_label,st.start_local_time,st.end_local_time
+      FROM workforce_staff_duty_checkout_exceptions e
+      JOIN workforce_staff_members s ON s.id=e.staff_member_id
+      JOIN workforce_timekeeping_sessions t ON t.id=e.timekeeping_session_id
+      LEFT JOIN workforce_shift_assignments a ON a.id=t.assignment_id
+      LEFT JOIN workforce_shift_templates st ON st.id=a.shift_template_id
+      WHERE e.id=?`).bind(exception.id).first<{
+        staff_member_id:string;staff_display_label:string;center_id:string;
+        timekeeping_session_id:string;session_status:"OPEN"|"CLOSED";work_date:string;check_in_at:string;check_out_at:string|null;
+        shift_display_label:string|null;start_local_time:string|null;end_local_time:string|null;
+      }>();
+    if(!row)conflict("Checkout exception review context is unavailable");
+    if(!this.centers)conflict("Checkout exception Center reader is unavailable");
+    const center=await this.centers.getCenter(parseCanonicalId<"center">(row.center_id));
+    if(!center)conflict("Checkout exception Center context is unavailable");
+    return {
+      exception,
+      staff:{id:parseCanonicalId<"staff_member">(row.staff_member_id),displayLabel:row.staff_display_label},
+      center:{id:center.id,displayName:center.displayName},
+      session:{id:parseCanonicalId<"timekeeping_session">(row.timekeeping_session_id),status:row.session_status,workDate:row.work_date,checkInAt:row.check_in_at,checkOutAt:row.check_out_at},
+      shift:row.shift_display_label&&row.start_local_time&&row.end_local_time?{displayLabel:row.shift_display_label,startLocalTime:row.start_local_time,endLocalTime:row.end_local_time}:null,
+    };
   }
 
   private async authorizeSelf(principal:AccessPrincipal,staffMemberId:CanonicalId<"staff_member">,centerId:CenterId,permission:string){
@@ -115,3 +163,6 @@ function boundedReason(value:string):string{const result=value.trim();if(result.
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function conflict(message:string):never{throw new DomainError({code:ErrorCode.WorkforceTimekeepingConflict,message,category:"conflict",httpStatus:409});}
 function forbidden(message:string):never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message,category:"forbidden",httpStatus:403});}
+
+function encodeReviewCursor(value:{requestedAt:string;id:CanonicalId<"staff_duty_checkout_exception">}):string{return btoa(JSON.stringify([value.requestedAt,value.id])).replace(/=+$/,"").replace(/\+/g,"-").replace(/\//g,"_");}
+function decodeReviewCursor(value:string|null|undefined):{requestedAt:string;id:CanonicalId<"staff_duty_checkout_exception">}|null{if(!value)return null;try{const raw=value.replace(/-/g,"+").replace(/_/g,"/");const padded=raw+"=".repeat((4-raw.length%4)%4);const parsed:unknown=JSON.parse(atob(padded));if(!Array.isArray(parsed)||parsed.length!==2||typeof parsed[0]!=="string"||typeof parsed[1]!=="string")invalid("Invalid checkout exception cursor");return{requestedAt:parsed[0],id:parseCanonicalId<"staff_duty_checkout_exception">(parsed[1])};}catch{invalid("Invalid checkout exception cursor");}}

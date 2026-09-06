@@ -12,6 +12,12 @@ const MAX_FAILURES = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
+export interface FreshStaffPasswordVerification {
+  userId: CanonicalId<"access_user">;
+  verifiedAt: string;
+  proofRef: string;
+}
+
 export interface PreparedStaffPasswordMaterial {
   loginIdentifier: string;
   passwordHash: string;
@@ -209,6 +215,54 @@ export class StaffPasswordService {
     return toPrincipal(row);
   }
 
+  async verifyCurrentPassword(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    password: string,
+  ): Promise<FreshStaffPasswordVerification> {
+    const at = this.clock().toISOString();
+    const row = await this.credentialForUser(principal.userId);
+    const candidate = await derivePassword(
+      safePassword(password),
+      this.pepper,
+      row ? fromBase64url(row.password_salt) : new Uint8Array(16),
+      row?.iterations ?? ITERATIONS,
+    );
+    const matches = !!row && row.user_status === "active" && row.kdf === "PBKDF2_SHA256" && row.pepper_version === 1
+      && constantTime(candidate, fromBase64url(row.password_hash));
+    if (!row || !matches) {
+      if (row) await this.failure(row, at);
+      invalidCredentials();
+    }
+    if (row.locked_until && row.locked_until > at) locked();
+    if (row.user_id !== principal.userId) invalidCredentials();
+
+    const proofRef = `staff-password-verification:${createCanonicalId<"staff_password_verification">()}`;
+    const audit = new AuditRepository(this.db).prepareAppend(createAuditEvent(
+      context,
+      "ACCESS_STAFF_PASSWORD_REVERIFIED",
+      "access_user",
+      principal.userId,
+      { proofRef, verifiedAt: at },
+      { type: "user", id: principal.userId },
+      at,
+    ));
+    const guard = prepareCredentialGuard(this.db, row.user_id, row.version, row.password_hash);
+    try {
+      await this.writer.commit([
+        this.db.prepare(`UPDATE access_staff_password_credentials
+          SET failed_attempt_count=0,locked_until=NULL,updated_at=?
+          WHERE user_id=? AND version=?`).bind(at, row.user_id, row.version),
+        audit,
+        guard,
+      ]);
+    } catch (cause) {
+      if (credentialGuardRejected(cause)) invalidCredentials();
+      throw cause;
+    }
+    return { userId: principal.userId, verifiedAt: at, proofRef };
+  }
+
   async revoke(token: string): Promise<void> {
     if (!token) return;
     const at = this.clock().toISOString();
@@ -232,6 +286,13 @@ export class StaffPasswordService {
       FROM access_staff_password_credentials c
       JOIN access_users u ON u.id=c.user_id
       WHERE c.login_identifier=?`).bind(loginIdentifier).first<CredentialRow>();
+  }
+
+  private credentialForUser(userId: CanonicalId<"access_user">) {
+    return this.db.prepare(`SELECT c.*,u.status user_status,u.staff_member_id
+      FROM access_staff_password_credentials c
+      JOIN access_users u ON u.id=c.user_id
+      WHERE c.user_id=?`).bind(userId).first<CredentialRow>();
   }
 
   private async failure(row: CredentialRow, at: string): Promise<void> {
