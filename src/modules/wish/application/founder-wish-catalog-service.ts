@@ -11,12 +11,9 @@ export interface BearerDraftInput{key:string;displayName:string;title:string;lor
 export interface BearerEditInput extends Omit<BearerDraftInput,"key">{status:CatalogStatus}
 export interface SetDraftInput{key:string;bearerId:CanonicalId<"pinoria_wish_bearer">;displayName:string;descriptionText:string;metadata?:JsonObject|undefined}
 export interface SetEditInput extends Omit<SetDraftInput,"key">{status:CatalogStatus}
-export interface WearableDraftInput{key:string;displayName:string;slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK";rarity:"COMMON"|"RARE"|"MYTHIC";setId:CanonicalId<"pinoria_wearable_set">|null;metadata?:JsonObject|undefined}
-export interface WearableEditInput extends Omit<WearableDraftInput,"key">{status:CatalogStatus}
-export interface VariantDraftInput{key:string;wearableId:CanonicalId<"pinoria_wearable_item">;displayName:string;metadata?:JsonObject|undefined}
-export interface VariantEditInput extends Omit<VariantDraftInput,"key"|"wearableId">{status:CatalogStatus}
+export interface WishWearableProjectionInput{rarity:"COMMON"|"RARE"|"MYTHIC";setId:CanonicalId<"pinoria_wearable_set">|null}
 
-type SubjectType="BEARER"|"SET"|"WEARABLE"|"VARIANT";
+type SubjectType="BEARER"|"SET";
 export class FounderWishCatalogService{
  constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){}
  async catalog(){
@@ -42,20 +39,6 @@ export class FounderWishCatalogService{
    this.db.prepare(`INSERT INTO pinoria_wearable_sets(id,set_key,bearer_id,display_name,status,created_at,updated_at,version,description_text,metadata_json) VALUES(?,?,?,?,'DRAFT',?,?,1,?,?)`).bind(id,input.key,input.bearerId,input.displayName,at,at,input.descriptionText,metadata),{key:input.key,bearerId:input.bearerId});
   return this.set(id);
  }
- async createWearable(context:RequestContext,input:WearableDraftInput){
-  validateKey(input.key,120);validateText(input.displayName,140,"Wearable name");if(input.setId)await this.requireParent("SET",input.setId);const metadata=metadataJson(input.metadata);
-  const id=createCanonicalId<"pinoria_wearable_item">(),at=this.clock().toISOString();
-  await this.commitCreate(context,"PINORIA_WEARABLE_CREATED","pinoria_wearable_item",id,
-   this.db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,metadata_json,status,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,'DRAFT',?,?,1)`).bind(id,input.key,input.displayName,input.slot,input.rarity,input.setId,metadata,at,at),{key:input.key,slot:input.slot,rarity:input.rarity,setId:input.setId});
-  return this.wearable(id);
- }
- async createVariant(context:RequestContext,input:VariantDraftInput){
-  validateKey(input.key,100);validateText(input.displayName,140,"Variant name");await this.requireParent("WEARABLE",input.wearableId);const metadata=metadataJson(input.metadata);
-  const id=createCanonicalId<"pinoria_wearable_variant">(),at=this.clock().toISOString();
-  await this.commitCreate(context,"PINORIA_WEARABLE_VARIANT_CREATED","pinoria_wearable_variant",id,
-   this.db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,version) VALUES(?,?,?,?,'DRAFT',?,?,?,1)`).bind(id,input.wearableId,input.key,input.displayName,at,at,metadata),{key:input.key,wearableId:input.wearableId});
-  return this.variant(id);
- }
  async updateBearer(context:RequestContext,id:CanonicalId<"pinoria_wish_bearer">,expectedVersion:number,input:BearerEditInput){
   validateText(input.displayName,120,"Bearer name");validateText(input.title,180,"Bearer title");validateContent(input.loreText,4000,"Bearer lore");validateOptionalKey(input.regionKey,100,"Region key");validateContent(input.heroAssetKey,220,"Bearer hero asset");validateStatus(input.status);
   return this.commitEdit(context,"BEARER","PINORIA_WISH_BEARER_EDITED","pinoria_wish_bearer",id,expectedVersion,
@@ -66,15 +49,14 @@ export class FounderWishCatalogService{
   return this.commitEdit(context,"SET","PINORIA_WEARABLE_SET_EDITED","pinoria_wearable_set",id,expectedVersion,
    this.db.prepare(`UPDATE pinoria_wearable_sets SET bearer_id=?,display_name=?,description_text=?,metadata_json=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=?`).bind(input.bearerId,input.displayName,input.descriptionText,metadataJson(input.metadata),input.status,this.clock().toISOString(),id,expectedVersion),()=>this.set(id),input.status);
  }
- async updateWearable(context:RequestContext,id:CanonicalId<"pinoria_wearable_item">,expectedVersion:number,input:WearableEditInput){
-  validateText(input.displayName,140,"Wearable name");validateStatus(input.status);if(input.setId)await this.requireParent("SET",input.setId,input.status==="ACTIVE");
-  return this.commitEdit(context,"WEARABLE","PINORIA_WEARABLE_EDITED","pinoria_wearable_item",id,expectedVersion,
-   this.db.prepare(`UPDATE pinoria_wearable_items SET display_name=?,slot=?,rarity=?,set_id=?,metadata_json=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=?`).bind(input.displayName,input.slot,input.rarity,input.setId,metadataJson(input.metadata),input.status,this.clock().toISOString(),id,expectedVersion),()=>this.wearable(id),input.status);
- }
- async updateVariant(context:RequestContext,id:CanonicalId<"pinoria_wearable_variant">,expectedVersion:number,input:VariantEditInput){
-  validateText(input.displayName,140,"Variant name");validateStatus(input.status);const current=await this.variant(id);await this.requireParent("WEARABLE",current.wearableId,input.status==="ACTIVE");
-  return this.commitEdit(context,"VARIANT","PINORIA_WEARABLE_VARIANT_EDITED","pinoria_wearable_variant",id,expectedVersion,
-   this.db.prepare(`UPDATE pinoria_wearable_variants SET display_name=?,metadata_json=?,status=?,updated_at=?,version=version+1 WHERE id=? AND version=?`).bind(input.displayName,metadataJson(input.metadata),input.status,this.clock().toISOString(),id,expectedVersion),()=>this.variant(id),input.status);
+ async configureWearableProjection(context:RequestContext,id:CanonicalId<"pinoria_wearable_item">,input:WishWearableProjectionInput):Promise<void>{
+  validateWishRarity(input.rarity);if(input.setId)await this.requireParent("SET",input.setId,true);
+  const item=await this.db.prepare(`SELECT status FROM pinoria_wearable_items WHERE id=?`).bind(id).first<{status:CatalogStatus}>();
+  if(!item||item.status==="ARCHIVED")invalid("Ward item is unavailable for Wish projection");
+  const at=this.clock().toISOString();
+  const write=this.db.prepare(`UPDATE pinoria_wearable_items SET rarity=?,set_id=? WHERE id=? AND status<>'ARCHIVED'`).bind(input.rarity,input.setId,id);
+  const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_WISH_WEARABLE_PROJECTION_CONFIGURED","pinoria_wearable_item",id,{rarity:input.rarity,setId:input.setId},undefined,at));
+  try{await this.db.batch([write,audit]);}catch(error){mapCatalogWriteError(error);}
  }
  private async commitCreate(context:RequestContext,action:string,subjectType:string,subjectId:string,write:D1PreparedStatement,details:JsonObject){
   const at=this.clock().toISOString(),audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(context,action,subjectType,subjectId as never,details,undefined,at));
@@ -87,10 +69,10 @@ export class FounderWishCatalogService{
   try{await this.db.batch([guard,write,audit]);}catch(error){mapCatalogWriteError(error);}
   return read();
  }
- private async requireParent(type:"BEARER"|"SET"|"WEARABLE",id:string,active=false){
-  const row=type==="BEARER"?await this.db.prepare(`SELECT status FROM pinoria_wish_bearers WHERE id=?`).bind(id).first<{status:CatalogStatus}>()
-   :type==="SET"?await this.db.prepare(`SELECT status FROM pinoria_wearable_sets WHERE id=?`).bind(id).first<{status:CatalogStatus}>()
-   :await this.db.prepare(`SELECT status FROM pinoria_wearable_items WHERE id=?`).bind(id).first<{status:CatalogStatus}>();
+ private async requireParent(type:"BEARER"|"SET",id:string,active=false){
+  const row=type==="BEARER"
+   ?await this.db.prepare(`SELECT status FROM pinoria_wish_bearers WHERE id=?`).bind(id).first<{status:CatalogStatus}>()
+   :await this.db.prepare(`SELECT status FROM pinoria_wearable_sets WHERE id=?`).bind(id).first<{status:CatalogStatus}>();
   if(!row||row.status==="ARCHIVED")invalid(`${type} parent is unavailable`);if(active&&row.status!=="ACTIVE")invalid(`${type} parent must be ACTIVE`);
  }
  private async bearer(id:string){
@@ -99,14 +81,10 @@ export class FounderWishCatalogService{
  private async set(id:string){
   const row=await this.db.prepare(`SELECT id,set_key key,bearer_id bearerId,display_name displayName,status,version,description_text descriptionText,metadata_json metadataJson FROM pinoria_wearable_sets WHERE id=?`).bind(id).first<Record<string,unknown>&{metadataJson:string}>();if(!row)notFound();return projectMetadata(row);
  }
- private async wearable(id:string){
-  const row=await this.db.prepare(`SELECT id,wearable_key key,display_name displayName,slot,rarity,set_id setId,status,version,metadata_json metadataJson FROM pinoria_wearable_items WHERE id=?`).bind(id).first<Record<string,unknown>&{metadataJson:string}>();if(!row)notFound();return projectMetadata(row);
- }
- private async variant(id:string){
-  const row=await this.db.prepare(`SELECT id,wearable_id wearableId,variant_key key,display_name displayName,status,version,metadata_json metadataJson FROM pinoria_wearable_variants WHERE id=?`).bind(id).first<{id:string;wearableId:string;key:string;displayName:string;status:CatalogStatus;version:number;metadataJson:string}>();if(!row)notFound();const{metadataJson,...rest}=row;return{...rest,metadata:JSON.parse(metadataJson) as JsonObject};
- }
+
 }
 function validateStatus(value:CatalogStatus){if(!["DRAFT","ACTIVE","ARCHIVED"].includes(value))invalid("Catalog status is invalid");}
+function validateWishRarity(value:string){if(!["COMMON","RARE","MYTHIC"].includes(value))invalid("Wish wearable rarity is invalid");}
 function validateKey(value:string,max:number){if(!value||value!==value.trim()||value!==value.toLowerCase()||value.length>max)invalid("Catalog key is invalid");}
 function validateOptionalKey(value:string,max:number,label:string){if(value&&(!value.trim()||value.length>max))invalid(`${label} is invalid`);}
 function validateText(value:string,max:number,label:string){if(!value?.trim()||value.trim().length>max)invalid(`${label} is invalid`);}

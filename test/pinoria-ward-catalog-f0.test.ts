@@ -32,6 +32,12 @@ describe("PNR-WARD/F0-CATALOG",()=>{
     const activeItem=data<Item>(await call({method:"PATCH",path:`pinoria/ward/catalog/items/${draft.id}`,body:{expectedVersion:1,displayName:draft.displayName,descriptionText:"Canonical wearable",itemType:"WEARABLE",wearableKind:"STANDARD",slot:"HEADWEAR",collectionKey:"mid-autumn-2026",seasonKey:"autumn-2026",gender:"ALL",rarityStars:4,tags:["moon","seasonal"],metadata:{},status:"ACTIVE",defaultVariantId:activeVariant.id}}));
     expect(activeItem).toMatchObject({status:"ACTIVE",version:2,defaultVariantId:activeVariant.id});
 
+    const archiveDefault=await call({method:"PATCH",path:`pinoria/ward/catalog/variants/${activeVariant.id}`,body:{expectedVersion:2,displayName:activeVariant.displayName,renderMode:"LAYER",assetKey:activeVariant.assetKey,posterAssetKey:null,renderMetadata:{anchor:"CENTER_HEAD",zIndex:32},assetRevision:"v001",assetChecksum:"abc123",metadata:{},status:"ARCHIVED"}});
+    expect(archiveDefault).toMatchObject({status:409,body:{error:{code:"PINORIA_WISH_CATALOG_IN_USE"}}});
+
+    const badRenderDraft=await call({method:"POST",path:"pinoria/ward/catalog/variants",body:{key:"bad-render-f0",wearableId:draft.id,displayName:"Bad Render",renderMode:"LAYER",assetKey:"pinoria/ward/bad/v001/layer.webp",posterAssetKey:null,renderMetadata:{anchor:"CENTER_HEAD",zIndex:"front",scale:0},assetRevision:"v001",assetChecksum:"bad123",metadata:{}}});
+    expect(badRenderDraft).toMatchObject({status:400,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
+
     const demotion=await call({method:"PATCH",path:`pinoria/ward/catalog/items/${draft.id}`,body:{expectedVersion:2,displayName:draft.displayName,descriptionText:"Canonical wearable",itemType:"WEARABLE",wearableKind:"STANDARD",slot:"HEADWEAR",collectionKey:"mid-autumn-2026",seasonKey:"autumn-2026",gender:"ALL",rarityStars:4,tags:["moon","seasonal"],metadata:{},status:"DRAFT",defaultVariantId:activeVariant.id}});
     expect(demotion).toMatchObject({status:400});
     const webmDraft=data<Variant>(await call({method:"POST",path:"pinoria/ward/catalog/variants",body:{key:"moon-motion-f0",wearableId:draft.id,displayName:"Moon Motion",renderMode:"WEBM",assetKey:"pinoria/ward/moon-motion/v001/char.webm",posterAssetKey:null,renderMetadata:{loop:true},assetRevision:"v001",assetChecksum:"def456",metadata:{}}}));

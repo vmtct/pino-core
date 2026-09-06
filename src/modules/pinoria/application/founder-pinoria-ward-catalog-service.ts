@@ -4,10 +4,11 @@ import {createAuditEvent} from "../../../platform/audit/audit-factory";
 import {DomainError} from "../../../platform/errors/domain-error";
 import {ErrorCode} from "../../../platform/errors/error-codes";
 import {createCanonicalId,type CanonicalId} from "../../../platform/ids/canonical-id";
+import {wardRenderMetadataValidationIssue,wardRenderValidationIssue,type WardRenderMode} from "../domain/ward-render-contract";
+export type {WardRenderMode} from "../domain/ward-render-contract";
 
 export type WardCatalogStatus="DRAFT"|"ACTIVE"|"ARCHIVED";
 export type WardGender="ALL"|"FEMALE"|"MALE";
-export type WardRenderMode="LAYER"|"STANDALONE"|"WEBM";
 export type WardItemType="WEARABLE"|"ACCESSORY";
 export type WardWearableKind="STANDARD"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK";
 export type WardSlot="HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK";
@@ -129,12 +130,12 @@ function validateVariant(input:WardVariantDraftInput|WardVariantEditInput){
   if(!["LAYER","STANDALONE","WEBM"].includes(input.renderMode))invalid("Variant render mode is invalid");
   validateNullableAsset(input.assetKey,"Asset key");validateNullableAsset(input.posterAssetKey,"Poster asset key");
   validateNullableAsset(input.assetRevision,"Asset revision");validateNullableAsset(input.assetChecksum,"Asset checksum");
-  metadataJson(input.renderMetadata);metadataJson(input.metadata);
-  if((input as WardVariantEditInput).status==="ACTIVE")validateActiveRender(input);
-}
-function validateActiveRender(input:WardVariantDraftInput|WardVariantEditInput){
-  if(!input.assetKey?.trim())invalid("ACTIVE variant requires an asset");
-  if(input.renderMode==="WEBM"&&!input.posterAssetKey?.trim())invalid("ACTIVE WEBM variant requires a poster asset");
+  const renderMetadata=input.renderMetadata??{};metadataJson(renderMetadata);metadataJson(input.metadata);
+  const metadataIssue=wardRenderMetadataValidationIssue(renderMetadata);if(metadataIssue)invalid(metadataIssue);
+  if((input as WardVariantEditInput).status==="ACTIVE"){
+    const issue=wardRenderValidationIssue({renderMode:input.renderMode,assetKey:input.assetKey,posterAssetKey:input.posterAssetKey,renderMetadata,assetRevision:input.assetRevision,assetChecksum:input.assetChecksum});
+    if(issue)invalid(issue);
+  }
 }
 function validateStatus(value:WardCatalogStatus){if(!["DRAFT","ACTIVE","ARCHIVED"].includes(value))invalid("Ward catalog status is invalid");}
 function validateTransition(current:WardCatalogStatus,next:WardCatalogStatus){if(current==="ARCHIVED")stale();if(current==="ACTIVE"&&next==="DRAFT")invalid("ACTIVE Ward catalog entry cannot return to DRAFT");}
@@ -152,6 +153,7 @@ function mapWriteError(error:unknown):never{
   if(text.includes("PINORIA_WARD_CATALOG_STALE_OR_ARCHIVED"))stale();
   if(text.includes("PINORIA_WARD_CATALOG_RENDER_INVALID"))invalid("Ward variant render configuration is incomplete");
   if(text.includes("PINORIA_WARD_CATALOG_DEFAULT_VARIANT_INVALID"))invalid("Default variant is invalid");
+  if(text.includes("PINORIA_WARD_CATALOG_DEFAULT_VARIANT_IN_USE"))throw new DomainError({code:ErrorCode.PinoriaWishCatalogInUse,message:"ACTIVE default Ward variant cannot be archived or reassigned",category:"conflict",httpStatus:409});
   if(text.includes("PINORIA_WARDROBE_CATALOG_IN_USE"))throw new DomainError({code:ErrorCode.PinoriaWishCatalogInUse,message:"Referenced Ward catalog entry cannot be made unavailable or slot-incompatible",category:"conflict",httpStatus:409});
   if(text.includes("UNIQUE constraint failed"))invalid("Ward catalog key already exists");
   throw error;
