@@ -58,11 +58,17 @@ Every new operator must bind exact current merged Core main, require successful 
 
 ## Mutation safety, idempotency, and concurrency
 
-#578 must be idempotent and converge on exactly one approved `can-tho` Center while failing on semantic conflict. #579 must be create-if-absent, never rotate existing secrets implicitly, preserve serving traffic while materializing prerequisites, and block production promotion if any current required secret remains missing.
+#578 uses the existing Center owner semantics and a D1-protected write boundary. The absent -> created transition must commit the canonical `can-tho` Center, one command receipt keyed by the exact Core SHA plus Founder issue number, and the winning bootstrap audit event in one atomic D1 batch. A retry with the same receipt replays the canonical result; reuse of the receipt with a different fingerprint fails closed. Concurrent executions may produce only one winning transition and one audit event; losers must re-read and accept only the exact approved Center meaning. If `can-tho` already exists with the approved meaning, the operator is a non-mutating idempotent PASS and must not emit a second creation audit. Any conflicting meaning is HOLD.
+
+#579 has a fixed GitHub Actions concurrency group with `cancel-in-progress: false`; only one canonical production-secret bootstrap run may enter the Cloudflare mutation region at a time. The Founder issue number plus exact current Core SHA is the operation receipt. Inside that serialized region the workflow must re-prove exact-main/CI/merged-PR provenance, capture the active serving version, and re-read secret binding names immediately before each possible write. A binding that is present is immutable to this operator and is never overwritten. A missing binding may be created once; immediately after each write the workflow must capture the resulting non-secret Worker version identity and re-read binding names before proceeding. Unexpected serving/version drift, receipt mismatch, or any out-of-band concurrent mutation is HOLD and stops further writes. Retries after a partial run operate only on names still absent and never rotate names already present.
 
 ## Audit and provenance
 
-Reports may include exact source SHA, issue/PR references, non-secret Center identity, secret names, Worker version IDs, migration names, and PASS/HOLD outcomes. Secret values, passwords, token values, and raw sensitive payloads must never be logged, audited, or placed in issue comments.
+#578 defines stable audit action `PLT_STAGING_INITIAL_CENTER_BOOTSTRAPPED` with subject type `center` and the canonical Center id. The D1 audit event is atomic with the winning Center creation and records system actor plus Founder authorization provenance, exact Core SHA, issue number, workflow run id, environment, before state `ABSENT`, and the non-secret resulting Center key/display name/timezone/status. Idempotent no-op retries do not duplicate the creation event.
+
+#579 defines stable release-provenance action `PLT_PRODUCTION_SECRET_BOOTSTRAPPED`. Because Cloudflare secret state and GitHub provenance cannot share one transaction, the operator must persist an append-only GitHub commit-status receipt on the exact source SHA after each successful mutation/postflight, with a stable `pino/release-audit/production-secret-bootstrap/<operation-hash>` context, where the hash is derived only from non-secret operation identity (exact Core SHA, Founder issue number, target Worker/environment) and a target URL to the immutable workflow run. The corresponding Founder issue receives a top-level non-secret evidence record containing actor login `vmtct`, issue number, exact Core SHA, target environment/Worker, workflow run id, timestamp, before-missing names, after-present names, resulting non-secret Worker version ids, and PASS/HOLD outcome. If Cloudflare mutation succeeds but provenance persistence fails, the operator ends HOLD, production promotion remains blocked, and a retry must reconstruct/verify current binding/version state and persist recovery provenance before any further mutation. This compensating boundary is mandatory because cross-system atomic audit is unavailable.
+
+Reports and audit records may include exact source SHA, issue/PR references, non-secret Center identity, secret **names**, Worker version IDs, migration names, timestamps, and PASS/HOLD outcomes. Secret values, passwords, token values, hashes derived from secret values, and raw sensitive payloads must never be logged, audited, placed in commit-status descriptions, or written to issue comments.
 
 ## Policy and configuration implications
 
@@ -74,17 +80,17 @@ No Team UI work is authorized. Team is only a dependent staging/production consu
 
 ## Errors and observability
 
-Missing exact-main CI, stale main, missing merged-PR provenance, missing custody secret, Center semantic conflict, missing required production secret, serving-version drift, or any production/staging boundary violation must stop the operator and report fail-safe status without exposing secret values.
+Missing exact-main CI, stale main, missing merged-PR provenance, missing custody secret, Center semantic conflict, command-receipt reuse with a different fingerprint, concurrent/out-of-band Worker-version drift, provenance-persistence failure, missing required production secret, serving-version drift, or any production/staging boundary violation must stop the operator and report fail-safe status without exposing secret values.
 
 ## Required tests
 
-- #578: owner-authority reuse, idempotent initial Center semantics, exact-main/CI gate, staging-only target, and no production mutation path;
-- #579: create-if-absent secret handling, externally-custodied Founder credential requirement, complete production secret inventory, missing-secret release block, serving-version preservation, and no secret output;
+- #578: owner-authority reuse, atomic Center + command-receipt + audit winner, same-receipt replay, mismatched-receipt deny, concurrent winner/loser convergence, idempotent existing-Center no-op, exact-main/CI gate, staging-only target, and no production mutation path;
+- #579: fixed workflow concurrency serialization, same-operation retry, different-operation serialization, immediate pre-write re-read, create-if-absent secret handling, partial-run recovery, out-of-band version-drift HOLD, externally-custodied Founder credential requirement, complete production secret inventory, append-only release-provenance receipt, provenance-write failure HOLD/recovery, missing-secret release block, serving-version preservation, and no secret output;
 - full typecheck, runtime-config verification, feature contracts, migration portability, module boundaries, repository verify, and `git diff --check`.
 
 ## Validation commands
 
-Run focused operator tests first, then `npm run types`, `npm run typecheck , `npm run verify:runtime-config`, clean-env `npm run verify:feature-contracts`, `npm run verify:migrations:portable`, `npm run verify:module-boundaries`, clean-env full `npm run verify`, and `git diff --check`.
+Run focused operator tests first, then `npm run types`, `npm run typecheck`, `npm run verify:runtime-config`, clean-env `npm run verify:feature-contracts`, `npm run verify:migrations:portable`, `npm run verify:module-boundaries`, clean-env full `npm run verify`, and `git diff --check`.
 
 ## Rollout and rollback safety
 
