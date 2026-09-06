@@ -141,6 +141,7 @@ function validTiming(obligation: StaffDutyObligation): boolean {
   const blockingAt = parseOptionalTimestamp(obligation.blockingAt);
   if (requiredAt === false || dueAt === false || blockingAt === false) return false;
   if (requiredAt != null && dueAt != null && dueAt < requiredAt) return false;
+  if (requiredAt != null && blockingAt != null && blockingAt < requiredAt) return false;
   if (dueAt != null && blockingAt != null && blockingAt < dueAt) return false;
   return true;
 }
@@ -171,6 +172,7 @@ function blocker(code: StaffDutyGateBlocker["code"], key: string, obligation: St
 
 function isUnresolvedBlocking(context: StaffDutyGateContext, obligation: StaffDutyObligation): boolean {
   if (!obligation.blocking || (obligation.status !== "PENDING" && obligation.status !== "BLOCKED")) return false;
+  if (context.action === "CHECK_IN" && obligation.kind === "ACKNOWLEDGEMENT") return true;
   if (obligation.blockingAt == null) return true;
   return Date.parse(context.now) >= Date.parse(obligation.blockingAt);
 }
