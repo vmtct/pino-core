@@ -1,6 +1,6 @@
 {
   "schemaVersion": 3,
-  "governanceVersion": "2026-09-06-v1",
+  "governanceVersion": "2026-09-07-v1",
   "features": [
     {
       "featureId": "bo-operational-read-plane",
@@ -460,7 +460,7 @@
     },
     {
       "featureId": "workforce-scheduling",
-      "title": "Workforce Scheduling — Future Aggregate",
+      "title": "Workforce Scheduling \u2014 Future Aggregate",
       "specPath": "docs/features/proposals/workforce-scheduling.md",
       "supplementalPaths": [
         "docs/features/proposals/te-pa-operating-model.md",
@@ -1556,14 +1556,14 @@
       "specPath": "docs/features/approved/pinoria-staff-identity-presence.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/pinoria-staff-identity-presence.md",
         "docs/adr/0037-pino-umbrella-canonical-ownership-and-toppi-boundary.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/pinoria-staff-identity-presence-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
@@ -2083,7 +2083,7 @@
       "featureCode": "PNR-ACT",
       "featureId": "pinoria-activity-management",
       "domain": "PINORIA",
-      "title": "Legacy Snapshot — Pinoria Activity Management",
+      "title": "Legacy Snapshot \u2014 Pinoria Activity Management",
       "specPath": "docs/features/current/pinoria-activity-management.md",
       "supplementalPaths": [],
       "specStatus": "RECONSTRUCTED",
@@ -2118,7 +2118,7 @@
       "featureCode": "PNR-COMP",
       "featureId": "pinoria-companion-management",
       "domain": "PINORIA",
-      "title": "Legacy Snapshot — Pinoria Companion Management",
+      "title": "Legacy Snapshot \u2014 Pinoria Companion Management",
       "specPath": "docs/features/current/pinoria-companion-management.md",
       "supplementalPaths": [],
       "specStatus": "RECONSTRUCTED",
@@ -2184,7 +2184,7 @@
           "requiredRuntimeState": "LOCAL_INTEGRATED"
         }
       ],
-      "scopeNote": "ArtChitect content profile only: one structured rich-content document plus publish-required worksheet Media refs and Họa cụ tags. Little Piner A+B+C is owned separately by PSP-LP-SYL and must not be duplicated here."
+      "scopeNote": "ArtChitect content profile only: one structured rich-content document plus publish-required worksheet Media refs and H\u1ecda c\u1ee5 tags. Little Piner A+B+C is owned separately by PSP-LP-SYL and must not be duplicated here."
     },
     {
       "supplementalPaths": [
