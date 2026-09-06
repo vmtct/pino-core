@@ -1530,7 +1530,10 @@
       "featureId": "pinoria-companion-materialization-readiness",
       "title": "Pinoria Companion Progression & Ritual Readiness",
       "specPath": "docs/features/approved/pinoria-companion-materialization-readiness.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/pinoria-companion-readiness-preprod-hardening-handoff-v2.md",
+        "docs/features/approved/pinoria-companion-materialization-readiness-runtime-handoff-v1.md"
+      ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
@@ -1539,7 +1542,7 @@
         "docs/features/approved/pinoria-companion-materialization-readiness.md"
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
-      "handoffPath": "docs/features/approved/pinoria-companion-materialization-readiness-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/pinoria-companion-readiness-preprod-hardening-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
