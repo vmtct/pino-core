@@ -9,6 +9,8 @@ import { OperatingCycleService } from "../../modules/operating-cycle/application
 import { D1OperatingCycleRepository } from "../../modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { PolicyResolver } from "../../modules/policy-center/application/policy-resolver";
 import { PolicyCenterAvailabilityGate } from "../../modules/workforce/application/policy-center-adapters";
+import { CenterTimeContextAdapter } from "../../modules/workforce/application/center-time-context-adapter";
+import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -51,6 +53,7 @@ async function executePlanningWithPrincipal(
     const access = new AccessService(env.DB);
     const principal = await resolve(access);
     const shifts = shiftService(env, access);
+    const checkInExceptions = exceptionService(env, access);
     const method = request.method.toUpperCase();
     const path = request.path.replace(/^\/+|\/+$/g, "");
     const input = objectBody(request.body);
@@ -67,6 +70,18 @@ async function executePlanningWithPrincipal(
         requestId: context.requestId,
       };
     }
+
+    if (path === "check-in-exceptions" && method === "GET") {
+      const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+      const status = input.status === undefined ? undefined : exceptionStatus(input.status);
+      return { status: 200, body: { data: await checkInExceptions.listForCenter(principal, { centerId, ...(status ? { status } : {}) }) }, requestId: context.requestId };
+    }
+    const exceptionDetail = path.match(/^check-in-exceptions\/([0-9a-f-]{36})$/);
+    if (exceptionDetail && method === "GET") return { status: 200, body: { data: await checkInExceptions.getForManager(principal, parseCanonicalId<"unscheduled_checkin_request">(exceptionDetail[1]!)) }, requestId: context.requestId };
+    const exceptionApprove = path.match(/^check-in-exceptions\/([0-9a-f-]{36})\/approve$/);
+    if (exceptionApprove && method === "POST") return { status: 200, body: { data: await checkInExceptions.approve(context, principal, { requestId: parseCanonicalId<"unscheduled_checkin_request">(exceptionApprove[1]!), expectedVersion: integerField(input.expectedVersion), replay: await replayEvidence(request, input) }) }, requestId: context.requestId };
+    const exceptionDecline = path.match(/^check-in-exceptions\/([0-9a-f-]{36})\/decline$/);
+    if (exceptionDecline && method === "POST") return { status: 200, body: { data: await checkInExceptions.decline(context, principal, { requestId: parseCanonicalId<"unscheduled_checkin_request">(exceptionDecline[1]!), expectedVersion: integerField(input.expectedVersion), reason: optionalStringField(input.reason), replay: await replayEvidence(request, input) }) }, requestId: context.requestId };
 
     if (path === "assignment" && method === "POST") {
       const replay = await replayEvidence(request, input);
@@ -129,6 +144,11 @@ async function executePlanningWithPrincipal(
   }
 }
 
+function exceptionService(env: Env, access: AccessService) {
+  const centers = new CenterService(new D1CenterRepository(env.DB));
+  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers));
+}
+
 function shiftService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
   const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
@@ -164,6 +184,10 @@ function objectBody(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Request body must be an object");
   return value as Record<string, unknown>;
 }
+
+function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
+function optionalStringField(value: unknown): string | null { if (value == null) return null; if (typeof value !== "string") invalid("Optional string must be a string"); return value.trim() || null; }
+function exceptionStatus(value: unknown): "REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED" { if(value!=="REQUESTED"&&value!=="APPROVED"&&value!=="DECLINED"&&value!=="CANCELLED") invalid("Invalid exception status"); return value; }
 
 function stringField(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) invalid("Required string is missing");
