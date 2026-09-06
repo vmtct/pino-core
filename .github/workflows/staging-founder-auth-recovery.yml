@@ -206,8 +206,8 @@ jobs:
           [ -n "$clean_version" ] || { echo "Cannot resolve recovery cleanup version" >&2; exit 1; }
           latest="$(jq -r 'sort_by(.created_on) | last | .id // empty' <<<"$versions")"
           [ "$latest" = "$clean_version" ] || { echo "Staging latest version drifted during recovery cleanup" >&2; exit 1; }
-          secrets="$(npx wrangler versions secret list --env staging --latest-version --json)"
-          jq -e '[.[]?.name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$secrets" >/dev/null || { echo "Recovery bindings still present after cleanup" >&2; exit 1; }
+          clean_details="$(npx wrangler versions view "$clean_version" --env staging --json)"
+          jq -e '[.resources.bindings[]? | select(.type == "secret_text") | .name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$clean_details" >/dev/null || { echo "Recovery bindings still present after cleanup" >&2; exit 1; }
           npx wrangler versions deploy "${clean_version}@100%" --env staging -y >/dev/null
           echo "clean_version=$clean_version" >> "$GITHUB_OUTPUT"
 

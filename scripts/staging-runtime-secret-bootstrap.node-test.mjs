@@ -86,7 +86,7 @@ test("Founder recovery operator is exact-main, staging-only, one-shot, and prove
   assert.match(text, /ACCESS_FOUNDER_PASSWORD_RECOVERED/);
   assert.match(text, /versions secret delete PINO_FOUNDER_RECOVERY_PASSWORD/);
   assert.match(text, /versions secret delete PINO_FOUNDER_RECOVERY_REF/);
-  assert.match(text, /versions secret list --env staging --latest-version --json/);
+  assert.match(text, /versions view .*clean_version.*--env staging --json/);
   assert.match(text, /Recovery bindings still present after cleanup/);
   assert.match(text, /old_version/);
   assert.match(text, /versions upload --env staging.*Founder recovery base/);
