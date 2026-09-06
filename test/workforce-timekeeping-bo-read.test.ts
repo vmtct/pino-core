@@ -8,6 +8,7 @@ import type { AccessPrincipal } from "../src/modules/access-control/domain/types
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import type { ManagerTimekeepingPage } from "../src/modules/workforce/application/timekeeping-manager-read-service";
 import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 
 const db = env.DB;
@@ -59,7 +60,7 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
       path: `workforce/timekeeping?centerId=${centerId}&workDate=2026-09-06`,
     }, founder);
     expect(response.status).toBe(200);
-    const page = (response.body as { data: { data: Array<Record<string, unknown>>; nextCursor: string | null } }).data;
+    const page = (response.body as { data: ManagerTimekeepingPage }).data;
     expect(page.nextCursor).toBeNull();
     expect(page.summary).toEqual({ totalSessions: 2, openSessions: 1, closedSessions: 1 });
     expect(page.data.map(row => row.id)).toEqual([openId, closedId]);
@@ -78,15 +79,18 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
   it("supports status/staff filters and cursor pagination", async () => {
     const open = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: { centerId, workDate: "2026-09-06", staffMemberId: staffId, status: "OPEN" } }, founder);
     expect(open.status).toBe(200);
-    expect((open.body as any).data.data).toHaveLength(1);
-    expect((open.body as any).data.data[0].id).toBe(openId);
+    const openPage = (open.body as { data: ManagerTimekeepingPage }).data;
+    expect(openPage.data).toHaveLength(1);
+    expect(openPage.data[0]?.id).toBe(openId);
 
     const first = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: { centerId, workDate: "2026-09-06", limit: 1 } }, founder);
     expect(first.status).toBe(200);
-    expect((first.body as any).data.data).toHaveLength(1);
-    expect((first.body as any).data.nextCursor).toBeTypeOf("string");
-    const second = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: { centerId, workDate: "2026-09-06", limit: 1, cursor: (first.body as any).data.nextCursor } }, founder);
-    expect((second.body as any).data.data.map((row:any)=>row.id)).toEqual([closedId]);
+    const firstPage = (first.body as { data: ManagerTimekeepingPage }).data;
+    expect(firstPage.data).toHaveLength(1);
+    expect(firstPage.nextCursor).toBeTypeOf("string");
+    const second = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: { centerId, workDate: "2026-09-06", limit: 1, cursor: firstPage.nextCursor ?? undefined } }, founder);
+    const secondPage = (second.body as { data: ManagerTimekeepingPage }).data;
+    expect(secondPage.data.map(row => row.id)).toEqual([closedId]);
   });
 
   it("projects legacy nullable assignment without relaxing new check-in authority", async () => {
@@ -94,7 +98,8 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     const legacyId = await insertSession(legacyStaff, centerId, null, "2026-09-05", "2026-09-05T03:00:00.000Z", null);
     const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: { centerId, workDate: "2026-09-05" } }, founder);
     expect(response.status).toBe(200);
-    expect((response.body as any).data.data).toContainEqual(expect.objectContaining({
+    const page = (response.body as { data: ManagerTimekeepingPage }).data;
+    expect(page.data).toContainEqual(expect.objectContaining({
       id: legacyId, assignmentId: null, assignment: null, anomalyFlags: ["MISSING_ASSIGNMENT"],
     }));
   });

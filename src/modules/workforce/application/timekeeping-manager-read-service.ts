@@ -189,9 +189,10 @@ function validateDates(input: ManagerTimekeepingQuery): { startDate: string; end
 function dateValue(value: string): number {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) invalid("Date must use YYYY-MM-DD");
   const [y, m, d] = value.split("-").map(Number);
-  const time = Date.UTC(y!, m! - 1, d!);
+  if (y === undefined || m === undefined || d === undefined) invalid("Date is invalid");
+  const time = Date.UTC(y, m - 1, d);
   const date = new Date(time);
-  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m! - 1 || date.getUTCDate() !== d) invalid("Date is invalid");
+  if (date.getUTCFullYear() !== y || date.getUTCMonth() !== m - 1 || date.getUTCDate() !== d) invalid("Date is invalid");
   return time;
 }
 

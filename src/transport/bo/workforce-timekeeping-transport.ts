@@ -3,7 +3,6 @@ import type { AccessPrincipal } from "../../modules/access-control/domain/types"
 import {
   WorkforceTimekeepingManagerReadService,
   type ManagerTimekeepingQuery,
-  type ManagerTimekeepingStatus,
 } from "../../modules/workforce/application/timekeeping-manager-read-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -75,7 +74,7 @@ function optionalStatus(body: Record<string, unknown>, query: URLSearchParams): 
   if (raw === undefined) return {};
   const status = requiredString(raw);
   if (status !== "OPEN" && status !== "CLOSED") invalid("status must be OPEN or CLOSED");
-  return { status: status as ManagerTimekeepingStatus };
+  return { status };
 }
 
 function optionalLimit(body: Record<string, unknown>, query: URLSearchParams): Partial<ManagerTimekeepingQuery> {
