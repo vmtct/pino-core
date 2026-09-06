@@ -61,6 +61,7 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     }, founder);
     expect(response.status).toBe(200);
     const page = (response.body as { data: ManagerTimekeepingPage }).data;
+
     expect(page.nextCursor).toBeNull();
     expect(page.summary).toEqual({ totalSessions: 2, openSessions: 1, closedSessions: 1 });
     expect(page.data.map(row => row.id)).toEqual([openId, closedId]);

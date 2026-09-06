@@ -39,6 +39,16 @@ export interface ManagerTimekeepingProjection {
   status: ManagerTimekeepingStatus;
   durationSeconds: number | null;
   anomalyFlags: ManagerTimekeepingAnomaly[];
+  recorded: { checkInAt: string; checkOutAt: string | null; durationSeconds: number | null };
+  effective: { checkInAt: string; checkOutAt: string | null; durationSeconds: number | null };
+  latestCorrection: null | {
+    id: CanonicalId<"timekeeping_correction">;
+    correctionType: "CHECK_IN_AT" | "CHECK_OUT_AT" | "MISSED_CHECKOUT";
+    reason: string;
+    createdByUserId: CanonicalId<"access_user">;
+    createdAt: string;
+    supersedesCorrectionId: CanonicalId<"timekeeping_correction"> | null;
+  };
 }
 
 export interface ManagerTimekeepingPage {
@@ -66,6 +76,14 @@ interface Row {
   shift_display_label: string | null;
   start_local_time: string | null;
   end_local_time: string | null;
+  correction_id: string | null;
+  correction_type: "CHECK_IN_AT" | "CHECK_OUT_AT" | "MISSED_CHECKOUT" | null;
+  correction_reason: string | null;
+  corrected_check_in_at: string | null;
+  corrected_check_out_at: string | null;
+  correction_created_by_user_id: string | null;
+  correction_supersedes_id: string | null;
+  correction_created_at: string | null;
 }
 
 export class WorkforceTimekeepingManagerReadService {
@@ -104,11 +122,15 @@ export class WorkforceTimekeepingManagerReadService {
 
     const sql = `SELECT s.id,s.staff_member_id,sm.display_label staff_display_label,s.center_id,s.assignment_id,s.work_date,s.status session_status,s.check_in_at,s.check_out_at,
       a.id assignment_join_id,a.shift_template_id,a.work_date assignment_work_date,a.status assignment_status,a.replaces_assignment_id,a.cancelled_at,
-      st.display_label shift_display_label,st.start_local_time,st.end_local_time
+      st.display_label shift_display_label,st.start_local_time,st.end_local_time,
+      c.id correction_id,c.correction_type,c.reason correction_reason,c.corrected_check_in_at,c.corrected_check_out_at,
+      c.created_by_user_id correction_created_by_user_id,c.supersedes_correction_id correction_supersedes_id,c.created_at correction_created_at
       FROM workforce_timekeeping_sessions s
       JOIN workforce_staff_members sm ON sm.id=s.staff_member_id
       LEFT JOIN workforce_shift_assignments a ON a.id=s.assignment_id
       LEFT JOIN workforce_shift_templates st ON st.id=a.shift_template_id
+      LEFT JOIN workforce_timekeeping_corrections c ON c.timekeeping_session_id=s.id
+        AND NOT EXISTS(SELECT 1 FROM workforce_timekeeping_corrections n WHERE n.supersedes_correction_id=c.id)
       WHERE ${where.join(" AND ")}
       ORDER BY s.check_in_at DESC,s.id DESC LIMIT ?`;
     const [result, summary] = await Promise.all([
@@ -151,6 +173,10 @@ function mapRow(row: Row): ManagerTimekeepingProjection {
     };
   }
 
+  const recordedDuration = durationValues(row.session_status, row.check_in_at, row.check_out_at);
+  const effectiveCheckInAt = row.corrected_check_in_at ?? row.check_in_at;
+  const effectiveCheckOutAt = row.corrected_check_out_at ?? row.check_out_at;
+  const effectiveDuration = durationValues(row.session_status, effectiveCheckInAt, effectiveCheckOutAt);
   return {
     id: parseCanonicalId<"timekeeping_session">(row.id),
     staff: { id: parseCanonicalId<"staff_member">(row.staff_member_id), displayLabel: row.staff_display_label },
@@ -161,16 +187,28 @@ function mapRow(row: Row): ManagerTimekeepingProjection {
     checkInAt: row.check_in_at,
     checkOutAt: row.check_out_at,
     status: row.session_status,
-    durationSeconds: duration(row),
+    durationSeconds: recordedDuration,
     anomalyFlags,
+    recorded: { checkInAt: row.check_in_at, checkOutAt: row.check_out_at, durationSeconds: recordedDuration },
+    effective: { checkInAt: effectiveCheckInAt, checkOutAt: effectiveCheckOutAt, durationSeconds: effectiveDuration },
+    latestCorrection: row.correction_id && row.correction_type && row.correction_reason && row.correction_created_by_user_id && row.correction_created_at
+      ? {
+          id: parseCanonicalId<"timekeeping_correction">(row.correction_id),
+          correctionType: row.correction_type,
+          reason: row.correction_reason,
+          createdByUserId: parseCanonicalId<"access_user">(row.correction_created_by_user_id),
+          createdAt: row.correction_created_at,
+          supersedesCorrectionId: row.correction_supersedes_id ? parseCanonicalId<"timekeeping_correction">(row.correction_supersedes_id) : null,
+        }
+      : null,
   };
 }
 
-function duration(row: Row): number | null {
-  if (row.session_status === "OPEN") return null;
-  if (!row.check_out_at) throw new Error("CLOSED TimekeepingSession is missing checkOutAt");
-  const ms = Date.parse(row.check_out_at) - Date.parse(row.check_in_at);
-  if (!Number.isFinite(ms) || ms <= 0 || ms % 1000 !== 0) throw new Error("Invalid canonical TimekeepingSession duration");
+function durationValues(status: ManagerTimekeepingStatus, checkInAt: string, checkOutAt: string | null): number | null {
+  if (status === "OPEN") return null;
+  if (!checkOutAt) throw new Error("CLOSED TimekeepingSession is missing checkOutAt");
+  const ms = Date.parse(checkOutAt) - Date.parse(checkInAt);
+  if (!Number.isFinite(ms) || ms <= 0 || ms % 1000 !== 0) throw new Error("Invalid TimekeepingSession duration");
   return ms / 1000;
 }
 

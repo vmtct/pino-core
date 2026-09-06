@@ -8,7 +8,7 @@ implementation_status: PARTIAL
 foundation_review_status: COMPLETE
 readiness_status: IMPLEMENTING
 canonical_repo: pino-core
-authority: Founder-approved WFM-TIME-BO/F0-MANAGER-READ contract on 2026-09-06
+authority: Founder-approved WFM-TIME-BO F0-F6 family contract on 2026-09-06
 surfaces: pino-core, pino-team-os
 related_adrs: docs/adr/0028-workforce-timekeeping.md, docs/adr/0027-workforce-shift-operations.md, docs/adr/0040-first-party-staff-password-authentication.md
 code_modules: src/modules/workforce, src/transport/bo
@@ -18,11 +18,11 @@ code_modules: src/modules/workforce, src/transport/bo
 
 ## Scope classification
 
-WFM-TIME-BO is a WORKFORCE experience slice coordinated by PRJ-WFM, intentionally overlapping WFM-TIME. Entry classification is NEW_MATERIAL_FEATURE. The Founder instruction above is reconciled here before runtime implementation. F0-MANAGER-READ alone is approved and implementation-ready, subject to PLT-ENTRY and PLT-CARE PASS. Branch-local registration never bypasses those gates.
+WFM-TIME-BO is a WORKFORCE experience slice coordinated by PRJ-WFM, intentionally overlapping WFM-TIME. Entry classification is NEW_MATERIAL_FEATURE. The Founder instruction above is reconciled here before runtime implementation. F0-MANAGER-READ and F2-CORRECTION-AUTHORITY are approved implementation packets under the Founder-approved family contract, subject to PLT-ENTRY and PLT-CARE PASS. Branch-local registration never bypasses those gates.
 
 ## Intent
 
-Give authorized BO managers a bounded view of actual Staff attendance. WFM-TIME remains the sole canonical authority for TimekeepingSession and its writes. This slice creates no second timekeeping authority, aggregate, or attendance store. WFM-PLAN consumes the same Workforce StaffShiftAssignment facts; WFM-DUTY remains the separate checkout exception authority.
+Give authorized BO managers a bounded view of actual Staff attendance and a narrow append-only correction path for CLOSED attendance. WFM-TIME remains the sole canonical authority for TimekeepingSession and its writes. This slice creates no second timekeeping authority, aggregate, or attendance store. WFM-PLAN consumes the same Workforce StaffShiftAssignment facts; WFM-DUTY remains the separate checkout exception authority.
 
 ## Behavior
 
@@ -38,7 +38,7 @@ Optional anomaly flags are limited to directly provable missing historical assig
 
 ## Domain Rules
 
-No session create/update/close/reopen/void/delete, assignment mutation, exception approval, policy evaluation, or history rewrite. New WFM-TIME check-in still requires an ACTIVE same-Staff/same-Center/same-workDate assignment. Later cancellation never changes attendance truth.
+F0 performs no mutation. F2 may append `TimekeepingCorrection` for CLOSED sessions only; it never updates/deletes the raw session, closes an OPEN session, rewrites assignment linkage, approves Duty exceptions, evaluates payroll policy, or rewrites history. New WFM-TIME check-in still requires an ACTIVE same-Staff/same-Center/same-workDate assignment. Later cancellation never changes attendance truth.
 
 ## UX Implications
 
@@ -52,7 +52,7 @@ Core Workforce owns TimekeepingSession, StaffMember, and StaffShiftAssignment UU
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-Actors are ACTIVE canonical Users with BO entitlement and explicit manager-read authority; no Manager role-name checks or mandatory StaffMember link for BO. Register `staff.timekeeping.view` as a stable read permission in the canonical Access permission registry, surface BO, permitted scopes GLOBAL/CENTER, no self-only contextual policy. Existing `staff.timekeeping.view_self` is TOS/self-only; `workforce.plan.view` grants planning, not actual attendance access, and neither is widened.
+Actors are ACTIVE canonical Users with BO entitlement and explicit manager-read authority; no Manager role-name checks or mandatory StaffMember link for BO. Register `staff.timekeeping.view` as the stable BO read permission and `staff.timekeeping.correct` as the bounded BO mutation permission; both use GLOBAL/CENTER scope and no role-name checks. Existing `staff.timekeeping.view_self` is TOS/self-only; `workforce.plan.view` grants planning, not actual attendance access, and neither is widened.
 
 Every private BO request must resolve current Core principal and enforce both `team.bo.access` and `staff.timekeeping.view` against the same requested Center. Both grants must cover that Center. Deny missing/invalid auth, inactive User, missing/revoked/expired entitlement or feature grant, foreign Center, PATH/RUNNING_CLASS-only grants, TOS/public ingress, and client-forged roles/surface claims. Scoped BO entry alone never widens feature authority. Reuse current private BO authentication composition under ADR 0040; no auth redesign or legacy bypass.
 
@@ -64,11 +64,11 @@ No lifecycle transition. OPEN/CLOSED, UTC instants, and stored Center-local work
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
-Business mutations, receipts, and state/audit transactions are NOT_APPLICABLE because F0 is read-only. Preserve every existing D1 check-in/checkout and assignment constraint. Parameterized bounded reads and deterministic pagination are required. A read must not trigger repair, seed, assignment creation, policy activation, or checkout. Ordinary canonical Access registry synchronization remains owned by Access.
+F0 is read-only. F2 uses append-only `TimekeepingCorrection`, mandatory idempotency receipts, stale lineage fencing, DB-enforced single-successor concurrency, and atomic correction + audit + receipt. Preserve every existing D1 check-in/checkout and assignment constraint. Parameterized bounded reads and deterministic pagination are required. A read must not trigger repair, seed, assignment creation, policy activation, or checkout. Ordinary canonical Access registry synchronization remains owned by Access.
 
 ### F5. Audit and Change Provenance
 
-No new attendance mutation/audit event or per-read business audit is required. Existing WFM-TIME check-in/out and WFM-PLAN assignment audit remains intact. Access permission synchronization uses its existing ACCESS_PERMISSION_REGISTRY_CHANGED contract where applicable. Only canonical bounded assignment linkage/cancellation metadata is projected; no inferred approval, no copied raw audit payload, no private reason/auth evidence.
+F0 adds no per-read business audit. F2 emits `WORKFORCE_TIMEKEEPING_CORRECTION_CREATED` for each successfully appended correction and retains manager/reason/lineage provenance without changing raw attendance. Existing WFM-TIME check-in/out and WFM-PLAN assignment audit remains intact. Access permission synchronization uses its existing ACCESS_PERMISSION_REGISTRY_CHANGED contract where applicable. Only canonical bounded assignment linkage/cancellation metadata is projected; no inferred approval, no copied raw audit payload, no private reason/auth evidence.
 
 ### F6. Policy, Configuration, and Decision Ownership
 
@@ -87,8 +87,8 @@ Tests prove filters/range bounds/pagination, GLOBAL and matching CENTER access, 
 
 ## Non-goals
 
-F1+, correction, void/reopen, manager writes/approvals, exports, payroll, attendance-policy compliance, WFM-DUTY exception surface, network evidence, new schema, Team UI, merge, audit execution, shared/production state, deployment.
+F3+ UI, F4 OPEN/missed-checkout resolution, assignment-link correction, void/reopen, approval workflow, exports, payroll, attendance-policy compliance, WFM-DUTY exception redesign, network evidence, merge, audit execution, shared/production state, deployment.
 
 ## Technical Readiness
 
-Registered runtime handoff: `docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md`. Dependencies: workforce-timekeeping, workforce-weekly-shift-planning, workforce-staff-records, tos-access-control and center-identity. Existing domain contracts support the projection; no ADR is superseded and no migration is required. F0-MANAGER-READ is implemented locally; F1+ remain unimplemented future scope. Further runtime work requires exact entry/care gates to pass. Stop if canonical remote governance cannot recognize the new branch-local slice.
+Registered F0 handoff: `docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md`. Registered F2 handoff: `docs/features/approved/workforce-timekeeping-operations-f2-correction-authority-runtime-handoff-v1.md`. Dependencies: workforce-timekeeping, workforce-weekly-shift-planning, workforce-staff-records, tos-access-control and center-identity. F0-MANAGER-READ and F2-CORRECTION-AUTHORITY are implemented locally. F2 adds append-only migration 0082 without superseding WFM-TIME raw-session immutability; F3+ remain future packets. Further runtime work requires exact entry/care gates to pass. Stop if canonical remote governance cannot recognize the new branch-local slice.

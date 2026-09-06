@@ -2335,7 +2335,9 @@
       "title": "Workforce Timekeeping Operations",
       "featureKind": "EXPERIENCE_SLICE",
       "specPath": "docs/features/approved/workforce-timekeeping-operations.md",
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md"
+      ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
@@ -2344,7 +2346,7 @@
         "docs/features/approved/workforce-timekeeping-operations.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/workforce-timekeeping-operations-f2-correction-authority-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -2375,7 +2377,7 @@
       "overlapsWithFeatureIds": [
         "workforce-timekeeping"
       ],
-      "scopeNote": "PRJ-WFM F0-MANAGER-READ only. Projects canonical WFM-TIME attendance for BO; no second attendance authority, mutation, payroll or F1+. WFM-PLAN assignments and WFM-DUTY checkout exceptions retain their owners."
+      "scopeNote": "PRJ-WFM F0 manager read + F2 append-only CLOSED correction authority. WFM-TIME remains raw TimekeepingSession write truth; F4 owns OPEN/missed-checkout resolution; no payroll or Duty exception redesign."
     }
   ]
 }

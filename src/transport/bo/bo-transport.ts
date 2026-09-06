@@ -100,7 +100,7 @@ async function executeBoWithPrincipal(
     if(toppi)return{status:toppi.status,body:toppi.body,requestId:context.requestId};
     const dutyException=await dispatchBoWorkforceDutyExceptionTransport(env,actorContext,access,principal,request);
     if(dutyException)return{status:dutyException.status,body:dutyException.body,requestId:context.requestId};
-    const workforceTimekeeping=await dispatchWorkforceTimekeepingTransport(env,access,principal,request);
+    const workforceTimekeeping=await dispatchWorkforceTimekeepingTransport(env,actorContext,access,principal,request);
     if(workforceTimekeeping)return{status:workforceTimekeeping.status,body:workforceTimekeeping.body,requestId:context.requestId};
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
     return{status:result.status,body:result.body,requestId:context.requestId};
