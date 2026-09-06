@@ -16,6 +16,7 @@ import { WorkforceShiftOperationsService } from "../../modules/workforce/applica
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
+import { CenterNetworkCenterAdapter } from "../../modules/workforce/application/center-network-center-adapter";
 import { CenterNetworkPresenceService } from "../../modules/workforce/application/center-network-presence-service";
 import { D1CenterNetworkAnchorRepository } from "../../modules/workforce/infrastructure/d1/center-network-anchor-repository";
 import { D1StaffDutyRepository } from "../../modules/workforce/infrastructure/d1/staff-duty-repository";
@@ -125,7 +126,15 @@ function shiftService(env: Env, access: AccessService) {
 
 function timekeepingService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
-  return new WorkforceTimekeepingService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), new PolicyCenterTimekeepingGate(new PolicyResolver(env.DB)), () => new Date(), new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(env.DB)));
+  return new WorkforceTimekeepingService(
+    env.DB,
+    access,
+    activeStaff(env.DB),
+    new CenterTimeContextAdapter(centers),
+    new PolicyCenterTimekeepingGate(new PolicyResolver(env.DB)),
+    () => new Date(),
+    new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(env.DB), new CenterNetworkCenterAdapter(centers)),
+  );
 }
 
 function staffDutyService(env: Env, access: AccessService) {

@@ -9,6 +9,16 @@ export interface CenterNetworkAnchor {
   status: "ACTIVE" | "REVOKED";
 }
 
+export interface CenterNetworkCenterContext {
+  centerId: CenterId;
+  centerKey: string;
+  active: boolean;
+}
+
+export interface CenterNetworkCenterContextProvider {
+  getCenterNetworkContext(centerId: CenterId): Promise<CenterNetworkCenterContext | null>;
+}
+
 export interface CenterNetworkPresenceEvidence {
   kind: "CENTER_NETWORK";
   assurance: "NETWORK_MATCH";

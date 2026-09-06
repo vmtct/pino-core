@@ -31,7 +31,8 @@ export class D1CenterNetworkAnchorRepository implements CenterNetworkAnchorRepos
          observed_public_ip=excluded.observed_public_ip,
          observed_at=excluded.observed_at,
          status=excluded.status,
-         updated_at=excluded.updated_at`,
+         updated_at=excluded.updated_at
+       WHERE excluded.observed_at > workforce_center_network_anchors.observed_at`,
     ).bind(
       anchor.centerId,
       anchor.observedPublicIp,

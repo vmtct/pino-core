@@ -562,7 +562,9 @@
       "specPath": "docs/features/approved/workforce-timekeeping.md",
       "supplementalPaths": [
         "docs/adr/0028-workforce-timekeeping.md",
-        "docs/features/approved/workforce-timekeeping-center-network-handoff-v1.md"
+        "docs/features/approved/workforce-timekeeping-center-network-handoff-v1.md",
+        "docs/features/approved/workforce-timekeeping-center-network-hardening-handoff-v2.md",
+        "docs/features/approved/workforce-timekeeping-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",
@@ -573,7 +575,7 @@
         "docs/adr/0028-workforce-timekeeping.md"
       ],
       "readinessStatus": "LOCAL_INTEGRATED",
-      "handoffPath": "docs/features/approved/workforce-timekeeping-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/workforce-timekeeping-center-network-hardening-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
