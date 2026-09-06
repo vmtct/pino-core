@@ -1,3 +1,6 @@
+import { DomainError } from "../../platform/errors/domain-error";
+import { ErrorCode } from "../../platform/errors/error-codes";
+
 export type FounderMirrorPersonaKind = "learner" | "staff";
 
 export interface FounderMirrorPersonaSummary {
@@ -18,7 +21,9 @@ export class FounderMirrorProjectionService {
 
   async search(kind: FounderMirrorPersonaKind, query = "", limit = 30): Promise<FounderMirrorPersonaSummary[]> {
     const boundedLimit = Math.min(Math.max(limit, 1), 100);
-    const term = `%${query.trim()}%`;
+    const value = query.trim();
+    if (value.length > 120) invalid("Founder Mirror search query is invalid");
+    const term = `%${escapeLike(value)}%`;
     return kind === "learner"
       ? this.searchLearners(term, boundedLimit)
       : this.searchStaff(term, boundedLimit);
@@ -34,8 +39,8 @@ export class FounderMirrorProjectionService {
         COALESCE((SELECT c.display_name FROM student_visits v JOIN centers c ON c.id=v.center_id
           WHERE v.student_profile_id=s.id ORDER BY v.checked_in_at DESC LIMIT 1), 'No center context') AS subtitle
       FROM student_profiles s
-      WHERE s.display_name LIKE ?1
-      ORDER BY CASE s.status WHEN 'ACTIVE' THEN 0 ELSE 1 END, s.display_name
+      WHERE s.display_name LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+      ORDER BY CASE s.status WHEN 'ACTIVE' THEN 0 ELSE 1 END, s.display_name, s.id
       LIMIT ?2
     `).bind(term, limit).all<{id:string;displayName:string;status:string;subtitle:string}>();
     return (result.results ?? []).map((row) => ({ ...row, kind: "learner" as const }));
@@ -45,8 +50,8 @@ export class FounderMirrorProjectionService {
     const result = await this.db.prepare(`
       SELECT id, display_label AS displayName, status, 'PINO staff' AS subtitle
       FROM workforce_staff_members
-      WHERE display_label LIKE ?1
-      ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, display_label
+      WHERE display_label LIKE ?1 ESCAPE '\\' COLLATE NOCASE
+      ORDER BY CASE status WHEN 'active' THEN 0 ELSE 1 END, display_label, id
       LIMIT ?2
     `).bind(term, limit).all<{id:string;displayName:string;status:string;subtitle:string}>();
     return (result.results ?? []).map((row) => ({ ...row, kind: "staff" as const }));
@@ -91,4 +96,12 @@ export class FounderMirrorProjectionService {
       aggregates: { activeAssignments: Number(row.activeAssignments ?? 0) },
     };
   }
+}
+
+function escapeLike(value: string): string {
+  return value.replaceAll("\\", "\\\\").replaceAll("%", "\\%").replaceAll("_", "\\_");
+}
+
+function invalid(message: string): never {
+  throw new DomainError({ code: ErrorCode.InvalidInput, message, category: "validation", httpStatus: 400 });
 }

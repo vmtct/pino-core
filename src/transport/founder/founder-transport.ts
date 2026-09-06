@@ -23,10 +23,10 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
     const wish=new FounderWishBannerService(env.DB),releasePhases=new FounderWishReleasePhaseService(env.DB),catalog=new FounderWishCatalogService(env.DB),wardCatalog=new FounderPinoriaWardCatalogService(env.DB),rules=new FounderWishRuleService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB),mirror=new FounderMirrorProjectionService(env.DB),studentPinoria=new StudentPinoriaReadService(env.DB);
     if(method==="GET"&&path==="mirror/personas")return ok(await mirror.search(personaKind(body.kind),body.query==null?"":stringField(body.query),optionalInteger(body.limit,30)),context.requestId);
-    const mirrorPersona=/^mirror\/personas\/(learner|staff)\/([0-9a-f-]{36})$/.exec(path);
-    if(method==="GET"&&mirrorPersona){const data=await mirror.get(mirrorPersona[1] as FounderMirrorPersonaKind,mirrorPersona[2]!);if(!data)notFound("Founder Mirror persona not found");return ok(data,context.requestId);}
-    const mirrorLearnerPinoria=/^mirror\/personas\/learner\/([0-9a-f-]{36})\/pinoria$/.exec(path);
-    if(method==="GET"&&mirrorLearnerPinoria)return ok(await studentPinoria.summary(parseCanonicalId<"student_profile">(mirrorLearnerPinoria[1]!)),context.requestId);
+    const mirrorPersona=/^mirror\/personas\/(learner|staff)\/([^/]+)$/.exec(path);
+    if(method==="GET"&&mirrorPersona){const kind=mirrorPersona[1] as FounderMirrorPersonaKind,id=founderMirrorPersonaId(mirrorPersona[2]!);const data=await mirror.get(kind,id);if(!data)notFound("Founder Mirror persona not found");return ok(data,context.requestId);}
+    const mirrorLearnerPinoria=/^mirror\/personas\/learner\/([^/]+)\/pinoria$/.exec(path);
+    if(method==="GET"&&mirrorLearnerPinoria)return ok(await studentPinoria.summary(founderMirrorPersonaId<"student_profile">(mirrorLearnerPinoria[1]!)),context.requestId);
     if(method==="GET"&&path==="pinoria/companions/species")return ok(await companions.listSpecies(),context.requestId);
     if(method==="POST"&&path==="pinoria/companions/species")return created(await companions.createSpecies(context,companionSpeciesInput(body)),context.requestId);
     const companionSpecies=/^pinoria\/companions\/species\/([0-9a-f-]{36})(?:\/(activate|archive))?$/.exec(path);
@@ -173,6 +173,7 @@ function releasePhaseId(value:string){return parseCanonicalId<"pinoria_wish_rele
 function ok(data:unknown,requestId:string):FounderResponse{return{status:200,body:{data},requestId};}
 function created(data:unknown,requestId:string):FounderResponse{return{status:201,body:{data},requestId};}
 function personaKind(value:unknown):FounderMirrorPersonaKind{const kind=requiredString(value);if(kind!=="learner"&&kind!=="staff")invalid("Founder Mirror persona kind is invalid");return kind;}
+function founderMirrorPersonaId<TKind extends string=string>(value:string){try{return parseCanonicalId<TKind>(value);}catch(error){if(error instanceof TypeError)invalid("Founder Mirror persona ID is invalid");throw error;}}
 function notFound(message:string):never{throw new DomainError({code:ErrorCode.NotFound,message,category:"not_found",httpStatus:404});}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function dispatchUnavailable():never{
