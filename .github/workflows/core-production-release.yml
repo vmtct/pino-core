@@ -153,28 +153,40 @@ jobs:
           [ "$(jq 'length' <<<"$start_matches")" -eq 1 ] || fail_gate "Expected exactly one trusted START evidence record."
           start_body="$(jq -r '.[0]' <<<"$start_matches")"
           [ "$(printf '%s' "$start_body" | sha256sum | cut -d' ' -f1)" = "$start_hash" ] || fail_gate "START evidence hash does not match terminal PASS."
+          mapfile -t start_missing_lines < <(sed -nE 's/^Before missing names:[[:space:]]*(.+)[[:space:]]*$/\1/p' <<<"$start_body")
+          mapfile -t custody_hash_lines < <(sed -nE 's/^Custody refs hash:[[:space:]]*([0-9a-f]{64})[[:space:]]*$/\1/p' <<<"$start_body")
+          [ "${#start_missing_lines[@]}" -eq 1 ] && [ "${#custody_hash_lines[@]}" -eq 1 ] || fail_gate "START custody provenance is malformed."
+          before_missing_start="${start_missing_lines[0]}"; custody_hash="${custody_hash_lines[0]}"
           pass_matches="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg run "$run_id" --arg hash "$op_hash" --arg start "$start_hash" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS") and contains("Action: PLT_PRODUCTION_SECRET_BOOTSTRAPPED") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Workflow run: "+$run) and contains("Operation hash: "+$hash) and contains("Start evidence hash: "+$start) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments")"
           [ "$(jq 'length' <<<"$pass_matches")" -eq 1 ] || fail_gate "Expected exactly one trusted append-only bootstrap PASS evidence record for this run."
           pass_body="$(jq -r '.[0]' <<<"$pass_matches")"
           mapfile -t missing_lines < <(sed -nE 's/^Before missing names:[[:space:]]*(.+)[[:space:]]*$/\1/p' <<<"$pass_body")
           [ "${#missing_lines[@]}" -eq 1 ] || fail_gate "Bootstrap PASS evidence must contain exactly one before-missing inventory."
           before_missing="${missing_lines[0]}"
+          [ "$before_missing" = "$before_missing_start" ] || fail_gate "PASS before-missing inventory differs from START evidence."
+          [ "$(grep -Ec "^Custody refs hash:[[:space:]]*${custody_hash}[[:space:]]*$" <<<"$pass_body")" -eq 1 ] || fail_gate "PASS custody hash differs from START evidence."
           required=(PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1)
-          if [ "$before_missing" != "none" ]; then
-            IFS=',' read -r -a missing_names <<<"$before_missing"
-            for binding in "${missing_names[@]}"; do
-              known=0
-              for required_binding in "${required[@]}"; do [ "$binding" = "$required_binding" ] && known=1; done
-              [ "$known" -eq 1 ] || fail_gate "Bootstrap PASS evidence contains unknown missing-binding identity."
-              custody_key="CUSTODY_REF_${binding}"
-              [ "$(printf '%s\n' "$bootstrap_body" | grep -Ec "^${custody_key}:[[:space:]]*[[:graph:]]+[[:space:]]*$")" -eq 1 ] \
-                || fail_gate "Bootstrap issue lacks exact custody evidence for ${binding}."
-            done
-          fi
+          missing_names=(); if [ "$before_missing" != "none" ]; then IFS=',' read -r -a missing_names <<<"$before_missing"; fi
+          for missing in "${missing_names[@]}"; do
+            known=0; for required_binding in "${required[@]}"; do [ "$missing" = "$required_binding" ] && known=1; done
+            [ "$known" -eq 1 ] || fail_gate "Bootstrap evidence contains unknown missing-binding identity."
+          done
+          custody_material=""
+          for binding in "${required[@]}"; do
+            selected=0; for missing in "${missing_names[@]}"; do [ "$missing" = "$binding" ] && selected=1; done
+            [ "$selected" -eq 1 ] || continue
+            custody_key="CUSTODY_REF_${binding}"
+            mapfile -t custody_values < <(printf '%s\n' "$bootstrap_body" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
+            [ "${#custody_values[@]}" -eq 1 ] || fail_gate "Bootstrap issue lacks exact custody evidence for ${binding}."
+            custody_material+="${binding}=${custody_values[0]}"$'\n'
+          done
+          computed_custody_hash="$(printf '%s' "$custody_material" | sha256sum | cut -d' ' -f1)"
+          [ "$computed_custody_hash" = "$custody_hash" ] || fail_gate "Bootstrap custody authorization differs from START evidence."
           {
             echo "PRODUCTION_SECRET_TERMINAL_CONTEXT=$context"
             echo "PRODUCTION_SECRET_BOOTSTRAP_RUN_ID=$run_id"
             echo "PRODUCTION_SECRET_START_HASH=$start_hash"
+            echo "PRODUCTION_SECRET_CUSTODY_HASH=$custody_hash"
           } >> "$GITHUB_ENV"
 
       - name: Upload and deploy exact Core version
@@ -283,13 +295,18 @@ jobs:
           [ "$(jq -r '.state' <<<"$bootstrap_now")" = "open" ] || fail "Bootstrap authorization issue is no longer open."
           [ "$(grep -Ec "^CORE_SHA:[[:space:]]*${CORE_SHA}[[:space:]]*$" <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap authorization SHA changed before traffic promotion."
           [ "$(grep -Ec '^CONFIRM:[[:space:]]*SET_PRODUCTION_RUNTIME_SECRETS[[:space:]]*$' <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap confirmation changed before traffic promotion."
-          if [ "$before_missing" != "none" ]; then
-            IFS=',' read -r -a final_missing_names <<<"$before_missing"
-            for binding in "${final_missing_names[@]}"; do
-              custody_key="CUSTODY_REF_${binding}"
-              [ "$(printf '%s\n' "$bootstrap_body_now" | grep -Ec "^${custody_key}:[[:space:]]*[[:graph:]]+[[:space:]]*$")" -eq 1 ] || fail "Bootstrap custody evidence changed for ${binding} before traffic promotion."
-            done
-          fi
+          final_missing_names=(); if [ "$before_missing" != "none" ]; then IFS=',' read -r -a final_missing_names <<<"$before_missing"; fi
+          final_custody_material=""
+          for binding in "${required_secrets[@]}"; do
+            selected=0; for missing in "${final_missing_names[@]}"; do [ "$missing" = "$binding" ] && selected=1; done
+            [ "$selected" -eq 1 ] || continue
+            custody_key="CUSTODY_REF_${binding}"
+            mapfile -t final_custody_values < <(printf '%s\n' "$bootstrap_body_now" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
+            [ "${#final_custody_values[@]}" -eq 1 ] || fail "Bootstrap custody evidence changed for ${binding} before traffic promotion."
+            final_custody_material+="${binding}=${final_custody_values[0]}"$'\n'
+          done
+          final_custody_hash="$(printf '%s' "$final_custody_material" | sha256sum | cut -d' ' -f1)"
+          [ "$final_custody_hash" = "$PRODUCTION_SECRET_CUSTODY_HASH" ] || fail "Bootstrap custody authorization changed before traffic promotion."
           terminal_statuses="$(gh api "/repos/${repo}/commits/${CORE_SHA}/statuses?per_page=100")" || fail "Cannot re-read terminal status before traffic promotion."
           terminal_newest="$(jq -c --arg c "$PRODUCTION_SECRET_TERMINAL_CONTEXT" '[.[] | select(.context==$c)] | sort_by(.updated_at,.id) | reverse | .[0] // empty' <<<"$terminal_statuses")"
           [ -n "$terminal_newest" ] || fail "Terminal production-secret status disappeared before traffic promotion."

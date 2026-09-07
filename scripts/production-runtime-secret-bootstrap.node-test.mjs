@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   REQUIRED_PRODUCTION_SECRETS, PRODUCTION_SECRET_WORKFLOW_PATH, operationHash, terminalContext, stepContext,
-  parseBootstrapIssue, validateMissingSecretInputs, requireAllSecretNames, requireAllSecretBindings, exactBotEvidenceCount, validateReleaseBootstrapReference,
+  parseBootstrapIssue, validateMissingSecretInputs, requireAllSecretNames, requireAllSecretBindings, exactBotEvidenceCount, custodyRefsHash, validateReleaseBootstrapReference,
   newestExactContext, validateTrustedTerminalPass, assertSoleStatusesWriter, sourceMirrorName, custodyRefName,
   normalizeVersionIds, versionInventoryHash, diffVersionInventory, secretStepTag, secretStepMessage, parseStepSuccessDescription,
 } from "./production-runtime-secret-bootstrap.mjs";
@@ -53,6 +53,15 @@ test("exact PASS evidence persistence is retry-idempotent",()=>{
   assert.equal(exactBotEvidenceCount([{user:{login:"github-actions[bot]"},body},{user:{login:"github-actions[bot]"},body}],body),2);
   assert.equal(exactBotEvidenceCount([{user:{login:"vmtct"},body}],body),0);
 });
+test("custody hash commits exact opaque refs in canonical secret order",()=>{
+  const parsed=parseBootstrapIssue(bootstrapIssue,sha);
+  const names=["PRACTICE_PUBLICATION_HMAC_KEY_V1","STAFF_PASSWORD_PEPPER"];
+  const expected=custodyRefsHash(names,parsed.custody);
+  assert.equal(expected,custodyRefsHash([...names].reverse(),parsed.custody));
+  assert.notEqual(expected,custodyRefsHash(names,{...parsed.custody,STAFF_PASSWORD_PEPPER:"vault://prod/changed"}));
+  assert.throws(()=>custodyRefsHash(names,{...parsed.custody,STAFF_PASSWORD_PEPPER:""}),/INVALID_CUSTODY_REF_STAFF_PASSWORD_PEPPER/);
+  assert.throws(()=>custodyRefsHash(["UNKNOWN"],parsed.custody),/UNKNOWN_PRODUCTION_SECRET/);
+});
 test("release binds exactly one referenced bootstrap issue",()=>{
   const result=validateReleaseBootstrapReference({releaseBody:`CORE_SHA: ${sha}\nCONFIRM: RELEASE_PRODUCTION\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber}`,bootstrapIssue,currentSha:sha});
   assert.equal(result.issueNumber,issueNumber); assert.equal(result.operationHash,operationHash(sha,issueNumber));
@@ -95,8 +104,16 @@ test("production workflows fail closed on repository, authorization duplication,
   assert.match(release,/Bootstrap issue must contain exactly one CORE_SHA line/);
   assert.match(release,/Release authorization must contain exactly one CORE_SHA line/);
   assert.match(workflow,/Action: PLT_PRODUCTION_SECRET_BOOTSTRAPPED/);
+  const jobEnv=workflow.slice(workflow.indexOf("    env:\n"),workflow.indexOf("    steps:\n"));
+  assert.doesNotMatch(jobEnv,/PINO_PRODUCTION_SOURCE_/);
+  const mutationBlock=workflow.slice(workflow.indexOf("- name: Revalidate and materialize missing production secrets"));
+  for(const name of REQUIRED_PRODUCTION_SECRETS) assert.match(mutationBlock,new RegExp(`PINO_PRODUCTION_SOURCE_${name}:`));
+  assert.match(workflow,/Custody refs hash:/);
+  assert.match(release,/PRODUCTION_SECRET_CUSTODY_HASH/);
+  for(const field of ["Observed version IDs:","Candidate added version IDs:","Pending step context:","Pending step tag:","Pending step message:","Pending expected inventory hash:"]) assert.match(workflow,new RegExp(field));
   assert.match(workflow,/\.type=="secret_text"/);
   assert.match(release,/\.type=="secret_text"/);
+  assert.match(release,/\(\$m\|length\)==1/);
   assert.match(workflow,/evidence_count/);
   assert.match(workflow,/Duplicate exact PASS evidence already exists/);
   assert.match(workflow,/STEP \$\(printf '%02d'/);
@@ -122,7 +139,6 @@ test("workflow never generates durable secret material and release enumerates al
   for(const name of REQUIRED_PRODUCTION_SECRETS){ assert.match(workflow,new RegExp(name)); assert.match(release,new RegExp(name)); }
   assert.match(release,/select\(\.user\.login=="github-actions\[bot\]"\)/);
   assert.match(release,/Expected exactly one trusted append-only bootstrap PASS evidence record/);
-  assert.match(release,/Bootstrap PASS evidence contains unknown missing-binding identity/);
   assert.match(release,/Bootstrap issue lacks exact custody evidence for \${binding}/);
   assert.doesNotMatch(workflow,/echo\s+\$\{?PINO_PRODUCTION_SOURCE_/);
   assert.match(workflow,/group:\s*pino-core-production/);

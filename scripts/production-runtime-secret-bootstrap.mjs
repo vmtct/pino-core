@@ -80,6 +80,18 @@ export function requireAllSecretBindings(bindings) {
 export function exactBotEvidenceCount(comments, body) {
   return (comments ?? []).filter((comment) => comment?.user?.login === "github-actions[bot]" && comment?.body === body).length;
 }
+export function custodyRefsHash(missingNames, custody) {
+  const missing = new Set(missingNames ?? []);
+  for (const name of missing) assertTarget(name);
+  const material = [];
+  for (const target of REQUIRED_PRODUCTION_SECRETS) {
+    if (!missing.has(target)) continue;
+    const ref = String(custody?.[target] ?? "").trim();
+    if (!ref || /\s/.test(ref)) throw new Error(`INVALID_CUSTODY_REF_${target}`);
+    material.push(`${target}=${ref}`);
+  }
+  return createHash("sha256").update(material.length ? `${material.join("\n")}\n` : "", "utf8").digest("hex");
+}
 export function validateReleaseBootstrapReference({ releaseBody, bootstrapIssue, currentSha }) {
   const body = String(releaseBody ?? "");
   const prefixCount = body.split(/\r?\n/).filter((line) => /^PRODUCTION_SECRET_BOOTSTRAP_ISSUE:/.test(line)).length;
