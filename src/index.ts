@@ -9,6 +9,7 @@ import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequ
 import {executeTosLearningRequest,executeTosLearningStaffPinRequest,executeTosLearningPasswordRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
 import {getStaffPinStatus,rotateStaffPin,configureStaffPinWithPassword,getStaffPinStatusWithPassword,loginStaffPin,logoutStaffPin,rotateStaffPinWithPassword,type StaffPinResponse} from "./transport/tos/staff-pin-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
+import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
 import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wish-tv-reveal-service";
 import {PinoriaTvPresentationService} from "./modules/pinoria/application/pinoria-tv-presentation-service";
 import {parseCanonicalId} from "./platform/ids/canonical-id";
@@ -157,6 +158,8 @@ export class StaffPinControlPlane extends WorkerEntrypoint<Env>{
 export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{
   async snapshot(centerId:string){return new PinoriaHouseService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
   async events(centerId:string,after:number,limit?:number){return new PinoriaHouseService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
+  async presenceSnapshot(centerId:string){return new PinoriaPresenceService(this.env.DB).snapshot(parseCanonicalId<"center">(centerId));}
+  async presenceEvents(centerId:string,after:number,limit?:number){return new PinoriaPresenceService(this.env.DB).events(parseCanonicalId<"center">(centerId),after,limit);}
   async claimPresentation(centerId:string){return new PinoriaTvPresentationService(this.env.DB).claim(parseCanonicalId<"center">(centerId));}
   async completePresentation(centerId:string,presentationId:string){return new PinoriaTvPresentationService(this.env.DB).complete(parseCanonicalId<"center">(centerId),presentationId);}
   async claimWishReveal(centerId:string){return new PinoriaWishTvRevealService(this.env.DB).claim(parseCanonicalId<"center">(centerId));}
