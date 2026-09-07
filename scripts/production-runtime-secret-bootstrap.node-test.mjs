@@ -144,6 +144,14 @@ test("workflow never generates durable secret material and release enumerates al
   assert.match(workflow,/group:\s*pino-core-production/);
   assert.match(release,/group:\s*pino-core-production/);
   assert.match(workflow,/PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: START/);
+  assert.match(workflow,/start_body="\$\(cat <<EOF/);
+  assert.match(workflow,/hold_body="\$\(cat <<EOF/);
+  assert.match(workflow,/evidence="\$\(cat <<EOF/);
+  assert.doesNotMatch(workflow,/(?:start_body|hold_body|evidence)="[^"\n]*\\n/);
+  const allSourcePreflight=workflow.indexOf("Fail closed on the complete original missing-secret source set before any production secret write.");
+  const firstSecretWrite=workflow.indexOf("npx wrangler versions secret put");
+  assert.ok(allSourcePreflight>0 && firstSecretWrite>allSourcePreflight);
+  assert.match(workflow,/for target in "\$\{before_missing\[@\]\}"; do[\s\S]*source_name="PINO_PRODUCTION_SOURCE_\$\{target\}"[\s\S]*Authorized source mirror is unavailable/);
   assert.match(workflow,/status_write pending/);
   assert.match(workflow,/versions secret put .*--tag .*--message/);
   assert.match(workflow,/Unexpected out-of-band Worker version drift/);
