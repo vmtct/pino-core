@@ -25,7 +25,13 @@ describe("PNR-EFX/F0-CODE-CATALOG", () => {
     const service = new PinoriaEffectCatalogService();
     const catalog = service.catalog();
     expect(catalog.map((entry) => entry.key)).toEqual(["RAINBOW", "GIANT", "TINY", "GHOST"]);
-    expect(service.get("RAINBOW")).toMatchObject({ implementationVersion: 1, rarity: "LEGENDARY", capabilities: expect.arrayContaining(["COMPOSITION", "FULL_AVATAR", "HOUSE_MINI"]) });
+    const rainbow = service.get("RAINBOW");
+    expect(rainbow).not.toBeNull();
+    expect(rainbow?.implementationVersion).toBe(1);
+    expect(rainbow?.rarity).toBe("LEGENDARY");
+    expect(rainbow?.capabilities).toContain("COMPOSITION");
+    expect(rainbow?.capabilities).toContain("FULL_AVATAR");
+    expect(rainbow?.capabilities).toContain("HOUSE_MINI");
     expect(service.get("UNKNOWN")).toBeNull();
     expect(catalog.every((entry) => !Object.hasOwn(entry, "scale") && !Object.hasOwn(entry, "walkSpeed") && !Object.hasOwn(entry, "plsMultiplier"))).toBe(true);
   });
