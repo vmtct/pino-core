@@ -145,8 +145,10 @@ jobs:
           [[ "$target_url" =~ ^https://github.com/vmtct/pino-core/actions/runs/([1-9][0-9]*)$ ]] || fail_gate "Terminal status target URL is invalid."
           run_id="${BASH_REMATCH[1]}"
           workflow="$(gh api "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml")" || fail_gate "Cannot resolve canonical bootstrap workflow."
+          jq -e '.state=="active"' <<<"$workflow" >/dev/null || fail_gate "Canonical bootstrap workflow is not active."
           run="$(gh api "/repos/${repo}/actions/runs/${run_id}")" || fail_gate "Cannot resolve bootstrap workflow run."
           workflow_id="$(jq -r '.id' <<<"$workflow")"
+          [[ "$workflow_id" =~ ^[1-9][0-9]*$ ]] || fail_gate "Canonical bootstrap workflow ID is invalid."
           jq -e --arg sha "$CORE_SHA" --argjson wid "$workflow_id" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$run" >/dev/null || fail_gate "Bootstrap workflow run identity is not trusted."
           comments="$(gh api "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}/comments?per_page=100")" || fail_gate "Cannot read bootstrap PASS evidence."
           start_matches="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg hash "$op_hash" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: START") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Operation hash: "+$hash) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments")"
@@ -184,9 +186,12 @@ jobs:
           [ "$computed_custody_hash" = "$custody_hash" ] || fail_gate "Bootstrap custody authorization differs from START evidence."
           {
             echo "PRODUCTION_SECRET_TERMINAL_CONTEXT=$context"
+            echo "PRODUCTION_SECRET_OPERATION_HASH=$op_hash"
             echo "PRODUCTION_SECRET_BOOTSTRAP_RUN_ID=$run_id"
+            echo "PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID=$workflow_id"
             echo "PRODUCTION_SECRET_START_HASH=$start_hash"
             echo "PRODUCTION_SECRET_CUSTODY_HASH=$custody_hash"
+            echo "PRODUCTION_SECRET_BEFORE_MISSING=$before_missing"
           } >> "$GITHUB_ENV"
 
       - name: Upload and deploy exact Core version
@@ -295,7 +300,7 @@ jobs:
           [ "$(jq -r '.state' <<<"$bootstrap_now")" = "open" ] || fail "Bootstrap authorization issue is no longer open."
           [ "$(grep -Ec "^CORE_SHA:[[:space:]]*${CORE_SHA}[[:space:]]*$" <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap authorization SHA changed before traffic promotion."
           [ "$(grep -Ec '^CONFIRM:[[:space:]]*SET_PRODUCTION_RUNTIME_SECRETS[[:space:]]*$' <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap confirmation changed before traffic promotion."
-          final_missing_names=(); if [ "$before_missing" != "none" ]; then IFS=',' read -r -a final_missing_names <<<"$before_missing"; fi
+          final_missing_names=(); if [ "$PRODUCTION_SECRET_BEFORE_MISSING" != "none" ]; then IFS=',' read -r -a final_missing_names <<<"$PRODUCTION_SECRET_BEFORE_MISSING"; fi
           final_custody_material=""
           for binding in "${required_secrets[@]}"; do
             selected=0; for missing in "${final_missing_names[@]}"; do [ "$missing" = "$binding" ] && selected=1; done
@@ -307,6 +312,23 @@ jobs:
           done
           final_custody_hash="$(printf '%s' "$final_custody_material" | sha256sum | cut -d' ' -f1)"
           [ "$final_custody_hash" = "$PRODUCTION_SECRET_CUSTODY_HASH" ] || fail "Bootstrap custody authorization changed before traffic promotion."
+
+          workflow_now="$(gh api "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml")" || fail "Cannot re-read canonical bootstrap workflow before traffic promotion."
+          jq -e --argjson wid "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" '.id==$wid and .state=="active"' <<<"$workflow_now" >/dev/null \
+            || fail "Canonical bootstrap workflow changed or is not active before traffic promotion."
+          run_now="$(gh api "/repos/${repo}/actions/runs/${PRODUCTION_SECRET_BOOTSTRAP_RUN_ID}")" || fail "Cannot re-read bootstrap workflow run before traffic promotion."
+          jq -e --arg sha "$CORE_SHA" --argjson wid "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$run_now" >/dev/null \
+            || fail "Bootstrap workflow run identity changed before traffic promotion."
+          comments_now="$(gh api "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}/comments?per_page=100")" || fail "Cannot re-read bootstrap PASS evidence before traffic promotion."
+          start_matches_now="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg hash "$PRODUCTION_SECRET_OPERATION_HASH" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: START") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Operation hash: "+$hash) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments_now")"
+          [ "$(jq 'length' <<<"$start_matches_now")" -eq 1 ] || fail "Trusted bootstrap START evidence changed before traffic promotion."
+          start_body_now="$(jq -r '.[0]' <<<"$start_matches_now")"
+          [ "$(printf '%s' "$start_body_now" | sha256sum | cut -d' ' -f1)" = "$PRODUCTION_SECRET_START_HASH" ] || fail "Bootstrap START evidence hash changed before traffic promotion."
+          pass_matches_now="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg run "$PRODUCTION_SECRET_BOOTSTRAP_RUN_ID" --arg hash "$PRODUCTION_SECRET_OPERATION_HASH" --arg start "$PRODUCTION_SECRET_START_HASH" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS") and contains("Action: PLT_PRODUCTION_SECRET_BOOTSTRAPPED") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Workflow run: "+$run) and contains("Operation hash: "+$hash) and contains("Start evidence hash: "+$start) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments_now")"
+          [ "$(jq 'length' <<<"$pass_matches_now")" -eq 1 ] || fail "Trusted bootstrap PASS evidence changed before traffic promotion."
+          pass_body_now="$(jq -r '.[0]' <<<"$pass_matches_now")"
+          [ "$(grep -Ec "^Custody refs hash:[[:space:]]*${PRODUCTION_SECRET_CUSTODY_HASH}[[:space:]]*$" <<<"$pass_body_now")" -eq 1 ] || fail "Bootstrap PASS custody provenance changed before traffic promotion."
+
           terminal_statuses="$(gh api "/repos/${repo}/commits/${CORE_SHA}/statuses?per_page=100")" || fail "Cannot re-read terminal status before traffic promotion."
           terminal_newest="$(jq -c --arg c "$PRODUCTION_SECRET_TERMINAL_CONTEXT" '[.[] | select(.context==$c)] | sort_by(.updated_at,.id) | reverse | .[0] // empty' <<<"$terminal_statuses")"
           [ -n "$terminal_newest" ] || fail "Terminal production-secret status disappeared before traffic promotion."

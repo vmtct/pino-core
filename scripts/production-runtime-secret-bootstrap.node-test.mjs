@@ -152,4 +152,13 @@ test("workflow never generates durable secret material and release enumerates al
   assert.match(release,/PASS\[\[:space:\]\]start=/);
   assert.match(release,/Newest production-secret terminal status changed before traffic promotion/);
   assert.match(release,/Cannot re-read Founder release issue before traffic promotion/);
+  assert.match(release,/Canonical bootstrap workflow is not active/);
+  assert.match(release,/Cannot re-read canonical bootstrap workflow before traffic promotion/);
+  assert.match(release,/Bootstrap workflow run identity changed before traffic promotion/);
+  assert.match(release,/Cannot re-read bootstrap PASS evidence before traffic promotion/);
+  assert.match(release,/Trusted bootstrap START evidence changed before traffic promotion/);
+  assert.match(release,/Trusted bootstrap PASS evidence changed before traffic promotion/);
+  assert.match(release,/PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID/);
+  assert.match(release,/PRODUCTION_SECRET_BEFORE_MISSING/);
+  assert.doesNotMatch(release,/final_missing_names=\(\); if \[ "\$before_missing"/);
 });
