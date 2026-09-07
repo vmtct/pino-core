@@ -5,7 +5,8 @@ import {
   REQUIRED_PRODUCTION_SECRETS, PRODUCTION_SECRET_WORKFLOW_PATH, operationHash, terminalContext, stepContext,
   parseBootstrapIssue, validateMissingSecretInputs, requireAllSecretNames, requireAllSecretBindings, exactBotEvidenceCount, custodyRefsHash, validateReleaseBootstrapReference,
   newestExactContext, validateTrustedTerminalPass, assertSoleStatusesWriter, sourceMirrorName, custodyRefName,
-  normalizeVersionIds, versionInventoryHash, diffVersionInventory, secretStepTag, secretStepMessage, parseStepSuccessDescription,
+  normalizeVersionIds, versionInventoryHash, diffVersionInventory, classifyPendingStepRecovery, validateCanonicalStatusContext, requireTrustedTerminalPromotion,
+  secretStepTag, secretStepMessage, parseStepSuccessDescription,
 } from "./production-runtime-secret-bootstrap.mjs";
 
 const sha="1700c8ac85b56d0a96c77f820abd14f57ddc0385";
@@ -90,6 +91,58 @@ test("worker version inventory and step identities fail closed",()=>{
   assert.match(secretStepMessage(hash,3,"STAFF_PASSWORD_PEPPER"),/step 03 STAFF_PASSWORD_PEPPER$/);
   assert.equal(parseStepSuccessDescription(`SUCCESS STAFF_PASSWORD_PEPPER ${v2}`,"STAFF_PASSWORD_PEPPER"),v2);
   assert.throws(()=>parseStepSuccessDescription(`SUCCESS STAFF_PASSWORD_PEPPER ${v2} trailing`,"STAFF_PASSWORD_PEPPER"),/INVALID_STEP/);
+});
+test("partial-run recovery distinguishes retry, provenance-write recovery, and version drift HOLD",()=>{
+  const v1="11111111-1111-1111-1111-111111111111", v2="22222222-2222-2222-2222-222222222222", v3="33333333-3333-3333-3333-333333333333";
+  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1],hasPendingStep:false}),{action:"CONTINUE",versionId:null});
+  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1],hasPendingStep:true}),{action:"RETRY_WRITE",versionId:null});
+  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1,v2],hasPendingStep:true}),{action:"RECOVER_WRITTEN_VERSION",versionId:v2});
+  assert.throws(()=>classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1,v2],hasPendingStep:false}),/OUT_OF_BAND_WORKER_VERSION_DRIFT/);
+  assert.throws(()=>classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1,v2,v3],hasPendingStep:true}),/AMBIGUOUS_PENDING_STEP_VERSION_DRIFT/);
+  assert.throws(()=>classifyPendingStepRecovery({expectedVersions:[v1,v2],currentVersions:[v2],hasPendingStep:true}),/WORKER_VERSION_INVENTORY_LOST/);
+});
+
+test("canonical status contexts reject overlength and non-ASCII evidence",()=>{
+  const hash=operationHash(sha,issueNumber);
+  assert.equal(validateCanonicalStatusContext(terminalContext(hash),78),true);
+  assert.equal(validateCanonicalStatusContext(stepContext(hash,1),81),true);
+  assert.throws(()=>validateCanonicalStatusContext("x".repeat(101),100),/INVALID_STATUS_CONTEXT_LENGTH:101/);
+  assert.throws(()=>validateCanonicalStatusContext("é"+"x".repeat(77),78),/INVALID_STATUS_CONTEXT_ASCII/);
+  assert.throws(()=>validateCanonicalStatusContext(terminalContext(hash),101),/INVALID_EXPECTED_STATUS_CONTEXT_LENGTH/);
+});
+
+test("terminal promotion behavior fails closed across missing, HOLD, stale, forged, and wrong-run evidence",()=>{
+  const hash=operationHash(sha,issueNumber), context=terminalContext(hash), runId=12345;
+  const status={id:10,context,state:"success",updated_at:"2026-09-07T00:01:00Z",creator:{login:"github-actions[bot]",type:"Bot"},target_url:`https://github.com/vmtct/pino-core/actions/runs/${runId}`};
+  const run={id:runId,repository:{full_name:"vmtct/pino-core"},event:"issues",head_sha:sha,status:"completed",conclusion:"success",actor:{login:"vmtct"},triggering_actor:{login:"vmtct"},workflow_id:77};
+  const workflow={id:77,path:PRODUCTION_SECRET_WORKFLOW_PATH};
+  const body=`PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS\nCore source: ${sha}\nBootstrap issue: ${issueNumber}\nWorkflow run: ${runId}\nOperation hash: ${hash}\nWorker: pino-core\nEnvironment: production`;
+  const base={statuses:[status],run,workflow,coreSha:sha,operationHash:hash,issueNumber,issueComments:[{body}]};
+  assert.equal(requireTrustedTerminalPromotion(base).id,10);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,statuses:[]}),/MISSING_TERMINAL_STATUS/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,statuses:[status,{...status,id:11,state:"failure",updated_at:"2026-09-07T00:02:00Z"}]}),/TERMINAL_STATUS_NOT_PASS/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,statuses:[{...status,context:stepContext(hash,1)}]}),/MISSING_TERMINAL_STATUS/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,statuses:[{...status,creator:{login:"vmtct",type:"User"}}]}),/UNTRUSTED_STATUS_CREATOR/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,statuses:[{...status,target_url:"https://github.com/vmtct/pino-core/actions/runs/999"}]}),/INVALID_STATUS_TARGET_URL/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,run:{...run,repository:{full_name:"vmtct/other"}}}),/INVALID_BOOTSTRAP_RUN/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,run:{...run,event:"workflow_dispatch"}}),/INVALID_BOOTSTRAP_RUN/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,run:{...run,head_sha:"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}),/BOOTSTRAP_RUN_SHA_MISMATCH/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,run:{...run,status:"in_progress",conclusion:null}}),/BOOTSTRAP_RUN_NOT_SUCCESS/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,run:{...run,actor:{login:"other"}}}),/INVALID_BOOTSTRAP_RUN_ACTOR/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,run:{...run,triggering_actor:{login:"other"}}}),/INVALID_BOOTSTRAP_RUN_ACTOR/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,workflow:{id:78,path:PRODUCTION_SECRET_WORKFLOW_PATH}}),/INVALID_BOOTSTRAP_WORKFLOW/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,workflow:{id:77,path:".github/workflows/other.yml"}}),/INVALID_BOOTSTRAP_WORKFLOW/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,issueComments:[]}),/MISSING_BOOTSTRAP_PASS_EVIDENCE/);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,issueComments:[{body:body.replace(`Workflow run: ${runId}`,"Workflow run: 999")}]}),/MISSING_BOOTSTRAP_PASS_EVIDENCE/);
+  const otherHash=operationHash(sha,issueNumber+1);
+  assert.throws(()=>requireTrustedTerminalPromotion({...base,statuses:[{...status,context:terminalContext(otherHash)}]}),/MISSING_TERMINAL_STATUS/);
+});
+
+test("all names present or step SUCCESS alone never substitutes for terminal PASS",()=>{
+  const hash=operationHash(sha,issueNumber);
+  assert.equal(requireAllSecretNames(REQUIRED_PRODUCTION_SECRETS),true);
+  assert.throws(()=>requireTrustedTerminalPromotion({statuses:[],run:{},workflow:{},coreSha:sha,operationHash:hash,issueNumber,issueComments:[]}),/MISSING_TERMINAL_STATUS/);
+  assert.throws(()=>requireTrustedTerminalPromotion({statuses:[{context:stepContext(hash,1),state:"success"}],run:{},workflow:{},coreSha:sha,operationHash:hash,issueNumber,issueComments:[]}),/MISSING_TERMINAL_STATUS/);
 });
 test("production bootstrap workflow is sole statuses write workflow",()=>{
   const dir=new URL("../.github/workflows/",import.meta.url);

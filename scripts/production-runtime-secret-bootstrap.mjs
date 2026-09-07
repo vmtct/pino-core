@@ -145,6 +145,33 @@ export function diffVersionInventory(before, after) {
   const a = new Set(normalizeVersionIds(before)), b = new Set(normalizeVersionIds(after));
   return { added: [...b].filter((id) => !a.has(id)).sort(), removed: [...a].filter((id) => !b.has(id)).sort() };
 }
+export function classifyPendingStepRecovery({ expectedVersions, currentVersions, hasPendingStep }) {
+  const { added, removed } = diffVersionInventory(expectedVersions, currentVersions);
+  if (removed.length) throw new Error(`WORKER_VERSION_INVENTORY_LOST:${removed.join(",")}`);
+  if (!hasPendingStep) {
+    if (added.length) throw new Error(`OUT_OF_BAND_WORKER_VERSION_DRIFT:${added.join(",")}`);
+    return { action: "CONTINUE", versionId: null };
+  }
+  if (added.length === 0) return { action: "RETRY_WRITE", versionId: null };
+  if (added.length === 1) return { action: "RECOVER_WRITTEN_VERSION", versionId: added[0] };
+  throw new Error(`AMBIGUOUS_PENDING_STEP_VERSION_DRIFT:${added.join(",")}`);
+}
+export function validateCanonicalStatusContext(context, expectedLength) {
+  const value = String(context ?? "");
+  if (!Number.isInteger(expectedLength) || expectedLength < 1 || expectedLength > 100) throw new Error("INVALID_EXPECTED_STATUS_CONTEXT_LENGTH");
+  if (!/^[\x20-\x7E]+$/.test(value)) throw new Error("INVALID_STATUS_CONTEXT_ASCII");
+  if (value.length !== expectedLength || value.length > 100) throw new Error(`INVALID_STATUS_CONTEXT_LENGTH:${value.length}`);
+  return true;
+}
+export function requireTrustedTerminalPromotion(args) {
+  const context = terminalContext(args.operationHash);
+  const status = newestExactContext(args.statuses, context);
+  validateTrustedTerminalPass({
+    status, run: args.run, workflow: args.workflow, coreSha: args.coreSha, operationHash: args.operationHash,
+    issueNumber: args.issueNumber, issueComments: args.issueComments,
+  });
+  return status;
+}
 export function secretStepTag(hash, ordinal) {
   const h = normalizeHash(hash); if (!Number.isInteger(ordinal) || ordinal < 1 || ordinal > 99) throw new Error("INVALID_STEP_ORDINAL");
   return `psb-${h.slice(0,12)}-s${String(ordinal).padStart(2,"0")}`;
