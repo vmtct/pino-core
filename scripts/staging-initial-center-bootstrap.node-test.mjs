@@ -77,6 +77,15 @@ test("audit provenance is system-authored and records Founder authorization, wor
   assert.match(governed, /status: candidate\.status/);
 });
 
+
+
+test("workflow normalizes noisy operator stdout through a fail-closed result gate", () => {
+  assert.match(workflow, /raw_output=\"\$\(npx tsx ops\/staging-initial-center-bootstrap\.ts\)\"/);
+  assert.match(workflow, /staging-initial-center-bootstrap-result\.mjs --core-sha \"\$CORE_SHA\" --issue \"\$ISSUE_NUMBER\"/);
+  assert.match(workflow, /result evidence was not machine-readable or semantically valid/);
+  assert.match(workflow, /reconcile D1 state before any retry/);
+});
+
 test("workflow reports only non-secret Center/receipt evidence and never grants production mutation", () => {
   assert.match(workflow, /Transition: %s/);
   assert.match(workflow, /Receipt hash: %s/);
