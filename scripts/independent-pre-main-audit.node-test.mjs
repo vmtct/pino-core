@@ -145,6 +145,14 @@ test("automated audit schema is closed against extra fields and malformed findin
   assert.throws(() => parseAuditResult(JSON.stringify(canonicalAuditResult({ findings: [{ priority: 1, title: "x", proof: "" }], p1: 1, verdict: "HOLD" })), canonicalAuditContext), /proof is required/);
 });
 
+test("PRE-MAIN PR transport resolves base SHA through GitHub API instead of unsupported gh pr baseRefOid", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /headRefOid,baseRefName,baseRefOid/);
+  assert.match(source, /repos\/\$\{repoFullName\}\/pulls\/\$\{pr\.number\}/);
+  assert.match(source, /apiPr\?\.base\?\.sha !== mainSha/);
+  assert.match(source, /apiPr\?\.head\?\.sha !== candidateSha/);
+});
+
 test("canonical Core authority aliases are rechecked after audit", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
   assert.match(source, /isCanonicalMainRef\(authorityRef\).*CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT/);
