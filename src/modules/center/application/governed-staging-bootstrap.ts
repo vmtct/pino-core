@@ -5,11 +5,12 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
-import type { Center } from "../domain/center";
+import type { Center, CenterId } from "../domain/center";
+import type { CenterRepository } from "../domain/center-repository";
 import { D1CenterRepository } from "../infrastructure/d1/center-repository";
 import {
   INITIAL_CENTER_MEANING,
-  createInitialCenterCandidate,
+  ensureInitialCenter,
   matchesInitialCenterMeaning,
 } from "./bootstrap";
 
@@ -57,96 +58,167 @@ interface ReceiptResult {
   founderIssueNumber: number;
 }
 
+type NormalizedInput = Required<GovernedStagingInitialCenterBootstrapInput>;
+type BootstrapIdentity = { idempotencyKeyHash: string; requestFingerprint: string };
+type Transition = GovernedStagingInitialCenterBootstrapResult["transition"];
+
 export async function bootstrapGovernedStagingInitialCenter(
   db: D1Database,
   input: GovernedStagingInitialCenterBootstrapInput,
 ): Promise<GovernedStagingInitialCenterBootstrapResult> {
   const normalized = validateInput(input);
   const identity = await stagingInitialCenterBootstrapIdentity(normalized.coreSha, normalized.founderIssueNumber);
-  const centers = new D1CenterRepository(db);
+  const governedCenters = new GovernedStagingCenterRepository(db, normalized, identity);
 
-  const existingReceipt = await readReceipt(db, identity.idempotencyKeyHash);
-  if (existingReceipt) {
-    return replayReceipt(centers, existingReceipt, identity.requestFingerprint, normalized);
-  }
-
-  const existingCenter = await centers.findByKey(INITIAL_CENTER_MEANING.key);
-  if (existingCenter) {
-    assertInitialMeaning(existingCenter);
-    return resultFromCenter(existingCenter, normalized, "EXISTING", null);
-  }
-
-  const candidate = createInitialCenterCandidate(normalized.now);
-  const receiptResult: ReceiptResult = {
-    centerId: candidate.id,
-    centerKey: candidate.key,
-    displayName: candidate.displayName,
-    timeZone: candidate.timeZone,
-    centerStatus: candidate.status,
-    coreSha: normalized.coreSha,
-    founderIssueNumber: normalized.founderIssueNumber,
-  };
-  const context = createRequestContext("staging");
-  const audit = createAuditEvent(
-    context,
-    STAGING_INITIAL_CENTER_AUDIT_ACTION,
-    "center",
-    candidate.id,
-    {
-      authorizationRepository: AUTHORIZATION_REPOSITORY,
-      authorizationActor: AUTHORIZATION_ACTOR,
-      authorizationIssueNumber: normalized.founderIssueNumber,
-      coreSha: normalized.coreSha,
-      workflowRunId: normalized.workflowRunId,
-      beforeState: "ABSENT",
-      centerKey: candidate.key,
-      displayName: candidate.displayName,
-      timeZone: candidate.timeZone,
-      status: candidate.status,
-      commandScope: STAGING_INITIAL_CENTER_COMMAND_SCOPE,
-      idempotencyKeyHash: identity.idempotencyKeyHash,
-      requestFingerprint: identity.requestFingerprint,
-    },
-    { type: "system", id: null },
-    candidate.createdAt,
+  // Center owns the initial-Center application entry point. The governed repository
+  // adapter supplies only the protected persistence semantics needed by PLT-RELEASE.
+  const center = await ensureInitialCenter(governedCenters, normalized.now);
+  const transition = governedCenters.requireTransition();
+  return resultFromCenter(
+    center,
+    normalized,
+    transition,
+    transition === "EXISTING" ? null : identity.idempotencyKeyHash,
   );
-  const receipt = db.prepare(`
-    INSERT INTO command_receipts(
-      id, command_scope, idempotency_key_hash, request_fingerprint,
-      subject_id, result_json, completed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).bind(
-    createCanonicalId<"command_receipt">(normalized.now.getTime()),
-    STAGING_INITIAL_CENTER_COMMAND_SCOPE,
-    identity.idempotencyKeyHash,
-    identity.requestFingerprint,
-    candidate.id,
-    JSON.stringify(receiptResult),
-    candidate.createdAt,
-  );
-
-  try {
-    await new D1AtomicWriter(db).commit([
-      centers.prepareInsert(candidate),
-      receipt,
-      new AuditRepository(db).prepareAppend(audit),
-    ]);
-  } catch (cause) {
-    return reconcileAfterFailedWinner(db, centers, identity, normalized, cause);
-  }
-
-  const committedCenter = await centers.findByKey(INITIAL_CENTER_MEANING.key);
-  const committedReceipt = await readReceipt(db, identity.idempotencyKeyHash);
-  if (!committedCenter || !committedReceipt) stateConflict("Bootstrap winner did not persist its complete atomic state");
-  assertInitialMeaning(committedCenter);
-  assertReceipt(committedReceipt, identity.requestFingerprint, normalized, committedCenter);
-  return resultFromCenter(committedCenter, normalized, "CREATED", identity.idempotencyKeyHash);
 }
 
-export async function stagingInitialCenterBootstrapIdentity(coreSha: string, founderIssueNumber: number): Promise<{
-  idempotencyKeyHash: string;
-  requestFingerprint: string;
-}> {
+class GovernedStagingCenterRepository implements CenterRepository {
+  private readonly centers: D1CenterRepository;
+  private transition: Transition | null = null;
+
+  constructor(
+    private readonly db: D1Database,
+    private readonly input: NormalizedInput,
+    private readonly identity: BootstrapIdentity,
+  ) {
+    this.centers = new D1CenterRepository(db);
+  }
+
+  async findById(id: CenterId): Promise<Center | null> {
+    return this.centers.findById(id);
+  }
+
+  async findByKey(key: string): Promise<Center | null> {
+    return this.centers.findByKey(key);
+  }
+
+  async listActive(): Promise<Center[]> {
+    return this.centers.listActive();
+  }
+
+  async insertIfMissing(candidate: Center): Promise<void> {
+    if (!matchesInitialCenterMeaning(candidate)) {
+      stateConflict("Center owner supplied a non-canonical initial Center candidate");
+    }
+
+    const existingReceipt = await readReceipt(this.db, this.identity.idempotencyKeyHash);
+    if (existingReceipt) {
+      await this.acceptReceiptReplay(existingReceipt);
+      return;
+    }
+
+    const existingCenter = await this.centers.findByKey(INITIAL_CENTER_MEANING.key);
+    if (existingCenter) {
+      assertInitialMeaning(existingCenter);
+      this.transition = "EXISTING";
+      return;
+    }
+
+    const receiptResult = receiptResultFromCenter(candidate, this.input);
+    const context = createRequestContext("staging");
+    const audit = createAuditEvent(
+      context,
+      STAGING_INITIAL_CENTER_AUDIT_ACTION,
+      "center",
+      candidate.id,
+      {
+        authorizationRepository: AUTHORIZATION_REPOSITORY,
+        authorizationActor: AUTHORIZATION_ACTOR,
+        authorizationIssueNumber: this.input.founderIssueNumber,
+        coreSha: this.input.coreSha,
+        workflowRunId: this.input.workflowRunId,
+        beforeState: "ABSENT",
+        centerKey: candidate.key,
+        displayName: candidate.displayName,
+        timeZone: candidate.timeZone,
+        status: candidate.status,
+        commandScope: STAGING_INITIAL_CENTER_COMMAND_SCOPE,
+        idempotencyKeyHash: this.identity.idempotencyKeyHash,
+        requestFingerprint: this.identity.requestFingerprint,
+      },
+      { type: "system", id: null },
+      candidate.createdAt,
+    );
+    const receipt = this.db.prepare(`
+      INSERT INTO command_receipts(
+        id, command_scope, idempotency_key_hash, request_fingerprint,
+        subject_id, result_json, completed_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).bind(
+      createCanonicalId<"command_receipt">(this.input.now.getTime()),
+      STAGING_INITIAL_CENTER_COMMAND_SCOPE,
+      this.identity.idempotencyKeyHash,
+      this.identity.requestFingerprint,
+      candidate.id,
+      JSON.stringify(receiptResult),
+      candidate.createdAt,
+    );
+
+    try {
+      await new D1AtomicWriter(this.db).commit([
+        this.centers.prepareInsert(candidate),
+        receipt,
+        new AuditRepository(this.db).prepareAppend(audit),
+      ]);
+    } catch (cause) {
+      await this.reconcileAfterFailedWinner(cause);
+      return;
+    }
+
+    const committedCenter = await this.centers.findByKey(INITIAL_CENTER_MEANING.key);
+    const committedReceipt = await readReceipt(this.db, this.identity.idempotencyKeyHash);
+    if (!committedCenter || !committedReceipt) {
+      stateConflict("Bootstrap winner did not persist its complete atomic state");
+    }
+    assertInitialMeaning(committedCenter);
+    assertReceipt(committedReceipt, this.identity.requestFingerprint, this.input, committedCenter);
+    this.transition = "CREATED";
+  }
+
+  requireTransition(): Transition {
+    if (!this.transition) stateConflict("Governed Center repository completed without a bootstrap transition");
+    return this.transition;
+  }
+
+  private async reconcileAfterFailedWinner(cause: unknown): Promise<void> {
+    const racedReceipt = await readReceipt(this.db, this.identity.idempotencyKeyHash);
+    if (racedReceipt) {
+      await this.acceptReceiptReplay(racedReceipt);
+      return;
+    }
+
+    const racedCenter = await this.centers.findByKey(INITIAL_CENTER_MEANING.key);
+    if (racedCenter) {
+      assertInitialMeaning(racedCenter);
+      this.transition = "EXISTING";
+      return;
+    }
+    throw cause;
+  }
+
+  private async acceptReceiptReplay(receipt: ReceiptRow): Promise<void> {
+    if (receipt.request_fingerprint !== this.identity.requestFingerprint) {
+      stateConflict("Staging Center bootstrap receipt was reused with a different request fingerprint");
+    }
+    const center = await this.centers.findByKey(INITIAL_CENTER_MEANING.key);
+    if (!center) stateConflict("Staging Center bootstrap receipt exists without its canonical Center");
+    assertInitialMeaning(center);
+    assertReceipt(receipt, this.identity.requestFingerprint, this.input, center);
+    this.transition = "REPLAYED";
+  }
+}
+
+export async function stagingInitialCenterBootstrapIdentity(coreSha: string, founderIssueNumber: number): Promise<BootstrapIdentity> {
   const normalizedSha = normalizeCoreSha(coreSha);
   const issue = positiveInteger(founderIssueNumber, "founderIssueNumber");
   const idempotencyKeyHash = await sha256Hex(`v1\n${normalizedSha}\n${issue}`);
@@ -164,44 +236,22 @@ export async function stagingInitialCenterBootstrapIdentity(coreSha: string, fou
   return { idempotencyKeyHash, requestFingerprint };
 }
 
-async function reconcileAfterFailedWinner(
-  db: D1Database,
-  centers: D1CenterRepository,
-  identity: { idempotencyKeyHash: string; requestFingerprint: string },
-  input: Required<GovernedStagingInitialCenterBootstrapInput>,
-  cause: unknown,
-): Promise<GovernedStagingInitialCenterBootstrapResult> {
-  const racedReceipt = await readReceipt(db, identity.idempotencyKeyHash);
-  if (racedReceipt) return replayReceipt(centers, racedReceipt, identity.requestFingerprint, input);
-
-  const racedCenter = await centers.findByKey(INITIAL_CENTER_MEANING.key);
-  if (racedCenter) {
-    assertInitialMeaning(racedCenter);
-    return resultFromCenter(racedCenter, input, "EXISTING", null);
-  }
-  throw cause;
-}
-
-async function replayReceipt(
-  centers: D1CenterRepository,
-  receipt: ReceiptRow,
-  requestFingerprint: string,
-  input: Required<GovernedStagingInitialCenterBootstrapInput>,
-): Promise<GovernedStagingInitialCenterBootstrapResult> {
-  if (receipt.request_fingerprint !== requestFingerprint) {
-    stateConflict("Staging Center bootstrap receipt was reused with a different request fingerprint");
-  }
-  const center = await centers.findByKey(INITIAL_CENTER_MEANING.key);
-  if (!center) stateConflict("Staging Center bootstrap receipt exists without its canonical Center");
-  assertInitialMeaning(center);
-  assertReceipt(receipt, requestFingerprint, input, center);
-  return resultFromCenter(center, input, "REPLAYED", (await stagingInitialCenterBootstrapIdentity(input.coreSha, input.founderIssueNumber)).idempotencyKeyHash);
+function receiptResultFromCenter(center: Center, input: NormalizedInput): ReceiptResult {
+  return {
+    centerId: center.id,
+    centerKey: center.key,
+    displayName: center.displayName,
+    timeZone: center.timeZone,
+    centerStatus: center.status,
+    coreSha: input.coreSha,
+    founderIssueNumber: input.founderIssueNumber,
+  };
 }
 
 function assertReceipt(
   receipt: ReceiptRow,
   requestFingerprint: string,
-  input: Required<GovernedStagingInitialCenterBootstrapInput>,
+  input: NormalizedInput,
   center: Center,
 ): void {
   if (receipt.request_fingerprint !== requestFingerprint || receipt.subject_id !== center.id) {
@@ -247,8 +297,8 @@ function assertInitialMeaning(center: Center): void {
 
 function resultFromCenter(
   center: Center,
-  input: Required<GovernedStagingInitialCenterBootstrapInput>,
-  transition: GovernedStagingInitialCenterBootstrapResult["transition"],
+  input: NormalizedInput,
+  transition: Transition,
   idempotencyKeyHash: string | null,
 ): GovernedStagingInitialCenterBootstrapResult {
   return {
@@ -265,7 +315,7 @@ function resultFromCenter(
   };
 }
 
-function validateInput(input: GovernedStagingInitialCenterBootstrapInput): Required<GovernedStagingInitialCenterBootstrapInput> {
+function validateInput(input: GovernedStagingInitialCenterBootstrapInput): NormalizedInput {
   const now = input.now ?? new Date();
   if (Number.isNaN(now.getTime())) invalidInput("now");
   const workflowRunId = String(input.workflowRunId).trim();

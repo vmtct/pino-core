@@ -13,22 +13,19 @@ function occurrences(value, pattern) {
 }
 
 test("workflow binds exact repo, Founder actor, title, SHA, token, merged provenance, and exact-main push CI", () => {
-  assert.match(workflow, /GITHUB_REPOSITORY" = "vmtct\/pino-core/);
-  assert.match(workflow, /EVENT_ACTOR" = "vmtct/);
-  assert.match(workflow, /\.user\.login'.*vmtct|\.user\.login.*vmtct/);
-  assert.match(workflow, /\[GPT\] Staging initial Center bootstrap/);
-  assert.match(workflow, /exactly one CORE_SHA declaration/);
-  assert.match(workflow, /exactly one CONFIRM declaration/);
-  assert.match(workflow, /BOOTSTRAP_STAGING_INITIAL_CENTER/);
-  assert.match(workflow, /merge_commit_sha/);
-  assert.match(workflow, /head_branch == "main" and \.event == "push" and \.conclusion == "success"/);
+  assert.ok(occurrences(workflow, /staging-initial-center-bootstrap-authorization\.mjs/g) >= 2);
+  assert.match(workflow, /--arg repository "\$GITHUB_REPOSITORY"/);
+  assert.match(workflow, /--arg eventActor "\$EVENT_ACTOR"/);
+  assert.match(workflow, /--arg eventAction "\$EVENT_ACTION"/);
+  assert.match(workflow, /merge_commit_sha|commits\/\$\{(?:main_sha|CORE_SHA)\}\/pulls/);
   assert.match(workflow, /actions\/workflows\/ci\.yml/);
 });
 
 test("workflow independently re-resolves authorization immediately before D1 mutation", () => {
   assert.ok(occurrences(workflow, /gh api "\/repos\/\$\{GITHUB_REPOSITORY\}\/issues\/\$\{ISSUE_NUMBER\}"/g) >= 2);
   assert.ok(occurrences(workflow, /git\/ref\/heads\/main/g) >= 2);
-  assert.ok(occurrences(workflow, /commits\/\$\{(?:core_sha|CORE_SHA)\}\/pulls/g) >= 2);
+  assert.match(workflow, /commits\/\$\{main_sha\}\/pulls/);
+  assert.match(workflow, /commits\/\$\{CORE_SHA\}\/pulls/);
   assert.ok(occurrences(workflow, /actions\/workflows\/ci\.yml\/runs/g) >= 2);
   assert.match(workflow, /Revalidate authorization immediately before staging mutation/);
   assert.match(workflow, /Main advanced after authorization gate/);
@@ -49,12 +46,13 @@ test("governed command reuses canonical Center owner semantics and atomically co
   assert.match(centerBootstrap, /INITIAL_CENTER_MEANING/);
   assert.match(centerBootstrap, /createInitialCenterCandidate/);
   assert.match(centerBootstrap, /matchesInitialCenterMeaning/);
-  assert.match(governed, /createInitialCenterCandidate/);
+  assert.match(governed, /ensureInitialCenter\(governedCenters, normalized\.now\)/);
+  assert.match(governed, /class GovernedStagingCenterRepository implements CenterRepository/);
   assert.match(governed, /matchesInitialCenterMeaning/);
   assert.match(governed, /D1AtomicWriter/);
   assert.match(governed, /command_receipts/);
   assert.match(governed, /PLT_STAGING_INITIAL_CENTER_BOOTSTRAPPED/);
-  assert.match(governed, /centers\.prepareInsert\(candidate\)/);
+  assert.match(governed, /this\.centers\.prepareInsert\(candidate\)/);
   assert.match(centerRepository, /prepareInsert\(center: Center\)/);
   assert.match(centerRepository, /prepareInsertIfMissing\(center: Center\)/);
 });

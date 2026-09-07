@@ -20,7 +20,7 @@
     "verify:migrations:portable": "node scripts/verify-migration-portability.mjs",
     "verify:greenfield-rebase": "node test/verify-greenfield-rebase.ts",
     "verify:module-boundaries": "node scripts/verify-module-boundaries.mjs",
-    "verify:runtime-config": "node scripts/verify-runtime-environment-config.mjs && node scripts/verify-staging-environment-governance.mjs && node --test scripts/staging-runtime-secret-bootstrap.node-test.mjs scripts/staging-initial-center-bootstrap.node-test.mjs",
+    "verify:runtime-config": "node scripts/verify-runtime-environment-config.mjs && node scripts/verify-staging-environment-governance.mjs && node --test scripts/staging-runtime-secret-bootstrap.node-test.mjs scripts/staging-initial-center-bootstrap.node-test.mjs scripts/staging-initial-center-bootstrap-authorization.node-test.mjs",
     "deploy:staging": "node scripts/verify-runtime-environment-config.mjs --require-staging-materialized && wrangler deploy --env staging",
     "ops:zalo-oa-staging": "node ops/zalo-oa-staging-operator.mjs",
     "ops:zalo-oa-staging:probe": "node ops/zalo-oa-staging-operator.mjs --probe",
