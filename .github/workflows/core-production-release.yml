@@ -9,6 +9,7 @@ permissions:
   actions: read
   pull-requests: read
   issues: write
+  statuses: read
 
 concurrency:
   group: pino-core-production
@@ -39,11 +40,23 @@ jobs:
             exit 1
           }
 
-          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "$repo" = "vmtct/pino-core" ] || fail_request "Workflow is not running in canonical repository vmtct/pino-core."
+          issue_json="$(gh api "/repos/${repo}/issues/${ISSUE_NUMBER}")" || fail_request "Cannot re-resolve Founder release issue."
+          [ "$(jq -r '.user.login' <<<"$issue_json")" = "vmtct" ] || fail_request "Release issue is not Founder-authored."
+          [ "$(jq -r '.title' <<<"$issue_json")" = "[GPT] Core production release" ] || fail_request "Release issue title changed."
+          [ "$(jq -r '.state' <<<"$issue_json")" = "open" ] || fail_request "Release issue is not open."
+          issue_body="$(jq -r '.body // ""' <<<"$issue_json")"
+          [ "$(grep -Ec '^CORE_SHA:[[:space:]]*' <<<"$issue_body")" -eq 1 ] || fail_request "Issue body must contain exactly one CORE_SHA line."
+          mapfile -t sha_lines < <(printf '%s\n' "$issue_body" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
           [ "${#sha_lines[@]}" -eq 1 ] || fail_request "Issue body must contain exactly one `CORE_SHA: <40-hex-sha>` line."
           core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
-          grep -Eq '^CONFIRM:[[:space:]]*RELEASE_PRODUCTION[[:space:]]*$' <<<"$ISSUE_BODY" \
-            || fail_request "Issue body must contain `CONFIRM: RELEASE_PRODUCTION`."
+          [ "$(grep -Ec '^CONFIRM:[[:space:]]*RELEASE_PRODUCTION[[:space:]]*$' <<<"$issue_body")" -eq 1 ] \
+            || fail_request "Issue body must contain exactly one `CONFIRM: RELEASE_PRODUCTION`."
+          [ "$(grep -Ec '^PRODUCTION_SECRET_BOOTSTRAP_ISSUE:' <<<"$issue_body")" -eq 1 ] \
+            || fail_request "Issue body must contain exactly one PRODUCTION_SECRET_BOOTSTRAP_ISSUE line."
+          mapfile -t bootstrap_lines < <(printf '%s\n' "$issue_body" | sed -nE 's/^PRODUCTION_SECRET_BOOTSTRAP_ISSUE:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          [ "${#bootstrap_lines[@]}" -eq 1 ] || fail_request "Issue body must contain exactly one PRODUCTION_SECRET_BOOTSTRAP_ISSUE: <positive integer> line."
+          bootstrap_issue="${bootstrap_lines[0]}"
 
           main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" \
             || fail_request "Cannot resolve current main HEAD."
@@ -70,6 +83,7 @@ jobs:
             echo "CORE_SHA=$core_sha"
             echo "SHORT_SHA=$short_sha"
             echo "VERSION_TAG=core-prod-$short_sha"
+            echo "PRODUCTION_SECRET_BOOTSTRAP_ISSUE=$bootstrap_issue"
           } >> "$GITHUB_ENV"
 
       - name: Check out exact approved main SHA
@@ -100,6 +114,85 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/verify-runtime-environment-config.mjs
+
+      - name: Verify exact production secret bootstrap provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail_gate() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_RELEASE: **REJECTED**\n\n$1\n\nNo production traffic mutation was attempted."
+            exit 1
+          }
+          bootstrap="$(gh api "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}")" || fail_gate "Cannot resolve referenced production-secret bootstrap issue."
+          [ "$(jq -r '.user.login' <<<"$bootstrap")" = "vmtct" ] || fail_gate "Bootstrap issue is not Founder-authored."
+          [ "$(jq -r '.title' <<<"$bootstrap")" = "[GPT] Production runtime secret bootstrap" ] || fail_gate "Bootstrap issue title is invalid."
+          bootstrap_body="$(jq -r '.body // ""' <<<"$bootstrap")"
+          [ "$(grep -Ec '^CORE_SHA:[[:space:]]*' <<<"$bootstrap_body")" -eq 1 ] || fail_gate "Bootstrap issue must contain exactly one CORE_SHA line."
+          [ "$(jq -r '.state' <<<"$bootstrap")" = "open" ] || fail_gate "Bootstrap issue must remain open through release."
+          [ "$(grep -Ec "^CORE_SHA:[[:space:]]*${CORE_SHA}[[:space:]]*$" <<<"$bootstrap_body")" -eq 1 ] || fail_gate "Bootstrap issue is not bound to this exact Core SHA."
+          [ "$(grep -Ec '^CONFIRM:[[:space:]]*SET_PRODUCTION_RUNTIME_SECRETS[[:space:]]*$' <<<"$bootstrap_body")" -eq 1 ] || fail_gate "Bootstrap confirmation is invalid."
+          op_hash="$(node --input-type=module -e 'import {operationHash} from "./scripts/production-runtime-secret-bootstrap.mjs"; console.log(operationHash(process.argv[1],Number(process.argv[2])))' "$CORE_SHA" "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE")"
+          context="pino/psb/v1/${op_hash}/t"
+          statuses="$(gh api "/repos/${repo}/commits/${CORE_SHA}/statuses?per_page=100")" || fail_gate "Cannot read production-secret commit-status provenance."
+          newest="$(jq -c --arg c "$context" '[.[] | select(.context==$c)] | sort_by(.updated_at,.id) | reverse | .[0] // empty' <<<"$statuses")"
+          [ -n "$newest" ] || fail_gate "Exact-operation terminal status is absent."
+          jq -e '.state=="success" and .creator.login=="github-actions[bot]" and .creator.type=="Bot"' <<<"$newest" >/dev/null || fail_gate "Newest exact terminal status is not a trusted PASS."
+          terminal_desc="$(jq -r '.description // ""' <<<"$newest")"
+          [[ "$terminal_desc" =~ ^PASS[[:space:]]start=([0-9a-f]{64})$ ]] || fail_gate "Terminal PASS is not bound to START evidence."
+          start_hash="${BASH_REMATCH[1]}"
+          target_url="$(jq -r '.target_url // ""' <<<"$newest")"
+          [[ "$target_url" =~ ^https://github.com/vmtct/pino-core/actions/runs/([1-9][0-9]*)$ ]] || fail_gate "Terminal status target URL is invalid."
+          run_id="${BASH_REMATCH[1]}"
+          workflow="$(gh api "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml")" || fail_gate "Cannot resolve canonical bootstrap workflow."
+          jq -e '.state=="active"' <<<"$workflow" >/dev/null || fail_gate "Canonical bootstrap workflow is not active."
+          run="$(gh api "/repos/${repo}/actions/runs/${run_id}")" || fail_gate "Cannot resolve bootstrap workflow run."
+          workflow_id="$(jq -r '.id' <<<"$workflow")"
+          [[ "$workflow_id" =~ ^[1-9][0-9]*$ ]] || fail_gate "Canonical bootstrap workflow ID is invalid."
+          jq -e --arg sha "$CORE_SHA" --argjson wid "$workflow_id" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$run" >/dev/null || fail_gate "Bootstrap workflow run identity is not trusted."
+          comments="$(gh api --paginate "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}/comments?per_page=100" --jq '.[]' | jq -s '.')" || fail_gate "Cannot read bootstrap PASS evidence."
+          start_matches="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg hash "$op_hash" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: START") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Operation hash: "+$hash) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments")"
+          [ "$(jq 'length' <<<"$start_matches")" -eq 1 ] || fail_gate "Expected exactly one trusted START evidence record."
+          start_body="$(jq -r '.[0]' <<<"$start_matches")"
+          [ "$(printf '%s' "$start_body" | sha256sum | cut -d' ' -f1)" = "$start_hash" ] || fail_gate "START evidence hash does not match terminal PASS."
+          mapfile -t start_missing_lines < <(sed -nE 's/^Before missing names:[[:space:]]*(.+)[[:space:]]*$/\1/p' <<<"$start_body")
+          mapfile -t custody_hash_lines < <(sed -nE 's/^Custody refs hash:[[:space:]]*([0-9a-f]{64})[[:space:]]*$/\1/p' <<<"$start_body")
+          [ "${#start_missing_lines[@]}" -eq 1 ] && [ "${#custody_hash_lines[@]}" -eq 1 ] || fail_gate "START custody provenance is malformed."
+          before_missing_start="${start_missing_lines[0]}"; custody_hash="${custody_hash_lines[0]}"
+          pass_matches="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg run "$run_id" --arg hash "$op_hash" --arg start "$start_hash" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS") and contains("Action: PLT_PRODUCTION_SECRET_BOOTSTRAPPED") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Workflow run: "+$run) and contains("Operation hash: "+$hash) and contains("Start evidence hash: "+$start) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments")"
+          [ "$(jq 'length' <<<"$pass_matches")" -eq 1 ] || fail_gate "Expected exactly one trusted append-only bootstrap PASS evidence record for this run."
+          pass_body="$(jq -r '.[0]' <<<"$pass_matches")"
+          mapfile -t missing_lines < <(sed -nE 's/^Before missing names:[[:space:]]*(.+)[[:space:]]*$/\1/p' <<<"$pass_body")
+          [ "${#missing_lines[@]}" -eq 1 ] || fail_gate "Bootstrap PASS evidence must contain exactly one before-missing inventory."
+          before_missing="${missing_lines[0]}"
+          [ "$before_missing" = "$before_missing_start" ] || fail_gate "PASS before-missing inventory differs from START evidence."
+          [ "$(grep -Ec "^Custody refs hash:[[:space:]]*${custody_hash}[[:space:]]*$" <<<"$pass_body")" -eq 1 ] || fail_gate "PASS custody hash differs from START evidence."
+          required=(PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1)
+          missing_names=(); if [ "$before_missing" != "none" ]; then IFS=',' read -r -a missing_names <<<"$before_missing"; fi
+          for missing in "${missing_names[@]}"; do
+            known=0; for required_binding in "${required[@]}"; do [ "$missing" = "$required_binding" ] && known=1; done
+            [ "$known" -eq 1 ] || fail_gate "Bootstrap evidence contains unknown missing-binding identity."
+          done
+          custody_material=""
+          for binding in "${required[@]}"; do
+            selected=0; for missing in "${missing_names[@]}"; do [ "$missing" = "$binding" ] && selected=1; done
+            [ "$selected" -eq 1 ] || continue
+            custody_key="CUSTODY_REF_${binding}"
+            mapfile -t custody_values < <(printf '%s\n' "$bootstrap_body" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
+            [ "${#custody_values[@]}" -eq 1 ] || fail_gate "Bootstrap issue lacks exact custody evidence for ${binding}."
+            custody_material+="${binding}=${custody_values[0]}"$'\n'
+          done
+          computed_custody_hash="$(printf '%s' "$custody_material" | sha256sum | cut -d' ' -f1)"
+          [ "$computed_custody_hash" = "$custody_hash" ] || fail_gate "Bootstrap custody authorization differs from START evidence."
+          {
+            echo "PRODUCTION_SECRET_TERMINAL_CONTEXT=$context"
+            echo "PRODUCTION_SECRET_OPERATION_HASH=$op_hash"
+            echo "PRODUCTION_SECRET_BOOTSTRAP_RUN_ID=$run_id"
+            echo "PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID=$workflow_id"
+            echo "PRODUCTION_SECRET_START_HASH=$start_hash"
+            echo "PRODUCTION_SECRET_CUSTODY_HASH=$custody_hash"
+            echo "PRODUCTION_SECRET_BEFORE_MISSING=$before_missing"
+          } >> "$GITHUB_ENV"
 
       - name: Upload and deploy exact Core version
         env:
@@ -139,12 +232,13 @@ jobs:
           old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
           [ -n "$old_version" ] || fail "Cannot resolve one active 100% Core version before rollout."
 
+          required_secrets=(PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1)
           settings="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/settings" "${auth[@]}")" \
             || fail "Cannot inspect current Core settings."
-          jq -e '[.result.bindings[]?.name] | index("PARENT_PIN_PEPPER") != null' <<<"$settings" >/dev/null \
-            || fail "Required PARENT_PIN_PEPPER binding is absent before rollout."
-          jq -e '[.result.bindings[]?.name] | index("STAFF_PIN_PEPPER") != null' <<<"$settings" >/dev/null \
-            || fail "Required STAFF_PIN_PEPPER binding is absent before rollout."
+          for binding in "${required_secrets[@]}"; do
+            jq -e --arg name "$binding" '([.result.bindings[]? | select(.name==$name)]) as $m | ($m|length)==1 and $m[0].type=="secret_text"' <<<"$settings" >/dev/null \
+              || fail "Required production secret binding ${binding} is absent, duplicated, or not secret_text before rollout."
+          done
           jq -e '[.result.bindings[]?.name] | index("ZALO_APP_ID") != null' <<<"$settings" >/dev/null \
             || fail "Runtime-managed ZALO_APP_ID binding is absent before rollout."
 
@@ -178,12 +272,68 @@ jobs:
 
           detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/versions/${version_id}" "${auth[@]}")" \
             || fail "Cannot inspect uploaded Core version resources."
-          jq -e '[.result.resources.bindings[]?.name] | index("PARENT_PIN_PEPPER") != null' <<<"$detail" >/dev/null \
-            || fail "Uploaded version lost PARENT_PIN_PEPPER binding."
-          jq -e '[.result.resources.bindings[]?.name] | index("STAFF_PIN_PEPPER") != null' <<<"$detail" >/dev/null \
-            || fail "Uploaded version lost STAFF_PIN_PEPPER binding."
+          for binding in "${required_secrets[@]}"; do
+            jq -e --arg name "$binding" '([.result.resources.bindings[]? | select(.name==$name)]) as $m | ($m|length)==1 and $m[0].type=="secret_text"' <<<"$detail" >/dev/null \
+              || fail "Uploaded version lost, duplicated, or changed type for required production secret binding ${binding}."
+          done
           jq -e '[.result.resources.bindings[]?.name] | index("ZALO_APP_ID") != null' <<<"$detail" >/dev/null \
             || fail "Uploaded version lost runtime-managed ZALO_APP_ID binding."
+
+          [ "$repo" = "vmtct/pino-core" ] || fail "Workflow is not running in canonical repository vmtct/pino-core."
+          main_now="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main before traffic promotion."
+          [ "$main_now" = "$CORE_SHA" ] || fail "Main advanced before traffic promotion."
+          release_now="$(gh api "/repos/${repo}/issues/${ISSUE_NUMBER}")" || fail "Cannot re-read Founder release issue before traffic promotion."
+          [ "$(jq -r '.user.login' <<<"$release_now")" = "vmtct" ] || fail "Release authorization actor changed before traffic promotion."
+          [ "$(jq -r '.title' <<<"$release_now")" = "[GPT] Core production release" ] || fail "Release authorization title changed before traffic promotion."
+          [ "$(jq -r '.state' <<<"$release_now")" = "open" ] || fail "Release authorization issue is no longer open."
+          release_body_now="$(jq -r '.body // ""' <<<"$release_now")"
+          [ "$(grep -Ec '^CORE_SHA:[[:space:]]*' <<<"$release_body_now")" -eq 1 ] || fail "Release authorization must contain exactly one CORE_SHA line."
+          [ "$(grep -Ec "^CORE_SHA:[[:space:]]*${CORE_SHA}[[:space:]]*$" <<<"$release_body_now")" -eq 1 ] || fail "Release authorization SHA changed before traffic promotion."
+          [ "$(grep -Ec '^CONFIRM:[[:space:]]*RELEASE_PRODUCTION[[:space:]]*$' <<<"$release_body_now")" -eq 1 ] || fail "Release confirmation changed before traffic promotion."
+          [ "$(grep -Ec '^PRODUCTION_SECRET_BOOTSTRAP_ISSUE:' <<<"$release_body_now")" -eq 1 ] || fail "Release authorization must still contain exactly one PRODUCTION_SECRET_BOOTSTRAP_ISSUE line."
+          [ "$(grep -Ec "^PRODUCTION_SECRET_BOOTSTRAP_ISSUE:[[:space:]]*${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}[[:space:]]*$" <<<"$release_body_now")" -eq 1 ] || fail "Release bootstrap reference changed before traffic promotion."
+          bootstrap_now="$(gh api "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}")" || fail "Cannot re-read bootstrap authorization before traffic promotion."
+          [ "$(jq -r '.user.login' <<<"$bootstrap_now")" = "vmtct" ] || fail "Bootstrap authorization actor changed before traffic promotion."
+          [ "$(jq -r '.title' <<<"$bootstrap_now")" = "[GPT] Production runtime secret bootstrap" ] || fail "Bootstrap authorization title changed before traffic promotion."
+          bootstrap_body_now="$(jq -r '.body // ""' <<<"$bootstrap_now")"
+          [ "$(grep -Ec '^CORE_SHA:[[:space:]]*' <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap authorization must contain exactly one CORE_SHA line."
+          [ "$(jq -r '.state' <<<"$bootstrap_now")" = "open" ] || fail "Bootstrap authorization issue is no longer open."
+          [ "$(grep -Ec "^CORE_SHA:[[:space:]]*${CORE_SHA}[[:space:]]*$" <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap authorization SHA changed before traffic promotion."
+          [ "$(grep -Ec '^CONFIRM:[[:space:]]*SET_PRODUCTION_RUNTIME_SECRETS[[:space:]]*$' <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap confirmation changed before traffic promotion."
+          final_missing_names=(); if [ "$PRODUCTION_SECRET_BEFORE_MISSING" != "none" ]; then IFS=',' read -r -a final_missing_names <<<"$PRODUCTION_SECRET_BEFORE_MISSING"; fi
+          final_custody_material=""
+          for binding in "${required_secrets[@]}"; do
+            selected=0; for missing in "${final_missing_names[@]}"; do [ "$missing" = "$binding" ] && selected=1; done
+            [ "$selected" -eq 1 ] || continue
+            custody_key="CUSTODY_REF_${binding}"
+            mapfile -t final_custody_values < <(printf '%s\n' "$bootstrap_body_now" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
+            [ "${#final_custody_values[@]}" -eq 1 ] || fail "Bootstrap custody evidence changed for ${binding} before traffic promotion."
+            final_custody_material+="${binding}=${final_custody_values[0]}"$'\n'
+          done
+          final_custody_hash="$(printf '%s' "$final_custody_material" | sha256sum | cut -d' ' -f1)"
+          [ "$final_custody_hash" = "$PRODUCTION_SECRET_CUSTODY_HASH" ] || fail "Bootstrap custody authorization changed before traffic promotion."
+
+          workflow_now="$(gh api "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml")" || fail "Cannot re-read canonical bootstrap workflow before traffic promotion."
+          jq -e --argjson wid "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" '.id==$wid and .state=="active"' <<<"$workflow_now" >/dev/null \
+            || fail "Canonical bootstrap workflow changed or is not active before traffic promotion."
+          run_now="$(gh api "/repos/${repo}/actions/runs/${PRODUCTION_SECRET_BOOTSTRAP_RUN_ID}")" || fail "Cannot re-read bootstrap workflow run before traffic promotion."
+          jq -e --arg sha "$CORE_SHA" --argjson wid "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$run_now" >/dev/null \
+            || fail "Bootstrap workflow run identity changed before traffic promotion."
+          comments_now="$(gh api --paginate "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}/comments?per_page=100" --jq '.[]' | jq -s '.')" || fail "Cannot re-read bootstrap PASS evidence before traffic promotion."
+          start_matches_now="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg hash "$PRODUCTION_SECRET_OPERATION_HASH" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: START") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Operation hash: "+$hash) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments_now")"
+          [ "$(jq 'length' <<<"$start_matches_now")" -eq 1 ] || fail "Trusted bootstrap START evidence changed before traffic promotion."
+          start_body_now="$(jq -r '.[0]' <<<"$start_matches_now")"
+          [ "$(printf '%s' "$start_body_now" | sha256sum | cut -d' ' -f1)" = "$PRODUCTION_SECRET_START_HASH" ] || fail "Bootstrap START evidence hash changed before traffic promotion."
+          pass_matches_now="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg run "$PRODUCTION_SECRET_BOOTSTRAP_RUN_ID" --arg hash "$PRODUCTION_SECRET_OPERATION_HASH" --arg start "$PRODUCTION_SECRET_START_HASH" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS") and contains("Action: PLT_PRODUCTION_SECRET_BOOTSTRAPPED") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Workflow run: "+$run) and contains("Operation hash: "+$hash) and contains("Start evidence hash: "+$start) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments_now")"
+          [ "$(jq 'length' <<<"$pass_matches_now")" -eq 1 ] || fail "Trusted bootstrap PASS evidence changed before traffic promotion."
+          pass_body_now="$(jq -r '.[0]' <<<"$pass_matches_now")"
+          [ "$(grep -Ec "^Custody refs hash:[[:space:]]*${PRODUCTION_SECRET_CUSTODY_HASH}[[:space:]]*$" <<<"$pass_body_now")" -eq 1 ] || fail "Bootstrap PASS custody provenance changed before traffic promotion."
+
+          terminal_statuses="$(gh api "/repos/${repo}/commits/${CORE_SHA}/statuses?per_page=100")" || fail "Cannot re-read terminal status before traffic promotion."
+          terminal_newest="$(jq -c --arg c "$PRODUCTION_SECRET_TERMINAL_CONTEXT" '[.[] | select(.context==$c)] | sort_by(.updated_at,.id) | reverse | .[0] // empty' <<<"$terminal_statuses")"
+          [ -n "$terminal_newest" ] || fail "Terminal production-secret status disappeared before traffic promotion."
+          jq -e --arg desc "PASS start=${PRODUCTION_SECRET_START_HASH}" --arg url "https://github.com/vmtct/pino-core/actions/runs/${PRODUCTION_SECRET_BOOTSTRAP_RUN_ID}" '.state=="success" and .creator.login=="github-actions[bot]" and .creator.type=="Bot" and .description==$desc and .target_url==$url' <<<"$terminal_newest" >/dev/null \
+            || fail "Newest production-secret terminal status changed before traffic promotion."
 
           deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
           rm -f "$deploy_output"
@@ -208,4 +358,4 @@ jobs:
             || fail "Core workers.dev or preview URLs changed after rollout."
 
           serving_changed=0
-          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Worker version: ${version_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- PARENT_PIN_PEPPER + STAFF_PIN_PEPPER + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."
+          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Worker version: ${version_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."
