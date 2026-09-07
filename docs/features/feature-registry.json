@@ -1466,6 +1466,42 @@
       ]
     },
     {
+      "featureId": "pinoria-session-effects",
+      "title": "Pinoria Session Effects",
+      "specPath": "docs/features/approved/pinoria-session-effects.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-session-effects.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/pinoria-session-effects-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PNR-EFX",
+      "domain": "PINORIA",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "pinoria-house-rollout",
+        "pinoria-house-presence-experience",
+        "pinoria-wardrobe-loadout",
+        "pinoria-wish-management"
+      ],
+      "scopeNote": "Code-defined, Session-scoped Pinoria avatar/House mutations. Initial F0-F2 build catalog, BO read-only previews and render runtime only; check-in RNG/density and PLS/Wish economy integration are explicitly deferred."
+    },
+    {
       "featureId": "pinoria-house-rollout",
       "title": "Pinoria House Operational Rollout",
       "specPath": "docs/features/approved/pinoria-house-rollout.md",
@@ -1512,7 +1548,8 @@
       "overlapsWithFeatureIds": [
         "pinoria-activity-management",
         "pinoria-house-presence-experience",
-        "pinoria-staff-identity-presence"
+        "pinoria-staff-identity-presence",
+        "pinoria-session-effects"
       ],
       "scopeNote": "Integration/rollout slice for the daily Pinoria operational loop. It composes existing capabilities and does not own their domain semantics."
     },
@@ -1546,7 +1583,8 @@
       "domain": "PINORIA",
       "featureKind": "EXPERIENCE_SLICE",
       "overlapsWithFeatureIds": [
-        "pinoria-house-rollout"
+        "pinoria-house-rollout",
+        "pinoria-session-effects"
       ],
       "scopeNote": "Presentation/runtime slice only: arrival, ambient layered House, movement mesh, and departure. PNR-HOUSE remains canonical presence authority."
     },
@@ -1631,7 +1669,8 @@
       "featureKind": "PRODUCT_CAPABILITY",
       "overlapsWithFeatureIds": [
         "pinoria-wish-management",
-        "pinoria-staff-identity-presence"
+        "pinoria-staff-identity-presence",
+        "pinoria-session-effects"
       ],
       "scopeNote": "Owns learner wearable possession and the canonical 8-slot visual loadout: HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK, AURA_BACK, AURA_GROUND, PATH_MARK. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned. ACCESSORY remains catalog-owned but outside the 8-slot loadout."
     },
@@ -2076,7 +2115,8 @@
       ],
       "featureKind": "PRODUCT_CAPABILITY",
       "overlapsWithFeatureIds": [
-        "pinoria-wardrobe-loadout"
+        "pinoria-wardrobe-loadout",
+        "pinoria-session-effects"
       ]
     },
     {
