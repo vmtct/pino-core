@@ -1,0 +1,136 @@
+name: Staging Initial Center Bootstrap
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: write
+
+concurrency:
+  group: staging-initial-center-bootstrap
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    if: github.event.issue.title == '[GPT] Staging initial Center bootstrap'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      EVENT_ACTOR: ${{ github.actor }}
+      EVENT_ACTION: ${{ github.event.action }}
+    steps:
+      - name: Check out current main authorization tooling
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+
+      - name: Validate governed staging Center bootstrap request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          reject() {
+            body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: REJECTED\n\n%s\n\nNo staging or production mutation was attempted.' "$1")"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
+            exit 1
+          }
+          issue_json="$(gh api "/repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}")" || reject "Cannot re-resolve Founder authorization issue."
+          main_sha="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve current main."
+          prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${GITHUB_REPOSITORY}/commits/${main_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
+          ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${main_sha}&branch=main&status=completed&per_page=20")" || reject "Cannot read exact-main CI."
+          evidence="$(jq -cn \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg eventAction "$EVENT_ACTION" \
+            --arg eventActor "$EVENT_ACTOR" \
+            --argjson issue "$issue_json" \
+            --arg mainSha "$main_sha" \
+            --argjson mergedPullRequests "$prs" \
+            --argjson ci "$ci" \
+            '{repository:$repository,eventAction:$eventAction,eventActor:$eventActor,issue:$issue,mainSha:$mainSha,mergedPullRequests:$mergedPullRequests,ci:$ci}')"
+          if ! gate_result="$(node scripts/staging-initial-center-bootstrap-authorization.mjs <<<"$evidence")"; then
+            reject "Executable Founder authorization contract rejected this request."
+          fi
+          core_sha="$(jq -r '.coreSha' <<<"$gate_result")"
+          [ "$core_sha" = "$main_sha" ] || reject "Executable authorization returned a non-current SHA."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - name: Check out exact merged Core SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Install locked tooling
+        run: npm ci --ignore-scripts
+
+      - name: Revalidate authorization immediately before staging mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          reject() {
+            body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: REJECTED\n\n%s\n\nNo staging mutation was attempted by this workflow run.' "$1")"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
+            exit 1
+          }
+          issue_json="$(gh api "/repos/${GITHUB_REPOSITORY}/issues/${ISSUE_NUMBER}")" || reject "Cannot re-resolve Founder authorization issue."
+          main_sha="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot re-resolve current main."
+          prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${GITHUB_REPOSITORY}/commits/${CORE_SHA}/pulls")" || reject "Cannot re-resolve merged-PR provenance."
+          ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${CORE_SHA}&branch=main&status=completed&per_page=20")" || reject "Cannot re-read exact-main CI."
+          evidence="$(jq -cn \
+            --arg repository "$GITHUB_REPOSITORY" \
+            --arg eventAction "$EVENT_ACTION" \
+            --arg eventActor "$EVENT_ACTOR" \
+            --argjson issue "$issue_json" \
+            --arg mainSha "$main_sha" \
+            --argjson mergedPullRequests "$prs" \
+            --argjson ci "$ci" \
+            '{repository:$repository,eventAction:$eventAction,eventActor:$eventActor,issue:$issue,mainSha:$mainSha,mergedPullRequests:$mergedPullRequests,ci:$ci}')"
+          if ! gate_result="$(node scripts/staging-initial-center-bootstrap-authorization.mjs <<<"$evidence")"; then
+            reject "Executable Founder authorization contract no longer passes."
+          fi
+          requested_sha="$(jq -r '.coreSha' <<<"$gate_result")"
+          [ "$requested_sha" = "$CORE_SHA" ] || reject "Authorized CORE_SHA changed."
+          [ "$main_sha" = "$CORE_SHA" ] || reject "Main advanced after authorization gate."
+
+      - name: Bootstrap canonical staging Center atomically
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          if ! output="$(npx tsx ops/staging-initial-center-bootstrap.ts)"; then
+            body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: HOLD\n\n%s' 'The governed staging operator did not complete. No production mutation was authorized.')"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
+            exit 1
+          fi
+          jq -e --arg sha "$CORE_SHA" --argjson issue "$ISSUE_NUMBER" '
+            .status == "PASS"
+            and (.transition == "CREATED" or .transition == "REPLAYED" or .transition == "EXISTING")
+            and .centerKey == "can-tho"
+            and .displayName == "Cần Thơ"
+            and .timeZone == "Asia/Ho_Chi_Minh"
+            and .centerStatus == "active"
+            and .coreSha == $sha
+            and .founderIssueNumber == $issue
+          ' <<<"$output" >/dev/null
+          center_id="$(jq -r '.centerId' <<<"$output")"
+          transition="$(jq -r '.transition' <<<"$output")"
+          receipt_hash="$(jq -r '.idempotencyKeyHash // "none"' <<<"$output")"
+          body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: PASS\n\nCore source: %s\nWorkflow run: %s\nCenter key: can-tho\nCenter ID: %s\nDisplay name: Cần Thơ\nTimezone: Asia/Ho_Chi_Minh\nStatus: active\nTransition: %s\nReceipt hash: %s\n\nThe CREATED transition atomically persists Center + command receipt + PLT_STAGING_INITIAL_CENTER_BOOTSTRAPPED audit. REPLAYED/EXISTING are non-mutating idempotent outcomes. No production mutation was authorized.' "$CORE_SHA" "$GITHUB_RUN_ID" "$center_id" "$transition" "$receipt_hash")"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
