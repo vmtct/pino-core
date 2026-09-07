@@ -90,7 +90,7 @@ The deferred semantics in the approved parent spec are product direction, not pe
 - `PNR-HOUSE` remains the canonical House presence substrate.
 - `PNR-WARD` is an overlap, not an F0-F2 merge prerequisite; consume current resolved appearance and revalidate after WARD changes land.
 - `PNR-WISH`, live PLS and Session distribution authorities are deferred integration points.
-- G0 must be canonical on Core main before canonical F0-F2 runtime implementation begins.
+- F0-F2 may begin as explicitly dependent stacked candidates on the exact G0 candidate. They must retain G0 as an explicit dependency and must not merge before G0 is canonical on Core main.
 - Re-read exact Core/Team main and pending Pinoria packets before each material packet.
 
 ## Module and ownership boundary
@@ -156,7 +156,7 @@ F0-F2 are read/presentation behavior with no schema or economy mutation. Product
 No migration is introduced. Rollback can remove catalog/renderer consumers without reversing learner state because F0-F2 persist no Effect assignment. No staging or production rollout is authorized here.
 
 ## Implementation stop conditions
-Stop before material runtime implementation if G0 is not canonical on current Core main, PLT-ENTRY/CARE blocks, current Team main changes the authoritative renderer/House boundary, or F0-F2 would require guessing unresolved WARD/House semantics.
+Stop before material runtime implementation if neither canonical G0 nor the exact approved G0 candidate is present as the parent dependency, PLT-ENTRY/CARE blocks, current Team main changes the authoritative renderer/House boundary, or F0-F2 would require guessing unresolved WARD/House semantics. A stacked F0-F2 candidate must not merge before G0 is canonical.
 
 Builder terminal state is `DEV_HANDOFF_READY / PRE-INDEPENDENT-AUDIT`. Engineering does not merge or deploy. Merge Tower owns freshness/reconciliation/audit/merge; Production Train owns release.
 

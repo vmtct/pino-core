@@ -101,7 +101,7 @@ Unknown/unsupported Effect keys fail closed to normal unmutated presentation and
 - `PNR-EFX/F5-WISH` — deferred until exact live Wish authority is canonical.
 - `PNR-EFX/F6-COMPOSED-E2E` — final Session lifecycle and economy composition.
 
-Initial authorized implementation scope is **F0-F2 only** after G0 is canonical. F3-F6 are explicitly deferred.
+Initial authorized implementation scope is **F0-F2 only**. F0-F2 may be developed as dependent stacked candidates on the exact G0 head before G0 merges, but they must not be treated as independent authority or merge before G0 becomes canonical. F3-F6 are explicitly deferred.
 
 ## Acceptance criteria for F0-F2
 1. Registry exposes stable `RAINBOW`, `GIANT`, `TINY`, `GHOST` keys and implementation versions without DB-authored behavior.
