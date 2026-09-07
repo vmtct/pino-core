@@ -157,6 +157,59 @@
       "scopeNote": "Cross-brand commercial Lead/Intent only; domain Registration, Enrollment, identity, capacity and authentication remain separate authorities."
     },
     {
+      "featureId": "lead-to-enrollment-conversion",
+      "title": "Lead to Enrollment Conversion",
+      "specPath": "docs/features/approved/lead-to-enrollment-conversion.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/lead-to-enrollment-conversion.md",
+        "docs/platform-foundations.md",
+        "docs/adr/0029-learner-delivery-greenfield-ontology.md",
+        "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/lead-to-enrollment-conversion-f1-customer-resolution-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "shared-acquisition-lead",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "recurring-learning-commercial-spine",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "delivery-occurrence-capacity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "open-studio-plg",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "participation-attendance-visit-diary",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PLT-SALES",
+      "domain": "PLATFORM",
+      "featureKind": "EXPERIENCE_SLICE",
+      "scopeNote": "Sales orchestration only: composes canonical Lead, Identity, Commercial, Delivery and Open Studio authorities without duplicating them."
+    },
+    {
       "featureId": "team-ops-surface-foundation",
       "title": "Team Ops Surface Foundation",
       "specPath": "docs/features/approved/team-ops-surface-foundation.md",
