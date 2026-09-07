@@ -150,7 +150,7 @@ jobs:
           workflow_id="$(jq -r '.id' <<<"$workflow")"
           [[ "$workflow_id" =~ ^[1-9][0-9]*$ ]] || fail_gate "Canonical bootstrap workflow ID is invalid."
           jq -e --arg sha "$CORE_SHA" --argjson wid "$workflow_id" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$run" >/dev/null || fail_gate "Bootstrap workflow run identity is not trusted."
-          comments="$(gh api "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}/comments?per_page=100")" || fail_gate "Cannot read bootstrap PASS evidence."
+          comments="$(gh api --paginate "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}/comments?per_page=100" --jq '.[]' | jq -s '.')" || fail_gate "Cannot read bootstrap PASS evidence."
           start_matches="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg hash "$op_hash" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: START") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Operation hash: "+$hash) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments")"
           [ "$(jq 'length' <<<"$start_matches")" -eq 1 ] || fail_gate "Expected exactly one trusted START evidence record."
           start_body="$(jq -r '.[0]' <<<"$start_matches")"
@@ -319,7 +319,7 @@ jobs:
           run_now="$(gh api "/repos/${repo}/actions/runs/${PRODUCTION_SECRET_BOOTSTRAP_RUN_ID}")" || fail "Cannot re-read bootstrap workflow run before traffic promotion."
           jq -e --arg sha "$CORE_SHA" --argjson wid "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$run_now" >/dev/null \
             || fail "Bootstrap workflow run identity changed before traffic promotion."
-          comments_now="$(gh api "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}/comments?per_page=100")" || fail "Cannot re-read bootstrap PASS evidence before traffic promotion."
+          comments_now="$(gh api --paginate "/repos/${repo}/issues/${PRODUCTION_SECRET_BOOTSTRAP_ISSUE}/comments?per_page=100" --jq '.[]' | jq -s '.')" || fail "Cannot re-read bootstrap PASS evidence before traffic promotion."
           start_matches_now="$(jq -c --arg sha "$CORE_SHA" --arg issue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" --arg hash "$PRODUCTION_SECRET_OPERATION_HASH" '[.[] | select(.user.login=="github-actions[bot]") | .body // "" | select(contains("PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: START") and contains("Core source: "+$sha) and contains("Bootstrap issue: "+$issue) and contains("Operation hash: "+$hash) and contains("Worker: pino-core") and contains("Environment: production"))]' <<<"$comments_now")"
           [ "$(jq 'length' <<<"$start_matches_now")" -eq 1 ] || fail "Trusted bootstrap START evidence changed before traffic promotion."
           start_body_now="$(jq -r '.[0]' <<<"$start_matches_now")"

@@ -60,13 +60,14 @@ if [ "$cmd" = "issue" ] && [ "${1:-}" = "comment" ]; then
   exit 0
 fi
 [ "$cmd" = "api" ] || { echo "unexpected gh command: $cmd" >&2; exit 90; }
-method=GET; endpoint=""; jqexpr=""
+method=GET; endpoint=""; jqexpr=""; paginate=0
 fields=()
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --method) method="$2"; shift 2;;
     -f) fields+=("$2"); shift 2;;
     --jq) jqexpr="$2"; shift 2;;
+    --paginate) paginate=1; shift;;
     -H) shift 2;;
     /*) endpoint="$1"; shift;;
     *) shift;;
@@ -89,7 +90,13 @@ if [ "$method" = POST ] && [[ "$endpoint" == */statuses/* ]]; then
   exit 0
 fi
 case "$endpoint" in
-  */issues/999/comments?*) "$jqbin" -s '.' "$state/comments.jsonl";;
+  */issues/999/comments?*)
+    if [ "$paginate" -eq 1 ] && [ "$jqexpr" = '.[]' ]; then
+      cat "$state/comments.jsonl"
+    else
+      tail -n 100 "$state/comments.jsonl" | "$jqbin" -s '.'
+    fi
+    ;;
   */commits/*/statuses?*) "$jqbin" -s '.' "$state/statuses.jsonl";;
   */issues/999)
     body="$(cat "$state/issue-body")"
@@ -213,6 +220,10 @@ scenario_provenance_failure_recovery() {
   [ "$(cat "$dir/state/write-count")" -eq 1 ]
   assert_status "$dir" "pino/psb/v1/${OPERATION_HASH}/s/07" pending
   assert_status "$dir" "$TERMINAL_CONTEXT" failure
+  for n in $(seq 1 100); do
+    "$JQ" -cn --arg n "$n" '{user:{login:"vmtct"},body:("filler comment "+$n)}' >> "$dir/state/comments.jsonl"
+  done
+  [ "$(wc -l < "$dir/state/comments.jsonl")" -gt 100 ]
   run_step "$dir" yes >/dev/null
   [ "$(cat "$dir/state/write-count")" -eq 1 ]
   assert_status "$dir" "pino/psb/v1/${OPERATION_HASH}/s/07" success
@@ -239,4 +250,4 @@ scenario_happy_rolling_window
 scenario_provenance_failure_recovery
 scenario_out_of_band_hold
 scenario_missing_source_prewrite_hold
-printf 'production runtime secret bootstrap executable behavior: PASS (4 scenarios)\n'
+printf 'production runtime secret bootstrap executable behavior: PASS (4 scenarios, paginated recovery covered)\n'

@@ -197,6 +197,8 @@ test("workflow never generates durable secret material and release enumerates al
   for(const name of REQUIRED_PRODUCTION_SECRETS){ assert.match(workflow,new RegExp(name)); assert.match(release,new RegExp(name)); }
   assert.match(release,/select\(\.user\.login=="github-actions\[bot\]"\)/);
   assert.match(release,/Expected exactly one trusted append-only bootstrap PASS evidence record/);
+  assert.equal((workflow.match(/gh api --paginate \"\/repos\/\$\{repo\}\/issues\/\$\{ISSUE_NUMBER\}\/comments\?per_page=100\" --jq \'\.\[\]\' \| jq -s \'\.\'/g) ?? []).length,4);
+  assert.equal((release.match(/gh api --paginate \"\/repos\/\$\{repo\}\/issues\/\$\{PRODUCTION_SECRET_BOOTSTRAP_ISSUE\}\/comments\?per_page=100\" --jq \'\.\[\]\' \| jq -s \'\.\'/g) ?? []).length,2);
   assert.match(release,/Bootstrap issue lacks exact custody evidence for \${binding}/);
   assert.doesNotMatch(workflow,/echo\s+\$\{?PINO_PRODUCTION_SOURCE_/);
   assert.match(workflow,/group:\s*pino-core-production/);
