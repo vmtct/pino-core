@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0086_pinoria_self_identity.sql");
+assert.equal(migrationNames.at(-1), "0087_pinoria_unified_presence.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,

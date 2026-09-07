@@ -15,6 +15,7 @@ import { R2PrivateStaffDocumentStorage } from "../../modules/workforce/infrastru
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
+import { PinoriaStaffTimekeepingPresenceBridge } from "../../modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
 import { CenterNetworkCenterAdapter } from "../../modules/workforce/application/center-network-center-adapter";
 import { CenterNetworkPresenceService } from "../../modules/workforce/application/center-network-presence-service";
@@ -113,8 +114,8 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "duty/checkout-exceptions" && method === "POST") return { data: await duty.requestCheckoutException(context, principal, { reason: stringField(input.reason) }) };
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
-  if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), parseCanonicalId<"shift_assignment">(stringField(input.assignmentId))) };
-  if (path === "timekeeping/check-out" && method === "POST") return { data: await timekeeping.checkOutSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal) };
+  if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)), await optionalTimekeepingReplay(request,input)) };
+  if (path === "timekeeping/check-out" && method === "POST") return { data: await timekeeping.checkOutSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, await optionalTimekeepingReplay(request,input)) };
   throw new DomainError({ code: ErrorCode.NotFound, message: "Workforce operation not found", category: "not_found", httpStatus: 404 });
 }
 
@@ -134,6 +135,7 @@ function timekeepingService(env: Env, access: AccessService) {
     new PolicyCenterTimekeepingGate(new PolicyResolver(env.DB)),
     () => new Date(),
     new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(env.DB), new CenterNetworkCenterAdapter(centers)),
+    new PinoriaStaffTimekeepingPresenceBridge(env.DB),
   );
 }
 
@@ -195,6 +197,12 @@ function stringField(value: unknown): string { if (typeof value !== "string" || 
 function optionalStringField(value: unknown): string | null { if (value === null) return null; if (typeof value !== "string") invalid("Optional string must be a string or null"); return value.trim() || null; }
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
 function dutyAction(value: unknown): "CHECK_IN" | "TIMED_MILESTONE" | "CHECK_OUT" { if (value !== "CHECK_IN" && value !== "TIMED_MILESTONE" && value !== "CHECK_OUT") invalid("Duty action is invalid"); return value; }
+async function optionalTimekeepingReplay(request:WorkforceRequest,body:Record<string,unknown>){
+  if(request.idempotencyKey===undefined)return undefined;
+  const key=request.idempotencyKey;if(typeof key!=="string"||!key.trim())invalid("Idempotency-Key must be non-empty when provided");
+  const path=request.path.replace(/^\/+|\/+$/g,"");
+  return {idempotencyKeyHash:await trainingSha256(key.trim()),requestFingerprint:await trainingSha256(JSON.stringify({method:request.method.toUpperCase(),path,body}))};
+}
 async function trainingReplay(request:WorkforceRequest,body:Record<string,unknown>){
   const key=request.idempotencyKey; if(typeof key!=="string"||!key.trim())invalid("Idempotency-Key is required");
   const path=request.path.replace(/^\/+|\/+$/g,"");

@@ -33,6 +33,29 @@ export interface TimekeepingRequestContext extends RequestContext {
   serverObservedIp?: string;
 }
 
+export interface TimekeepingReplayEvidence {
+  idempotencyKeyHash: string;
+  requestFingerprint: string;
+}
+
+export interface TimekeepingPresenceBridge {
+  planCheckIn(context: RequestContext, input: {
+    sessionId: TimekeepingSessionId;
+    staffMemberId: CanonicalId<"staff_member">;
+    centerId: CenterId;
+    occurredAt: string;
+    committedAt: string;
+  }): Promise<D1PreparedStatement[]>;
+  planCheckOut(context: RequestContext, input: {
+    sessionId: TimekeepingSessionId;
+    staffMemberId: CanonicalId<"staff_member">;
+    centerId: CenterId;
+    occurredAt: string;
+    committedAt: string;
+    closeMutationId: CanonicalId<"workforce_mutation">;
+  }): Promise<D1PreparedStatement[]>;
+}
+
 interface SessionRow { id: string; staff_member_id: string; center_id: string; assignment_id: string | null; work_date: string; status: "OPEN" | "CLOSED"; check_in_at: string; check_out_at: string | null; close_mutation_id: string | null; created_at: string; updated_at: string }
 interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
 
@@ -45,10 +68,20 @@ export class WorkforceTimekeepingService {
     private readonly policy: TimekeepingPolicyGate,
     private readonly clock: () => Date = () => new Date(),
     private readonly networkPresence?: CenterNetworkPresenceService,
+    private readonly presence?: TimekeepingPresenceBridge,
   ) {}
 
-  async checkInSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, centerId: CenterId, assignmentId: ShiftAssignmentId): Promise<TimekeepingSession> {
+  async checkInSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, centerId: CenterId, assignmentId: ShiftAssignmentId, replay?: TimekeepingReplayEvidence): Promise<TimekeepingSession> {
     const staffId = requireStaff(principal);
+    if (replay) {
+      validateReplay(replay);
+      const prior = await this.replaySession("workforce.timekeeping.check-in", replay, staffId);
+      if (prior) {
+        if (prior.centerId !== centerId || prior.assignmentId !== assignmentId) replayConflict();
+        await this.requireSelf(principal, staffId, prior.centerId, "staff.timekeeping.record_self");
+        return prior;
+      }
+    }
     await this.requireSelf(principal, staffId, centerId, "staff.timekeeping.record_self");
     const instant = this.clock();
     const now = instant.toISOString();
@@ -58,17 +91,29 @@ export class WorkforceTimekeepingService {
     await this.requirePolicy({ action: "CHECK_IN", userId: principal.userId, staffMemberId: staffId, centerId, now, workDate, currentSession: null, assignment, ...(evidence ? { evidence } : {}) });
     const id = createCanonicalId<"timekeeping_session">(instant.valueOf());
     const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_IN", "timekeeping_session", id, { staffMemberId: staffId, centerId, assignmentId: assignment.id, workDate, checkInAt: now }, { type: "user", id: principal.userId }, now);
+    const presence = await this.presence?.planCheckIn(context, { sessionId: id, staffMemberId: staffId, centerId, occurredAt: now, committedAt: now }) ?? [];
+    const receipt = replay ? [timekeepingReceipt(this.db, "workforce.timekeeping.check-in", replay, id, now)] : [];
     try {
       await new D1AtomicWriter(this.db).commit([
         this.db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)`).bind(id, staffId, centerId, assignment.id, workDate, now, now, now),
         new AuditRepository(this.db).prepareAppend(event),
+        ...presence,
+        ...receipt,
       ]);
-    } catch (cause) { mapWriteError(cause); }
+    } catch (cause) {
+      if (replay) { const raced = await this.replaySession("workforce.timekeeping.check-in", replay, staffId); if (raced) return raced; }
+      mapWriteError(cause);
+    }
     return (await this.findSession(id))!;
   }
 
-  async checkOutSelf(context: TimekeepingRequestContext, principal: AccessPrincipal): Promise<TimekeepingSession> {
+  async checkOutSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, replay?: TimekeepingReplayEvidence): Promise<TimekeepingSession> {
     const staffId = requireStaff(principal);
+    if (replay) {
+      validateReplay(replay);
+      const prior = await this.replaySession("workforce.timekeeping.check-out", replay, staffId);
+      if (prior) { await this.requireSelf(principal, staffId, prior.centerId, "staff.timekeeping.record_self"); return prior; }
+    }
     await this.requireActiveStaff(staffId);
     const current = await this.findOpenSession(staffId);
     if (!current) notFound("No open TimekeepingSession exists for this StaffMember");
@@ -80,11 +125,20 @@ export class WorkforceTimekeepingService {
     await this.requirePolicy({ action: "CHECK_OUT", userId: principal.userId, staffMemberId: staffId, centerId: current.centerId, now, workDate: current.workDate, currentSession: current, assignment, ...(evidence ? { evidence } : {}) });
     const mutationId = createCanonicalId<"workforce_mutation">();
     const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_OUT", "timekeeping_session", current.id, { staffMemberId: staffId, centerId: current.centerId, assignmentId: current.assignmentId, workDate: current.workDate, checkInAt: current.checkInAt, checkOutAt: now }, { type: "user", id: principal.userId }, now);
-    const results = await new D1AtomicWriter(this.db).commit([
-      this.db.prepare(`UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,close_mutation_id=?,updated_at=? WHERE id=? AND staff_member_id=? AND status='OPEN' AND check_out_at IS NULL`).bind(now, mutationId, now, current.id, staffId),
-      prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_timekeeping_sessions WHERE id=? AND status='CLOSED' AND close_mutation_id=?)`, [current.id, mutationId]),
-    ]);
-    if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("TimekeepingSession was already closed by another request");
+    const presence = await this.presence?.planCheckOut(context, { sessionId: current.id, staffMemberId: staffId, centerId: current.centerId, occurredAt: now, committedAt: now, closeMutationId: mutationId }) ?? [];
+    const receipt = replay ? [conditionalTimekeepingReceipt(this.db, "workforce.timekeeping.check-out", replay, current.id, now, mutationId)] : [];
+    try {
+      const results = await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(`UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,close_mutation_id=?,updated_at=? WHERE id=? AND staff_member_id=? AND status='OPEN' AND check_out_at IS NULL`).bind(now, mutationId, now, current.id, staffId),
+        prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_timekeeping_sessions WHERE id=? AND status='CLOSED' AND close_mutation_id=?)`, [current.id, mutationId]),
+        ...presence,
+        ...receipt,
+      ]);
+      if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("TimekeepingSession was already closed by another request");
+    } catch (cause) {
+      if (replay) { const raced = await this.replaySession("workforce.timekeeping.check-out", replay, staffId); if (raced) return raced; }
+      throw cause;
+    }
     return (await this.findSession(current.id))!;
   }
 
@@ -152,6 +206,18 @@ export class WorkforceTimekeepingService {
     if (!decision.allowed) policyDenied(decision.reason);
   }
 
+  private async replaySession(scope: string, replay: TimekeepingReplayEvidence, staffId: CanonicalId<"staff_member">): Promise<TimekeepingSession | null> {
+    const row = await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope, replay.idempotencyKeyHash).first<{ request_fingerprint: string; result_json: string }>();
+    if (!row) return null;
+    if (row.request_fingerprint !== replay.requestFingerprint) replayConflict();
+    let result: { sessionId?: unknown };
+    try { result = JSON.parse(row.result_json) as { sessionId?: unknown }; } catch { replayConflict(); }
+    if (typeof result.sessionId !== "string") replayConflict();
+    const session = await this.findSession(parseCanonicalId<"timekeeping_session">(result.sessionId));
+    if (!session || session.staffMemberId !== staffId) replayConflict();
+    return session;
+  }
+
   private async findOpenSession(staffId: CanonicalId<"staff_member">): Promise<TimekeepingSession | null> { const row = await this.db.prepare(`SELECT * FROM workforce_timekeeping_sessions WHERE staff_member_id=? AND status='OPEN'`).bind(staffId).first<SessionRow>(); return row ? mapSession(row) : null; }
   private async findSession(id: TimekeepingSessionId): Promise<TimekeepingSession | null> { const row = await this.db.prepare(`SELECT * FROM workforce_timekeeping_sessions WHERE id=?`).bind(id).first<SessionRow>(); return row ? mapSession(row) : null; }
   private async findAssignment(id: ShiftAssignmentId): Promise<StaffShiftAssignment | null> { const row = await this.db.prepare(`SELECT * FROM workforce_shift_assignments WHERE id=?`).bind(id).first<AssignmentRow>(); return row ? mapAssignment(row) : null; }
@@ -170,3 +236,8 @@ function policyUnavailable(cause: unknown): never { throw new DomainError({ code
 function timeUnavailable(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingCenterTimeUnavailable, message, category: "infrastructure", httpStatus: 503 }); }
 function forbidden(message: string): never { throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message, category: "forbidden", httpStatus: 403 }); }
 function notFound(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingOpenSessionNotFound, message, category: "not_found", httpStatus: 404 }); }
+
+function timekeepingReceipt(db: D1Database, scope: string, replay: TimekeepingReplayEvidence, sessionId: TimekeepingSessionId, at: string): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,sessionId,JSON.stringify({sessionId}),at); }
+function conditionalTimekeepingReceipt(db: D1Database, scope: string, replay: TimekeepingReplayEvidence, sessionId: TimekeepingSessionId, at: string, mutationId: CanonicalId<"workforce_mutation">): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_timekeeping_sessions WHERE id=? AND status='CLOSED' AND close_mutation_id=?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,sessionId,JSON.stringify({sessionId}),at,sessionId,mutationId); }
+function validateReplay(replay: TimekeepingReplayEvidence): void { if (!/^[0-9a-f]{64}$/.test(replay.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(replay.requestFingerprint)) invalid("Timekeeping replay evidence is invalid"); }
+function replayConflict(): never { throw new DomainError({ code: ErrorCode.WorkforceTimekeepingConflict, message: "Timekeeping idempotency key conflicts with canonical history", category: "conflict", httpStatus: 409 }); }
