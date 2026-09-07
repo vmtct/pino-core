@@ -114,21 +114,16 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
-          if ! output="$(npx tsx ops/staging-initial-center-bootstrap.ts)"; then
+          if ! raw_output="$(npx tsx ops/staging-initial-center-bootstrap.ts)"; then
             body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: HOLD\n\n%s' 'The governed staging operator did not complete. No production mutation was authorized.')"
             gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
             exit 1
           fi
-          jq -e --arg sha "$CORE_SHA" --argjson issue "$ISSUE_NUMBER" '
-            .status == "PASS"
-            and (.transition == "CREATED" or .transition == "REPLAYED" or .transition == "EXISTING")
-            and .centerKey == "can-tho"
-            and .displayName == "Cần Thơ"
-            and .timeZone == "Asia/Ho_Chi_Minh"
-            and .centerStatus == "active"
-            and .coreSha == $sha
-            and .founderIssueNumber == $issue
-          ' <<<"$output" >/dev/null
+          if ! output="$(printf '%s\n' "$raw_output" | node scripts/staging-initial-center-bootstrap-result.mjs --core-sha "$CORE_SHA" --issue "$ISSUE_NUMBER")"; then
+            body="$(printf 'STAGING_INITIAL_CENTER_BOOTSTRAP: HOLD\n\n%s' 'The operator completed but result evidence was not machine-readable or semantically valid. Staging mutation may already have completed; reconcile D1 state before any retry. No production mutation was authorized.')"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
+            exit 1
+          fi
           center_id="$(jq -r '.centerId' <<<"$output")"
           transition="$(jq -r '.transition' <<<"$output")"
           receipt_hash="$(jq -r '.idempotencyKeyHash // "none"' <<<"$output")"
