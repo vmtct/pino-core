@@ -693,13 +693,18 @@ function fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTrans
 }
 
 function resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) {
-  const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefName,headRefOid,baseRefName,baseRefOid,author,commits"], { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
+  const result = spawnSync("gh", ["pr", "view", branch, "--repo", repoFullName, "--json", "number,url,state,headRefName,headRefOid,baseRefName,author,commits"], { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
   if (result.error || result.status !== 0) return null;
   let pr;
   try { pr = JSON.parse(result.stdout); } catch { return null; }
-  if (pr.state !== "OPEN" || pr.headRefName !== branch || pr.headRefOid !== candidateSha || pr.baseRefName !== "main" || pr.baseRefOid !== mainSha) return null;
+  if (pr.state !== "OPEN" || pr.headRefName !== branch || pr.headRefOid !== candidateSha || pr.baseRefName !== "main" || !Number.isInteger(pr.number)) return null;
+  const apiResult = spawnSync("gh", ["api", `repos/${repoFullName}/pulls/${pr.number}`], { encoding: "utf8", timeout: 30_000, maxBuffer: 8 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV });
+  if (apiResult.error || apiResult.status !== 0) return null;
+  let apiPr;
+  try { apiPr = JSON.parse(apiResult.stdout); } catch { return null; }
+  if (apiPr?.state !== "open" || apiPr?.head?.sha !== candidateSha || apiPr?.head?.ref !== branch || apiPr?.base?.ref !== "main" || apiPr?.base?.sha !== mainSha) return null;
   const { candidateAuthorLogins, unresolvedCandidateAuthorCount } = summarizeCandidateAuthorIdentities(pr.commits ?? []);
-  return { repoFullName, prNumber: pr.number, prUrl: pr.url, headSha: pr.headRefOid, baseSha: pr.baseRefOid, prAuthorLogin: pr.author?.login ?? null, candidateAuthorLogins, unresolvedCandidateAuthorCount };
+  return { repoFullName, prNumber: pr.number, prUrl: pr.url, headSha: apiPr.head.sha, baseSha: apiPr.base.sha, prAuthorLogin: pr.author?.login ?? null, candidateAuthorLogins, unresolvedCandidateAuthorCount };
 }
 
 function githubManualResultEvidence(result) {
