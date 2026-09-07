@@ -145,16 +145,33 @@ export function diffVersionInventory(before, after) {
   const a = new Set(normalizeVersionIds(before)), b = new Set(normalizeVersionIds(after));
   return { added: [...b].filter((id) => !a.has(id)).sort(), removed: [...a].filter((id) => !b.has(id)).sort() };
 }
+export function normalizeRecentVersionWindow(versions) {
+  const ids = (versions ?? []).map((item) => typeof item === "string" ? item : item?.id).filter(Boolean);
+  if (ids.length > 10) throw new Error(`RECENT_WORKER_VERSION_WINDOW_TOO_LARGE:${ids.length}`);
+  if (ids.some((id) => !/^[0-9a-f-]{36}$/i.test(id))) throw new Error("INVALID_WORKER_VERSION_ID");
+  if (new Set(ids).size !== ids.length) throw new Error("DUPLICATE_WORKER_VERSION_ID");
+  return ids.map((id) => id.toLowerCase());
+}
+export function advanceRecentVersionWindow(versions, newVersionId) {
+  const current = normalizeRecentVersionWindow(versions);
+  const [next] = normalizeRecentVersionWindow([newVersionId]);
+  if (current.includes(next)) throw new Error(`WORKER_VERSION_ALREADY_PRESENT:${next}`);
+  return [...current, next].slice(-10);
+}
 export function classifyPendingStepRecovery({ expectedVersions, currentVersions, hasPendingStep }) {
-  const { added, removed } = diffVersionInventory(expectedVersions, currentVersions);
-  if (removed.length) throw new Error(`WORKER_VERSION_INVENTORY_LOST:${removed.join(",")}`);
-  if (!hasPendingStep) {
-    if (added.length) throw new Error(`OUT_OF_BAND_WORKER_VERSION_DRIFT:${added.join(",")}`);
-    return { action: "CONTINUE", versionId: null };
+  const expected = normalizeRecentVersionWindow(expectedVersions);
+  const current = normalizeRecentVersionWindow(currentVersions);
+  if (expected.length === current.length && expected.every((id, index) => id === current[index])) {
+    return { action: hasPendingStep ? "RETRY_WRITE" : "CONTINUE", versionId: null, expectedWindow: expected };
   }
-  if (added.length === 0) return { action: "RETRY_WRITE", versionId: null };
-  if (added.length === 1) return { action: "RECOVER_WRITTEN_VERSION", versionId: added[0] };
-  throw new Error(`AMBIGUOUS_PENDING_STEP_VERSION_DRIFT:${added.join(",")}`);
+  const added = current.filter((id) => !expected.includes(id));
+  if (added.length !== 1) throw new Error(`AMBIGUOUS_RECENT_WORKER_VERSION_DRIFT:${added.join(",")}`);
+  const expectedAfter = advanceRecentVersionWindow(expected, added[0]);
+  if (expectedAfter.length !== current.length || expectedAfter.some((id, index) => id !== current[index])) {
+    throw new Error("INVALID_RECENT_WORKER_VERSION_WINDOW_TRANSITION");
+  }
+  if (!hasPendingStep) throw new Error(`OUT_OF_BAND_WORKER_VERSION_DRIFT:${added[0]}`);
+  return { action: "RECOVER_WRITTEN_VERSION", versionId: added[0], expectedWindow: expectedAfter };
 }
 export function validateCanonicalStatusContext(context, expectedLength) {
   const value = String(context ?? "");

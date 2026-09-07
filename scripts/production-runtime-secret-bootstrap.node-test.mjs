@@ -5,7 +5,7 @@ import {
   REQUIRED_PRODUCTION_SECRETS, PRODUCTION_SECRET_WORKFLOW_PATH, operationHash, terminalContext, stepContext,
   parseBootstrapIssue, validateMissingSecretInputs, requireAllSecretNames, requireAllSecretBindings, exactBotEvidenceCount, custodyRefsHash, validateReleaseBootstrapReference,
   newestExactContext, validateTrustedTerminalPass, assertSoleStatusesWriter, sourceMirrorName, custodyRefName,
-  normalizeVersionIds, versionInventoryHash, diffVersionInventory, classifyPendingStepRecovery, validateCanonicalStatusContext, requireTrustedTerminalPromotion,
+  normalizeVersionIds, versionInventoryHash, diffVersionInventory, normalizeRecentVersionWindow, advanceRecentVersionWindow, classifyPendingStepRecovery, validateCanonicalStatusContext, requireTrustedTerminalPromotion,
   secretStepTag, secretStepMessage, parseStepSuccessDescription,
 } from "./production-runtime-secret-bootstrap.mjs";
 
@@ -92,14 +92,19 @@ test("worker version inventory and step identities fail closed",()=>{
   assert.equal(parseStepSuccessDescription(`SUCCESS STAFF_PASSWORD_PEPPER ${v2}`,"STAFF_PASSWORD_PEPPER"),v2);
   assert.throws(()=>parseStepSuccessDescription(`SUCCESS STAFF_PASSWORD_PEPPER ${v2} trailing`,"STAFF_PASSWORD_PEPPER"),/INVALID_STEP/);
 });
-test("partial-run recovery distinguishes retry, provenance-write recovery, and version drift HOLD",()=>{
-  const v1="11111111-1111-1111-1111-111111111111", v2="22222222-2222-2222-2222-222222222222", v3="33333333-3333-3333-3333-333333333333";
-  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1],hasPendingStep:false}),{action:"CONTINUE",versionId:null});
-  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1],hasPendingStep:true}),{action:"RETRY_WRITE",versionId:null});
-  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1,v2],hasPendingStep:true}),{action:"RECOVER_WRITTEN_VERSION",versionId:v2});
-  assert.throws(()=>classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1,v2],hasPendingStep:false}),/OUT_OF_BAND_WORKER_VERSION_DRIFT/);
-  assert.throws(()=>classifyPendingStepRecovery({expectedVersions:[v1],currentVersions:[v1,v2,v3],hasPendingStep:true}),/AMBIGUOUS_PENDING_STEP_VERSION_DRIFT/);
-  assert.throws(()=>classifyPendingStepRecovery({expectedVersions:[v1,v2],currentVersions:[v2],hasPendingStep:true}),/WORKER_VERSION_INVENTORY_LOST/);
+test("partial-run recovery understands Wrangler's rolling 10-version window",()=>{
+  const id=(n)=>`${String(n).padStart(8,"0")}-0000-0000-0000-000000000000`;
+  const short=[id(1),id(2)], full=Array.from({length:10},(_,i)=>id(i+1));
+  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:short,currentVersions:short,hasPendingStep:false}),{action:"CONTINUE",versionId:null,expectedWindow:short});
+  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:short,currentVersions:short,hasPendingStep:true}),{action:"RETRY_WRITE",versionId:null,expectedWindow:short});
+  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:short,currentVersions:[...short,id(3)],hasPendingStep:true}),{action:"RECOVER_WRITTEN_VERSION",versionId:id(3),expectedWindow:[...short,id(3)]});
+  const rolled=[...full.slice(1),id(11)];
+  assert.deepEqual(advanceRecentVersionWindow(full,id(11)),rolled);
+  assert.deepEqual(classifyPendingStepRecovery({expectedVersions:full,currentVersions:rolled,hasPendingStep:true}),{action:"RECOVER_WRITTEN_VERSION",versionId:id(11),expectedWindow:rolled});
+  assert.throws(()=>classifyPendingStepRecovery({expectedVersions:full,currentVersions:rolled,hasPendingStep:false}),/OUT_OF_BAND_WORKER_VERSION_DRIFT/);
+  assert.throws(()=>classifyPendingStepRecovery({expectedVersions:full,currentVersions:[...full.slice(2),id(11),id(12)],hasPendingStep:true}),/AMBIGUOUS_RECENT_WORKER_VERSION_DRIFT/);
+  assert.throws(()=>classifyPendingStepRecovery({expectedVersions:full,currentVersions:[...full.slice(0,9),id(11)],hasPendingStep:true}),/INVALID_RECENT_WORKER_VERSION_WINDOW_TRANSITION/);
+  assert.throws(()=>normalizeRecentVersionWindow([...full,id(11)]),/RECENT_WORKER_VERSION_WINDOW_TOO_LARGE/);
 });
 
 test("canonical status contexts reject overlength and non-ASCII evidence",()=>{
