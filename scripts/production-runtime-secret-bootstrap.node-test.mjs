@@ -1,0 +1,139 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import {
+  REQUIRED_PRODUCTION_SECRETS, PRODUCTION_SECRET_WORKFLOW_PATH, operationHash, terminalContext, stepContext,
+  parseBootstrapIssue, validateMissingSecretInputs, requireAllSecretNames, requireAllSecretBindings, exactBotEvidenceCount, validateReleaseBootstrapReference,
+  newestExactContext, validateTrustedTerminalPass, assertSoleStatusesWriter, sourceMirrorName, custodyRefName,
+  normalizeVersionIds, versionInventoryHash, diffVersionInventory, secretStepTag, secretStepMessage, parseStepSuccessDescription,
+} from "./production-runtime-secret-bootstrap.mjs";
+
+const sha="1700c8ac85b56d0a96c77f820abd14f57ddc0385";
+const issueNumber=590;
+const custody=REQUIRED_PRODUCTION_SECRETS.map(n=>`${custodyRefName(n)}: vault://prod/${n}`).join("\n");
+const bootstrapIssue={repositoryFullName:"vmtct/pino-core",authorLogin:"vmtct",title:"[GPT] Production runtime secret bootstrap",number:issueNumber,body:`CORE_SHA: ${sha}\nCONFIRM: SET_PRODUCTION_RUNTIME_SECRETS\n${custody}`};
+
+test("canonical inventory/source/custody mapping is fixed",()=>{
+  assert.deepEqual(REQUIRED_PRODUCTION_SECRETS,["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1"]);
+  assert.equal(sourceMirrorName("STAFF_PASSWORD_PEPPER"),"PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER");
+  assert.equal(custodyRefName("STAFF_PASSWORD_PEPPER"),"CUSTODY_REF_STAFF_PASSWORD_PEPPER");
+});
+test("operation hash and contexts are canonical ASCII and bounded",()=>{
+  const hash=operationHash(sha,issueNumber); assert.match(hash,/^[0-9a-f]{64}$/);
+  assert.equal(terminalContext(hash).length,78); assert.equal(stepContext(hash,1).length,81);
+  assert.match(terminalContext(hash),/^[\x20-\x7e]+$/); assert.throws(()=>stepContext(hash,100),/INVALID_STEP_ORDINAL/);
+});
+test("bootstrap authorization binds founder/title/exact sha/token and rejects duplicates",()=>{
+  assert.equal(parseBootstrapIssue(bootstrapIssue,sha).coreSha,sha);
+  for (const patch of [{authorLogin:"other"},{title:"wrong"},{repositoryFullName:"vmtct/other"}]) assert.throws(()=>parseBootstrapIssue({...bootstrapIssue,...patch},sha));
+  assert.throws(()=>parseBootstrapIssue({...bootstrapIssue,body:`${bootstrapIssue.body}\nCORE_SHA: ${sha}`},sha),/INVALID_CORE_SHA/);
+  assert.throws(()=>parseBootstrapIssue({...bootstrapIssue,body:bootstrapIssue.body.replace("CONFIRM: SET_PRODUCTION_RUNTIME_SECRETS","")},sha),/INVALID_CONFIRMATION/);
+});
+test("only missing names require externally-custodied source mirrors",()=>{
+  const parsed=parseBootstrapIssue(bootstrapIssue,sha);
+  assert.equal(validateMissingSecretInputs({missingNames:["STAFF_PASSWORD_PEPPER"],custody:parsed.custody,sourcePresence:{STAFF_PASSWORD_PEPPER:true}}),true);
+  assert.throws(()=>validateMissingSecretInputs({missingNames:["STAFF_PASSWORD_PEPPER"],custody:{},sourcePresence:{STAFF_PASSWORD_PEPPER:true}}),/MISSING_CUSTODY/);
+  assert.throws(()=>validateMissingSecretInputs({missingNames:["STAFF_PASSWORD_PEPPER"],custody:parsed.custody,sourcePresence:{}}),/MISSING_SOURCE/);
+});
+test("required inventory fails closed",()=>{
+  assert.equal(requireAllSecretNames(REQUIRED_PRODUCTION_SECRETS),true);
+  assert.throws(()=>requireAllSecretNames(REQUIRED_PRODUCTION_SECRETS.slice(1)),/PARENT_PIN_PEPPER/);
+});
+test("required production bindings must be unique secret_text bindings",()=>{
+  const valid=REQUIRED_PRODUCTION_SECRETS.map(name=>({name,type:"secret_text"}));
+  assert.equal(requireAllSecretBindings(valid),true);
+  assert.throws(()=>requireAllSecretBindings(valid.map(row=>row.name==="STAFF_PASSWORD_PEPPER"?{...row,type:"plain_text"}:row)),/INVALID_PRODUCTION_SECRET_BINDING_TYPE:STAFF_PASSWORD_PEPPER/);
+  assert.throws(()=>requireAllSecretBindings([...valid,{name:"STAFF_PASSWORD_PEPPER",type:"secret_text"}]),/INVALID_PRODUCTION_SECRET_BINDING_COUNT:STAFF_PASSWORD_PEPPER:2/);
+  assert.throws(()=>requireAllSecretBindings(valid.filter(row=>row.name!=="STAFF_PASSWORD_PEPPER")),/INVALID_PRODUCTION_SECRET_BINDING_COUNT:STAFF_PASSWORD_PEPPER:0/);
+});
+test("exact PASS evidence persistence is retry-idempotent",()=>{
+  const body="PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS\nWorkflow run: 123";
+  assert.equal(exactBotEvidenceCount([],body),0);
+  assert.equal(exactBotEvidenceCount([{user:{login:"github-actions[bot]"},body}],body),1);
+  assert.equal(exactBotEvidenceCount([{user:{login:"github-actions[bot]"},body},{user:{login:"github-actions[bot]"},body}],body),2);
+  assert.equal(exactBotEvidenceCount([{user:{login:"vmtct"},body}],body),0);
+});
+test("release binds exactly one referenced bootstrap issue",()=>{
+  const result=validateReleaseBootstrapReference({releaseBody:`CORE_SHA: ${sha}\nCONFIRM: RELEASE_PRODUCTION\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber}`,bootstrapIssue,currentSha:sha});
+  assert.equal(result.issueNumber,issueNumber); assert.equal(result.operationHash,operationHash(sha,issueNumber));
+  assert.throws(()=>validateReleaseBootstrapReference({releaseBody:`PRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber}\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber}`,bootstrapIssue,currentSha:sha}),/INVALID_PRODUCTION_SECRET_BOOTSTRAP_ISSUE/);
+});
+test("newest exact terminal status cannot skip a newer HOLD or untrusted write",()=>{
+  const context=terminalContext(operationHash(sha,issueNumber));
+  const newest=newestExactContext([{id:1,context,state:"success",updated_at:"2026-09-07T00:00:00Z"},{id:2,context,state:"failure",updated_at:"2026-09-07T00:01:00Z"}],context);
+  assert.equal(newest.id,2);
+});
+test("trusted terminal pass binds bot, run, workflow and issue PASS evidence",()=>{
+  const hash=operationHash(sha,issueNumber), context=terminalContext(hash), runId=12345;
+  const status={context,state:"success",creator:{login:"github-actions[bot]",type:"Bot"},target_url:`https://github.com/vmtct/pino-core/actions/runs/${runId}`};
+  const run={id:runId,repository:{full_name:"vmtct/pino-core"},event:"issues",head_sha:sha,status:"completed",conclusion:"success",actor:{login:"vmtct"},triggering_actor:{login:"vmtct"},workflow_id:77};
+  const workflow={id:77,path:PRODUCTION_SECRET_WORKFLOW_PATH};
+  const body=`PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS\nCore source: ${sha}\nBootstrap issue: ${issueNumber}\nWorkflow run: ${runId}\nOperation hash: ${hash}\nWorker: pino-core\nEnvironment: production`;
+  assert.equal(validateTrustedTerminalPass({status,run,workflow,coreSha:sha,operationHash:hash,issueNumber,issueComments:[{body}]}),true);
+  assert.throws(()=>validateTrustedTerminalPass({status:{...status,creator:{login:"vmtct",type:"User"}},run,workflow,coreSha:sha,operationHash:hash,issueNumber,issueComments:[{body}]}),/UNTRUSTED/);
+});
+test("worker version inventory and step identities fail closed",()=>{
+  const hash=operationHash(sha,issueNumber), v1="11111111-1111-1111-1111-111111111111", v2="22222222-2222-2222-2222-222222222222";
+  assert.deepEqual(normalizeVersionIds([{id:v2},{id:v1}]),[v1,v2]);
+  assert.deepEqual(diffVersionInventory([v1],[v1,v2]),{added:[v2],removed:[]});
+  assert.match(versionInventoryHash([v1]),/^[0-9a-f]{64}$/);
+  assert.equal(secretStepTag(hash,3),`psb-${hash.slice(0,12)}-s03`);
+  assert.match(secretStepMessage(hash,3,"STAFF_PASSWORD_PEPPER"),/step 03 STAFF_PASSWORD_PEPPER$/);
+  assert.equal(parseStepSuccessDescription(`SUCCESS STAFF_PASSWORD_PEPPER ${v2}`,"STAFF_PASSWORD_PEPPER"),v2);
+  assert.throws(()=>parseStepSuccessDescription(`SUCCESS STAFF_PASSWORD_PEPPER ${v2} trailing`,"STAFF_PASSWORD_PEPPER"),/INVALID_STEP/);
+});
+test("production bootstrap workflow is sole statuses write workflow",()=>{
+  const dir=new URL("../.github/workflows/",import.meta.url);
+  const workflows=readdirSync(dir).filter(n=>/\.ya?ml$/.test(n)).map(name=>({path:`.github/workflows/${name}`,statusesWrite:/^\s*statuses:\s*write\s*$/m.test(readFileSync(new URL(name,dir),"utf8"))}));
+  assert.equal(assertSoleStatusesWriter(workflows),true);
+});
+test("production workflows fail closed on repository, authorization duplication, and persist stable step evidence",()=>{
+  const workflow=readFileSync(new URL("../.github/workflows/production-runtime-secret-bootstrap.yml",import.meta.url),"utf8");
+  const release=readFileSync(new URL("../.github/workflows/core-production-release.yml",import.meta.url),"utf8");
+  for (const text of [workflow,release]) assert.match(text,/\[ "\$repo" = "vmtct\/pino-core" \]/);
+  assert.match(workflow,/Authorization issue must contain exactly one CORE_SHA line/);
+  assert.match(release,/Bootstrap issue must contain exactly one CORE_SHA line/);
+  assert.match(release,/Release authorization must contain exactly one CORE_SHA line/);
+  assert.match(workflow,/Action: PLT_PRODUCTION_SECRET_BOOTSTRAPPED/);
+  assert.match(workflow,/\.type=="secret_text"/);
+  assert.match(release,/\.type=="secret_text"/);
+  assert.match(workflow,/evidence_count/);
+  assert.match(workflow,/Duplicate exact PASS evidence already exists/);
+  assert.match(workflow,/STEP \$\(printf '%02d'/);
+  assert.match(workflow,/Step mapping:/);
+  assert.match(release,/Action: PLT_PRODUCTION_SECRET_BOOTSTRAPPED/);
+});
+test("release executable gates use valid state filters and strict bootstrap-reference cardinality",()=>{
+  const release=readFileSync(new URL("../.github/workflows/core-production-release.yml",import.meta.url),"utf8");
+  assert.doesNotMatch(release,/jq -r '\\.state'/);
+  const stateFilters=[...release.matchAll(/jq -r '([^']*state[^']*)'/g)].map(m=>m[1]);
+  assert.deepEqual(stateFilters,[".state",".state",".state",".state"]);
+  assert.ok((release.match(/grep -Ec '\^PRODUCTION_SECRET_BOOTSTRAP_ISSUE:'/g)??[]).length>=2);
+  for(const body of [
+    `CORE_SHA: ${sha}\nCONFIRM: RELEASE_PRODUCTION\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber}\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber+1}`,
+    `CORE_SHA: ${sha}\nCONFIRM: RELEASE_PRODUCTION\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber}\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: malformed`,
+  ]) assert.throws(()=>validateReleaseBootstrapReference({releaseBody:body,bootstrapIssue,currentSha:sha}),/INVALID_PRODUCTION_SECRET_BOOTSTRAP_ISSUE/);
+});
+
+test("workflow never generates durable secret material and release enumerates all secrets",()=>{
+  const workflow=readFileSync(new URL("../.github/workflows/production-runtime-secret-bootstrap.yml",import.meta.url),"utf8");
+  const release=readFileSync(new URL("../.github/workflows/core-production-release.yml",import.meta.url),"utf8");
+  assert.doesNotMatch(workflow,/openssl\s+rand|uuidgen|randomUUID|Math\.random/);
+  for(const name of REQUIRED_PRODUCTION_SECRETS){ assert.match(workflow,new RegExp(name)); assert.match(release,new RegExp(name)); }
+  assert.match(release,/select\(\.user\.login=="github-actions\[bot\]"\)/);
+  assert.match(release,/Expected exactly one trusted append-only bootstrap PASS evidence record/);
+  assert.match(release,/Bootstrap PASS evidence contains unknown missing-binding identity/);
+  assert.match(release,/Bootstrap issue lacks exact custody evidence for \${binding}/);
+  assert.doesNotMatch(workflow,/echo\s+\$\{?PINO_PRODUCTION_SOURCE_/);
+  assert.match(workflow,/group:\s*pino-core-production/);
+  assert.match(release,/group:\s*pino-core-production/);
+  assert.match(workflow,/PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: START/);
+  assert.match(workflow,/status_write pending/);
+  assert.match(workflow,/versions secret put .*--tag .*--message/);
+  assert.match(workflow,/Unexpected out-of-band Worker version drift/);
+  assert.match(workflow,/CURRENT_ISSUE_BODY/);
+  assert.doesNotMatch(workflow,/refs < <\(printf '%s\\n' "\$ISSUE_BODY"/);
+  assert.match(release,/PASS\[\[:space:\]\]start=/);
+  assert.match(release,/Newest production-secret terminal status changed before traffic promotion/);
+  assert.match(release,/Cannot re-read Founder release issue before traffic promotion/);
+});
