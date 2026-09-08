@@ -246,6 +246,8 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(onboarding, /PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN/);
     assert.match(probe, /PINO_STAGING_FOUNDER_EMAIL/);
   assert.match(probe, /PINO_STAGING_FOUNDER_PASSWORD/);
+  assert.match(probe, /randomInt\(0,1_000_000\).*padStart\(6,"0"\)/);
+  assert.doesNotMatch(probe, /STAFF_PIN_CODE="246810"/);
   assert.match(probe, /passwords\.login\(\{email,password\}\)/);
   assert.match(probe, /login\.userId===row\.founder_user_id&&login\.email===row\.normalized_email&&row\.normalized_email===email/);
   assert.match(probe, /STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT/);

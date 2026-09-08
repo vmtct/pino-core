@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { getPlatformProxy } from "wrangler";
 import { StaffRegistrationService, type StaffRegistrationSubmissionInput } from "../src/app/staff-registration-service";
@@ -32,7 +32,7 @@ const MANAGER_EMAIL=`greenfield-manager-${FIXTURE_KEY}@pino.invalid`;
 const MANAGER_PASSWORD=`Pino-Manager-${randomUUID()}!`;
 const STAFF_EMAIL=`greenfield-onboarding-${FIXTURE_KEY}@pino.invalid`;
 const STAFF_PASSWORD=`Pino-Staff-${randomUUID()}!`;
-const STAFF_PIN_CODE="246810";
+const STAFF_PIN_CODE=String(randomInt(0,1_000_000)).padStart(6,"0");
 const MANAGER_ROLE_KEY="workforce-onboarding-greenfield-staging-manager";
 const SELF_ROLE_KEY="workforce-tos-self-service-staging";
 const MANAGER_PERMISSIONS=["team.bo.access","access.role.view","access.user.view","staff.record.view","staff.record.create","access.user.manage","access.role.assign"] as const;
