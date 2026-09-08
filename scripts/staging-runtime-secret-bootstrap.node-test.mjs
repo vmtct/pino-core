@@ -215,6 +215,15 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /Core main drifted before staging runtime evidence preflight/);
   assert.match(workflow, /Staging latest version drifted before runtime upload/);
   assert.match(workflow, /Staging active version drifted before runtime promotion/);
+  assert.match(workflow, /Core main drifted before staging runtime promotion/);
+  assert.match(workflow, /Core main drifted during staging runtime promotion/);
+  assert.match(workflow, /promotion_attempted=true/);
+  assert.match(workflow, /steps\.deploy\.outputs\.promotion_attempted == 'true'/);
+  assert.match(workflow, /Refusing to overwrite unexpected staging active version during rollback/);
+  assert.match(workflow, /Prior staging Core version was not restored/);
+  assert.ok(workflow.indexOf('echo "promotion_attempted=true"') < workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
+  assert.ok(workflow.indexOf('Core main drifted before staging runtime promotion') < workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
+  assert.ok(workflow.indexOf('Core main drifted during staging runtime promotion') > workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
   assert.match(workflow, /secrets\.PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN/);
   assert.doesNotMatch(workflow, /secrets\.PINO_STAGING_STAFF_EMAIL|secrets\.PINO_STAGING_STAFF_PASSWORD/);
   assert.match(workflow, /PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN/);
