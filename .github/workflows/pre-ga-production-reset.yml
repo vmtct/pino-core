@@ -105,7 +105,7 @@ jobs:
       - name: Capture production D1 Time Travel snapshot
         id: snapshot
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -114,7 +114,7 @@ jobs:
             gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_RESET: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."
             exit 1
           }
-          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail_safe "CLOUDFLARE_API_TOKEN is unavailable."
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail_safe "Dedicated CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN is unavailable."
           api="https://api.cloudflare.com/client/v4"
           auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
           bookmark_json="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/time_travel/bookmark" "${auth[@]}")" || fail_safe "Cannot capture D1 Time Travel bookmark."
@@ -126,7 +126,7 @@ jobs:
 
       - name: Reset schema, migrate to current model, and bootstrap Center
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
         shell: bash
         run: |

@@ -96,6 +96,8 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /D1_DATABASE_ID/);
   assert.match(workflow, /FOUNDER_DECISION_ISSUE/);
   assert.match(workflow, /STAGING_RESET_RUN_ID/);
+  assert.match(workflow, /CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN/);
+  assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
   assert.match(workflow, /CONFIRM:\[\[:space:\]\]\*RESET_PRE_GA_PRODUCTION/);
   assert.match(workflow, /issues\/600/);
   assert.match(workflow, /PRE_GA_RESETTABLE/);
