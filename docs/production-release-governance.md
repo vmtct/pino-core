@@ -110,3 +110,38 @@ The bootstrap operator is `.github/workflows/production-runtime-secret-bootstrap
 The operation identity is SHA-256 over the exact UTF-8 serialization `v1\n<CORE_SHA>\n<bootstrap-issue-number>\npino-core\nproduction` with no trailing newline. Step receipts use `pino/psb/v1/<hash>/s/<NN>` and cannot authorize release. The terminal context is `pino/psb/v1/<hash>/t`. Production release accepts only the newest exact-context status when it is a trusted `github-actions[bot]` PASS from a completed successful `issues` run of the canonical bootstrap workflow on the exact Core SHA, with Founder actor/triggering actor and matching append-only PASS evidence in the referenced bootstrap issue. A newer HOLD, untrusted status, missing/mismatched run, missing custody evidence, or missing required secret name blocks traffic promotion even if an older PASS exists.
 
 Current required production secret names are `PARENT_PIN_PEPPER`, `STAFF_PIN_PEPPER`, `STAFF_PASSWORD_PEPPER`, `PINO_BOOTSTRAP_FOUNDER_EMAIL`, `PINO_BOOTSTRAP_FOUNDER_PASSWORD`, `STAFF_REGISTRATION_PII_KEY`, and `PRACTICE_PUBLICATION_HMAC_KEY_V1`. The release operator rechecks all names before upload and on the uploaded version before traffic changes.
+
+## Temporary PRE_GA_RESETTABLE production reset boundary
+
+Founder issue `#600` declares the current production lifecycle `PRE_GA_RESETTABLE`: current production application data is disposable/mock until a later explicit Founder durability decision. This does not make `production` generally disposable; the reset authority exists only while the live Founder decision remains active and canonical.
+
+The shared reset primitive is `ops/pre-ga-reset.ts`, but environment authority is split across exact isolated configs and workflows. Before production, `.github/workflows/pre-ga-staging-reset-rehearsal.yml` must successfully rebuild canonical staging D1 on the exact merged Core SHA. A newly opened Founder-authored staging issue titled `[GPT] PRE_GA staging reset rehearsal` contains:
+
+```text
+CORE_SHA: <40-character current merged main SHA>
+TARGET_ENVIRONMENT: staging
+D1_DATABASE_NAME: pino-core-staging
+D1_DATABASE_ID: <exact canonical staging D1 UUID>
+FOUNDER_DECISION_ISSUE: 600
+CONFIRM: REHEARSE_PRE_GA_STAGING_RESET
+```
+
+The staging rehearsal independently proves current main, merged-PR provenance, exact-main CI, exact staging D1 binding, and active #600 authority. It captures a staging D1 Time Travel bookmark, resets only staging, rebuilds exact `0001..0080`, verifies the exact migration ledger and `PRAGMA foreign_key_check`, and bootstraps canonical `can-tho`. Failure after mutation attempts in-place restore to that staging bookmark. Success leaves staging on the clean/current model for subsequent exact-candidate runtime staging verification.
+
+Only after staging rehearsal, fresh runtime staging evidence, and PRE_PROD debt recheck may Production open `[GPT] PRE_GA production reset release`. The production issue contains exactly one of each:
+
+```text
+CORE_SHA: <40-character current merged main SHA>
+TARGET_ENVIRONMENT: production
+D1_DATABASE_NAME: pino-core-prod
+D1_DATABASE_ID: <exact canonical production D1 UUID>
+FOUNDER_DECISION_ISSUE: 600
+STAGING_RESET_RUN_ID: <successful canonical staging rehearsal run id for this exact CORE_SHA>
+CONFIRM: RESET_PRE_GA_PRODUCTION
+```
+
+`.github/workflows/pre-ga-production-reset.yml` independently proves current main, merged-PR provenance, exact-main CI, the exact production D1 binding, active #600 authority, and the referenced staging rehearsal run. The referenced run must be the canonical staging workflow on the same Core SHA with its `reset` job successfully completed; a skipped or unrelated issue-triggered run is not evidence.
+
+Before production mutation the operator records a Cloudflare D1 Time Travel bookmark. It keeps the canonical D1 resource/binding in place, atomically removes disposable user schema through the isolated production D1 binding, applies exact `0001..0080`, verifies the exact migration ledger plus `PRAGMA foreign_key_check`, and bootstraps canonical `can-tho` through Center-owned semantics. Any failure after the mutation boundary attempts in-place Time Travel restore and leaves runtime promotion on HOLD until Production reconciles state.
+
+The reset operator does not set production secrets, create Founder credentials, seed Staff, deploy Core, promote Team/Web, or change routes/domains. Those remain separate release steps. A later Founder declaration of `LIVE_DURABLE` supersedes this temporary boundary; at that point #600 must no longer satisfy the execution gate and production returns to compatible forward migration/recovery semantics.
