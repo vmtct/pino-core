@@ -1,0 +1,185 @@
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import test from "node:test";
+import {
+  TARGET_FILENAME,
+  canonicalMigrationChain,
+  verifyPostflightLedger,
+  verifyResetConfig,
+} from "./pre-ga-production-reset.mjs";
+
+const workflowPath = ".github/workflows/pre-ga-production-reset.yml";
+const stagingWorkflowPath = ".github/workflows/pre-ga-staging-reset-rehearsal.yml";
+const migration0060WorkflowPath = ".github/workflows/core-production-migrations-0060-0077.yml";
+const migration0078WorkflowPath = ".github/workflows/core-production-migration-0078.yml";
+const coreProductionReleaseWorkflowPath = ".github/workflows/core-production-release.yml";
+const productionSecretBootstrapWorkflowPath = ".github/workflows/production-runtime-secret-bootstrap.yml";
+const week36ReconciliationWorkflowPath = ".github/workflows/prod-week36-off-reconciliation.yml";
+const operator = fs.readFileSync("ops/pre-ga-reset.ts", "utf8");
+const resetConfig = JSON.parse(fs.readFileSync("ops/wrangler.pre-ga-production-reset.jsonc", "utf8"));
+const stagingResetConfig = JSON.parse(fs.readFileSync("ops/wrangler.pre-ga-staging-reset.jsonc", "utf8"));
+const canonicalConfig = JSON.parse(fs.readFileSync("wrangler.jsonc", "utf8"));
+
+function canonicalFiles() {
+  return fs.readdirSync("migrations");
+}
+
+test("canonical reset chain is exact 0001 through 0080", () => {
+  const chain = canonicalMigrationChain(canonicalFiles());
+  assert.equal(chain.length, 80);
+  assert.equal(chain[0].id, 1);
+  assert.equal(chain.at(-1)?.id, 80);
+  assert.equal(chain.at(-1)?.name, TARGET_FILENAME);
+});
+
+test("canonical reset chain rejects gaps and duplicate numbers", () => {
+  const files = canonicalFiles();
+  assert.throws(() => canonicalMigrationChain(files.filter((name) => !name.startsWith("0042_"))), /0042.*missing/i);
+  const duplicate = [...files, files.find((name) => name.startsWith("0042_"))?.replace("0042_", "0042_duplicate_")];
+  assert.throws(() => canonicalMigrationChain(duplicate.filter(Boolean)), /Duplicate canonical migration 0042/);
+});
+
+test("postflight ledger must exactly match canonical id and filename sequence", () => {
+  const expected = canonicalMigrationChain(canonicalFiles());
+  const payload = [{ results: expected.map((row) => ({ id: row.id, name: row.name })) }];
+  assert.deepEqual(verifyPostflightLedger(payload, canonicalFiles()), {
+    state: "PASS",
+    head: TARGET_FILENAME,
+    rows: 80,
+  });
+  const wrong = structuredClone(payload);
+  wrong[0].results[79].name = "0080_wrong.sql";
+  assert.throws(() => verifyPostflightLedger(wrong, canonicalFiles()), /ledger drift/i);
+});
+
+test("reset-only config must match canonical production D1 exactly", () => {
+  const verdict = verifyResetConfig(canonicalConfig, resetConfig, "production");
+  assert.equal(verdict.state, "PASS");
+  assert.equal(verdict.databaseName, "pino-core-prod");
+  assert.equal(verdict.databaseId, "2f26900d-ffa0-40aa-9d4e-01b72eb4bd71");
+});
+
+test("reset-only config must match canonical staging D1 exactly", () => {
+  const verdict = verifyResetConfig(canonicalConfig, stagingResetConfig, "staging");
+  assert.equal(verdict.state, "PASS");
+  assert.equal(verdict.databaseName, "pino-core-staging");
+  assert.equal(verdict.databaseId, "a1eb92f1-66b8-4f03-a01b-73dfec1480f4");
+});
+
+test("operator uses isolated exact-environment D1 bindings and atomic batch wipe", () => {
+  assert.match(operator, /wrangler\.pre-ga-staging-reset\.jsonc/);
+  assert.match(operator, /wrangler\.pre-ga-production-reset\.jsonc/);
+  assert.match(operator, /remoteBindings:\s*true/);
+  assert.match(operator, /db\.batch\(statements\.map/);
+  assert.match(operator, /PRAGMA defer_foreign_keys = on/);
+  assert.match(operator, /DROP VIEW IF EXISTS/);
+  assert.match(operator, /DROP TABLE IF EXISTS/);
+  assert.match(operator, /PRE_GA_RESET_MIGRATION_LEDGER_MISSING/);
+  assert.match(operator, /PRE_GA_RESET_SCHEMA_NOT_EMPTY/);
+  assert.doesNotMatch(operator, /secret put|versions deploy|wrangler deploy/);
+});
+
+test("operator reuses canonical Center bootstrap ownership after migrations", () => {
+  assert.match(operator, /ensureInitialCenter/);
+  assert.match(operator, /D1CenterRepository/);
+  assert.match(operator, /matchesInitialCenterMeaning/);
+  assert.match(operator, /INITIAL_CENTER_MEANING/);
+});
+
+test("reset configs expose only their canonical D1 binding", () => {
+  for (const config of [stagingResetConfig, resetConfig]) {
+    assert.deepEqual(Object.keys(config).sort(), ["$schema", "compatibility_date", "d1_databases"].sort());
+    assert.equal(config.d1_databases[0].remote, true);
+  }
+});
+
+test("workflow requires one exact Founder reset authorization and live #600 lifecycle authority", () => {
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  assert.match(workflow, /\[GPT\] PRE_GA production reset release/);
+  assert.match(workflow, /TARGET_ENVIRONMENT/);
+  assert.match(workflow, /D1_DATABASE_NAME/);
+  assert.match(workflow, /D1_DATABASE_ID/);
+  assert.match(workflow, /FOUNDER_DECISION_ISSUE/);
+  assert.match(workflow, /STAGING_RESET_RUN_ID/);
+  assert.match(workflow, /STAGING_CORE_RUNTIME_RUN_ID/);
+  assert.match(workflow, /CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN/);
+  assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
+  assert.match(workflow, /CONFIRM:\[\[:space:\]\]\*RESET_PRE_GA_PRODUCTION/);
+  assert.match(workflow, /issues\/600/);
+  assert.match(workflow, /PRE_GA_RESETTABLE/);
+  assert.match(workflow, /disposable\/mock/);
+  assert.match(workflow, /issues\/600\/comments\?per_page=100/);
+  assert.ok((workflow.match(/Production is explicitly \*\*LIVE_DURABLE\*\*/g) ?? []).length >= 2);
+  assert.match(workflow, /GITHUB_RUN_ATTEMPT/);
+  assert.match(workflow, /issues\/\$\{ISSUE_NUMBER\}\/comments\?per_page=100/);
+  assert.ok((workflow.match(/contains\("PRE_GA_PRODUCTION_RESET: \*\*PASS\*\*"\)/g) ?? []).length >= 2);
+  assert.match(workflow, /actions\/workflows\/ci\.yml\/runs/);
+  assert.match(workflow, /merge_commit_sha/);
+  assert.match(workflow, /pre-ga-staging-reset-rehearsal\.yml/);
+  assert.match(workflow, /actions\/runs\/\$\{staging_run_id\}\/jobs/);
+  assert.match(workflow, /\.name == "reset" and \.conclusion == "success"/);
+  assert.match(workflow, /open-studio-core-staging-deploy\.yml/);
+  assert.match(workflow, /staging_runtime_run_id/);
+  assert.match(workflow, /created_at >/);
+  assert.match(workflow, /reset_completed/);
+  assert.match(workflow, /\.name == "deploy" and \.conclusion == "success"/);
+});
+
+test("production mutation workflows share one serialization lock", () => {
+  for (const path of [workflowPath, migration0060WorkflowPath, migration0078WorkflowPath, coreProductionReleaseWorkflowPath, productionSecretBootstrapWorkflowPath, week36ReconciliationWorkflowPath]) {
+    const workflow = fs.readFileSync(path, "utf8");
+    assert.match(workflow, /group: pino-core-production/);
+    assert.doesNotMatch(workflow, /pino-core-production-d1-migrations|pino-core-pre-ga-production-reset|prod-week36-off-reconciliation/);
+    assert.match(workflow, /cancel-in-progress: false/);
+  }
+});
+
+test("staging rehearsal uses the same reset primitive against only canonical staging D1", () => {
+  const workflow = fs.readFileSync(stagingWorkflowPath, "utf8");
+  assert.match(workflow, /\[GPT\] PRE_GA staging reset rehearsal/);
+  assert.match(workflow, /TARGET_ENVIRONMENT must be exactly staging/);
+  assert.match(workflow, /pino-core-staging/);
+  assert.match(workflow, /CLOUDFLARE_D1_STAGING_WRITE_TOKEN/);
+  assert.match(workflow, /verify-config staging/);
+  assert.match(workflow, /pre-ga-reset\.ts wipe staging/);
+  assert.match(workflow, /pre-ga-reset\.ts bootstrap-center staging/);
+  assert.match(workflow, /--env staging --remote/);
+  assert.match(workflow, /time_travel\/bookmark/);
+  assert.match(workflow, /time_travel\/restore/);
+  assert.doesNotMatch(workflow, /pino-core-prod/);
+  assert.doesNotMatch(workflow, /--env production --remote/);
+});
+
+test("workflow snapshots before mutation and restores the exact bookmark on failure", () => {
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  const snapshotAt = workflow.indexOf("time_travel/bookmark");
+  const wipeAt = workflow.indexOf("pre-ga-reset.ts wipe production");
+  assert.ok(snapshotAt > 0 && wipeAt > snapshotAt);
+  assert.match(workflow, /time_travel\/restore/);
+  assert.match(workflow, /SNAPSHOT_BOOKMARK/);
+  assert.match(workflow, /Time Travel rollback/);
+  assert.match(workflow, /trap 'code=\$\?; on_error/);
+});
+
+test("workflow rebuilds through exact 0080 and stops before secrets/runtime consumers", () => {
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  assert.match(workflow, /d1 migrations apply/);
+  assert.match(workflow, /postflight-ledger/);
+  assert.match(workflow, /PRAGMA foreign_key_check/);
+  assert.match(workflow, /bootstrap-center production/);
+  assert.match(workflow, /center_key == "can-tho"/);
+  assert.match(workflow, /exact canonical 0001\.\.0080/);
+  assert.doesNotMatch(workflow, /secret put/);
+  assert.doesNotMatch(workflow, /versions deploy/);
+  assert.doesNotMatch(workflow, /wrangler deploy/);
+  assert.match(workflow, /did not bootstrap production secrets, deploy Core\/Team\/Web, or seed Staff/);
+});
+
+test("Time Travel restore uses the documented bookmark query parameter", () => {
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  assert.match(workflow, /time_travel\/restore\?bookmark=\$\{restore_bookmark\}/);
+  assert.match(workflow, /\$bookmark \| @uri/);
+  const restoreLine = workflow.split("\n").find((line) => line.includes("time_travel/restore?bookmark="));
+  assert.ok(restoreLine);
+  assert.doesNotMatch(restoreLine, /--data|restore_payload/);
+});

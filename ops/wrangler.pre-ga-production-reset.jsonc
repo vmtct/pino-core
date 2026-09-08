@@ -1,0 +1,12 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "compatibility_date": "2026-08-13",
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "pino-core-prod",
+      "database_id": "2f26900d-ffa0-40aa-9d4e-01b72eb4bd71",
+      "remote": true
+    }
+  ]
+}

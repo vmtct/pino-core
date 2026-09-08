@@ -11,7 +11,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: pino-core-production-d1-migrations
+  group: pino-core-production
   cancel-in-progress: false
 
 jobs:

@@ -1,0 +1,178 @@
+name: PRE_GA Staging Reset Rehearsal
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: write
+
+concurrency:
+  group: pino-core-pre-ga-staging-reset-rehearsal
+  cancel-in-progress: false
+
+jobs:
+  reset:
+    if: github.event.issue.title == '[GPT] PRE_GA staging reset rehearsal' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+
+    steps:
+      - name: Validate Founder reset request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          reject() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_STAGING_RESET: **REJECTED**\n\n$1\n\nNo staging or production mutation was attempted."
+            exit 1
+          }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          mapfile -t env_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^TARGET_ENVIRONMENT:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p')
+          mapfile -t db_name_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^D1_DATABASE_NAME:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p')
+          mapfile -t db_id_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^D1_DATABASE_ID:[[:space:]]*([0-9a-fA-F-]{36})[[:space:]]*$/\1/p')
+          mapfile -t decision_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^FOUNDER_DECISION_ISSUE:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
+          [ "${#env_lines[@]}" -eq 1 ] && [ "${env_lines[0]}" = "staging" ] || reject "TARGET_ENVIRONMENT must be exactly staging."
+          [ "${#db_name_lines[@]}" -eq 1 ] && [ "${db_name_lines[0]}" = "pino-core-staging" ] || reject "D1_DATABASE_NAME must be exactly pino-core-staging."
+          [ "${#db_id_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one D1_DATABASE_ID line."
+          [ "${#decision_lines[@]}" -eq 1 ] && [ "${decision_lines[0]}" = "600" ] || reject "FOUNDER_DECISION_ISSUE must be exactly 600."
+          grep -Eq '^CONFIRM:[[:space:]]*REHEARSE_PRE_GA_STAGING_RESET[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing explicit reset confirmation token."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          d1_id="$(tr 'A-F' 'a-f' <<<"${db_id_lines[0]}")"
+          main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve current main HEAD."
+          [ "$core_sha" = "$main_sha" ] || reject "Requested Core SHA is stale."
+          prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${repo}/commits/${core_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
+          jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' <<<"$prs" >/dev/null || reject "Current main HEAD is not proven as a merged PR into main."
+          ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || reject "Cannot read exact-main CI."
+          jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' <<<"$ci" >/dev/null || reject "No successful exact-main CI exists."
+          decision="$(gh api "/repos/${repo}/issues/600")" || reject "Cannot resolve Founder lifecycle decision #600."
+          jq -e '.state == "open" and .user.login == "vmtct" and .title == "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null || reject "Founder lifecycle decision #600 is no longer active/canonical."
+          decision_body="$(jq -r '.body // ""' <<<"$decision")"
+          grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body" || reject "Founder lifecycle decision no longer declares PRE_GA_RESETTABLE."
+          grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body" || reject "Founder lifecycle decision no longer declares current production disposable/mock."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "d1_id=$d1_id" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+          echo "D1_DATABASE_ID=$d1_id" >> "$GITHUB_ENV"
+          echo "D1_DATABASE_NAME=pino-core-staging" >> "$GITHUB_ENV"
+
+      - name: Check out exact approved main SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+
+      - name: Locked reset validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci
+          node scripts/pre-ga-production-reset.mjs verify-files migrations
+          config_verdict="$(node scripts/pre-ga-production-reset.mjs verify-config staging)"
+          [ "$(jq -r '.databaseName' <<<"$config_verdict")" = "$D1_DATABASE_NAME" ]
+          [ "$(jq -r '.databaseId' <<<"$config_verdict")" = "$D1_DATABASE_ID" ]
+          node --test scripts/pre-ga-production-reset.node-test.mjs
+          npm run typecheck
+          npm run migrate:local
+          npm run verify:migrations:portable
+
+      - name: Capture staging D1 Time Travel snapshot
+        id: snapshot
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail_safe() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_STAGING_RESET: **FAIL_SAFE**\n\n$1\n\nNo staging or production mutation was attempted."
+            exit 1
+          }
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail_safe "CLOUDFLARE_API_TOKEN is unavailable."
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          bookmark_json="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/time_travel/bookmark" "${auth[@]}")" || fail_safe "Cannot capture D1 Time Travel bookmark."
+          jq -e '.success == true' <<<"$bookmark_json" >/dev/null || fail_safe "Cloudflare rejected D1 Time Travel bookmark request."
+          bookmark="$(jq -r '.result.bookmark // empty' <<<"$bookmark_json")"
+          [ -n "$bookmark" ] || fail_safe "D1 Time Travel bookmark is empty."
+          echo "bookmark=$bookmark" >> "$GITHUB_OUTPUT"
+          echo "SNAPSHOT_BOOKMARK=$bookmark" >> "$GITHUB_ENV"
+
+      - name: Reset schema, migrate to current model, and bootstrap Center
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          mutating=0
+          on_error() {
+            code="$1"
+            trap - ERR
+            rollback="NOT_REQUIRED"
+            if [ "$mutating" -eq 1 ]; then
+              restore_bookmark="$(jq -rn --arg bookmark "$SNAPSHOT_BOOKMARK" '$bookmark | @uri')"
+              if restore_json="$(curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/time_travel/restore?bookmark=${restore_bookmark}" "${auth[@]}")" && jq -e '.success == true' <<<"$restore_json" >/dev/null; then
+                rollback="PASS"
+              else
+                rollback="FAILED"
+              fi
+            fi
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_STAGING_RESET: **HOLD**\n\nReset execution failed. Time Travel rollback: ${rollback}.\nSnapshot bookmark: ${SNAPSHOT_BOOKMARK}\nCore source: ${CORE_SHA}\nStaging D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n\nDo not continue runtime promotion until Production reconciles the database state."
+            exit "$code"
+          }
+          trap 'code=$?; on_error "$code"' ERR
+
+          main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$main_sha" = "$CORE_SHA" ] || { echo "Main advanced after reset approval" >&2; false; }
+          decision="$(gh api "/repos/${repo}/issues/600")"
+          jq -e '.state == "open" and .user.login == "vmtct"' <<<"$decision" >/dev/null
+          decision_body="$(jq -r '.body // ""' <<<"$decision")"
+          grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body"
+          grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
+          config_verdict="$(node scripts/pre-ga-production-reset.mjs verify-config staging)"
+          [ "$(jq -r '.databaseName' <<<"$config_verdict")" = "$D1_DATABASE_NAME" ]
+          [ "$(jq -r '.databaseId' <<<"$config_verdict")" = "$D1_DATABASE_ID" ]
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ]
+
+          mutating=1
+          npx tsx ops/pre-ga-reset.ts wipe staging > "$RUNNER_TEMP/pre-ga-wipe.json"
+          npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name" --json > "$RUNNER_TEMP/post-wipe-schema.json"
+          jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-wipe-schema.json" >/dev/null
+
+          npx wrangler d1 migrations apply "$D1_DATABASE_NAME" --env staging --remote
+          npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/post-reset-ledger.json"
+          node scripts/pre-ga-production-reset.mjs postflight-ledger "$RUNNER_TEMP/post-reset-ledger.json" >/dev/null
+          npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/post-reset-fk.json"
+          jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-reset-fk.json" >/dev/null
+
+          npx tsx ops/pre-ga-reset.ts bootstrap-center staging > "$RUNNER_TEMP/pre-ga-center.json"
+          npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "SELECT center_key,display_name,time_zone,status FROM centers ORDER BY center_key" --json > "$RUNNER_TEMP/post-reset-centers.json"
+          jq -e '[.[] | (.results // .result[0].results // [])[]] as $rows | ($rows | length) == 1 and $rows[0].center_key == "can-tho" and $rows[0].display_name == "Cần Thơ" and $rows[0].time_zone == "Asia/Ho_Chi_Minh" and $rows[0].status == "active"' "$RUNNER_TEMP/post-reset-centers.json" >/dev/null
+
+          final_main="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$final_main" = "$CORE_SHA" ] || { echo "Main advanced during staging reset rehearsal" >&2; false; }
+          mutating=0
+          trap - ERR
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_STAGING_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis rehearsal reset staging to the clean/current canonical model. It did not access or mutate production. Production reset remains separately gated."
