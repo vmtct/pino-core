@@ -137,10 +137,11 @@ D1_DATABASE_NAME: pino-core-prod
 D1_DATABASE_ID: <exact canonical production D1 UUID>
 FOUNDER_DECISION_ISSUE: 600
 STAGING_RESET_RUN_ID: <successful canonical staging rehearsal run id for this exact CORE_SHA>
+STAGING_CORE_RUNTIME_RUN_ID: <successful canonical post-reset Core staging deploy run id for this exact CORE_SHA>
 CONFIRM: RESET_PRE_GA_PRODUCTION
 ```
 
-`.github/workflows/pre-ga-production-reset.yml` independently proves current main, merged-PR provenance, exact-main CI, the exact production D1 binding, active #600 authority, and the referenced staging rehearsal run. The referenced run must be the canonical staging workflow on the same Core SHA with its `reset` job successfully completed; a skipped or unrelated issue-triggered run is not evidence.
+`.github/workflows/pre-ga-production-reset.yml` independently proves current main, merged-PR provenance, exact-main CI, the exact production D1 binding, active #600 authority, the referenced staging rehearsal run, and one later canonical Core staging runtime run. The reset run must be the canonical staging-reset workflow on the same Core SHA with its `reset` job successfully completed. The runtime run must be `.github/workflows/open-studio-core-staging-deploy.yml`, use the same Core SHA, complete successfully after the reset rehearsal, and contain one successful `deploy` job; skipped, older, pre-reset, or unrelated issue-triggered runs are not evidence. Production reset, Core release, production secret bootstrap, and the remaining canonical Core production migration workflows share the `pino-core-production` concurrency group so these mutation paths cannot overlap.
 
 Before production mutation the operator records a Cloudflare D1 Time Travel bookmark. Production D1 snapshot/reset/migration calls use the dedicated `CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN`; the broader Worker/API mutation token is outside this reset boundary. It keeps the canonical D1 resource/binding in place, atomically removes disposable user schema through the isolated production D1 binding, applies exact `0001..0080`, verifies the exact migration ledger plus `PRAGMA foreign_key_check`, and bootstraps canonical `can-tho` through Center-owned semantics. Any failure after the mutation boundary attempts in-place Time Travel restore and leaves runtime promotion on HOLD until Production reconciles state.
 

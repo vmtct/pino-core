@@ -11,7 +11,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: pino-core-pre-ga-production-reset
+  group: pino-core-production
   cancel-in-progress: false
 
 jobs:
@@ -42,12 +42,14 @@ jobs:
           mapfile -t db_id_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^D1_DATABASE_ID:[[:space:]]*([0-9a-fA-F-]{36})[[:space:]]*$/\1/p')
           mapfile -t decision_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^FOUNDER_DECISION_ISSUE:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
           mapfile -t staging_run_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^STAGING_RESET_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          mapfile -t staging_runtime_run_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^STAGING_CORE_RUNTIME_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
           [ "${#sha_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
           [ "${#env_lines[@]}" -eq 1 ] && [ "${env_lines[0]}" = "production" ] || reject "TARGET_ENVIRONMENT must be exactly production."
           [ "${#db_name_lines[@]}" -eq 1 ] && [ "${db_name_lines[0]}" = "pino-core-prod" ] || reject "D1_DATABASE_NAME must be exactly pino-core-prod."
           [ "${#db_id_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one D1_DATABASE_ID line."
           [ "${#decision_lines[@]}" -eq 1 ] && [ "${decision_lines[0]}" = "600" ] || reject "FOUNDER_DECISION_ISSUE must be exactly 600."
           [ "${#staging_run_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one STAGING_RESET_RUN_ID line."
+          [ "${#staging_runtime_run_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one STAGING_CORE_RUNTIME_RUN_ID line."
           grep -Eq '^CONFIRM:[[:space:]]*RESET_PRE_GA_PRODUCTION[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing explicit reset confirmation token."
           core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
           d1_id="$(tr 'A-F' 'a-f' <<<"${db_id_lines[0]}")"
@@ -62,6 +64,11 @@ jobs:
           jq -e --arg sha "$core_sha" '.head_sha == $sha and .status == "completed" and .conclusion == "success" and .event == "issues" and .path == ".github/workflows/pre-ga-staging-reset-rehearsal.yml"' <<<"$staging_run" >/dev/null || reject "Staging reset rehearsal is not a successful exact-SHA canonical run."
           staging_jobs="$(gh api "/repos/${repo}/actions/runs/${staging_run_id}/jobs?per_page=100")" || reject "Cannot resolve staging reset rehearsal jobs."
           jq -e '[.jobs[] | select(.name == "reset" and .conclusion == "success")] | length == 1' <<<"$staging_jobs" >/dev/null || reject "Staging reset rehearsal reset job did not complete successfully."
+          staging_runtime_run_id="${staging_runtime_run_lines[0]}"
+          staging_runtime_run="$(gh api "/repos/${repo}/actions/runs/${staging_runtime_run_id}")" || reject "Cannot resolve post-reset Core staging runtime run."
+          jq -e --arg sha "$core_sha" --arg reset_completed "$(jq -r '.updated_at // .run_started_at // empty' <<<"$staging_run")" '.head_sha == $sha and .status == "completed" and .conclusion == "success" and .event == "issues" and .path == ".github/workflows/open-studio-core-staging-deploy.yml" and (.created_at > $reset_completed)' <<<"$staging_runtime_run" >/dev/null || reject "Core staging runtime evidence is not a successful post-reset exact-SHA canonical run."
+          staging_runtime_jobs="$(gh api "/repos/${repo}/actions/runs/${staging_runtime_run_id}/jobs?per_page=100")" || reject "Cannot resolve Core staging runtime jobs."
+          jq -e '[.jobs[] | select(.name == "deploy" and .conclusion == "success")] | length == 1' <<<"$staging_runtime_jobs" >/dev/null || reject "Core staging runtime deploy job did not complete successfully."
           decision="$(gh api "/repos/${repo}/issues/600")" || reject "Cannot resolve Founder lifecycle decision #600."
           jq -e '.state == "open" and .user.login == "vmtct" and .title == "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null || reject "Founder lifecycle decision #600 is no longer active/canonical."
           decision_body="$(jq -r '.body // ""' <<<"$decision")"
@@ -70,6 +77,7 @@ jobs:
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
           echo "d1_id=$d1_id" >> "$GITHUB_OUTPUT"
           echo "staging_run_id=$staging_run_id" >> "$GITHUB_OUTPUT"
+          echo "staging_runtime_run_id=$staging_runtime_run_id" >> "$GITHUB_OUTPUT"
           echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
           echo "D1_DATABASE_ID=$d1_id" >> "$GITHUB_ENV"
           echo "D1_DATABASE_NAME=pino-core-prod" >> "$GITHUB_ENV"
@@ -183,4 +191,4 @@ jobs:
           [ "$final_main" = "$CORE_SHA" ] || { echo "Main advanced during production reset" >&2; false; }
           mutating=0
           trap - ERR
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis operator performed the governed disposable-state reset only. It did not bootstrap production secrets, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Post-reset Core staging runtime run: ${{ steps.gate.outputs.staging_runtime_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis operator performed the governed disposable-state reset only. It did not bootstrap production secrets, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
