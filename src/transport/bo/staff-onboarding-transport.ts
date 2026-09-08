@@ -1,5 +1,6 @@
 import type { RequestContext } from "../../app/request-context";
 import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/staff-onboarding-service";
+import { StaffPinoriaReadService } from "../../app/staff-pinoria-read-service";
 import { StaffRegistrationService } from "../../app/staff-registration-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
@@ -60,6 +61,14 @@ export async function dispatchStaffOnboardingTransport(
     await access.authorizeSurface(principal, "BO", {});
     if (path === "access/users") return { status: 200, body: { data: await access.listUsers(principal, {}) } };
     return { status: 200, body: { data: await staff.listAdminBroad(principal) } };
+  }
+  const pinoriaMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/pinoria$/);
+  if (pinoriaMatch) {
+    if (method !== "GET") invalid("Staff Pinoria read requires GET");
+    await access.authorizeSurface(principal, "BO", {});
+    const staffMemberId = parseCanonicalId<"staff_member">(pinoriaMatch[1]!);
+    await staff.get(principal, staffMemberId);
+    return { status: 200, body: { data: await new StaffPinoriaReadService(env.DB).get(staffMemberId) } };
   }
   const statusMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/status$/);
   if (statusMatch) {
