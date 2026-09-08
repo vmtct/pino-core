@@ -5,16 +5,17 @@ import type { PinoriaPresenceActor, PinoriaPresenceActorType, PinoriaPresenceSna
 import type { PinoriaSelfId } from "../domain/pinoria-self";
 
 interface SourceRow {
-  pinoria_self_id: string;
-  actor_type: PinoriaPresenceActorType;
-  source_type: PinoriaPresenceSourceType;
-  source_id: string;
-  opened_at: string;
-  display_name: string;
+  cursor: number;
+  pinoria_self_id: string | null;
+  actor_type: PinoriaPresenceActorType | null;
+  source_type: PinoriaPresenceSourceType | null;
+  source_id: string | null;
+  opened_at: string | null;
+  display_name: string | null;
   character_id: string | null;
   config_json: string | null;
   loadout_version: number | null;
-  loadout_slots_json: string;
+  loadout_slots_json: string | null;
 }
 interface StreamRow {
   sequence: number;
@@ -118,33 +119,44 @@ export class PinoriaPresenceService {
   }
 
   async snapshot(centerId: CanonicalId<"center">): Promise<PinoriaPresenceSnapshot> {
-    const cursor = Number((await this.db.prepare(`SELECT COALESCE(MAX(sequence),0) cursor FROM pinoria_presence_projection_stream WHERE center_id=?`).bind(centerId).first<{ cursor: number }>())?.cursor ?? 0);
     const rows = (await this.db.prepare(`
-      SELECT ps.id pinoria_self_id,'LEARNER' actor_type,'STUDENT_VISIT' source_type,v.id source_id,v.checked_in_at opened_at,
-        s.display_name,c.id character_id,c.config_json,l.version loadout_version,
-        COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}') loadout_slots_json
-      FROM student_visits v
-      JOIN person_student_profile_links pl ON pl.student_profile_id=v.student_profile_id
-      JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
-      JOIN student_profiles s ON s.id=v.student_profile_id
-      LEFT JOIN pinoria_characters c ON c.pinoria_self_id=ps.id
-      LEFT JOIN pinoria_character_loadouts l ON l.character_id=c.id
-      WHERE v.center_id=? AND v.checked_out_at IS NULL
-      UNION ALL
-      SELECT ps.id pinoria_self_id,'STAFF' actor_type,'TIMEKEEPING_SESSION' source_type,t.id source_id,t.check_in_at opened_at,
-        w.display_label,c.id character_id,c.config_json,l.version loadout_version,
-        COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}') loadout_slots_json
-      FROM workforce_timekeeping_sessions t
-      JOIN person_staff_member_links pl ON pl.staff_member_id=t.staff_member_id
-      JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
-      JOIN workforce_staff_members w ON w.id=t.staff_member_id
-      LEFT JOIN pinoria_characters c ON c.pinoria_self_id=ps.id
-      LEFT JOIN pinoria_character_loadouts l ON l.character_id=c.id
-      WHERE t.center_id=? AND t.status='OPEN'
-      ORDER BY opened_at,source_id
-    `).bind(centerId, centerId).all<SourceRow>()).results;
+      WITH projection_cursor AS (
+        SELECT COALESCE(MAX(sequence),0) cursor
+        FROM pinoria_presence_projection_stream
+        WHERE center_id=?
+      ), active_sources AS (
+        SELECT ps.id pinoria_self_id,'LEARNER' actor_type,'STUDENT_VISIT' source_type,v.id source_id,v.checked_in_at opened_at,
+          s.display_name,c.id character_id,c.config_json,l.version loadout_version,
+          COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}') loadout_slots_json
+        FROM student_visits v
+        JOIN person_student_profile_links pl ON pl.student_profile_id=v.student_profile_id
+        JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
+        JOIN student_profiles s ON s.id=v.student_profile_id
+        LEFT JOIN pinoria_characters c ON c.pinoria_self_id=ps.id
+        LEFT JOIN pinoria_character_loadouts l ON l.character_id=c.id
+        WHERE v.center_id=? AND v.checked_out_at IS NULL
+        UNION ALL
+        SELECT ps.id pinoria_self_id,'STAFF' actor_type,'TIMEKEEPING_SESSION' source_type,t.id source_id,t.check_in_at opened_at,
+          w.display_label,c.id character_id,c.config_json,l.version loadout_version,
+          COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}') loadout_slots_json
+        FROM workforce_timekeeping_sessions t
+        JOIN person_staff_member_links pl ON pl.staff_member_id=t.staff_member_id
+        JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
+        JOIN workforce_staff_members w ON w.id=t.staff_member_id
+        LEFT JOIN pinoria_characters c ON c.pinoria_self_id=ps.id
+        LEFT JOIN pinoria_character_loadouts l ON l.character_id=c.id
+        WHERE t.center_id=? AND t.status='OPEN'
+      )
+      SELECT projection_cursor.cursor,active_sources.*
+      FROM projection_cursor
+      LEFT JOIN active_sources ON 1=1
+      ORDER BY active_sources.opened_at,active_sources.source_id
+    `).bind(centerId, centerId, centerId).all<SourceRow>()).results;
+    const cursor = Number(rows[0]?.cursor ?? 0);
     const actors = new Map<string, PinoriaPresenceActor>();
     for (const row of rows) {
+      if (row.pinoria_self_id === null) continue;
+      if (!row.actor_type || !row.source_type || !row.source_id || !row.opened_at || row.display_name === null || row.loadout_slots_json === null) invalid("Presence snapshot source is incomplete");
       const pinoriaSelfId = parseCanonicalId<"pinoria_self">(row.pinoria_self_id);
       const source = { actorType: row.actor_type, sourceType: row.source_type, sourceId: parseCanonicalId(row.source_id), openedAt: row.opened_at };
       const existing = actors.get(row.pinoria_self_id);

@@ -78,6 +78,23 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     expect(duplicate.results).toEqual([]);
   });
 
+  it("reads cursor and active sources in one snapshot statement", async () => {
+    const service = timekeeping();
+    const checkedIn = await service.checkInSelf(context(), principal, centerId, await activeAssignment(staffId), replay("5", "6"));
+    let prepares = 0;
+    const singleStatementDb: Pick<D1Database, "prepare"> = {
+      prepare(query: string) {
+        prepares += 1;
+        if (prepares > 1) throw new Error("SNAPSHOT_TORN_READ");
+        return db.prepare(query);
+      },
+    };
+    const snapshot = await new PinoriaPresenceService(singleStatementDb as D1Database).snapshot(centerId);
+    expect(prepares).toBe(1);
+    expect(snapshot.cursor).toBeGreaterThan(0);
+    expect(snapshot.actors.some((actor) => actor.sources.some((source) => source.sourceId === checkedIn.id))).toBe(true);
+  });
+
   it("rolls back the TimekeepingSession and audit when the atomic presence write fails", async () => {
     const broken: TimekeepingPresenceBridge = {
       planCheckIn: () => Promise.resolve([db.prepare(`INSERT INTO pinoria_presence_events(id) VALUES('invalid')`)]),
