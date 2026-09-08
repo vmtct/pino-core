@@ -84,28 +84,33 @@ test("runbook records non-leaking Center-agent handoff and no implicit rotation"
   assert.match(text, /Requests that target only unrelated allowlisted secrets do not require Center-agent custody/);
 });
 
-test("all repo-native pino-core-staging Worker mutators share one GitHub concurrency group", async () => {
+test("repo-native pino-core-staging Worker mutators only join the shared lock for their own issue request", async () => {
   const workflowDir = ".github/workflows";
   const names = (await readdir(workflowDir)).filter((name) => name.endsWith(".yml"));
   const mutatorPattern = /(?:npm run deploy:staging|(?:npx\s+)?wrangler\s+deploy[^\n]*--env\s+staging|(?:npx\s+)?wrangler\s+versions\s+(?:deploy|secret\s+(?:put|bulk|delete))[^\n]*--env\s+staging)/;
+  const targetTitles = new Map([
+    ["open-studio-core-staging-deploy.yml", "[GPT] Open Studio Core staging deploy"],
+    ["pinoria-wish-release-phase-staging-evidence.yml", "[GPT] Pinoria Wish 0058 staging evidence"],
+    ["staging-founder-auth-recovery.yml", "[GPT] Staging Founder auth recovery"],
+    ["staging-founder-auth-secret-bootstrap.yml", "[GPT] Staging Founder auth secret bootstrap"],
+    ["staging-runtime-secret-bootstrap.yml", "[GPT] Staging runtime secret bootstrap"],
+    ["staging-staff-password-secret-bootstrap.yml", "[GPT] Staging staff password secret bootstrap"],
+    ["staging-staff-pin-secret-bootstrap.yml", "[GPT] Staging staff PIN secret bootstrap"],
+    ["workforce-onboarding-staging-verify.yml", "[GPT] Workforce onboarding staging verify"],
+  ]);
   const mutators = [];
   for (const name of names) {
     const path = `${workflowDir}/${name}`;
     const text = await readFile(path, "utf8");
     if (!mutatorPattern.test(text)) continue;
     mutators.push(name);
-    assert.match(text, /concurrency:\s*\n\s*group: pino-core-staging-worker-mutation\s*\n\s*cancel-in-progress: false/, `${name} must share the staging Worker mutation lock`);
+    const title = targetTitles.get(name);
+    assert.ok(title, `${name} must have a declared issue request title`);
+    const expectedGroup = `group: \${{ github.event.issue.title == '${title}' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}`;
+    assert.ok(text.includes(expectedGroup), `${name} must use the shared lock only for its own issue and a run-unique group for irrelevant fan-out`);
+    assert.match(text, /cancel-in-progress: false/);
   }
-  assert.deepEqual(mutators.sort(), [
-    "open-studio-core-staging-deploy.yml",
-    "pinoria-wish-release-phase-staging-evidence.yml",
-    "staging-founder-auth-recovery.yml",
-    "staging-founder-auth-secret-bootstrap.yml",
-    "staging-runtime-secret-bootstrap.yml",
-    "staging-staff-password-secret-bootstrap.yml",
-    "staging-staff-pin-secret-bootstrap.yml",
-    "workforce-onboarding-staging-verify.yml",
-  ]);
+  assert.deepEqual(mutators.sort(), [...targetTitles.keys()].sort());
 });
 
 test("runtime secret mutation revalidates exact main and exact version chain", async () => {
