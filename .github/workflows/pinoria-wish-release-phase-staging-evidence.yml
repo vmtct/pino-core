@@ -10,7 +10,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: pino-core-staging-worker-mutation
+  group: ${{ github.event.issue.title == '[GPT] Pinoria Wish 0058 staging evidence' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
   cancel-in-progress: false
 
 jobs:
