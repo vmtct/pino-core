@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 
 const workflowPath = ".github/workflows/staging-runtime-secret-bootstrap.yml";
 
@@ -84,20 +84,28 @@ test("runbook records non-leaking Center-agent handoff and no implicit rotation"
   assert.match(text, /Requests that target only unrelated allowlisted secrets do not require Center-agent custody/);
 });
 
-test("all pino-core-staging Worker mutators share one GitHub concurrency group", async () => {
-  const paths = [
-    ".github/workflows/open-studio-core-staging-deploy.yml",
-    ".github/workflows/staging-founder-auth-recovery.yml",
-    ".github/workflows/staging-founder-auth-secret-bootstrap.yml",
-    ".github/workflows/staging-runtime-secret-bootstrap.yml",
-    ".github/workflows/staging-staff-password-secret-bootstrap.yml",
-    ".github/workflows/staging-staff-pin-secret-bootstrap.yml",
-    ".github/workflows/workforce-onboarding-staging-verify.yml",
-  ];
-  for (const path of paths) {
+test("all repo-native pino-core-staging Worker mutators share one GitHub concurrency group", async () => {
+  const workflowDir = ".github/workflows";
+  const names = (await readdir(workflowDir)).filter((name) => name.endsWith(".yml"));
+  const mutatorPattern = /(?:npm run deploy:staging|(?:npx\s+)?wrangler\s+deploy[^\n]*--env\s+staging|(?:npx\s+)?wrangler\s+versions\s+(?:deploy|secret\s+(?:put|bulk|delete))[^\n]*--env\s+staging)/;
+  const mutators = [];
+  for (const name of names) {
+    const path = `${workflowDir}/${name}`;
     const text = await readFile(path, "utf8");
-    assert.match(text, /concurrency:\s*\n\s*group: pino-core-staging-worker-mutation\s*\n\s*cancel-in-progress: false/);
+    if (!mutatorPattern.test(text)) continue;
+    mutators.push(name);
+    assert.match(text, /concurrency:\s*\n\s*group: pino-core-staging-worker-mutation\s*\n\s*cancel-in-progress: false/, `${name} must share the staging Worker mutation lock`);
   }
+  assert.deepEqual(mutators.sort(), [
+    "open-studio-core-staging-deploy.yml",
+    "pinoria-wish-release-phase-staging-evidence.yml",
+    "staging-founder-auth-recovery.yml",
+    "staging-founder-auth-secret-bootstrap.yml",
+    "staging-runtime-secret-bootstrap.yml",
+    "staging-staff-password-secret-bootstrap.yml",
+    "staging-staff-pin-secret-bootstrap.yml",
+    "workforce-onboarding-staging-verify.yml",
+  ]);
 });
 
 test("runtime secret mutation revalidates exact main and exact version chain", async () => {

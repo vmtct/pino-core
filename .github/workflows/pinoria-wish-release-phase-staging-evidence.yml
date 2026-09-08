@@ -10,7 +10,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: pinoria-wish-0058-staging-evidence
+  group: pino-core-staging-worker-mutation
   cancel-in-progress: false
 
 jobs:
