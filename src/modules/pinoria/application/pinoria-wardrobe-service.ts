@@ -16,7 +16,7 @@ export const PINORIA_WARDROBE_STANDARD_SLOTS=["HEAD/HAIR","FACE","HEADWEAR","OUT
 type ManualProvenance="MVP_SEED"|"STAFF_GRANT";
 export type PinoriaWardrobeSlot=(typeof PINORIA_WARDROBE_SLOTS)[number];
 type VariantId=CanonicalId<"pinoria_wearable_variant">;
-type TransitionalWearableSlot=WearableSlot|"WINGS";
+type TransitionalWearableSlot=PinoriaWardrobeSlot|"WINGS";
 type SlotSelection=Record<PinoriaWardrobeSlot,VariantId|null>;
 
 export interface WardrobeReplayEvidence{idempotencyKeyHash:string;requestFingerprint:string}
