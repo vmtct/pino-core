@@ -23,9 +23,13 @@
     "edit_or_rename_events": [],
     "never_edited_at_capture": true
   },
-  "canonicalization": {
-    "approval_record_path": "docs/governance/approvals/plt-release-pre-ga-reset-founder-decision-2026-09-07.md",
-    "status": "PENDING_MERGE",
-    "note": "Exact merge provenance is intentionally not asserted before the evidence-only canonicalization PR merges; a follow-up evidence update must bind the merged PR and merge SHA."
+  "canonicalization_pr": {
+    "number": 603,
+    "author": "vmtct",
+    "merged_by": "vmtct",
+    "merged_at": "2026-09-08T03:12:47Z",
+    "merge_sha": "5f1b50badcc171706f0aca2c41db2a0e47408c50",
+    "head_sha": "0b5b9289d9232b74c58ea7de5da243e162930276",
+    "state": "MERGED"
   }
 }
