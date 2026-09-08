@@ -1,14 +1,24 @@
-import { getPlatformProxy } from "wrangler";
+import { createD1RestDatabase } from "./d1-rest-database";
 import { INITIAL_CENTER_MEANING, ensureInitialCenter, matchesInitialCenterMeaning } from "../src/modules/center/application/bootstrap";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 
-interface ResetEnv { DB: D1Database }
 export type ResetEnvironment = "staging" | "production";
 export interface SchemaRow { type: string; name: string; tbl_name: string }
 
 const CONFIG_PATHS: Record<ResetEnvironment, string> = {
   staging: "ops/wrangler.pre-ga-staging-reset.jsonc",
   production: "ops/wrangler.pre-ga-production-reset.jsonc",
+};
+
+const RESET_TARGETS: Record<ResetEnvironment, { databaseName: string; databaseId: string }> = {
+  staging: {
+    databaseName: "pino-core-staging",
+    databaseId: "a1eb92f1-66b8-4f03-a01b-73dfec1480f4",
+  },
+  production: {
+    databaseName: "pino-core-prod",
+    databaseId: "2f26900d-ffa0-40aa-9d4e-01b72eb4bd71",
+  },
 };
 
 export function resetConfigPath(environment: ResetEnvironment): string {
@@ -51,74 +61,62 @@ export function buildSchemaWipeStatements(rows: SchemaRow[]): string[] {
   ];
 }
 
+function createResetDatabase(environment: ResetEnvironment, runtime = process.env): D1Database {
+  const expected = RESET_TARGETS[environment];
+  const databaseName = String(runtime.D1_DATABASE_NAME ?? "").trim();
+  const databaseId = String(runtime.D1_DATABASE_ID ?? "").trim().toLowerCase();
+  if (databaseName !== expected.databaseName) throw new Error("PRE_GA_RESET_DATABASE_NAME_MISMATCH");
+  if (databaseId !== expected.databaseId) throw new Error("PRE_GA_RESET_DATABASE_ID_MISMATCH");
+  return createD1RestDatabase({
+    accountId: String(runtime.CLOUDFLARE_ACCOUNT_ID ?? ""),
+    databaseId,
+    token: String(runtime.CLOUDFLARE_API_TOKEN ?? ""),
+  });
+}
+
 export async function wipePreGaSchema(
   environment: ResetEnvironment,
-  dependencies: { getPlatformProxy?: typeof getPlatformProxy } = {},
+  dependencies: { database?: D1Database } = {},
 ) {
-  const createProxy = dependencies.getPlatformProxy ?? getPlatformProxy;
-  const platform = await createProxy<ResetEnv>({
-    configPath: resetConfigPath(environment),
-    remoteBindings: true,
-    persist: false,
-    envFiles: [],
-  });
-  try {
-    const db = platform.env.DB;
-    if (!db) throw new Error("PRE_GA_RESET_D1_BINDING_UNAVAILABLE");
+  const db = dependencies.database ?? createResetDatabase(environment);
+  const schema = await db.prepare(
+    "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
+  ).all<SchemaRow>();
+  const statements = buildSchemaWipeStatements(schema.results);
+  await db.batch(statements.map((statement) => db.prepare(statement)));
 
-    const schema = await db.prepare(
-      "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name",
-    ).all<SchemaRow>();
-    const statements = buildSchemaWipeStatements(schema.results);
-    await db.batch(statements.map((statement) => db.prepare(statement)));
-
-    const remaining = await db.prepare(
-      "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name",
-    ).all<SchemaRow>();
-    if (remaining.results.length) {
-      const names = remaining.results.map((row) => `${row.type}:${row.name}`).join(",");
-      throw new Error(`PRE_GA_RESET_SCHEMA_NOT_EMPTY:${names}`);
-    }
-
-    return {
-      status: "PASS" as const,
-      droppedTables: schema.results.filter((row) => row.type === "table" && !isSystemSchemaName(row.name)).length,
-      droppedViews: schema.results.filter((row) => row.type === "view" && !isSystemSchemaName(row.name)).length,
-    };
-  } finally {
-    await platform.dispose();
+  const remaining = await db.prepare(
+    "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name",
+  ).all<SchemaRow>();
+  if (remaining.results.length) {
+    const names = remaining.results.map((row) => `${row.type}:${row.name}`).join(",");
+    throw new Error(`PRE_GA_RESET_SCHEMA_NOT_EMPTY:${names}`);
   }
+
+  return {
+    status: "PASS" as const,
+    droppedTables: schema.results.filter((row) => row.type === "table" && !isSystemSchemaName(row.name)).length,
+    droppedViews: schema.results.filter((row) => row.type === "view" && !isSystemSchemaName(row.name)).length,
+  };
 }
 
 export async function bootstrapPreGaCenter(
   environment: ResetEnvironment,
-  dependencies: { getPlatformProxy?: typeof getPlatformProxy; now?: Date } = {},
+  dependencies: { database?: D1Database; now?: Date } = {},
 ) {
-  const createProxy = dependencies.getPlatformProxy ?? getPlatformProxy;
-  const platform = await createProxy<ResetEnv>({
-    configPath: resetConfigPath(environment),
-    remoteBindings: true,
-    persist: false,
-    envFiles: [],
-  });
-  try {
-    const db = platform.env.DB;
-    if (!db) throw new Error("PRE_GA_RESET_D1_BINDING_UNAVAILABLE");
-    const center = await ensureInitialCenter(
-      new D1CenterRepository(db),
-      dependencies.now ?? new Date(),
-    );
-    if (!matchesInitialCenterMeaning(center)) {
-      throw new Error("PRE_GA_RESET_CENTER_MEANING_DRIFT");
-    }
-    return {
-      result: "PASS" as const,
-      centerId: center.id,
-      ...INITIAL_CENTER_MEANING,
-    };
-  } finally {
-    await platform.dispose();
+  const db = dependencies.database ?? createResetDatabase(environment);
+  const center = await ensureInitialCenter(
+    new D1CenterRepository(db),
+    dependencies.now ?? new Date(),
+  );
+  if (!matchesInitialCenterMeaning(center)) {
+    throw new Error("PRE_GA_RESET_CENTER_MEANING_DRIFT");
   }
+  return {
+    result: "PASS" as const,
+    centerId: center.id,
+    ...INITIAL_CENTER_MEANING,
+  };
 }
 
 if (import.meta.url === new URL(process.argv[1] ?? "", "file:").href) {
