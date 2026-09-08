@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { readFile, readdir } from "node:fs/promises";
 
@@ -203,6 +204,8 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /display_title == \(\"Staging Founder auth bootstrap #\" \+ \$issue \+ \" @ \" \+ \$sha\)/);
   assert.match(workflow, /display_title == \(\"Staging runtime secret bootstrap #\" \+ \$issue \+ \" @ \" \+ \$sha\)/);
   assert.match(workflow, /gsub\("\\\\n"; "\\n"\)/);
+  assert.match(workflow, /gh api --paginate --slurp .*comments\?per_page=100/);
+  assert.match(workflow, /\[\.\[\]\[\] \| select/);
   assert.match(workflow, /Newest trusted Founder bootstrap receipt is not PASS/);
   assert.match(workflow, /Newest trusted runtime-secret bootstrap receipt is not PASS/);
   assert.match(workflow, /Runtime-secret PASS must be later than Founder bootstrap PASS/);
@@ -230,4 +233,27 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(probe, /STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT/);
   assert.ok(probe.indexOf("const founder=await founderPrincipal(db,passwords)") < probe.indexOf("await ensurePermissionRegistry(db,context)"));
   assert.match(probe, /writeFile\(TEAM_AUTH_FILE.*mode:0o600/);
+});
+
+
+test("paginated receipt history selects a newer HOLD after a page-1 PASS", () => {
+  const filler = Array.from({ length: 99 }, (_, index) => ({
+    user: { login: "someone" },
+    body: `noise-${index}`,
+    created_at: `2026-09-08T00:${String(index % 60).padStart(2, "0")}:00Z`,
+  }));
+  const pass = {
+    user: { login: "github-actions[bot]" },
+    body: "STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: PASS\\nCore source: sha",
+    created_at: "2026-09-08T01:00:00Z",
+  };
+  const hold = {
+    user: { login: "github-actions[bot]" },
+    body: "STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD\\nCore source: sha",
+    created_at: "2026-09-08T01:01:00Z",
+  };
+  const pages = [[...filler, pass], [hold]];
+  const filter = `[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: PASS")) or (.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD")) or (.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: REJECTED"))))] | sort_by(.created_at) | last // empty`;
+  const selected = JSON.parse(execFileSync("jq", ["-c", filter], { input: JSON.stringify(pages), encoding: "utf8" }));
+  assert.match(selected.body, /^STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD/);
 });
