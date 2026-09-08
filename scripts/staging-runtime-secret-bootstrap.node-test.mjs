@@ -125,6 +125,21 @@ test("Founder bootstrap uses governed recoverable custody instead of discarded r
   assert.doesNotMatch(text, /versions secret .*--env production/);
 });
 
+test("Founder bootstrap handles clean PRE_GA state as secret-only custody materialization", async () => {
+  const text = await readFile(".github/workflows/staging-founder-auth-secret-bootstrap.yml", "utf8");
+  assert.match(text, /state=clean/);
+  assert.match(text, /bootstrap password must not be rotated\. Use the governed Founder recovery operator instead/);
+  assert.match(text, /PINO_BOOTSTRAP_FOUNDER_EMAIL must already exist before clean-reset password custody is materialized/);
+  assert.match(text, /\{PINO_BOOTSTRAP_FOUNDER_PASSWORD:\$password\}/);
+  assert.match(text, /versions secret bulk "\$file" --env staging/);
+  assert.match(text, /latest_version_before/);
+  assert.match(text, /Staging latest version drifted before Founder bootstrap secret materialization/);
+  assert.match(text, /Founder bootstrap D1 state changed during secret-only materialization/);
+  assert.match(text, /REPLACED_FROM_EXTERNAL_CUSTODY/);
+  assert.doesNotMatch(text, /wrangler versions deploy/);
+  assert.doesNotMatch(text, /PINO_BOOTSTRAP_FOUNDER_EMAIL:\$email/);
+});
+
 test("Founder recovery operator is exact-main, staging-only, one-shot, and proves Team login before cleanup", async () => {
   const text = await readFile(".github/workflows/staging-founder-auth-recovery.yml", "utf8");
   assert.match(text, /RESET_STAGING_FOUNDER_PASSWORD/);
