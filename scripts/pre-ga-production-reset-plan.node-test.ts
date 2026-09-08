@@ -1,9 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+  buildCenterBootstrapQuery,
+  buildSchemaWipeQuery,
   buildSchemaWipeStatements,
   isSystemSchemaName,
   quoteIdentifier,
+  schemaRowsFromD1Payload,
   type SchemaRow,
 } from "../ops/pre-ga-reset.ts";
 
@@ -55,4 +58,29 @@ test("wipe plan fails closed on unknown user schema object types", () => {
     ]),
     /PRE_GA_RESET_UNSUPPORTED_SCHEMA_OBJECT:virtual:unexpected_object/,
   );
+});
+
+
+test("D1 REST schema payload is normalized into the wipe plan", () => {
+  const rows = schemaRowsFromD1Payload({
+    success: true,
+    result: [{ success: true, results: [row("table", "d1_migrations"), row("table", "centers")] }],
+  });
+  const query = buildSchemaWipeQuery(rows);
+  assert.match(query.sql, /DROP TABLE IF EXISTS \"centers\";/);
+  assert.match(query.sql, /DROP TABLE IF EXISTS \"d1_migrations\";/);
+  assert.equal((query as { params?: string[] }).params, undefined);
+});
+
+test("Center bootstrap query uses canonical candidate values and bound parameters", () => {
+  const now = new Date("2026-09-08T08:00:00.000Z");
+  const query = buildCenterBootstrapQuery(now);
+  assert.match(query.sql, /ON CONFLICT\(center_key\) DO NOTHING/);
+  assert.equal(query.params[1], "can-tho");
+  assert.equal(query.params[2], "Cần Thơ");
+  assert.equal(query.params[3], "Asia\/Ho_Chi_Minh");
+  assert.equal(query.params[4], "active");
+  assert.equal(query.params[5], now.toISOString());
+  assert.equal(query.params[6], now.toISOString());
+  assert.match(query.params[0] ?? "", /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
 });

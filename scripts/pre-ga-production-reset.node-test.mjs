@@ -66,24 +66,21 @@ test("reset-only config must match canonical staging D1 exactly", () => {
   assert.equal(verdict.databaseId, "a1eb92f1-66b8-4f03-a01b-73dfec1480f4");
 });
 
-test("operator uses isolated exact-environment D1 bindings and atomic batch wipe", () => {
-  assert.match(operator, /wrangler\.pre-ga-staging-reset\.jsonc/);
-  assert.match(operator, /wrangler\.pre-ga-production-reset\.jsonc/);
-  assert.match(operator, /remoteBindings:\s*true/);
-  assert.match(operator, /db\.batch\(statements\.map/);
+test("operator builds atomic D1 REST query plans without remote Worker sessions", () => {
+  assert.match(operator, /buildSchemaWipeQuery/);
+  assert.match(operator, /join\(";\\n"\)/);
   assert.match(operator, /PRAGMA defer_foreign_keys = on/);
   assert.match(operator, /DROP VIEW IF EXISTS/);
   assert.match(operator, /DROP TABLE IF EXISTS/);
   assert.match(operator, /PRE_GA_RESET_MIGRATION_LEDGER_MISSING/);
-  assert.match(operator, /PRE_GA_RESET_SCHEMA_NOT_EMPTY/);
-  assert.doesNotMatch(operator, /secret put|versions deploy|wrangler deploy/);
+  assert.doesNotMatch(operator, /getPlatformProxy|remoteBindings|wrangler deploy|secret put|versions deploy/);
 });
 
-test("operator reuses canonical Center bootstrap ownership after migrations", () => {
-  assert.match(operator, /ensureInitialCenter/);
-  assert.match(operator, /D1CenterRepository/);
+test("operator reuses canonical Center candidate semantics for bootstrap", () => {
+  assert.match(operator, /createInitialCenterCandidate/);
   assert.match(operator, /matchesInitialCenterMeaning/);
-  assert.match(operator, /INITIAL_CENTER_MEANING/);
+  assert.match(operator, /ON CONFLICT\(center_key\) DO NOTHING/);
+  assert.match(operator, /VALUES \(\?, \?, \?, \?, \?, \?, \?\)/);
 });
 
 test("reset configs expose only their canonical D1 binding", () => {
@@ -151,9 +148,10 @@ test("staging rehearsal uses the same reset primitive against only canonical sta
   assert.match(workflow, /pino-core-staging/);
   assert.match(workflow, /CLOUDFLARE_D1_STAGING_WRITE_TOKEN/);
   assert.match(workflow, /verify-config staging/);
-  assert.match(workflow, /pre-ga-reset\.ts wipe staging/);
-  assert.match(workflow, /pre-ga-reset\.ts bootstrap-center staging/);
-  assert.match(workflow, /--env staging --remote/);
+  assert.match(workflow, /pre-ga-reset\.ts plan-wipe/);
+  assert.match(workflow, /pre-ga-reset\.ts plan-bootstrap-center/);
+  assert.match(workflow, /d1\/database\/\$\{D1_DATABASE_ID\}\/query/);
+  assert.match(workflow, /d1 migrations apply \"\$D1_DATABASE_NAME\" --env staging --remote/);
   assert.match(workflow, /time_travel\/bookmark/);
   assert.match(workflow, /time_travel\/restore/);
   assert.doesNotMatch(workflow, /pino-core-prod/);
@@ -163,7 +161,7 @@ test("staging rehearsal uses the same reset primitive against only canonical sta
 test("workflow snapshots before mutation and restores the exact bookmark on failure", () => {
   const workflow = fs.readFileSync(workflowPath, "utf8");
   const snapshotAt = workflow.indexOf("time_travel/bookmark");
-  const wipeAt = workflow.indexOf("pre-ga-reset.ts wipe production");
+  const wipeAt = workflow.indexOf("pre-ga-reset.ts plan-wipe");
   assert.ok(snapshotAt > 0 && wipeAt > snapshotAt);
   assert.match(workflow, /time_travel\/restore/);
   assert.match(workflow, /SNAPSHOT_BOOKMARK/);
@@ -176,7 +174,7 @@ test("workflow rebuilds through exact 0080 and stops before secrets/runtime cons
   assert.match(workflow, /d1 migrations apply/);
   assert.match(workflow, /postflight-ledger/);
   assert.match(workflow, /PRAGMA foreign_key_check/);
-  assert.match(workflow, /bootstrap-center production/);
+  assert.match(workflow, /plan-bootstrap-center/);
   assert.match(workflow, /center_key == "can-tho"/);
   assert.match(workflow, /exact canonical 0001\.\.0080/);
   assert.doesNotMatch(workflow, /secret put/);

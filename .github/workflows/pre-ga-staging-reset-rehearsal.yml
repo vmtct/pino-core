@@ -157,20 +157,36 @@ jobs:
           [ "$(jq -r '.databaseId' <<<"$config_verdict")" = "$D1_DATABASE_ID" ]
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ]
 
+          d1_query() {
+            payload_path="$1"
+            output_path="$2"
+            curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/query" "${auth[@]}" --data-binary "@${payload_path}" > "${output_path}"
+            jq -e '.success == true and (.result | type == "array") and all(.result[]; .success == true)' "${output_path}" >/dev/null
+          }
+
+          jq -n --arg sql "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' ORDER BY type,name" '{sql:$sql}' > "$RUNNER_TEMP/pre-wipe-schema-query.json"
+          d1_query "$RUNNER_TEMP/pre-wipe-schema-query.json" "$RUNNER_TEMP/pre-wipe-schema.json"
+          npx tsx ops/pre-ga-reset.ts plan-wipe "$RUNNER_TEMP/pre-wipe-schema.json" > "$RUNNER_TEMP/pre-ga-wipe-query.json"
+
           mutating=1
-          npx tsx ops/pre-ga-reset.ts wipe staging > "$RUNNER_TEMP/pre-ga-wipe.json"
-          npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name" --json > "$RUNNER_TEMP/post-wipe-schema.json"
-          jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-wipe-schema.json" >/dev/null
+          d1_query "$RUNNER_TEMP/pre-ga-wipe-query.json" "$RUNNER_TEMP/pre-ga-wipe-result.json"
+          jq -n --arg sql "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name" '{sql:$sql}' > "$RUNNER_TEMP/post-wipe-query.json"
+          d1_query "$RUNNER_TEMP/post-wipe-query.json" "$RUNNER_TEMP/post-wipe-schema.json"
+          jq -e '[.result[]?.results[]?] | length == 0' "$RUNNER_TEMP/post-wipe-schema.json" >/dev/null
 
           npx wrangler d1 migrations apply "$D1_DATABASE_NAME" --env staging --remote
-          npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/post-reset-ledger.json"
+          jq -n --arg sql "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" '{sql:$sql}' > "$RUNNER_TEMP/post-reset-ledger-query.json"
+          d1_query "$RUNNER_TEMP/post-reset-ledger-query.json" "$RUNNER_TEMP/post-reset-ledger.json"
           node scripts/pre-ga-production-reset.mjs postflight-ledger "$RUNNER_TEMP/post-reset-ledger.json" >/dev/null
-          npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/post-reset-fk.json"
-          jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-reset-fk.json" >/dev/null
+          jq -n --arg sql "PRAGMA foreign_key_check" '{sql:$sql}' > "$RUNNER_TEMP/post-reset-fk-query.json"
+          d1_query "$RUNNER_TEMP/post-reset-fk-query.json" "$RUNNER_TEMP/post-reset-fk.json"
+          jq -e '[.result[]?.results[]?] | length == 0' "$RUNNER_TEMP/post-reset-fk.json" >/dev/null
 
-          npx tsx ops/pre-ga-reset.ts bootstrap-center staging > "$RUNNER_TEMP/pre-ga-center.json"
-          npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "SELECT center_key,display_name,time_zone,status FROM centers ORDER BY center_key" --json > "$RUNNER_TEMP/post-reset-centers.json"
-          jq -e '[.[] | (.results // .result[0].results // [])[]] as $rows | ($rows | length) == 1 and $rows[0].center_key == "can-tho" and $rows[0].display_name == "Cần Thơ" and $rows[0].time_zone == "Asia/Ho_Chi_Minh" and $rows[0].status == "active"' "$RUNNER_TEMP/post-reset-centers.json" >/dev/null
+          npx tsx ops/pre-ga-reset.ts plan-bootstrap-center > "$RUNNER_TEMP/pre-ga-center-query.json"
+          d1_query "$RUNNER_TEMP/pre-ga-center-query.json" "$RUNNER_TEMP/pre-ga-center-result.json"
+          jq -n --arg sql "SELECT center_key,display_name,time_zone,status FROM centers ORDER BY center_key" '{sql:$sql}' > "$RUNNER_TEMP/post-reset-centers-query.json"
+          d1_query "$RUNNER_TEMP/post-reset-centers-query.json" "$RUNNER_TEMP/post-reset-centers.json"
+          jq -e '[.result[]?.results[]?] as $rows | ($rows | length) == 1 and $rows[0].center_key == "can-tho" and $rows[0].display_name == "Cần Thơ" and $rows[0].time_zone == "Asia/Ho_Chi_Minh" and $rows[0].status == "active"' "$RUNNER_TEMP/post-reset-centers.json" >/dev/null
 
           final_main="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
           [ "$final_main" = "$CORE_SHA" ] || { echo "Main advanced during staging reset rehearsal" >&2; false; }
