@@ -1,0 +1,31 @@
+{
+  "schema": "PINO_FOUNDER_APPROVAL_SOURCE_V1",
+  "captured_at": "2026-09-08T02:43:31Z",
+  "repository": "vmtct/pino-core",
+  "issue": {
+    "id": "I_kwDOT3MJa88AAAABQDqmFQ",
+    "number": 600,
+    "title": "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release",
+    "body": "## Founder release decision — 2026-09-07\n\nProduction is explicitly **PRE_GA_RESETTABLE** until the Founder later declares production data durable.\n\nCurrent production data is disposable/mock. Release readiness must target the current canonical model, not preserve legacy pre-GA Staff/external-identity state across old migrations.\n\n### Governed reset release outcome\n\n1. Freeze exact merged release SHA/composition and successful exact-main CI.\n2. Capture a read-only D1 snapshot/backup reference for forensic/rollback evidence only.\n3. Reset/recreate the production D1 through a governed operator; no ad-hoc schema mutation.\n4. Apply the canonical migration chain from empty DB through latest migration.\n5. Bootstrap canonical Center + Founder.\n6. Bootstrap all required production secrets through the governed secret path (#591/equivalent), without exposing values.\n7. Seed only approved mock Staff required for verification, using the current local-auth model; do not restore legacy external identities.\n8. Deploy providers/authorities before consumers: Core → Team → Web.\n9. Verify authentication and critical workflows on the reset baseline.\n10. Record exact schema/runtime versions and declare the reset state the new production baseline.\n\n### Safety / boundary\n\n- Existing production must be snapshotted before reset.\n- Reset requires exact target environment + exact merged SHA + explicit Founder-confirmed operator execution.\n- PRE_PROD P0/P1 policy and fresh staging evidence still apply.\n- This decision supersedes the need to preserve old Team/Core/external-identity compatibility solely for the disposable pre-GA state.\n- It does not authorize an improvised `wrangler d1` reset or direct deploy.\n- `LIVE_DURABLE` begins only after a later explicit Founder declaration; from that point strict forward-only/compatibility requirements apply.\n\n### Critical path\n\n#591 merge → fresh exact-main staging verification on clean/current model → governed production reset → latest migrations/bootstrap/seed → Core → Team → Web → production verification.\n",
+    "createdAt": "2026-09-07T09:12:12Z",
+    "updatedAt": "2026-09-07T09:12:12Z",
+    "lastEditedAt": null,
+    "author": {
+      "login": "vmtct"
+    },
+    "editor": null,
+    "url": "https://github.com/vmtct/pino-core/issues/600",
+    "state": "OPEN"
+  },
+  "issue_integrity": {
+    "title_sha256": "c218ea0855827239b77c3971b6bbc25b3b8eac896d83067abfb7bf4f6cfc2a2d",
+    "body_sha256": "2fc2cc198cfdb1b70af6c3622ef134f077811cd79a9afd94c78edc38c0bcc687",
+    "edit_or_rename_events": [],
+    "never_edited_at_capture": true
+  },
+  "canonicalization": {
+    "approval_record_path": "docs/governance/approvals/plt-release-pre-ga-reset-founder-decision-2026-09-07.md",
+    "status": "PENDING_MERGE",
+    "note": "Exact merge provenance is intentionally not asserted before the evidence-only canonicalization PR merges; a follow-up evidence update must bind the merged PR and merge SHA."
+  }
+}
