@@ -72,25 +72,6 @@ jobs:
       - name: Install locked tooling
         run: npm ci --ignore-scripts
 
-      - name: Resolve canonical staging Founder identity
-        env:
-          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [ -n "${D1_READ_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_READ_TOKEN unavailable" >&2; exit 1; }
-          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${STAGING_D1_ID}/query"
-          sql="SELECT b.normalized_email FROM access_bootstrap_state b JOIN access_users u ON u.id=b.founder_user_id WHERE b.bootstrap_key='founder-v1' AND u.status='active' LIMIT 2;"
-          out="$RUNNER_TEMP/staging-founder-recovery-bootstrap.json"
-          code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -n --arg sql "$sql" '{sql:$sql}')")"
-          [ "$code" = "200" ] || { echo "Staging Founder bootstrap query returned HTTP ${code}" >&2; exit 1; }
-          jq -e '.success == true and (.result | length) == 1 and .result[0].success == true and (.result[0].results | length) == 1' "$out" >/dev/null || { echo "Canonical staging Founder bootstrap state is missing or ambiguous" >&2; exit 1; }
-          founder_email="$(jq -r '.result[0].results[0].normalized_email // empty' "$out")"
-          [[ "$founder_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "Canonical staging Founder email is invalid" >&2; exit 1; }
-          echo "::add-mask::$founder_email"
-          echo "STAGING_FOUNDER_EMAIL=$founder_email" >> "$GITHUB_ENV"
-          rm -f "$out"
-
       - name: Verify recovery credential custody
         env:
           STAGING_FOUNDER_RECOVERY_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
@@ -119,7 +100,7 @@ jobs:
           [ -n "$old_version" ] || { echo "Cannot resolve active staging Core version" >&2; exit 1; }
           echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
 
-      - name: Upload exact reviewed recovery base
+      - name: Upload and promote exact reviewed recovery base
         id: recovery_base
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -132,7 +113,42 @@ jobs:
           WRANGLER_OUTPUT_FILE_PATH="$upload" npx wrangler versions upload --env staging --tag "founder-recovery-base-${CORE_SHA:0:12}-${ISSUE_NUMBER}" --message "Founder recovery base ${CORE_SHA}" >/dev/null
           version_id="$(jq -r 'select(.type == "version-upload") | .version_id // empty' "$upload" | tail -1)"
           [ -n "$version_id" ] || { echo "Cannot resolve exact reviewed recovery base version" >&2; exit 1; }
+          details="$(npx wrangler versions view "$version_id" --env staging --json)"
+          for binding in STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD; do
+            jq -e --arg b "$binding" '[.resources.bindings[]?.name] | index($b) != null' <<<"$details" >/dev/null || { echo "Exact reviewed recovery base lost required binding: $binding" >&2; exit 1; }
+          done
           echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
+          echo "serving_changed=true" >> "$GITHUB_OUTPUT"
+          npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
+          current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
+          [ "$active" = "$version_id" ] || { echo "Exact reviewed recovery base is not active at 100%" >&2; exit 1; }
+
+      - name: Bootstrap and resolve canonical staging Founder identity
+        id: bootstrap
+        env:
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${D1_READ_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_READ_TOKEN unavailable" >&2; exit 1; }
+          payload="$(jq -n --arg email "pino-bootstrap-probe-${ISSUE_NUMBER}@invalid.invalid" --arg password "intentional-invalid-bootstrap-probe-${ISSUE_NUMBER}" '{email:$email,password:$password}')"
+          probe="$RUNNER_TEMP/staging-founder-bootstrap-probe.json"
+          code="$(curl -sS -o "$probe" -w '%{http_code}' -X POST "${TEAM_STAGING_URL}/api/staff-auth/login" -H 'content-type: application/json' --data "$payload")"
+          [ "$code" = "401" ] || { echo "Founder bootstrap probe returned unexpected HTTP ${code}" >&2; exit 1; }
+          rm -f "$probe"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${STAGING_D1_ID}/query"
+          sql="SELECT b.normalized_email FROM access_bootstrap_state b JOIN access_users u ON u.id=b.founder_user_id JOIN access_staff_password_credentials c ON c.user_id=b.founder_user_id WHERE b.bootstrap_key='founder-v1' AND u.status='active' LIMIT 2;"
+          out="$RUNNER_TEMP/staging-founder-recovery-bootstrap.json"
+          code="$(curl -sS -o "$out" -w '%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -n --arg sql "$sql" '{sql:$sql}')")"
+          [ "$code" = "200" ] || { echo "Staging Founder bootstrap query returned HTTP ${code}" >&2; exit 1; }
+          jq -e '.success == true and (.result | length) == 1 and .result[0].success == true and (.result[0].results | length) == 1' "$out" >/dev/null || { echo "Canonical staging Founder bootstrap state is missing or ambiguous" >&2; exit 1; }
+          founder_email="$(jq -r '.result[0].results[0].normalized_email // empty' "$out")"
+          [[ "$founder_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "Canonical staging Founder email is invalid" >&2; exit 1; }
+          echo "::add-mask::$founder_email"
+          echo "STAGING_FOUNDER_EMAIL=$founder_email" >> "$GITHUB_ENV"
+          echo "bootstrap_proven=true" >> "$GITHUB_OUTPUT"
+          rm -f "$out"
 
       - name: Materialize one-shot recovery binding and promote it
         id: recovery_version
@@ -219,7 +235,7 @@ jobs:
 
       - name: Roll back staging runtime on failure
         id: rollback
-        if: failure() && steps.recovery_version.outputs.serving_changed == 'true' && steps.preflight.outputs.old_version != ''
+        if: failure() && (steps.recovery_base.outputs.serving_changed == 'true' || steps.recovery_version.outputs.serving_changed == 'true') && steps.preflight.outputs.old_version != ''
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -235,4 +251,4 @@ jobs:
         shell: bash
         run: |
           set +e
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "STAGING_FOUNDER_AUTH_RECOVERY: FAIL_SAFE\n\nCore source: ${CORE_SHA:-unknown}\nRecovery proof completed: ${{ steps.prove.outputs.recovery_proven || 'false' }}\nPrior staging runtime restored: ${{ steps.rollback.outputs.restored || 'false' }}\n\nIf recovery proof completed before a later failure, the governed recovery password may already be the canonical staging Founder password; retry only with a new RECOVERY_REF after inspecting audit evidence. No production mutation was authorized."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "STAGING_FOUNDER_AUTH_RECOVERY: FAIL_SAFE\n\nCore source: ${CORE_SHA:-unknown}\nCanonical Founder bootstrap completed: ${{ steps.bootstrap.outputs.bootstrap_proven || 'false' }}\nRecovery proof completed: ${{ steps.prove.outputs.recovery_proven || 'false' }}\nPrior staging runtime restored: ${{ steps.rollback.outputs.restored || 'false' }}\n\nIf canonical Founder bootstrap completed before a later failure, that staging D1 bootstrap/password state remains even when the previous Worker version is restored. If recovery proof completed, the governed recovery password may already be the canonical staging Founder password. Retry only with a new RECOVERY_REF after inspecting audit evidence. No production mutation was authorized."

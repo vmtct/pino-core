@@ -90,6 +90,16 @@ test("Founder recovery operator is exact-main, staging-only, one-shot, and prove
   assert.match(text, /Recovery bindings still present after cleanup/);
   assert.match(text, /old_version/);
   assert.match(text, /versions upload --env staging.*Founder recovery base/);
+  assert.match(text, /Upload and promote exact reviewed recovery base/);
+  assert.match(text, /Exact reviewed recovery base lost required binding/);
+  assert.match(text, /Founder bootstrap probe returned unexpected HTTP/);
+  assert.match(text, /JOIN access_staff_password_credentials/);
+  assert.match(text, /steps\.recovery_base\.outputs\.serving_changed/);
+  assert.match(text, /bootstrap_proven=true/);
+  assert.match(text, /Canonical Founder bootstrap completed/);
+  assert.match(text, /staging D1 bootstrap\/password state remains/);
+  assert.ok(text.indexOf("Upload and promote exact reviewed recovery base") < text.indexOf("Bootstrap and resolve canonical staging Founder identity"));
+  assert.ok(text.indexOf("Bootstrap and resolve canonical staging Founder identity") < text.indexOf("Materialize one-shot recovery binding and promote it"));
   assert.match(text, /Staging latest version drifted after exact reviewed recovery-base upload/);
   assert.match(text, /Staging latest version drifted before recovery cleanup/);
   assert.match(text, /Staging latest version drifted during recovery cleanup/);
@@ -102,6 +112,9 @@ test("runbook defines retrievable Founder custody and bounded recovery proof", a
   assert.match(text, /authorized external custody/);
   assert.match(text, /staging-founder-auth-recovery\.yml/);
   assert.match(text, /exactly one `ACCESS_FOUNDER_PASSWORD_RECOVERED` audit event/);
+  assert.match(text, /clean PRE_GA reset/);
+  assert.match(text, /intentionally-invalid Team staging login/);
+  assert.match(text, /canonical runtime bootstrap path/);
   assert.match(text, /removes the recovery bindings from the active serving version/);
   assert.match(text, /never the password/);
 });
