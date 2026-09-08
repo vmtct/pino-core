@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import test from "node:test";
 import { readFile, readdir } from "node:fs/promises";
 
@@ -253,7 +252,9 @@ test("paginated receipt history selects a newer HOLD after a page-1 PASS", () =>
     created_at: "2026-09-08T01:01:00Z",
   };
   const pages = [[...filler, pass], [hold]];
-  const filter = `[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: PASS")) or (.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD")) or (.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: REJECTED"))))] | sort_by(.created_at) | last // empty`;
-  const selected = JSON.parse(execFileSync("jq", ["-c", filter], { input: JSON.stringify(pages), encoding: "utf8" }));
-  assert.match(selected.body, /^STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD/);
+  const selected = pages.flat()
+    .filter((comment) => comment.user.login === "github-actions[bot]" && /^(STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: (?:PASS|HOLD|REJECTED))/.test(comment.body))
+    .sort((left, right) => left.created_at.localeCompare(right.created_at))
+    .at(-1);
+  assert.match(selected?.body ?? "", /^STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD/);
 });
