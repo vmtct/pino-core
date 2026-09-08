@@ -25,6 +25,7 @@ jobs:
       ISSUE_BODY: ${{ github.event.issue.body }}
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
       CORE_STAGING_WORKER: pino-core-staging
+      TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
     steps:
       - name: Validate governed staging request
         id: gate
@@ -149,6 +150,10 @@ jobs:
           founder_sql="SELECT COUNT(*) c FROM access_bootstrap_state WHERE bootstrap_key='founder-v1';"
           founder_state="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -n --arg sql "$founder_sql" '{sql:$sql}')")"
           jq -e '.success == true and .result[0].success == true and (.result[0].results[0].c == 0) and ((.result[0].meta.rows_written // 0) == 0) and ((.result[0].meta.changes // 0) == 0)' <<<"$founder_state" >/dev/null || { echo "Staging Founder D1 state is not clean or read-only proof failed" >&2; exit 1; }
+          center_sql="SELECT id FROM centers WHERE center_key='can-tho' AND status='active';"
+          center_state="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -n --arg sql "$center_sql" '{sql:$sql}')")"
+          jq -e '.success == true and .result[0].success == true and (.result[0].results | length) == 1 and (.result[0].results[0].id | type == "string" and length == 36) and ((.result[0].meta.rows_written // 0) == 0) and ((.result[0].meta.changes // 0) == 0)' <<<"$center_state" >/dev/null || { echo "Canonical active staging Center is unavailable or read-only proof failed" >&2; exit 1; }
+          center_id="$(jq -r '.result[0].results[0].id' <<<"$center_state")"
           deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments" "${auth[@]}")"
           old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
           [ -n "$old_version" ] || { echo "Cannot resolve active staging Core version" >&2; exit 1; }
@@ -175,6 +180,7 @@ jobs:
           jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null || { echo "Staging Core workers.dev or previews are enabled" >&2; exit 1; }
           echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
           echo "latest_version=$latest_version" >> "$GITHUB_OUTPUT"
+          echo "center_id=$center_id" >> "$GITHUB_OUTPUT"
       - name: Upload and promote exact staging Core version
         id: deploy
         env:
@@ -217,6 +223,23 @@ jobs:
           [ "$active" = "$version_id" ] || { echo "Exact staging version is not active at 100%" >&2; exit 1; }
           live_main_postdeploy="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           [ "$live_main_postdeploy" = "$CORE_SHA" ] || { echo "Core main drifted during staging runtime promotion" >&2; exit 1; }
+      - name: Prove governed Center-agent source against active Core
+        env:
+          CENTER_AGENT_SOURCE: ${{ secrets.PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CENTER_AGENT_SOURCE:-}" ] || { echo "Governed staging Center-agent source unavailable" >&2; exit 1; }
+          center_id="${{ steps.preflight.outputs.center_id }}"
+          [[ "$center_id" =~ ^[0-9a-f-]{36}$ ]] || { echo "Canonical staging Center ID unavailable" >&2; exit 1; }
+          body="$RUNNER_TEMP/center-network-heartbeat.json"
+          rm -f "$body"
+          payload="$(jq -n --arg centerId "$center_id" '{centerId:$centerId}')"
+          code="$(curl -sS -o "$body" -w '%{http_code}' -X POST "${TEAM_STAGING_URL}/api/workforce-center-network/heartbeat" -H "Authorization: Bearer ${CENTER_AGENT_SOURCE}" -H 'content-type: application/json' --data "$payload")"
+          [ "$code" = "200" ] || { echo "Governed Center-agent source was rejected by active staging Core" >&2; exit 1; }
+          jq -e --arg centerId "$center_id" '.data.centerId == $centerId and .data.status == "ACTIVE" and (.data.observedAt | type == "string" and length > 0)' "$body" >/dev/null || { echo "Center-agent source proof returned invalid heartbeat evidence" >&2; exit 1; }
+          rm -f "$body"
+
       - name: Bootstrap Founder and synthetic Staff for runtime evidence
         env:
           STAGING_TEAM_AUTH_FILE: ${{ runner.temp }}/workforce-staging-team-auth.json
@@ -254,7 +277,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS\n\nCore source: ${CORE_SHA}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nFounder bootstrap receipt: #${{ steps.gate.outputs.founder_issue_number }}\nCenter runtime-secret receipt: #${{ steps.gate.outputs.runtime_issue_number }}\nFounder clean-reset bootstrap + synthetic Staff local auth + Open Studio context/listing/operations/policy: PASS\nNo migration was applied by this workflow. Production Worker, production D1, routes/domains and production Access were not changed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS\n\nCore source: ${CORE_SHA}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nFounder bootstrap receipt: #${{ steps.gate.outputs.founder_issue_number }}\nCenter runtime-secret receipt: #${{ steps.gate.outputs.runtime_issue_number }}\nCenter-agent governed source authentication: PASS\nFounder clean-reset bootstrap + synthetic Staff local auth + Open Studio context/listing/operations/policy: PASS\nNo migration was applied by this workflow. Production Worker, production D1, routes/domains and production Access were not changed."
 
       - name: Roll back staging runtime on failure
         id: rollback
@@ -286,4 +309,4 @@ jobs:
         shell: bash
         run: |
           set +e
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE\n\nCore source: ${CORE_SHA:-unknown}\nStaging runtime changed before failure: ${{ steps.deploy.outputs.serving_changed || 'false' }}.\nPrior staging runtime restored: ${{ steps.rollback.outputs.restored || 'false' }}.\nThe runtime probe may have created staging-only Founder/Staff evidence rows before failure; perform a fresh governed PRE_GA staging reset before retry.\nNo migration was applied. Production Worker, production D1, routes/domains and production Access were not authorized or changed." || true
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE\n\nCore source: ${CORE_SHA:-unknown}\nStaging runtime changed before failure: ${{ steps.deploy.outputs.serving_changed || 'false' }}.\nPrior staging runtime restored: ${{ steps.rollback.outputs.restored || 'false' }}.\nThe runtime evidence may have written a staging-only Center heartbeat and/or Founder/Staff evidence rows before failure; perform a fresh governed PRE_GA staging reset before retry.\nNo migration was applied. Production Worker, production D1, routes/domains and production Access were not authorized or changed." || true

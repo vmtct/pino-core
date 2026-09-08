@@ -225,6 +225,16 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.ok(workflow.indexOf('Core main drifted before staging runtime promotion') < workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
   assert.ok(workflow.indexOf('Core main drifted during staging runtime promotion') > workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
   assert.match(workflow, /secrets\.PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN/);
+  assert.match(workflow, /TEAM_STAGING_URL: https:\/\/pino-team-os-staging\.minhtri-van42\.workers\.dev/);
+  assert.match(workflow, /SELECT id FROM centers WHERE center_key='can-tho' AND status='active'/);
+  assert.match(workflow, /echo "center_id=\$center_id" >> "\$GITHUB_OUTPUT"/);
+  assert.match(workflow, /Prove governed Center-agent source against active Core/);
+  assert.match(workflow, /api\/workforce-center-network\/heartbeat/);
+  assert.match(workflow, /Authorization: Bearer \${CENTER_AGENT_SOURCE}/);
+  assert.match(workflow, /Governed Center-agent source was rejected by active staging Core/);
+  assert.match(workflow, /Center-agent governed source authentication: PASS/);
+  assert.match(workflow, /\.data\.centerId == \$centerId and \.data\.status == "ACTIVE"/);
+  assert.match(workflow, /staging-only Center heartbeat and\/or Founder\/Staff evidence rows/);
   assert.doesNotMatch(workflow, /secrets\.PINO_STAGING_STAFF_EMAIL|secrets\.PINO_STAGING_STAFF_PASSWORD/);
   assert.match(workflow, /PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN/);
   assert.match(workflow, /vitest\.workforce-onboarding-staging\.config\.ts/);
