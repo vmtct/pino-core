@@ -44,8 +44,8 @@ const platform=await getPlatformProxy<ProbeEnv>({configPath:"ops/wrangler.workfo
 try{
   const {DB:db,STAFF_REGISTRATION:registration,BO_ACCESS:bo,STAFF_PASSWORD:passwords,STAFF_PIN:pins,WORKFORCE:workforce}=platform.env;
   assert(db&&registration&&bo&&passwords&&pins&&workforce,"STAGING_BINDING_UNAVAILABLE");
+  const founder=await founderPrincipal(db,passwords);
   await ensurePermissionRegistry(db,context);
-  const founder=await founderPrincipal(db);
   const access=new AccessService(db);
   const bootstrapRegistration=new StaffRegistrationService(db);
   await bootstrapRegistration.setIntakeEnabled(context,founder,true);
@@ -90,9 +90,13 @@ try{
   console.log(JSON.stringify({status:"PASS",managerLogin:true,staffMemberId:staffLogin.staffMemberId,userId:staffLogin.userId,authentication:"LOCAL_PASSWORD",pinConfigured:true,registrationRequestId:requestId,managerRole:MANAGER_ROLE_KEY,selfRole:SELF_ROLE_KEY}));
 }finally{await platform.dispose();}
 
-async function founderPrincipal(db:D1Database):Promise<AccessPrincipal>{
+async function founderPrincipal(db:D1Database,passwords:ProbeEnv["STAFF_PASSWORD"]):Promise<AccessPrincipal>{
+  const email=requiredEmail(process.env.PINO_STAGING_FOUNDER_EMAIL);
+  const password=requiredPassword(process.env.PINO_STAGING_FOUNDER_PASSWORD);
+  const login=await passwords.login({email,password});
+  assert(login.staffMemberId===null,"STAGING_FOUNDER_BOOTSTRAP_STAFF_LINK_INVALID");
   const row=await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
-  assert(row,"STAGING_FOUNDER_BOOTSTRAP_MISSING");
+  assert(row&&login.userId===row.founder_user_id&&login.email===row.normalized_email&&row.normalized_email===email,"STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT");
   return{userId:parseCanonicalId<"access_user">(row.founder_user_id),staffMemberId:null,externalProvider:"local_password",externalSubject:`local-password:${row.founder_user_id}`,email:row.normalized_email};
 }
 
@@ -139,6 +143,8 @@ function requireWorkforceData(response:WorkforceResponse,status:number,code:stri
 function requirePinData(response:StaffPinResponse,status:number,code:string){assert(response.status===status,`${code}_${response.status}`);return record(record(response.body).data);}
 function record(value:unknown):Record<string,unknown>{assert(value!==null&&typeof value==="object"&&!Array.isArray(value),"EXPECTED_OBJECT");return value as Record<string,unknown>;}
 function canonicalString(value:unknown,code:string){assert(typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value),code);return value;}
+function requiredEmail(value:string|undefined){const normalized=value?.trim().toLowerCase()??"";assert(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized),"STAGING_FOUNDER_EMAIL_SOURCE_INVALID");return normalized;}
+function requiredPassword(value:string|undefined){const password=value??"";assert(password.length>=10&&password.length<=128,"STAGING_FOUNDER_PASSWORD_SOURCE_INVALID");return password;}
 function requiredSha(value:string|undefined){const normalized=value?.trim().toLowerCase()??"";assert(/^[0-9a-f]{40}$/.test(normalized),"CORE_SHA_INVALID");return normalized;}
 function requiredRunKey(id:string|undefined,attempt:string|undefined){const a=id?.trim()??"",b=attempt?.trim()??"";assert(/^\d{1,20}$/.test(a)&&/^[1-9]\d{0,5}$/.test(b),"GITHUB_RUN_KEY_INVALID");return`${a}-${b}`;}
 function requiredAuthFile(value:string|undefined,runnerTemp:string|undefined){const root=(runnerTemp?.trim()??"").replace(/\/$/,"");const path=value?.trim()??"";assert(root&&path===`${root}/workforce-staging-team-auth.json`,"STAGING_TEAM_AUTH_FILE_INVALID");return path;}
