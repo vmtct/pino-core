@@ -186,8 +186,8 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   const founderBootstrap = await readFile(".github/workflows/staging-founder-auth-secret-bootstrap.yml", "utf8");
   const runtimeBootstrap = await readFile(".github/workflows/staging-runtime-secret-bootstrap.yml", "utf8");
   const probe = await readFile("ops/workforce-onboarding-staging-probe.ts", "utf8");
-  assert.match(founderBootstrap, /run-name: Staging Founder auth bootstrap #\$\{\{ github\.event\.issue\.number \}\} @ \$\{\{ github\.sha \}\}/);
-  assert.match(runtimeBootstrap, /run-name: Staging runtime secret bootstrap #\$\{\{ github\.event\.issue\.number \}\} @ \$\{\{ github\.sha \}\}/);
+  assert.match(founderBootstrap, /run-name: 'Staging Founder auth bootstrap #\$\{\{ github\.event\.issue\.number \}\} @ \$\{\{ github\.sha \}\}'/);
+  assert.match(runtimeBootstrap, /run-name: 'Staging runtime secret bootstrap #\$\{\{ github\.event\.issue\.number \}\} @ \$\{\{ github\.sha \}\}'/);
   assert.match(founderBootstrap, /Workflow run: \${GITHUB_RUN_ID}/);
   assert.match(runtimeBootstrap, /Workflow run: \${GITHUB_RUN_ID}/);
   assert.match(workflow, /secrets\.PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
