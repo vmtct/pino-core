@@ -36,6 +36,9 @@ jobs:
             gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_RESET: **REJECTED**\n\n$1\n\nNo production mutation was attempted."
             exit 1
           }
+          [ "${GITHUB_RUN_ATTEMPT}" = "1" ] || reject "Successful production reset authorizations are one-shot and cannot be re-run."
+          reset_comments="$(gh api --paginate "/repos/${repo}/issues/${ISSUE_NUMBER}/comments?per_page=100" --jq '.[]' | jq -s '.')" || reject "Cannot resolve reset execution receipts."
+          jq -e '[.[] | select(((.body // "") | contains("PRE_GA_PRODUCTION_RESET: **PASS**")))] | length == 0' <<<"$reset_comments" >/dev/null || reject "This reset authorization already has a terminal PASS receipt and cannot execute again."
           mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
           mapfile -t env_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^TARGET_ENVIRONMENT:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p')
           mapfile -t db_name_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^D1_DATABASE_NAME:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p')
@@ -171,6 +174,8 @@ jobs:
           grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
           decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
+          reset_comments="$(gh api --paginate "/repos/${repo}/issues/${ISSUE_NUMBER}/comments?per_page=100" --jq '.[]' | jq -s '.')"
+          jq -e '[.[] | select(((.body // "") | contains("PRE_GA_PRODUCTION_RESET: **PASS**")))] | length == 0' <<<"$reset_comments" >/dev/null
           config_verdict="$(node scripts/pre-ga-production-reset.mjs verify-config production)"
           [ "$(jq -r '.databaseName' <<<"$config_verdict")" = "$D1_DATABASE_NAME" ]
           [ "$(jq -r '.databaseId' <<<"$config_verdict")" = "$D1_DATABASE_ID" ]

@@ -110,6 +110,9 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /disposable\/mock/);
   assert.match(workflow, /issues\/600\/comments\?per_page=100/);
   assert.ok((workflow.match(/Production is explicitly \*\*LIVE_DURABLE\*\*/g) ?? []).length >= 2);
+  assert.match(workflow, /GITHUB_RUN_ATTEMPT/);
+  assert.match(workflow, /issues\/\$\{ISSUE_NUMBER\}\/comments\?per_page=100/);
+  assert.ok((workflow.match(/contains\("PRE_GA_PRODUCTION_RESET: \*\*PASS\*\*"\)/g) ?? []).length >= 2);
   assert.match(workflow, /actions\/workflows\/ci\.yml\/runs/);
   assert.match(workflow, /merge_commit_sha/);
   assert.match(workflow, /pre-ga-staging-reset-rehearsal\.yml/);
