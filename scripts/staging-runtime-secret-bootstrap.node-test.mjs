@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { readFile } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 
 const workflowPath = ".github/workflows/staging-runtime-secret-bootstrap.yml";
 
@@ -17,16 +17,31 @@ test("staging runtime secret bootstrap is exact-main and explicit-confirm gated"
   assert.match(text, /merge_commit_sha/);
 });
 
-test("staging runtime secret bootstrap is create-if-absent for all three bindings", async () => {
+test("staging runtime secret bootstrap requires an explicit unique allowlisted target subset", async () => {
   const text = await source();
+  assert.match(text, /SECRET:/);
+  assert.match(text, /Every SECRET line must contain exactly one uppercase allowlisted name/);
+  assert.match(text, /SECRET lines must be unique/);
+  assert.match(text, /Unsupported staging runtime secret target/);
+  assert.match(text, /target_pii/);
+  assert.match(text, /target_hmac/);
+  assert.match(text, /target_center/);
   for (const name of ["STAFF_REGISTRATION_PII_KEY", "PRACTICE_PUBLICATION_HMAC_KEY_V1", "CENTER_NETWORK_AGENT_TOKEN"]) {
     assert.match(text, new RegExp(name));
-    assert.match(text, new RegExp(`versions secret put ${name} --env staging`));
   }
+  assert.match(text, /versions secret bulk "\$file" --env staging/);
   assert.match(text, /openssl rand -hex 32/);
-  assert.doesNotMatch(text, /versions secret put .*--env production/);
+  assert.doesNotMatch(text, /versions secret (?:put|bulk).*--env production/);
 });
 
+test("unrequested staging secrets are neither required nor mutated", async () => {
+  const text = await source();
+  assert.match(text, /steps\.gate\.outputs\.target_pii/);
+  assert.match(text, /steps\.gate\.outputs\.target_hmac/);
+  assert.match(text, /steps\.gate\.outputs\.target_center/);
+  assert.match(text, /NOT_REQUESTED/);
+  assert.match(text, /Unrequested secret bindings were neither required nor mutated/);
+});
 
 test("create-if-absent state is read from the latest uploaded version for retry safety", async () => {
   const text = await source();
@@ -42,8 +57,10 @@ test("Center token comes from the governed consumer source secret", async () => 
   const text = await source();
   assert.match(text, /secrets\.PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN/);
   assert.match(text, /CENTER_AGENT_SOURCE/);
+  assert.match(text, /source secret is required for a missing requested Center token/);
   assert.match(text, /Center agent source secret unavailable/);
-  assert.doesNotMatch(text, /openssl rand[^\n]*CENTER_NETWORK_AGENT_TOKEN/);
+  assert.match(text, /CENTER_NETWORK_AGENT_TOKEN:\$v/);
+  assert.doesNotMatch(text, /add_generated CENTER_NETWORK_AGENT_TOKEN/);
 });
 
 test("bootstrap proves staging deployment and ingress perimeter remain unchanged", async () => {
@@ -64,6 +81,40 @@ test("runbook records non-leaking Center-agent handoff and no implicit rotation"
   assert.match(text, /protected local environment store/);
   assert.match(text, /GitHub Actions source secret `PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN`/);
   assert.match(text, /through stdin without printing it/);
+  assert.match(text, /Requests that target only unrelated allowlisted secrets do not require Center-agent custody/);
+});
+
+test("all repo-native pino-core-staging Worker mutators share one GitHub concurrency group", async () => {
+  const workflowDir = ".github/workflows";
+  const names = (await readdir(workflowDir)).filter((name) => name.endsWith(".yml"));
+  const mutatorPattern = /(?:npm run deploy:staging|(?:npx\s+)?wrangler\s+deploy[^\n]*--env\s+staging|(?:npx\s+)?wrangler\s+versions\s+(?:deploy|secret\s+(?:put|bulk|delete))[^\n]*--env\s+staging)/;
+  const mutators = [];
+  for (const name of names) {
+    const path = `${workflowDir}/${name}`;
+    const text = await readFile(path, "utf8");
+    if (!mutatorPattern.test(text)) continue;
+    mutators.push(name);
+    assert.match(text, /concurrency:\s*\n\s*group: pino-core-staging-worker-mutation\s*\n\s*cancel-in-progress: false/, `${name} must share the staging Worker mutation lock`);
+  }
+  assert.deepEqual(mutators.sort(), [
+    "open-studio-core-staging-deploy.yml",
+    "pinoria-wish-release-phase-staging-evidence.yml",
+    "staging-founder-auth-recovery.yml",
+    "staging-founder-auth-secret-bootstrap.yml",
+    "staging-runtime-secret-bootstrap.yml",
+    "staging-staff-password-secret-bootstrap.yml",
+    "staging-staff-pin-secret-bootstrap.yml",
+    "workforce-onboarding-staging-verify.yml",
+  ]);
+});
+
+test("runtime secret mutation revalidates exact main and exact version chain", async () => {
+  const text = await source();
+  assert.match(text, /Core main drifted before staging runtime secret mutation/);
+  assert.match(text, /Staging latest version drifted before runtime secret mutation/);
+  assert.match(text, /Staging latest version drifted during runtime secret materialization/);
+  assert.match(text, /Staging latest version drifted after scoped runtime secret materialization/);
+  assert.match(text, /Core main drifted during scoped staging runtime secret bootstrap/);
 });
 
 test("Founder bootstrap uses governed recoverable custody instead of discarded random password", async () => {

@@ -11,7 +11,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: staging-founder-auth-recovery
+  group: pino-core-staging-worker-mutation
   cancel-in-progress: false
 
 jobs:
