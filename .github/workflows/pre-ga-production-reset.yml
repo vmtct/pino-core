@@ -74,6 +74,8 @@ jobs:
           decision_body="$(jq -r '.body // ""' <<<"$decision")"
           grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body" || reject "Founder lifecycle decision no longer declares PRE_GA_RESETTABLE."
           grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body" || reject "Founder lifecycle decision no longer declares current production disposable/mock."
+          decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')" || reject "Cannot resolve Founder lifecycle decision comments."
+          jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || reject "Founder lifecycle decision has been superseded by LIVE_DURABLE."
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
           echo "d1_id=$d1_id" >> "$GITHUB_OUTPUT"
           echo "staging_run_id=$staging_run_id" >> "$GITHUB_OUTPUT"
@@ -167,6 +169,8 @@ jobs:
           decision_body="$(jq -r '.body // ""' <<<"$decision")"
           grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body"
           grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
+          decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
+          jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
           config_verdict="$(node scripts/pre-ga-production-reset.mjs verify-config production)"
           [ "$(jq -r '.databaseName' <<<"$config_verdict")" = "$D1_DATABASE_NAME" ]
           [ "$(jq -r '.databaseId' <<<"$config_verdict")" = "$D1_DATABASE_ID" ]

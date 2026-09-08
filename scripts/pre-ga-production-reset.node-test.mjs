@@ -14,6 +14,7 @@ const migration0060WorkflowPath = ".github/workflows/core-production-migrations-
 const migration0078WorkflowPath = ".github/workflows/core-production-migration-0078.yml";
 const coreProductionReleaseWorkflowPath = ".github/workflows/core-production-release.yml";
 const productionSecretBootstrapWorkflowPath = ".github/workflows/production-runtime-secret-bootstrap.yml";
+const week36ReconciliationWorkflowPath = ".github/workflows/prod-week36-off-reconciliation.yml";
 const operator = fs.readFileSync("ops/pre-ga-reset.ts", "utf8");
 const resetConfig = JSON.parse(fs.readFileSync("ops/wrangler.pre-ga-production-reset.jsonc", "utf8"));
 const stagingResetConfig = JSON.parse(fs.readFileSync("ops/wrangler.pre-ga-staging-reset.jsonc", "utf8"));
@@ -107,6 +108,8 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /issues\/600/);
   assert.match(workflow, /PRE_GA_RESETTABLE/);
   assert.match(workflow, /disposable\/mock/);
+  assert.match(workflow, /issues\/600\/comments\?per_page=100/);
+  assert.ok((workflow.match(/Production is explicitly \*\*LIVE_DURABLE\*\*/g) ?? []).length >= 2);
   assert.match(workflow, /actions\/workflows\/ci\.yml\/runs/);
   assert.match(workflow, /merge_commit_sha/);
   assert.match(workflow, /pre-ga-staging-reset-rehearsal\.yml/);
@@ -120,10 +123,10 @@ test("workflow requires one exact Founder reset authorization and live #600 life
 });
 
 test("production mutation workflows share one serialization lock", () => {
-  for (const path of [workflowPath, migration0060WorkflowPath, migration0078WorkflowPath, coreProductionReleaseWorkflowPath, productionSecretBootstrapWorkflowPath]) {
+  for (const path of [workflowPath, migration0060WorkflowPath, migration0078WorkflowPath, coreProductionReleaseWorkflowPath, productionSecretBootstrapWorkflowPath, week36ReconciliationWorkflowPath]) {
     const workflow = fs.readFileSync(path, "utf8");
     assert.match(workflow, /group: pino-core-production/);
-    assert.doesNotMatch(workflow, /pino-core-production-d1-migrations|pino-core-pre-ga-production-reset/);
+    assert.doesNotMatch(workflow, /pino-core-production-d1-migrations|pino-core-pre-ga-production-reset|prod-week36-off-reconciliation/);
     assert.match(workflow, /cancel-in-progress: false/);
   }
 });
