@@ -85,6 +85,7 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CORE_SHA"
           test -z "$(git status --porcelain)"
           npm ci
+          npm run types
           node scripts/pre-ga-production-reset.mjs verify-files migrations
           config_verdict="$(node scripts/pre-ga-production-reset.mjs verify-config staging)"
           [ "$(jq -r '.databaseName' <<<"$config_verdict")" = "$D1_DATABASE_NAME" ]

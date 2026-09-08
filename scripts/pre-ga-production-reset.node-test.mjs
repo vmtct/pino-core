@@ -125,6 +125,16 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /\.name == "deploy" and \.conclusion == "success"/);
 });
 
+test("reset workflows generate Cloudflare types before typecheck on clean runners", () => {
+  for (const path of [stagingWorkflowPath, workflowPath]) {
+    const workflow = fs.readFileSync(path, "utf8");
+    const ciAt = workflow.indexOf("npm ci");
+    const typesAt = workflow.indexOf("npm run types");
+    const typecheckAt = workflow.indexOf("npm run typecheck");
+    assert.ok(ciAt >= 0 && typesAt > ciAt && typecheckAt > typesAt, `${path} must generate Cloudflare types before typecheck`);
+  }
+});
+
 test("production mutation workflows share one serialization lock", () => {
   for (const path of [workflowPath, migration0060WorkflowPath, migration0078WorkflowPath, coreProductionReleaseWorkflowPath, productionSecretBootstrapWorkflowPath, week36ReconciliationWorkflowPath]) {
     const workflow = fs.readFileSync(path, "utf8");
