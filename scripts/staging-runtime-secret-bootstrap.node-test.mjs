@@ -122,6 +122,29 @@ test("runtime secret mutation revalidates exact main and exact version chain", a
   assert.match(text, /Core main drifted during scoped staging runtime secret bootstrap/);
 });
 
+test("workforce staging revalidates exact main at every write-capable environment boundary", async () => {
+  const text = await readFile(".github/workflows/workforce-onboarding-staging-verify.yml", "utf8");
+  const guards = [
+    "Core main drifted before staging migration mutation",
+    "Core main drifted before staging Worker version upload",
+    "Core main drifted before staging Worker promotion",
+    "Core main drifted after staging Worker promotion",
+    "Core main drifted before staging workforce onboarding probe",
+    "Core main drifted before staging TOS Access reconcile",
+    "Core main drifted before staging Team workforce E2E",
+    "Core main drifted before staging workforce PASS",
+  ];
+  for (const guard of guards) assert.match(text, new RegExp(guard));
+  assert.ok(text.indexOf(guards[0]) < text.indexOf("npx wrangler d1 migrations apply pino-core-staging"));
+  assert.ok(text.indexOf(guards[1]) < text.indexOf("npx wrangler versions upload"));
+  assert.ok(text.indexOf(guards[2]) < text.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
+  assert.ok(text.indexOf("Exact staging version is not active at 100%") < text.indexOf(guards[3]));
+  assert.ok(text.indexOf(guards[4]) < text.indexOf("ops/vitest.workforce-onboarding-staging.config.ts"));
+  assert.ok(text.indexOf(guards[5]) < text.indexOf("ops/vitest.workforce-tos-staging-access.config.ts"));
+  assert.ok(text.indexOf(guards[6]) < text.indexOf("/api/staff-auth/login"));
+  assert.ok(text.indexOf(guards[7]) < text.indexOf("WORKFORCE_ONBOARDING_STAGING_VERIFY: PASS"));
+});
+
 test("Founder bootstrap uses governed recoverable custody instead of discarded random password", async () => {
   const text = await readFile(".github/workflows/staging-founder-auth-secret-bootstrap.yml", "utf8");
   assert.match(text, /secrets\.STAGING_FOUNDER_RECOVERY_PASSWORD/);

@@ -123,6 +123,8 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_WRITE_TOKEN unavailable" >&2; exit 1; }
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before staging migration mutation" >&2; exit 1; }
           npx wrangler d1 migrations apply pino-core-staging --env staging --remote
 
       - name: Upload and promote exact staging Core version
@@ -133,6 +135,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before staging Worker version upload" >&2; exit 1; }
           upload="$RUNNER_TEMP/staging-version-upload.ndjson"
           rm -f "$upload"
           WRANGLER_OUTPUT_FILE_PATH="$upload" npx wrangler versions upload --env staging --tag "workforce-onboarding-staging-${SHORT_SHA}" --message "Workforce onboarding staging ${CORE_SHA}" >/dev/null
@@ -143,11 +147,15 @@ jobs:
           for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN; do
             jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$detail" >/dev/null || { echo "Uploaded staging version lost binding: $binding" >&2; exit 1; }
           done
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before staging Worker promotion" >&2; exit 1; }
           echo "serving_changed=true" >> "$GITHUB_OUTPUT"
           npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
           current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
           [ "$active" = "$version_id" ] || { echo "Exact staging version is not active at 100%" >&2; exit 1; }
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted after staging Worker promotion" >&2; exit 1; }
 
       - name: Run private BO staging probe
         env:
@@ -159,6 +167,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before staging workforce onboarding probe" >&2; exit 1; }
           rm -f "$STAGING_TEAM_AUTH_FILE"
           CORE_SHA="$CORE_SHA" npx vitest run --config ops/vitest.workforce-onboarding-staging.config.ts
           [ -s "$STAGING_TEAM_AUTH_FILE" ] || { echo "Staging Staff auth handoff missing" >&2; exit 1; }
@@ -170,6 +180,8 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before staging TOS Access reconcile" >&2; exit 1; }
           npx vitest run --config ops/vitest.workforce-tos-staging-access.config.ts
 
       - name: Verify Team staging Workforce self-service reads
@@ -177,6 +189,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before staging Team workforce E2E" >&2; exit 1; }
           auth_file="$RUNNER_TEMP/workforce-staging-team-auth.json"
           cookie="$RUNNER_TEMP/pino-workforce-staff-cookie.txt"
           trap 'rm -f "$auth_file" "$cookie"' EXIT
@@ -217,6 +231,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before staging workforce PASS" >&2; exit 1; }
           body="WORKFORCE_ONBOARDING_STAGING_VERIFY: PASS\n\nCore source: ${CORE_SHA}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nPending D1 migrations checked/applied to staging only.\nManager authentication: local password session.\nPublic staff registration intake: PASS.\nPending review queue + Manager approval + exact replay: PASS.\nApproved Staff authentication: LOCAL_PASSWORD / PROVISIONED_PASSWORD_READY.\nNo external identity is created by approval.\nFirst-time Staff PIN configuration + shared-device PIN login: PASS.\nWorkforce self-service context/profile through password session: PASS.\nTOS self-service Access reconcile: PASS (exact SELF_STAFF_ONLY permission set; GLOBAL assignment).\nTeam staging Workforce reads: context/profile/timekeeping-current PASS for Staff ${{ steps.tos_e2e.outputs.staff_member_id }}.\nworkers.dev / previews: disabled.\nCustom domains: none.\n\nNo PIN, password, or session token was printed. No production Worker, production D1, production route/domain, production Access policy, or real production Staff was changed."
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$body"
 
