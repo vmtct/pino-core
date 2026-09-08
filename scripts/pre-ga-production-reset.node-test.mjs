@@ -16,6 +16,7 @@ const coreProductionReleaseWorkflowPath = ".github/workflows/core-production-rel
 const productionSecretBootstrapWorkflowPath = ".github/workflows/production-runtime-secret-bootstrap.yml";
 const week36ReconciliationWorkflowPath = ".github/workflows/prod-week36-off-reconciliation.yml";
 const operator = fs.readFileSync("ops/pre-ga-reset.ts", "utf8");
+const restAdapter = fs.readFileSync("ops/d1-rest-database.ts", "utf8");
 const resetConfig = JSON.parse(fs.readFileSync("ops/wrangler.pre-ga-production-reset.jsonc", "utf8"));
 const stagingResetConfig = JSON.parse(fs.readFileSync("ops/wrangler.pre-ga-staging-reset.jsonc", "utf8"));
 const canonicalConfig = JSON.parse(fs.readFileSync("wrangler.jsonc", "utf8"));
@@ -66,16 +67,23 @@ test("reset-only config must match canonical staging D1 exactly", () => {
   assert.equal(verdict.databaseId, "a1eb92f1-66b8-4f03-a01b-73dfec1480f4");
 });
 
-test("operator uses isolated exact-environment D1 bindings and atomic batch wipe", () => {
+test("operator uses exact-target D1 REST and atomic batch wipe without Worker remote sessions", () => {
   assert.match(operator, /wrangler\.pre-ga-staging-reset\.jsonc/);
   assert.match(operator, /wrangler\.pre-ga-production-reset\.jsonc/);
-  assert.match(operator, /remoteBindings:\s*true/);
+  assert.match(operator, /createD1RestDatabase/);
+  assert.doesNotMatch(operator, /getPlatformProxy|remoteBindings/);
   assert.match(operator, /db\.batch\(statements\.map/);
+  assert.match(operator, /PRE_GA_RESET_DATABASE_NAME_MISMATCH/);
+  assert.match(operator, /PRE_GA_RESET_DATABASE_ID_MISMATCH/);
   assert.match(operator, /PRAGMA defer_foreign_keys = on/);
   assert.match(operator, /DROP VIEW IF EXISTS/);
   assert.match(operator, /DROP TABLE IF EXISTS/);
   assert.match(operator, /PRE_GA_RESET_MIGRATION_LEDGER_MISSING/);
   assert.match(operator, /PRE_GA_RESET_SCHEMA_NOT_EMPTY/);
+  assert.match(restAdapter, /api\.cloudflare\.com\/client\/v4\/accounts/);
+  assert.match(restAdapter, /\/d1\/database\/.*\/query/);
+  assert.match(restAdapter, /Authorization/);
+  assert.match(restAdapter, /batch/);
   assert.doesNotMatch(operator, /secret put|versions deploy|wrangler deploy/);
 });
 
