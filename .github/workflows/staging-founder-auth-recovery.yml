@@ -113,6 +113,8 @@ jobs:
           WRANGLER_OUTPUT_FILE_PATH="$upload" npx wrangler versions upload --env staging --tag "founder-recovery-base-${CORE_SHA:0:12}-${ISSUE_NUMBER}" --message "Founder recovery base ${CORE_SHA}" >/dev/null
           version_id="$(jq -r 'select(.type == "version-upload") | .version_id // empty' "$upload" | tail -1)"
           [ -n "$version_id" ] || { echo "Cannot resolve exact reviewed recovery base version" >&2; exit 1; }
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before recovery base promotion" >&2; exit 1; }
           details="$(npx wrangler versions view "$version_id" --env staging --json)"
           for binding in STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD; do
             jq -e --arg b "$binding" '[.resources.bindings[]?.name] | index($b) != null' <<<"$details" >/dev/null || { echo "Exact reviewed recovery base lost required binding: $binding" >&2; exit 1; }
@@ -159,6 +161,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before recovery materialization" >&2; exit 1; }
           versions="$(npx wrangler versions list --env staging --json)"
           latest="$(jq -r 'sort_by(.created_on) | last | .id // empty' <<<"$versions")"
           [ "$latest" = "${{ steps.recovery_base.outputs.version_id }}" ] || { echo "Staging latest version drifted after exact reviewed recovery-base upload" >&2; exit 1; }

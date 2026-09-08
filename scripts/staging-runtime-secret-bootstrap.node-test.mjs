@@ -92,6 +92,9 @@ test("Founder recovery operator is exact-main, staging-only, one-shot, and prove
   assert.match(text, /versions upload --env staging.*Founder recovery base/);
   assert.match(text, /Upload and promote exact reviewed recovery base/);
   assert.match(text, /Exact reviewed recovery base lost required binding/);
+  assert.match(text, /Core main drifted before recovery base promotion/);
+  assert.match(text, /Core main drifted before recovery materialization/);
+  assert.equal((text.match(/git\/ref\/heads\/main/g) ?? []).length >= 3, true);
   assert.match(text, /Founder bootstrap probe returned unexpected HTTP/);
   assert.match(text, /JOIN access_staff_password_credentials/);
   assert.match(text, /steps\.recovery_base\.outputs\.serving_changed/);
