@@ -186,6 +186,8 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   const founderBootstrap = await readFile(".github/workflows/staging-founder-auth-secret-bootstrap.yml", "utf8");
   const runtimeBootstrap = await readFile(".github/workflows/staging-runtime-secret-bootstrap.yml", "utf8");
   const probe = await readFile("ops/workforce-onboarding-staging-probe.ts", "utf8");
+  assert.match(founderBootstrap, /run-name: Staging Founder auth bootstrap #\$\{\{ github\.event\.issue\.number \}\} @ \$\{\{ github\.sha \}\}/);
+  assert.match(runtimeBootstrap, /run-name: Staging runtime secret bootstrap #\$\{\{ github\.event\.issue\.number \}\} @ \$\{\{ github\.sha \}\}/);
   assert.match(founderBootstrap, /Workflow run: \${GITHUB_RUN_ID}/);
   assert.match(runtimeBootstrap, /Workflow run: \${GITHUB_RUN_ID}/);
   assert.match(workflow, /secrets\.PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
@@ -198,6 +200,8 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /staging-founder-auth-secret-bootstrap\.yml/);
   assert.match(workflow, /staging-runtime-secret-bootstrap\.yml/);
   assert.match(workflow, /actor\.login == "vmtct" and \.triggering_actor\.login == "vmtct"/);
+  assert.match(workflow, /display_title == \(\"Staging Founder auth bootstrap #\" \+ \$issue \+ \" @ \" \+ \$sha\)/);
+  assert.match(workflow, /display_title == \(\"Staging runtime secret bootstrap #\" \+ \$issue \+ \" @ \" \+ \$sha\)/);
   assert.match(workflow, /gsub\("\\\\n"; "\\n"\)/);
   assert.match(workflow, /Newest trusted Founder bootstrap receipt is not PASS/);
   assert.match(workflow, /Newest trusted runtime-secret bootstrap receipt is not PASS/);

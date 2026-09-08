@@ -68,7 +68,7 @@ jobs:
           [ "${#founder_run_lines[@]}" -eq 1 ] || reject "Founder bootstrap PASS is missing one canonical workflow run id."
           founder_run_id="${founder_run_lines[0]}"
           founder_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${founder_run_id}")" || reject "Cannot resolve Founder bootstrap workflow run."
-          jq -e --arg sha "$core_sha" '.repository.full_name == "vmtct/pino-core" and .event == "issues" and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/staging-founder-auth-secret-bootstrap.yml"' <<<"$founder_run" >/dev/null || reject "Founder bootstrap workflow run identity is not trusted."
+          jq -e --arg sha "$core_sha" --arg issue "$founder_issue_number" '.repository.full_name == "vmtct/pino-core" and .event == "issues" and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/staging-founder-auth-secret-bootstrap.yml" and .display_title == ("Staging Founder auth bootstrap #" + $issue + " @ " + $sha)' <<<"$founder_run" >/dev/null || reject "Founder bootstrap workflow run identity is not trusted."
           mapfile -t founder_version_lines < <(printf '%s\n' "$founder_terminal_body" | sed -nE 's/^Latest non-serving secret-bearing version:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p')
           [ "${#founder_version_lines[@]}" -eq 1 ] || reject "Founder bootstrap PASS is missing one exact resulting Worker version."
           founder_version="${founder_version_lines[0]}"
@@ -91,7 +91,7 @@ jobs:
           [ "${#runtime_run_lines[@]}" -eq 1 ] || reject "Runtime-secret PASS is missing one canonical workflow run id."
           runtime_run_id="${runtime_run_lines[0]}"
           runtime_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${runtime_run_id}")" || reject "Cannot resolve runtime-secret bootstrap workflow run."
-          jq -e --arg sha "$core_sha" '.repository.full_name == "vmtct/pino-core" and .event == "issues" and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/staging-runtime-secret-bootstrap.yml"' <<<"$runtime_run" >/dev/null || reject "Runtime-secret bootstrap workflow run identity is not trusted."
+          jq -e --arg sha "$core_sha" --arg issue "$runtime_issue_number" '.repository.full_name == "vmtct/pino-core" and .event == "issues" and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/staging-runtime-secret-bootstrap.yml" and .display_title == ("Staging runtime secret bootstrap #" + $issue + " @ " + $sha)' <<<"$runtime_run" >/dev/null || reject "Runtime-secret bootstrap workflow run identity is not trusted."
           mapfile -t center_state_lines < <(printf '%s\n' "$runtime_terminal_body" | sed -nE 's/^CENTER_NETWORK_AGENT_TOKEN:[[:space:]]*(CREATED|ALREADY_PRESENT).*/\1/p')
           [ "${#center_state_lines[@]}" -eq 1 ] || reject "Runtime-secret PASS does not prove Center token present."
           center_state="${center_state_lines[0]}"
