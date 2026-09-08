@@ -67,6 +67,17 @@ test("reset-only config must match canonical staging D1 exactly", () => {
   assert.equal(verdict.databaseId, "a1eb92f1-66b8-4f03-a01b-73dfec1480f4");
 });
 
+test("staging reset serializes with runtime evidence without issue fan-out contention", () => {
+  const reset = fs.readFileSync(stagingWorkflowPath, "utf8");
+  const runtime = fs.readFileSync(".github/workflows/open-studio-core-staging-deploy.yml", "utf8");
+  const shared = "'pino-core-staging-worker-mutation'";
+  assert.match(reset, /group: \$\{\{ github\.event\.issue\.title == '\[GPT\] PRE_GA staging reset rehearsal' && 'pino-core-staging-worker-mutation' \|\| format\('\{0\}-\{1\}', github\.workflow, github\.run_id\) \}\}/);
+  assert.match(reset, /cancel-in-progress: false/);
+  assert.ok(reset.includes(shared));
+  assert.ok(runtime.includes(shared));
+  assert.match(runtime, /github\.event\.issue\.title == '\[GPT\] Open Studio Core staging deploy'/);
+});
+
 test("operator uses exact-target D1 REST and atomic batch wipe without Worker remote sessions", () => {
   assert.match(operator, /wrangler\.pre-ga-staging-reset\.jsonc/);
   assert.match(operator, /wrangler\.pre-ga-production-reset\.jsonc/);
