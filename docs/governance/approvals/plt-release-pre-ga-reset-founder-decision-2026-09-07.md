@@ -53,6 +53,8 @@ The external Founder decision was created by GitHub login `vmtct` in `vmtct/pino
 
 At canonicalization time the issue is OPEN and explicitly states both `Production is explicitly **PRE_GA_RESETTABLE**` and `Current production data is disposable/mock.`
 
+Immutable source capture for issue identity, exact body, author, timestamps, edit/rename history, and SHA-256 integrity is recorded at `docs/governance/evidence/plt-release-founder-decision-600-source.json`.
+
 ## Canonicalization effect
 
 Once this evidence record is merged into `main`, a later separate governance candidate may cite it as immutable repository authority for a PRE_GA reset/rebuild implementation handoff.
