@@ -245,9 +245,18 @@ jobs:
           STAGING_TEAM_AUTH_FILE: ${{ runner.temp }}/workforce-staging-team-auth.json
           PINO_STAGING_FOUNDER_EMAIL: ${{ secrets.PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
           PINO_STAGING_FOUNDER_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+          REQUIRE_CLEAN_FOUNDER_BOOTSTRAP: "true"
         shell: bash
         run: |
           set -euo pipefail
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before clean Founder runtime bootstrap" >&2; exit 1; }
+          [ -n "${D1_READ_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_READ_TOKEN unavailable" >&2; exit 1; }
+          d1_api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/a1eb92f1-66b8-4f03-a01b-73dfec1480f4/query"
+          founder_sql="SELECT COUNT(*) c FROM access_bootstrap_state WHERE bootstrap_key='founder-v1';"
+          founder_state="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -n --arg sql "$founder_sql" '{sql:$sql}')")"
+          jq -e '.success == true and .result[0].success == true and (.result[0].results[0].c == 0) and ((.result[0].meta.rows_written // 0) == 0) and ((.result[0].meta.changes // 0) == 0)' <<<"$founder_state" >/dev/null || { echo "Staging Founder D1 state is not clean immediately before reviewed-runtime bootstrap" >&2; exit 1; }
           rm -f "$STAGING_TEAM_AUTH_FILE"
           CORE_SHA="$CORE_SHA" npx vitest run --config ops/vitest.workforce-onboarding-staging.config.ts
           [ -s "$STAGING_TEAM_AUTH_FILE" ] || { echo "Synthetic staging Staff auth handoff missing" >&2; exit 1; }

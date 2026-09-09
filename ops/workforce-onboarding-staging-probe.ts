@@ -15,7 +15,7 @@ interface ProbeEnv {
   DB: D1Database;
   STAFF_REGISTRATION: { status(): Promise<{enabled:boolean}>; submit(input: StaffRegistrationSubmissionInput): Promise<{status:"PENDING"}> };
   BO_ACCESS: { executeWithStaffPassword(request: BoAccessRequest, token: string): Promise<BoAccessResponse> };
-  STAFF_PASSWORD: { login(input:{email:string;password:string}):Promise<{token:string;userId:string;staffMemberId:string|null;email:string}> };
+  STAFF_PASSWORD: { login(input:{email:string;password:string}):Promise<{token:string;userId:string;staffMemberId:string|null;email:string;founderBootstrapCreated:boolean;founderPasswordCredentialCreated:boolean}> };
   STAFF_PIN: {
     statusWithStaffPassword(token:string):Promise<StaffPinResponse>;
     configureWithStaffPassword(token:string,input:{pin:string}):Promise<StaffPinResponse>;
@@ -94,6 +94,10 @@ async function founderPrincipal(db:D1Database,passwords:ProbeEnv["STAFF_PASSWORD
   const email=requiredEmail(process.env.PINO_STAGING_FOUNDER_EMAIL);
   const password=requiredPassword(process.env.PINO_STAGING_FOUNDER_PASSWORD);
   const login=await passwords.login({email,password});
+  if(process.env.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true") {
+    assert(login.founderBootstrapCreated===true,"STAGING_FOUNDER_NOT_CREATED_BY_REVIEWED_RUNTIME");
+    assert(login.founderPasswordCredentialCreated===true,"STAGING_FOUNDER_PASSWORD_NOT_CREATED_BY_REVIEWED_RUNTIME");
+  }
   assert(login.staffMemberId===null,"STAGING_FOUNDER_BOOTSTRAP_STAFF_LINK_INVALID");
   const row=await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
   assert(row&&login.userId===row.founder_user_id&&login.email===row.normalized_email&&row.normalized_email===email,"STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT");

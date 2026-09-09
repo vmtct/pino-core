@@ -118,11 +118,11 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
   async login(input:{email:string;password:string}){
     const context=createRequestContext(this.env.APP_ENV);
     const config=this.env as Env & {PINO_BOOTSTRAP_FOUNDER_EMAIL?:string;PINO_BOOTSTRAP_FOUNDER_PASSWORD?:string;PINO_FOUNDER_RECOVERY_PASSWORD?:string;PINO_FOUNDER_RECOVERY_REF?:string};
-    await ensureFounderLocalPasswordBootstrap(this.env.DB,context,config.PINO_BOOTSTRAP_FOUNDER_EMAIL,config.PINO_BOOTSTRAP_FOUNDER_PASSWORD,this.env.STAFF_PASSWORD_PEPPER);
+    const bootstrap=await ensureFounderLocalPasswordBootstrap(this.env.DB,context,config.PINO_BOOTSTRAP_FOUNDER_EMAIL,config.PINO_BOOTSTRAP_FOUNDER_PASSWORD,this.env.STAFF_PASSWORD_PEPPER);
     const loginInput={loginIdentifier:input.email,password:input.password};
     await recoverFounderLocalPasswordIfRequested(this.env.DB,context,loginInput,config.PINO_FOUNDER_RECOVERY_PASSWORD,config.PINO_FOUNDER_RECOVERY_REF,this.env.STAFF_PASSWORD_PEPPER);
     const result=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").login(context,loginInput);
-    return {token:result.token,expiresAt:result.expiresAt,userId:result.principal.userId,staffMemberId:result.principal.staffMemberId,email:result.principal.email};
+    return {token:result.token,expiresAt:result.expiresAt,userId:result.principal.userId,staffMemberId:result.principal.staffMemberId,email:result.principal.email,founderBootstrapCreated:bootstrap.created,founderPasswordCredentialCreated:bootstrap.passwordCredentialCreated};
   }
   async status(token:string){const principal=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").resolve(token);return {userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email};}
   async logout(token:string){await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").revoke(token);return {revoked:true};}

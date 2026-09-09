@@ -30,6 +30,7 @@ describe("Founder access bootstrap", () => {
     const password = "FounderPassword123!";
     const bootstrap = await ensureFounderLocalPasswordBootstrap(db, context(), email, password, pepper);
     expect(bootstrap.created).toBe(true);
+    expect(bootstrap.passwordCredentialCreated).toBe(true);
 
 
     const login = await new StaffPasswordService(db, pepper).login(context(), { loginIdentifier: email, password });
@@ -42,6 +43,7 @@ describe("Founder access bootstrap", () => {
 
     const retry = await ensureFounderLocalPasswordBootstrap(db, context(), "changed-after-bootstrap@pino.invalid", "DifferentPassword123!", pepper);
     expect(retry.created).toBe(false);
+    expect(retry.passwordCredentialCreated).toBe(false);
     expect(retry.founderUserId).toBe(bootstrap.founderUserId);
     expect(retry.normalizedEmail).toBe(email);
     const events = await db.prepare(`
