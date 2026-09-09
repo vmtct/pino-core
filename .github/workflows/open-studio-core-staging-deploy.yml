@@ -221,14 +221,27 @@ jobs:
           current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
           [ "$active" = "$version_id" ] || { echo "Exact staging version is not active at 100%" >&2; exit 1; }
+          deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$current")"
+          [ -n "$deployment_id" ] || { echo "Exact staging deployment identity is unavailable" >&2; exit 1; }
+          echo "deployment_id=$deployment_id" >> "$GITHUB_OUTPUT"
           live_main_postdeploy="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           [ "$live_main_postdeploy" = "$CORE_SHA" ] || { echo "Core main drifted during staging runtime promotion" >&2; exit 1; }
       - name: Prove governed Center-agent source against active Core
         env:
           CENTER_AGENT_SOURCE: ${{ secrets.PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
+          verify_candidate_serving() {
+            local deployments deployment_id active
+            deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+            deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+            [ "$deployment_id" = "${{ steps.deploy.outputs.deployment_id }}" ] || { echo "Unexpected staging deployment drift during runtime evidence" >&2; exit 1; }
+            [ "$active" = "${{ steps.deploy.outputs.version_id }}" ] || { echo "Expected staging candidate is not active during runtime evidence" >&2; exit 1; }
+          }
+          verify_candidate_serving
           [ -n "${CENTER_AGENT_SOURCE:-}" ] || { echo "Governed staging Center-agent source unavailable" >&2; exit 1; }
           center_id="${{ steps.preflight.outputs.center_id }}"
           [[ "$center_id" =~ ^[0-9a-f-]{36}$ ]] || { echo "Canonical staging Center ID unavailable" >&2; exit 1; }
@@ -238,6 +251,7 @@ jobs:
           code="$(curl -sS -o "$body" -w '%{http_code}' -X POST "${TEAM_STAGING_URL}/api/workforce-center-network/heartbeat" -H "Authorization: Bearer ${CENTER_AGENT_SOURCE}" -H 'content-type: application/json' --data "$payload")"
           [ "$code" = "200" ] || { echo "Governed Center-agent source was rejected by active staging Core" >&2; exit 1; }
           jq -e --arg centerId "$center_id" '.data.centerId == $centerId and .data.status == "ACTIVE" and (.data.observedAt | type == "string" and length > 0)' "$body" >/dev/null || { echo "Center-agent source proof returned invalid heartbeat evidence" >&2; exit 1; }
+          verify_candidate_serving
           rm -f "$body"
 
       - name: Bootstrap Founder and synthetic Staff for runtime evidence
@@ -246,10 +260,20 @@ jobs:
           PINO_STAGING_FOUNDER_EMAIL: ${{ secrets.PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
           PINO_STAGING_FOUNDER_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
           D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           REQUIRE_CLEAN_FOUNDER_BOOTSTRAP: "true"
         shell: bash
         run: |
           set -euo pipefail
+          verify_candidate_serving() {
+            local deployments deployment_id active
+            deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+            deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+            [ "$deployment_id" = "${{ steps.deploy.outputs.deployment_id }}" ] || { echo "Unexpected staging deployment drift during runtime evidence" >&2; exit 1; }
+            [ "$active" = "${{ steps.deploy.outputs.version_id }}" ] || { echo "Expected staging candidate is not active during runtime evidence" >&2; exit 1; }
+          }
+          verify_candidate_serving
           live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before clean Founder runtime bootstrap" >&2; exit 1; }
           [ -n "${D1_READ_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_READ_TOKEN unavailable" >&2; exit 1; }
@@ -259,6 +283,7 @@ jobs:
           jq -e '.success == true and .result[0].success == true and (.result[0].results[0].c == 0) and ((.result[0].meta.rows_written // 0) == 0) and ((.result[0].meta.changes // 0) == 0)' <<<"$founder_state" >/dev/null || { echo "Staging Founder D1 state is not clean immediately before reviewed-runtime bootstrap" >&2; exit 1; }
           rm -f "$STAGING_TEAM_AUTH_FILE"
           CORE_SHA="$CORE_SHA" npx vitest run --config ops/vitest.workforce-onboarding-staging.config.ts
+          verify_candidate_serving
           [ -s "$STAGING_TEAM_AUTH_FILE" ] || { echo "Synthetic staging Staff auth handoff missing" >&2; exit 1; }
           [ "$(stat -c '%a' "$STAGING_TEAM_AUTH_FILE")" = "600" ] || { echo "Synthetic staging Staff auth handoff permissions invalid" >&2; exit 1; }
 
@@ -270,6 +295,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          verify_candidate_serving() {
+            local deployments deployment_id active
+            deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+            deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+            [ "$deployment_id" = "${{ steps.deploy.outputs.deployment_id }}" ] || { echo "Unexpected staging deployment drift during runtime evidence" >&2; exit 1; }
+            [ "$active" = "${{ steps.deploy.outputs.version_id }}" ] || { echo "Expected staging candidate is not active during runtime evidence" >&2; exit 1; }
+          }
+          verify_candidate_serving
           auth_file="$STAGING_TEAM_AUTH_FILE"
           trap 'rm -f "$auth_file"' EXIT
           [ -s "$auth_file" ] || { echo "Synthetic staging Staff auth handoff missing" >&2; exit 1; }
@@ -280,12 +314,24 @@ jobs:
           echo "::add-mask::$staff_email"
           echo "::add-mask::$staff_password"
           PINO_STAGING_STAFF_EMAIL="$staff_email" PINO_STAGING_STAFF_PASSWORD="$staff_password" npx vitest run --config ops/vitest.open-studio-control-loop-staging.config.ts
+          verify_candidate_serving
 
       - name: Report staging PASS
         if: success()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
+          verify_candidate_serving() {
+            local deployments deployment_id active
+            deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+            deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+            [ "$deployment_id" = "${{ steps.deploy.outputs.deployment_id }}" ] || { echo "Unexpected staging deployment drift during runtime evidence" >&2; exit 1; }
+            [ "$active" = "${{ steps.deploy.outputs.version_id }}" ] || { echo "Expected staging candidate is not active during runtime evidence" >&2; exit 1; }
+          }
+          verify_candidate_serving
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS\n\nCore source: ${CORE_SHA}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nFounder bootstrap receipt: #${{ steps.gate.outputs.founder_issue_number }}\nCenter runtime-secret receipt: #${{ steps.gate.outputs.runtime_issue_number }}\nCenter-agent governed source authentication: PASS\nFounder clean-reset bootstrap + synthetic Staff local auth + Open Studio context/listing/operations/policy: PASS\nNo migration was applied by this workflow. Production Worker, production D1, routes/domains and production Access were not changed."
 
       - name: Roll back staging runtime on failure
@@ -300,10 +346,13 @@ jobs:
           set -euo pipefail
           deployments_now="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
           active_now="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments_now" | head -1)"
+          deployment_now="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments_now")"
           old_version="${{ steps.preflight.outputs.old_version }}"
           candidate_version="${{ steps.deploy.outputs.version_id }}"
-          [ -n "$active_now" ] && [ -n "$candidate_version" ] || { echo "Cannot resolve active/candidate staging version for rollback" >&2; exit 1; }
+          candidate_deployment="${{ steps.deploy.outputs.deployment_id }}"
+          [ -n "$active_now" ] && [ -n "$candidate_version" ] && [ -n "$candidate_deployment" ] || { echo "Cannot resolve active/candidate staging deployment for rollback" >&2; exit 1; }
           if [ "$active_now" = "$candidate_version" ]; then
+            [ "$deployment_now" = "$candidate_deployment" ] || { echo "Refusing to overwrite unexpected staging candidate deployment during rollback" >&2; exit 1; }
             npx wrangler versions deploy "${old_version}@100%" --env staging -y >/dev/null
           elif [ "$active_now" != "$old_version" ]; then
             echo "Refusing to overwrite unexpected staging active version during rollback: $active_now" >&2

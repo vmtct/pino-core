@@ -240,9 +240,30 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /Staging active version drifted before runtime promotion/);
   assert.match(workflow, /Core main drifted before staging runtime promotion/);
   assert.match(workflow, /Core main drifted during staging runtime promotion/);
+  assert.match(workflow, /echo "deployment_id=\$deployment_id" >> "\$GITHUB_OUTPUT"/);
+  assert.match(workflow, /Unexpected staging deployment drift during runtime evidence/);
+  assert.match(workflow, /Expected staging candidate is not active during runtime evidence/);
+  assert.equal((workflow.match(/verify_candidate_serving/g) ?? []).length, 11);
+  for (const [stepName, probeNeedle] of [
+    ["Prove governed Center-agent source against active Core", "api/workforce-center-network/heartbeat"],
+    ["Bootstrap Founder and synthetic Staff for runtime evidence", "ops/vitest.workforce-onboarding-staging.config.ts"],
+    ["Run private Open Studio staging probe", "ops/vitest.open-studio-control-loop-staging.config.ts"],
+  ]) {
+    const start = workflow.indexOf(`- name: ${stepName}`);
+    const end = workflow.indexOf("\n      - name:", start + 1);
+    const section = workflow.slice(start, end < 0 ? undefined : end);
+    assert.ok(section.indexOf("verify_candidate_serving") < section.indexOf(probeNeedle));
+    assert.ok(section.lastIndexOf("verify_candidate_serving") > section.indexOf(probeNeedle));
+  }
+  const passStart = workflow.indexOf("- name: Report staging PASS");
+  const passEnd = workflow.indexOf("\n      - name:", passStart + 1);
+  const passSection = workflow.slice(passStart, passEnd);
+  assert.ok(passSection.indexOf("verify_candidate_serving") < passSection.indexOf("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS"));
   assert.match(workflow, /promotion_attempted=true/);
   assert.match(workflow, /steps\.deploy\.outputs\.promotion_attempted == 'true'/);
   assert.match(workflow, /Refusing to overwrite unexpected staging active version during rollback/);
+  assert.match(workflow, /Refusing to overwrite unexpected staging candidate deployment during rollback/);
+  assert.match(workflow, /candidate_deployment="\$\{\{ steps\.deploy\.outputs\.deployment_id \}\}"/);
   assert.match(workflow, /Prior staging Core version was not restored/);
   assert.ok(workflow.indexOf('echo "promotion_attempted=true"') < workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
   assert.ok(workflow.indexOf('Core main drifted before staging runtime promotion') < workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
