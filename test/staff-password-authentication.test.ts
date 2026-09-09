@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import {
@@ -129,6 +129,37 @@ describe("staff local password authentication", () => {
       loginIdentifier: "inactive@pino.invalid",
       password: "inactive-user-password",
     })).rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+  });
+
+  it("uses the Workers-supported PBKDF2 iteration count for new password material", async () => {
+    const material = await prepareStaffPasswordMaterial("iterations@pino.invalid", "workers-compatible-password", pepper);
+    expect(material.iterations).toBe(100_000);
+  });
+
+  it("fails closed for a preserved 210000-iteration credential without invoking unsupported PBKDF2", async () => {
+    const email = "legacy-iterations@pino.invalid";
+    const password = "legacy-password-is-long-enough";
+    const seeded = await seedUser(email, password);
+    await db.prepare(`UPDATE access_staff_password_credentials SET iterations=210000 WHERE user_id=?`).bind(seeded.userId).run();
+
+    const deriveBits = vi.spyOn(crypto.subtle, "deriveBits");
+    try {
+      const service = new StaffPasswordService(db, pepper, () => new Date(at));
+      await expect(service.login(context, { loginIdentifier: email, password }))
+        .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+      await expect(service.verifyCurrentPassword(context, {
+        userId: seeded.userId,
+        staffMemberId: seeded.staffMemberId,
+        externalProvider: "local_password",
+        externalSubject: `local-password:${seeded.userId}`,
+        email,
+      }, password)).rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
+
+      const iterations = deriveBits.mock.calls.map(([algorithm]) => (algorithm as Pbkdf2Params).iterations);
+      expect(iterations).toEqual([100_000, 100_000]);
+    } finally {
+      deriveBits.mockRestore();
+    }
   });
 
   it("rejects short registration passwords before persistence", async () => {

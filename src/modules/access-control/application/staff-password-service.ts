@@ -7,7 +7,7 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../
 import { D1AtomicWriter, type AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { AccessPrincipal } from "../domain/types";
 
-const ITERATIONS = 210_000;
+const ITERATIONS = 100_000;
 const MAX_FAILURES = 5;
 const LOCKOUT_MS = 15 * 60 * 1000;
 const SESSION_MS = 30 * 24 * 60 * 60 * 1000;
@@ -148,9 +148,8 @@ export class StaffPasswordService {
     const at = this.clock().toISOString();
     const row = await this.credential(loginIdentifier);
     const salt = row ? fromBase64url(row.password_salt) : new Uint8Array(16);
-    const iterations = row?.iterations ?? ITERATIONS;
-    const candidate = await derivePassword(password, this.pepper, salt, iterations);
-    const matches = !!row && row.kdf === "PBKDF2_SHA256" && row.pepper_version === 1
+    const candidate = await derivePassword(password, this.pepper, salt, ITERATIONS);
+    const matches = !!row && row.kdf === "PBKDF2_SHA256" && row.iterations === ITERATIONS && row.pepper_version === 1
       && constantTime(candidate, fromBase64url(row.password_hash));
 
     if (!row || row.user_status !== "active" || !matches) {
@@ -226,9 +225,9 @@ export class StaffPasswordService {
       safePassword(password),
       this.pepper,
       row ? fromBase64url(row.password_salt) : new Uint8Array(16),
-      row?.iterations ?? ITERATIONS,
+      ITERATIONS,
     );
-    const matches = !!row && row.user_status === "active" && row.kdf === "PBKDF2_SHA256" && row.pepper_version === 1
+    const matches = !!row && row.user_status === "active" && row.kdf === "PBKDF2_SHA256" && row.iterations === ITERATIONS && row.pepper_version === 1
       && constantTime(candidate, fromBase64url(row.password_hash));
     if (!row || !matches) {
       if (row) await this.failure(row, at);
