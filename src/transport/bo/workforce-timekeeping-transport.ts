@@ -43,9 +43,10 @@ export async function dispatchWorkforceTimekeepingTransport(
   }
   const missedMatch = /^workforce\/timekeeping\/([0-9a-f-]{36})\/resolve-missed-checkout$/.exec(parsed.path);
   if (missedMatch && method === "POST") {
+    const sessionId = missedMatch[1]!;
     const body = objectBody(request.body);
-    const replay = await commandReplayEvidence({method,path:parsed.path,idempotencyKey:request.idempotencyKey,body:{sessionId:missedMatch[1],checkOutAt:requiredString(body.checkOutAt),reason:requiredString(body.reason),actorUserId:principal.userId}});
-    const result = await new TimekeepingManagerCloseService(env.DB, access).resolve(context, principal, {sessionId:parseCanonicalId<"timekeeping_session">(missedMatch[1]),checkOutAt:requiredString(body.checkOutAt),reason:requiredString(body.reason),...replay});
+    const replay = await commandReplayEvidence({method,path:parsed.path,idempotencyKey:request.idempotencyKey,body:{sessionId,checkOutAt:requiredString(body.checkOutAt),reason:requiredString(body.reason),actorUserId:principal.userId}});
+    const result = await new TimekeepingManagerCloseService(env.DB, access).resolve(context, principal, {sessionId:parseCanonicalId<"timekeeping_session">(sessionId),checkOutAt:requiredString(body.checkOutAt),reason:requiredString(body.reason),...replay});
     return { status: 200, body: { data: result } };
   }
   const correctionMatch = /^workforce\/timekeeping\/([0-9a-f-]{36})\/corrections$/.exec(parsed.path);

@@ -17,11 +17,11 @@ export interface ResolveMissedCheckoutResult { session:TimekeepingSession;resolu
 export class TimekeepingManagerCloseService {
   constructor(private readonly db:D1Database,private readonly access:Pick<AccessService,"authorizeSurface"|"authorize">,private readonly clock:()=>Date=()=>new Date()){}
   async resolve(context:RequestContext,principal:AccessPrincipal,input:ResolveMissedCheckoutInput):Promise<ResolveMissedCheckoutResult>{
-    const replay=await this.replay(input);if(replay)return replay;
     const row=await this.db.prepare(`SELECT * FROM workforce_timekeeping_sessions WHERE id=?`).bind(input.sessionId).first<SessionRow>();
     if(!row)notFound();
     const resource={centerId:parseCanonicalId<"center">(row.center_id),targetStaffMemberId:parseCanonicalId<"staff_member">(row.staff_member_id)};
     await this.access.authorizeSurface(principal,"BO",resource);await this.access.authorize(principal,"staff.timekeeping.correct",resource);
+    const replay=await this.replay(input);if(replay)return replay;
     if(row.status!=="OPEN"||row.check_out_at!==null||row.close_mutation_id!==null)conflict("TimekeepingSession is no longer OPEN");
     const reason=requiredReason(input.reason),checkOutAt=instant(input.checkOutAt);if(checkOutAt<=row.check_in_at)invalid("Resolved checkout must be after recorded check-in");
     const mutationId=createCanonicalId<"workforce_mutation">(),resolvedAt=this.clock().toISOString();
