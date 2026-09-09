@@ -15,6 +15,10 @@ export interface FounderBootstrapResult {
   created: boolean;
 }
 
+export interface FounderLocalPasswordBootstrapResult extends FounderBootstrapResult {
+  passwordCredentialCreated: boolean;
+}
+
 interface BootstrapRow {
   founder_user_id: string;
   founder_role_id: string;
@@ -133,27 +137,29 @@ export async function ensureFounderLocalPasswordBootstrap(
   configuredEmail: string | undefined,
   bootstrapPassword: string | undefined,
   passwordPepper: string | undefined,
-): Promise<FounderBootstrapResult> {
+): Promise<FounderLocalPasswordBootstrapResult> {
   const bootstrap = await ensureFounderBootstrap(db, context, configuredEmail);
   const existing = await db.prepare(`SELECT 1 present FROM access_staff_password_credentials WHERE user_id=?`)
     .bind(bootstrap.founderUserId).first<{ present: number }>();
-  if (existing) return bootstrap;
+  if (existing) return { ...bootstrap, passwordCredentialCreated: false };
   if (!bootstrapPassword || !passwordPepper) {
     throw new DomainError({ code: ErrorCode.AccessStaffPasswordConfigurationUnavailable, message: "Founder local password bootstrap is unavailable", category: "infrastructure", httpStatus: 503 });
   }
   const material = await prepareStaffPasswordMaterial(bootstrap.normalizedEmail, bootstrapPassword, passwordPepper);
   const at = new Date().toISOString();
+  let passwordCredentialCreated = false;
   try {
     await new D1AtomicWriter(db).commit([
       prepareNewStaffPasswordCredential(db, bootstrap.founderUserId, material, at),
       new AuditRepository(db).prepareAppend(createAuditEvent(context, "ACCESS_STAFF_PASSWORD_PROVISIONED", "access_user", bootstrap.founderUserId,
         { bootstrap: true, authenticationMethod: "LOCAL_PASSWORD" }, { type: "system", id: null }, at)),
     ]);
+    passwordCredentialCreated = true;
   } catch (cause) {
     const raced = await db.prepare(`SELECT 1 present FROM access_staff_password_credentials WHERE user_id=?`).bind(bootstrap.founderUserId).first<{ present: number }>();
     if (!raced) throw cause;
   }
-  return bootstrap;
+  return { ...bootstrap, passwordCredentialCreated };
 }
 
 export interface FounderPasswordRecoveryResult {

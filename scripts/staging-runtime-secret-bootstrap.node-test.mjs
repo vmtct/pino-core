@@ -122,6 +122,29 @@ test("runtime secret mutation revalidates exact main and exact version chain", a
   assert.match(text, /Core main drifted during scoped staging runtime secret bootstrap/);
 });
 
+test("workforce staging revalidates exact main at every write-capable environment boundary", async () => {
+  const text = await readFile(".github/workflows/workforce-onboarding-staging-verify.yml", "utf8");
+  const guards = [
+    "Core main drifted before staging migration mutation",
+    "Core main drifted before staging Worker version upload",
+    "Core main drifted before staging Worker promotion",
+    "Core main drifted after staging Worker promotion",
+    "Core main drifted before staging workforce onboarding probe",
+    "Core main drifted before staging TOS Access reconcile",
+    "Core main drifted before staging Team workforce E2E",
+    "Core main drifted before staging workforce PASS",
+  ];
+  for (const guard of guards) assert.match(text, new RegExp(guard));
+  assert.ok(text.indexOf(guards[0]) < text.indexOf("npx wrangler d1 migrations apply pino-core-staging"));
+  assert.ok(text.indexOf(guards[1]) < text.indexOf("npx wrangler versions upload"));
+  assert.ok(text.indexOf(guards[2]) < text.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
+  assert.ok(text.indexOf("Exact staging version is not active at 100%") < text.indexOf(guards[3]));
+  assert.ok(text.indexOf(guards[4]) < text.indexOf("ops/vitest.workforce-onboarding-staging.config.ts"));
+  assert.ok(text.indexOf(guards[5]) < text.indexOf("ops/vitest.workforce-tos-staging-access.config.ts"));
+  assert.ok(text.indexOf(guards[6]) < text.indexOf("/api/staff-auth/login"));
+  assert.ok(text.indexOf(guards[7]) < text.indexOf("WORKFORCE_ONBOARDING_STAGING_VERIFY: PASS"));
+});
+
 test("Founder bootstrap uses governed recoverable custody instead of discarded random password", async () => {
   const text = await readFile(".github/workflows/staging-founder-auth-secret-bootstrap.yml", "utf8");
   assert.match(text, /secrets\.STAGING_FOUNDER_RECOVERY_PASSWORD/);
@@ -177,4 +200,143 @@ test("runbook defines retrievable Founder custody and bounded recovery proof", a
   assert.match(text, /exactly one `ACCESS_FOUNDER_PASSWORD_RECOVERED` audit event/);
   assert.match(text, /removes the recovery bindings from the active serving version/);
   assert.match(text, /never the password/);
+});
+
+
+test("canonical post-reset runtime evidence bootstraps Founder from external custody and uses ephemeral synthetic Staff", async () => {
+  const workflow = await readFile(".github/workflows/open-studio-core-staging-deploy.yml", "utf8");
+  const onboarding = await readFile(".github/workflows/workforce-onboarding-staging-verify.yml", "utf8");
+  const founderBootstrap = await readFile(".github/workflows/staging-founder-auth-secret-bootstrap.yml", "utf8");
+  const runtimeBootstrap = await readFile(".github/workflows/staging-runtime-secret-bootstrap.yml", "utf8");
+  const probe = await readFile("ops/workforce-onboarding-staging-probe.ts", "utf8");
+  assert.match(founderBootstrap, /run-name: 'Staging Founder auth bootstrap #\$\{\{ github\.event\.issue\.number \}\} @ \$\{\{ github\.sha \}\}'/);
+  assert.match(runtimeBootstrap, /run-name: 'Staging runtime secret bootstrap #\$\{\{ github\.event\.issue\.number \}\} @ \$\{\{ github\.sha \}\}'/);
+  assert.match(founderBootstrap, /Workflow run: \${GITHUB_RUN_ID}/);
+  assert.match(runtimeBootstrap, /Workflow run: \${GITHUB_RUN_ID}/);
+  assert.match(workflow, /secrets\.PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
+  assert.match(workflow, /secrets\.STAGING_FOUNDER_RECOVERY_PASSWORD/);
+  assert.match(workflow, /FOUNDER_BOOTSTRAP_ISSUE/);
+  assert.match(workflow, /RUNTIME_SECRET_BOOTSTRAP_ISSUE/);
+  assert.match(workflow, /github-actions\[bot\]/);
+  assert.match(workflow, /actions\/runs\/\$\{founder_run_id\}/);
+  assert.match(workflow, /actions\/runs\/\$\{runtime_run_id\}/);
+  assert.match(workflow, /staging-founder-auth-secret-bootstrap\.yml/);
+  assert.match(workflow, /staging-runtime-secret-bootstrap\.yml/);
+  assert.match(workflow, /actor\.login == "vmtct" and \.triggering_actor\.login == "vmtct"/);
+  assert.match(workflow, /display_title == \(\"Staging Founder auth bootstrap #\" \+ \$issue \+ \" @ \" \+ \$sha\)/);
+  assert.match(workflow, /display_title == \(\"Staging runtime secret bootstrap #\" \+ \$issue \+ \" @ \" \+ \$sha\)/);
+  assert.match(workflow, /gsub\("\\\\n"; "\\n"\)/);
+  assert.match(workflow, /gh api --paginate --slurp .*comments\?per_page=100/);
+  assert.match(workflow, /\[\.\[\]\[\] \| select/);
+  assert.match(workflow, /Newest trusted Founder bootstrap receipt is not PASS/);
+  assert.match(workflow, /Newest trusted runtime-secret bootstrap receipt is not PASS/);
+  assert.match(workflow, /Runtime-secret PASS must be later than Founder bootstrap PASS/);
+  assert.match(workflow, /staging-runtime-secrets-\$\{CORE_SHA:0:12\}-\$\{\{ steps\.gate\.outputs\.runtime_issue_number \}\}/);
+  assert.match(workflow, /Latest staging version drifted after Founder\/Center receipt chain/);
+  assert.match(workflow, /CLOUDFLARE_D1_STAGING_READ_TOKEN/);
+  assert.match(workflow, /Staging Founder D1 state is not clean or read-only proof failed/);
+  assert.match(workflow, /Core main drifted before staging runtime evidence preflight/);
+  assert.match(workflow, /Staging latest version drifted before runtime upload/);
+  assert.match(workflow, /Staging active version drifted before runtime promotion/);
+  assert.match(workflow, /Core main drifted before staging runtime promotion/);
+  assert.match(workflow, /Core main drifted during staging runtime promotion/);
+  assert.match(workflow, /echo "deployment_id=\$deployment_id" >> "\$GITHUB_OUTPUT"/);
+  assert.match(workflow, /Unexpected staging deployment drift during runtime evidence/);
+  assert.match(workflow, /Expected staging candidate is not active during runtime evidence/);
+  assert.equal((workflow.match(/verify_candidate_serving/g) ?? []).length, 11);
+  for (const [stepName, probeNeedle] of [
+    ["Prove governed Center-agent source against active Core", "api/workforce-center-network/heartbeat"],
+    ["Bootstrap Founder and synthetic Staff for runtime evidence", "ops/vitest.workforce-onboarding-staging.config.ts"],
+    ["Run private Open Studio staging probe", "ops/vitest.open-studio-control-loop-staging.config.ts"],
+  ]) {
+    const start = workflow.indexOf(`- name: ${stepName}`);
+    const end = workflow.indexOf("\n      - name:", start + 1);
+    const section = workflow.slice(start, end < 0 ? undefined : end);
+    assert.ok(section.indexOf("verify_candidate_serving") < section.indexOf(probeNeedle));
+    assert.ok(section.lastIndexOf("verify_candidate_serving") > section.indexOf(probeNeedle));
+  }
+  const passStart = workflow.indexOf("- name: Report staging PASS");
+  const passEnd = workflow.indexOf("\n      - name:", passStart + 1);
+  const passSection = workflow.slice(passStart, passEnd);
+  assert.ok(passSection.indexOf("verify_candidate_serving") < passSection.indexOf("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS"));
+  assert.match(workflow, /promotion_attempted=true/);
+  assert.match(workflow, /steps\.deploy\.outputs\.promotion_attempted == 'true'/);
+  assert.match(workflow, /Refusing to overwrite unexpected staging active version during rollback/);
+  assert.match(workflow, /Refusing to overwrite unexpected staging candidate deployment during rollback/);
+  assert.match(workflow, /candidate_deployment="\$\{\{ steps\.deploy\.outputs\.deployment_id \}\}"/);
+  assert.match(workflow, /Prior staging Core version was not restored/);
+  assert.ok(workflow.indexOf('echo "promotion_attempted=true"') < workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
+  assert.ok(workflow.indexOf('Core main drifted before staging runtime promotion') < workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
+  assert.ok(workflow.indexOf('Core main drifted during staging runtime promotion') > workflow.indexOf('npx wrangler versions deploy "${version_id}@100%"'));
+  assert.match(workflow, /secrets\.PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN/);
+  assert.match(workflow, /TEAM_STAGING_URL: https:\/\/pino-team-os-staging\.minhtri-van42\.workers\.dev/);
+  assert.match(workflow, /SELECT id FROM centers WHERE center_key='can-tho' AND status='active'/);
+  assert.match(workflow, /echo "center_id=\$center_id" >> "\$GITHUB_OUTPUT"/);
+  assert.match(workflow, /Prove governed Center-agent source against active Core/);
+  assert.match(workflow, /api\/workforce-center-network\/heartbeat/);
+  assert.match(workflow, /Authorization: Bearer \${CENTER_AGENT_SOURCE}/);
+  assert.match(workflow, /Governed Center-agent source was rejected by active staging Core/);
+  assert.match(workflow, /Center-agent governed source authentication: PASS/);
+  assert.match(workflow, /\.data\.centerId == \$centerId and \.data\.status == "ACTIVE"/);
+  assert.match(workflow, /staging-only Center heartbeat and\/or Founder\/Staff evidence rows/);
+  assert.doesNotMatch(workflow, /secrets\.PINO_STAGING_STAFF_EMAIL|secrets\.PINO_STAGING_STAFF_PASSWORD/);
+  assert.match(workflow, /PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN/);
+  assert.match(workflow, /vitest\.workforce-onboarding-staging\.config\.ts/);
+  assert.match(workflow, /workforce-staging-team-auth\.json/);
+  assert.match(workflow, /stat -c '%a'.*600/);
+  assert.match(workflow, /PINO_STAGING_STAFF_EMAIL="\$staff_email" PINO_STAGING_STAFF_PASSWORD="\$staff_password"/);
+  assert.doesNotMatch(onboarding, /PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL|STAGING_FOUNDER_RECOVERY_PASSWORD|REQUIRE_CLEAN_FOUNDER_BOOTSTRAP/);
+  assert.match(onboarding, /PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN/);
+    assert.match(probe, /PINO_STAGING_FOUNDER_EMAIL/);
+  assert.match(probe, /PINO_STAGING_FOUNDER_PASSWORD/);
+  assert.match(probe, /randomInt\(0,1_000_000\).*padStart\(6,"0"\)/);
+  assert.doesNotMatch(probe, /STAFF_PIN_CODE="246810"/);
+  assert.match(probe, /passwords\.login\(\{email,password\}\)/);
+  assert.match(probe, /login\.userId===row\.founder_user_id&&login\.email===row\.normalized_email&&row\.normalized_email===email/);
+  assert.match(probe, /STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT/);
+  assert.match(probe, /REQUIRE_CLEAN_FOUNDER_BOOTSTRAP/);
+  assert.match(probe, /STAGING_FOUNDER_NOT_CREATED_BY_REVIEWED_RUNTIME/);
+  assert.match(probe, /STAGING_FOUNDER_PASSWORD_NOT_CREATED_BY_REVIEWED_RUNTIME/);
+  assert.match(probe, /if\(process\.env\.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true"\) \{[\s\S]*?passwords\.login\(\{email,password\}\)/);
+  assert.match(probe, /STAGING_FOUNDER_BOOTSTRAP_MISSING/);
+  const founderResolver = probe.slice(probe.indexOf("async function founderPrincipal"), probe.indexOf("async function ensureManager"));
+  assert.equal((founderResolver.match(/passwords\.login/g) ?? []).length, 1);
+  assert.ok(founderResolver.indexOf('if(process.env.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true")') < founderResolver.indexOf("passwords.login"));
+  const index = await readFile("src/index.ts", "utf8");
+  assert.match(index, /founderBootstrapCreated:bootstrap\.created/);
+  assert.match(index, /founderPasswordCredentialCreated:bootstrap\.passwordCredentialCreated/);
+  assert.match(workflow, /REQUIRE_CLEAN_FOUNDER_BOOTSTRAP: "true"/);
+  assert.match(workflow, /Core main drifted before clean Founder runtime bootstrap/);
+  assert.match(workflow, /Staging Founder D1 state is not clean immediately before reviewed-runtime bootstrap/);
+  const strictStep = workflow.indexOf("Bootstrap Founder and synthetic Staff for runtime evidence");
+  const strictGuard = workflow.indexOf("Staging Founder D1 state is not clean immediately before reviewed-runtime bootstrap");
+  const strictProbe = workflow.indexOf("ops/vitest.workforce-onboarding-staging.config.ts", strictStep);
+  assert.ok(strictStep >= 0 && strictGuard > strictStep && strictProbe > strictGuard);
+  assert.ok(probe.indexOf("const founder=await founderPrincipal(db,passwords)") < probe.indexOf("await ensurePermissionRegistry(db,context)"));
+  assert.match(probe, /writeFile\(TEAM_AUTH_FILE.*mode:0o600/);
+});
+
+
+test("paginated receipt history selects a newer HOLD after a page-1 PASS", () => {
+  const filler = Array.from({ length: 99 }, (_, index) => ({
+    user: { login: "someone" },
+    body: `noise-${index}`,
+    created_at: `2026-09-08T00:${String(index % 60).padStart(2, "0")}:00Z`,
+  }));
+  const pass = {
+    user: { login: "github-actions[bot]" },
+    body: "STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: PASS\\nCore source: sha",
+    created_at: "2026-09-08T01:00:00Z",
+  };
+  const hold = {
+    user: { login: "github-actions[bot]" },
+    body: "STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD\\nCore source: sha",
+    created_at: "2026-09-08T01:01:00Z",
+  };
+  const pages = [[...filler, pass], [hold]];
+  const selected = pages.flat()
+    .filter((comment) => comment.user.login === "github-actions[bot]" && /^(STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: (?:PASS|HOLD|REJECTED))/.test(comment.body))
+    .sort((left, right) => left.created_at.localeCompare(right.created_at))
+    .at(-1);
+  assert.match(selected?.body ?? "", /^STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD/);
 });

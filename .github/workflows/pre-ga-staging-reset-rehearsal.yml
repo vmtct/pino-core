@@ -11,7 +11,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: pino-core-pre-ga-staging-reset-rehearsal
+  group: ${{ github.event.issue.title == '[GPT] PRE_GA staging reset rehearsal' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
   cancel-in-progress: false
 
 jobs:

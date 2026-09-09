@@ -24,9 +24,8 @@ jobs:
       ISSUE_NUMBER: ${{ github.event.issue.number }}
       ISSUE_BODY: ${{ github.event.issue.body }}
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
-      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
-      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
       CORE_STAGING_WORKER: pino-core-staging
+      TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
     steps:
       - name: Validate governed staging request
         id: gate
@@ -41,12 +40,68 @@ jobs:
           [ "${#sha_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
           core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
           grep -Eq '^CONFIRM:[[:space:]]*DEPLOY_OPEN_STUDIO_CORE_STAGING[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing explicit staging deploy confirmation."
+          mapfile -t founder_issue_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^FOUNDER_BOOTSTRAP_ISSUE:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          mapfile -t runtime_issue_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^RUNTIME_SECRET_BOOTSTRAP_ISSUE:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          [ "${#founder_issue_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one FOUNDER_BOOTSTRAP_ISSUE line."
+          [ "${#runtime_issue_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one RUNTIME_SECRET_BOOTSTRAP_ISSUE line."
+          founder_issue_number="${founder_issue_lines[0]}"
+          runtime_issue_number="${runtime_issue_lines[0]}"
+          [ "$founder_issue_number" != "$runtime_issue_number" ] || reject "Founder and runtime-secret bootstrap receipts must be distinct issues."
           main_sha="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve current main."
           [ "$core_sha" = "$main_sha" ] || reject "Requested SHA is not current main."
           prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${GITHUB_REPOSITORY}/commits/${core_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
           jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' <<<"$prs" >/dev/null || reject "Current main HEAD is not a merged PR into main."
           ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || reject "Cannot read main CI."
           jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' <<<"$ci" >/dev/null || reject "No successful main CI exists for requested SHA."
+
+          founder_issue="$(gh api "/repos/${GITHUB_REPOSITORY}/issues/${founder_issue_number}")" || reject "Cannot read Founder bootstrap receipt issue."
+          jq -e '.user.login == "vmtct" and .title == "[GPT] Staging Founder auth secret bootstrap"' <<<"$founder_issue" >/dev/null || reject "Founder bootstrap receipt issue authority is invalid."
+          founder_body="$(jq -r '.body // ""' <<<"$founder_issue")"
+          mapfile -t founder_sha_lines < <(printf '%s\n' "$founder_body" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#founder_sha_lines[@]}" -eq 1 ] && [ "$(tr 'A-F' 'a-f' <<<"${founder_sha_lines[0]}")" = "$core_sha" ] || reject "Founder bootstrap receipt does not bind exact current Core SHA."
+          grep -Eq '^CONFIRM:[[:space:]]*SET_STAGING_FOUNDER_AUTH_BOOTSTRAP[[:space:]]*$' <<<"$founder_body" || reject "Founder bootstrap receipt confirmation is invalid."
+          founder_comments="$(gh api --paginate --slurp "/repos/${GITHUB_REPOSITORY}/issues/${founder_issue_number}/comments?per_page=100")" || reject "Cannot read all Founder bootstrap receipt comments."
+          founder_terminal="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: PASS")) or (.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD")) or (.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$founder_comments")"
+          [ -n "$founder_terminal" ] || reject "Founder bootstrap receipt has no trusted terminal workflow evidence."
+          jq -e --arg sha "$core_sha" '.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: PASS") and contains("Core source: " + $sha)' <<<"$founder_terminal" >/dev/null || reject "Newest trusted Founder bootstrap receipt is not PASS for exact Core SHA."
+          founder_terminal_body="$(jq -r '.body | gsub("\\n"; "\n")' <<<"$founder_terminal")"
+          mapfile -t founder_run_lines < <(printf '%s\n' "$founder_terminal_body" | sed -nE 's/^Workflow run:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          [ "${#founder_run_lines[@]}" -eq 1 ] || reject "Founder bootstrap PASS is missing one canonical workflow run id."
+          founder_run_id="${founder_run_lines[0]}"
+          founder_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${founder_run_id}")" || reject "Cannot resolve Founder bootstrap workflow run."
+          jq -e --arg sha "$core_sha" --arg issue "$founder_issue_number" '.repository.full_name == "vmtct/pino-core" and .event == "issues" and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/staging-founder-auth-secret-bootstrap.yml" and .display_title == ("Staging Founder auth bootstrap #" + $issue + " @ " + $sha)' <<<"$founder_run" >/dev/null || reject "Founder bootstrap workflow run identity is not trusted."
+          mapfile -t founder_version_lines < <(printf '%s\n' "$founder_terminal_body" | sed -nE 's/^Latest non-serving secret-bearing version:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p')
+          [ "${#founder_version_lines[@]}" -eq 1 ] || reject "Founder bootstrap PASS is missing one exact resulting Worker version."
+          founder_version="${founder_version_lines[0]}"
+          founder_pass_at="$(jq -r '.created_at' <<<"$founder_terminal")"
+
+          runtime_issue="$(gh api "/repos/${GITHUB_REPOSITORY}/issues/${runtime_issue_number}")" || reject "Cannot read runtime-secret bootstrap receipt issue."
+          jq -e '.user.login == "vmtct" and .title == "[GPT] Staging runtime secret bootstrap"' <<<"$runtime_issue" >/dev/null || reject "Runtime-secret bootstrap receipt issue authority is invalid."
+          runtime_body="$(jq -r '.body // ""' <<<"$runtime_issue")"
+          mapfile -t runtime_sha_lines < <(printf '%s\n' "$runtime_body" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#runtime_sha_lines[@]}" -eq 1 ] && [ "$(tr 'A-F' 'a-f' <<<"${runtime_sha_lines[0]}")" = "$core_sha" ] || reject "Runtime-secret bootstrap receipt does not bind exact current Core SHA."
+          grep -Eq '^CONFIRM:[[:space:]]*SET_STAGING_RUNTIME_SECRETS[[:space:]]*$' <<<"$runtime_body" || reject "Runtime-secret bootstrap receipt confirmation is invalid."
+          mapfile -t runtime_secret_lines < <(printf '%s\n' "$runtime_body" | sed -nE 's/^SECRET:[[:space:]]*([A-Z0-9_]+)[[:space:]]*$/\1/p')
+          [ "${#runtime_secret_lines[@]}" -eq 1 ] && [ "${runtime_secret_lines[0]}" = "CENTER_NETWORK_AGENT_TOKEN" ] || reject "Runtime-secret receipt must target only CENTER_NETWORK_AGENT_TOKEN."
+          runtime_comments="$(gh api --paginate --slurp "/repos/${GITHUB_REPOSITORY}/issues/${runtime_issue_number}/comments?per_page=100")" || reject "Cannot read all runtime-secret bootstrap receipt comments."
+          runtime_terminal="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("STAGING_RUNTIME_SECRET_BOOTSTRAP: PASS")) or (.body | startswith("STAGING_RUNTIME_SECRET_BOOTSTRAP: HOLD")) or (.body | startswith("STAGING_RUNTIME_SECRET_BOOTSTRAP: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$runtime_comments")"
+          [ -n "$runtime_terminal" ] || reject "Runtime-secret bootstrap receipt has no trusted terminal workflow evidence."
+          jq -e --arg sha "$core_sha" '.body | startswith("STAGING_RUNTIME_SECRET_BOOTSTRAP: PASS") and contains("Core source: " + $sha)' <<<"$runtime_terminal" >/dev/null || reject "Newest trusted runtime-secret bootstrap receipt is not PASS for exact Core SHA."
+          runtime_terminal_body="$(jq -r '.body | gsub("\\n"; "\n")' <<<"$runtime_terminal")"
+          mapfile -t runtime_run_lines < <(printf '%s\n' "$runtime_terminal_body" | sed -nE 's/^Workflow run:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          [ "${#runtime_run_lines[@]}" -eq 1 ] || reject "Runtime-secret PASS is missing one canonical workflow run id."
+          runtime_run_id="${runtime_run_lines[0]}"
+          runtime_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${runtime_run_id}")" || reject "Cannot resolve runtime-secret bootstrap workflow run."
+          jq -e --arg sha "$core_sha" --arg issue "$runtime_issue_number" '.repository.full_name == "vmtct/pino-core" and .event == "issues" and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/staging-runtime-secret-bootstrap.yml" and .display_title == ("Staging runtime secret bootstrap #" + $issue + " @ " + $sha)' <<<"$runtime_run" >/dev/null || reject "Runtime-secret bootstrap workflow run identity is not trusted."
+          mapfile -t center_state_lines < <(printf '%s\n' "$runtime_terminal_body" | sed -nE 's/^CENTER_NETWORK_AGENT_TOKEN:[[:space:]]*(CREATED|ALREADY_PRESENT).*/\1/p')
+          [ "${#center_state_lines[@]}" -eq 1 ] || reject "Runtime-secret PASS does not prove Center token present."
+          center_state="${center_state_lines[0]}"
+          runtime_pass_at="$(jq -r '.created_at' <<<"$runtime_terminal")"
+          [[ "$runtime_pass_at" > "$founder_pass_at" ]] || reject "Runtime-secret PASS must be later than Founder bootstrap PASS."
+          echo "founder_issue_number=$founder_issue_number" >> "$GITHUB_OUTPUT"
+          echo "founder_version=$founder_version" >> "$GITHUB_OUTPUT"
+          echo "runtime_issue_number=$runtime_issue_number" >> "$GITHUB_OUTPUT"
+          echo "center_state=$center_state" >> "$GITHUB_OUTPUT"
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
           echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
           echo "SHORT_SHA=${core_sha:0:12}" >> "$GITHUB_ENV"
@@ -78,24 +133,54 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          PINO_STAGING_FOUNDER_EMAIL: ${{ secrets.PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
+          PINO_STAGING_FOUNDER_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
+          CENTER_AGENT_SOURCE: ${{ secrets.PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN }}
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
           api="https://api.cloudflare.com/client/v4"
           auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN:-}" -H "Content-Type: application/json")
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          [ -n "${D1_READ_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_READ_TOKEN unavailable" >&2; exit 1; }
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before staging runtime evidence preflight" >&2; exit 1; }
+          d1_api="${api}/accounts/${CF_ACCOUNT_ID}/d1/database/a1eb92f1-66b8-4f03-a01b-73dfec1480f4/query"
+          founder_sql="SELECT COUNT(*) c FROM access_bootstrap_state WHERE bootstrap_key='founder-v1';"
+          founder_state="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -n --arg sql "$founder_sql" '{sql:$sql}')")"
+          jq -e '.success == true and .result[0].success == true and (.result[0].results[0].c == 0) and ((.result[0].meta.rows_written // 0) == 0) and ((.result[0].meta.changes // 0) == 0)' <<<"$founder_state" >/dev/null || { echo "Staging Founder D1 state is not clean or read-only proof failed" >&2; exit 1; }
+          center_sql="SELECT id FROM centers WHERE center_key='can-tho' AND status='active';"
+          center_state="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -n --arg sql "$center_sql" '{sql:$sql}')")"
+          jq -e '.success == true and .result[0].success == true and (.result[0].results | length) == 1 and (.result[0].results[0].id | type == "string" and length == 36) and ((.result[0].meta.rows_written // 0) == 0) and ((.result[0].meta.changes // 0) == 0)' <<<"$center_state" >/dev/null || { echo "Canonical active staging Center is unavailable or read-only proof failed" >&2; exit 1; }
+          center_id="$(jq -r '.result[0].results[0].id' <<<"$center_state")"
           deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments" "${auth[@]}")"
           old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
           [ -n "$old_version" ] || { echo "Cannot resolve active staging Core version" >&2; exit 1; }
-          settings="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/settings" "${auth[@]}")"
-          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY; do
-            jq -e --arg b "$binding" '[.result.bindings[]?.name] | index($b) != null' <<<"$settings" >/dev/null || { echo "Missing staging binding: $binding" >&2; exit 1; }
+          versions="$(npx wrangler versions list --env staging --json)"
+          latest_version="$(jq -r 'sort_by(.metadata.created_on) | last | .id // empty' <<<"$versions")"
+          [ -n "$latest_version" ] || { echo "Cannot resolve latest staging Core version" >&2; exit 1; }
+          if [ "${{ steps.gate.outputs.center_state }}" = "CREATED" ]; then
+            center_tag="staging-runtime-secrets-${CORE_SHA:0:12}-${{ steps.gate.outputs.runtime_issue_number }}"
+            receipt_version="$(jq -r --arg tag "$center_tag" '[.[] | select(.annotations["workers/tag"] == $tag)] | sort_by(.metadata.created_on) | last | .id // empty' <<<"$versions")"
+            [ -n "$receipt_version" ] && [ "$latest_version" = "$receipt_version" ] || { echo "Latest staging version does not match Center-secret receipt chain" >&2; exit 1; }
+          else
+            [ "$latest_version" = "${{ steps.gate.outputs.founder_version }}" ] || { echo "Latest staging version drifted after Founder/Center receipt chain" >&2; exit 1; }
+          fi
+          latest_details="$(npx wrangler versions view "$latest_version" --env staging --json)"
+          [[ "${PINO_STAGING_FOUNDER_EMAIL:-}" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "Governed staging Founder email source unavailable or invalid" >&2; exit 1; }
+          [ "${#PINO_STAGING_FOUNDER_PASSWORD}" -ge 10 ] && [ "${#PINO_STAGING_FOUNDER_PASSWORD}" -le 128 ] || { echo "Governed staging Founder password custody unavailable or invalid" >&2; exit 1; }
+          [ -n "${CENTER_AGENT_SOURCE:-}" ] || { echo "Governed staging Center-agent source unavailable" >&2; exit 1; }
+          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN; do
+            jq -e --arg b "$binding" '[.resources.bindings[]?.name] | index($b) != null' <<<"$latest_details" >/dev/null || { echo "Missing staging binding on exact receipt-chain version: $binding" >&2; exit 1; }
           done
           domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")"
           jq -e --arg s "$CORE_STAGING_WORKER" '[.result[]? | select(.service == $s)] | length == 0' <<<"$domains" >/dev/null || { echo "Staging Core unexpectedly owns a custom domain" >&2; exit 1; }
           subdomain="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/subdomain" "${auth[@]}")"
           jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null || { echo "Staging Core workers.dev or previews are enabled" >&2; exit 1; }
           echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
+          echo "latest_version=$latest_version" >> "$GITHUB_OUTPUT"
+          echo "center_id=$center_id" >> "$GITHUB_OUTPUT"
       - name: Upload and promote exact staging Core version
         id: deploy
         env:
@@ -104,6 +189,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before staging runtime upload" >&2; exit 1; }
+          versions_before="$(npx wrangler versions list --env staging --json)"
+          latest_before="$(jq -r 'sort_by(.metadata.created_on) | last | .id // empty' <<<"$versions_before")"
+          [ "$latest_before" = "${{ steps.preflight.outputs.latest_version }}" ] || { echo "Staging latest version drifted before runtime upload" >&2; exit 1; }
+          deployments_before="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active_before="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments_before" | head -1)"
+          [ "$active_before" = "${{ steps.preflight.outputs.old_version }}" ] || { echo "Staging active version drifted before runtime upload" >&2; exit 1; }
           upload="$RUNNER_TEMP/open-studio-staging-version.ndjson"
           rm -f "$upload"
           WRANGLER_OUTPUT_FILE_PATH="$upload" npx wrangler versions upload --env staging --tag "open-studio-staging-${SHORT_SHA}" --message "Open Studio staging ${CORE_SHA}" >/dev/null
@@ -111,33 +204,139 @@ jobs:
           [ -n "$version_id" ] || { echo "No staging version ID returned" >&2; exit 1; }
           echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
           detail="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/versions/${version_id}")"
-          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY; do
+          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN; do
             jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$detail" >/dev/null || { echo "Uploaded staging version lost binding: $binding" >&2; exit 1; }
           done
+          versions_after_upload="$(npx wrangler versions list --env staging --json)"
+          latest_after_upload="$(jq -r 'sort_by(.metadata.created_on) | last | .id // empty' <<<"$versions_after_upload")"
+          [ "$latest_after_upload" = "$version_id" ] || { echo "Staging latest version drifted during runtime upload" >&2; exit 1; }
+          deployments_predeploy="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active_predeploy="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments_predeploy" | head -1)"
+          [ "$active_predeploy" = "${{ steps.preflight.outputs.old_version }}" ] || { echo "Staging active version drifted before runtime promotion" >&2; exit 1; }
+          live_main_predeploy="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main_predeploy" = "$CORE_SHA" ] || { echo "Core main drifted before staging runtime promotion" >&2; exit 1; }
+          echo "promotion_attempted=true" >> "$GITHUB_OUTPUT"
           npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
           echo "serving_changed=true" >> "$GITHUB_OUTPUT"
           current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
           [ "$active" = "$version_id" ] || { echo "Exact staging version is not active at 100%" >&2; exit 1; }
+          deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$current")"
+          [ -n "$deployment_id" ] || { echo "Exact staging deployment identity is unavailable" >&2; exit 1; }
+          echo "deployment_id=$deployment_id" >> "$GITHUB_OUTPUT"
+          live_main_postdeploy="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main_postdeploy" = "$CORE_SHA" ] || { echo "Core main drifted during staging runtime promotion" >&2; exit 1; }
+      - name: Prove governed Center-agent source against active Core
+        env:
+          CENTER_AGENT_SOURCE: ${{ secrets.PINO_STAGING_CENTER_NETWORK_AGENT_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify_candidate_serving() {
+            local deployments deployment_id active
+            deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+            deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+            [ "$deployment_id" = "${{ steps.deploy.outputs.deployment_id }}" ] || { echo "Unexpected staging deployment drift during runtime evidence" >&2; exit 1; }
+            [ "$active" = "${{ steps.deploy.outputs.version_id }}" ] || { echo "Expected staging candidate is not active during runtime evidence" >&2; exit 1; }
+          }
+          verify_candidate_serving
+          [ -n "${CENTER_AGENT_SOURCE:-}" ] || { echo "Governed staging Center-agent source unavailable" >&2; exit 1; }
+          center_id="${{ steps.preflight.outputs.center_id }}"
+          [[ "$center_id" =~ ^[0-9a-f-]{36}$ ]] || { echo "Canonical staging Center ID unavailable" >&2; exit 1; }
+          body="$RUNNER_TEMP/center-network-heartbeat.json"
+          rm -f "$body"
+          payload="$(jq -n --arg centerId "$center_id" '{centerId:$centerId}')"
+          code="$(curl -sS -o "$body" -w '%{http_code}' -X POST "${TEAM_STAGING_URL}/api/workforce-center-network/heartbeat" -H "Authorization: Bearer ${CENTER_AGENT_SOURCE}" -H 'content-type: application/json' --data "$payload")"
+          [ "$code" = "200" ] || { echo "Governed Center-agent source was rejected by active staging Core" >&2; exit 1; }
+          jq -e --arg centerId "$center_id" '.data.centerId == $centerId and .data.status == "ACTIVE" and (.data.observedAt | type == "string" and length > 0)' "$body" >/dev/null || { echo "Center-agent source proof returned invalid heartbeat evidence" >&2; exit 1; }
+          verify_candidate_serving
+          rm -f "$body"
+
+      - name: Bootstrap Founder and synthetic Staff for runtime evidence
+        env:
+          STAGING_TEAM_AUTH_FILE: ${{ runner.temp }}/workforce-staging-team-auth.json
+          PINO_STAGING_FOUNDER_EMAIL: ${{ secrets.PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
+          PINO_STAGING_FOUNDER_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
+          D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_READ_TOKEN }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          REQUIRE_CLEAN_FOUNDER_BOOTSTRAP: "true"
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify_candidate_serving() {
+            local deployments deployment_id active
+            deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+            deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+            [ "$deployment_id" = "${{ steps.deploy.outputs.deployment_id }}" ] || { echo "Unexpected staging deployment drift during runtime evidence" >&2; exit 1; }
+            [ "$active" = "${{ steps.deploy.outputs.version_id }}" ] || { echo "Expected staging candidate is not active during runtime evidence" >&2; exit 1; }
+          }
+          verify_candidate_serving
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "$CORE_SHA" ] || { echo "Core main drifted before clean Founder runtime bootstrap" >&2; exit 1; }
+          [ -n "${D1_READ_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_READ_TOKEN unavailable" >&2; exit 1; }
+          d1_api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/a1eb92f1-66b8-4f03-a01b-73dfec1480f4/query"
+          founder_sql="SELECT COUNT(*) c FROM access_bootstrap_state WHERE bootstrap_key='founder-v1';"
+          founder_state="$(curl -fsS -X POST "$d1_api" -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' --data "$(jq -n --arg sql "$founder_sql" '{sql:$sql}')")"
+          jq -e '.success == true and .result[0].success == true and (.result[0].results[0].c == 0) and ((.result[0].meta.rows_written // 0) == 0) and ((.result[0].meta.changes // 0) == 0)' <<<"$founder_state" >/dev/null || { echo "Staging Founder D1 state is not clean immediately before reviewed-runtime bootstrap" >&2; exit 1; }
+          rm -f "$STAGING_TEAM_AUTH_FILE"
+          CORE_SHA="$CORE_SHA" npx vitest run --config ops/vitest.workforce-onboarding-staging.config.ts
+          verify_candidate_serving
+          [ -s "$STAGING_TEAM_AUTH_FILE" ] || { echo "Synthetic staging Staff auth handoff missing" >&2; exit 1; }
+          [ "$(stat -c '%a' "$STAGING_TEAM_AUTH_FILE")" = "600" ] || { echo "Synthetic staging Staff auth handoff permissions invalid" >&2; exit 1; }
+
       - name: Run private Open Studio staging probe
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          STAGING_TEAM_AUTH_FILE: ${{ runner.temp }}/workforce-staging-team-auth.json
         shell: bash
         run: |
           set -euo pipefail
-          npx vitest run --config ops/vitest.open-studio-control-loop-staging.config.ts
+          verify_candidate_serving() {
+            local deployments deployment_id active
+            deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+            deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+            [ "$deployment_id" = "${{ steps.deploy.outputs.deployment_id }}" ] || { echo "Unexpected staging deployment drift during runtime evidence" >&2; exit 1; }
+            [ "$active" = "${{ steps.deploy.outputs.version_id }}" ] || { echo "Expected staging candidate is not active during runtime evidence" >&2; exit 1; }
+          }
+          verify_candidate_serving
+          auth_file="$STAGING_TEAM_AUTH_FILE"
+          trap 'rm -f "$auth_file"' EXIT
+          [ -s "$auth_file" ] || { echo "Synthetic staging Staff auth handoff missing" >&2; exit 1; }
+          staff_email="$(jq -r '.email // empty' "$auth_file")"
+          staff_password="$(jq -r '.password // empty' "$auth_file")"
+          [[ "$staff_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "Synthetic staging Staff email invalid" >&2; exit 1; }
+          [ "${#staff_password}" -ge 10 ] && [ "${#staff_password}" -le 128 ] || { echo "Synthetic staging Staff password invalid" >&2; exit 1; }
+          echo "::add-mask::$staff_email"
+          echo "::add-mask::$staff_password"
+          PINO_STAGING_STAFF_EMAIL="$staff_email" PINO_STAGING_STAFF_PASSWORD="$staff_password" npx vitest run --config ops/vitest.open-studio-control-loop-staging.config.ts
+          verify_candidate_serving
 
       - name: Report staging PASS
         if: success()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS\n\nCore source: ${CORE_SHA}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nOpen Studio context + listing catalog + learner aliases + operations + policy probe: PASS\nNo migration was applied by this workflow. Production Worker, production D1, routes/domains and production Access were not changed."
+          verify_candidate_serving() {
+            local deployments deployment_id active
+            deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+            deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+            [ "$deployment_id" = "${{ steps.deploy.outputs.deployment_id }}" ] || { echo "Unexpected staging deployment drift during runtime evidence" >&2; exit 1; }
+            [ "$active" = "${{ steps.deploy.outputs.version_id }}" ] || { echo "Expected staging candidate is not active during runtime evidence" >&2; exit 1; }
+          }
+          verify_candidate_serving
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS\n\nCore source: ${CORE_SHA}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nFounder bootstrap receipt: #${{ steps.gate.outputs.founder_issue_number }}\nCenter runtime-secret receipt: #${{ steps.gate.outputs.runtime_issue_number }}\nCenter-agent governed source authentication: PASS\nFounder clean-reset bootstrap + synthetic Staff local auth + Open Studio context/listing/operations/policy: PASS\nNo migration was applied by this workflow. Production Worker, production D1, routes/domains and production Access were not changed."
 
       - name: Roll back staging runtime on failure
         id: rollback
-        if: failure() && steps.deploy.outputs.serving_changed == 'true' && steps.preflight.outputs.old_version != ''
+        if: failure() && steps.deploy.outputs.promotion_attempted == 'true' && steps.preflight.outputs.old_version != ''
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -145,11 +344,27 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npx wrangler versions deploy "${{ steps.preflight.outputs.old_version }}@100%" --env staging -y >/dev/null
+          deployments_now="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active_now="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments_now" | head -1)"
+          deployment_now="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments_now")"
+          old_version="${{ steps.preflight.outputs.old_version }}"
+          candidate_version="${{ steps.deploy.outputs.version_id }}"
+          candidate_deployment="${{ steps.deploy.outputs.deployment_id }}"
+          [ -n "$active_now" ] && [ -n "$candidate_version" ] && [ -n "$candidate_deployment" ] || { echo "Cannot resolve active/candidate staging deployment for rollback" >&2; exit 1; }
+          if [ "$active_now" = "$candidate_version" ]; then
+            [ "$deployment_now" = "$candidate_deployment" ] || { echo "Refusing to overwrite unexpected staging candidate deployment during rollback" >&2; exit 1; }
+            npx wrangler versions deploy "${old_version}@100%" --env staging -y >/dev/null
+          elif [ "$active_now" != "$old_version" ]; then
+            echo "Refusing to overwrite unexpected staging active version during rollback: $active_now" >&2
+            exit 1
+          fi
+          deployments_after="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active_after="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments_after" | head -1)"
+          [ "$active_after" = "$old_version" ] || { echo "Prior staging Core version was not restored" >&2; exit 1; }
           echo "restored=true" >> "$GITHUB_OUTPUT"
       - name: Report staging failure
         if: failure()
         shell: bash
         run: |
           set +e
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE\n\nCore source: ${CORE_SHA:-unknown}\nStaging runtime changed before failure: ${{ steps.deploy.outputs.serving_changed || 'false' }}.\nPrior staging runtime restored: ${{ steps.rollback.outputs.restored || 'false' }}.\nNo migration was applied. Production Worker, production D1, routes/domains and production Access were not authorized or changed." || true
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE\n\nCore source: ${CORE_SHA:-unknown}\nStaging runtime changed before failure: ${{ steps.deploy.outputs.serving_changed || 'false' }}.\nPrior staging runtime restored: ${{ steps.rollback.outputs.restored || 'false' }}.\nThe runtime evidence may have written a staging-only Center heartbeat and/or Founder/Staff evidence rows before failure; perform a fresh governed PRE_GA staging reset before retry.\nNo migration was applied. Production Worker, production D1, routes/domains and production Access were not authorized or changed." || true
