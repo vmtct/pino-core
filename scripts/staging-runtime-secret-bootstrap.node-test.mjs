@@ -264,8 +264,7 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /workforce-staging-team-auth\.json/);
   assert.match(workflow, /stat -c '%a'.*600/);
   assert.match(workflow, /PINO_STAGING_STAFF_EMAIL="\$staff_email" PINO_STAGING_STAFF_PASSWORD="\$staff_password"/);
-  assert.match(onboarding, /PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
-  assert.match(onboarding, /STAGING_FOUNDER_RECOVERY_PASSWORD/);
+  assert.doesNotMatch(onboarding, /PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL|STAGING_FOUNDER_RECOVERY_PASSWORD|REQUIRE_CLEAN_FOUNDER_BOOTSTRAP/);
   assert.match(onboarding, /PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN/);
     assert.match(probe, /PINO_STAGING_FOUNDER_EMAIL/);
   assert.match(probe, /PINO_STAGING_FOUNDER_PASSWORD/);
@@ -277,6 +276,11 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(probe, /REQUIRE_CLEAN_FOUNDER_BOOTSTRAP/);
   assert.match(probe, /STAGING_FOUNDER_NOT_CREATED_BY_REVIEWED_RUNTIME/);
   assert.match(probe, /STAGING_FOUNDER_PASSWORD_NOT_CREATED_BY_REVIEWED_RUNTIME/);
+  assert.match(probe, /if\(process\.env\.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true"\) \{[\s\S]*?passwords\.login\(\{email,password\}\)/);
+  assert.match(probe, /STAGING_FOUNDER_BOOTSTRAP_MISSING/);
+  const founderResolver = probe.slice(probe.indexOf("async function founderPrincipal"), probe.indexOf("async function ensureManager"));
+  assert.equal((founderResolver.match(/passwords\.login/g) ?? []).length, 1);
+  assert.ok(founderResolver.indexOf('if(process.env.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true")') < founderResolver.indexOf("passwords.login"));
   const index = await readFile("src/index.ts", "utf8");
   assert.match(index, /founderBootstrapCreated:bootstrap\.created/);
   assert.match(index, /founderPasswordCredentialCreated:bootstrap\.passwordCredentialCreated/);

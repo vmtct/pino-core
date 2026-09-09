@@ -91,16 +91,19 @@ try{
 }finally{await platform.dispose();}
 
 async function founderPrincipal(db:D1Database,passwords:ProbeEnv["STAFF_PASSWORD"]):Promise<AccessPrincipal>{
-  const email=requiredEmail(process.env.PINO_STAGING_FOUNDER_EMAIL);
-  const password=requiredPassword(process.env.PINO_STAGING_FOUNDER_PASSWORD);
-  const login=await passwords.login({email,password});
   if(process.env.REQUIRE_CLEAN_FOUNDER_BOOTSTRAP==="true") {
+    const email=requiredEmail(process.env.PINO_STAGING_FOUNDER_EMAIL);
+    const password=requiredPassword(process.env.PINO_STAGING_FOUNDER_PASSWORD);
+    const login=await passwords.login({email,password});
     assert(login.founderBootstrapCreated===true,"STAGING_FOUNDER_NOT_CREATED_BY_REVIEWED_RUNTIME");
     assert(login.founderPasswordCredentialCreated===true,"STAGING_FOUNDER_PASSWORD_NOT_CREATED_BY_REVIEWED_RUNTIME");
+    assert(login.staffMemberId===null,"STAGING_FOUNDER_BOOTSTRAP_STAFF_LINK_INVALID");
+    const row=await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
+    assert(row&&login.userId===row.founder_user_id&&login.email===row.normalized_email&&row.normalized_email===email,"STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT");
+    return{userId:parseCanonicalId<"access_user">(row.founder_user_id),staffMemberId:null,externalProvider:"local_password",externalSubject:`local-password:${row.founder_user_id}`,email:row.normalized_email};
   }
-  assert(login.staffMemberId===null,"STAGING_FOUNDER_BOOTSTRAP_STAFF_LINK_INVALID");
   const row=await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
-  assert(row&&login.userId===row.founder_user_id&&login.email===row.normalized_email&&row.normalized_email===email,"STAGING_FOUNDER_BOOTSTRAP_LOGIN_DRIFT");
+  assert(row,"STAGING_FOUNDER_BOOTSTRAP_MISSING");
   return{userId:parseCanonicalId<"access_user">(row.founder_user_id),staffMemberId:null,externalProvider:"local_password",externalSubject:`local-password:${row.founder_user_id}`,email:row.normalized_email};
 }
 
