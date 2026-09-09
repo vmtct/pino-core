@@ -182,16 +182,16 @@ test("discovery attestation closes only after the full required pass set is term
     verdict: "PASS",
   };
   const incomplete = buildDiscoveryAttestation({ ...base, passResults: [
-    { passKind: "CONTRACT", p0: 0, p1: 0 },
-    { passKind: "ADVERSARIAL", p0: 0, p1: 0 },
+    { passKind: "CONTRACT", verdict: "PASS", p0: 0, p1: 0 },
+    { passKind: "ADVERSARIAL", verdict: "PASS", p0: 0, p1: 0 },
   ] });
   assert.equal(incomplete.discovery_closed, false);
   assert.equal(incomplete.verification_pass, false);
 
   const complete = buildDiscoveryAttestation({ ...base, passResults: [
-    { passKind: "CONTRACT", p0: 0, p1: 0 },
-    { passKind: "ADVERSARIAL", p0: 0, p1: 0 },
-    { passKind: "UNGUIDED", p0: 0, p1: 0 },
+    { passKind: "CONTRACT", verdict: "PASS", p0: 0, p1: 0 },
+    { passKind: "ADVERSARIAL", verdict: "PASS", p0: 0, p1: 0 },
+    { passKind: "UNGUIDED", verdict: "PASS", p0: 0, p1: 0 },
   ] });
   assert.deepEqual(complete, {
     candidate_sha: "candidate-1",
@@ -201,6 +201,11 @@ test("discovery attestation closes only after the full required pass set is term
     P1_open: 0,
     verification_pass: true,
   });
+});
+
+test("discovery attestation requires every terminal required pass verdict to be PASS", () => {
+  const attestation = buildDiscoveryAttestation({ candidateSha: "candidate-hold", discoveryRoundId: "round-hold", requiredPassKinds: ["CONTRACT"], passResults: [{ passKind: "CONTRACT", verdict: "HOLD", p0: 0, p1: 0 }], auditState: "COMPLETED", auditContextTrusted: true, verdict: "PASS" });
+  assert.equal(attestation.discovery_closed, true); assert.equal(attestation.P0_open, 0); assert.equal(attestation.P1_open, 0); assert.equal(attestation.verification_pass, false);
 });
 
 test("discovery attestation never verifies an open P0/P1 finding", () => {

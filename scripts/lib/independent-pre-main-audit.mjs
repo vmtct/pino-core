@@ -249,7 +249,8 @@ export function buildDiscoveryAttestation({ candidateSha, discoveryRoundId, requ
     && requiredKinds.every((kind) => observedSet.has(kind));
   const P0_open = passResults.reduce((sum, result) => sum + Number(result?.p0 ?? 0), 0);
   const P1_open = passResults.reduce((sum, result) => sum + Number(result?.p1 ?? 0), 0);
-  const verification_pass = discoveryClosed
+  const requiredPassesAllPass = discoveryClosed && passResults.every((result) => result?.verdict === "PASS");
+  const verification_pass = requiredPassesAllPass
     && auditState === "COMPLETED"
     && auditContextTrusted === true
     && String(verdict ?? "").toUpperCase() === "PASS"

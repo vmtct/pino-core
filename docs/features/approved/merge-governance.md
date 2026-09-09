@@ -36,6 +36,8 @@ Any PR-head change invalidates the prior attestation immediately. Merge executio
 
 This amendment changes merge authority only. It creates no second audit authority and grants no staging or production authority.
 
+Canonical readiness consumes the exact canonical PRE-MAIN report bytes, not a caller-assembled audit envelope. The readiness adapter parses those bytes, derives P0/P1 and discovery closure from the required pass set, requires every required terminal pass verdict to be `PASS` before `verification_pass=true`, and computes `report_sha256` itself from the exact report bytes. Caller-supplied or format-only report digests have no merge authority.
+
 ## Intent
 
 Own the exact-candidate transition from builder handoff to canonical main without conflating CI, audit, merge, or production authority.
