@@ -1,4 +1,4 @@
-name: E4 Staff First Login Readonly Probe
+name: E4 Staff First Login Readonly Probe — RETIRED
 
 on:
   issues:
@@ -8,94 +8,16 @@ permissions:
   contents: read
   issues: write
 
-concurrency:
-  group: prod-e4-staff-first-login-readonly-probe
-  cancel-in-progress: false
-
 jobs:
-  probe:
+  retired:
     if: github.event.issue.title == '[GPT] E4 Staff first-login readonly probe' && github.event.issue.user.login == 'vmtct'
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    env:
-      GH_TOKEN: ${{ github.token }}
-      ISSUE_NUMBER: ${{ github.event.issue.number }}
-      ISSUE_BODY: ${{ github.event.issue.body }}
-      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
-      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
-      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
-      EXPECTED_EMAIL_SHA256: 039ece9b5d0bc0755dccfd459901fa3def3868869f863fea17353fff6b27120f
-
     steps:
-      - name: Reconcile bound Staff Access identity
+      - name: Reject superseded probe
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
         shell: bash
         run: |
-          set -euo pipefail
-          repo="$GITHUB_REPOSITORY"
-
-          fail() {
-            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "E4_STAFF_FIRST_LOGIN_READONLY_PROBE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."
-            exit 1
-          }
-
-          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
-          mapfile -t access_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^ACCESS_USER_ID:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p')
-          mapfile -t staff_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^STAFF_ID:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p')
-          mapfile -t assignment_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^ASSIGNMENT_ID:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p')
-          [ "${#access_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one ACCESS_USER_ID."
-          [ "${#staff_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one STAFF_ID."
-          [ "${#assignment_lines[@]}" -eq 1 ] || fail "Issue must contain exactly one ASSIGNMENT_ID."
-          grep -Eq '^CONFIRM:[[:space:]]*E4_READONLY_RECONCILE[[:space:]]*$' <<<"$ISSUE_BODY" || fail "Missing explicit confirmation."
-
-          access_user_id="${access_lines[0]}"
-          staff_id="${staff_lines[0]}"
-          assignment_id="${assignment_lines[0]}"
-
-          read -r -d '' SQL <<'SQL' || true
-          SELECT
-            u.id AS access_user_id,
-            u.staff_member_id,
-            u.status AS access_status,
-            p.login_identifier AS normalized_email,
-            CASE WHEN p.configured_at IS NOT NULL THEN 1 ELSE 0 END AS password_configured,
-            a.id AS assignment_id,
-            a.status AS assignment_status,
-            a.scope_type,
-            a.scope_id,
-            r.role_key,
-            r.status AS role_status
-          FROM access_users u
-          JOIN access_staff_password_credentials p
-            ON p.user_id = u.id
-          JOIN access_role_assignments a
-            ON a.user_id = u.id
-          JOIN access_roles r
-            ON r.id = a.role_id
-          WHERE u.id = ?
-            AND u.staff_member_id = ?
-            AND a.id = ?
-            AND a.status = 'active'
-            AND unixepoch(a.effective_from) <= unixepoch('now')
-            AND (a.effective_until IS NULL OR unixepoch('now') < unixepoch(a.effective_until));
-          SQL
-
-          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Probe SQL is not SELECT-only."
-          payload="$(jq -nc --arg sql "$SQL" --arg a "$access_user_id" --arg s "$staff_id" --arg x "$assignment_id" '{sql:$sql,params:[$a,$s,$x]}')"
-          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
-          code="${response##*$'\n'}"; body="${response%$'\n'*}"
-          [ "$code" = "200" ] || fail "Production D1 query returned HTTP ${code}."
-          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail "Read-only reconciliation did not return exactly one unchanged row."
-
-          row="$(jq -c '.result[0].results[0]' <<<"$body")"
-          [ "$(jq -r '.access_status' <<<"$row")" = "active" ] || fail "Access user is not active."
-          [ "$(jq -r '.password_configured' <<<"$row")" = "1" ] || fail "Local password credential is not configured."
-          [ "$(jq -r '.assignment_status' <<<"$row")" = "active" ] || fail "Role assignment is not active."
-          [ "$(jq -r '.role_key' <<<"$row")" = "tos-staff-self-service" ] || fail "Role key drifted from tos-staff-self-service."
-          [ "$(jq -r '.role_status' <<<"$row")" = "active" ] || fail "Role is not active."
-          [ "$(jq -r '.scope_type' <<<"$row")" = "GLOBAL" ] || fail "Role scope is not GLOBAL."
-          [ "$(jq -r '.scope_id // empty' <<<"$row")" = "" ] || fail "GLOBAL assignment unexpectedly has scope_id."
-
-          email="$(jq -r '.normalized_email' <<<"$row")"
-          email_hash="$(printf '%s' "$email" | sha256sum | awk '{print $1}')"
-          [ "$email_hash" = "$EXPECTED_EMAIL_SHA256" ] || fail "Local password login identifier does not match the onboarded Staff identity."
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "E4_STAFF_FIRST_LOGIN_READONLY_PROBE: **PASS**\n\n- Access user: ${access_user_id}\n- Staff link: ${staff_id}\n- Assignment: ${assignment_id}\n- Authentication: local_password\n- Password credential configured: true\n- Login identifier: sha256:${email_hash}\n- Role: tos-staff-self-service\n- Scope: GLOBAL\n- D1: SELECT-only, changed_db=false, changes=0\n\nNo PII or credential secret was emitted. No production mutation was performed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "E4_STAFF_FIRST_LOGIN_READONLY_PROBE: **RETIRED_FAIL_CLOSED**\n\nThis metadata-only probe cannot prove a production local-password login. Use PRE_GA Production Local Auth Verification on exact Core/Team/Web heads and serving deployment IDs.\n\nNo production mutation was attempted."
+          exit 1

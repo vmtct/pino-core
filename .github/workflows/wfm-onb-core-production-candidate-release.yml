@@ -49,6 +49,8 @@ jobs:
           [ "${#verify_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one VERIFY_ISSUE."
           candidate_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
           verify_issue="${verify_lines[0]}"
+          current_main="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve current main for legacy-operator supersession fence."
+          [ "$candidate_sha" = "$current_main" ] || reject "LEGACY_OPERATOR_SUPERSEDED_BY_CANONICAL_CORE_RELEASE: historical WFM-ONB candidates are not current main and cannot be promoted."
           [ "$candidate_sha" = "$TARGET_CANDIDATE_SHA" ] || reject "Candidate SHA is not the reviewed WFM-ONB production candidate."
           grep -Eq '^CONFIRM:[[:space:]]*RELEASE_WFM_ONB_CORE_PRODUCTION[[:space:]]*$' <<<"$ISSUE_BODY" \
             || reject "Missing explicit production release confirmation."

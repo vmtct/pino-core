@@ -204,23 +204,47 @@ jobs:
           api="https://api.cloudflare.com/client/v4"
           auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN:-}" -H "Content-Type: application/json")
           repo="$GITHUB_REPOSITORY"
+          old_deployment_id=""
           old_version=""
-          serving_changed=0
+          promotion_attempted=0
+          candidate_deployment_id=""
+          deployment_marker=""
 
           comment() {
             gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$1"
           }
 
           rollback() {
-            if [ "$serving_changed" -eq 1 ] && [ -n "$old_version" ]; then
-              WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/rollback.ndjson" \
-                npx wrangler versions deploy "${old_version}@100%" --env production -y >/dev/null 2>&1 || true
-            fi
+            [ "$promotion_attempted" -eq 1 ] || return 0
+            [ -n "$old_deployment_id" ] && [ -n "$old_version" ] && [ -n "${version_id:-}" ] && [ -n "$deployment_marker" ] || return 1
+            rollback_state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}" 2>/dev/null)" || return 1
+            rollback_active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$rollback_state" | head -1)"
+            rollback_deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$rollback_state")"
+            rollback_marker="$(jq -r '.result.deployments[0].annotations["workers/message"] // empty' <<<"$rollback_state")"
+            rollback_previous="$(jq -r '.result.deployments[1].id // empty' <<<"$rollback_state")"
+            [ -n "$rollback_active" ] && [ -n "$rollback_deployment" ] || return 1
+            rollback_decision="$(node scripts/core-production-release-fence.mjs "$(jq -nc \
+              --arg oldDeploymentId "$old_deployment_id" --arg oldVersion "$old_version" \
+              --arg candidateDeploymentId "$candidate_deployment_id" --arg candidateVersion "$version_id" --arg candidateMarker "$deployment_marker" \
+              --arg currentDeploymentId "$rollback_deployment" --arg currentVersion "$rollback_active" --arg currentMarker "$rollback_marker" --arg previousDeploymentId "$rollback_previous" \
+              '{oldDeploymentId:$oldDeploymentId,oldVersion:$oldVersion,candidateDeploymentId:$candidateDeploymentId,candidateVersion:$candidateVersion,candidateMarker:$candidateMarker,currentDeploymentId:$currentDeploymentId,currentVersion:$currentVersion,currentMarker:$currentMarker,previousDeploymentId:$previousDeploymentId}')")" || return 1
+            case "$rollback_decision" in
+              RESTORE) WRANGLER_OUTPUT_FILE_PATH="$RUNNER_TEMP/rollback.ndjson" npx wrangler versions deploy "${old_version}@100%" --env production -y >/dev/null 2>&1 || return 1 ;;
+              NOOP) ;;
+              *) return 1 ;;
+            esac
+            rollback_after="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}" 2>/dev/null)" || return 1
+            rollback_active_after="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$rollback_after" | head -1)"
+            [ "$rollback_active_after" = "$old_version" ] || return 1
           }
 
           fail() {
-            rollback
-            comment "CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\n$1\n\nRollback was attempted if serving traffic had changed. No D1 migration, route, custom-domain, or application-data mutation was authorized by this release operator."
+            message="$1"
+            rollback_note="No candidate traffic promotion had started."
+            if [ "$promotion_attempted" -eq 1 ]; then
+              if rollback; then rollback_note="Prior 100% Core version was restored or already remained on the exact pinned baseline deployment."; else rollback_note="Rollback was refused or failed because exact failed-promotion ownership could not be proven; no external deployment was overwritten."; fi
+            fi
+            comment "CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\n${message}\n\n${rollback_note}\n\nNo D1 migration, route, custom-domain, or application-data mutation was authorized by this release operator."
             exit 1
           }
 
@@ -229,8 +253,9 @@ jobs:
 
           deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" \
             || fail "Cannot inspect current Core deployment."
+          old_deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
           old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
-          [ -n "$old_version" ] || fail "Cannot resolve one active 100% Core version before rollout."
+          [ -n "$old_deployment_id" ] && [ -n "$old_version" ] || fail "Cannot resolve one active 100% Core deployment/version before rollout."
 
           required_secrets=(PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1)
           settings="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/settings" "${auth[@]}")" \
@@ -335,17 +360,41 @@ jobs:
           jq -e --arg desc "PASS start=${PRODUCTION_SECRET_START_HASH}" --arg url "https://github.com/vmtct/pino-core/actions/runs/${PRODUCTION_SECRET_BOOTSTRAP_RUN_ID}" '.state=="success" and .creator.login=="github-actions[bot]" and .creator.type=="Bot" and .description==$desc and .target_url==$url' <<<"$terminal_newest" >/dev/null \
             || fail "Newest production-secret terminal status changed before traffic promotion."
 
+          deployments_predeploy="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" \
+            || fail "Cannot re-read Core deployment immediately before traffic promotion."
+          deployment_predeploy="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments_predeploy")"
+          active_predeploy="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments_predeploy" | head -1)"
+          [ "$deployment_predeploy" = "$old_deployment_id" ] && [ "$active_predeploy" = "$old_version" ] \
+            || fail "Core deployment drifted after preflight and before traffic promotion."
+          main_predeploy="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main immediately before traffic promotion."
+          [ "$main_predeploy" = "$CORE_SHA" ] || fail "Main advanced immediately before traffic promotion."
+
           deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
           rm -f "$deploy_output"
+          deployment_nonce="$(cat /proc/sys/kernel/random/uuid)"
+          [[ "$deployment_nonce" =~ ^[0-9a-f-]{36}$ ]] || fail "Cannot create production deployment proof nonce."
+          deployment_marker="PINO_CORE_PRODUCTION_RELEASE:${CORE_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${deployment_nonce}"
+          promotion_attempted=1
+          set +e
           WRANGLER_OUTPUT_FILE_PATH="$deploy_output" \
-            npx wrangler versions deploy "${version_id}@100%" --env production -y >/dev/null \
-            || fail "Wrangler version deploy failed; previous 100% version will be restored if needed."
-          serving_changed=1
+            npx wrangler versions deploy "${version_id}@100%" --env production --message "$deployment_marker" -y >/dev/null
+          deploy_rc=$?
+          set -e
+          if [ -s "$deploy_output" ]; then
+            candidate_deployment_id="$(jq -r 'select(.type == "version-deploy") | .deployment_id // empty' "$deploy_output" | tail -1)"
+          fi
+          [ "$deploy_rc" -eq 0 ] || fail "Wrangler version deploy failed after traffic mutation may have started."
+          [ -n "$candidate_deployment_id" ] || fail "Version deploy succeeded but no immutable deployment ID was returned."
 
           current="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" \
             || fail "Cannot verify post-deploy Core traffic."
+          active_deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$current")"
+          active_marker="$(jq -r '.result.deployments[0].annotations["workers/message"] // empty' <<<"$current")"
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
-          [ "$active" = "$version_id" ] || fail "Exact uploaded version is not the active 100% Core deployment."
+          [ "$active_deployment" = "$candidate_deployment_id" ] && [ "$active_marker" = "$deployment_marker" ] && [ "$active" = "$version_id" ] \
+            || fail "Exact uploaded deployment is not the active marked 100% Core deployment."
+          main_postdeploy="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main after traffic promotion."
+          [ "$main_postdeploy" = "$CORE_SHA" ] || fail "Main advanced during Core traffic promotion."
 
           domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")" \
             || fail "Cannot verify post-deploy custom domains."
@@ -357,5 +406,11 @@ jobs:
           jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null \
             || fail "Core workers.dev or preview URLs changed after rollout."
 
-          serving_changed=0
-          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Worker version: ${version_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."
+          main_final="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main before terminal PASS."
+          [ "$main_final" = "$CORE_SHA" ] || fail "Main advanced before terminal Core production PASS."
+          final_deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot verify deployment identity before terminal PASS."
+          final_deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$final_deployments")"
+          final_active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$final_deployments" | head -1)"
+          [ "$final_deployment" = "$candidate_deployment_id" ] && [ "$final_active" = "$version_id" ] || fail "Core deployment drifted before terminal PASS."
+          promotion_attempted=0
+          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Worker version: ${version_id}\n- Deployment ID: ${candidate_deployment_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."

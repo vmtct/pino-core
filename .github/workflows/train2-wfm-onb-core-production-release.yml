@@ -52,6 +52,8 @@ jobs:
           [ "${#evidence_lines[@]}" -eq 1 ] || reject "Issue must contain exactly one EVIDENCE_ISSUE."
           candidate="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
           evidence="${evidence_lines[0]}"
+          current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve current main for legacy-operator supersession fence."
+          [ "$candidate" = "$current_main" ] || reject "LEGACY_OPERATOR_SUPERSEDED_BY_CANONICAL_CORE_RELEASE: historical Train2 candidates are not current main and cannot be promoted."
           [ "$candidate" = "$TARGET_SHA" ] || reject "Candidate is not the frozen Train 2 Core SHA."
           [ "$evidence" = "$EVIDENCE_ISSUE" ] || reject "Evidence issue is not the frozen Train 2 packet."
           grep -Eq '^CONFIRM:[[:space:]]*RELEASE_TRAIN2_WFM_CORE_PRODUCTION[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing explicit production confirmation."

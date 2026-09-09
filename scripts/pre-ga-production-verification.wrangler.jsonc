@@ -1,0 +1,14 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "pino-pre-ga-production-verifier-local",
+  "main": "./pre-ga-production-verifier-worker.mjs",
+  "compatibility_date": "2026-09-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "services": [
+    {
+      "binding": "TEAM",
+      "service": "pino-team-os",
+      "remote": true
+    }
+  ]
+}
