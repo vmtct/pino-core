@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import test from "node:test";
 import {
@@ -139,7 +140,8 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /\.name == "reset" and \.conclusion == "success"/);
   assert.match(workflow, /open-studio-core-staging-deploy\.yml/);
   assert.match(workflow, /staging_runtime_run_id/);
-  assert.match(workflow, /created_at >/);
+  assert.match(workflow, /\.run_attempt == 1/);
+  assert.match(workflow, /\.updated_at \/\/ \.run_started_at \/\/ \.created_at/);
   assert.match(workflow, /reset_completed/);
   assert.match(workflow, /\.name == "deploy" and \.conclusion == "success"/);
   assert.match(workflow, /latest_staging_reset_id/);
@@ -152,6 +154,37 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /Newest trusted Core staging runtime receipt is not PASS for the selected reset lineage/);
   assert.match(workflow, /Staging reset lineage drifted before production mutation/);
   assert.match(workflow, /Staging runtime evidence drifted before production mutation/);
+});
+
+test("lineage selectors invalidate reruns by effective attempt time", () => {
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  const runtime = fs.readFileSync(".github/workflows/open-studio-core-staging-deploy.yml", "utf8");
+  const sha = "a".repeat(40);
+  const resetSelector = '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty';
+  const runtimeSelector = '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty';
+  const priorRuntimeSelector = '[.[]?.workflow_runs[]? | select(.id != $current and .head_sha == $sha and .event == "issues" and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | length';
+  assert.ok(workflow.includes(resetSelector));
+  assert.ok(workflow.includes(runtimeSelector));
+  assert.ok(runtime.includes(resetSelector));
+  assert.ok(runtime.includes(priorRuntimeSelector));
+  assert.match(runtime, /Selected STAGING_RESET_RUN_ID is superseded by a newer exact-SHA reset attempt/);
+
+  const resetPages = [{ workflow_runs: [
+    { id: 100, head_sha: sha, event: "issues", created_at: "2026-09-10T01:00:00Z", updated_at: "2026-09-10T05:00:00Z", run_attempt: 2 },
+    { id: 200, head_sha: sha, event: "issues", created_at: "2026-09-10T02:00:00Z", updated_at: "2026-09-10T02:10:00Z", run_attempt: 1 },
+  ] }];
+  const latestReset = execFileSync("jq", ["-r", "--arg", "sha", sha, resetSelector], { input: JSON.stringify(resetPages), encoding: "utf8" }).trim();
+  assert.equal(latestReset, "100", "rerun of older reset must supersede a newer-created reset");
+
+  const resetAt = "2026-09-10T02:10:00Z";
+  const runtimePages = [{ workflow_runs: [
+    { id: 300, head_sha: sha, event: "issues", created_at: "2026-09-10T01:30:00Z", updated_at: "2026-09-10T05:30:00Z", run_attempt: 2 },
+    { id: 400, head_sha: sha, event: "issues", created_at: "2026-09-10T03:00:00Z", updated_at: "2026-09-10T03:10:00Z", run_attempt: 1 },
+  ] }];
+  const latestRuntime = execFileSync("jq", ["-r", "--arg", "sha", sha, "--arg", "reset", resetAt, runtimeSelector], { input: JSON.stringify(runtimePages), encoding: "utf8" }).trim();
+  assert.equal(latestRuntime, "300", "rerun of an older runtime must invalidate later lineage by attempt time");
+  const priorCount = execFileSync("jq", ["-r", "--arg", "sha", sha, "--arg", "reset", resetAt, "--argjson", "current", "500", priorRuntimeSelector], { input: JSON.stringify(runtimePages), encoding: "utf8" }).trim();
+  assert.equal(priorCount, "2", "Open Studio must see rerun attempts by effective attempt time, not creation time");
 });
 
 test("reset workflows generate Cloudflare types before typecheck on clean runners", () => {
