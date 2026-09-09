@@ -42,6 +42,7 @@ export async function dispatchWorkforceTimekeepingTransport(
   }
   const correctionMatch = /^workforce\/timekeeping\/([0-9a-f-]{36})\/corrections$/.exec(parsed.path);
   if (correctionMatch && method === "POST") {
+    const sessionId = correctionMatch[1]!;
     const body = objectBody(request.body);
     const correctionType = correctionTypeValue(body.correctionType);
     const service = new TimekeepingCorrectionService(env.DB, access);
@@ -50,7 +51,7 @@ export async function dispatchWorkforceTimekeepingTransport(
       path: parsed.path,
       idempotencyKey: request.idempotencyKey,
       body: {
-        sessionId: correctionMatch[1],
+        sessionId,
         correctionType,
         correctedAt: requiredString(body.correctedAt),
         reason: requiredString(body.reason),
@@ -59,7 +60,7 @@ export async function dispatchWorkforceTimekeepingTransport(
       },
     });
     const result = await service.create(context, principal, {
-      sessionId: parseCanonicalId<"timekeeping_session">(correctionMatch[1]),
+      sessionId: parseCanonicalId<"timekeeping_session">(sessionId),
       correctionType,
       correctedAt: requiredString(body.correctedAt),
       reason: requiredString(body.reason),
