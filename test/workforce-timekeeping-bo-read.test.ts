@@ -91,6 +91,7 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     const second = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: { centerId, workDate: "2026-09-06", limit: 1, cursor: firstPage.nextCursor ?? undefined } }, founder);
     const secondPage = (second.body as { data: ManagerTimekeepingPage }).data;
     expect(secondPage.data.map(row => row.id)).toEqual([closedId]);
+    expect(secondPage.summary).toEqual({ totalSessions: 2, openSessions: 1, closedSessions: 1 });
   });
 
   it("projects legacy nullable assignment without relaxing new check-in authority", async () => {
