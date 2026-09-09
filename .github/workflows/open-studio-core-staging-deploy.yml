@@ -155,8 +155,9 @@ jobs:
           jq -e '.success == true and .result[0].success == true and (.result[0].results | length) == 1 and (.result[0].results[0].id | type == "string" and length == 36) and ((.result[0].meta.rows_written // 0) == 0) and ((.result[0].meta.changes // 0) == 0)' <<<"$center_state" >/dev/null || { echo "Canonical active staging Center is unavailable or read-only proof failed" >&2; exit 1; }
           center_id="$(jq -r '.result[0].results[0].id' <<<"$center_state")"
           deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments" "${auth[@]}")"
+          old_deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
           old_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
-          [ -n "$old_version" ] || { echo "Cannot resolve active staging Core version" >&2; exit 1; }
+          [ -n "$old_deployment_id" ] && [ -n "$old_version" ] || { echo "Cannot resolve active staging Core deployment" >&2; exit 1; }
           versions="$(npx wrangler versions list --env staging --json)"
           latest_version="$(jq -r 'sort_by(.metadata.created_on) | last | .id // empty' <<<"$versions")"
           [ -n "$latest_version" ] || { echo "Cannot resolve latest staging Core version" >&2; exit 1; }
@@ -178,6 +179,7 @@ jobs:
           jq -e --arg s "$CORE_STAGING_WORKER" '[.result[]? | select(.service == $s)] | length == 0' <<<"$domains" >/dev/null || { echo "Staging Core unexpectedly owns a custom domain" >&2; exit 1; }
           subdomain="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/subdomain" "${auth[@]}")"
           jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null || { echo "Staging Core workers.dev or previews are enabled" >&2; exit 1; }
+          echo "old_deployment_id=$old_deployment_id" >> "$GITHUB_OUTPUT"
           echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
           echo "latest_version=$latest_version" >> "$GITHUB_OUTPUT"
           echo "center_id=$center_id" >> "$GITHUB_OUTPUT"
@@ -195,8 +197,9 @@ jobs:
           latest_before="$(jq -r 'sort_by(.metadata.created_on) | last | .id // empty' <<<"$versions_before")"
           [ "$latest_before" = "${{ steps.preflight.outputs.latest_version }}" ] || { echo "Staging latest version drifted before runtime upload" >&2; exit 1; }
           deployments_before="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          deployment_before="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments_before")"
           active_before="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments_before" | head -1)"
-          [ "$active_before" = "${{ steps.preflight.outputs.old_version }}" ] || { echo "Staging active version drifted before runtime upload" >&2; exit 1; }
+          [ "$deployment_before" = "${{ steps.preflight.outputs.old_deployment_id }}" ] && [ "$active_before" = "${{ steps.preflight.outputs.old_version }}" ] || { echo "Staging deployment drifted before runtime upload" >&2; exit 1; }
           upload="$RUNNER_TEMP/open-studio-staging-version.ndjson"
           rm -f "$upload"
           WRANGLER_OUTPUT_FILE_PATH="$upload" npx wrangler versions upload --env staging --tag "open-studio-staging-${SHORT_SHA}" --message "Open Studio staging ${CORE_SHA}" >/dev/null
@@ -211,19 +214,37 @@ jobs:
           latest_after_upload="$(jq -r 'sort_by(.metadata.created_on) | last | .id // empty' <<<"$versions_after_upload")"
           [ "$latest_after_upload" = "$version_id" ] || { echo "Staging latest version drifted during runtime upload" >&2; exit 1; }
           deployments_predeploy="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          deployment_predeploy="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments_predeploy")"
           active_predeploy="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments_predeploy" | head -1)"
-          [ "$active_predeploy" = "${{ steps.preflight.outputs.old_version }}" ] || { echo "Staging active version drifted before runtime promotion" >&2; exit 1; }
+          [ "$deployment_predeploy" = "${{ steps.preflight.outputs.old_deployment_id }}" ] && [ "$active_predeploy" = "${{ steps.preflight.outputs.old_version }}" ] || { echo "Staging deployment drifted before runtime promotion" >&2; exit 1; }
           live_main_predeploy="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           [ "$live_main_predeploy" = "$CORE_SHA" ] || { echo "Core main drifted before staging runtime promotion" >&2; exit 1; }
+          deploy_output="$RUNNER_TEMP/open-studio-staging-deploy.ndjson"
+          rm -f "$deploy_output"
+          deployment_nonce="$(cat /proc/sys/kernel/random/uuid)"
+          [[ "$deployment_nonce" =~ ^[0-9a-f-]{36}$ ]] || { echo "Cannot create staging deployment proof nonce" >&2; exit 1; }
+          deployment_marker="PINO_STAGING_RUNTIME_EVIDENCE:${CORE_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${deployment_nonce}"
+          echo "deployment_marker=$deployment_marker" >> "$GITHUB_OUTPUT"
           echo "promotion_attempted=true" >> "$GITHUB_OUTPUT"
-          npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
+          set +e
+          WRANGLER_OUTPUT_FILE_PATH="$deploy_output" npx wrangler versions deploy "${version_id}@100%" --env staging --message "$deployment_marker" -y >/dev/null
+          deploy_rc=$?
+          set -e
+          deployment_id=""
+          if [ -s "$deploy_output" ]; then
+            deployment_id="$(jq -r 'select(.type == "version-deploy") | .deployment_id // empty' "$deploy_output" | tail -1)"
+          fi
+          if [ -n "$deployment_id" ]; then
+            echo "deployment_id=$deployment_id" >> "$GITHUB_OUTPUT"
+          fi
+          [ "$deploy_rc" -eq 0 ] || { echo "Staging version promotion command failed after mutation may have started" >&2; exit "$deploy_rc"; }
+          [ -n "$deployment_id" ] || { echo "No staging deployment ID returned by promotion" >&2; exit 1; }
           echo "serving_changed=true" >> "$GITHUB_OUTPUT"
           current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active_deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$current")"
+          active_marker="$(jq -r '.result.deployments[0].annotations["workers/message"] // empty' <<<"$current")"
           active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
-          [ "$active" = "$version_id" ] || { echo "Exact staging version is not active at 100%" >&2; exit 1; }
-          deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$current")"
-          [ -n "$deployment_id" ] || { echo "Exact staging deployment identity is unavailable" >&2; exit 1; }
-          echo "deployment_id=$deployment_id" >> "$GITHUB_OUTPUT"
+          [ "$active_deployment" = "$deployment_id" ] && [ "$active_marker" = "$deployment_marker" ] && [ "$active" = "$version_id" ] || { echo "Exact staging deployment is not active at 100%" >&2; exit 1; }
           live_main_postdeploy="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           [ "$live_main_postdeploy" = "$CORE_SHA" ] || { echo "Core main drifted during staging runtime promotion" >&2; exit 1; }
       - name: Prove governed Center-agent source against active Core
@@ -347,14 +368,24 @@ jobs:
           deployments_now="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
           active_now="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments_now" | head -1)"
           deployment_now="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments_now")"
+          deployment_marker_now="$(jq -r '.result.deployments[0].annotations["workers/message"] // empty' <<<"$deployments_now")"
+          previous_deployment="$(jq -r '.result.deployments[1].id // empty' <<<"$deployments_now")"
+          old_deployment="${{ steps.preflight.outputs.old_deployment_id }}"
           old_version="${{ steps.preflight.outputs.old_version }}"
           candidate_version="${{ steps.deploy.outputs.version_id }}"
           candidate_deployment="${{ steps.deploy.outputs.deployment_id }}"
-          [ -n "$active_now" ] && [ -n "$candidate_version" ] && [ -n "$candidate_deployment" ] || { echo "Cannot resolve active/candidate staging deployment for rollback" >&2; exit 1; }
+          candidate_marker="${{ steps.deploy.outputs.deployment_marker }}"
+          [ -n "$deployment_now" ] && [ -n "$active_now" ] && [ -n "$old_deployment" ] && [ -n "$old_version" ] && [ -n "$candidate_version" ] && [ -n "$candidate_marker" ] || { echo "Cannot resolve staging rollback identity" >&2; exit 1; }
           if [ "$active_now" = "$candidate_version" ]; then
-            [ "$deployment_now" = "$candidate_deployment" ] || { echo "Refusing to overwrite unexpected staging candidate deployment during rollback" >&2; exit 1; }
+            if [ -n "$candidate_deployment" ]; then
+              [ "$deployment_now" = "$candidate_deployment" ] || { echo "Refusing to overwrite unexpected staging candidate deployment during rollback" >&2; exit 1; }
+            else
+              [ "$deployment_now" != "$old_deployment" ] && [ "$previous_deployment" = "$old_deployment" ] && [ "$deployment_marker_now" = "$candidate_marker" ] || { echo "Cannot prove failed promotion is the exact sole deployment after the pinned staging baseline" >&2; exit 1; }
+            fi
             npx wrangler versions deploy "${old_version}@100%" --env staging -y >/dev/null
-          elif [ "$active_now" != "$old_version" ]; then
+          elif [ "$active_now" = "$old_version" ]; then
+            [ "$deployment_now" = "$old_deployment" ] || { echo "Refusing unexpected same-version staging deployment drift during rollback" >&2; exit 1; }
+          else
             echo "Refusing to overwrite unexpected staging active version during rollback: $active_now" >&2
             exit 1
           fi
