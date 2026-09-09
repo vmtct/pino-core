@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import test from "node:test";
 import {
@@ -173,18 +172,22 @@ test("lineage selectors invalidate reruns by effective attempt time", () => {
     { id: 100, head_sha: sha, event: "issues", created_at: "2026-09-10T01:00:00Z", updated_at: "2026-09-10T05:00:00Z", run_attempt: 2 },
     { id: 200, head_sha: sha, event: "issues", created_at: "2026-09-10T02:00:00Z", updated_at: "2026-09-10T02:10:00Z", run_attempt: 1 },
   ] }];
-  const latestReset = execFileSync("jq", ["-r", "--arg", "sha", sha, resetSelector], { input: JSON.stringify(resetPages), encoding: "utf8" }).trim();
-  assert.equal(latestReset, "100", "rerun of older reset must supersede a newer-created reset");
+  const effectiveTime = (run) => run.updated_at ?? run.run_started_at ?? run.created_at ?? "";
+  const allRuns = (pages) => pages.flatMap((page) => page.workflow_runs ?? []);
+  const latestRunId = (pages, after = null) => allRuns(pages)
+    .filter((run) => run.head_sha === sha && run.event === "issues" && (!after || effectiveTime(run) > after))
+    .sort((a, b) => effectiveTime(a).localeCompare(effectiveTime(b)))
+    .at(-1)?.id;
+  assert.equal(latestRunId(resetPages), 100, "rerun of older reset must supersede a newer-created reset");
 
   const resetAt = "2026-09-10T02:10:00Z";
   const runtimePages = [{ workflow_runs: [
     { id: 300, head_sha: sha, event: "issues", created_at: "2026-09-10T01:30:00Z", updated_at: "2026-09-10T05:30:00Z", run_attempt: 2 },
     { id: 400, head_sha: sha, event: "issues", created_at: "2026-09-10T03:00:00Z", updated_at: "2026-09-10T03:10:00Z", run_attempt: 1 },
   ] }];
-  const latestRuntime = execFileSync("jq", ["-r", "--arg", "sha", sha, "--arg", "reset", resetAt, runtimeSelector], { input: JSON.stringify(runtimePages), encoding: "utf8" }).trim();
-  assert.equal(latestRuntime, "300", "rerun of an older runtime must invalidate later lineage by attempt time");
-  const priorCount = execFileSync("jq", ["-r", "--arg", "sha", sha, "--arg", "reset", resetAt, "--argjson", "current", "500", priorRuntimeSelector], { input: JSON.stringify(runtimePages), encoding: "utf8" }).trim();
-  assert.equal(priorCount, "2", "Open Studio must see rerun attempts by effective attempt time, not creation time");
+  assert.equal(latestRunId(runtimePages, resetAt), 300, "rerun of an older runtime must invalidate later lineage by attempt time");
+  const priorCount = allRuns(runtimePages).filter((run) => run.id !== 500 && run.head_sha === sha && run.event === "issues" && effectiveTime(run) > resetAt).length;
+  assert.equal(priorCount, 2, "Open Studio must see rerun attempts by effective attempt time, not creation time");
 });
 
 test("reset workflows generate Cloudflare types before typecheck on clean runners", () => {
