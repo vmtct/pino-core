@@ -64,7 +64,7 @@ jobs:
           founder_terminal="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: PASS")) or (.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: HOLD")) or (.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$founder_comments")"
           [ -n "$founder_terminal" ] || reject "Founder bootstrap receipt has no trusted terminal workflow evidence."
           jq -e --arg sha "$core_sha" '.body | startswith("STAGING_FOUNDER_AUTH_SECRET_BOOTSTRAP: PASS") and contains("Core source: " + $sha)' <<<"$founder_terminal" >/dev/null || reject "Newest trusted Founder bootstrap receipt is not PASS for exact Core SHA."
-          founder_terminal_body="$(jq -r '.body | gsub("\\n"; "\n")' <<<"$founder_terminal")"
+          founder_terminal_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$founder_terminal")"
           mapfile -t founder_run_lines < <(printf '%s\n' "$founder_terminal_body" | sed -nE 's/^Workflow run:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
           [ "${#founder_run_lines[@]}" -eq 1 ] || reject "Founder bootstrap PASS is missing one canonical workflow run id."
           founder_run_id="${founder_run_lines[0]}"
@@ -87,7 +87,7 @@ jobs:
           runtime_terminal="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("STAGING_RUNTIME_SECRET_BOOTSTRAP: PASS")) or (.body | startswith("STAGING_RUNTIME_SECRET_BOOTSTRAP: HOLD")) or (.body | startswith("STAGING_RUNTIME_SECRET_BOOTSTRAP: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$runtime_comments")"
           [ -n "$runtime_terminal" ] || reject "Runtime-secret bootstrap receipt has no trusted terminal workflow evidence."
           jq -e --arg sha "$core_sha" '.body | startswith("STAGING_RUNTIME_SECRET_BOOTSTRAP: PASS") and contains("Core source: " + $sha)' <<<"$runtime_terminal" >/dev/null || reject "Newest trusted runtime-secret bootstrap receipt is not PASS for exact Core SHA."
-          runtime_terminal_body="$(jq -r '.body | gsub("\\n"; "\n")' <<<"$runtime_terminal")"
+          runtime_terminal_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$runtime_terminal")"
           mapfile -t runtime_run_lines < <(printf '%s\n' "$runtime_terminal_body" | sed -nE 's/^Workflow run:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
           [ "${#runtime_run_lines[@]}" -eq 1 ] || reject "Runtime-secret PASS is missing one canonical workflow run id."
           runtime_run_id="${runtime_run_lines[0]}"
