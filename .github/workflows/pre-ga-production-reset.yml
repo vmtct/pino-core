@@ -209,6 +209,12 @@ jobs:
           runtime_attempt_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/open-studio-core-staging-deploy.yml/runs?event=issues&per_page=100")"
           latest_runtime_id="$(jq -r --arg sha "$CORE_SHA" --arg reset "$reset_completed_at" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$runtime_attempt_pages")"
           [ "$latest_runtime_id" = "${{ steps.gate.outputs.staging_runtime_run_id }}" ] || { echo "Staging runtime evidence drifted before production mutation" >&2; false; }
+          selected_runtime_pre_mutation="$(gh api "/repos/${repo}/actions/runs/${{ steps.gate.outputs.staging_runtime_run_id }}")"
+          jq -e --arg sha "$CORE_SHA" --arg reset "$reset_completed_at" '.head_sha == $sha and .run_attempt == 1 and .status == "completed" and .conclusion == "success" and .event == "issues" and .path == ".github/workflows/open-studio-core-staging-deploy.yml" and ((.updated_at // .run_started_at // .created_at // "") > $reset)' <<<"$selected_runtime_pre_mutation" >/dev/null || { echo "Selected staging runtime run was rerun or lost successful first-attempt authority before production mutation" >&2; false; }
+          runtime_comments_pre_mutation="$(gh api --paginate --slurp "/repos/${repo}/issues/${{ steps.gate.outputs.staging_runtime_issue_number }}/comments?per_page=100")"
+          runtime_terminal_pre_mutation="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$runtime_comments_pre_mutation")"
+          [ -n "$runtime_terminal_pre_mutation" ] || { echo "Selected staging runtime receipt disappeared before production mutation" >&2; false; }
+          jq -e --arg sha "$CORE_SHA" --arg reset "${{ steps.gate.outputs.staging_run_id }}" '.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS") and contains("Core source: " + $sha) and contains("Staging reset run: " + $reset)' <<<"$runtime_terminal_pre_mutation" >/dev/null || { echo "Selected staging runtime terminal receipt was superseded before production mutation" >&2; false; }
 
           mutating=1
           npx tsx ops/pre-ga-reset.ts wipe production > "$RUNNER_TEMP/pre-ga-wipe.json"

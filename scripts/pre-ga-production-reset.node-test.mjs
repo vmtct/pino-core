@@ -153,6 +153,10 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /Newest trusted Core staging runtime receipt is not PASS for the selected reset lineage/);
   assert.match(workflow, /Staging reset lineage drifted before production mutation/);
   assert.match(workflow, /Staging runtime evidence drifted before production mutation/);
+  assert.match(workflow, /selected_runtime_pre_mutation/);
+  assert.match(workflow, /Selected staging runtime run was rerun or lost successful first-attempt authority before production mutation/);
+  assert.match(workflow, /runtime_terminal_pre_mutation/);
+  assert.match(workflow, /Selected staging runtime terminal receipt was superseded before production mutation/);
 });
 
 test("lineage selectors invalidate reruns by effective attempt time", () => {
@@ -188,6 +192,9 @@ test("lineage selectors invalidate reruns by effective attempt time", () => {
   assert.equal(latestRunId(runtimePages, resetAt), 300, "rerun of an older runtime must invalidate later lineage by attempt time");
   const priorCount = allRuns(runtimePages).filter((run) => run.id !== 500 && run.head_sha === sha && run.event === "issues" && effectiveTime(run) > resetAt).length;
   assert.equal(priorCount, 2, "Open Studio must see rerun attempts by effective attempt time, not creation time");
+  const selectedRuntimeAfterRerun = { ...runtimePages[0].workflow_runs[1], run_attempt: 2, status: "completed", conclusion: "failure" };
+  const stillAuthoritative = selectedRuntimeAfterRerun.run_attempt === 1 && selectedRuntimeAfterRerun.status === "completed" && selectedRuntimeAfterRerun.conclusion === "success";
+  assert.equal(stillAuthoritative, false, "same run ID rerun must lose first-attempt production authority");
 });
 
 test("reset workflows generate Cloudflare types before typecheck on clean runners", () => {
