@@ -56,12 +56,14 @@ async function verify(env, input) {
     if (stale.status === 200) throw new Error("TERMINAL_STAFF_SESSION_STILL_AUTHORIZED");
     return { ...evidence, fixtureTerminalState: "SUSPENDED", priorSessionRejected: true };
   } catch (cause) {
+    let cleanupFailure = null;
     if (intakeChanged) {
-      try { await boData(env, founder.cookie, "workforce/staff-registration-settings", { method: "POST", body: { enabled: Boolean(intake.enabled) } }); } catch {}
+      try { await boData(env, founder.cookie, "workforce/staff-registration-settings", { method: "POST", body: { enabled: Boolean(intake.enabled) } }); }
+      catch (restoreCause) { cleanupFailure = restoreCause; }
     }
-    if (approved?.userId && approved?.staffMemberId) {
-      try { await suspendFixture(env, founder.cookie, approved.userId, approved.staffMemberId); } catch {}
-    }
+    try { await cleanupPriorFixtures(env, founder.cookie); }
+    catch (cleanupCause) { cleanupFailure ??= cleanupCause; }
+    if (cleanupFailure) throw new AggregateError([cause, cleanupFailure], "PRE_GA_VERIFY_CLEANUP_FAILED");
     throw cause;
   }
 }

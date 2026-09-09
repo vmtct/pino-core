@@ -57,3 +57,12 @@ test('PRE_GA verification cleans synthetic residue and is superseded by LIVE_DUR
   assert.match(workflow, /synthetic_active_access_count==0/);
   assert.ok((workflow.match(/Production is explicitly \*\*LIVE_DURABLE\*\*/g) ?? []).length >= 3);
 });
+test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay closed', () => {
+  assert.ok((workflow.match(/\.state=="open" and \.user\.login=="vmtct"/g) ?? []).length >= 3);
+  assert.ok((workflow.match(/Current production data is disposable\/mock\./g) ?? []).length >= 3);
+  assert.match(workflow, /\.path=="\.github\/workflows\/pre-ga-production-reset\.yml"/);
+  assert.match(workflow, /reset_jobs=/);
+  assert.match(workflow, /\.name=="reset" and \.status=="completed" and \.conclusion=="success"/);
+  assert.ok((verifier.match(/cleanupPriorFixtures\(env, founder\.cookie\)/g) ?? []).length >= 2);
+  assert.match(verifier, /PRE_GA_VERIFY_CLEANUP_FAILED/);
+});

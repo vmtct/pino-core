@@ -61,14 +61,16 @@ jobs:
           grep -Eq '^CONFIRM:[[:space:]]*VERIFY_PRE_GA_LOCAL_AUTH[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing CONFIRM: VERIFY_PRE_GA_LOCAL_AUTH."
 
           lifecycle="$(gh api /repos/vmtct/pino-core/issues/600)" || reject "Cannot read canonical PRE_GA lifecycle decision #600."
-          jq -e '.state=="open" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**"))' <<<"$lifecycle" >/dev/null || reject "#600 no longer proves PRE_GA_RESETTABLE authority."
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || reject "#600 no longer proves canonical PRE_GA_RESETTABLE authority."
           decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || reject "Cannot read lifecycle decision comments."
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || reject "#600 has been superseded by LIVE_DURABLE."
           [ "$(gh api /repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "${core_sha,,}" ] || reject "Core SHA is not current main."
           [ "$(gh api /repos/vmtct/pino-team-os/git/ref/heads/main --jq .object.sha)" = "${team_sha,,}" ] || reject "Team SHA is not current main."
           [ "$(gh api /repos/vmtct/pino-web/git/ref/heads/main --jq .object.sha)" = "${web_sha,,}" ] || reject "Web SHA is not current main."
           reset="$(gh api "/repos/vmtct/pino-core/actions/runs/${reset_run}")" || reject "Cannot read governed production reset run."
-          jq -e --arg sha "${core_sha,,}" '.name=="PRE_GA Production Reset" and .conclusion=="success" and .head_sha==$sha' <<<"$reset" >/dev/null || reject "Reset run is not a successful exact-Core-SHA PRE_GA reset."
+          jq -e --arg sha "${core_sha,,}" '.name=="PRE_GA Production Reset" and .conclusion=="success" and .head_sha==$sha and .event=="issues" and .path==".github/workflows/pre-ga-production-reset.yml"' <<<"$reset" >/dev/null || reject "Reset run is not the successful exact-Core-SHA canonical PRE_GA reset workflow."
+          reset_jobs="$(gh api "/repos/vmtct/pino-core/actions/runs/${reset_run}/jobs?per_page=100")" || reject "Cannot read governed production reset jobs."
+          jq -e '[.jobs[] | select(.name=="reset" and .status=="completed" and .conclusion=="success")] | length==1' <<<"$reset_jobs" >/dev/null || reject "PRE_GA reset run did not execute exactly one successful reset job."
 
           echo "core_sha=${core_sha,,}" >> "$GITHUB_OUTPUT"
           echo "core_deployment=${core_deployment,,}" >> "$GITHUB_OUTPUT"
@@ -188,6 +190,8 @@ jobs:
             sleep 1
           done
           [ "$ready" -eq 1 ] || fail "Local verifier Worker did not become ready."
+          lifecycle="$(gh api /repos/vmtct/pino-core/issues/600)" || fail "Cannot re-read canonical lifecycle decision immediately before verification mutation."
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || fail "PRE_GA_RESETTABLE authority was withdrawn before fixture mutation."
           decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || fail "Cannot re-read lifecycle decision immediately before verification mutation."
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || fail "LIVE_DURABLE superseded PRE_GA verification before fixture mutation."
           code="$(curl -sS -o "$output" -w '%{http_code}' -X POST http://127.0.0.1:8791/run \
@@ -258,6 +262,8 @@ jobs:
           [ "$(gh api /repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "$CORE_SHA" ] || fail "Core main changed during verification."
           [ "$(gh api /repos/vmtct/pino-team-os/git/ref/heads/main --jq .object.sha)" = "$TEAM_SHA" ] || fail "Team main changed during verification."
           [ "$(gh api /repos/vmtct/pino-web/git/ref/heads/main --jq .object.sha)" = "$WEB_SHA" ] || fail "Web main changed during verification."
+          lifecycle="$(gh api /repos/vmtct/pino-core/issues/600)" || fail "Cannot re-read canonical lifecycle decision before terminal PASS."
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || fail "PRE_GA_RESETTABLE authority was withdrawn before terminal PASS."
           decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || fail "Cannot re-read lifecycle decision before terminal PASS."
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || fail "LIVE_DURABLE superseded PRE_GA verification before terminal PASS."
           api="https://api.cloudflare.com/client/v4"
