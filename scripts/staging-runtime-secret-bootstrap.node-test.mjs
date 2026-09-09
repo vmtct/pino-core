@@ -225,7 +225,8 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /actor\.login == "vmtct" and \.triggering_actor\.login == "vmtct"/);
   assert.match(workflow, /display_title == \(\"Staging Founder auth bootstrap #\" \+ \$issue \+ \" @ \" \+ \$sha\)/);
   assert.match(workflow, /display_title == \(\"Staging runtime secret bootstrap #\" \+ \$issue \+ \" @ \" \+ \$sha\)/);
-  assert.match(workflow, /gsub\("\\\\n"; "\\n"\)/);
+  assert.match(workflow, /gsub\("\\\\\\\\n"; "\\n"\)/);
+  assert.doesNotMatch(workflow, /gsub\("\\\\n"; "\\n"\)/);
   assert.match(workflow, /gh api --paginate --slurp .*comments\?per_page=100/);
   assert.match(workflow, /\[\.\[\]\[\] \| select/);
   assert.match(workflow, /Newest trusted Founder bootstrap receipt is not PASS/);
