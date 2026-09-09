@@ -1,0 +1,282 @@
+name: PRE_GA Production Local Auth Verification
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: pino-core-production
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event.issue.title == '[GPT] PRE_GA production local-auth verification' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CORE_WORKER: pino-core
+      TEAM_WORKER: pino-team-os
+      WEB_WORKER: pino-web
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
+      PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD }}
+
+    steps:
+      - name: Validate Founder verification request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          reject() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **REJECTED**\n\n$1\n\nNo production verification mutation was attempted."
+            exit 1
+          }
+          one() {
+            local name="$1" regex="$2"
+            mapfile -t values < <(printf '%s\n' "$ISSUE_BODY" | sed -nE "s/^${name}:[[:space:]]*(${regex})[[:space:]]*$/\\1/p")
+            [ "${#values[@]}" -eq 1 ] || reject "Issue must contain exactly one ${name}."
+            printf '%s' "${values[0]}"
+          }
+          core_sha="$(one CORE_SHA '[0-9a-fA-F]{40}')"
+          core_deployment="$(one CORE_DEPLOYMENT_ID '[0-9a-fA-F-]{36}')"
+          team_sha="$(one TEAM_SHA '[0-9a-fA-F]{40}')"
+          team_build="$(one TEAM_BUILD_UUID '[0-9a-fA-F-]{36}')"
+          team_deployment="$(one TEAM_DEPLOYMENT_ID '[0-9a-fA-F-]{36}')"
+          web_sha="$(one WEB_SHA '[0-9a-fA-F]{40}')"
+          web_deployment="$(one WEB_DEPLOYMENT_ID '[0-9a-fA-F-]{36}')"
+          reset_run="$(one RESET_RUN_ID '[0-9]+')"
+          grep -Eq '^CONFIRM:[[:space:]]*VERIFY_PRE_GA_LOCAL_AUTH[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing CONFIRM: VERIFY_PRE_GA_LOCAL_AUTH."
+
+          lifecycle="$(gh api /repos/vmtct/pino-core/issues/600)" || reject "Cannot read canonical PRE_GA lifecycle decision #600."
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || reject "#600 no longer proves canonical PRE_GA_RESETTABLE authority."
+          decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || reject "Cannot read lifecycle decision comments."
+          jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || reject "#600 has been superseded by LIVE_DURABLE."
+          [ "$(gh api /repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "${core_sha,,}" ] || reject "Core SHA is not current main."
+          [ "$(gh api /repos/vmtct/pino-team-os/git/ref/heads/main --jq .object.sha)" = "${team_sha,,}" ] || reject "Team SHA is not current main."
+          [ "$(gh api /repos/vmtct/pino-web/git/ref/heads/main --jq .object.sha)" = "${web_sha,,}" ] || reject "Web SHA is not current main."
+          reset="$(gh api "/repos/vmtct/pino-core/actions/runs/${reset_run}")" || reject "Cannot read governed production reset run."
+          jq -e --arg sha "${core_sha,,}" '.name=="PRE_GA Production Reset" and .conclusion=="success" and .head_sha==$sha and .event=="issues" and .path==".github/workflows/pre-ga-production-reset.yml"' <<<"$reset" >/dev/null || reject "Reset run is not the successful exact-Core-SHA canonical PRE_GA reset workflow."
+          reset_jobs="$(gh api "/repos/vmtct/pino-core/actions/runs/${reset_run}/jobs?per_page=100")" || reject "Cannot read governed production reset jobs."
+          jq -e '[.jobs[] | select(.name=="reset" and .status=="completed" and .conclusion=="success")] | length==1' <<<"$reset_jobs" >/dev/null || reject "PRE_GA reset run did not execute exactly one successful reset job."
+
+          echo "core_sha=${core_sha,,}" >> "$GITHUB_OUTPUT"
+          echo "core_deployment=${core_deployment,,}" >> "$GITHUB_OUTPUT"
+          echo "team_sha=${team_sha,,}" >> "$GITHUB_OUTPUT"
+          echo "team_build=${team_build,,}" >> "$GITHUB_OUTPUT"
+          echo "team_deployment=${team_deployment,,}" >> "$GITHUB_OUTPUT"
+          echo "web_sha=${web_sha,,}" >> "$GITHUB_OUTPUT"
+          echo "web_deployment=${web_deployment,,}" >> "$GITHUB_OUTPUT"
+          echo "reset_run=${reset_run}" >> "$GITHUB_OUTPUT"
+
+      - name: Check out exact Core verification source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install locked verifier dependencies
+        shell: bash
+        run: npm ci --ignore-scripts
+
+      - name: Verify exact serving identities before fixture mutation
+        id: serving
+        shell: bash
+        env:
+          CORE_SHA: ${{ steps.gate.outputs.core_sha }}
+          CORE_DEPLOYMENT_ID: ${{ steps.gate.outputs.core_deployment }}
+          TEAM_SHA: ${{ steps.gate.outputs.team_sha }}
+          TEAM_BUILD_UUID: ${{ steps.gate.outputs.team_build }}
+          TEAM_DEPLOYMENT_ID: ${{ steps.gate.outputs.team_deployment }}
+          WEB_SHA: ${{ steps.gate.outputs.web_sha }}
+          WEB_DEPLOYMENT_ID: ${{ steps.gate.outputs.web_deployment }}
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **FAIL_SAFE**\n\n$1\n\nNo direct D1 mutation, route, Access policy, custom domain, or secret mutation was authorized."
+            exit 1
+          }
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "CLOUDFLARE_API_TOKEN unavailable."
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          serving() {
+            local worker="$1" expected_deployment="$2" out="$3"
+            local state deployment version
+            state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${worker}/deployments" "${auth[@]}")" || fail "Cannot inspect ${worker} deployment."
+            deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$state")"
+            version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$state" | head -1)"
+            [ "$deployment" = "$expected_deployment" ] || fail "${worker} deployment ID drifted before verification."
+            [ -n "$version" ] || fail "${worker} has no exact 100% serving version."
+            printf -v "$out" '%s' "$version"
+          }
+          serving "$CORE_WORKER" "$CORE_DEPLOYMENT_ID" core_version
+          serving "$TEAM_WORKER" "$TEAM_DEPLOYMENT_ID" team_version
+          serving "$WEB_WORKER" "$WEB_DEPLOYMENT_ID" web_version
+          settings="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/settings" "${auth[@]}")" || fail "Cannot inspect serving Core secret bindings."
+          for secret in STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY; do
+            jq -e --arg name "$secret" '([.result.bindings[]? | select(.name==$name)]) as $m | ($m|length)==1 and $m[0].type=="secret_text"' <<<"$settings" >/dev/null \
+              || fail "Required local-auth verification secret binding ${secret} is absent or not secret_text."
+          done
+          core_versions="$(npx wrangler versions list --env production --json)" || fail "Cannot list Core versions."
+          core_tag="core-prod-${CORE_SHA:0:12}"
+          jq -e --arg id "$core_version" --arg tag "$core_tag" --arg msg "Core production ${CORE_SHA}" \
+            '.[] | select(.id==$id) | .annotations["workers/tag"]==$tag and .annotations["workers/message"]==$msg' \
+            <<<"$core_versions" >/dev/null || fail "Serving Core version is not bound to exact Core SHA."
+
+          team_builds="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/builds/builds?version_ids=${team_version}" "${auth[@]}")" \
+            || fail "Cannot inspect serving Team build provenance."
+          jq -e --arg sha "$TEAM_SHA" --arg build "$TEAM_BUILD_UUID" \
+            '[.result.builds | to_entries[]? | .value | select(.build_trigger_metadata.commit_hash==$sha and .build_uuid==$build and .build_outcome=="success")] | length == 1' \
+            <<<"$team_builds" >/dev/null || fail "Serving Team version is not bound to exact Team SHA/build UUID."
+
+          web_versions="$(npx wrangler versions list --name "$WEB_WORKER" --json)" || fail "Cannot list Web versions."
+          jq -e --arg id "$web_version" --arg sha "$WEB_SHA" \
+            '.[] | select(.id==$id) | .annotations["workers/tag"]==$sha and .annotations["workers/message"]==("pino-web candidate " + $sha)' \
+            <<<"$web_versions" >/dev/null || fail "Serving Web version is not bound to exact Web SHA candidate."
+
+          echo "core_version=$core_version" >> "$GITHUB_OUTPUT"
+          echo "team_version=$team_version" >> "$GITHUB_OUTPUT"
+          echo "web_version=$web_version" >> "$GITHUB_OUTPUT"
+
+      - name: Run canonical local-auth verifier through remote Team service binding
+        id: verifier
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() {
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **FAIL_SAFE**\n\n$1\n\nSynthetic fixture cleanup is bounded to canonical BO status mutations."
+            exit 1
+          }
+          [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL:-}" ] || fail "Canonical Founder email custody source unavailable."
+          [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD:-}" ] || fail "Canonical Founder password custody source unavailable."
+          staff_password="$(openssl rand -base64 36 | tr -d '\n')"
+          local_date="$(TZ=Asia/Ho_Chi_Minh date +%F)"
+          input="$RUNNER_TEMP/pre-ga-verifier-input.json"
+          output="$RUNNER_TEMP/pre-ga-verifier-output.json"
+          jq -n --arg founderEmail "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL" \
+            --arg founderPassword "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD" \
+            --arg staffPassword "$staff_password" --arg runId "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --arg localDate "$local_date" \
+            '{founderEmail:$founderEmail,founderPassword:$founderPassword,staffPassword:$staffPassword,runId:$runId,localDate:$localDate}' > "$input"
+          chmod 600 "$input"
+          npx wrangler dev --config scripts/pre-ga-production-verification.wrangler.jsonc --ip 127.0.0.1 --port 8791 \
+            > "$RUNNER_TEMP/pre-ga-verifier-wrangler.log" 2>&1 &
+          verifier_pid=$!
+          cleanup() { kill "$verifier_pid" >/dev/null 2>&1 || true; rm -f "$input"; }
+          trap cleanup EXIT
+          ready=0
+          for _ in $(seq 1 30); do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8791/ || true)"
+            if [ "$code" = "404" ]; then ready=1; break; fi
+            sleep 1
+          done
+          [ "$ready" -eq 1 ] || fail "Local verifier Worker did not become ready."
+          lifecycle="$(gh api /repos/vmtct/pino-core/issues/600)" || fail "Cannot re-read canonical lifecycle decision immediately before verification mutation."
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || fail "PRE_GA_RESETTABLE authority was withdrawn before fixture mutation."
+          decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || fail "Cannot re-read lifecycle decision immediately before verification mutation."
+          jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || fail "LIVE_DURABLE superseded PRE_GA verification before fixture mutation."
+          code="$(curl -sS -o "$output" -w '%{http_code}' -X POST http://127.0.0.1:8791/run \
+            -H 'content-type: application/json' --data-binary "@$input")" || fail "Verifier transport failed."
+          [ "$code" = "200" ] || fail "Canonical local-auth verifier returned HTTP ${code}."
+          jq -e '.data.authenticationMethod=="local_password" and .data.boLocalAuthVerified==true and .data.tosLocalAuthVerified==true and .data.workforceContextVerified==true and .data.workforceProfileVerified==true and .data.workforceScheduleVerified==true and .data.fixtureTerminalState=="SUSPENDED" and .data.priorSessionRejected==true' "$output" >/dev/null \
+            || fail "Verifier did not prove every required local-auth/runtime invariant."
+          for key in founderUserId staffMemberId accessUserId verificationRoleId registrationRequestId centerId; do
+            value="$(jq -r --arg key "$key" '.data[$key] // empty' "$output")"
+            [[ "$value" =~ ^[0-9a-f-]{36}$ ]] || fail "Verifier output ${key} is not canonical."
+            echo "${key}=$value" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: SELECT-only fixture terminal-state attestation
+        shell: bash
+        env:
+          STAFF_MEMBER_ID: ${{ steps.verifier.outputs.staffMemberId }}
+          ACCESS_USER_ID: ${{ steps.verifier.outputs.accessUserId }}
+          FOUNDER_USER_ID: ${{ steps.verifier.outputs.founderUserId }}
+          ROLE_ID: ${{ steps.verifier.outputs.verificationRoleId }}
+          REGISTRATION_ID: ${{ steps.verifier.outputs.registrationRequestId }}
+        run: |
+          set -euo pipefail
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **FAIL_SAFE**\n\n$1\n\nD1 postflight is SELECT-only."; exit 1; }
+          [ -n "${D1_READ_TOKEN:-}" ] || fail "Dedicated production D1 read token unavailable."
+          read -r -d '' SQL <<'SQL' || true
+          SELECT
+            (SELECT count(*) FROM access_users u JOIN access_role_assignments a ON a.user_id=u.id AND a.status='active' JOIN access_roles r ON r.id=a.role_id AND r.status='active' AND r.role_key='founder' JOIN access_staff_password_credentials p ON p.user_id=u.id WHERE u.id=? AND u.status='active') AS founder_local_auth_ok,
+            (SELECT count(*) FROM workforce_staff_registration_requests WHERE id=? AND status='APPROVED' AND approved_staff_member_id=? AND approved_access_user_id=?) AS registration_ok,
+            (SELECT count(*) FROM access_users WHERE id=? AND staff_member_id=? AND status='suspended') AS access_suspended,
+            (SELECT count(*) FROM workforce_staff_members WHERE id=? AND display_label='PRE_GA_VERIFICATION_STAFF' AND status='inactive') AS staff_inactive,
+            (SELECT count(*) FROM access_staff_password_credentials WHERE user_id=?) AS password_credential_ok,
+            (SELECT count(*) FROM access_roles WHERE id=? AND role_key='pre-ga-verification-staff' AND status='active') AS role_ok,
+            (SELECT count(*) FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE rp.role_id=? AND p.permission_key IN ('staff.profile.view_self','staff.schedule.view_self')) AS required_permissions,
+            (SELECT count(*) FROM access_role_permissions WHERE role_id=?) AS total_permissions,
+            (SELECT count(*) FROM workforce_staff_registration_requests WHERE display_label='PRE_GA_VERIFICATION_STAFF' AND status='PENDING') AS synthetic_pending_count,
+            (SELECT count(*) FROM workforce_staff_members WHERE display_label='PRE_GA_VERIFICATION_STAFF' AND status='active') AS synthetic_active_staff_count,
+            (SELECT count(*) FROM access_users u JOIN workforce_staff_members s ON s.id=u.staff_member_id WHERE s.display_label='PRE_GA_VERIFICATION_STAFF' AND u.status='active') AS synthetic_active_access_count;
+          SQL
+          grep -Eiq '\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|PRAGMA|VACUUM|ATTACH|DETACH)\b' <<<"$SQL" && fail "Postflight SQL is not SELECT-only."
+          payload="$(jq -nc --arg sql "$SQL" --arg founder "$FOUNDER_USER_ID" --arg r "$REGISTRATION_ID" --arg s "$STAFF_MEMBER_ID" --arg u "$ACCESS_USER_ID" --arg role "$ROLE_ID" \
+            '{sql:$sql,params:[$founder,$r,$s,$u,$u,$s,$s,$u,$role,$role,$role]}')"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" \
+            -H "Authorization: Bearer ${D1_READ_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || fail "Cannot query production D1."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail "Production D1 postflight returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null \
+            || fail "SELECT-only postflight did not return one unchanged row."
+          row="$(jq -c '.result[0].results[0]' <<<"$body")"
+          jq -e '.founder_local_auth_ok==1 and .registration_ok==1 and .access_suspended==1 and .staff_inactive==1 and .password_credential_ok==1 and .role_ok==1 and .required_permissions==2 and .total_permissions==2 and .synthetic_pending_count==0 and .synthetic_active_staff_count==0 and .synthetic_active_access_count==0' <<<"$row" >/dev/null \
+            || fail "Synthetic local-auth fixture terminal state is not exact or synthetic residue remains active/pending."
+
+      - name: Terminal exact-head and serving-identity attestation
+        shell: bash
+        env:
+          CORE_SHA: ${{ steps.gate.outputs.core_sha }}
+          CORE_DEPLOYMENT_ID: ${{ steps.gate.outputs.core_deployment }}
+          CORE_VERSION: ${{ steps.serving.outputs.core_version }}
+          TEAM_SHA: ${{ steps.gate.outputs.team_sha }}
+          TEAM_DEPLOYMENT_ID: ${{ steps.gate.outputs.team_deployment }}
+          TEAM_VERSION: ${{ steps.serving.outputs.team_version }}
+          WEB_SHA: ${{ steps.gate.outputs.web_sha }}
+          WEB_DEPLOYMENT_ID: ${{ steps.gate.outputs.web_deployment }}
+          WEB_VERSION: ${{ steps.serving.outputs.web_version }}
+        run: |
+          set -euo pipefail
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **FAIL_SAFE**\n\n$1\n\nPrior verification evidence is invalidated by terminal drift."; exit 1; }
+          [ "$(gh api /repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "$CORE_SHA" ] || fail "Core main changed during verification."
+          [ "$(gh api /repos/vmtct/pino-team-os/git/ref/heads/main --jq .object.sha)" = "$TEAM_SHA" ] || fail "Team main changed during verification."
+          [ "$(gh api /repos/vmtct/pino-web/git/ref/heads/main --jq .object.sha)" = "$WEB_SHA" ] || fail "Web main changed during verification."
+          lifecycle="$(gh api /repos/vmtct/pino-core/issues/600)" || fail "Cannot re-read canonical lifecycle decision before terminal PASS."
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || fail "PRE_GA_RESETTABLE authority was withdrawn before terminal PASS."
+          decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || fail "Cannot re-read lifecycle decision before terminal PASS."
+          jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || fail "LIVE_DURABLE superseded PRE_GA verification before terminal PASS."
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          terminal() {
+            local worker="$1" expected_deployment="$2" expected_version="$3"
+            local state deployment version
+            state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${worker}/deployments" "${auth[@]}")" || fail "Cannot re-read ${worker} terminal deployment."
+            deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$state")"
+            version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$state" | head -1)"
+            [ "$deployment" = "$expected_deployment" ] && [ "$version" = "$expected_version" ] || fail "${worker} serving identity changed during verification."
+          }
+          terminal "$CORE_WORKER" "$CORE_DEPLOYMENT_ID" "$CORE_VERSION"
+          terminal "$TEAM_WORKER" "$TEAM_DEPLOYMENT_ID" "$TEAM_VERSION"
+          terminal "$WEB_WORKER" "$WEB_DEPLOYMENT_ID" "$WEB_VERSION"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **PASS**\n\n- Core source: ${CORE_SHA}\n- Core deployment: ${CORE_DEPLOYMENT_ID}\n- Team source: ${TEAM_SHA}\n- Team deployment: ${TEAM_DEPLOYMENT_ID}\n- Web source: ${WEB_SHA}\n- Web deployment: ${WEB_DEPLOYMENT_ID}\n- Founder local-password login: PASS\n- Synthetic Staff local-password login: PASS\n- Team→Core private binding: PASS\n- Workforce context/profile/schedule: PASS\n- Synthetic fixture terminal state: suspended/inactive\n- D1 postflight: SELECT-only / changed_db=false / changes=0\n- Terminal heads + serving identities: unchanged\n\nNo route, custom-domain, Access-policy, direct D1 write, or secret mutation was performed by this verifier."
