@@ -2,13 +2,15 @@ import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
+import type { TimekeepingCorrectionResult } from "../src/modules/workforce/application/timekeeping-correction-service";
+import type { ManagerTimekeepingPage } from "../src/modules/workforce/application/timekeeping-manager-read-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
-import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
+import { executeBoAccessAsPrincipal, type BoAccessResponse } from "../src/transport/bo/bo-transport";
 
 const db=env.DB;
 let founder:AccessPrincipal,scoped:AccessPrincipal,centerId:CanonicalId<"center">,otherCenterId:CanonicalId<"center">;
@@ -32,18 +34,19 @@ describe("WFM-TIME-BO F2 append-only correction authority",()=>{
 
   it("appends a correction while raw CLOSED TimekeepingSession remains unchanged",async()=>{
     const before=await rawSession(closedId),first=await correct(closedId,"key-first",{correctionType:"CHECK_IN_AT",correctedAt:"2026-09-06T01:15:00.000Z",reason:"Manager verified late recorded check-in",expectedLatestCorrectionId:null},scoped);
-    expect(first.status).toBe(201);const result=(first.body as any).data;
+    expect(first.status).toBe(201);const result=correctionData(first);
     expect(result.effective).toEqual({checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:rawOut,durationSeconds:11700});
     expect(await rawSession(closedId)).toEqual(before);
     const read=await executeBoAccessAsPrincipal(env,{method:"GET",path:"workforce/timekeeping",body:{centerId,workDate:"2026-09-06",staffMemberId:staffId,status:"CLOSED"}},scoped);
-    const row=(read.body as any).data.data.find((x:any)=>x.id===closedId);
+    const page=(read.body as {data:ManagerTimekeepingPage}).data;
+    const row=page.data.find((item)=>item.id===closedId);
     expect(row).toMatchObject({checkInAt:rawIn,checkOutAt:rawOut,durationSeconds:12600,recorded:{checkInAt:rawIn,checkOutAt:rawOut,durationSeconds:12600},effective:{checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:rawOut,durationSeconds:11700},latestCorrection:{id:result.correction.id,correctionType:"CHECK_IN_AT",reason:"Manager verified late recorded check-in"}});
   });
 
   it("supports linear supersession and rejects stale lineage",async()=>{
     const first=await latestCorrection(closedId);expect(first).not.toBeNull();
     const second=await correct(closedId,"key-second",{correctionType:"CHECK_OUT_AT",correctedAt:"2026-09-06T04:45:00.000Z",reason:"Manager verified actual checkout",expectedLatestCorrectionId:first!.id},scoped);
-    expect(second.status).toBe(201);expect((second.body as any).data.effective).toEqual({checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:"2026-09-06T04:45:00.000Z",durationSeconds:12600});
+    expect(second.status).toBe(201);expect(correctionData(second).effective).toEqual({checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:"2026-09-06T04:45:00.000Z",durationSeconds:12600});
     const stale=await correct(closedId,"key-stale",{correctionType:"CHECK_OUT_AT",correctedAt:"2026-09-06T04:50:00.000Z",reason:"Stale manager attempt",expectedLatestCorrectionId:first!.id},scoped);
     expect(stale.status).toBe(409);
   });
@@ -51,7 +54,7 @@ describe("WFM-TIME-BO F2 append-only correction authority",()=>{
   it("replays exact idempotent command even after lineage advances and rejects changed payload",async()=>{
     const first=await correctionByReason("Manager verified late recorded check-in");
     const replay=await correct(closedId,"key-first",{correctionType:"CHECK_IN_AT",correctedAt:"2026-09-06T01:15:00.000Z",reason:"Manager verified late recorded check-in",expectedLatestCorrectionId:null},scoped);
-    expect(replay.status).toBe(201);expect((replay.body as any).data.correction.id).toBe(first!.id);
+    expect(replay.status).toBe(201);expect(correctionData(replay).correction.id).toBe(first!.id);
     const changed=await correct(closedId,"key-first",{correctionType:"CHECK_IN_AT",correctedAt:"2026-09-06T01:16:00.000Z",reason:"Manager verified late recorded check-in",expectedLatestCorrectionId:null},scoped);
     expect(changed.status).toBe(409);
   });
@@ -76,8 +79,8 @@ describe("WFM-TIME-BO F2 append-only correction authority",()=>{
     const body={correctionType:"CHECK_OUT_AT" as const,correctedAt:"2026-09-06T04:55:00.000Z",reason:"Concurrent correction test",expectedLatestCorrectionId:latest!.id};
     const [a,b]=await Promise.all([correct(closedId,"key-race-a",body,scoped),correct(closedId,"key-race-b",body,scoped)]);
     expect([a.status,b.status].sort()).toEqual([201,409]);
-    const audits=(await db.prepare(`SELECT action,subject_type,payload_json FROM audit_events WHERE action='WORKFORCE_TIMEKEEPING_CORRECTION_CREATED'`).all()).results;
-    expect(audits.length).toBeGreaterThanOrEqual(3);expect(audits.every((x:any)=>x.subject_type==="timekeeping_correction")).toBe(true);
+    const audits=(await db.prepare(`SELECT action,subject_type,payload_json FROM audit_events WHERE action='WORKFORCE_TIMEKEEPING_CORRECTION_CREATED'`).all<{subject_type:string}>()).results;
+    expect(audits.length).toBeGreaterThanOrEqual(3);expect(audits.every((item)=>item.subject_type==="timekeeping_correction")).toBe(true);
     expect(await rawSession(closedId)).toMatchObject({check_in_at:rawIn,check_out_at:rawOut,status:"CLOSED"});
   });
 });
@@ -86,6 +89,8 @@ async function correct(sessionId:CanonicalId<"timekeeping_session">,key:string,b
 async function insertStaff(label:string){const id=createCanonicalId<"staff_member">(),at="2026-09-06T00:00:00.000Z";await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(id,label,at,at).run();return id;}
 async function insertAssignment(memberId:CanonicalId<"staff_member">,assignmentCenterId:CanonicalId<"center">,workDate:string){const templateId=createCanonicalId<"shift_template">(),assignmentId=createCanonicalId<"shift_assignment">(),at="2026-09-06T00:00:00.000Z";await db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'Correction Shift','08:00','12:00','ACTIVE',?,?)`).bind(templateId,assignmentCenterId,`COR-${templateId.slice(-8)}`,at,at).run();await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(assignmentId,memberId,assignmentCenterId,workDate,templateId,founder.userId,at,at,at).run();return assignmentId;}
 async function insertSession(memberId:CanonicalId<"staff_member">,sessionCenterId:CanonicalId<"center">,assignmentId:CanonicalId<"shift_assignment">,workDate:string,checkInAt:string,checkOutAt:string|null){const id=createCanonicalId<"timekeeping_session">();await db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)`).bind(id,memberId,sessionCenterId,assignmentId,workDate,checkInAt,checkInAt,checkInAt).run();if(checkOutAt)await db.prepare(`UPDATE workforce_timekeeping_sessions SET status='CLOSED',check_out_at=?,close_mutation_id=?,updated_at=? WHERE id=?`).bind(checkOutAt,createCanonicalId<"workforce_mutation">(),checkOutAt,id).run();return id;}
-async function rawSession(id:CanonicalId<"timekeeping_session">){return db.prepare(`SELECT id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at FROM workforce_timekeeping_sessions WHERE id=?`).bind(id).first<any>();}
+type RawSession={id:string;staff_member_id:string;center_id:string;assignment_id:string|null;work_date:string;status:"OPEN"|"CLOSED";check_in_at:string;check_out_at:string|null;close_mutation_id:string|null;created_at:string;updated_at:string};
+function correctionData(response:BoAccessResponse):TimekeepingCorrectionResult{return (response.body as {data:TimekeepingCorrectionResult}).data;}
+async function rawSession(id:CanonicalId<"timekeeping_session">):Promise<RawSession|null>{return db.prepare(`SELECT id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at FROM workforce_timekeeping_sessions WHERE id=?`).bind(id).first<RawSession>();}
 async function latestCorrection(id:CanonicalId<"timekeeping_session">){return db.prepare(`SELECT id,corrected_check_in_at,corrected_check_out_at FROM workforce_timekeeping_corrections c WHERE timekeeping_session_id=? AND NOT EXISTS(SELECT 1 FROM workforce_timekeeping_corrections n WHERE n.supersedes_correction_id=c.id) LIMIT 1`).bind(id).first<{id:CanonicalId<"timekeeping_correction">;corrected_check_in_at:string;corrected_check_out_at:string}>();}
 async function correctionByReason(reason:string){return db.prepare(`SELECT id FROM workforce_timekeeping_corrections WHERE reason=? LIMIT 1`).bind(reason).first<{id:string}>();}
