@@ -238,6 +238,33 @@ export function passKindsForRisk(risk) {
   return ["CONTRACT"];
 }
 
+export function buildDiscoveryAttestation({ candidateSha, discoveryRoundId, requiredPassKinds = [], passResults = [], auditState, auditContextTrusted, verdict }) {
+  const requiredKinds = requiredPassKinds.map((kind) => String(kind));
+  const observedKinds = passResults.map((result) => String(result?.passKind ?? "")).filter(Boolean);
+  const requiredSet = new Set(requiredKinds);
+  const observedSet = new Set(observedKinds);
+  const discoveryClosed = requiredKinds.length > 0
+    && requiredSet.size === requiredKinds.length
+    && observedKinds.length === requiredKinds.length
+    && requiredKinds.every((kind) => observedSet.has(kind));
+  const P0_open = passResults.reduce((sum, result) => sum + Number(result?.p0 ?? 0), 0);
+  const P1_open = passResults.reduce((sum, result) => sum + Number(result?.p1 ?? 0), 0);
+  const verification_pass = discoveryClosed
+    && auditState === "COMPLETED"
+    && auditContextTrusted === true
+    && String(verdict ?? "").toUpperCase() === "PASS"
+    && P0_open === 0
+    && P1_open === 0;
+  return {
+    candidate_sha: String(candidateSha ?? ""),
+    discovery_round_id: String(discoveryRoundId ?? ""),
+    discovery_closed: discoveryClosed,
+    P0_open,
+    P1_open,
+    verification_pass,
+  };
+}
+
 export const CODEX_AUDIT_RESULT_SCHEMA_ID = "PINO_PRE_MAIN_AUDIT_RESULT_V2";
 
 export function parseAuditResult(text, expected) {

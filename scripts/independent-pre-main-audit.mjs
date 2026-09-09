@@ -19,6 +19,7 @@ import {
   resultBlocksMerge,
   DURABLE_HOLD_STATUS_MARKER,
   buildAuditPrompt,
+  buildDiscoveryAttestation,
   buildDurableHoldStatus,
   buildManualAuditContext,
   buildManualAuditPrompt,
@@ -210,6 +211,7 @@ if (args.plan) {
 }
 
 const auditRoot = mkdtempSync(join(tmpdir(), "pino-pre-main-audit-"));
+const discoveryRoundId = `pre-main-${candidateSha.slice(0, 12)}-${createHash("sha256").update(auditRoot).digest("hex").slice(0, 12)}`;
 const candidateDir = join(auditRoot, "candidate");
 const authorityDir = join(auditRoot, "authority");
 const evidenceDir = join(auditRoot, "untrusted-evidence");
@@ -478,13 +480,24 @@ const auditContextTrusted = authoritativeRun
   && authorityMainStart === authoritySha;
 const verdict = !auditHold && staleReasons.length === 0 && auditContextTrusted ? "PASS" : "HOLD";
 const mergeDisposition = verdict;
+const auditState = manualAudit?.required ? "MANUAL_AUDIT_REQUIRED" : "COMPLETED";
+const discoveryAttestation = buildDiscoveryAttestation({
+  candidateSha,
+  discoveryRoundId,
+  requiredPassKinds: passKinds,
+  passResults,
+  auditState,
+  auditContextTrusted,
+  verdict,
+});
 const externalReportPath = args.report ? resolve(args.report) : null;
 if (externalReportPath && reportOutputTargetsProtectedPath(externalReportPath, [worktree, coreRoot, auditRoot])) fail("--report must not target the candidate, canonical Core, or audit workspace");
 const reportPath = join(auditRoot, "audit-report.json");
 const report = {
   verdict,
   mergeDisposition,
-  auditState: manualAudit?.required ? "MANUAL_AUDIT_REQUIRED" : "COMPLETED",
+  auditState,
+  ...discoveryAttestation,
   auditContextTrusted,
   mergeAuthority: "NOT_GRANTED_BY_AUDIT",
   featureCode: feature.featureCode,

@@ -4,6 +4,7 @@ import test from "node:test";
 import { findCodexInvocationViolations } from "./lib/codex-audit-boundary.mjs";
 import {
   buildAuditPrompt,
+  buildDiscoveryAttestation,
   resultBlocksMerge,
   buildDurableHoldStatus,
   buildManualAuditContext,
@@ -169,6 +170,60 @@ test("P0 and P1 block merge while P2/LOWER remain outside this blocker", () => {
   assert.match(source, /const mergeDisposition = verdict;/);
   assert.doesNotMatch(source, /deferredFindings|SHIP_WITH_DEBT/);
   assert.match(source, /persistDurableHoldAnchors[\s\S]*resultBlocksMerge/);
+});
+
+test("discovery attestation closes only after the full required pass set is terminal", () => {
+  const base = {
+    candidateSha: "candidate-1",
+    discoveryRoundId: "round-1",
+    requiredPassKinds: ["CONTRACT", "ADVERSARIAL", "UNGUIDED"],
+    auditState: "COMPLETED",
+    auditContextTrusted: true,
+    verdict: "PASS",
+  };
+  const incomplete = buildDiscoveryAttestation({ ...base, passResults: [
+    { passKind: "CONTRACT", p0: 0, p1: 0 },
+    { passKind: "ADVERSARIAL", p0: 0, p1: 0 },
+  ] });
+  assert.equal(incomplete.discovery_closed, false);
+  assert.equal(incomplete.verification_pass, false);
+
+  const complete = buildDiscoveryAttestation({ ...base, passResults: [
+    { passKind: "CONTRACT", p0: 0, p1: 0 },
+    { passKind: "ADVERSARIAL", p0: 0, p1: 0 },
+    { passKind: "UNGUIDED", p0: 0, p1: 0 },
+  ] });
+  assert.deepEqual(complete, {
+    candidate_sha: "candidate-1",
+    discovery_round_id: "round-1",
+    discovery_closed: true,
+    P0_open: 0,
+    P1_open: 0,
+    verification_pass: true,
+  });
+});
+
+test("discovery attestation never verifies an open P0/P1 finding", () => {
+  const attestation = buildDiscoveryAttestation({
+    candidateSha: "candidate-2",
+    discoveryRoundId: "round-2",
+    requiredPassKinds: ["CONTRACT"],
+    passResults: [{ passKind: "CONTRACT", p0: 0, p1: 1 }],
+    auditState: "COMPLETED",
+    auditContextTrusted: true,
+    verdict: "HOLD",
+  });
+  assert.equal(attestation.discovery_closed, true);
+  assert.equal(attestation.P0_open, 0);
+  assert.equal(attestation.P1_open, 1);
+  assert.equal(attestation.verification_pass, false);
+});
+
+test("canonical report emits the exact-head discovery attestation fields", () => {
+  const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
+  assert.match(source, /const discoveryRoundId = `pre-main-/);
+  assert.match(source, /const discoveryAttestation = buildDiscoveryAttestation/);
+  assert.match(source, /auditState,\s*\.\.\.discoveryAttestation,/s);
 });
 
 test("reviewer protocol is provider-neutral while Codex remains the current automated adapter", () => {
