@@ -67,11 +67,31 @@ jobs:
           jq -e --arg sha "$core_sha" '.head_sha == $sha and .status == "completed" and .conclusion == "success" and .event == "issues" and .path == ".github/workflows/pre-ga-staging-reset-rehearsal.yml"' <<<"$staging_run" >/dev/null || reject "Staging reset rehearsal is not a successful exact-SHA canonical run."
           staging_jobs="$(gh api "/repos/${repo}/actions/runs/${staging_run_id}/jobs?per_page=100")" || reject "Cannot resolve staging reset rehearsal jobs."
           jq -e '[.jobs[] | select(.name == "reset" and .conclusion == "success")] | length == 1' <<<"$staging_jobs" >/dev/null || reject "Staging reset rehearsal reset job did not complete successfully."
+          reset_completed_at="$(jq -r '.updated_at // .run_started_at // empty' <<<"$staging_run")"
+          [ -n "$reset_completed_at" ] || reject "Staging reset rehearsal has no terminal timestamp."
+          staging_reset_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/pre-ga-staging-reset-rehearsal.yml/runs?event=issues&per_page=100")" || reject "Cannot resolve staging reset lineage history."
+          latest_staging_reset_id="$(jq -r --arg sha "$core_sha" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues")] | sort_by(.created_at) | last | .id // empty' <<<"$staging_reset_pages")"
+          [ "$latest_staging_reset_id" = "$staging_run_id" ] || reject "Selected staging reset is superseded by a newer exact-SHA reset attempt."
           staging_runtime_run_id="${staging_runtime_run_lines[0]}"
           staging_runtime_run="$(gh api "/repos/${repo}/actions/runs/${staging_runtime_run_id}")" || reject "Cannot resolve post-reset Core staging runtime run."
           jq -e --arg sha "$core_sha" --arg reset_completed "$(jq -r '.updated_at // .run_started_at // empty' <<<"$staging_run")" '.head_sha == $sha and .status == "completed" and .conclusion == "success" and .event == "issues" and .path == ".github/workflows/open-studio-core-staging-deploy.yml" and (.created_at > $reset_completed)' <<<"$staging_runtime_run" >/dev/null || reject "Core staging runtime evidence is not a successful post-reset exact-SHA canonical run."
           staging_runtime_jobs="$(gh api "/repos/${repo}/actions/runs/${staging_runtime_run_id}/jobs?per_page=100")" || reject "Cannot resolve Core staging runtime jobs."
           jq -e '[.jobs[] | select(.name == "deploy" and .conclusion == "success")] | length == 1' <<<"$staging_runtime_jobs" >/dev/null || reject "Core staging runtime deploy job did not complete successfully."
+          runtime_attempt_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/open-studio-core-staging-deploy.yml/runs?event=issues&per_page=100")" || reject "Cannot resolve Open Studio runtime lineage history."
+          latest_runtime_id="$(jq -r --arg sha "$core_sha" --arg reset "$reset_completed_at" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .created_at > $reset)] | sort_by(.created_at) | last | .id // empty' <<<"$runtime_attempt_pages")"
+          [ "$latest_runtime_id" = "$staging_runtime_run_id" ] || reject "Selected Core staging runtime evidence is superseded by a newer post-reset runtime attempt."
+          runtime_display="$(jq -r '.display_title // empty' <<<"$staging_runtime_run")"
+          runtime_issue_number="$(sed -nE "s/^Open Studio Core staging deploy #([1-9][0-9]*) @ ${core_sha}$/\1/p" <<<"$runtime_display")"
+          [[ "$runtime_issue_number" =~ ^[1-9][0-9]*$ ]] || reject "Core staging runtime run does not expose a trusted issue-bound display title."
+          runtime_issue="$(gh api "/repos/${repo}/issues/${runtime_issue_number}")" || reject "Cannot resolve Core staging runtime issue."
+          runtime_issue_body="$(jq -r '.body // ""' <<<"$runtime_issue")"
+          mapfile -t runtime_reset_lines < <(printf '%s\n' "$runtime_issue_body" | sed -nE 's/^STAGING_RESET_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          [ "${#runtime_reset_lines[@]}" -eq 1 ] && [ "${runtime_reset_lines[0]}" = "$staging_run_id" ] || reject "Core staging runtime request does not bind the selected STAGING_RESET_RUN_ID."
+          runtime_comments="$(gh api --paginate --slurp "/repos/${repo}/issues/${runtime_issue_number}/comments?per_page=100")" || reject "Cannot resolve Core staging runtime terminal receipt."
+          runtime_terminal="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$runtime_comments")"
+          [ -n "$runtime_terminal" ] || reject "Core staging runtime issue has no trusted terminal receipt."
+          jq -e --arg sha "$core_sha" --arg reset "$staging_run_id" '.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS") and contains("Core source: " + $sha) and contains("Staging reset run: " + $reset)' <<<"$runtime_terminal" >/dev/null || reject "Newest trusted Core staging runtime receipt is not PASS for the selected reset lineage."
+          echo "staging_runtime_issue_number=$runtime_issue_number" >> "$GITHUB_OUTPUT"
           decision="$(gh api "/repos/${repo}/issues/600")" || reject "Cannot resolve Founder lifecycle decision #600."
           jq -e '.state == "open" and .user.login == "vmtct" and .title == "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null || reject "Founder lifecycle decision #600 is no longer active/canonical."
           decision_body="$(jq -r '.body // ""' <<<"$decision")"
@@ -181,6 +201,14 @@ jobs:
           [ "$(jq -r '.databaseName' <<<"$config_verdict")" = "$D1_DATABASE_NAME" ]
           [ "$(jq -r '.databaseId' <<<"$config_verdict")" = "$D1_DATABASE_ID" ]
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ]
+          staging_reset_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/pre-ga-staging-reset-rehearsal.yml/runs?event=issues&per_page=100")"
+          latest_staging_reset_id="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues")] | sort_by(.created_at) | last | .id // empty' <<<"$staging_reset_pages")"
+          [ "$latest_staging_reset_id" = "${{ steps.gate.outputs.staging_run_id }}" ] || { echo "Staging reset lineage drifted before production mutation" >&2; false; }
+          selected_reset="$(gh api "/repos/${repo}/actions/runs/${{ steps.gate.outputs.staging_run_id }}")"
+          reset_completed_at="$(jq -r '.updated_at // .run_started_at // empty' <<<"$selected_reset")"
+          runtime_attempt_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/open-studio-core-staging-deploy.yml/runs?event=issues&per_page=100")"
+          latest_runtime_id="$(jq -r --arg sha "$CORE_SHA" --arg reset "$reset_completed_at" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .created_at > $reset)] | sort_by(.created_at) | last | .id // empty' <<<"$runtime_attempt_pages")"
+          [ "$latest_runtime_id" = "${{ steps.gate.outputs.staging_runtime_run_id }}" ] || { echo "Staging runtime evidence drifted before production mutation" >&2; false; }
 
           mutating=1
           npx tsx ops/pre-ga-reset.ts wipe production > "$RUNNER_TEMP/pre-ga-wipe.json"

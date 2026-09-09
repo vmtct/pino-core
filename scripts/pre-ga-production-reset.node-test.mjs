@@ -142,6 +142,16 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /created_at >/);
   assert.match(workflow, /reset_completed/);
   assert.match(workflow, /\.name == "deploy" and \.conclusion == "success"/);
+  assert.match(workflow, /latest_staging_reset_id/);
+  assert.match(workflow, /Selected staging reset is superseded by a newer exact-SHA reset attempt/);
+  assert.match(workflow, /latest_runtime_id/);
+  assert.match(workflow, /Selected Core staging runtime evidence is superseded by a newer post-reset runtime attempt/);
+  assert.match(workflow, /runtime_issue_number/);
+  assert.match(workflow, /runtime_reset_lines/);
+  assert.match(workflow, /Core staging runtime request does not bind the selected STAGING_RESET_RUN_ID/);
+  assert.match(workflow, /Newest trusted Core staging runtime receipt is not PASS for the selected reset lineage/);
+  assert.match(workflow, /Staging reset lineage drifted before production mutation/);
+  assert.match(workflow, /Staging runtime evidence drifted before production mutation/);
 });
 
 test("reset workflows generate Cloudflare types before typecheck on clean runners", () => {
@@ -175,6 +185,15 @@ test("staging rehearsal uses the same reset primitive against only canonical sta
   assert.match(workflow, /--env staging --remote/);
   assert.match(workflow, /time_travel\/bookmark/);
   assert.match(workflow, /time_travel\/restore/);
+  assert.match(workflow, /run-name: 'PRE_GA staging reset #/);
+  assert.match(workflow, /id: mutate/);
+  assert.match(workflow, /mutation_attempted=false/);
+  assert.match(workflow, /mutation_attempted=true/);
+  assert.match(workflow, /reset_completed=true/);
+  assert.match(workflow, /if: always\(\) && steps\.mutate\.outputs\.mutation_attempted == 'true'.*steps\.mutate\.outputs\.reset_completed != 'true'/);
+  assert.match(workflow, /if: always\(\) && steps\.pass\.outcome != 'success'/);
+  assert.match(workflow, /Recover staging reset on interruption or failure/);
+  assert.match(workflow, /Do not continue runtime promotion unless this run has a terminal PASS/);
   assert.doesNotMatch(workflow, /pino-core-prod/);
   assert.doesNotMatch(workflow, /--env production --remote/);
 });
