@@ -28,6 +28,14 @@ The Founder restores unresolved P1 as a merge blocker exactly like P0, reversing
 
 Trust-root, freshness, reviewer identity, candidate binding, and durable-status hardening remain required. Historical debt remains unchanged. P2/LOWER may be deferred only when separate applicable governance explicitly permits it. This amendment authorizes only the bounded local governance implementation for issue #553; it grants no merge or release authority.
 
+## Issue #626 Founder amendment — 2026-09-09
+
+Merge readiness now requires one canonical discovery-closed audit attestation for the exact current PR head. The attestation must contain `candidate_sha` equal to the live PR head SHA, a non-empty `discovery_round_id`, `discovery_closed=true`, `P0_open=0`, `P1_open=0`, and `verification_pass=true`. The canonical report identity remains attributable by its report digest. CI green, a legacy audit PASS, mutable prose, or an attestation for an older candidate never substitutes.
+
+Any PR-head change invalidates the prior attestation immediately. Merge execution must independently re-read the live GitHub PR head immediately before mutation and require it to equal both the expected candidate SHA and the attested `candidate_sha`; a one-byte source change that produces a new commit therefore requires a fresh canonical discovery/verification attestation on that new exact head.
+
+This amendment changes merge authority only. It creates no second audit authority and grants no staging or production authority.
+
 ## Intent
 
 Own the exact-candidate transition from builder handoff to canonical main without conflating CI, audit, merge, or production authority.
@@ -36,7 +44,7 @@ Own the exact-candidate transition from builder handoff to canonical main withou
 
 Builders stop at `DEV_HANDOFF_READY` after implementation, local verification, immutable candidate push, and exact-head CI request/proof. PLT-MERGE then owns current-main reconcile, authoritative PRE-MAIN audit, freshness validation, `MERGE_READY`, and merge execution.
 
-`MERGE_READY` requires exact candidate SHA, exact current target-main SHA, exact-head CI green, trusted PRE-MAIN PASS with P0=0/P1=0, clean freshness, and mergeable PR context. Any candidate or relevant target-main movement invalidates readiness until the affected gates are reproven.
+`MERGE_READY` requires exact candidate SHA, exact current target-main SHA, exact-head CI green, a trusted canonical PRE-MAIN PASS whose discovery attestation is closed and verifies P0_open=0/P1_open=0 for that exact live PR head, clean freshness, and mergeable PR context. Any candidate or relevant target-main movement invalidates readiness until the affected gates are reproven.
 
 Codex is reviewer-only. GPT/orchestrator owns implementation, finding remediation, reconcile/restack/rebase, conflict resolution, evidence repair, and merge orchestration. Merge execution must bind `expected_head_sha`.
 
@@ -71,6 +79,8 @@ Missing CI, HOLD/P0/P1 findings, stale authority, moved head/main, unresolved PR
 - MERGE_READY requires all exact evidence gates.
 - P0/P1 findings or stale evidence block merge readiness.
 - The readiness evaluator fails closed when P0/P1 counts are missing or malformed.
+- Legacy audit PASS without the canonical exact-head discovery attestation is never merge authority.
+- `candidate_sha`, `discovery_round_id`, `discovery_closed=true`, `P0_open=0`, `P1_open=0`, and `verification_pass=true` are all mandatory and bind to the live PR head; any head movement invalidates readiness.
 - Future merge execution must revalidate target-main inside a shared serialization boundary or equivalent atomic guard and require expected_head_sha before this slice can be promoted to LOCAL_INTEGRATED.
 - Codex has reviewer-only authority.
 - Merge never implies release or production authority.
