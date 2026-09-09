@@ -11,9 +11,11 @@ import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/cent
 import { CenterTimeContextAdapter } from "../src/modules/workforce/application/center-time-context-adapter";
 import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
 import { WorkforceTimekeepingService } from "../src/modules/workforce/application/timekeeping-service";
+import type { ManagerTimekeepingPage } from "../src/modules/workforce/application/timekeeping-manager-read-service";
+import type { TimekeepingCorrectionResult } from "../src/modules/workforce/application/timekeeping-correction-service";
 import type { WorkforceShiftAuthorizer } from "../src/modules/workforce/application/shift-operations-service";
-import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
-import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { executeBoAccessAsPrincipal, type BoAccessResponse } from "../src/transport/bo/bo-transport";
 
 const db=env.DB;
 
@@ -43,21 +45,25 @@ describe("WFM-TIME-BO F6 composed acceptance",()=>{
     await access.assignRole(ctx,founder,{userId:managerUserId,roleId,scopeType:"CENTER",scopeId:centerId});
     const manager:AccessPrincipal={userId:managerUserId,staffMemberId:null,externalProvider:"local_password",externalSubject:`local-password:${managerUserId}`,email:"f6-manager@pino.invalid"};
     const openRead=await bo(manager,`workforce/timekeeping?centerId=${centerId}&workDate=2026-09-06`,`GET`);
-    expect((openRead.body as any).data.data).toContainEqual(expect.objectContaining({id:opened.id,status:"OPEN",assignmentId}));
+    expect(timekeepingPage(openRead).data).toContainEqual(expect.objectContaining({id:opened.id,status:"OPEN",assignmentId}));
     now=new Date("2026-09-06T04:30:00.000Z");
     const closed=await timekeeping.checkOutSelf(ctx,staffPrincipal);
     expect(closed.status).toBe("CLOSED");
-    const rawBefore=await db.prepare(`SELECT check_in_at,check_out_at,status FROM workforce_timekeeping_sessions WHERE id=?`).bind(opened.id).first<any>();
+    const rawBefore=await db.prepare(`SELECT check_in_at,check_out_at,status FROM workforce_timekeeping_sessions WHERE id=?`).bind(opened.id).first<RawSession>();
     const closedRead=await bo(manager,`workforce/timekeeping?centerId=${centerId}&workDate=2026-09-06`,`GET`);
-    expect((closedRead.body as any).data.data).toContainEqual(expect.objectContaining({id:opened.id,status:"CLOSED",durationSeconds:12600}));
+    expect(timekeepingPage(closedRead).data).toContainEqual(expect.objectContaining({id:opened.id,status:"CLOSED",durationSeconds:12600}));
     const correction=await executeBoAccessAsPrincipal(env,{method:"POST",path:`workforce/timekeeping/${opened.id}/corrections`,idempotencyKey:"f6-correction",body:{correctionType:"CHECK_IN_AT",correctedAt:"2026-09-06T01:15:00.000Z",reason:"F6 verified corrected arrival",expectedLatestCorrectionId:null}},manager);
     expect(correction.status).toBe(201);
-    const rawAfter=await db.prepare(`SELECT check_in_at,check_out_at,status FROM workforce_timekeeping_sessions WHERE id=?`).bind(opened.id).first<any>();
+    const rawAfter=await db.prepare(`SELECT check_in_at,check_out_at,status FROM workforce_timekeeping_sessions WHERE id=?`).bind(opened.id).first<RawSession>();
     expect(rawAfter).toEqual(rawBefore);
     const effective=await bo(manager,`workforce/timekeeping?centerId=${centerId}&workDate=2026-09-06`,`GET`);
-    expect((effective.body as any).data.data).toContainEqual(expect.objectContaining({id:opened.id,anomalyFlags:["CORRECTED"],recorded:{checkInAt:"2026-09-06T01:00:00.000Z",checkOutAt:"2026-09-06T04:30:00.000Z",durationSeconds:12600},effective:{checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:"2026-09-06T04:30:00.000Z",durationSeconds:11700}}));
-    const audits=(await db.prepare(`SELECT action FROM audit_events WHERE subject_id IN (?,?) ORDER BY occurred_at,id`).bind(opened.id,(correction.body as any).data.correction.id).all<{action:string}>()).results.map(x=>x.action);
+    expect(timekeepingPage(effective).data).toContainEqual(expect.objectContaining({id:opened.id,anomalyFlags:["CORRECTED"],recorded:{checkInAt:"2026-09-06T01:00:00.000Z",checkOutAt:"2026-09-06T04:30:00.000Z",durationSeconds:12600},effective:{checkInAt:"2026-09-06T01:15:00.000Z",checkOutAt:"2026-09-06T04:30:00.000Z",durationSeconds:11700}}));
+    const correctionResult=correctionData(correction);
+    const audits=(await db.prepare(`SELECT action FROM audit_events WHERE subject_id IN (?,?) ORDER BY occurred_at,id`).bind(opened.id,correctionResult.correction.id).all<{action:string}>()).results.map((row)=>row.action);
     expect(audits).toEqual(expect.arrayContaining(["WORKFORCE_TIMEKEEPING_CHECKED_IN","WORKFORCE_TIMEKEEPING_CHECKED_OUT","WORKFORCE_TIMEKEEPING_CORRECTION_CREATED"]));
   });
 });
-async function bo(principal:AccessPrincipal,path:string,method:"GET"|"POST"){return executeBoAccessAsPrincipal(env,{method,path},principal);}
+type RawSession={check_in_at:string;check_out_at:string|null;status:"OPEN"|"CLOSED"};
+function timekeepingPage(response:BoAccessResponse):ManagerTimekeepingPage{return (response.body as {data:ManagerTimekeepingPage}).data;}
+function correctionData(response:BoAccessResponse):TimekeepingCorrectionResult{return (response.body as {data:TimekeepingCorrectionResult}).data;}
+async function bo(principal:AccessPrincipal,path:string,method:"GET"|"POST"):Promise<BoAccessResponse>{return executeBoAccessAsPrincipal(env,{method,path},principal);}
