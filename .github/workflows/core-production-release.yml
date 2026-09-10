@@ -74,12 +74,11 @@ jobs:
             <<<"$prs" >/dev/null \
             || fail_request "Current main HEAD is not proven to be a merged pull request into main. Direct-push provenance is not releasable."
 
-          ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" \
+          ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" \
             || fail_request "Cannot read CI result for requested SHA."
-          jq -e --arg sha "$core_sha" \
-            '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' \
-            <<<"$ci" >/dev/null \
-            || fail_request "No successful completed CI run exists for this main SHA."
+          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.created_at // .run_started_at // .updated_at // "") | last // empty' <<<"$ci")"
+          jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null \
+            || fail_request "Newest same-SHA CI attempt is not terminal success."
 
           short_sha="${core_sha:0:12}"
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
@@ -148,6 +147,9 @@ jobs:
           target_url="$(jq -r '.target_url // ""' <<<"$newest")"
           [[ "$target_url" =~ ^https://github.com/vmtct/pino-core/actions/runs/([1-9][0-9]*)$ ]] || fail_gate "Terminal status target URL is invalid."
           run_id="${BASH_REMATCH[1]}"
+          bootstrap_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml/runs?event=issues&per_page=100")" || fail_gate "Cannot enumerate production-secret bootstrap attempts."
+          latest_bootstrap_run="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and ((.display_title // "") | startswith("Production runtime secret bootstrap #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.created_at // .run_started_at // .updated_at // "") | last | .id // empty' <<<"$bootstrap_pages")"
+          [ "$latest_bootstrap_run" = "$run_id" ] || fail_gate "Referenced bootstrap PASS is superseded by a newer canonical same-SHA bootstrap attempt."
           workflow="$(gh api "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml")" || fail_gate "Cannot resolve canonical bootstrap workflow."
           jq -e '.state=="active"' <<<"$workflow" >/dev/null || fail_gate "Canonical bootstrap workflow is not active."
           run="$(gh api "/repos/${repo}/actions/runs/${run_id}")" || fail_gate "Cannot resolve bootstrap workflow run."
@@ -182,7 +184,10 @@ jobs:
             custody_key="CUSTODY_REF_${binding}"
             mapfile -t custody_values < <(printf '%s\n' "$bootstrap_body" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
             [ "${#custody_values[@]}" -eq 1 ] || fail_gate "Bootstrap issue lacks exact custody evidence for ${binding}."
-            custody_material+="${binding}=${custody_values[0]}"$'\n'
+            attest_key="CUSTODY_ATTESTATION_${binding}"
+            mapfile -t custody_attestations < <(printf '%s\n' "${'bootstrap_body' if marker=='custody_material' else 'bootstrap_body_now'}" | sed -nE "s/^${attest_key}:[[:space:]]*([0-9a-f]{32})[[:space:]]*$/\\1/p")
+            [ "${#custody_attestations[@]}" -eq 1 ] || fail_gate "Bootstrap issue lacks exact custody material attestation for ${binding}."
+            custody_material+="${binding}=${custody_values[0]}|${custody_attestations[0]}"$'\n'
           done
           computed_custody_hash="$(printf '%s' "$custody_material" | sha256sum | cut -d' ' -f1)"
           [ "$computed_custody_hash" = "$custody_hash" ] || fail_gate "Bootstrap custody authorization differs from START evidence."
@@ -332,7 +337,10 @@ jobs:
             custody_key="CUSTODY_REF_${binding}"
             mapfile -t final_custody_values < <(printf '%s\n' "$bootstrap_body_now" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
             [ "${#final_custody_values[@]}" -eq 1 ] || fail "Bootstrap custody evidence changed for ${binding} before traffic promotion."
-            final_custody_material+="${binding}=${final_custody_values[0]}"$'\n'
+            attest_key="CUSTODY_ATTESTATION_${binding}"
+            mapfile -t final_custody_attestations < <(printf '%s\n' "${'bootstrap_body' if marker=='custody_material' else 'bootstrap_body_now'}" | sed -nE "s/^${attest_key}:[[:space:]]*([0-9a-f]{32})[[:space:]]*$/\\1/p")
+            [ "${#final_custody_attestations[@]}" -eq 1 ] || fail "Bootstrap issue lacks exact custody material attestation for ${binding}."
+            final_custody_material+="${binding}=${final_custody_values[0]}|${final_custody_attestations[0]}"$'\n'
           done
           final_custody_hash="$(printf '%s' "$final_custody_material" | sha256sum | cut -d' ' -f1)"
           [ "$final_custody_hash" = "$PRODUCTION_SECRET_CUSTODY_HASH" ] || fail "Bootstrap custody authorization changed before traffic promotion."
@@ -340,6 +348,9 @@ jobs:
           workflow_now="$(gh api "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml")" || fail "Cannot re-read canonical bootstrap workflow before traffic promotion."
           jq -e --argjson wid "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" '.id==$wid and .state=="active"' <<<"$workflow_now" >/dev/null \
             || fail "Canonical bootstrap workflow changed or is not active before traffic promotion."
+          bootstrap_pages_now="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml/runs?event=issues&per_page=100")" || fail "Cannot re-enumerate production-secret bootstrap attempts before traffic promotion."
+          latest_bootstrap_now="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and ((.display_title // "") | startswith("Production runtime secret bootstrap #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.created_at // .run_started_at // .updated_at // "") | last | .id // empty' <<<"$bootstrap_pages_now")"
+          [ "$latest_bootstrap_now" = "$PRODUCTION_SECRET_BOOTSTRAP_RUN_ID" ] || fail "Referenced bootstrap was superseded before traffic promotion."
           run_now="$(gh api "/repos/${repo}/actions/runs/${PRODUCTION_SECRET_BOOTSTRAP_RUN_ID}")" || fail "Cannot re-read bootstrap workflow run before traffic promotion."
           jq -e --arg sha "$CORE_SHA" --argjson wid "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$run_now" >/dev/null \
             || fail "Bootstrap workflow run identity changed before traffic promotion."
@@ -371,6 +382,7 @@ jobs:
           deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
           rm -f "$deploy_output"
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
+          bash scripts/assert-no-unresolved-recovery.sh production || fail "An earlier Core production mutation has unresolved recovery authority."
           deployment_nonce="$(cat /proc/sys/kernel/random/uuid)"
           [[ "$deployment_nonce" =~ ^[0-9a-f-]{36}$ ]] || fail "Cannot create production deployment proof nonce."
           deployment_marker="PINO_CORE_PRODUCTION_RELEASE:${CORE_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${deployment_nonce}"
@@ -416,4 +428,4 @@ jobs:
           [ "$final_deployment" = "$candidate_deployment_id" ] && [ "$final_active" = "$version_id" ] || fail "Core deployment drifted before terminal PASS."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
           promotion_attempted=0
-          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Workflow run: ${GITHUB_RUN_ID}\n- Workflow attempt: ${GITHUB_RUN_ATTEMPT}\n- Worker version: ${version_id}\n- Deployment ID: ${candidate_deployment_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."
+          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Workflow run: ${GITHUB_RUN_ID}\n- Workflow attempt: ${GITHUB_RUN_ATTEMPT}\n- Authorization body hash: ${AUTH_BODY_HASH}\n- Worker version: ${version_id}\n- Deployment ID: ${candidate_deployment_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."

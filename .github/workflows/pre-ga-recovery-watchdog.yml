@@ -14,7 +14,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: ${{ github.event.workflow_run.name == 'PRE_GA Staging Reset Rehearsal' && 'pino-core-staging-worker-mutation' || 'pino-core-production' }}
+  group: ${{ github.event.workflow_run.name == 'PRE_GA Staging Reset Rehearsal' && 'pino-core-staging-recovery' || 'pino-core-production-recovery' }}
   cancel-in-progress: false
 
 jobs:
@@ -57,12 +57,8 @@ jobs:
           pass="$(jq -c --arg p "$prefix" --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith($p + ": **PASS**")) and (((.body // "") | contains("Workflow run: " + $run)) or ((.body // "") | contains("Verifier run: " + $run))))] | last // empty' <<<"$comments")"
           [ -z "$pass" ] || { echo "Exact run already has terminal PASS; watchdog is a no-op"; exit 0; }
           marker_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$marker")"
-          pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/${wf_file}/runs?event=issues&per_page=100")"
-          latest="$(jq -r --arg sha "$head_sha" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$pages")"
-          if [ "$latest" != "$run_id" ]; then
-            gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nRecovery refused because a newer same-SHA attempt supersedes this failed run. No external state was overwritten."
-            exit 1
-          fi
+          # Recovery ownership is the durable run-owned marker, not workflow recency.
+          # A newer run cannot supersede an unresolved mutation it does not own.
 
           if [ "$workflow" = 'PRE_GA Production Local Auth Verification' ]; then
             baseline="$(sed -nE 's/^Baseline registration intake enabled:[[:space:]]*(true|false)[[:space:]]*$/\1/p' <<<"$marker_body")"

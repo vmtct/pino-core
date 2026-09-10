@@ -123,7 +123,8 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /STAGING_RESET_RUN_ID/);
   assert.match(workflow, /STAGING_CORE_RUNTIME_RUN_ID/);
   assert.match(workflow, /CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN/);
-  assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
+  assert.match(workflow, /CF_WORKER_READ_TOKEN: \${{ secrets\.CLOUDFLARE_API_TOKEN }}/);
+  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \${{ secrets\.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}/);
   assert.match(workflow, /CONFIRM:\[\[:space:\]\]\*RESET_PRE_GA_PRODUCTION/);
   assert.match(workflow, /issues\/600/);
   assert.match(workflow, /PRE_GA_RESETTABLE/);
@@ -326,7 +327,8 @@ test("independent watchdog can recover a hard-killed reset from the durable pre-
   assert.match(watchdog, /PRE_GA Production Reset/);
   assert.match(watchdog, /PRE_GA Staging Reset Rehearsal/);
   assert.match(watchdog, /time_travel\/restore\?bookmark=/);
-  assert.match(watchdog, /newer same-SHA attempt supersedes this failed run/);
+  assert.match(watchdog, /Recovery ownership is the durable run-owned marker, not workflow recency/);
+  assert.match(watchdog, /A newer run cannot supersede an unresolved mutation it does not own/);
   assert.match(watchdog, /WATCHDOG_RECOVERED/);
   assert.match(watchdog, /WATCHDOG_HOLD/);
   assert.match(watchdog, /Compensating rollback is safety authority/);

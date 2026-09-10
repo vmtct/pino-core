@@ -231,6 +231,7 @@ jobs:
           synthetic_email="$(jq -r '.data.syntheticEmail // empty' "$prepare")"
           [ -n "$baseline_intake" ] && [[ "$synthetic_email" == pre-ga-verification-*"@pino.invalid" ]] || fail "Verifier prepare did not return a canonical recovery baseline."
           bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PRE_GA production local-auth verification" "$AUTH_BODY_HASH" || fail "Verification request authority changed before recovery arming."
+          bash scripts/assert-no-unresolved-recovery.sh production || fail "An earlier Core production mutation has unresolved recovery authority."
           recovery_body="PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **RECOVERY_ARMED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\nCore source: ${{ steps.gate.outputs.core_sha }}\nTeam deployment: ${{ steps.gate.outputs.team_deployment }}\nBaseline registration intake enabled: ${baseline_intake}\nSynthetic email: ${synthetic_email}\n\nRecovery identity and pre-mutation intake baseline persisted before any synthetic fixture mutation."
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$recovery_body" >/dev/null || fail "Could not persist local-auth recovery identity before mutation."
           echo "baseline_intake=$baseline_intake" >> "$GITHUB_OUTPUT"
@@ -254,6 +255,8 @@ jobs:
             [[ "$value" =~ ^[0-9a-f-]{36}$ ]] || fail "Verifier output ${key} is not canonical."
             echo "${key}=$value" >> "$GITHUB_OUTPUT"
           done
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **RECOVERY_RESOLVED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nVerifier run completed cleanup-bearing mutation phase: intake baseline restored and synthetic Staff suspended. Independent recovery is no longer required for this run." >/dev/null \
+            || fail "Could not persist local-auth recovery resolution receipt."
 
       - name: SELECT-only fixture terminal-state attestation
         shell: bash

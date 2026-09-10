@@ -23,7 +23,13 @@ TERMINAL_CONTEXT="pino/psb/v1/${OPERATION_HASH}/t"
 TARGET="PRACTICE_PUBLICATION_HMAC_KEY_V1"
 REQUIRED=(PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1)
 SERVING="00000010-0000-0000-0000-000000000000"
+CUSTODY_KEY="test-only-custody-attestation-key"
 id() { printf '%08d-0000-0000-0000-000000000000\n' "$1"; }
+test_custody_attestation() {
+  local target="$1" ref="$2"
+  CUSTODY_TARGET="$target" CUSTODY_REF="$ref" CUSTODY_ATTESTATION_HMAC_KEY="$CUSTODY_KEY" \
+    node --input-type=module -e 'import {createHmac} from "node:crypto"; const chunks=[]; for await (const c of process.stdin) chunks.push(c); const v=Buffer.concat(chunks); const h=createHmac("sha256",process.env.CUSTODY_ATTESTATION_HMAC_KEY).update(process.env.CUSTODY_TARGET).update("\0").update(process.env.CUSTODY_REF).update("\0").update(v).digest("hex"); process.stdout.write(h.slice(0,32));'
+}
 
 make_fixture() {
   local dir="$1" scenario="$2"
@@ -38,7 +44,11 @@ make_fixture() {
   {
     printf 'CORE_SHA: %s\n' "$CORE_SHA"
     printf 'CONFIRM: SET_PRODUCTION_RUNTIME_SECRETS\n'
-    for target in "${REQUIRED[@]}"; do printf 'CUSTODY_REF_%s: vault://production/%s\n' "$target" "$target"; done
+    for target in "${REQUIRED[@]}"; do
+      ref="vault://production/${target}"; value="opaque-test-source-${target}"
+      printf 'CUSTODY_REF_%s: %s\n' "$target" "$ref"
+      printf 'CUSTODY_ATTESTATION_%s: %s\n' "$target" "$(printf '%s' "$value" | test_custody_attestation "$target" "$ref")"
+    done
   } > "$dir/state/issue-body"
   printf '%s\n' "${SERVING}" > "$dir/state/serving"
   printf '%s\n' "$(for n in $(seq 1 10); do id "$n"; done)" > "$dir/state/versions"
@@ -110,7 +120,10 @@ case "$endpoint" in
     "$jqbin" -cn --arg sha "$CORE_SHA" '[{merged_at:"2026-09-07T00:00:00Z",base:{ref:"main"},merge_commit_sha:$sha}]'
     ;;
   */actions/workflows/ci.yml/runs?*)
-    "$jqbin" -cn --arg sha "$CORE_SHA" '{workflow_runs:[{head_sha:$sha,conclusion:"success"}]}'
+    "$jqbin" -cn --arg sha "$CORE_SHA" '{workflow_runs:[{id:7001,head_sha:$sha,status:"completed",conclusion:"success",created_at:"2026-09-07T11:59:00Z",run_started_at:"2026-09-07T11:59:00Z",updated_at:"2026-09-07T12:00:00Z"}]}'
+    ;;
+  */actions/workflows/production-runtime-secret-bootstrap.yml/runs?*)
+    "$jqbin" -cn --arg sha "$CORE_SHA" '[{workflow_runs:[{id:12345,head_sha:$sha,event:"issues",actor:{login:"vmtct"},display_title:("Production runtime secret bootstrap #999 @ " + $sha),created_at:"2026-09-07T12:00:00Z",run_started_at:"2026-09-07T12:00:00Z",updated_at:"2026-09-07T12:00:30Z"}]}]'
     ;;
   *) echo "unexpected gh api endpoint: $endpoint" >&2; exit 91;;
 esac
@@ -197,7 +210,7 @@ run_step() {
     PATH="$dir/bin:$HOME/bin:/usr/bin:/bin" JQ_BIN="$JQ" MOCK_STATE="$dir/state" \
     GITHUB_REPOSITORY="vmtct/pino-core" GITHUB_RUN_ID="12345" CORE_SHA="$CORE_SHA" ISSUE_NUMBER="$ISSUE_NUMBER" \
     OPERATION_HASH="$OPERATION_HASH" TERMINAL_CONTEXT="$TERMINAL_CONTEXT" CORE_WORKER="pino-core" CF_ACCOUNT_ID="acct" \
-    CLOUDFLARE_API_TOKEN="test-token" "${source_env[@]}" bash "$STEP"
+    CLOUDFLARE_API_TOKEN="test-token" CUSTODY_ATTESTATION_HMAC_KEY="$CUSTODY_KEY" "${source_env[@]}" bash "$STEP"
 }
 
 assert_status() {

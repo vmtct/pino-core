@@ -15,7 +15,8 @@ concurrency:
 
 jobs:
   reconcile:
-    if: github.event.issue.title == '[GPT] Reconcile staging PLS migration drift' && github.event.issue.user.login == 'vmtct'
+    # Retired: canonical PRE_GA staging reset owns staging migration state. Historical repair must not mutate canonical staging evidence.
+    if: ${{ false }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:

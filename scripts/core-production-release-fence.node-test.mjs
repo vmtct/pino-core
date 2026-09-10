@@ -18,7 +18,8 @@ test('core hard-kill traffic recovery is durable and independently serialized',(
   assert.match(watchdog,/workflow_run:/);
   assert.match(watchdog,/workflows: \["Core Production Release"\]/);
   assert.match(watchdog,/group: pino-core-production/);
-  assert.match(watchdog,/newer same-SHA release attempt supersedes/);
+  assert.match(watchdog,/Workflow recency is not mutation ownership/);
+  assert.match(watchdog,/newer same-SHA runs cannot suppress recovery/);
   assert.match(watchdog,/recover-worker-promotion\.sh 'pino-core'/);
   assert.match(helper,/REFUSE_OWNERSHIP/);
   assert.match(helper,/previous_deployment/);
