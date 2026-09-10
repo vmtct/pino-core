@@ -1,5 +1,5 @@
 name: Open Studio Core staging deploy
-run-name: 'Open Studio Core staging deploy #${{ github.event.issue.number }} @ ${{ github.sha }}'
+run-name: ${{ github.event.issue.title == '[GPT] Open Studio Core staging deploy' && github.event.issue.user.login == 'vmtct' && format('Open Studio Core staging deploy #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Open Studio issue #{0} @ {1}', github.event.issue.number, github.sha) }}
 
 on:
   issues:
@@ -45,13 +45,16 @@ jobs:
           mapfile -t founder_issue_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^FOUNDER_BOOTSTRAP_ISSUE:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
           mapfile -t runtime_issue_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^RUNTIME_SECRET_BOOTSTRAP_ISSUE:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
           mapfile -t staging_reset_run_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^STAGING_RESET_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          mapfile -t team_staging_run_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^TEAM_STAGING_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
           [ "${#founder_issue_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one FOUNDER_BOOTSTRAP_ISSUE line."
           [ "${#runtime_issue_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one RUNTIME_SECRET_BOOTSTRAP_ISSUE line."
           [ "${#staging_reset_run_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one STAGING_RESET_RUN_ID line."
+          [ "${#team_staging_run_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one TEAM_STAGING_RUN_ID line."
           [ "${GITHUB_RUN_ATTEMPT}" = "1" ] || reject "Open Studio runtime evidence is one-shot for a staging reset lineage and cannot be re-run."
           founder_issue_number="${founder_issue_lines[0]}"
           runtime_issue_number="${runtime_issue_lines[0]}"
           staging_reset_run_id="${staging_reset_run_lines[0]}"
+          team_staging_run_id="${team_staging_run_lines[0]}"
           [ "$founder_issue_number" != "$runtime_issue_number" ] || reject "Founder and runtime-secret bootstrap receipts must be distinct issues."
           main_sha="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve current main."
           [ "$core_sha" = "$main_sha" ] || reject "Requested SHA is not current main."
@@ -60,6 +63,13 @@ jobs:
           ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || reject "Cannot read main CI."
           jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' <<<"$ci" >/dev/null || reject "No successful main CI exists for requested SHA."
 
+          team_staging_run="$(gh api "/repos/vmtct/pino-team-os/actions/runs/${team_staging_run_id}")" || reject "Cannot resolve Team staging provenance run."
+          jq -e '.repository.full_name == "vmtct/pino-team-os" and .event == "issues" and .run_attempt == 1 and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/workforce-team-staging-deploy.yml"' <<<"$team_staging_run" >/dev/null || reject "TEAM_STAGING_RUN_ID is not a trusted successful first-attempt Team staging deploy run."
+          team_sha="$(jq -r '.head_sha // empty' <<<"$team_staging_run")"
+          [[ "$team_sha" =~ ^[0-9a-f]{40}$ ]] || reject "TEAM_STAGING_RUN_ID does not bind an exact Team source SHA."
+          team_jobs="$(gh api "/repos/vmtct/pino-team-os/actions/runs/${team_staging_run_id}/jobs?per_page=100")" || reject "Cannot resolve Team staging deploy jobs."
+          jq -e '[.jobs[] | select(.name == "deploy" and .conclusion == "success")] | length == 1' <<<"$team_jobs" >/dev/null || reject "TEAM_STAGING_RUN_ID deploy job did not complete successfully."
+
           staging_reset_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${staging_reset_run_id}")" || reject "Cannot resolve staging reset lineage run."
           jq -e --arg sha "$core_sha" '.repository.full_name == "vmtct/pino-core" and .event == "issues" and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/pre-ga-staging-reset-rehearsal.yml"' <<<"$staging_reset_run" >/dev/null || reject "STAGING_RESET_RUN_ID is not a successful exact-SHA canonical reset run."
           staging_reset_jobs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${staging_reset_run_id}/jobs?per_page=100")" || reject "Cannot resolve staging reset lineage jobs."
@@ -67,10 +77,10 @@ jobs:
           reset_completed_at="$(jq -r '.updated_at // .run_started_at // .created_at // empty' <<<"$staging_reset_run")"
           [ -n "$reset_completed_at" ] || reject "STAGING_RESET_RUN_ID has no terminal timestamp."
           staging_reset_pages="$(gh api --paginate --slurp "/repos/${GITHUB_REPOSITORY}/actions/workflows/pre-ga-staging-reset-rehearsal.yml/runs?event=issues&per_page=100")" || reject "Cannot resolve staging reset lineage history."
-          latest_staging_reset_id="$(jq -r --arg sha "$core_sha" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$staging_reset_pages")"
+          latest_staging_reset_id="$(jq -r --arg sha "$core_sha" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("PRE_GA staging reset #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$staging_reset_pages")"
           [ "$latest_staging_reset_id" = "$staging_reset_run_id" ] || reject "Selected STAGING_RESET_RUN_ID is superseded by a newer exact-SHA reset attempt."
           runtime_attempt_pages="$(gh api --paginate --slurp "/repos/${GITHUB_REPOSITORY}/actions/workflows/open-studio-core-staging-deploy.yml/runs?event=issues&per_page=100")" || reject "Cannot resolve prior Open Studio runtime attempts."
-          jq -e --arg sha "$core_sha" --arg reset "$reset_completed_at" --argjson current "$GITHUB_RUN_ID" '[.[]?.workflow_runs[]? | select(.id != $current and .head_sha == $sha and .event == "issues" and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | length == 0' <<<"$runtime_attempt_pages" >/dev/null || reject "This staging reset lineage already has an Open Studio runtime attempt; perform a fresh governed PRE_GA staging reset."
+          jq -e --arg sha "$core_sha" --arg reset "$reset_completed_at" --argjson current "$GITHUB_RUN_ID" '[.[]?.workflow_runs[]? | select(.id != $current and .head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("Open Studio Core staging deploy #")) and ((.display_title // "") | endswith(" @ " + $sha)) and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | length == 0' <<<"$runtime_attempt_pages" >/dev/null || reject "This staging reset lineage already has an Open Studio runtime attempt; perform a fresh governed PRE_GA staging reset."
 
           founder_issue="$(gh api "/repos/${GITHUB_REPOSITORY}/issues/${founder_issue_number}")" || reject "Cannot read Founder bootstrap receipt issue."
           jq -e '.user.login == "vmtct" and .title == "[GPT] Staging Founder auth secret bootstrap"' <<<"$founder_issue" >/dev/null || reject "Founder bootstrap receipt issue authority is invalid."
@@ -119,6 +129,8 @@ jobs:
           [[ "$runtime_pass_at" > "$reset_completed_at" ]] || reject "Runtime-secret PASS must post-date STAGING_RESET_RUN_ID."
           [[ "$runtime_pass_at" > "$founder_pass_at" ]] || reject "Runtime-secret PASS must be later than Founder bootstrap PASS."
           echo "staging_reset_run_id=$staging_reset_run_id" >> "$GITHUB_OUTPUT"
+          echo "team_staging_run_id=$team_staging_run_id" >> "$GITHUB_OUTPUT"
+          echo "team_sha=$team_sha" >> "$GITHUB_OUTPUT"
           echo "founder_issue_number=$founder_issue_number" >> "$GITHUB_OUTPUT"
           echo "founder_version=$founder_version" >> "$GITHUB_OUTPUT"
           echo "runtime_issue_number=$runtime_issue_number" >> "$GITHUB_OUTPUT"
@@ -208,12 +220,12 @@ jobs:
           team_detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${TEAM_STAGING_WORKER}/versions/${team_version}" "${auth[@]}")"
           team_tag="$(jq -r '.result.annotations["workers/tag"] // empty' <<<"$team_detail")"
           team_message="$(jq -r '.result.annotations["workers/message"] // empty' <<<"$team_detail")"
-          team_sha_ref="$(sed -nE 's/^workforce-staging-([0-9a-f]{12,40})$/\1/p' <<<"$team_tag")"
-          if [ -z "$team_sha_ref" ]; then team_sha_ref="$(sed -nE 's/^Workforce staging ([0-9a-f]{12,40})$/\1/p' <<<"$team_message")"; fi
-          [[ "$team_sha_ref" =~ ^[0-9a-f]{12,40}$ ]] || { echo "Active Team staging version is missing immutable source SHA annotation" >&2; exit 1; }
-          team_commit="$(gh api "/repos/vmtct/pino-team-os/commits/${team_sha_ref}")" || { echo "Cannot resolve deployed Team staging source commit" >&2; exit 1; }
-          team_sha="$(jq -r '.sha // empty' <<<"$team_commit")"
-          [[ "$team_sha" =~ ^[0-9a-f]{40}$ ]] && [[ "$team_sha" == "$team_sha_ref"* ]] || { echo "Deployed Team staging source annotation is not a unique commit prefix" >&2; exit 1; }
+          expected_team_sha="${{ steps.gate.outputs.team_sha }}"
+          expected_team_run="${{ steps.gate.outputs.team_staging_run_id }}"
+          expected_team_tag="workforce-staging-${expected_team_sha:0:12}-run-${expected_team_run}"
+          expected_team_message="Workforce staging ${expected_team_sha} run ${expected_team_run}"
+          [ "$team_tag" = "$expected_team_tag" ] && [ "$team_message" = "$expected_team_message" ] || { echo "Active Team staging version is not bound to the selected trusted Team staging run" >&2; exit 1; }
+          team_sha="$expected_team_sha"
           jq -e '[.result.resources.bindings[]? | select(.name == "PINO_WORKFORCE_NETWORK_CORE" and .service == "pino-core-staging" and .entrypoint == "WorkforceNetworkPresenceControlPlane")] | length == 1' <<<"$team_detail" >/dev/null || { echo "Deployed Team staging version does not bind the canonical WorkforceNetworkPresenceControlPlane" >&2; exit 1; }
           echo "team_deployment_id=$team_deployment_id" >> "$GITHUB_OUTPUT"
           echo "team_version=$team_version" >> "$GITHUB_OUTPUT"
@@ -357,6 +369,44 @@ jobs:
           [ -s "$STAGING_TEAM_AUTH_FILE" ] || { echo "Synthetic staging Staff auth handoff missing" >&2; exit 1; }
           [ "$(stat -c '%a' "$STAGING_TEAM_AUTH_FILE")" = "600" ] || { echo "Synthetic staging Staff auth handoff permissions invalid" >&2; exit 1; }
 
+      - name: Verify Team staff-auth login and status on exact composed runtime
+        env:
+          STAGING_TEAM_AUTH_FILE: ${{ runner.temp }}/workforce-staging-team-auth.json
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          verify_team_serving() {
+            local deployments deployment_id active
+            deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${TEAM_STAGING_WORKER}/deployments")"
+            deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+            active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+            [ "$deployment_id" = "${{ steps.preflight.outputs.team_deployment_id }}" ] || { echo "Unexpected Team staging deployment drift during staff-auth E2E" >&2; exit 1; }
+            [ "$active" = "${{ steps.preflight.outputs.team_version }}" ] || { echo "Expected Team staging version is not active during staff-auth E2E" >&2; exit 1; }
+          }
+          auth_file="$STAGING_TEAM_AUTH_FILE"
+          cookie="$RUNNER_TEMP/open-studio-team-staff-cookie.txt"
+          trap 'rm -f "$cookie"' EXIT
+          [ -s "$auth_file" ] || { echo "Synthetic staging Staff auth handoff missing" >&2; exit 1; }
+          staff_email="$(jq -r '.email // empty' "$auth_file")"
+          staff_password="$(jq -r '.password // empty' "$auth_file")"
+          [[ "$staff_email" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "Synthetic staging Staff email invalid" >&2; exit 1; }
+          [ "${#staff_password}" -ge 10 ] && [ "${#staff_password}" -le 128 ] || { echo "Synthetic staging Staff password invalid" >&2; exit 1; }
+          echo "::add-mask::$staff_email"
+          echo "::add-mask::$staff_password"
+          verify_team_serving
+          login_payload="$(jq -n --arg email "$staff_email" --arg password "$staff_password" '{email:$email,password:$password}')"
+          login_body="$RUNNER_TEMP/open-studio-team-login.json"
+          login_code="$(curl -sS -o "$login_body" -w '%{http_code}' -c "$cookie" -X POST "${TEAM_STAGING_URL}/api/staff-auth/login" -H 'content-type: application/json' --data "$login_payload")"
+          [ "$login_code" = "200" ] || { echo "Team staff-auth login failed on exact composed runtime" >&2; exit 1; }
+          jq -e '.data.userId and .data.staffMemberId and .data.email' "$login_body" >/dev/null || { echo "Team staff-auth login response invalid" >&2; exit 1; }
+          status_body="$RUNNER_TEMP/open-studio-team-status.json"
+          status_code="$(curl -sS -o "$status_body" -w '%{http_code}' -b "$cookie" "${TEAM_STAGING_URL}/api/staff-auth/status")"
+          [ "$status_code" = "200" ] || { echo "Team staff-auth status failed on exact composed runtime" >&2; exit 1; }
+          jq -e '.data.authenticated == true and .data.userId and .data.staffMemberId and .data.email' "$status_body" >/dev/null || { echo "Team staff-auth status response invalid" >&2; exit 1; }
+          verify_team_serving
+          rm -f "$login_body" "$status_body"
+
       - name: Run private Open Studio staging probe
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -412,7 +462,7 @@ jobs:
           }
           verify_candidate_serving
           verify_team_serving
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS\n\nCore source: ${CORE_SHA}\nStaging reset run: ${{ steps.gate.outputs.staging_reset_run_id }}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nTeam staging SHA: ${{ steps.preflight.outputs.team_sha }}\nTeam staging version: ${{ steps.preflight.outputs.team_version }}\nTeam staging deployment: ${{ steps.preflight.outputs.team_deployment_id }}\nFounder bootstrap receipt: #${{ steps.gate.outputs.founder_issue_number }}\nCenter runtime-secret receipt: #${{ steps.gate.outputs.runtime_issue_number }}\nCenter-agent governed source authentication: PASS\nFounder clean-reset bootstrap + synthetic Staff local auth + Open Studio context/listing/operations/policy: PASS\nNo migration was applied by this workflow. Production Worker, production D1, routes/domains and production Access were not changed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS\n\nCore source: ${CORE_SHA}\nStaging reset run: ${{ steps.gate.outputs.staging_reset_run_id }}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nTeam staging SHA: ${{ steps.preflight.outputs.team_sha }}\nTeam staging run: ${{ steps.gate.outputs.team_staging_run_id }}\nTeam staging version: ${{ steps.preflight.outputs.team_version }}\nTeam staging deployment: ${{ steps.preflight.outputs.team_deployment_id }}\nFounder bootstrap receipt: #${{ steps.gate.outputs.founder_issue_number }}\nCenter runtime-secret receipt: #${{ steps.gate.outputs.runtime_issue_number }}\nCenter-agent governed source authentication: PASS\nTeam staff-auth login/status on exact composed runtime: PASS\nFounder clean-reset bootstrap + synthetic Staff local auth + Open Studio context/listing/operations/policy: PASS\nNo migration was applied by this workflow. Production Worker, production D1, routes/domains and production Access were not changed."
 
       - name: Roll back staging runtime on failure
         id: rollback

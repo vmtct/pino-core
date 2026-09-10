@@ -1,5 +1,5 @@
 name: PRE_GA Staging Reset Rehearsal
-run-name: 'PRE_GA staging reset #${{ github.event.issue.number }} @ ${{ github.sha }}'
+run-name: ${{ github.event.issue.title == '[GPT] PRE_GA staging reset rehearsal' && github.event.issue.user.login == 'vmtct' && format('PRE_GA staging reset #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED PRE_GA staging issue #{0} @ {1}', github.event.issue.number, github.sha) }}
 
 on:
   issues:
@@ -131,16 +131,24 @@ jobs:
           echo "reset_completed=false" >> "$GITHUB_OUTPUT"
           main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
           [ "$main_sha" = "$CORE_SHA" ] || { echo "Main advanced after reset approval" >&2; exit 1; }
-          decision="$(gh api "/repos/${repo}/issues/600")"
-          jq -e '.state == "open" and .user.login == "vmtct"' <<<"$decision" >/dev/null
-          decision_body="$(jq -r '.body // ""' <<<"$decision")"
-          grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body"
-          grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
+          verify_resettable_lifecycle() {
+            local decision decision_body decision_comments
+            decision="$(gh api "/repos/${repo}/issues/600")"
+            jq -e '.state == "open" and .user.login == "vmtct" and .title == "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null
+            decision_body="$(jq -r '.body // ""' <<<"$decision")"
+            grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body"
+            grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
+            decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
+            jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
+          }
+          verify_resettable_lifecycle
           config_verdict="$(node scripts/pre-ga-production-reset.mjs verify-config staging)"
           [ "$(jq -r '.databaseName' <<<"$config_verdict")" = "$D1_DATABASE_NAME" ]
           [ "$(jq -r '.databaseId' <<<"$config_verdict")" = "$D1_DATABASE_ID" ]
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ]
 
+          # Founder lifecycle revocation is the final authority check before the destructive boundary.
+          verify_resettable_lifecycle
           echo "mutation_attempted=true" >> "$GITHUB_OUTPUT"
           npx tsx ops/pre-ga-reset.ts wipe staging > "$RUNNER_TEMP/pre-ga-wipe.json"
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name" --json > "$RUNNER_TEMP/post-wipe-schema.json"

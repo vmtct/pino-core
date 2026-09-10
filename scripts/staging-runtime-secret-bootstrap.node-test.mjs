@@ -218,7 +218,12 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /FOUNDER_BOOTSTRAP_ISSUE/);
   assert.match(workflow, /RUNTIME_SECRET_BOOTSTRAP_ISSUE/);
   assert.match(workflow, /STAGING_RESET_RUN_ID/);
-  assert.match(workflow, /run-name: 'Open Studio Core staging deploy #\$\{\{ github\.event\.issue\.number \}\} @ \$\{\{ github\.sha \}\}'/);
+  assert.match(workflow, /TEAM_STAGING_RUN_ID/);
+  assert.match(workflow, /TEAM_STAGING_RUN_ID is not a trusted successful first-attempt Team staging deploy run/);
+  assert.match(workflow, /repos\/vmtct\/pino-team-os\/actions\/runs\/\$\{team_staging_run_id\}/);
+  assert.match(workflow, /TEAM_STAGING_RUN_ID deploy job did not complete successfully/);
+  assert.match(workflow, /Open Studio Core staging deploy #\{0\} @ \{1\}/);
+  assert.match(workflow, /IGNORED Open Studio issue #\{0\} @ \{1\}/);
   assert.match(workflow, /Open Studio runtime evidence is one-shot for a staging reset lineage/);
   assert.match(workflow, /STAGING_RESET_RUN_ID is not a successful exact-SHA canonical reset run/);
   assert.match(workflow, /This staging reset lineage already has an Open Studio runtime attempt/);
@@ -305,7 +310,10 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /TEAM_STAGING_WORKER: pino-team-os-staging/);
   assert.match(workflow, /Cannot resolve active Team staging deployment/);
   assert.match(workflow, /workers\/tag/);
-  assert.match(workflow, /repos\/vmtct\/pino-team-os\/commits\/\$\{team_sha_ref\}/);
+  assert.doesNotMatch(workflow, /repos\/vmtct\/pino-team-os\/commits\/\$\{team_sha_ref\}/);
+  assert.match(workflow, /workforce-staging-\$\{expected_team_sha:0:12\}-run-\$\{expected_team_run\}/);
+  assert.match(workflow, /Workforce staging \$\{expected_team_sha\} run \$\{expected_team_run\}/);
+  assert.match(workflow, /Active Team staging version is not bound to the selected trusted Team staging run/);
   assert.match(workflow, /PINO_WORKFORCE_NETWORK_CORE/);
   assert.match(workflow, /WorkforceNetworkPresenceControlPlane/);
   assert.match(workflow, /echo "team_deployment_id=\$team_deployment_id"/);
@@ -313,6 +321,7 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /echo "team_sha=\$team_sha"/);
   assert.ok((workflow.match(/verify_team_serving/g) ?? []).length >= 5);
   assert.match(workflow, /Team staging SHA:/);
+  assert.match(workflow, /Team staging run:/);
   assert.match(workflow, /Team staging version:/);
   assert.match(workflow, /Team staging deployment:/);
   assert.match(workflow, /SELECT id FROM centers WHERE center_key='can-tho' AND status='active'/);
@@ -330,6 +339,11 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /workforce-staging-team-auth\.json/);
   assert.match(workflow, /stat -c '%a'.*600/);
   assert.match(workflow, /PINO_STAGING_STAFF_EMAIL="\$staff_email" PINO_STAGING_STAFF_PASSWORD="\$staff_password"/);
+  assert.match(workflow, /Verify Team staff-auth login and status on exact composed runtime/);
+  assert.match(workflow, /api\/staff-auth\/login/);
+  assert.match(workflow, /api\/staff-auth\/status/);
+  assert.match(workflow, /\.data\.authenticated == true/);
+  assert.match(workflow, /Team staff-auth login\/status on exact composed runtime: PASS/);
   assert.doesNotMatch(onboarding, /PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL|STAGING_FOUNDER_RECOVERY_PASSWORD|REQUIRE_CLEAN_FOUNDER_BOOTSTRAP/);
   assert.match(onboarding, /PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN/);
     assert.match(probe, /PINO_STAGING_FOUNDER_EMAIL/);

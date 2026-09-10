@@ -18,7 +18,7 @@ jobs:
   reset:
     if: github.event.issue.title == '[GPT] PRE_GA production reset release' && github.event.issue.user.login == 'vmtct'
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 55
     env:
       GH_TOKEN: ${{ github.token }}
       ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -70,7 +70,7 @@ jobs:
           reset_completed_at="$(jq -r '.updated_at // .run_started_at // .created_at // empty' <<<"$staging_run")"
           [ -n "$reset_completed_at" ] || reject "Staging reset rehearsal has no terminal timestamp."
           staging_reset_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/pre-ga-staging-reset-rehearsal.yml/runs?event=issues&per_page=100")" || reject "Cannot resolve staging reset lineage history."
-          latest_staging_reset_id="$(jq -r --arg sha "$core_sha" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$staging_reset_pages")"
+          latest_staging_reset_id="$(jq -r --arg sha "$core_sha" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("PRE_GA staging reset #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$staging_reset_pages")"
           [ "$latest_staging_reset_id" = "$staging_run_id" ] || reject "Selected staging reset is superseded by a newer exact-SHA reset attempt."
           staging_runtime_run_id="${staging_runtime_run_lines[0]}"
           staging_runtime_run="$(gh api "/repos/${repo}/actions/runs/${staging_runtime_run_id}")" || reject "Cannot resolve post-reset Core staging runtime run."
@@ -78,7 +78,7 @@ jobs:
           staging_runtime_jobs="$(gh api "/repos/${repo}/actions/runs/${staging_runtime_run_id}/jobs?per_page=100")" || reject "Cannot resolve Core staging runtime jobs."
           jq -e '[.jobs[] | select(.name == "deploy" and .conclusion == "success")] | length == 1' <<<"$staging_runtime_jobs" >/dev/null || reject "Core staging runtime deploy job did not complete successfully."
           runtime_attempt_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/open-studio-core-staging-deploy.yml/runs?event=issues&per_page=100")" || reject "Cannot resolve Open Studio runtime lineage history."
-          latest_runtime_id="$(jq -r --arg sha "$core_sha" --arg reset "$reset_completed_at" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$runtime_attempt_pages")"
+          latest_runtime_id="$(jq -r --arg sha "$core_sha" --arg reset "$reset_completed_at" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("Open Studio Core staging deploy #")) and ((.display_title // "") | endswith(" @ " + $sha)) and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$runtime_attempt_pages")"
           [ "$latest_runtime_id" = "$staging_runtime_run_id" ] || reject "Selected Core staging runtime evidence is superseded by a newer post-reset runtime attempt."
           runtime_display="$(jq -r '.display_title // empty' <<<"$staging_runtime_run")"
           runtime_issue_number="$(sed -nE "s/^Open Studio Core staging deploy #([1-9][0-9]*) @ ${core_sha}$/\1/p" <<<"$runtime_display")"
@@ -158,43 +158,29 @@ jobs:
           echo "bookmark=$bookmark" >> "$GITHUB_OUTPUT"
           echo "SNAPSHOT_BOOKMARK=$bookmark" >> "$GITHUB_ENV"
 
-      - name: Reset schema, migrate to current model, and bootstrap Center
+      - name: Revalidate production reset authority and arm recovery
+        id: arm
+        timeout-minutes: 12
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
         shell: bash
         run: |
-          set -Eeuo pipefail
+          set -euo pipefail
           repo="$GITHUB_REPOSITORY"
-          api="https://api.cloudflare.com/client/v4"
-          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
-          mutating=0
-          on_error() {
-            code="$1"
-            trap - ERR
-            rollback="NOT_REQUIRED"
-            if [ "$mutating" -eq 1 ]; then
-              restore_bookmark="$(jq -rn --arg bookmark "$SNAPSHOT_BOOKMARK" '$bookmark | @uri')"
-              if restore_json="$(curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/time_travel/restore?bookmark=${restore_bookmark}" "${auth[@]}")" && jq -e '.success == true' <<<"$restore_json" >/dev/null; then
-                rollback="PASS"
-              else
-                rollback="FAILED"
-              fi
-            fi
-            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_RESET: **HOLD**\n\nReset execution failed. Time Travel rollback: ${rollback}.\nSnapshot bookmark: ${SNAPSHOT_BOOKMARK}\nCore source: ${CORE_SHA}\nProduction D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n\nDo not continue runtime promotion until Production reconciles the database state."
-            exit "$code"
-          }
-          trap 'code=$?; on_error "$code"' ERR
-
           main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
-          [ "$main_sha" = "$CORE_SHA" ] || { echo "Main advanced after reset approval" >&2; false; }
-          decision="$(gh api "/repos/${repo}/issues/600")"
-          jq -e '.state == "open" and .user.login == "vmtct"' <<<"$decision" >/dev/null
-          decision_body="$(jq -r '.body // ""' <<<"$decision")"
-          grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body"
-          grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
-          decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
-          jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
+          [ "$main_sha" = "$CORE_SHA" ] || { echo "Main advanced after reset approval" >&2; exit 1; }
+          verify_resettable_lifecycle() {
+            local decision decision_body decision_comments
+            decision="$(gh api "/repos/${repo}/issues/600")"
+            jq -e '.state == "open" and .user.login == "vmtct" and .title == "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null
+            decision_body="$(jq -r '.body // ""' <<<"$decision")"
+            grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body"
+            grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
+            decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
+            jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
+          }
+          verify_resettable_lifecycle
           reset_comments="$(gh api --paginate "/repos/${repo}/issues/${ISSUE_NUMBER}/comments?per_page=100" --jq '.[]' | jq -s '.')"
           jq -e '[.[] | select(((.body // "") | contains("PRE_GA_PRODUCTION_RESET: **PASS**")))] | length == 0' <<<"$reset_comments" >/dev/null
           config_verdict="$(node scripts/pre-ga-production-reset.mjs verify-config production)"
@@ -202,37 +188,93 @@ jobs:
           [ "$(jq -r '.databaseId' <<<"$config_verdict")" = "$D1_DATABASE_ID" ]
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ]
           staging_reset_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/pre-ga-staging-reset-rehearsal.yml/runs?event=issues&per_page=100")"
-          latest_staging_reset_id="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$staging_reset_pages")"
-          [ "$latest_staging_reset_id" = "${{ steps.gate.outputs.staging_run_id }}" ] || { echo "Staging reset lineage drifted before production mutation" >&2; false; }
+          latest_staging_reset_id="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("PRE_GA staging reset #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$staging_reset_pages")"
+          [ "$latest_staging_reset_id" = "${{ steps.gate.outputs.staging_run_id }}" ] || { echo "Staging reset lineage drifted before production mutation" >&2; exit 1; }
           selected_reset="$(gh api "/repos/${repo}/actions/runs/${{ steps.gate.outputs.staging_run_id }}")"
           reset_completed_at="$(jq -r '.updated_at // .run_started_at // .created_at // empty' <<<"$selected_reset")"
           runtime_attempt_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/open-studio-core-staging-deploy.yml/runs?event=issues&per_page=100")"
-          latest_runtime_id="$(jq -r --arg sha "$CORE_SHA" --arg reset "$reset_completed_at" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$runtime_attempt_pages")"
-          [ "$latest_runtime_id" = "${{ steps.gate.outputs.staging_runtime_run_id }}" ] || { echo "Staging runtime evidence drifted before production mutation" >&2; false; }
+          latest_runtime_id="$(jq -r --arg sha "$CORE_SHA" --arg reset "$reset_completed_at" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("Open Studio Core staging deploy #")) and ((.display_title // "") | endswith(" @ " + $sha)) and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$runtime_attempt_pages")"
+          [ "$latest_runtime_id" = "${{ steps.gate.outputs.staging_runtime_run_id }}" ] || { echo "Staging runtime evidence drifted before production mutation" >&2; exit 1; }
           selected_runtime_pre_mutation="$(gh api "/repos/${repo}/actions/runs/${{ steps.gate.outputs.staging_runtime_run_id }}")"
-          jq -e --arg sha "$CORE_SHA" --arg reset "$reset_completed_at" '.head_sha == $sha and .run_attempt == 1 and .status == "completed" and .conclusion == "success" and .event == "issues" and .path == ".github/workflows/open-studio-core-staging-deploy.yml" and ((.updated_at // .run_started_at // .created_at // "") > $reset)' <<<"$selected_runtime_pre_mutation" >/dev/null || { echo "Selected staging runtime run was rerun or lost successful first-attempt authority before production mutation" >&2; false; }
+          jq -e --arg sha "$CORE_SHA" --arg reset "$reset_completed_at" '.head_sha == $sha and .run_attempt == 1 and .status == "completed" and .conclusion == "success" and .event == "issues" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/open-studio-core-staging-deploy.yml" and ((.updated_at // .run_started_at // .created_at // "") > $reset)' <<<"$selected_runtime_pre_mutation" >/dev/null || { echo "Selected staging runtime run was rerun or lost successful first-attempt authority before production mutation" >&2; exit 1; }
           runtime_comments_pre_mutation="$(gh api --paginate --slurp "/repos/${repo}/issues/${{ steps.gate.outputs.staging_runtime_issue_number }}/comments?per_page=100")"
           runtime_terminal_pre_mutation="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$runtime_comments_pre_mutation")"
-          [ -n "$runtime_terminal_pre_mutation" ] || { echo "Selected staging runtime receipt disappeared before production mutation" >&2; false; }
-          jq -e --arg sha "$CORE_SHA" --arg reset "${{ steps.gate.outputs.staging_run_id }}" '.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS") and contains("Core source: " + $sha) and contains("Staging reset run: " + $reset)' <<<"$runtime_terminal_pre_mutation" >/dev/null || { echo "Selected staging runtime terminal receipt was superseded before production mutation" >&2; false; }
+          [ -n "$runtime_terminal_pre_mutation" ] || { echo "Selected staging runtime receipt disappeared before production mutation" >&2; exit 1; }
+          jq -e --arg sha "$CORE_SHA" --arg reset "${{ steps.gate.outputs.staging_run_id }}" '.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS") and contains("Core source: " + $sha) and contains("Staging reset run: " + $reset)' <<<"$runtime_terminal_pre_mutation" >/dev/null || { echo "Selected staging runtime terminal receipt was superseded before production mutation" >&2; exit 1; }
 
-          mutating=1
+          verify_resettable_lifecycle
+          echo "mutation_authorized=true" >> "$GITHUB_OUTPUT"
+
+      - name: Reset schema, migrate to current model, and bootstrap Center
+        id: mutate
+        timeout-minutes: 25
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          echo "reset_completed=false" >> "$GITHUB_OUTPUT"
+          [ "${{ steps.arm.outputs.mutation_authorized }}" = "true" ] || { echo "Production reset recovery was not armed" >&2; exit 1; }
+          main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$main_sha" = "$CORE_SHA" ] || { echo "Main advanced at destructive boundary" >&2; exit 1; }
+          decision="$(gh api "/repos/${repo}/issues/600")"
+          jq -e '.state == "open" and .user.login == "vmtct" and .title == "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null
+          decision_body="$(jq -r '.body // ""' <<<"$decision")"
+          grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body"
+          grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
+          decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
+          jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
           npx tsx ops/pre-ga-reset.ts wipe production > "$RUNNER_TEMP/pre-ga-wipe.json"
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env production --remote --command "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name" --json > "$RUNNER_TEMP/post-wipe-schema.json"
           jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-wipe-schema.json" >/dev/null
-
           npx wrangler d1 migrations apply "$D1_DATABASE_NAME" --env production --remote
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/post-reset-ledger.json"
           node scripts/pre-ga-production-reset.mjs postflight-ledger "$RUNNER_TEMP/post-reset-ledger.json" >/dev/null
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/post-reset-fk.json"
           jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-reset-fk.json" >/dev/null
-
           npx tsx ops/pre-ga-reset.ts bootstrap-center production > "$RUNNER_TEMP/pre-ga-center.json"
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env production --remote --command "SELECT center_key,display_name,time_zone,status FROM centers ORDER BY center_key" --json > "$RUNNER_TEMP/post-reset-centers.json"
           jq -e '[.[] | (.results // .result[0].results // [])[]] as $rows | ($rows | length) == 1 and $rows[0].center_key == "can-tho" and $rows[0].display_name == "Cần Thơ" and $rows[0].time_zone == "Asia/Ho_Chi_Minh" and $rows[0].status == "active"' "$RUNNER_TEMP/post-reset-centers.json" >/dev/null
-
           final_main="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
-          [ "$final_main" = "$CORE_SHA" ] || { echo "Main advanced during production reset" >&2; false; }
-          mutating=0
-          trap - ERR
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Post-reset Core staging runtime run: ${{ steps.gate.outputs.staging_runtime_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis operator performed the governed disposable-state reset only. It did not bootstrap production secrets, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
+          [ "$final_main" = "$CORE_SHA" ] || { echo "Main advanced during production reset" >&2; exit 1; }
+          echo "reset_completed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Recover production reset on interruption or failure
+        id: recovery
+        if: always() && steps.arm.outputs.mutation_authorized == 'true' && steps.mutate.outputs.reset_completed != 'true' && steps.snapshot.outputs.bookmark != ''
+        continue-on-error: true
+        timeout-minutes: 8
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          restore_bookmark="$(jq -rn --arg bookmark "${{ steps.snapshot.outputs.bookmark }}" '$bookmark | @uri')"
+          restore_json="$(curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/time_travel/restore?bookmark=${restore_bookmark}" "${auth[@]}")"
+          jq -e '.success == true' <<<"$restore_json" >/dev/null
+          echo "restored=true" >> "$GITHUB_OUTPUT"
+
+      - name: Report production reset PASS
+        id: pass
+        if: success() && steps.mutate.outputs.reset_completed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Post-reset Core staging runtime run: ${{ steps.gate.outputs.staging_runtime_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis operator performed the governed disposable-state reset only. It did not bootstrap production secrets, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
+
+      - name: Report production reset HOLD
+        if: always() && steps.pass.outcome != 'success'
+        shell: bash
+        run: |
+          set +e
+          armed="${{ steps.arm.outputs.mutation_authorized || 'false' }}"
+          completed="${{ steps.mutate.outputs.reset_completed || 'false' }}"
+          restored="${{ steps.recovery.outputs.restored || 'false' }}"
+          rollback="NOT_REQUIRED"
+          if [ "$armed" = "true" ] && [ "$completed" != "true" ]; then if [ "$restored" = "true" ]; then rollback="PASS"; else rollback="FAILED"; fi; fi
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **HOLD**\n\nCore source: ${CORE_SHA:-unknown}\nRecovery armed: ${armed}.\nReset completed: ${completed}.\nTime Travel rollback: ${rollback}.\nSnapshot bookmark: ${SNAPSHOT_BOOKMARK:-unknown}\nProduction D1: ${D1_DATABASE_NAME:-unknown} (${D1_DATABASE_ID:-unknown})\n\nDo not continue runtime promotion until Production reconciles any failed rollback." || true
