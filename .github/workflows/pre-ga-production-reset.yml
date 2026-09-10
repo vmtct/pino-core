@@ -1,4 +1,5 @@
 name: PRE_GA Production Reset
+run-name: ${{ github.event.issue.title == '[GPT] PRE_GA production reset release' && github.event.issue.user.login == 'vmtct' && format('PRE_GA production reset #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED PRE_GA production reset issue #{0} @ {1}', github.event.issue.number, github.sha) }}
 
 on:
   issues:
@@ -203,6 +204,18 @@ jobs:
           jq -e --arg sha "$CORE_SHA" --arg reset "${{ steps.gate.outputs.staging_run_id }}" '.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS") and contains("Core source: " + $sha) and contains("Staging reset run: " + $reset)' <<<"$runtime_terminal_pre_mutation" >/dev/null || { echo "Selected staging runtime terminal receipt was superseded before production mutation" >&2; exit 1; }
 
           verify_resettable_lifecycle
+          recovery_body="$(cat <<EOF
+          PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**
+
+          Workflow run: ${GITHUB_RUN_ID}
+          Core source: ${CORE_SHA}
+          Snapshot bookmark: ${SNAPSHOT_BOOKMARK}
+          Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})
+
+          Recovery identity persisted before destructive mutation. No production mutation has started.
+          EOF
+          )"
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$recovery_body"
           echo "mutation_authorized=true" >> "$GITHUB_OUTPUT"
 
       - name: Reset schema, migrate to current model, and bootstrap Center
@@ -215,6 +228,7 @@ jobs:
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
+          echo "mutation_attempted=false" >> "$GITHUB_OUTPUT"
           echo "reset_completed=false" >> "$GITHUB_OUTPUT"
           [ "${{ steps.arm.outputs.mutation_authorized }}" = "true" ] || { echo "Production reset recovery was not armed" >&2; exit 1; }
           main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
@@ -226,7 +240,12 @@ jobs:
           grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
           decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
+          set +e
           npx tsx ops/pre-ga-reset.ts wipe production > "$RUNNER_TEMP/pre-ga-wipe.json"
+          wipe_rc=$?
+          set -e
+          echo "mutation_attempted=true" >> "$GITHUB_OUTPUT"
+          [ "$wipe_rc" -eq 0 ] || exit "$wipe_rc"
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env production --remote --command "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name" --json > "$RUNNER_TEMP/post-wipe-schema.json"
           jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-wipe-schema.json" >/dev/null
           npx wrangler d1 migrations apply "$D1_DATABASE_NAME" --env production --remote
@@ -243,7 +262,7 @@ jobs:
 
       - name: Recover production reset on interruption or failure
         id: recovery
-        if: always() && steps.arm.outputs.mutation_authorized == 'true' && steps.mutate.outputs.reset_completed != 'true' && steps.snapshot.outputs.bookmark != ''
+        if: always() && steps.mutate.outputs.mutation_attempted == 'true' && steps.mutate.outputs.reset_completed != 'true' && steps.snapshot.outputs.bookmark != ''
         continue-on-error: true
         timeout-minutes: 8
         env:
@@ -265,7 +284,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Post-reset Core staging runtime run: ${{ steps.gate.outputs.staging_runtime_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis operator performed the governed disposable-state reset only. It did not bootstrap production secrets, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Workflow run: ${GITHUB_RUN_ID}\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Post-reset Core staging runtime run: ${{ steps.gate.outputs.staging_runtime_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis operator performed the governed disposable-state reset only. It did not bootstrap production secrets, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
 
       - name: Report production reset HOLD
         if: always() && steps.pass.outcome != 'success'
@@ -273,8 +292,9 @@ jobs:
         run: |
           set +e
           armed="${{ steps.arm.outputs.mutation_authorized || 'false' }}"
+          attempted="${{ steps.mutate.outputs.mutation_attempted || 'false' }}"
           completed="${{ steps.mutate.outputs.reset_completed || 'false' }}"
           restored="${{ steps.recovery.outputs.restored || 'false' }}"
           rollback="NOT_REQUIRED"
-          if [ "$armed" = "true" ] && [ "$completed" != "true" ]; then if [ "$restored" = "true" ]; then rollback="PASS"; else rollback="FAILED"; fi; fi
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **HOLD**\n\nCore source: ${CORE_SHA:-unknown}\nRecovery armed: ${armed}.\nReset completed: ${completed}.\nTime Travel rollback: ${rollback}.\nSnapshot bookmark: ${SNAPSHOT_BOOKMARK:-unknown}\nProduction D1: ${D1_DATABASE_NAME:-unknown} (${D1_DATABASE_ID:-unknown})\n\nDo not continue runtime promotion until Production reconciles any failed rollback." || true
+          if [ "$attempted" = "true" ] && [ "$completed" != "true" ]; then if [ "$restored" = "true" ]; then rollback="PASS"; else rollback="FAILED"; fi; fi
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **HOLD**\n\nCore source: ${CORE_SHA:-unknown}\nRecovery armed: ${armed}.\nMutation attempted: ${attempted}.\nReset completed: ${completed}.\nTime Travel rollback: ${rollback}.\nSnapshot bookmark: ${SNAPSHOT_BOOKMARK:-unknown}\nProduction D1: ${D1_DATABASE_NAME:-unknown} (${D1_DATABASE_ID:-unknown})\n\nDo not continue runtime promotion until Production reconciles any failed rollback." || true

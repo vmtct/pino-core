@@ -149,8 +149,24 @@ jobs:
 
           # Founder lifecycle revocation is the final authority check before the destructive boundary.
           verify_resettable_lifecycle
-          echo "mutation_attempted=true" >> "$GITHUB_OUTPUT"
+          recovery_body="$(cat <<EOF
+          PRE_GA_STAGING_RESET: **RECOVERY_ARMED**
+
+          Workflow run: ${GITHUB_RUN_ID}
+          Core source: ${CORE_SHA}
+          Snapshot bookmark: ${SNAPSHOT_BOOKMARK}
+          Staging D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})
+
+          Recovery identity persisted before destructive mutation. No staging mutation has started.
+          EOF
+          )"
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$recovery_body"
+          set +e
           npx tsx ops/pre-ga-reset.ts wipe staging > "$RUNNER_TEMP/pre-ga-wipe.json"
+          wipe_rc=$?
+          set -e
+          echo "mutation_attempted=true" >> "$GITHUB_OUTPUT"
+          [ "$wipe_rc" -eq 0 ] || exit "$wipe_rc"
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name" --json > "$RUNNER_TEMP/post-wipe-schema.json"
           jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-wipe-schema.json" >/dev/null
 

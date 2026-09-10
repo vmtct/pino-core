@@ -69,6 +69,21 @@ jobs:
           [[ "$team_sha" =~ ^[0-9a-f]{40}$ ]] || reject "TEAM_STAGING_RUN_ID does not bind an exact Team source SHA."
           team_jobs="$(gh api "/repos/vmtct/pino-team-os/actions/runs/${team_staging_run_id}/jobs?per_page=100")" || reject "Cannot resolve Team staging deploy jobs."
           jq -e '[.jobs[] | select(.name == "deploy" and .conclusion == "success")] | length == 1' <<<"$team_jobs" >/dev/null || reject "TEAM_STAGING_RUN_ID deploy job did not complete successfully."
+          team_run_display="$(jq -r '.display_title // empty' <<<"$team_staging_run")"
+          team_issue_number="$(sed -nE "s/^Workforce Team staging deploy #([1-9][0-9]*) @ ${team_sha}$/\1/p" <<<"$team_run_display")"
+          [ -n "$team_issue_number" ] || reject "TEAM_STAGING_RUN_ID is not bound to one canonical Team staging issue."
+          team_issue="$(gh api "/repos/vmtct/pino-team-os/issues/${team_issue_number}")" || reject "Cannot resolve Team staging receipt issue."
+          jq -e '.user.login == "vmtct" and .title == "[GPT] Workforce Team staging deploy"' <<<"$team_issue" >/dev/null || reject "Team staging receipt issue authority is invalid."
+          team_comments="$(gh api --paginate --slurp "/repos/vmtct/pino-team-os/issues/${team_issue_number}/comments?per_page=100")" || reject "Cannot read Team staging receipt comments."
+          team_terminal="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("WORKFORCE_TEAM_STAGING_DEPLOY: PASS")) or (.body | startswith("WORKFORCE_TEAM_STAGING_DEPLOY: FAIL_SAFE")) or (.body | startswith("WORKFORCE_TEAM_STAGING_DEPLOY: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$team_comments")"
+          [ -n "$team_terminal" ] || reject "Team staging trusted run has no terminal receipt."
+          jq -e --arg sha "$team_sha" --arg run "$team_staging_run_id" '.body | startswith("WORKFORCE_TEAM_STAGING_DEPLOY: PASS") and contains("Team source: " + $sha) and contains("Trusted workflow run: " + $run)' <<<"$team_terminal" >/dev/null || reject "Newest Team staging terminal receipt is not PASS for the selected trusted run."
+          team_terminal_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$team_terminal")"
+          mapfile -t team_receipt_run_lines < <(printf '%s\n' "$team_terminal_body" | sed -nE 's/^[[:space:]]*Trusted workflow run:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          mapfile -t team_receipt_version_lines < <(printf '%s\n' "$team_terminal_body" | sed -nE 's/^[[:space:]]*Active version:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p')
+          [ "${#team_receipt_run_lines[@]}" -eq 1 ] && [ "${team_receipt_run_lines[0]}" = "$team_staging_run_id" ] || reject "Team staging PASS receipt does not bind the selected trusted run id."
+          [ "${#team_receipt_version_lines[@]}" -eq 1 ] || reject "Team staging PASS receipt is missing one exact active version id."
+          team_expected_version="${team_receipt_version_lines[0]}"
 
           staging_reset_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${staging_reset_run_id}")" || reject "Cannot resolve staging reset lineage run."
           jq -e --arg sha "$core_sha" '.repository.full_name == "vmtct/pino-core" and .event == "issues" and .head_sha == $sha and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/pre-ga-staging-reset-rehearsal.yml"' <<<"$staging_reset_run" >/dev/null || reject "STAGING_RESET_RUN_ID is not a successful exact-SHA canonical reset run."
@@ -131,6 +146,7 @@ jobs:
           echo "staging_reset_run_id=$staging_reset_run_id" >> "$GITHUB_OUTPUT"
           echo "team_staging_run_id=$team_staging_run_id" >> "$GITHUB_OUTPUT"
           echo "team_sha=$team_sha" >> "$GITHUB_OUTPUT"
+          echo "team_expected_version=$team_expected_version" >> "$GITHUB_OUTPUT"
           echo "founder_issue_number=$founder_issue_number" >> "$GITHUB_OUTPUT"
           echo "founder_version=$founder_version" >> "$GITHUB_OUTPUT"
           echo "runtime_issue_number=$runtime_issue_number" >> "$GITHUB_OUTPUT"
@@ -217,6 +233,8 @@ jobs:
           team_deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$team_deployments")"
           team_version="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$team_deployments" | head -1)"
           [ -n "$team_deployment_id" ] && [ -n "$team_version" ] || { echo "Cannot resolve active Team staging deployment" >&2; exit 1; }
+          expected_team_version="${{ steps.gate.outputs.team_expected_version }}"
+          [ "$team_version" = "$expected_team_version" ] || { echo "Active Team staging version does not match the exact version recorded by the selected trusted Team run" >&2; exit 1; }
           team_detail="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${TEAM_STAGING_WORKER}/versions/${team_version}" "${auth[@]}")"
           team_tag="$(jq -r '.result.annotations["workers/tag"] // empty' <<<"$team_detail")"
           team_message="$(jq -r '.result.annotations["workers/message"] // empty' <<<"$team_detail")"

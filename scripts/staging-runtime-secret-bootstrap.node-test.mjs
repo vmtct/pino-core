@@ -222,6 +222,11 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /TEAM_STAGING_RUN_ID is not a trusted successful first-attempt Team staging deploy run/);
   assert.match(workflow, /repos\/vmtct\/pino-team-os\/actions\/runs\/\$\{team_staging_run_id\}/);
   assert.match(workflow, /TEAM_STAGING_RUN_ID deploy job did not complete successfully/);
+  assert.match(workflow, /Workforce Team staging deploy #\(\[1-9\]\[0-9\]\*\) @ \${team_sha}/);
+  assert.match(workflow, /WORKFORCE_TEAM_STAGING_DEPLOY: PASS/);
+  assert.match(workflow, /Team staging PASS receipt does not bind the selected trusted run id/);
+  assert.match(workflow, /Team staging PASS receipt is missing one exact active version id/);
+  assert.match(workflow, /echo "team_expected_version=\$team_expected_version"/);
   assert.match(workflow, /Open Studio Core staging deploy #\{0\} @ \{1\}/);
   assert.match(workflow, /IGNORED Open Studio issue #\{0\} @ \{1\}/);
   assert.match(workflow, /Open Studio runtime evidence is one-shot for a staging reset lineage/);
@@ -313,6 +318,7 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.doesNotMatch(workflow, /repos\/vmtct\/pino-team-os\/commits\/\$\{team_sha_ref\}/);
   assert.match(workflow, /workforce-staging-\$\{expected_team_sha:0:12\}-run-\$\{expected_team_run\}/);
   assert.match(workflow, /Workforce staging \$\{expected_team_sha\} run \$\{expected_team_run\}/);
+  assert.match(workflow, /Active Team staging version does not match the exact version recorded by the selected trusted Team run/);
   assert.match(workflow, /Active Team staging version is not bound to the selected trusted Team staging run/);
   assert.match(workflow, /PINO_WORKFORCE_NETWORK_CORE/);
   assert.match(workflow, /WorkforceNetworkPresenceControlPlane/);

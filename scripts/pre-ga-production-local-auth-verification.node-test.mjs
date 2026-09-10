@@ -63,6 +63,12 @@ test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay
   assert.match(workflow, /\.path=="\.github\/workflows\/pre-ga-production-reset\.yml"/);
   assert.match(workflow, /reset_jobs=/);
   assert.match(workflow, /\.name=="reset" and \.status=="completed" and \.conclusion=="success"/);
+  assert.match(workflow, /\.run_attempt==1/);
+  assert.match(workflow, /PRE_GA production reset #/);
+  assert.match(workflow, /latest_reset_id/);
+  assert.match(workflow, /PRE_GA_PRODUCTION_RESET: \*\*RECOVERY_ARMED\*\*/);
+  assert.match(workflow, /Newest production reset terminal receipt is not PASS for selected reset run/);
+  assert.match(workflow, /Production reset PASS does not post-date durable recovery arming/);
   assert.ok((verifier.match(/cleanupPriorFixtures\(env, founder\.cookie\)/g) ?? []).length >= 2);
   assert.match(verifier, /PRE_GA_VERIFY_CLEANUP_FAILED/);
 });
