@@ -9,6 +9,7 @@ import {
 } from "./pre-ga-production-reset.mjs";
 
 const workflowPath = ".github/workflows/pre-ga-production-reset.yml";
+const preGaRecoveryWatchdogPath = '.github/workflows/pre-ga-recovery-watchdog.yml';
 const stagingWorkflowPath = ".github/workflows/pre-ga-staging-reset-rehearsal.yml";
 const migration0060WorkflowPath = ".github/workflows/core-production-migrations-0060-0077.yml";
 const migration0078WorkflowPath = ".github/workflows/core-production-migration-0078.yml";
@@ -309,4 +310,39 @@ test("Time Travel restore uses the documented bookmark query parameter", () => {
   const restoreLine = workflow.split("\n").find((line) => line.includes("time_travel/restore?bookmark="));
   assert.ok(restoreLine);
   assert.doesNotMatch(restoreLine, /--data|restore_payload/);
+});
+
+
+test("independent watchdog can recover a hard-killed reset from the durable pre-mutation receipt", () => {
+  const production = fs.readFileSync(workflowPath, "utf8");
+  const staging = fs.readFileSync(stagingWorkflowPath, "utf8");
+  const watchdog = fs.readFileSync(preGaRecoveryWatchdogPath, "utf8");
+  for (const [flow, prefix, wipe] of [[production, "PRE_GA_PRODUCTION_RESET", "pre-ga-reset.ts wipe production"], [staging, "PRE_GA_STAGING_RESET", "pre-ga-reset.ts wipe staging"]]) {
+    const armed = flow.indexOf(`${prefix}: **RECOVERY_ARMED**`);
+    const destructive = flow.indexOf(wipe);
+    assert.ok(armed > 0 && destructive > armed, `${prefix} recovery receipt must predate destructive mutation`);
+  }
+  assert.match(watchdog, /workflow_run:/);
+  assert.match(watchdog, /PRE_GA Production Reset/);
+  assert.match(watchdog, /PRE_GA Staging Reset Rehearsal/);
+  assert.match(watchdog, /time_travel\/restore\?bookmark=/);
+  assert.match(watchdog, /newer same-SHA attempt supersedes this failed run/);
+  assert.match(watchdog, /WATCHDOG_RECOVERED/);
+  assert.match(watchdog, /WATCHDOG_HOLD/);
+  assert.match(watchdog, /Compensating rollback is safety authority/);
+  assert.doesNotMatch(watchdog, /Recovery refused because PRE_GA_RESETTABLE lifecycle authority is no longer live/);
+});
+
+test("production reset carries current Team staging authority through the production lineage", () => {
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  assert.match(workflow, /Team staging SHA:/);
+  assert.match(workflow, /Team staging run:/);
+  assert.match(workflow, /team_staging_sha=/);
+  assert.match(workflow, /team_staging_run_id=/);
+  assert.ok((workflow.match(/assert-team-staging-authority\.sh/g) ?? []).length >= 3);
+  const gateCheck = workflow.indexOf('Team staging authority embedded in Core runtime evidence is stale or superseded');
+  const recoveryArmed = workflow.indexOf('PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**');
+  const passCheck = workflow.lastIndexOf('assert-team-staging-authority.sh');
+  const passReceipt = workflow.lastIndexOf('PRE_GA_PRODUCTION_RESET: **PASS**');
+  assert.ok(gateCheck > 0 && recoveryArmed > gateCheck && passCheck > recoveryArmed && passReceipt > passCheck);
 });

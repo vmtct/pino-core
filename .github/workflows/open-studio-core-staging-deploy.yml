@@ -34,6 +34,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
           reject() {
             gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: REJECTED\n\n$1\n\nNo staging or production mutation was attempted."
             exit 1
@@ -67,6 +69,7 @@ jobs:
           jq -e '.repository.full_name == "vmtct/pino-team-os" and .event == "issues" and .run_attempt == 1 and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/workforce-team-staging-deploy.yml"' <<<"$team_staging_run" >/dev/null || reject "TEAM_STAGING_RUN_ID is not a trusted successful first-attempt Team staging deploy run."
           team_sha="$(jq -r '.head_sha // empty' <<<"$team_staging_run")"
           [[ "$team_sha" =~ ^[0-9a-f]{40}$ ]] || reject "TEAM_STAGING_RUN_ID does not bind an exact Team source SHA."
+          bash scripts/assert-team-staging-authority.sh "$team_staging_run_id" "$team_sha" || reject "Team staging authority is stale or superseded."
           team_jobs="$(gh api "/repos/vmtct/pino-team-os/actions/runs/${team_staging_run_id}/jobs?per_page=100")" || reject "Cannot resolve Team staging deploy jobs."
           jq -e '[.jobs[] | select(.name == "deploy" and .conclusion == "success")] | length == 1' <<<"$team_jobs" >/dev/null || reject "TEAM_STAGING_RUN_ID deploy job did not complete successfully."
           team_run_display="$(jq -r '.display_title // empty' <<<"$team_staging_run")"
@@ -288,6 +291,8 @@ jobs:
           [ "$deployment_predeploy" = "${{ steps.preflight.outputs.old_deployment_id }}" ] && [ "$active_predeploy" = "${{ steps.preflight.outputs.old_version }}" ] || { echo "Staging deployment drifted before runtime promotion" >&2; exit 1; }
           live_main_predeploy="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
           [ "$live_main_predeploy" = "$CORE_SHA" ] || { echo "Core main drifted before staging runtime promotion" >&2; exit 1; }
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] Open Studio Core staging deploy" "$AUTH_BODY_HASH"
+          bash scripts/assert-team-staging-authority.sh "${{ steps.gate.outputs.team_staging_run_id }}" "${{ steps.preflight.outputs.team_sha }}"
           deploy_output="$RUNNER_TEMP/open-studio-staging-deploy.ndjson"
           rm -f "$deploy_output"
           deployment_nonce="$(cat /proc/sys/kernel/random/uuid)"
@@ -480,6 +485,8 @@ jobs:
           }
           verify_candidate_serving
           verify_team_serving
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] Open Studio Core staging deploy" "$AUTH_BODY_HASH"
+          bash scripts/assert-team-staging-authority.sh "${{ steps.gate.outputs.team_staging_run_id }}" "${{ steps.preflight.outputs.team_sha }}"
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS\n\nCore source: ${CORE_SHA}\nStaging reset run: ${{ steps.gate.outputs.staging_reset_run_id }}\nStaging Worker: ${CORE_STAGING_WORKER}\nStaging version: ${{ steps.deploy.outputs.version_id }} at 100%\nTeam staging SHA: ${{ steps.preflight.outputs.team_sha }}\nTeam staging run: ${{ steps.gate.outputs.team_staging_run_id }}\nTeam staging version: ${{ steps.preflight.outputs.team_version }}\nTeam staging deployment: ${{ steps.preflight.outputs.team_deployment_id }}\nFounder bootstrap receipt: #${{ steps.gate.outputs.founder_issue_number }}\nCenter runtime-secret receipt: #${{ steps.gate.outputs.runtime_issue_number }}\nCenter-agent governed source authentication: PASS\nTeam staff-auth login/status on exact composed runtime: PASS\nFounder clean-reset bootstrap + synthetic Staff local auth + Open Studio context/listing/operations/policy: PASS\nNo migration was applied by this workflow. Production Worker, production D1, routes/domains and production Access were not changed."
 
       - name: Roll back staging runtime on failure

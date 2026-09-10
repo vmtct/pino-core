@@ -1,4 +1,5 @@
 name: WFM-ONB Core Production Candidate Release
+# PINO_RETIRED_SUPERSEDED_OPERATOR: canonical production authority moved to the current release workflow.
 
 on:
   issues:
@@ -14,7 +15,7 @@ concurrency:
 
 jobs:
   release:
-    if: github.event.issue.title == '[GPT] WFM-ONB Core production candidate release' && github.event.issue.user.login == 'vmtct'
+    if: ${{ false }} # retired superseded production operator
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:

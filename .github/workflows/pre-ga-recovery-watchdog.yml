@@ -1,0 +1,111 @@
+name: PRE_GA Recovery Watchdog
+
+on:
+  workflow_run:
+    workflows:
+      - PRE_GA Production Reset
+      - PRE_GA Staging Reset Rehearsal
+      - PRE_GA Production Local Auth Verification
+    types: [completed]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: ${{ github.event.workflow_run.name == 'PRE_GA Staging Reset Rehearsal' && 'pino-core-staging-worker-mutation' || 'pino-core-production' }}
+  cancel-in-progress: false
+
+jobs:
+  recover:
+    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.actor.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      GH_TOKEN: ${{ github.token }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
+      PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD }}
+    steps:
+      - name: Check out exact failed run source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+
+      - name: Reconcile durable recovery receipt
+        shell: bash
+        run: |
+          set -euo pipefail
+          run_id='${{ github.event.workflow_run.id }}'
+          workflow='${{ github.event.workflow_run.name }}'
+          head_sha='${{ github.event.workflow_run.head_sha }}'
+          display='${{ github.event.workflow_run.display_title }}'
+          repo="$GITHUB_REPOSITORY"
+          case "$workflow" in
+            'PRE_GA Production Reset') issue="$(sed -nE "s/^PRE_GA production reset #([1-9][0-9]*) @ ${head_sha}$/\\1/p" <<<"$display")"; prefix=PRE_GA_PRODUCTION_RESET; token="${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}"; wf_file=pre-ga-production-reset.yml ;;
+            'PRE_GA Staging Reset Rehearsal') issue="$(sed -nE "s/^PRE_GA staging reset #([1-9][0-9]*) @ ${head_sha}$/\\1/p" <<<"$display")"; prefix=PRE_GA_STAGING_RESET; token="${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}"; wf_file=pre-ga-staging-reset-rehearsal.yml ;;
+            'PRE_GA Production Local Auth Verification') issue="$(sed -nE "s/^PRE_GA production local-auth verification #([1-9][0-9]*) @ ${head_sha}$/\\1/p" <<<"$display")"; prefix=PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION; wf_file=pre-ga-production-local-auth-verification.yml ;;
+            *) exit 0 ;;
+          esac
+          [ -n "$issue" ] || { echo "Cannot resolve recovery issue" >&2; exit 1; }
+          comments="$(gh api --paginate --slurp "/repos/${repo}/issues/${issue}/comments?per_page=100")"
+          marker="$(jq -c --arg p "$prefix" --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith($p + ": **RECOVERY_ARMED**")) and ((.body // "") | contains("Workflow run: " + $run)))] | sort_by(.created_at) | last // empty' <<<"$comments")"
+          [ -n "$marker" ] || { echo "No durable recovery marker; no mutation was authorized"; exit 0; }
+          pass="$(jq -c --arg p "$prefix" --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith($p + ": **PASS**")) and (((.body // "") | contains("Workflow run: " + $run)) or ((.body // "") | contains("Verifier run: " + $run))))] | last // empty' <<<"$comments")"
+          [ -z "$pass" ] || { echo "Exact run already has terminal PASS; watchdog is a no-op"; exit 0; }
+          marker_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$marker")"
+          pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/${wf_file}/runs?event=issues&per_page=100")"
+          latest="$(jq -r --arg sha "$head_sha" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$pages")"
+          if [ "$latest" != "$run_id" ]; then
+            gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nRecovery refused because a newer same-SHA attempt supersedes this failed run. No external state was overwritten."
+            exit 1
+          fi
+
+          if [ "$workflow" = 'PRE_GA Production Local Auth Verification' ]; then
+            baseline="$(sed -nE 's/^Baseline registration intake enabled:[[:space:]]*(true|false)[[:space:]]*$/\1/p' <<<"$marker_body")"
+            team_deployment="$(sed -nE 's/^Team deployment:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p' <<<"$marker_body")"
+            [ -n "$baseline" ] && [ -n "$team_deployment" ] || { echo "Malformed local-auth recovery marker" >&2; exit 1; }
+            overlap_clear=0
+            for _ in $(seq 1 12); do
+              if bash scripts/assert-no-team-production-mutation.sh; then overlap_clear=1; break; fi
+              sleep 5
+            done
+            if [ "$overlap_clear" -ne 1 ]; then
+              gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nSynthetic fixture recovery deferred because Team production release/recovery remained active. No Team runtime state was overwritten."
+              exit 1
+            fi
+            api="https://api.cloudflare.com/client/v4"; auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H 'Content-Type: application/json')
+            state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/pino-team-os/deployments" "${auth[@]}")"
+            [ "$(jq -r '.result.deployments[0].id // empty' <<<"$state")" = "$team_deployment" ] || {
+              gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nRecovery refused because Team serving deployment drifted. Synthetic fixture/intake state requires manual reconciliation before another verification."; exit 1; }
+            [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL:-}" ] && [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD:-}" ] || { echo "Founder custody source unavailable" >&2; exit 1; }
+            input="$RUNNER_TEMP/recover.json"
+            jq -n --arg founderEmail "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL" --arg founderPassword "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD" --arg runId "${run_id}-1" --argjson baselineIntakeEnabled "$baseline" '{founderEmail:$founderEmail,founderPassword:$founderPassword,runId:$runId,baselineIntakeEnabled:$baselineIntakeEnabled}' > "$input"
+            chmod 600 "$input"
+            npx --yes wrangler@4.127.1 dev --config scripts/pre-ga-production-verification.wrangler.jsonc --ip 127.0.0.1 --port 8791 > "$RUNNER_TEMP/recovery-wrangler.log" 2>&1 &
+            pid=$!; trap 'kill "$pid" >/dev/null 2>&1 || true; rm -f "$input"' EXIT
+            ready=0; for _ in $(seq 1 30); do code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8791/ || true)"; [ "$code" = 404 ] && { ready=1; break; }; sleep 1; done
+            [ "$ready" -eq 1 ]
+            out="$RUNNER_TEMP/recover-out.json"; code="$(curl -sS -o "$out" -w '%{http_code}' -X POST http://127.0.0.1:8791/recover -H 'content-type: application/json' --data-binary "@$input")"
+            [ "$code" = 200 ] && jq -e '.data.recovered==true and (.data.intakeEnabled==true or .data.intakeEnabled==false)' "$out" >/dev/null
+            gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERED**\n\nWorkflow run: ${run_id}\nSynthetic PRE_GA fixtures were cleaned and registration intake was restored to the durable pre-mutation baseline."
+            exit 0
+          fi
+
+          # Compensating rollback is safety authority, not forward PRE_GA mutation authority.
+          # Lifecycle revocation after a run-owned destructive mutation must not strand the database half-reset.
+          bookmark="$(sed -nE 's/^Snapshot bookmark:[[:space:]]*(.+)[[:space:]]*$/\1/p' <<<"$marker_body")"
+          db_id="$(sed -nE 's/^(Production|Staging) D1:[[:space:]]*[^[:space:]]+[[:space:]]+\(([0-9a-f-]{36})\)[[:space:]]*$/\2/p' <<<"$marker_body")"
+          [ -n "$bookmark" ] && [ -n "$db_id" ] && [ -n "$token" ] || { echo "Malformed reset recovery marker or missing token" >&2; exit 1; }
+          # If same-run in-process recovery already succeeded, do not replay Time Travel.
+          if jq -e --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | contains("Workflow run: " + $run)) and ((.body // "") | contains("Time Travel rollback: PASS")))] | length>0' <<<"$comments" >/dev/null; then
+            gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERY_CONFIRMED**\n\nWorkflow run: ${run_id}\nThe independent watchdog confirmed the same-run in-process Time Travel rollback PASS; no second restore was attempted."
+            exit 0
+          fi
+          api="https://api.cloudflare.com/client/v4"; encoded="$(jq -rn --arg b "$bookmark" '$b|@uri')"
+          restore="$(curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${db_id}/time_travel/restore?bookmark=${encoded}" -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json')"
+          jq -e '.success==true' <<<"$restore" >/dev/null
+          gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERED**\n\nWorkflow run: ${run_id}\nThe independent watchdog restored the durable pre-mutation D1 Time Travel bookmark after non-success termination."

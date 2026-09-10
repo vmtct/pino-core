@@ -21,6 +21,7 @@ ISSUE_NUMBER=999
 OPERATION_HASH="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 TERMINAL_CONTEXT="pino/psb/v1/${OPERATION_HASH}/t"
 TARGET="PRACTICE_PUBLICATION_HMAC_KEY_V1"
+REQUIRED=(PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1)
 SERVING="00000010-0000-0000-0000-000000000000"
 id() { printf '%08d-0000-0000-0000-000000000000\n' "$1"; }
 
@@ -34,11 +35,11 @@ make_fixture() {
   printf '0\n' > "$dir/state/status-id"
   printf '0\n' > "$dir/state/secret-present"
   printf '%s\n' "$scenario" > "$dir/state/scenario"
-  cat > "$dir/state/issue-body" <<BODY
-CORE_SHA: ${CORE_SHA}
-CONFIRM: SET_PRODUCTION_RUNTIME_SECRETS
-CUSTODY_REF_${TARGET}: vault://production/${TARGET}
-BODY
+  {
+    printf 'CORE_SHA: %s\n' "$CORE_SHA"
+    printf 'CONFIRM: SET_PRODUCTION_RUNTIME_SECRETS\n'
+    for target in "${REQUIRED[@]}"; do printf 'CUSTODY_REF_%s: vault://production/%s\n' "$target" "$target"; done
+  } > "$dir/state/issue-body"
   printf '%s\n' "${SERVING}" > "$dir/state/serving"
   printf '%s\n' "$(for n in $(seq 1 10); do id "$n"; done)" > "$dir/state/versions"
 }
@@ -123,22 +124,16 @@ write_fake_curl() {
 set -euo pipefail
 state="$MOCK_STATE"; jqbin="$JQ_BIN"; url=""
 for arg in "$@"; do [[ "$arg" == http* ]] && url="$arg"; done
-present="$(cat "$state/secret-present")"
 case "$url" in
   */deployments)
     serving="$(cat "$state/serving")"
     "$jqbin" -cn --arg id "$serving" '{result:{deployments:[{versions:[{percentage:100,version_id:$id}]}]}}'
     ;;
   */settings)
-    "$jqbin" -cn --argjson present "$present" '
-      {result:{bindings:(
-        ["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY"]
-        | map({name:.,type:"secret_text"})
-        + (if $present==1 then [{name:"PRACTICE_PUBLICATION_HMAC_KEY_V1",type:"secret_text"}] else [] end)
-      )}}'
+    "$jqbin" -cn '{result:{bindings:["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1"] | map({name:.,type:"secret_text"})}}'
     ;;
   */versions/*)
-    "$jqbin" -cn '{result:{resources:{bindings:[{name:"PRACTICE_PUBLICATION_HMAC_KEY_V1",type:"secret_text"}]}}}'
+    "$jqbin" -cn '{result:{resources:{bindings:["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1"] | map({name:.,type:"secret_text"})}}}'
     ;;
   *) echo "unexpected curl URL: $url" >&2; exit 92;;
 esac
@@ -160,23 +155,31 @@ if [ "${1:-}" = versions ] && [ "${2:-}" = list ]; then
     { tail -n 9 "$state/versions"; printf '%s\n' '00000099-0000-0000-0000-000000000000'; } > "$state/versions.next"
     mv "$state/versions.next" "$state/versions"
   fi
-  tag="$(cat "$state/tag" 2>/dev/null || true)"; message="$(cat "$state/message" 2>/dev/null || true)"; new_id="$(cat "$state/new-version" 2>/dev/null || true)"
-  "$jqbin" -Rn --arg tag "$tag" --arg message "$message" --arg new_id "$new_id" '
-    [inputs | select(length>0)] | to_entries | map({id:.value,number:(.key+1),annotations:(if .value==$new_id and $new_id!="" then {"workers/tag":$tag,"workers/message":$message} else {} end)})' < "$state/versions"
+  out="$state/version-list.jsonl"; : > "$out"
+  number=0
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    number=$((number+1)); tag=""; message=""
+    if [ -f "$state/version-meta.tsv" ]; then
+      row="$(awk -F '\t' -v id="$id" '$1==id {print; exit}' "$state/version-meta.tsv")"
+      if [ -n "$row" ]; then IFS=$'\t' read -r _ tag message <<<"$row"; fi
+    fi
+    "$jqbin" -cn --arg id "$id" --argjson number "$number" --arg tag "$tag" --arg message "$message" '{id:$id,number:$number,annotations:(if $tag!="" then {"workers/tag":$tag,"workers/message":$message} else {} end)}' >> "$out"
+  done < "$state/versions"
+  "$jqbin" -s '.' "$out"
   exit 0
 fi
 if [ "${1:-}" = versions ] && [ "${2:-}" = secret ] && [ "${3:-}" = put ]; then
   target="${4:-}"; shift 4
-  [ "$target" = "PRACTICE_PUBLICATION_HMAC_KEY_V1" ] || { echo "unexpected target $target" >&2; exit 94; }
+  case "$target" in PARENT_PIN_PEPPER|STAFF_PIN_PEPPER|STAFF_PASSWORD_PEPPER|PINO_BOOTSTRAP_FOUNDER_EMAIL|PINO_BOOTSTRAP_FOUNDER_PASSWORD|STAFF_REGISTRATION_PII_KEY|PRACTICE_PUBLICATION_HMAC_KEY_V1) ;; *) echo "unexpected target $target" >&2; exit 94;; esac
   tag=""; message=""
   while [ "$#" -gt 0 ]; do case "$1" in --tag) tag="$2"; shift 2;; --message) message="$2"; shift 2;; *) shift;; esac; done
   cat >/dev/null
   writes=$(( $(cat "$state/write-count") + 1 )); printf '%s\n' "$writes" > "$state/write-count"
-  [ "$writes" -eq 1 ] || { echo "secret written more than once" >&2; exit 95; }
-  printf '1\n' > "$state/secret-present"
-  new_id='00000011-0000-0000-0000-000000000000'
+  [ "$writes" -le 7 ] || { echo "secret written more than seven canonical steps" >&2; exit 95; }
+  new_id="$(printf '%08d-0000-0000-0000-000000000000' "$((10+writes))")"
   { tail -n 9 "$state/versions"; printf '%s\n' "$new_id"; } > "$state/versions.next"; mv "$state/versions.next" "$state/versions"
-  printf '%s\n' "$tag" > "$state/tag"; printf '%s\n' "$message" > "$state/message"; printf '%s\n' "$new_id" > "$state/new-version"
+  printf '%s\t%s\t%s\n' "$new_id" "$tag" "$message" >> "$state/version-meta.tsv"
   exit 0
 fi
 echo "unexpected wrangler command: $*" >&2; exit 96
@@ -186,8 +189,10 @@ NPX
 
 run_step() {
   local dir="$1" with_source="$2"
-  local source_env=()
-  [ "$with_source" = yes ] && source_env=("PINO_PRODUCTION_SOURCE_${TARGET}=opaque-test-source")
+  local source_env=() target
+  for target in "${REQUIRED[@]}"; do
+    if [ "$with_source" = yes ] || [ "$target" != "$TARGET" ]; then source_env+=("PINO_PRODUCTION_SOURCE_${target}=opaque-test-source-${target}"); fi
+  done
   env \
     PATH="$dir/bin:$HOME/bin:/usr/bin:/bin" JQ_BIN="$JQ" MOCK_STATE="$dir/state" \
     GITHUB_REPOSITORY="vmtct/pino-core" GITHUB_RUN_ID="12345" CORE_SHA="$CORE_SHA" ISSUE_NUMBER="$ISSUE_NUMBER" \
@@ -207,9 +212,9 @@ assert_comment_contains() {
 scenario_happy_rolling_window() {
   local dir="$TMP/happy"; make_fixture "$dir" happy; write_fake_gh "$dir"; write_fake_curl "$dir"; write_fake_npx "$dir"
   run_step "$dir" yes >/dev/null
-  [ "$(cat "$dir/state/write-count")" -eq 1 ]
+  [ "$(cat "$dir/state/write-count")" -eq 7 ]
   [ "$(wc -l < "$dir/state/versions")" -eq 10 ]
-  [ "$(tail -n 1 "$dir/state/versions")" = "00000011-0000-0000-0000-000000000000" ]
+  [ "$(tail -n 1 "$dir/state/versions")" = "00000017-0000-0000-0000-000000000000" ]
   assert_status "$dir" "$TERMINAL_CONTEXT" success
   assert_comment_contains "$dir" "PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS"
 }
@@ -217,7 +222,7 @@ scenario_provenance_failure_recovery() {
   local dir="$TMP/recovery"; make_fixture "$dir" provenance_fail_once; write_fake_gh "$dir"; write_fake_curl "$dir"; write_fake_npx "$dir"
   set +e; run_step "$dir" yes >/dev/null 2>&1; first_rc=$?; set -e
   [ "$first_rc" -ne 0 ]
-  [ "$(cat "$dir/state/write-count")" -eq 1 ]
+  [ "$(cat "$dir/state/write-count")" -eq 7 ]
   assert_status "$dir" "pino/psb/v1/${OPERATION_HASH}/s/07" pending
   assert_status "$dir" "$TERMINAL_CONTEXT" failure
   for n in $(seq 1 100); do
@@ -225,7 +230,7 @@ scenario_provenance_failure_recovery() {
   done
   [ "$(wc -l < "$dir/state/comments.jsonl")" -gt 100 ]
   run_step "$dir" yes >/dev/null
-  [ "$(cat "$dir/state/write-count")" -eq 1 ]
+  [ "$(cat "$dir/state/write-count")" -eq 7 ]
   assert_status "$dir" "pino/psb/v1/${OPERATION_HASH}/s/07" success
   assert_status "$dir" "$TERMINAL_CONTEXT" success
 }

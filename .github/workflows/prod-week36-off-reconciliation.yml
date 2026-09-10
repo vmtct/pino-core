@@ -1,4 +1,5 @@
 name: Week 36 OFF Production Reconciliation
+# PINO_RETIRED_SUPERSEDED_OPERATOR: superseded by canonical PRE_GA reset/migration authority.
 
 on:
   issues:
@@ -15,7 +16,7 @@ concurrency:
 
 jobs:
   reconcile:
-    if: github.event.issue.title == '[GPT] Week 36 OFF production reconciliation' && github.event.issue.user.login == 'vmtct'
+    if: ${{ false }} # retired superseded production reconciler
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:

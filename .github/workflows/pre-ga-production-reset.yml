@@ -32,6 +32,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
           repo="$GITHUB_REPOSITORY"
           reject() {
             gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_RESET: **REJECTED**\n\n$1\n\nNo production mutation was attempted."
@@ -92,7 +94,15 @@ jobs:
           runtime_terminal="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$runtime_comments")"
           [ -n "$runtime_terminal" ] || reject "Core staging runtime issue has no trusted terminal receipt."
           jq -e --arg sha "$core_sha" --arg reset "$staging_run_id" '.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS") and contains("Core source: " + $sha) and contains("Staging reset run: " + $reset)' <<<"$runtime_terminal" >/dev/null || reject "Newest trusted Core staging runtime receipt is not PASS for the selected reset lineage."
+          runtime_terminal_body="$(jq -r '.body' <<<"$runtime_terminal")"
+          mapfile -t team_sha_lines < <(printf '%s\n' "$runtime_terminal_body" | sed -nE 's/^Team staging SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+          mapfile -t team_run_lines < <(printf '%s\n' "$runtime_terminal_body" | sed -nE 's/^Team staging run:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          [ "${#team_sha_lines[@]}" -eq 1 ] && [ "${#team_run_lines[@]}" -eq 1 ] || reject "Core staging runtime PASS does not bind one exact Team staging SHA/run."
+          team_staging_sha="${team_sha_lines[0]}"; team_staging_run_id="${team_run_lines[0]}"
+          bash scripts/assert-team-staging-authority.sh "$team_staging_run_id" "$team_staging_sha" || reject "Team staging authority embedded in Core runtime evidence is stale or superseded."
           echo "staging_runtime_issue_number=$runtime_issue_number" >> "$GITHUB_OUTPUT"
+          echo "team_staging_sha=$team_staging_sha" >> "$GITHUB_OUTPUT"
+          echo "team_staging_run_id=$team_staging_run_id" >> "$GITHUB_OUTPUT"
           decision="$(gh api "/repos/${repo}/issues/600")" || reject "Cannot resolve Founder lifecycle decision #600."
           jq -e '.state == "open" and .user.login == "vmtct" and .title == "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null || reject "Founder lifecycle decision #600 is no longer active/canonical."
           decision_body="$(jq -r '.body // ""' <<<"$decision")"
@@ -202,6 +212,7 @@ jobs:
           runtime_terminal_pre_mutation="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$runtime_comments_pre_mutation")"
           [ -n "$runtime_terminal_pre_mutation" ] || { echo "Selected staging runtime receipt disappeared before production mutation" >&2; exit 1; }
           jq -e --arg sha "$CORE_SHA" --arg reset "${{ steps.gate.outputs.staging_run_id }}" '.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS") and contains("Core source: " + $sha) and contains("Staging reset run: " + $reset)' <<<"$runtime_terminal_pre_mutation" >/dev/null || { echo "Selected staging runtime terminal receipt was superseded before production mutation" >&2; exit 1; }
+          bash scripts/assert-team-staging-authority.sh "${{ steps.gate.outputs.team_staging_run_id }}" "${{ steps.gate.outputs.team_staging_sha }}" || { echo "Team staging authority drifted before production mutation" >&2; exit 1; }
 
           verify_resettable_lifecycle
           recovery_body="$(cat <<EOF
@@ -228,6 +239,8 @@ jobs:
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] PRE_GA production reset release" "$AUTH_BODY_HASH"
+          bash scripts/assert-pre-ga-resettable.sh "$repo"
           echo "mutation_attempted=false" >> "$GITHUB_OUTPUT"
           echo "reset_completed=false" >> "$GITHUB_OUTPUT"
           [ "${{ steps.arm.outputs.mutation_authorized }}" = "true" ] || { echo "Production reset recovery was not armed" >&2; exit 1; }
@@ -284,7 +297,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Workflow run: ${GITHUB_RUN_ID}\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Post-reset Core staging runtime run: ${{ steps.gate.outputs.staging_runtime_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis operator performed the governed disposable-state reset only. It did not bootstrap production secrets, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PRE_GA production reset release" "$AUTH_BODY_HASH"
+          bash scripts/assert-pre-ga-resettable.sh "$GITHUB_REPOSITORY"
+          bash scripts/assert-team-staging-authority.sh "${{ steps.gate.outputs.team_staging_run_id }}" "${{ steps.gate.outputs.team_staging_sha }}"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Workflow run: ${GITHUB_RUN_ID}\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Post-reset Core staging runtime run: ${{ steps.gate.outputs.staging_runtime_run_id }}\n- Team staging source: ${{ steps.gate.outputs.team_staging_sha }}\n- Team staging run: ${{ steps.gate.outputs.team_staging_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis operator performed the governed disposable-state reset only. It did not bootstrap production secrets, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
 
       - name: Report production reset HOLD
         if: always() && steps.pass.outcome != 'success'

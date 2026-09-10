@@ -1,4 +1,5 @@
 name: Core Production Release
+run-name: ${{ github.event.issue.user.login == 'vmtct' && format('Core production release #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Core production release #{0} @ {1}', github.event.issue.number, github.sha) }}
 
 on:
   issues:
@@ -33,6 +34,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || { echo "Production release authority is one-shot; re-authorize with a fresh issue." >&2; exit 1; }
           repo="$GITHUB_REPOSITORY"
 
           fail_request() {
@@ -175,8 +179,6 @@ jobs:
           done
           custody_material=""
           for binding in "${required[@]}"; do
-            selected=0; for missing in "${missing_names[@]}"; do [ "$missing" = "$binding" ] && selected=1; done
-            [ "$selected" -eq 1 ] || continue
             custody_key="CUSTODY_REF_${binding}"
             mapfile -t custody_values < <(printf '%s\n' "$bootstrap_body" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
             [ "${#custody_values[@]}" -eq 1 ] || fail_gate "Bootstrap issue lacks exact custody evidence for ${binding}."
@@ -244,7 +246,7 @@ jobs:
             if [ "$promotion_attempted" -eq 1 ]; then
               if rollback; then rollback_note="Prior 100% Core version was restored or already remained on the exact pinned baseline deployment."; else rollback_note="Rollback was refused or failed because exact failed-promotion ownership could not be proven; no external deployment was overwritten."; fi
             fi
-            comment "CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\n${message}\n\n${rollback_note}\n\nNo D1 migration, route, custom-domain, or application-data mutation was authorized by this release operator."
+            comment "CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\n\n${message}\n\n${rollback_note}\n\nNo D1 migration, route, custom-domain, or application-data mutation was authorized by this release operator."
             exit 1
           }
 
@@ -325,11 +327,8 @@ jobs:
           [ "$(jq -r '.state' <<<"$bootstrap_now")" = "open" ] || fail "Bootstrap authorization issue is no longer open."
           [ "$(grep -Ec "^CORE_SHA:[[:space:]]*${CORE_SHA}[[:space:]]*$" <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap authorization SHA changed before traffic promotion."
           [ "$(grep -Ec '^CONFIRM:[[:space:]]*SET_PRODUCTION_RUNTIME_SECRETS[[:space:]]*$' <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap confirmation changed before traffic promotion."
-          final_missing_names=(); if [ "$PRODUCTION_SECRET_BEFORE_MISSING" != "none" ]; then IFS=',' read -r -a final_missing_names <<<"$PRODUCTION_SECRET_BEFORE_MISSING"; fi
           final_custody_material=""
           for binding in "${required_secrets[@]}"; do
-            selected=0; for missing in "${final_missing_names[@]}"; do [ "$missing" = "$binding" ] && selected=1; done
-            [ "$selected" -eq 1 ] || continue
             custody_key="CUSTODY_REF_${binding}"
             mapfile -t final_custody_values < <(printf '%s\n' "$bootstrap_body_now" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
             [ "${#final_custody_values[@]}" -eq 1 ] || fail "Bootstrap custody evidence changed for ${binding} before traffic promotion."
@@ -371,9 +370,12 @@ jobs:
 
           deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
           rm -f "$deploy_output"
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
           deployment_nonce="$(cat /proc/sys/kernel/random/uuid)"
           [[ "$deployment_nonce" =~ ^[0-9a-f-]{36}$ ]] || fail "Cannot create production deployment proof nonce."
           deployment_marker="PINO_CORE_PRODUCTION_RELEASE:${CORE_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${deployment_nonce}"
+          recovery_body="PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\nSource SHA: ${CORE_SHA}\nOld deployment ID: ${old_deployment_id}\nOld version ID: ${old_version}\nCandidate version ID: ${version_id}\nDeployment marker: ${deployment_marker}\n\nIndependent recovery identity persisted before traffic mutation."
+          comment "$recovery_body" >/dev/null || fail "Could not persist production traffic recovery identity before promotion."
           promotion_attempted=1
           set +e
           WRANGLER_OUTPUT_FILE_PATH="$deploy_output" \
@@ -412,5 +414,6 @@ jobs:
           final_deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$final_deployments")"
           final_active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$final_deployments" | head -1)"
           [ "$final_deployment" = "$candidate_deployment_id" ] && [ "$final_active" = "$version_id" ] || fail "Core deployment drifted before terminal PASS."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
           promotion_attempted=0
-          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Worker version: ${version_id}\n- Deployment ID: ${candidate_deployment_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."
+          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Workflow run: ${GITHUB_RUN_ID}\n- Workflow attempt: ${GITHUB_RUN_ATTEMPT}\n- Worker version: ${version_id}\n- Deployment ID: ${candidate_deployment_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."

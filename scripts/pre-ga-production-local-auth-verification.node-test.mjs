@@ -6,6 +6,9 @@ const workflow = readFileSync(new URL('../.github/workflows/pre-ga-production-lo
 const verifier = readFileSync(new URL('./pre-ga-production-verifier-worker.mjs', import.meta.url), 'utf8');
 const config = readFileSync(new URL('./pre-ga-production-verification.wrangler.jsonc', import.meta.url), 'utf8');
 const retired = readFileSync(new URL('../.github/workflows/prod-e4-staff-first-login-readonly-probe.yml', import.meta.url), 'utf8');
+const watchdog = readFileSync(new URL('../.github/workflows/pre-ga-recovery-watchdog.yml', import.meta.url), 'utf8');
+const releaseAuthority = readFileSync(new URL('./assert-canonical-release-authority.sh', import.meta.url), 'utf8');
+const crossRepoFence = readFileSync(new URL('./assert-no-team-production-mutation.sh', import.meta.url), 'utf8');
 
 test('PRE_GA verifier is lifecycle, reset, exact-head and exact-serving fenced', () => {
   for (const token of [
@@ -71,4 +74,35 @@ test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay
   assert.match(workflow, /Production reset PASS does not post-date durable recovery arming/);
   assert.ok((verifier.match(/cleanupPriorFixtures\(env, founder\.cookie\)/g) ?? []).length >= 2);
   assert.match(verifier, /PRE_GA_VERIFY_CLEANUP_FAILED/);
+});
+
+
+test('hard-kill recovery is durable outside the local-auth runner', () => {
+  assert.match(verifier, /"\/prepare", "\/run", "\/recover"/);
+  assert.match(verifier, /baselineIntakeEnabled/);
+  assert.match(verifier, /cleanupPriorFixtures\(env, founder\.cookie\)/);
+  assert.match(workflow, /PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: \*\*RECOVERY_ARMED\*\*/);
+  const armedAt = workflow.indexOf('PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **RECOVERY_ARMED**');
+  const runAt = workflow.indexOf('http://127.0.0.1:8791/run');
+  assert.ok(armedAt > 0 && runAt > armedAt, 'durable recovery receipt must precede fixture mutation');
+  assert.match(watchdog, /workflow_run:/);
+  assert.match(watchdog, /PRE_GA Production Local Auth Verification/);
+  assert.match(watchdog, /WATCHDOG_RECOVERED/);
+  assert.match(watchdog, /127\.0\.0\.1:8791\/recover/);
+  assert.match(watchdog, /Team serving deployment drifted/);
+  assert.match(watchdog, /assert-no-team-production-mutation\.sh/);
+  assert.match(watchdog, /overlap_clear/);
+  assert.match(crossRepoFence, /team-runtime-production-release\.yml/);
+  assert.match(crossRepoFence, /production-release-recovery-watchdog\.yml/);
+});
+
+test('terminal verifier requires exact canonical releases and supersedes older attempts', () => {
+  for (const token of ['CORE_RELEASE_ISSUE','CORE_RELEASE_RUN_ID','TEAM_RELEASE_ISSUE','TEAM_RELEASE_RUN_ID','WEB_RELEASE_ISSUE','WEB_RELEASE_RUN_ID']) assert.ok(workflow.includes(token), token);
+  assert.ok((workflow.match(/assert-canonical-release-authority\.sh/g) ?? []).length >= 6);
+  assert.match(workflow, /Verifier authority is one-shot/);
+  assert.match(workflow, /Verifier run was superseded by a newer same-SHA attempt/);
+  assert.match(workflow, /Verifier run: \$\{GITHUB_RUN_ID\}/);
+  assert.match(releaseAuthority, /run_attempt==1/);
+  assert.match(releaseAuthority, /Selected .* run is superseded|superseded by a newer same-SHA attempt/);
+  assert.match(releaseAuthority, /Deployment ID:/);
 });
