@@ -3,7 +3,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKFLOW="$ROOT/.github/workflows/production-runtime-secret-bootstrap.yml"
 JQ="${JQ_BIN:-$(command -v jq || true)}"
+NODE_BIN="$(command -v node || true)"
+NODE_DIR="${NODE_BIN%/*}"
 [ -n "$JQ" ] || { echo "jq is required for production bootstrap behavioral tests" >&2; exit 1; }
+[ -x "$NODE_BIN" ] || { echo "node is required for production bootstrap behavioral tests" >&2; exit 1; }
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 STEP="$TMP/production-step.sh"
@@ -207,7 +210,7 @@ run_step() {
     if [ "$with_source" = yes ] || [ "$target" != "$TARGET" ]; then source_env+=("PINO_PRODUCTION_SOURCE_${target}=opaque-test-source-${target}"); fi
   done
   env \
-    PATH="$dir/bin:$HOME/bin:/usr/bin:/bin" JQ_BIN="$JQ" MOCK_STATE="$dir/state" \
+    PATH="$dir/bin:$NODE_DIR:$HOME/bin:/usr/bin:/bin" JQ_BIN="$JQ" MOCK_STATE="$dir/state" \
     GITHUB_REPOSITORY="vmtct/pino-core" GITHUB_RUN_ID="12345" CORE_SHA="$CORE_SHA" ISSUE_NUMBER="$ISSUE_NUMBER" \
     OPERATION_HASH="$OPERATION_HASH" TERMINAL_CONTEXT="$TERMINAL_CONTEXT" CORE_WORKER="pino-core" CF_ACCOUNT_ID="acct" \
     CLOUDFLARE_API_TOKEN="test-token" CUSTODY_ATTESTATION_HMAC_KEY="$CUSTODY_KEY" "${source_env[@]}" bash "$STEP"
