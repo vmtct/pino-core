@@ -14,7 +14,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: ${{ github.event.workflow_run.name == 'PRE_GA Staging Reset Rehearsal' && 'pino-core-staging-recovery' || 'pino-core-production-recovery' }}
+  group: ${{ github.event.workflow_run.name == 'PRE_GA Staging Reset Rehearsal' && 'pino-core-staging-recovery' || 'pino-core-production' }}
   cancel-in-progress: false
 
 jobs:
@@ -54,8 +54,6 @@ jobs:
           comments="$(gh api --paginate --slurp "/repos/${repo}/issues/${issue}/comments?per_page=100")"
           marker="$(jq -c --arg p "$prefix" --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith($p + ": **RECOVERY_ARMED**")) and ((.body // "") | contains("Workflow run: " + $run)))] | sort_by(.created_at) | last // empty' <<<"$comments")"
           [ -n "$marker" ] || { echo "No durable recovery marker; no mutation was authorized"; exit 0; }
-          pass="$(jq -c --arg p "$prefix" --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith($p + ": **PASS**")) and (((.body // "") | contains("Workflow run: " + $run)) or ((.body // "") | contains("Verifier run: " + $run))))] | last // empty' <<<"$comments")"
-          [ -z "$pass" ] || { echo "Exact run already has terminal PASS; watchdog is a no-op"; exit 0; }
           marker_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$marker")"
           # Recovery ownership is the durable run-owned marker, not workflow recency.
           # A newer run cannot supersede an unresolved mutation it does not own.

@@ -16,6 +16,10 @@ permissions:
 env:
   GH_TOKEN: ${{ github.token }}
 
+concurrency:
+  group: pino-core-production
+  cancel-in-progress: false
+
 jobs:
   latch:
     if: github.actor == 'vmtct' && github.ref == 'refs/heads/main'
@@ -41,6 +45,7 @@ jobs:
           history="$(gh api --paginate --slurp "/repos/${repo}/commits?sha=main&path=.github/pino/live-durable-latch.json&per_page=100")"
           [ "$(jq '[.[]?[]?] | length' <<<"$history")" -eq 0 ] || { echo "LIVE_DURABLE latch already exists in main history" >&2; exit 1; }
           [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "Checked-out source is not exact workflow main" >&2; exit 1; }
+          bash scripts/assert-no-unresolved-recovery.sh production || { echo "Unresolved production recovery blocks LIVE_DURABLE latch" >&2; exit 1; }
           body="$(jq -cn --arg declaredAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg founder "$GITHUB_ACTOR" --arg sourceSha "$GITHUB_SHA" --arg runId "$GITHUB_RUN_ID" '{schema:"pino-live-durable-latch/v1",declaredAt:$declaredAt,founder:$founder,sourceSha:$sourceSha,workflowRun:$runId,issue:600}')"
           mkdir -p .github/pino
           printf '%s\n' "$body" > .github/pino/live-durable-latch.json

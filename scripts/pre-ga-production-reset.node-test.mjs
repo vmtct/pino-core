@@ -301,7 +301,8 @@ test("workflow rebuilds through exact 0080 and stops before secrets/runtime cons
   assert.doesNotMatch(workflow, /secret put/);
   assert.doesNotMatch(workflow, /versions deploy/);
   assert.doesNotMatch(workflow, /wrangler deploy/);
-  assert.match(workflow, /did not bootstrap production secrets, deploy Core\/Team\/Web, or seed Staff/);
+  assert.match(workflow, /canonicalized Founder local-auth custody/);
+  assert.match(workflow, /did not deploy production runtime secret versions, deploy Core\/Team\/Web, or seed Staff/);
 });
 
 test("Time Travel restore uses the documented bookmark query parameter", () => {

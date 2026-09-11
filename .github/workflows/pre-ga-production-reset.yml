@@ -261,6 +261,9 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER: ${{ secrets.PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER }}
+          PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
+          PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -294,6 +297,8 @@ jobs:
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/post-reset-fk.json"
           jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-reset-fk.json" >/dev/null
           npx tsx ops/pre-ga-reset.ts bootstrap-center production > "$RUNNER_TEMP/pre-ga-center.json"
+          npx tsx ops/pre-ga-reset.ts canonicalize-founder-custody production > "$RUNNER_TEMP/pre-ga-founder-custody.json"
+          jq -e '.result=="PASS" and .credentialSource=="PINO_PRODUCTION_SOURCE" and .activeFounderSessions==0' "$RUNNER_TEMP/pre-ga-founder-custody.json" >/dev/null
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env production --remote --command "SELECT center_key,display_name,time_zone,status FROM centers ORDER BY center_key" --json > "$RUNNER_TEMP/post-reset-centers.json"
           jq -e '[.[] | (.results // .result[0].results // [])[]] as $rows | ($rows | length) == 1 and $rows[0].center_key == "can-tho" and $rows[0].display_name == "Cần Thơ" and $rows[0].time_zone == "Asia/Ho_Chi_Minh" and $rows[0].status == "active"' "$RUNNER_TEMP/post-reset-centers.json" >/dev/null
           final_main="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
@@ -328,7 +333,7 @@ jobs:
           bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PRE_GA production reset release" "$AUTH_BODY_HASH"
           bash scripts/assert-pre-ga-resettable.sh "$GITHUB_REPOSITORY"
           bash scripts/assert-team-staging-authority.sh "${{ steps.gate.outputs.team_staging_run_id }}" "${{ steps.gate.outputs.team_staging_sha }}"
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Workflow run: ${GITHUB_RUN_ID}\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Post-reset Core staging runtime run: ${{ steps.gate.outputs.staging_runtime_run_id }}\n- Team staging source: ${{ steps.gate.outputs.team_staging_sha }}\n- Team staging run: ${{ steps.gate.outputs.team_staging_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis operator performed the governed disposable-state reset only. It did not bootstrap production secrets, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_RESET: **PASS**\n\n- Workflow run: ${GITHUB_RUN_ID}\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging reset rehearsal run: ${{ steps.gate.outputs.staging_run_id }}\n- Post-reset Core staging runtime run: ${{ steps.gate.outputs.staging_runtime_run_id }}\n- Team staging source: ${{ steps.gate.outputs.team_staging_sha }}\n- Team staging run: ${{ steps.gate.outputs.team_staging_run_id }}\n- Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n- Canonical Founder credential: source-custody canonicalized / pre-canonical sessions revoked\n\nThis operator performed the governed disposable-state reset and canonicalized Founder local-auth custody. It did not deploy production runtime secret versions, deploy Core/Team/Web, or seed Staff. Production Train must continue the release gates from this exact baseline."
 
       - name: Report production reset HOLD
         if: always() && steps.pass.outcome != 'success'

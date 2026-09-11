@@ -30,8 +30,7 @@ for spec in "${specs[@]}"; do
     resolved="$(jq -r --arg p "$terminal_prefix" --arg run "$run_id" '
       [.[][] | select(.user.login=="github-actions[bot]") | (.body // "") |
         select(contains("Workflow run: " + $run) or contains("Verifier run: " + $run)) |
-        select(startswith($p + ": **PASS") or
-               startswith($p + ": **WATCHDOG_RECOVERED**") or
+        select(startswith($p + ": **WATCHDOG_RECOVERED**") or
                startswith($p + ": **WATCHDOG_RECOVERY_CONFIRMED**") or
                startswith($p + ": **RECOVERY_RESOLVED**") or
                (startswith($p + ": **HOLD**") and contains("Time Travel rollback: PASS")) or
