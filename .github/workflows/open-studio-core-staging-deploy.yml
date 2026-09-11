@@ -63,7 +63,7 @@ jobs:
           prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${GITHUB_REPOSITORY}/commits/${core_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
           jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' <<<"$prs" >/dev/null || reject "Current main HEAD is not a merged PR into main."
           ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" || reject "Cannot read main CI."
-          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.created_at // .run_started_at // .updated_at // "") | last // empty' <<<"$ci")"
+          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$ci")"
           jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null || reject "Newest same-SHA main CI attempt is not terminal success."
 
           team_staging_run="$(gh api "/repos/vmtct/pino-team-os/actions/runs/${team_staging_run_id}")" || reject "Cannot resolve Team staging provenance run."

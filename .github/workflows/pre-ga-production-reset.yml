@@ -64,7 +64,7 @@ jobs:
           prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${repo}/commits/${core_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
           jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' <<<"$prs" >/dev/null || reject "Current main HEAD is not proven as a merged PR into main."
           ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" || reject "Cannot read exact-main CI."
-          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.created_at // .run_started_at // .updated_at // "") | last // empty' <<<"$ci")"
+          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$ci")"
           jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null || reject "Newest same-SHA CI attempt is not terminal success."
           staging_run_id="${staging_run_lines[0]}"
           staging_run="$(gh api "/repos/${repo}/actions/runs/${staging_run_id}")" || reject "Cannot resolve staging reset rehearsal run."
@@ -205,6 +205,7 @@ jobs:
             grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
             decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
             jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
+            bash scripts/assert-no-live-durable-latch.sh "$repo"
           }
           verify_resettable_lifecycle
           reset_comments="$(gh api --paginate "/repos/${repo}/issues/${ISSUE_NUMBER}/comments?per_page=100" --jq '.[]' | jq -s '.')"
@@ -238,6 +239,7 @@ jobs:
           [ "$(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$team_staging_live" | head -1)" = "${{ steps.gate.outputs.team_staging_version }}" ] || { echo "Live Team staging version no longer matches canonical staging evidence" >&2; exit 1; }
 
           verify_resettable_lifecycle
+          bash scripts/assert-no-team-production-mutation.sh || { echo "Team/Web production mutation overlaps the production reset arming boundary" >&2; exit 1; }
           bash scripts/assert-no-unresolved-recovery.sh production || { echo "An earlier Core production mutation has unresolved recovery authority" >&2; exit 1; }
           recovery_body="$(cat <<EOF
           PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**
@@ -277,6 +279,7 @@ jobs:
           grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
           decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
+          bash scripts/assert-no-team-production-mutation.sh || { echo "Team/Web production mutation overlaps the destructive reset boundary" >&2; exit 1; }
           set +e
           npx tsx ops/pre-ga-reset.ts wipe production > "$RUNNER_TEMP/pre-ga-wipe.json"
           wipe_rc=$?
@@ -310,6 +313,7 @@ jobs:
           set -euo pipefail
           api="https://api.cloudflare.com/client/v4"
           auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          bash scripts/assert-no-team-production-mutation.sh || { echo "Team/Web production mutation overlaps in-process reset recovery" >&2; exit 1; }
           restore_bookmark="$(jq -rn --arg bookmark "${{ steps.snapshot.outputs.bookmark }}" '$bookmark | @uri')"
           restore_json="$(curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/time_travel/restore?bookmark=${restore_bookmark}" "${auth[@]}")"
           jq -e '.success == true' <<<"$restore_json" >/dev/null

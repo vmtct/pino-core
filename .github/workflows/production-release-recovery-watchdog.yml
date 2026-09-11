@@ -60,6 +60,15 @@ jobs:
           candidate_version="$(sed -nE 's/^Candidate version ID:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p' <<<"$body")"
           deployment_marker="$(sed -nE 's/^Deployment marker:[[:space:]]*(PINO_[A-Z_]+:[^[:space:]]+)[[:space:]]*$/\1/p' <<<"$body")"
           [ -n "$old_deployment" ] && [ -n "$old_version" ] && [ -n "$candidate_version" ] && [ -n "$deployment_marker" ] || { echo "Malformed durable traffic recovery marker" >&2; exit 1; }
+          overlap_clear=0
+          for _ in $(seq 1 12); do
+            if bash scripts/assert-no-team-production-mutation.sh; then overlap_clear=1; break; fi
+            sleep 5
+          done
+          if [ "$overlap_clear" -ne 1 ]; then
+            gh issue comment "$issue" --repo "$repo" --body "${terminal_prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nRecovery deferred because Team/Web production mutation remained active. No Core traffic was overwritten."
+            exit 1
+          fi
           set +e
           result="$(bash scripts/recover-worker-promotion.sh 'pino-core' "$old_deployment" "$old_version" "$candidate_version" "$deployment_marker" 'core' 2>&1)"
           rc=$?

@@ -18,7 +18,7 @@ case "$scope" in
 esac
 for spec in "${specs[@]}"; do
   IFS='|' read -r workflow display_prefix marker_prefix terminal_prefix <<<"$spec"
-  runs="$(gh api "/repos/${repo}/actions/workflows/${workflow}/runs?event=issues&status=completed&per_page=30")"
+  runs="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/${workflow}/runs?event=issues&status=completed&per_page=100")"
   while IFS=$'\t' read -r run_id conclusion display; do
     [ -n "$run_id" ] || continue
     [ "$conclusion" != "success" ] || continue
@@ -40,5 +40,5 @@ for spec in "${specs[@]}"; do
       echo "Unresolved recovery blocks ${scope} mutation: ${workflow} run ${run_id} issue #${issue}" >&2
       exit 1
     fi
-  done < <(jq -r --arg prefix "$display_prefix" '.workflow_runs[]? | select((.display_title // "") | startswith($prefix)) | [.id, (.conclusion // ""), (.display_title // "")] | @tsv' <<<"$runs")
+  done < <(jq -r --arg prefix "$display_prefix" '.[]?.workflow_runs[]? | select((.display_title // "") | startswith($prefix)) | [.id, (.conclusion // ""), (.display_title // "")] | @tsv' <<<"$runs")
 done

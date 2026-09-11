@@ -76,7 +76,7 @@ jobs:
 
           ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" \
             || fail_request "Cannot read CI result for requested SHA."
-          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.created_at // .run_started_at // .updated_at // "") | last // empty' <<<"$ci")"
+          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$ci")"
           jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null \
             || fail_request "Newest same-SHA CI attempt is not terminal success."
 
@@ -148,7 +148,7 @@ jobs:
           [[ "$target_url" =~ ^https://github.com/vmtct/pino-core/actions/runs/([1-9][0-9]*)$ ]] || fail_gate "Terminal status target URL is invalid."
           run_id="${BASH_REMATCH[1]}"
           bootstrap_pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml/runs?event=issues&per_page=100")" || fail_gate "Cannot enumerate production-secret bootstrap attempts."
-          latest_bootstrap_run="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and ((.display_title // "") | startswith("Production runtime secret bootstrap #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.created_at // .run_started_at // .updated_at // "") | last | .id // empty' <<<"$bootstrap_pages")"
+          latest_bootstrap_run="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and ((.display_title // "") | startswith("Production runtime secret bootstrap #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$bootstrap_pages")"
           [ "$latest_bootstrap_run" = "$run_id" ] || fail_gate "Referenced bootstrap PASS is superseded by a newer canonical same-SHA bootstrap attempt."
           workflow="$(gh api "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml")" || fail_gate "Cannot resolve canonical bootstrap workflow."
           jq -e '.state=="active"' <<<"$workflow" >/dev/null || fail_gate "Canonical bootstrap workflow is not active."
@@ -173,6 +173,9 @@ jobs:
           before_missing="${missing_lines[0]}"
           [ "$before_missing" = "$before_missing_start" ] || fail_gate "PASS before-missing inventory differs from START evidence."
           [ "$(grep -Ec "^Custody refs hash:[[:space:]]*${custody_hash}[[:space:]]*$" <<<"$pass_body")" -eq 1 ] || fail_gate "PASS custody hash differs from START evidence."
+          mapfile -t final_version_lines < <(sed -nE 's/^Final version ID:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p' <<<"$pass_body")
+          [ "${#final_version_lines[@]}" -eq 1 ] || fail_gate "Bootstrap PASS must contain exactly one immutable final version identity."
+          bootstrap_final_version="${final_version_lines[0]}"
           required=(PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1)
           missing_names=(); if [ "$before_missing" != "none" ]; then IFS=',' read -r -a missing_names <<<"$before_missing"; fi
           for missing in "${missing_names[@]}"; do
@@ -185,7 +188,7 @@ jobs:
             mapfile -t custody_values < <(printf '%s\n' "$bootstrap_body" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
             [ "${#custody_values[@]}" -eq 1 ] || fail_gate "Bootstrap issue lacks exact custody evidence for ${binding}."
             attest_key="CUSTODY_ATTESTATION_${binding}"
-            mapfile -t custody_attestations < <(printf '%s\n' "${'bootstrap_body' if marker=='custody_material' else 'bootstrap_body_now'}" | sed -nE "s/^${attest_key}:[[:space:]]*([0-9a-f]{32})[[:space:]]*$/\\1/p")
+            mapfile -t custody_attestations < <(printf '%s\n' "$bootstrap_body" | sed -nE "s/^${attest_key}:[[:space:]]*([0-9a-f]{32})[[:space:]]*$/\\1/p")
             [ "${#custody_attestations[@]}" -eq 1 ] || fail_gate "Bootstrap issue lacks exact custody material attestation for ${binding}."
             custody_material+="${binding}=${custody_values[0]}|${custody_attestations[0]}"$'\n'
           done
@@ -198,6 +201,7 @@ jobs:
             echo "PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID=$workflow_id"
             echo "PRODUCTION_SECRET_START_HASH=$start_hash"
             echo "PRODUCTION_SECRET_CUSTODY_HASH=$custody_hash"
+            echo "PRODUCTION_SECRET_FINAL_VERSION_ID=$bootstrap_final_version"
             echo "PRODUCTION_SECRET_BEFORE_MISSING=$before_missing"
           } >> "$GITHUB_ENV"
 
@@ -284,6 +288,14 @@ jobs:
           jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null \
             || fail "Core workers.dev or preview URLs are enabled before rollout."
 
+          pre_versions_json="$(npx wrangler versions list --env production --json)" \
+            || fail "Cannot capture exact Core version inventory before upload."
+          predecessor="$(jq -r 'sort_by(.number) | last | .id // empty' <<<"$pre_versions_json")"
+          [ "$predecessor" = "$PRODUCTION_SECRET_FINAL_VERSION_ID" ] \
+            || fail "Current Core version predecessor is not the exact bootstrap final version."
+          pre_version_ids="$(jq -r '.[].id // empty' <<<"$pre_versions_json" | sort -u)"
+          pre_version_count="$(printf '%s\n' "$pre_version_ids" | sed '/^$/d' | wc -l)"
+
           upload_output="$RUNNER_TEMP/version-upload.ndjson"
           rm -f "$upload_output"
           WRANGLER_OUTPUT_FILE_PATH="$upload_output" \
@@ -295,6 +307,19 @@ jobs:
 
           versions_json="$(npx wrangler versions list --env production --json)" \
             || fail "Cannot list uploaded Core versions through Wrangler."
+          post_version_ids="$(jq -r '.[].id // empty' <<<"$versions_json" | sort -u)"
+          added_versions="$(comm -13 <(printf '%s\n' "$pre_version_ids") <(printf '%s\n' "$post_version_ids"))"
+          removed_versions="$(comm -23 <(printf '%s\n' "$pre_version_ids") <(printf '%s\n' "$post_version_ids"))"
+          [ "$(printf '%s\n' "$added_versions" | sed '/^$/d' | wc -l)" -eq 1 ] && [ "$added_versions" = "$version_id" ] \
+            || fail "Core version inventory observed an out-of-band writer during candidate upload."
+          removed_count="$(printf '%s\n' "$removed_versions" | sed '/^$/d' | wc -l)"
+          if [ "$pre_version_count" -lt 10 ]; then
+            [ "$removed_count" -eq 0 ] || fail "Core version inventory unexpectedly lost a predecessor during upload."
+          else
+            [ "$removed_count" -le 1 ] || fail "Core version inventory changed by more than the canonical rolling-window eviction."
+          fi
+          [ "$(jq -r 'sort_by(.number) | last | .id // empty' <<<"$versions_json")" = "$version_id" ] \
+            || fail "Uploaded Core candidate is not the unique latest version after upload."
           jq -e --arg id "$version_id" --arg t "$VERSION_TAG" \
             '.[] | select(.id == $id) | .annotations["workers/tag"] == $t' <<<"$versions_json" >/dev/null \
             || fail "Uploaded version tag does not match the approved main SHA."
@@ -338,7 +363,7 @@ jobs:
             mapfile -t final_custody_values < <(printf '%s\n' "$bootstrap_body_now" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
             [ "${#final_custody_values[@]}" -eq 1 ] || fail "Bootstrap custody evidence changed for ${binding} before traffic promotion."
             attest_key="CUSTODY_ATTESTATION_${binding}"
-            mapfile -t final_custody_attestations < <(printf '%s\n' "${'bootstrap_body' if marker=='custody_material' else 'bootstrap_body_now'}" | sed -nE "s/^${attest_key}:[[:space:]]*([0-9a-f]{32})[[:space:]]*$/\\1/p")
+            mapfile -t final_custody_attestations < <(printf '%s\n' "$bootstrap_body_now" | sed -nE "s/^${attest_key}:[[:space:]]*([0-9a-f]{32})[[:space:]]*$/\\1/p")
             [ "${#final_custody_attestations[@]}" -eq 1 ] || fail "Bootstrap issue lacks exact custody material attestation for ${binding}."
             final_custody_material+="${binding}=${final_custody_values[0]}|${final_custody_attestations[0]}"$'\n'
           done
@@ -349,7 +374,7 @@ jobs:
           jq -e --argjson wid "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" '.id==$wid and .state=="active"' <<<"$workflow_now" >/dev/null \
             || fail "Canonical bootstrap workflow changed or is not active before traffic promotion."
           bootstrap_pages_now="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/production-runtime-secret-bootstrap.yml/runs?event=issues&per_page=100")" || fail "Cannot re-enumerate production-secret bootstrap attempts before traffic promotion."
-          latest_bootstrap_now="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and ((.display_title // "") | startswith("Production runtime secret bootstrap #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.created_at // .run_started_at // .updated_at // "") | last | .id // empty' <<<"$bootstrap_pages_now")"
+          latest_bootstrap_now="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and ((.display_title // "") | startswith("Production runtime secret bootstrap #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$bootstrap_pages_now")"
           [ "$latest_bootstrap_now" = "$PRODUCTION_SECRET_BOOTSTRAP_RUN_ID" ] || fail "Referenced bootstrap was superseded before traffic promotion."
           run_now="$(gh api "/repos/${repo}/actions/runs/${PRODUCTION_SECRET_BOOTSTRAP_RUN_ID}")" || fail "Cannot re-read bootstrap workflow run before traffic promotion."
           jq -e --arg sha "$CORE_SHA" --argjson wid "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$run_now" >/dev/null \
@@ -363,6 +388,7 @@ jobs:
           [ "$(jq 'length' <<<"$pass_matches_now")" -eq 1 ] || fail "Trusted bootstrap PASS evidence changed before traffic promotion."
           pass_body_now="$(jq -r '.[0]' <<<"$pass_matches_now")"
           [ "$(grep -Ec "^Custody refs hash:[[:space:]]*${PRODUCTION_SECRET_CUSTODY_HASH}[[:space:]]*$" <<<"$pass_body_now")" -eq 1 ] || fail "Bootstrap PASS custody provenance changed before traffic promotion."
+          [ "$(grep -Ec "^Final version ID:[[:space:]]*${PRODUCTION_SECRET_FINAL_VERSION_ID}[[:space:]]*$" <<<"$pass_body_now")" -eq 1 ] || fail "Bootstrap final version lineage changed before traffic promotion."
 
           terminal_statuses="$(gh api "/repos/${repo}/commits/${CORE_SHA}/statuses?per_page=100")" || fail "Cannot re-read terminal status before traffic promotion."
           terminal_newest="$(jq -c --arg c "$PRODUCTION_SECRET_TERMINAL_CONTEXT" '[.[] | select(.context==$c)] | sort_by(.updated_at,.id) | reverse | .[0] // empty' <<<"$terminal_statuses")"
@@ -382,6 +408,7 @@ jobs:
           deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
           rm -f "$deploy_output"
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
+          bash scripts/assert-no-team-production-mutation.sh || fail "Team/Web production mutation overlaps the Core promotion boundary."
           bash scripts/assert-no-unresolved-recovery.sh production || fail "An earlier Core production mutation has unresolved recovery authority."
           deployment_nonce="$(cat /proc/sys/kernel/random/uuid)"
           [[ "$deployment_nonce" =~ ^[0-9a-f-]{36}$ ]] || fail "Cannot create production deployment proof nonce."

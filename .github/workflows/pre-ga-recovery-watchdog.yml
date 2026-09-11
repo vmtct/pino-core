@@ -101,6 +101,15 @@ jobs:
             gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERY_CONFIRMED**\n\nWorkflow run: ${run_id}\nThe independent watchdog confirmed the same-run in-process Time Travel rollback PASS; no second restore was attempted."
             exit 0
           fi
+          overlap_clear=0
+          for _ in $(seq 1 12); do
+            if bash scripts/assert-no-team-production-mutation.sh; then overlap_clear=1; break; fi
+            sleep 5
+          done
+          if [ "$overlap_clear" -ne 1 ]; then
+            gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nD1 recovery deferred because Team/Web production mutation remained active. No production database state was overwritten."
+            exit 1
+          fi
           api="https://api.cloudflare.com/client/v4"; encoded="$(jq -rn --arg b "$bookmark" '$b|@uri')"
           restore="$(curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${db_id}/time_travel/restore?bookmark=${encoded}" -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json')"
           jq -e '.success==true' <<<"$restore" >/dev/null

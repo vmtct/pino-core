@@ -74,6 +74,8 @@ jobs:
           jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || reject "#600 no longer proves canonical PRE_GA_RESETTABLE authority."
           decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || reject "Cannot read lifecycle decision comments."
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || reject "#600 has been superseded by LIVE_DURABLE."
+          latch_pages="$(gh api --paginate --slurp "/repos/vmtct/pino-core/commits?sha=main&path=.github/pino/live-durable-latch.json&per_page=100")" || reject "Cannot read LIVE_DURABLE latch history."
+          [ "$(jq '[.[]?[]?] | length' <<<"$latch_pages")" -eq 0 ] || reject "LIVE_DURABLE latch permanently revoked PRE_GA verification authority."
           [ "$(gh api /repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "${core_sha,,}" ] || reject "Core SHA is not current main."
           [ "$(gh api /repos/vmtct/pino-team-os/git/ref/heads/main --jq .object.sha)" = "${team_sha,,}" ] || reject "Team SHA is not current main."
           [ "$(gh api /repos/vmtct/pino-web/git/ref/heads/main --jq .object.sha)" = "${web_sha,,}" ] || reject "Web SHA is not current main."
@@ -245,6 +247,7 @@ jobs:
           jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || fail "PRE_GA_RESETTABLE authority was withdrawn before fixture mutation."
           decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || fail "Cannot re-read lifecycle decision immediately before verification mutation."
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || fail "LIVE_DURABLE superseded PRE_GA verification before fixture mutation."
+          bash scripts/assert-no-live-durable-latch.sh vmtct/pino-core || fail "LIVE_DURABLE latch permanently revoked PRE_GA verification before fixture mutation."
           code="$(curl -sS -o "$output" -w '%{http_code}' -X POST http://127.0.0.1:8791/run \
             -H 'content-type: application/json' --data-binary "@$input")" || fail "Verifier transport failed."
           [ "$code" = "200" ] || fail "Canonical local-auth verifier returned HTTP ${code}."
@@ -319,6 +322,7 @@ jobs:
           jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || fail "PRE_GA_RESETTABLE authority was withdrawn before terminal PASS."
           decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || fail "Cannot re-read lifecycle decision before terminal PASS."
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || fail "LIVE_DURABLE superseded PRE_GA verification before terminal PASS."
+          bash scripts/assert-no-live-durable-latch.sh vmtct/pino-core || fail "LIVE_DURABLE latch permanently revoked PRE_GA verification before terminal PASS."
           api="https://api.cloudflare.com/client/v4"
           auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
           terminal() {
