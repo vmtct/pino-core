@@ -1,5 +1,5 @@
 name: PRE_GA Staging Reset Rehearsal
-run-name: ${{ github.event.issue.title == '[GPT] PRE_GA staging reset rehearsal' && github.event.issue.user.login == 'vmtct' && format('PRE_GA staging reset #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED PRE_GA staging issue #{0} @ {1}', github.event.issue.number, github.sha) }}
+run-name: "${{ github.event.issue.title == '[GPT] PRE_GA staging reset rehearsal' && github.event.issue.user.login == 'vmtct' && format('PRE_GA staging reset #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED PRE_GA staging issue #{0} @ {1}', github.event.issue.number, github.sha) }}"
 
 on:
   issues:
@@ -212,7 +212,7 @@ jobs:
           set -euo pipefail
           bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PRE_GA staging reset rehearsal" "$AUTH_BODY_HASH"
           bash scripts/assert-pre-ga-resettable.sh "$GITHUB_REPOSITORY"
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_STAGING_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Workflow run: ${GITHUB_RUN_ID}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis rehearsal reset staging to the clean/current canonical model. It did not access or mutate production. Production reset remains separately gated."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_STAGING_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Workflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis rehearsal reset staging to the clean/current canonical model. It did not access or mutate production. Production reset remains separately gated."
       - name: Report staging reset HOLD
         if: always() && steps.pass.outcome != 'success'
         shell: bash

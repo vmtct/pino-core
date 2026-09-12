@@ -40,6 +40,7 @@ jobs:
         run: |
           set -euo pipefail
           run_id='${{ github.event.workflow_run.id }}'
+          run_attempt='${{ github.event.workflow_run.run_attempt }}'
           workflow='${{ github.event.workflow_run.name }}'
           head_sha='${{ github.event.workflow_run.head_sha }}'
           display='${{ github.event.workflow_run.display_title }}'
@@ -52,7 +53,7 @@ jobs:
           esac
           [ -n "$issue" ] || { echo "Cannot resolve recovery issue" >&2; exit 1; }
           comments="$(gh api --paginate --slurp "/repos/${repo}/issues/${issue}/comments?per_page=100")"
-          marker="$(jq -c --arg p "$prefix" --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith($p + ": **RECOVERY_ARMED**")) and ((.body // "") | contains("Workflow run: " + $run)))] | sort_by(.created_at) | last // empty' <<<"$comments")"
+          marker="$(jq -c --arg p "$prefix" --arg run "$run_id" --arg attempt "$run_attempt" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith($p + ": **RECOVERY_ARMED**")) and ((.body // "") | contains("Workflow run: " + $run)) and ((.body // "") | contains("Workflow attempt: " + $attempt)))] | sort_by(.created_at) | last // empty' <<<"$comments")"
           [ -n "$marker" ] || { echo "No durable recovery marker; no mutation was authorized"; exit 0; }
           marker_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$marker")"
           # Recovery ownership is the durable run-owned marker, not workflow recency.
@@ -68,13 +69,13 @@ jobs:
               sleep 5
             done
             if [ "$overlap_clear" -ne 1 ]; then
-              gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nSynthetic fixture recovery deferred because Team production release/recovery remained active. No Team runtime state was overwritten."
+              gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nWorkflow attempt: ${run_attempt}\nSynthetic fixture recovery deferred because Team production release/recovery remained active. No Team runtime state was overwritten."
               exit 1
             fi
             api="https://api.cloudflare.com/client/v4"; auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H 'Content-Type: application/json')
             state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/pino-team-os/deployments" "${auth[@]}")"
             [ "$(jq -r '.result.deployments[0].id // empty' <<<"$state")" = "$team_deployment" ] || {
-              gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nRecovery refused because Team serving deployment drifted. Synthetic fixture/intake state requires manual reconciliation before another verification."; exit 1; }
+              gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nWorkflow attempt: ${run_attempt}\nRecovery refused because Team serving deployment drifted. Synthetic fixture/intake state requires manual reconciliation before another verification."; exit 1; }
             [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL:-}" ] && [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD:-}" ] || { echo "Founder custody source unavailable" >&2; exit 1; }
             input="$RUNNER_TEMP/recover.json"
             jq -n --arg founderEmail "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL" --arg founderPassword "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD" --arg runId "${run_id}-1" --argjson baselineIntakeEnabled "$baseline" '{founderEmail:$founderEmail,founderPassword:$founderPassword,runId:$runId,baselineIntakeEnabled:$baselineIntakeEnabled}' > "$input"
@@ -85,7 +86,7 @@ jobs:
             [ "$ready" -eq 1 ]
             out="$RUNNER_TEMP/recover-out.json"; code="$(curl -sS -o "$out" -w '%{http_code}' -X POST http://127.0.0.1:8791/recover -H 'content-type: application/json' --data-binary "@$input")"
             [ "$code" = 200 ] && jq -e '.data.recovered==true and (.data.intakeEnabled==true or .data.intakeEnabled==false)' "$out" >/dev/null
-            gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERED**\n\nWorkflow run: ${run_id}\nSynthetic PRE_GA fixtures were cleaned and registration intake was restored to the durable pre-mutation baseline."
+            gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERED**\n\nWorkflow run: ${run_id}\nWorkflow attempt: ${run_attempt}\nSynthetic PRE_GA fixtures were cleaned and registration intake was restored to the durable pre-mutation baseline."
             exit 0
           fi
 
@@ -96,7 +97,7 @@ jobs:
           [ -n "$bookmark" ] && [ -n "$db_id" ] && [ -n "$token" ] || { echo "Malformed reset recovery marker or missing token" >&2; exit 1; }
           # If same-run in-process recovery already succeeded, do not replay Time Travel.
           if jq -e --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | contains("Workflow run: " + $run)) and ((.body // "") | contains("Time Travel rollback: PASS")))] | length>0' <<<"$comments" >/dev/null; then
-            gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERY_CONFIRMED**\n\nWorkflow run: ${run_id}\nThe independent watchdog confirmed the same-run in-process Time Travel rollback PASS; no second restore was attempted."
+            gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERY_CONFIRMED**\n\nWorkflow run: ${run_id}\nWorkflow attempt: ${run_attempt}\nThe independent watchdog confirmed the same-run in-process Time Travel rollback PASS; no second restore was attempted."
             exit 0
           fi
           overlap_clear=0
@@ -111,4 +112,4 @@ jobs:
           api="https://api.cloudflare.com/client/v4"; encoded="$(jq -rn --arg b "$bookmark" '$b|@uri')"
           restore="$(curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${db_id}/time_travel/restore?bookmark=${encoded}" -H "Authorization: Bearer ${token}" -H 'Content-Type: application/json')"
           jq -e '.success==true' <<<"$restore" >/dev/null
-          gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERED**\n\nWorkflow run: ${run_id}\nThe independent watchdog restored the durable pre-mutation D1 Time Travel bookmark after non-success termination."
+          gh issue comment "$issue" --repo "$repo" --body "${prefix}: **WATCHDOG_RECOVERED**\n\nWorkflow run: ${run_id}\nWorkflow attempt: ${run_attempt}\nThe independent watchdog restored the durable pre-mutation D1 Time Travel bookmark after non-success termination."

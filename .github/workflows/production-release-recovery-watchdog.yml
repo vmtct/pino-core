@@ -36,18 +36,19 @@ jobs:
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
           run_id='${{ github.event.workflow_run.id }}'
+          run_attempt='${{ github.event.workflow_run.run_attempt }}'
           sha='${{ github.event.workflow_run.head_sha }}'
           display='${{ github.event.workflow_run.display_title }}'
           issue="$(sed -nE "s/^Core production release \#([1-9][0-9]*) @ ${sha}$/\1/p" <<<"$display")"
           [ -n "$issue" ] || { echo "Cannot resolve release issue from canonical run-name" >&2; exit 1; }
           comments="$(gh api --paginate --slurp "/repos/${repo}/issues/${issue}/comments?per_page=100")"
-          marker="$(jq -c --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith("PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**")) and ((.body // "") | contains("Workflow run: " + $run)))] | sort_by(.created_at) | last // empty' <<<"$comments")"
+          marker="$(jq -c --arg run "$run_id" --arg attempt "$run_attempt" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith("PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**")) and ((.body // "") | contains("Workflow run: " + $run)) and ((.body // "") | contains("Workflow attempt: " + $attempt)))] | sort_by(.created_at) | last // empty' <<<"$comments")"
           [ -n "$marker" ] || { echo "No durable traffic recovery marker; no promotion was authorized"; exit 0; }
           # Canonical release receipts use a shorter terminal prefix than the durable marker for Core/Team/Web.
           case 'core' in core) terminal_prefix=CORE_PRODUCTION_RELEASE ;; team) terminal_prefix=TEAM_RUNTIME_PRODUCTION_RELEASE ;; web) terminal_prefix=WEB_PRODUCTION_RELEASE ;; esac
-          restored_receipt="$(jq -c --arg p "$terminal_prefix" --arg run "$run_id" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith($p + ": **FAIL_SAFE**")) and ((.body // "") | contains("Workflow run: " + $run)) and ((.body // "") | contains("version was restored")))] | last // empty' <<<"$comments")"
+          restored_receipt="$(jq -c --arg p "$terminal_prefix" --arg run "$run_id" --arg attempt "$run_attempt" '[.[][] | select(.user.login=="github-actions[bot]" and ((.body // "") | startswith($p + ": **FAIL_SAFE**")) and ((.body // "") | contains("Workflow run: " + $run)) and ((.body // "") | contains("Workflow attempt: " + $attempt)) and ((.body // "") | contains("version was restored")))] | last // empty' <<<"$comments")"
           if [ -n "$restored_receipt" ]; then
-            gh issue comment "$issue" --repo "$repo" --body "${terminal_prefix}: **WATCHDOG_RECOVERY_CONFIRMED**\n\nWorkflow run: ${run_id}\nIndependent watchdog confirmed same-run rollback receipt; no second traffic mutation was attempted."
+            gh issue comment "$issue" --repo "$repo" --body "${terminal_prefix}: **WATCHDOG_RECOVERY_CONFIRMED**\n\nWorkflow run: ${run_id}\nWorkflow attempt: ${run_attempt}\nIndependent watchdog confirmed same-run rollback receipt; no second traffic mutation was attempted."
             exit 0
           fi
           # Recovery ownership is the durable run-owned marker plus immutable deployment ancestry.
@@ -64,7 +65,7 @@ jobs:
             sleep 5
           done
           if [ "$overlap_clear" -ne 1 ]; then
-            gh issue comment "$issue" --repo "$repo" --body "${terminal_prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nRecovery deferred because Team/Web production mutation remained active. No Core traffic was overwritten."
+            gh issue comment "$issue" --repo "$repo" --body "${terminal_prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nWorkflow attempt: ${run_attempt}\nRecovery deferred because Team/Web production mutation remained active. No Core traffic was overwritten."
             exit 1
           fi
           set +e
@@ -72,7 +73,7 @@ jobs:
           rc=$?
           set -e
           if [ "$rc" -ne 0 ]; then
-            gh issue comment "$issue" --repo "$repo" --body "${terminal_prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nRecovery refused because exact failed-promotion ownership could not be proven (${result}). No traffic was overwritten."
+            gh issue comment "$issue" --repo "$repo" --body "${terminal_prefix}: **WATCHDOG_HOLD**\n\nWorkflow run: ${run_id}\nWorkflow attempt: ${run_attempt}\nRecovery refused because exact failed-promotion ownership could not be proven (${result}). No traffic was overwritten."
             exit 1
           fi
-          gh issue comment "$issue" --repo "$repo" --body "${terminal_prefix}: **WATCHDOG_RECOVERED**\n\nWorkflow run: ${run_id}\nRecovery result: ${result}.\nIndependent watchdog reconciled only the exact run-owned production promotion."
+          gh issue comment "$issue" --repo "$repo" --body "${terminal_prefix}: **WATCHDOG_RECOVERED**\n\nWorkflow run: ${run_id}\nWorkflow attempt: ${run_attempt}\nRecovery result: ${result}.\nIndependent watchdog reconciled only the exact run-owned production promotion."

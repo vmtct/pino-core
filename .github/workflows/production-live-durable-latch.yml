@@ -1,5 +1,5 @@
 name: Production LIVE_DURABLE Latch
-run-name: ${{ github.actor == 'vmtct' && format('Latch LIVE_DURABLE @ {0}', github.sha) || format('IGNORED LIVE_DURABLE latch @ {0}', github.sha) }}
+run-name: "${{ github.actor == 'vmtct' && format('Latch LIVE_DURABLE @ {0}', github.sha) || format('IGNORED LIVE_DURABLE latch @ {0}', github.sha) }}"
 
 on:
   workflow_dispatch:
