@@ -29,6 +29,12 @@ jobs:
       TEAM_STAGING_WORKER: pino-team-os-staging
       TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
     steps:
+      - name: Check out workflow authority helpers
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Validate governed staging request
         id: gate
         shell: bash
