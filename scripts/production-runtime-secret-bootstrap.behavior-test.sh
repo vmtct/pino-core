@@ -3,7 +3,10 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 WORKFLOW="$ROOT/.github/workflows/production-runtime-secret-bootstrap.yml"
 JQ="${JQ_BIN:-$(command -v jq || true)}"
+NODE_BIN="$(command -v node || true)"
+NODE_DIR="${NODE_BIN%/*}"
 [ -n "$JQ" ] || { echo "jq is required for production bootstrap behavioral tests" >&2; exit 1; }
+[ -x "$NODE_BIN" ] || { echo "node is required for production bootstrap behavioral tests" >&2; exit 1; }
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 STEP="$TMP/production-step.sh"
@@ -21,8 +24,15 @@ ISSUE_NUMBER=999
 OPERATION_HASH="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 TERMINAL_CONTEXT="pino/psb/v1/${OPERATION_HASH}/t"
 TARGET="PRACTICE_PUBLICATION_HMAC_KEY_V1"
+REQUIRED=(PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1)
 SERVING="00000010-0000-0000-0000-000000000000"
+CUSTODY_KEY="test-only-custody-attestation-key"
 id() { printf '%08d-0000-0000-0000-000000000000\n' "$1"; }
+test_custody_attestation() {
+  local target="$1" ref="$2"
+  CUSTODY_TARGET="$target" CUSTODY_REF="$ref" CUSTODY_ATTESTATION_HMAC_KEY="$CUSTODY_KEY" \
+    node --input-type=module -e 'import {createHmac} from "node:crypto"; const chunks=[]; for await (const c of process.stdin) chunks.push(c); const v=Buffer.concat(chunks); const h=createHmac("sha256",process.env.CUSTODY_ATTESTATION_HMAC_KEY).update(process.env.CUSTODY_TARGET).update("\0").update(process.env.CUSTODY_REF).update("\0").update(v).digest("hex"); process.stdout.write(h.slice(0,32));'
+}
 
 make_fixture() {
   local dir="$1" scenario="$2"
@@ -32,13 +42,19 @@ make_fixture() {
   printf '0\n' > "$dir/state/write-count"
   printf '0\n' > "$dir/state/list-count"
   printf '0\n' > "$dir/state/status-id"
-  printf '0\n' > "$dir/state/secret-present"
+  : > "$dir/state/writes"
+  : > "$dir/state/present-bindings"
+  for target in "${REQUIRED[@]}"; do [ "$target" = "$TARGET" ] || printf '%s\n' "$target" >> "$dir/state/present-bindings"; done
   printf '%s\n' "$scenario" > "$dir/state/scenario"
-  cat > "$dir/state/issue-body" <<BODY
-CORE_SHA: ${CORE_SHA}
-CONFIRM: SET_PRODUCTION_RUNTIME_SECRETS
-CUSTODY_REF_${TARGET}: vault://production/${TARGET}
-BODY
+  {
+    printf 'CORE_SHA: %s\n' "$CORE_SHA"
+    printf 'CONFIRM: SET_PRODUCTION_RUNTIME_SECRETS\n'
+    for target in "${REQUIRED[@]}"; do
+      ref="vault://production/${target}"; value="opaque-test-source-${target}"
+      printf 'CUSTODY_REF_%s: %s\n' "$target" "$ref"
+      printf 'CUSTODY_ATTESTATION_%s: %s\n' "$target" "$(printf '%s' "$value" | test_custody_attestation "$target" "$ref")"
+    done
+  } > "$dir/state/issue-body"
   printf '%s\n' "${SERVING}" > "$dir/state/serving"
   printf '%s\n' "$(for n in $(seq 1 10); do id "$n"; done)" > "$dir/state/versions"
 }
@@ -109,7 +125,10 @@ case "$endpoint" in
     "$jqbin" -cn --arg sha "$CORE_SHA" '[{merged_at:"2026-09-07T00:00:00Z",base:{ref:"main"},merge_commit_sha:$sha}]'
     ;;
   */actions/workflows/ci.yml/runs?*)
-    "$jqbin" -cn --arg sha "$CORE_SHA" '{workflow_runs:[{head_sha:$sha,conclusion:"success"}]}'
+    "$jqbin" -cn --arg sha "$CORE_SHA" '{workflow_runs:[{id:7001,head_sha:$sha,status:"completed",conclusion:"success",created_at:"2026-09-07T11:59:00Z",run_started_at:"2026-09-07T11:59:00Z",updated_at:"2026-09-07T12:00:00Z"}]}'
+    ;;
+  */actions/workflows/production-runtime-secret-bootstrap.yml/runs?*)
+    "$jqbin" -cn --arg sha "$CORE_SHA" '[{workflow_runs:[{id:12345,head_sha:$sha,event:"issues",actor:{login:"vmtct"},display_title:("Production runtime secret bootstrap #999 @ " + $sha),created_at:"2026-09-07T12:00:00Z",run_started_at:"2026-09-07T12:00:00Z",updated_at:"2026-09-07T12:00:30Z"}]}]'
     ;;
   *) echo "unexpected gh api endpoint: $endpoint" >&2; exit 91;;
 esac
@@ -123,22 +142,18 @@ write_fake_curl() {
 set -euo pipefail
 state="$MOCK_STATE"; jqbin="$JQ_BIN"; url=""
 for arg in "$@"; do [[ "$arg" == http* ]] && url="$arg"; done
-present="$(cat "$state/secret-present")"
 case "$url" in
   */deployments)
     serving="$(cat "$state/serving")"
     "$jqbin" -cn --arg id "$serving" '{result:{deployments:[{versions:[{percentage:100,version_id:$id}]}]}}'
     ;;
   */settings)
-    "$jqbin" -cn --argjson present "$present" '
-      {result:{bindings:(
-        ["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY"]
-        | map({name:.,type:"secret_text"})
-        + (if $present==1 then [{name:"PRACTICE_PUBLICATION_HMAC_KEY_V1",type:"secret_text"}] else [] end)
-      )}}'
+    bindings="$("$jqbin" -R -s 'split("\n") | map(select(length>0) | {name:.,type:"secret_text"})' "$state/present-bindings")"
+    "$jqbin" -cn --argjson bindings "$bindings" '{result:{bindings:$bindings}}'
     ;;
   */versions/*)
-    "$jqbin" -cn '{result:{resources:{bindings:[{name:"PRACTICE_PUBLICATION_HMAC_KEY_V1",type:"secret_text"}]}}}'
+    bindings="$("$jqbin" -R -s 'split("\n") | map(select(length>0) | {name:.,type:"secret_text"})' "$state/present-bindings")"
+    "$jqbin" -cn --argjson bindings "$bindings" '{result:{resources:{bindings:$bindings}}}'
     ;;
   *) echo "unexpected curl URL: $url" >&2; exit 92;;
 esac
@@ -160,23 +175,33 @@ if [ "${1:-}" = versions ] && [ "${2:-}" = list ]; then
     { tail -n 9 "$state/versions"; printf '%s\n' '00000099-0000-0000-0000-000000000000'; } > "$state/versions.next"
     mv "$state/versions.next" "$state/versions"
   fi
-  tag="$(cat "$state/tag" 2>/dev/null || true)"; message="$(cat "$state/message" 2>/dev/null || true)"; new_id="$(cat "$state/new-version" 2>/dev/null || true)"
-  "$jqbin" -Rn --arg tag "$tag" --arg message "$message" --arg new_id "$new_id" '
-    [inputs | select(length>0)] | to_entries | map({id:.value,number:(.key+1),annotations:(if .value==$new_id and $new_id!="" then {"workers/tag":$tag,"workers/message":$message} else {} end)})' < "$state/versions"
+  out="$state/version-list.jsonl"; : > "$out"
+  number=0
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    number=$((number+1)); tag=""; message=""
+    if [ -f "$state/version-meta.tsv" ]; then
+      row="$(awk -F '\t' -v id="$id" '$1==id {print; exit}' "$state/version-meta.tsv")"
+      if [ -n "$row" ]; then IFS=$'\t' read -r _ tag message <<<"$row"; fi
+    fi
+    "$jqbin" -cn --arg id "$id" --argjson number "$number" --arg tag "$tag" --arg message "$message" '{id:$id,number:$number,annotations:(if $tag!="" then {"workers/tag":$tag,"workers/message":$message} else {} end)}' >> "$out"
+  done < "$state/versions"
+  "$jqbin" -s '.' "$out"
   exit 0
 fi
 if [ "${1:-}" = versions ] && [ "${2:-}" = secret ] && [ "${3:-}" = put ]; then
   target="${4:-}"; shift 4
-  [ "$target" = "PRACTICE_PUBLICATION_HMAC_KEY_V1" ] || { echo "unexpected target $target" >&2; exit 94; }
+  case "$target" in PARENT_PIN_PEPPER|STAFF_PIN_PEPPER|STAFF_PASSWORD_PEPPER|PINO_BOOTSTRAP_FOUNDER_EMAIL|PINO_BOOTSTRAP_FOUNDER_PASSWORD|STAFF_REGISTRATION_PII_KEY|PRACTICE_PUBLICATION_HMAC_KEY_V1) ;; *) echo "unexpected target $target" >&2; exit 94;; esac
   tag=""; message=""
   while [ "$#" -gt 0 ]; do case "$1" in --tag) tag="$2"; shift 2;; --message) message="$2"; shift 2;; *) shift;; esac; done
   cat >/dev/null
   writes=$(( $(cat "$state/write-count") + 1 )); printf '%s\n' "$writes" > "$state/write-count"
-  [ "$writes" -eq 1 ] || { echo "secret written more than once" >&2; exit 95; }
-  printf '1\n' > "$state/secret-present"
-  new_id='00000011-0000-0000-0000-000000000000'
+  printf '%s\n' "$target" >> "$state/writes"
+  grep -Fxq "$target" "$state/present-bindings" || printf '%s\n' "$target" >> "$state/present-bindings"
+  [ "$writes" -le 7 ] || { echo "secret written more than seven canonical steps" >&2; exit 95; }
+  new_id="$(printf '%08d-0000-0000-0000-000000000000' "$((10+writes))")"
   { tail -n 9 "$state/versions"; printf '%s\n' "$new_id"; } > "$state/versions.next"; mv "$state/versions.next" "$state/versions"
-  printf '%s\n' "$tag" > "$state/tag"; printf '%s\n' "$message" > "$state/message"; printf '%s\n' "$new_id" > "$state/new-version"
+  printf '%s\t%s\t%s\n' "$new_id" "$tag" "$message" >> "$state/version-meta.tsv"
   exit 0
 fi
 echo "unexpected wrangler command: $*" >&2; exit 96
@@ -186,13 +211,15 @@ NPX
 
 run_step() {
   local dir="$1" with_source="$2"
-  local source_env=()
-  [ "$with_source" = yes ] && source_env=("PINO_PRODUCTION_SOURCE_${TARGET}=opaque-test-source")
+  local source_env=() target
+  for target in "${REQUIRED[@]}"; do
+    if [ "$with_source" = yes ] || [ "$target" != "$TARGET" ]; then source_env+=("PINO_PRODUCTION_SOURCE_${target}=opaque-test-source-${target}"); fi
+  done
   env \
-    PATH="$dir/bin:$HOME/bin:/usr/bin:/bin" JQ_BIN="$JQ" MOCK_STATE="$dir/state" \
+    PATH="$dir/bin:$NODE_DIR:$HOME/bin:/usr/bin:/bin" JQ_BIN="$JQ" MOCK_STATE="$dir/state" \
     GITHUB_REPOSITORY="vmtct/pino-core" GITHUB_RUN_ID="12345" CORE_SHA="$CORE_SHA" ISSUE_NUMBER="$ISSUE_NUMBER" \
     OPERATION_HASH="$OPERATION_HASH" TERMINAL_CONTEXT="$TERMINAL_CONTEXT" CORE_WORKER="pino-core" CF_ACCOUNT_ID="acct" \
-    CLOUDFLARE_API_TOKEN="test-token" "${source_env[@]}" bash "$STEP"
+    CLOUDFLARE_API_TOKEN="test-token" CUSTODY_ATTESTATION_HMAC_KEY="$CUSTODY_KEY" "${source_env[@]}" bash "$STEP"
 }
 
 assert_status() {
@@ -210,8 +237,17 @@ scenario_happy_rolling_window() {
   [ "$(cat "$dir/state/write-count")" -eq 1 ]
   [ "$(wc -l < "$dir/state/versions")" -eq 10 ]
   [ "$(tail -n 1 "$dir/state/versions")" = "00000011-0000-0000-0000-000000000000" ]
+  [ "$(cat "$dir/state/writes")" = "$TARGET" ]
   assert_status "$dir" "$TERMINAL_CONTEXT" success
   assert_comment_contains "$dir" "PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS"
+}
+scenario_all_present_immutable() {
+  local dir="$TMP/all-present"; make_fixture "$dir" all_present; write_fake_gh "$dir"; write_fake_curl "$dir"; write_fake_npx "$dir"
+  printf '%s\n' "$TARGET" >> "$dir/state/present-bindings"
+  run_step "$dir" no >/dev/null
+  [ "$(cat "$dir/state/write-count")" -eq 0 ]
+  assert_status "$dir" "$TERMINAL_CONTEXT" success
+  assert_comment_contains "$dir" "Existing bindings were not rotated."
 }
 scenario_provenance_failure_recovery() {
   local dir="$TMP/recovery"; make_fixture "$dir" provenance_fail_once; write_fake_gh "$dir"; write_fake_curl "$dir"; write_fake_npx "$dir"
@@ -247,7 +283,8 @@ scenario_missing_source_prewrite_hold() {
 }
 
 scenario_happy_rolling_window
+scenario_all_present_immutable
 scenario_provenance_failure_recovery
 scenario_out_of_band_hold
 scenario_missing_source_prewrite_hold
-printf 'production runtime secret bootstrap executable behavior: PASS (4 scenarios, paginated recovery covered)\n'
+printf 'production runtime secret bootstrap executable behavior: PASS (5 scenarios, existing-binding immutability and paginated recovery covered)\n'

@@ -1,4 +1,5 @@
 name: PRE_GA Production Local Auth Verification
+run-name: "${{ github.event.issue.user.login == 'vmtct' && format('PRE_GA production local-auth verification #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED PRE_GA production local-auth verification #{0} @ {1}', github.event.issue.number, github.sha) }}"
 
 on:
   issues:
@@ -26,6 +27,7 @@ jobs:
       CORE_WORKER: pino-core
       TEAM_WORKER: pino-team-os
       WEB_WORKER: pino-web
+      EVALUATOR_WORKER: pino-access-evaluator
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
       D1_READ_TOKEN: ${{ secrets.CLOUDFLARE_D1_READ_TOKEN }}
@@ -39,6 +41,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || { echo "Verifier authority is one-shot; use a fresh Founder issue." >&2; exit 1; }
           repo="$GITHUB_REPOSITORY"
           reject() {
             gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **REJECTED**\n\n$1\n\nNo production verification mutation was attempted."
@@ -58,19 +63,49 @@ jobs:
           web_sha="$(one WEB_SHA '[0-9a-fA-F]{40}')"
           web_deployment="$(one WEB_DEPLOYMENT_ID '[0-9a-fA-F-]{36}')"
           reset_run="$(one RESET_RUN_ID '[0-9]+')"
+          core_release_issue="$(one CORE_RELEASE_ISSUE '[0-9]+')"
+          core_release_run="$(one CORE_RELEASE_RUN_ID '[0-9]+')"
+          team_release_issue="$(one TEAM_RELEASE_ISSUE '[0-9]+')"
+          team_release_run="$(one TEAM_RELEASE_RUN_ID '[0-9]+')"
+          web_release_issue="$(one WEB_RELEASE_ISSUE '[0-9]+')"
+          web_release_run="$(one WEB_RELEASE_RUN_ID '[0-9]+')"
           grep -Eq '^CONFIRM:[[:space:]]*VERIFY_PRE_GA_LOCAL_AUTH[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing CONFIRM: VERIFY_PRE_GA_LOCAL_AUTH."
 
           lifecycle="$(gh api /repos/vmtct/pino-core/issues/600)" || reject "Cannot read canonical PRE_GA lifecycle decision #600."
           jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || reject "#600 no longer proves canonical PRE_GA_RESETTABLE authority."
           decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || reject "Cannot read lifecycle decision comments."
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || reject "#600 has been superseded by LIVE_DURABLE."
+          latch_pages="$(gh api --paginate --slurp "/repos/vmtct/pino-core/commits?sha=main&path=.github/pino/live-durable-latch.json&per_page=100")" || reject "Cannot read LIVE_DURABLE latch history."
+          [ "$(jq '[.[]?[]?] | length' <<<"$latch_pages")" -eq 0 ] || reject "LIVE_DURABLE latch permanently revoked PRE_GA verification authority."
           [ "$(gh api /repos/vmtct/pino-core/git/ref/heads/main --jq .object.sha)" = "${core_sha,,}" ] || reject "Core SHA is not current main."
           [ "$(gh api /repos/vmtct/pino-team-os/git/ref/heads/main --jq .object.sha)" = "${team_sha,,}" ] || reject "Team SHA is not current main."
           [ "$(gh api /repos/vmtct/pino-web/git/ref/heads/main --jq .object.sha)" = "${web_sha,,}" ] || reject "Web SHA is not current main."
+          bash scripts/assert-canonical-release-authority.sh vmtct/pino-core core-production-release.yml "$core_release_run" "$core_release_issue" "${core_sha,,}" "${core_deployment,,}" "[GPT] Core production release" CORE_PRODUCTION_RELEASE "Core production release #" || reject "Core canonical release authority is stale, superseded, or non-terminal."
+          bash scripts/assert-canonical-release-authority.sh vmtct/pino-team-os team-runtime-production-release.yml "$team_release_run" "$team_release_issue" "${team_sha,,}" "${team_deployment,,}" "[GPT] Team runtime production release" TEAM_RUNTIME_PRODUCTION_RELEASE "Team runtime production release #" || reject "Team canonical release authority is stale, superseded, or non-terminal."
+          evaluator_authority="$(bash scripts/assert-team-evaluator-authority.sh "$team_release_issue" "$team_release_run" "${team_sha,,}")" || reject "Team release evaluator provider authority is stale or serving a different composition."
+          echo "evaluator_sha=$(jq -r '.evaluatorSha' <<<"$evaluator_authority")" >> "$GITHUB_OUTPUT"
+          echo "evaluator_version=$(jq -r '.version' <<<"$evaluator_authority")" >> "$GITHUB_OUTPUT"
+          echo "evaluator_deployment=$(jq -r '.deployment' <<<"$evaluator_authority")" >> "$GITHUB_OUTPUT"
+          bash scripts/assert-canonical-release-authority.sh vmtct/pino-web production-release.yml "$web_release_run" "$web_release_issue" "${web_sha,,}" "${web_deployment,,}" "[GPT] Web production release" WEB_PRODUCTION_RELEASE "Web production release #" || reject "Web canonical release authority is stale, superseded, or non-terminal."
           reset="$(gh api "/repos/vmtct/pino-core/actions/runs/${reset_run}")" || reject "Cannot read governed production reset run."
-          jq -e --arg sha "${core_sha,,}" '.name=="PRE_GA Production Reset" and .conclusion=="success" and .head_sha==$sha and .event=="issues" and .path==".github/workflows/pre-ga-production-reset.yml"' <<<"$reset" >/dev/null || reject "Reset run is not the successful exact-Core-SHA canonical PRE_GA reset workflow."
+          jq -e --arg sha "${core_sha,,}" '.name=="PRE_GA Production Reset" and .conclusion=="success" and .status=="completed" and .run_attempt==1 and .head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/pre-ga-production-reset.yml"' <<<"$reset" >/dev/null || reject "Reset run is not the trusted successful exact-Core-SHA canonical PRE_GA reset workflow."
+          reset_display="$(jq -r '.display_title // empty' <<<"$reset")"
+          reset_issue_number="$(sed -nE "s/^PRE_GA production reset #([1-9][0-9]*) @ ${core_sha,,}$/\1/p" <<<"$reset_display")"
+          [ -n "$reset_issue_number" ] || reject "Reset run is not bound to one canonical reset issue."
+          reset_pages="$(gh api --paginate --slurp "/repos/vmtct/pino-core/actions/workflows/pre-ga-production-reset.yml/runs?event=issues&per_page=100")" || reject "Cannot read canonical reset lineage."
+          latest_reset_id="$(jq -r --arg sha "${core_sha,,}" '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("PRE_GA production reset #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$reset_pages")"
+          [ "$latest_reset_id" = "$reset_run" ] || reject "Selected production reset run is superseded by newer canonical reset evidence."
           reset_jobs="$(gh api "/repos/vmtct/pino-core/actions/runs/${reset_run}/jobs?per_page=100")" || reject "Cannot read governed production reset jobs."
           jq -e '[.jobs[] | select(.name=="reset" and .status=="completed" and .conclusion=="success")] | length==1' <<<"$reset_jobs" >/dev/null || reject "PRE_GA reset run did not execute exactly one successful reset job."
+          reset_comments="$(gh api --paginate --slurp "/repos/vmtct/pino-core/issues/${reset_issue_number}/comments?per_page=100")" || reject "Cannot read governed production reset receipts."
+          reset_armed="$(jq -c --arg run "$reset_run" --arg sha "${core_sha,,}" '[.[][] | select(.user.login == "github-actions[bot]" and (.body | startswith("PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**")) and (.body | contains("Workflow run: " + $run)) and (.body | contains("Core source: " + $sha)) and (.body | contains("Snapshot bookmark: ")))] | sort_by(.created_at) | last // empty' <<<"$reset_comments")"
+          [ -n "$reset_armed" ] || reject "Selected production reset lacks durable pre-mutation recovery identity."
+          reset_terminal="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("PRE_GA_PRODUCTION_RESET: **PASS**")) or (.body | startswith("PRE_GA_PRODUCTION_RESET: **HOLD**")) or (.body | startswith("PRE_GA_PRODUCTION_RESET: **REJECTED**")) or (.body | startswith("PRE_GA_PRODUCTION_RESET: **FAIL_SAFE**"))))] | sort_by(.created_at) | last // empty' <<<"$reset_comments")"
+          [ -n "$reset_terminal" ] || reject "Selected production reset has no trusted terminal receipt."
+          jq -e --arg run "$reset_run" --arg sha "${core_sha,,}" '.body | startswith("PRE_GA_PRODUCTION_RESET: **PASS**") and contains("Workflow run: " + $run) and contains("Core source: " + $sha)' <<<"$reset_terminal" >/dev/null || reject "Newest production reset terminal receipt is not PASS for selected reset run."
+          armed_at="$(jq -r '.created_at' <<<"$reset_armed")"
+          pass_at="$(jq -r '.created_at' <<<"$reset_terminal")"
+          [[ "$pass_at" > "$armed_at" ]] || reject "Production reset PASS does not post-date durable recovery arming."
 
           echo "core_sha=${core_sha,,}" >> "$GITHUB_OUTPUT"
           echo "core_deployment=${core_deployment,,}" >> "$GITHUB_OUTPUT"
@@ -80,6 +115,12 @@ jobs:
           echo "web_sha=${web_sha,,}" >> "$GITHUB_OUTPUT"
           echo "web_deployment=${web_deployment,,}" >> "$GITHUB_OUTPUT"
           echo "reset_run=${reset_run}" >> "$GITHUB_OUTPUT"
+          echo "core_release_issue=${core_release_issue}" >> "$GITHUB_OUTPUT"
+          echo "core_release_run=${core_release_run}" >> "$GITHUB_OUTPUT"
+          echo "team_release_issue=${team_release_issue}" >> "$GITHUB_OUTPUT"
+          echo "team_release_run=${team_release_run}" >> "$GITHUB_OUTPUT"
+          echo "web_release_issue=${web_release_issue}" >> "$GITHUB_OUTPUT"
+          echo "web_release_run=${web_release_run}" >> "$GITHUB_OUTPUT"
 
       - name: Check out exact Core verification source
         uses: actions/checkout@v4
@@ -109,6 +150,10 @@ jobs:
           TEAM_DEPLOYMENT_ID: ${{ steps.gate.outputs.team_deployment }}
           WEB_SHA: ${{ steps.gate.outputs.web_sha }}
           WEB_DEPLOYMENT_ID: ${{ steps.gate.outputs.web_deployment }}
+          WEB_RELEASE_RUN_ID: ${{ steps.gate.outputs.web_release_run }}
+          EVALUATOR_SHA: ${{ steps.gate.outputs.evaluator_sha }}
+          EVALUATOR_VERSION: ${{ steps.gate.outputs.evaluator_version }}
+          EVALUATOR_DEPLOYMENT_ID: ${{ steps.gate.outputs.evaluator_deployment }}
         run: |
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
@@ -132,6 +177,8 @@ jobs:
           serving "$CORE_WORKER" "$CORE_DEPLOYMENT_ID" core_version
           serving "$TEAM_WORKER" "$TEAM_DEPLOYMENT_ID" team_version
           serving "$WEB_WORKER" "$WEB_DEPLOYMENT_ID" web_version
+          serving "$EVALUATOR_WORKER" "$EVALUATOR_DEPLOYMENT_ID" evaluator_version
+          [ "$evaluator_version" = "$EVALUATOR_VERSION" ] || fail "Evaluator immutable version drifted before verification."
           settings="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/settings" "${auth[@]}")" || fail "Cannot inspect serving Core secret bindings."
           for secret in STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY; do
             jq -e --arg name "$secret" '([.result.bindings[]? | select(.name==$name)]) as $m | ($m|length)==1 and $m[0].type=="secret_text"' <<<"$settings" >/dev/null \
@@ -150,9 +197,11 @@ jobs:
             <<<"$team_builds" >/dev/null || fail "Serving Team version is not bound to exact Team SHA/build UUID."
 
           web_versions="$(npx wrangler versions list --name "$WEB_WORKER" --json)" || fail "Cannot list Web versions."
-          jq -e --arg id "$web_version" --arg sha "$WEB_SHA" \
-            '.[] | select(.id==$id) | .annotations["workers/tag"]==$sha and .annotations["workers/message"]==("pino-web candidate " + $sha)' \
-            <<<"$web_versions" >/dev/null || fail "Serving Web version is not bound to exact Web SHA candidate."
+          web_trusted_tag="pino-web-trusted-${WEB_SHA}"
+          web_trusted_message="PINO trusted Web release ${WEB_SHA} run ${WEB_RELEASE_RUN_ID}/1"
+          jq -e --arg id "$web_version" --arg tag "$web_trusted_tag" --arg msg "$web_trusted_message" \
+            '.[] | select(.id==$id) | .annotations["workers/tag"]==$tag and .annotations["workers/message"]==$msg' \
+            <<<"$web_versions" >/dev/null || fail "Serving Web version is not the exact trusted release-job candidate."
 
           echo "core_version=$core_version" >> "$GITHUB_OUTPUT"
           echo "team_version=$team_version" >> "$GITHUB_OUTPUT"
@@ -190,10 +239,28 @@ jobs:
             sleep 1
           done
           [ "$ready" -eq 1 ] || fail "Local verifier Worker did not become ready."
+          prepare="$RUNNER_TEMP/pre-ga-verifier-prepare.json"
+          prepare_code="$(curl -sS -o "$prepare" -w '%{http_code}' -X POST http://127.0.0.1:8791/prepare -H 'content-type: application/json' --data-binary "@$input")" || fail "Verifier prepare transport failed."
+          [ "$prepare_code" = "200" ] || fail "Verifier prepare returned HTTP ${prepare_code}."
+          baseline_intake="$(jq -r '.data.intakeEnabled | if .==true then "true" elif .==false then "false" else empty end' "$prepare")"
+          synthetic_email="$(jq -r '.data.syntheticEmail // empty' "$prepare")"
+          [ -n "$baseline_intake" ] && [[ "$synthetic_email" == pre-ga-verification-*"@pino.invalid" ]] || fail "Verifier prepare did not return a canonical recovery baseline."
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PRE_GA production local-auth verification" "$AUTH_BODY_HASH" || fail "Verification request authority changed before recovery arming."
+          bash scripts/assert-no-unresolved-recovery.sh production || fail "An earlier Core production mutation has unresolved recovery authority."
+          recovery_body="PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **RECOVERY_ARMED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\nCore source: ${{ steps.gate.outputs.core_sha }}\nTeam deployment: ${{ steps.gate.outputs.team_deployment }}\nBaseline registration intake enabled: ${baseline_intake}\nSynthetic email: ${synthetic_email}\n\nRecovery identity and pre-mutation intake baseline persisted before any synthetic fixture mutation."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "$recovery_body" >/dev/null || fail "Could not persist local-auth recovery identity before mutation."
+          echo "baseline_intake=$baseline_intake" >> "$GITHUB_OUTPUT"
+          echo "synthetic_email=$synthetic_email" >> "$GITHUB_OUTPUT"
+          bash scripts/assert-no-team-production-mutation.sh || fail "Team production release overlaps the verification mutation boundary."
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PRE_GA production local-auth verification" "$AUTH_BODY_HASH" || fail "Verification request authority changed before fixture mutation."
+          bash scripts/assert-canonical-release-authority.sh vmtct/pino-core core-production-release.yml "${{ steps.gate.outputs.core_release_run }}" "${{ steps.gate.outputs.core_release_issue }}" "${{ steps.gate.outputs.core_sha }}" "${{ steps.gate.outputs.core_deployment }}" "[GPT] Core production release" CORE_PRODUCTION_RELEASE "Core production release #" || fail "Core release authority drifted before fixture mutation."
+          bash scripts/assert-canonical-release-authority.sh vmtct/pino-team-os team-runtime-production-release.yml "${{ steps.gate.outputs.team_release_run }}" "${{ steps.gate.outputs.team_release_issue }}" "${{ steps.gate.outputs.team_sha }}" "${{ steps.gate.outputs.team_deployment }}" "[GPT] Team runtime production release" TEAM_RUNTIME_PRODUCTION_RELEASE "Team runtime production release #" || fail "Team release authority drifted before fixture mutation."
+          bash scripts/assert-canonical-release-authority.sh vmtct/pino-web production-release.yml "${{ steps.gate.outputs.web_release_run }}" "${{ steps.gate.outputs.web_release_issue }}" "${{ steps.gate.outputs.web_sha }}" "${{ steps.gate.outputs.web_deployment }}" "[GPT] Web production release" WEB_PRODUCTION_RELEASE "Web production release #" || fail "Web release authority drifted before fixture mutation."
           lifecycle="$(gh api /repos/vmtct/pino-core/issues/600)" || fail "Cannot re-read canonical lifecycle decision immediately before verification mutation."
           jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || fail "PRE_GA_RESETTABLE authority was withdrawn before fixture mutation."
           decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || fail "Cannot re-read lifecycle decision immediately before verification mutation."
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || fail "LIVE_DURABLE superseded PRE_GA verification before fixture mutation."
+          bash scripts/assert-no-live-durable-latch.sh vmtct/pino-core || fail "LIVE_DURABLE latch permanently revoked PRE_GA verification before fixture mutation."
           code="$(curl -sS -o "$output" -w '%{http_code}' -X POST http://127.0.0.1:8791/run \
             -H 'content-type: application/json' --data-binary "@$input")" || fail "Verifier transport failed."
           [ "$code" = "200" ] || fail "Canonical local-auth verifier returned HTTP ${code}."
@@ -204,6 +271,8 @@ jobs:
             [[ "$value" =~ ^[0-9a-f-]{36}$ ]] || fail "Verifier output ${key} is not canonical."
             echo "${key}=$value" >> "$GITHUB_OUTPUT"
           done
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **RECOVERY_RESOLVED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nVerifier run completed cleanup-bearing mutation phase: intake baseline restored and synthetic Staff suspended. Independent recovery is no longer required for this run." >/dev/null \
+            || fail "Could not persist local-auth recovery resolution receipt."
 
       - name: SELECT-only fixture terminal-state attestation
         shell: bash
@@ -256,6 +325,9 @@ jobs:
           WEB_SHA: ${{ steps.gate.outputs.web_sha }}
           WEB_DEPLOYMENT_ID: ${{ steps.gate.outputs.web_deployment }}
           WEB_VERSION: ${{ steps.serving.outputs.web_version }}
+          EVALUATOR_SHA: ${{ steps.gate.outputs.evaluator_sha }}
+          EVALUATOR_VERSION: ${{ steps.gate.outputs.evaluator_version }}
+          EVALUATOR_DEPLOYMENT_ID: ${{ steps.gate.outputs.evaluator_deployment }}
         run: |
           set -euo pipefail
           fail() { gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **FAIL_SAFE**\n\n$1\n\nPrior verification evidence is invalidated by terminal drift."; exit 1; }
@@ -266,6 +338,7 @@ jobs:
           jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release" and (.body|contains("Production is explicitly **PRE_GA_RESETTABLE**")) and (.body|contains("Current production data is disposable/mock."))' <<<"$lifecycle" >/dev/null || fail "PRE_GA_RESETTABLE authority was withdrawn before terminal PASS."
           decision_comments="$(gh api --paginate /repos/vmtct/pino-core/issues/600/comments?per_page=100 --jq '.[]' | jq -s '.')" || fail "Cannot re-read lifecycle decision before terminal PASS."
           jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null || fail "LIVE_DURABLE superseded PRE_GA verification before terminal PASS."
+          bash scripts/assert-no-live-durable-latch.sh vmtct/pino-core || fail "LIVE_DURABLE latch permanently revoked PRE_GA verification before terminal PASS."
           api="https://api.cloudflare.com/client/v4"
           auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
           terminal() {
@@ -279,4 +352,14 @@ jobs:
           terminal "$CORE_WORKER" "$CORE_DEPLOYMENT_ID" "$CORE_VERSION"
           terminal "$TEAM_WORKER" "$TEAM_DEPLOYMENT_ID" "$TEAM_VERSION"
           terminal "$WEB_WORKER" "$WEB_DEPLOYMENT_ID" "$WEB_VERSION"
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **PASS**\n\n- Core source: ${CORE_SHA}\n- Core deployment: ${CORE_DEPLOYMENT_ID}\n- Team source: ${TEAM_SHA}\n- Team deployment: ${TEAM_DEPLOYMENT_ID}\n- Web source: ${WEB_SHA}\n- Web deployment: ${WEB_DEPLOYMENT_ID}\n- Founder local-password login: PASS\n- Synthetic Staff local-password login: PASS\n- Team→Core private binding: PASS\n- Workforce context/profile/schedule: PASS\n- Synthetic fixture terminal state: suspended/inactive\n- D1 postflight: SELECT-only / changed_db=false / changes=0\n- Terminal heads + serving identities: unchanged\n\nNo route, custom-domain, Access-policy, direct D1 write, or secret mutation was performed by this verifier."
+          terminal "$EVALUATOR_WORKER" "$EVALUATOR_DEPLOYMENT_ID" "$EVALUATOR_VERSION"
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PRE_GA production local-auth verification" "$AUTH_BODY_HASH"
+          verifier_runs="$(gh api --paginate --slurp "/repos/${GITHUB_REPOSITORY}/actions/workflows/pre-ga-production-local-auth-verification.yml/runs?event=issues&per_page=100")"
+          latest_verifier="$(jq -r --arg sha "$CORE_SHA" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and ((.display_title // "") | startswith("PRE_GA production local-auth verification #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$verifier_runs")"
+          [ "$latest_verifier" = "$GITHUB_RUN_ID" ] || { echo "Verifier run was superseded by a newer same-SHA attempt" >&2; exit 1; }
+          bash scripts/assert-canonical-release-authority.sh vmtct/pino-core core-production-release.yml "${{ steps.gate.outputs.core_release_run }}" "${{ steps.gate.outputs.core_release_issue }}" "${{ steps.gate.outputs.core_sha }}" "${{ steps.gate.outputs.core_deployment }}" "[GPT] Core production release" CORE_PRODUCTION_RELEASE "Core production release #"
+          bash scripts/assert-canonical-release-authority.sh vmtct/pino-team-os team-runtime-production-release.yml "${{ steps.gate.outputs.team_release_run }}" "${{ steps.gate.outputs.team_release_issue }}" "${{ steps.gate.outputs.team_sha }}" "${{ steps.gate.outputs.team_deployment }}" "[GPT] Team runtime production release" TEAM_RUNTIME_PRODUCTION_RELEASE "Team runtime production release #"
+          bash scripts/assert-canonical-release-authority.sh vmtct/pino-web production-release.yml "${{ steps.gate.outputs.web_release_run }}" "${{ steps.gate.outputs.web_release_issue }}" "${{ steps.gate.outputs.web_sha }}" "${{ steps.gate.outputs.web_deployment }}" "[GPT] Web production release" WEB_PRODUCTION_RELEASE "Web production release #"
+          evaluator_final="$(bash scripts/assert-team-evaluator-authority.sh "${{ steps.gate.outputs.team_release_issue }}" "${{ steps.gate.outputs.team_release_run }}" "$TEAM_SHA")" || fail "Evaluator provider authority drifted before terminal verification PASS."
+          [ "$(jq -r '.evaluatorSha' <<<"$evaluator_final")" = "$EVALUATOR_SHA" ] && [ "$(jq -r '.version' <<<"$evaluator_final")" = "$EVALUATOR_VERSION" ] && [ "$(jq -r '.deployment' <<<"$evaluator_final")" = "$EVALUATOR_DEPLOYMENT_ID" ] || fail "Evaluator provider composition changed during verification."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **PASS**\n\n- Core source: ${CORE_SHA}\n- Verifier run: ${GITHUB_RUN_ID}\n- Verifier attempt: ${GITHUB_RUN_ATTEMPT}\n- Core release run: ${{ steps.gate.outputs.core_release_run }}\n- Team release run: ${{ steps.gate.outputs.team_release_run }}\n- Web release run: ${{ steps.gate.outputs.web_release_run }}\n- Core deployment: ${CORE_DEPLOYMENT_ID}\n- Team source: ${TEAM_SHA}\n- Team deployment: ${TEAM_DEPLOYMENT_ID}\n- Web source: ${WEB_SHA}\n- Web deployment: ${WEB_DEPLOYMENT_ID}\n- Evaluator source: ${EVALUATOR_SHA}\n- Evaluator version: ${EVALUATOR_VERSION}\n- Evaluator deployment: ${EVALUATOR_DEPLOYMENT_ID}\n- Founder local-password login: PASS\n- Synthetic Staff local-password login: PASS\n- Team→Core private binding: PASS\n- Workforce context/profile/schedule: PASS\n- Synthetic fixture terminal state: suspended/inactive\n- D1 postflight: SELECT-only / changed_db=false / changes=0\n- Terminal heads + serving identities: unchanged\n\nNo route, custom-domain, Access-policy, direct D1 write, or secret mutation was performed by this verifier."

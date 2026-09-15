@@ -4,13 +4,14 @@ const ROLE_PERMISSIONS = ["staff.profile.view_self", "staff.schedule.view_self"]
 
 export default {
   async fetch(request, env) {
-    if (request.method !== "POST" || new URL(request.url).pathname !== "/run") {
-      return Response.json({ error: "NOT_FOUND" }, { status: 404 });
-    }
+    if (request.method !== "POST") return Response.json({ error: "NOT_FOUND" }, { status: 404 });
+    const path = new URL(request.url).pathname;
+    if (!["/prepare", "/run", "/recover"].includes(path)) return Response.json({ error: "NOT_FOUND" }, { status: 404 });
     let input;
     try { input = await request.json(); } catch { return Response.json({ error: "INVALID_INPUT" }, { status: 400 }); }
     try {
-      const result = await verify(env, validateInput(input));
+      const valid = validateInput(input, path === "/recover");
+      const result = path === "/prepare" ? await prepare(env, valid) : path === "/recover" ? await recover(env, valid) : await verify(env, valid);
       return Response.json({ data: result }, { status: 200, headers: { "cache-control": "no-store" } });
     } catch (cause) {
       console.error("PRE_GA_VERIFY_FAIL", cause instanceof Error ? cause.message : "unknown");
@@ -20,6 +21,26 @@ export default {
 };
 
 export { FIXTURE_LABEL, ROLE_KEY, ROLE_PERMISSIONS };
+
+async function prepare(env, input) {
+  const founder = await login(env, "bo.pinohouse.art", input.founderEmail, input.founderPassword);
+  await requireOk(env, "bo.pinohouse.art", "/api/bo/context", { headers: cookie(founder.cookie) });
+  const intake = await boData(env, founder.cookie, "workforce/staff-registration-settings");
+  return { intakeEnabled: Boolean(intake.enabled), syntheticEmail: `pre-ga-verification-${safeToken(input.runId)}@pino.invalid` };
+}
+
+async function recover(env, input) {
+  const founder = await login(env, "bo.pinohouse.art", input.founderEmail, input.founderPassword);
+  await requireOk(env, "bo.pinohouse.art", "/api/bo/context", { headers: cookie(founder.cookie) });
+  await cleanupPriorFixtures(env, founder.cookie);
+  const current = await boData(env, founder.cookie, "workforce/staff-registration-settings");
+  if (Boolean(current.enabled) !== Boolean(input.baselineIntakeEnabled)) {
+    await boData(env, founder.cookie, "workforce/staff-registration-settings", { method: "POST", body: { enabled: Boolean(input.baselineIntakeEnabled) } });
+  }
+  const after = await boData(env, founder.cookie, "workforce/staff-registration-settings");
+  if (Boolean(after.enabled) !== Boolean(input.baselineIntakeEnabled)) throw new Error("INTAKE_BASELINE_RESTORE_FAILED");
+  return { recovered: true, intakeEnabled: Boolean(after.enabled) };
+}
 
 async function verify(env, input) {
   const founder = await login(env, "bo.pinohouse.art", input.founderEmail, input.founderPassword);
@@ -223,15 +244,20 @@ function jsonInit(options, sessionCookie) {
 }
 
 function cookie(value) { return { cookie: value }; }
-function validateInput(input) {
+function validateInput(input, recovery = false) {
   if (!input || typeof input !== "object") throw new Error("INPUT_REQUIRED");
   const founderEmail = required(input.founderEmail, "founderEmail", 320);
   const founderPassword = required(input.founderPassword, "founderPassword", 128, false);
-  const staffPassword = required(input.staffPassword, "staffPassword", 128, false);
   const runId = required(input.runId, "runId", 80);
+  if (founderPassword.length < 10) throw new Error("PASSWORD_TOO_SHORT");
+  if (recovery) {
+    if (typeof input.baselineIntakeEnabled !== "boolean") throw new Error("INVALID_BASELINE_INTAKE");
+    return { founderEmail, founderPassword, runId, baselineIntakeEnabled: input.baselineIntakeEnabled };
+  }
+  const staffPassword = required(input.staffPassword, "staffPassword", 128, false);
   const localDate = required(input.localDate, "localDate", 10);
   if (!/^\d{4}-\d{2}-\d{2}$/.test(localDate)) throw new Error("INVALID_LOCAL_DATE");
-  if (founderPassword.length < 10 || staffPassword.length < 12) throw new Error("PASSWORD_TOO_SHORT");
+  if (staffPassword.length < 12) throw new Error("PASSWORD_TOO_SHORT");
   return { founderEmail, founderPassword, staffPassword, runId, localDate };
 }
 

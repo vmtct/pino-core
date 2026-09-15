@@ -63,6 +63,22 @@ export class WorkforceNetworkPresenceControlPlane extends WorkerEntrypoint<Env> 
   async heartbeat(request: CenterNetworkHeartbeatRequest): Promise<CenterNetworkHeartbeatResponse> { return executeCenterNetworkHeartbeat(this.env, request); }
 }
 
+export class PublicOpenStudioControlPlane extends WorkerEntrypoint<Env> {
+  override async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    if (!((request.method === "GET" && path === "/v1/open-studio/listings") || (request.method === "POST" && path === "/v1/open-studio/public-acquisitions"))) {
+      return new Response("Not found", { status: 404 });
+    }
+    const metadata = (this.env as Env & { CF_VERSION_METADATA?: WorkerVersionMetadata }).CF_VERSION_METADATA;
+    if (this.env.APP_ENV === "production" && !metadata?.id) return new Response("Core version metadata unavailable", { status: 503 });
+    const response = await handleRequest(request, this.env);
+    const headers = new Headers(response.headers);
+    if (metadata?.id) headers.set("X-PINO-Core-Version", metadata.id);
+    return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
+  }
+}
+
+
 export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
   async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> { return executeWorkforceRequest(this.env, request, identity, transport); }
   async executeWithStaffPin(request:WorkforceRequest,token:string):Promise<WorkforceResponse>{return executeWorkforceStaffPinRequest(this.env,request,token);}

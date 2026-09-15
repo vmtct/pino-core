@@ -1,4 +1,5 @@
 name: PRE_GA Staging Reset Rehearsal
+run-name: "${{ github.event.issue.title == '[GPT] PRE_GA staging reset rehearsal' && github.event.issue.user.login == 'vmtct' && format('PRE_GA staging reset #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED PRE_GA staging issue #{0} @ {1}', github.event.issue.number, github.sha) }}"
 
 on:
   issues:
@@ -31,6 +32,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
           repo="$GITHUB_REPOSITORY"
           reject() {
             gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_STAGING_RESET: **REJECTED**\n\n$1\n\nNo staging or production mutation was attempted."
@@ -53,8 +56,9 @@ jobs:
           [ "$core_sha" = "$main_sha" ] || reject "Requested Core SHA is stale."
           prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${repo}/commits/${core_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
           jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' <<<"$prs" >/dev/null || reject "Current main HEAD is not proven as a merged PR into main."
-          ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || reject "Cannot read exact-main CI."
-          jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' <<<"$ci" >/dev/null || reject "No successful exact-main CI exists."
+          ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" || reject "Cannot read exact-main CI."
+          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$ci")"
+          jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null || reject "Newest same-SHA CI attempt is not terminal success."
           decision="$(gh api "/repos/${repo}/issues/600")" || reject "Cannot resolve Founder lifecycle decision #600."
           jq -e '.state == "open" and .user.login == "vmtct" and .title == "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null || reject "Founder lifecycle decision #600 is no longer active/canonical."
           decision_body="$(jq -r '.body // ""' <<<"$decision")"
@@ -118,47 +122,58 @@ jobs:
           echo "SNAPSHOT_BOOKMARK=$bookmark" >> "$GITHUB_ENV"
 
       - name: Reset schema, migrate to current model, and bootstrap Center
+        id: mutate
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
         shell: bash
         run: |
-          set -Eeuo pipefail
+          set -euo pipefail
           repo="$GITHUB_REPOSITORY"
-          api="https://api.cloudflare.com/client/v4"
-          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
-          mutating=0
-          on_error() {
-            code="$1"
-            trap - ERR
-            rollback="NOT_REQUIRED"
-            if [ "$mutating" -eq 1 ]; then
-              restore_bookmark="$(jq -rn --arg bookmark "$SNAPSHOT_BOOKMARK" '$bookmark | @uri')"
-              if restore_json="$(curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/time_travel/restore?bookmark=${restore_bookmark}" "${auth[@]}")" && jq -e '.success == true' <<<"$restore_json" >/dev/null; then
-                rollback="PASS"
-              else
-                rollback="FAILED"
-              fi
-            fi
-            gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_STAGING_RESET: **HOLD**\n\nReset execution failed. Time Travel rollback: ${rollback}.\nSnapshot bookmark: ${SNAPSHOT_BOOKMARK}\nCore source: ${CORE_SHA}\nStaging D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n\nDo not continue runtime promotion until Production reconciles the database state."
-            exit "$code"
-          }
-          trap 'code=$?; on_error "$code"' ERR
-
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PRE_GA staging reset rehearsal" "$AUTH_BODY_HASH"
+          bash scripts/assert-pre-ga-resettable.sh "$GITHUB_REPOSITORY"
+          echo "mutation_attempted=false" >> "$GITHUB_OUTPUT"
+          echo "reset_completed=false" >> "$GITHUB_OUTPUT"
           main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
-          [ "$main_sha" = "$CORE_SHA" ] || { echo "Main advanced after reset approval" >&2; false; }
-          decision="$(gh api "/repos/${repo}/issues/600")"
-          jq -e '.state == "open" and .user.login == "vmtct"' <<<"$decision" >/dev/null
-          decision_body="$(jq -r '.body // ""' <<<"$decision")"
-          grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body"
-          grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
+          [ "$main_sha" = "$CORE_SHA" ] || { echo "Main advanced after reset approval" >&2; exit 1; }
+          verify_resettable_lifecycle() {
+            local decision decision_body decision_comments
+            decision="$(gh api "/repos/${repo}/issues/600")"
+            jq -e '.state == "open" and .user.login == "vmtct" and .title == "P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null
+            decision_body="$(jq -r '.body // ""' <<<"$decision")"
+            grep -Fq 'Production is explicitly **PRE_GA_RESETTABLE**' <<<"$decision_body"
+            grep -Fq 'Current production data is disposable/mock.' <<<"$decision_body"
+            decision_comments="$(gh api --paginate "/repos/${repo}/issues/600/comments?per_page=100" --jq '.[]' | jq -s '.')"
+            jq -e '[.[] | select(.user.login == "vmtct" and ((.body // "") | contains("Production is explicitly **LIVE_DURABLE**")))] | length == 0' <<<"$decision_comments" >/dev/null
+          }
+          verify_resettable_lifecycle
           config_verdict="$(node scripts/pre-ga-production-reset.mjs verify-config staging)"
           [ "$(jq -r '.databaseName' <<<"$config_verdict")" = "$D1_DATABASE_NAME" ]
           [ "$(jq -r '.databaseId' <<<"$config_verdict")" = "$D1_DATABASE_ID" ]
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ]
 
-          mutating=1
+          # Founder lifecycle revocation is the final authority check before the destructive boundary.
+          verify_resettable_lifecycle
+          bash scripts/assert-no-unresolved-recovery.sh staging || { echo "An earlier staging mutation has unresolved recovery authority" >&2; exit 1; }
+          recovery_body="$(cat <<EOF
+          PRE_GA_STAGING_RESET: **RECOVERY_ARMED**
+
+          Workflow run: ${GITHUB_RUN_ID}
+          Workflow attempt: ${GITHUB_RUN_ATTEMPT}
+          Core source: ${CORE_SHA}
+          Snapshot bookmark: ${SNAPSHOT_BOOKMARK}
+          Staging D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})
+
+          Recovery identity persisted before destructive mutation. No staging mutation has started.
+          EOF
+          )"
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$recovery_body"
+          set +e
           npx tsx ops/pre-ga-reset.ts wipe staging > "$RUNNER_TEMP/pre-ga-wipe.json"
+          wipe_rc=$?
+          set -e
+          echo "mutation_attempted=true" >> "$GITHUB_OUTPUT"
+          [ "$wipe_rc" -eq 0 ] || exit "$wipe_rc"
           npx wrangler d1 execute "$D1_DATABASE_NAME" --env staging --remote --command "SELECT type,name,tbl_name FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' ORDER BY type,name" --json > "$RUNNER_TEMP/post-wipe-schema.json"
           jq -e 'all(.[]; ((.results // .result[0].results // []) | length) == 0)' "$RUNNER_TEMP/post-wipe-schema.json" >/dev/null
 
@@ -173,7 +188,40 @@ jobs:
           jq -e '[.[] | (.results // .result[0].results // [])[]] as $rows | ($rows | length) == 1 and $rows[0].center_key == "can-tho" and $rows[0].display_name == "Cần Thơ" and $rows[0].time_zone == "Asia/Ho_Chi_Minh" and $rows[0].status == "active"' "$RUNNER_TEMP/post-reset-centers.json" >/dev/null
 
           final_main="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
-          [ "$final_main" = "$CORE_SHA" ] || { echo "Main advanced during staging reset rehearsal" >&2; false; }
-          mutating=0
-          trap - ERR
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "PRE_GA_STAGING_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis rehearsal reset staging to the clean/current canonical model. It did not access or mutate production. Production reset remains separately gated."
+          [ "$final_main" = "$CORE_SHA" ] || { echo "Main advanced during staging reset rehearsal" >&2; exit 1; }
+          echo "reset_completed=true" >> "$GITHUB_OUTPUT"
+      - name: Recover staging reset on interruption or failure
+        id: recovery
+        if: always() && steps.mutate.outputs.mutation_attempted == 'true' && steps.mutate.outputs.reset_completed != 'true' && steps.snapshot.outputs.bookmark != ''
+        continue-on-error: true
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          restore_bookmark="$(jq -rn --arg bookmark "${{ steps.snapshot.outputs.bookmark }}" '$bookmark | @uri')"
+          restore_json="$(curl -fsS -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${D1_DATABASE_ID}/time_travel/restore?bookmark=${restore_bookmark}" "${auth[@]}")"
+          jq -e '.success == true' <<<"$restore_json" >/dev/null
+          echo "restored=true" >> "$GITHUB_OUTPUT"
+      - name: Report staging reset PASS
+        id: pass
+        if: success() && steps.mutate.outputs.reset_completed == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] PRE_GA staging reset rehearsal" "$AUTH_BODY_HASH"
+          bash scripts/assert-pre-ga-resettable.sh "$GITHUB_REPOSITORY"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_STAGING_RESET: **PASS**\n\n- Core source: ${CORE_SHA}\n- Workflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\n- Lifecycle: PRE_GA_RESETTABLE (#600)\n- Staging D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})\n- Pre-reset Time Travel bookmark: ${SNAPSHOT_BOOKMARK}\n- Schema baseline: exact canonical 0001..0080\n- Foreign-key check: PASS\n- Canonical Center: can-tho / Cần Thơ / Asia/Ho_Chi_Minh / active\n\nThis rehearsal reset staging to the clean/current canonical model. It did not access or mutate production. Production reset remains separately gated."
+      - name: Report staging reset HOLD
+        if: always() && steps.pass.outcome != 'success'
+        shell: bash
+        run: |
+          set +e
+          attempted="${{ steps.mutate.outputs.mutation_attempted || 'false' }}"
+          completed="${{ steps.mutate.outputs.reset_completed || 'false' }}"
+          restored="${{ steps.recovery.outputs.restored || 'false' }}"
+          rollback="NOT_REQUIRED"
+          if [ "$attempted" = "true" ] && [ "$completed" != "true" ]; then if [ "$restored" = "true" ]; then rollback="PASS"; else rollback="FAILED"; fi; fi
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PRE_GA_STAGING_RESET: **HOLD**\n\nWorkflow run: ${GITHUB_RUN_ID}\nCore source: ${CORE_SHA:-unknown}\nMutation attempted: ${attempted}.\nReset completed: ${completed}.\nTime Travel rollback: ${rollback}.\nSnapshot bookmark: ${SNAPSHOT_BOOKMARK:-unknown}\nStaging D1: ${D1_DATABASE_NAME:-unknown} (${D1_DATABASE_ID:-unknown})\n\nDo not continue runtime promotion unless this run has a terminal PASS. A failed/interrupted mutation requires successful rollback or Production reconciliation." || true

@@ -9,6 +9,7 @@ import {
 } from "./pre-ga-production-reset.mjs";
 
 const workflowPath = ".github/workflows/pre-ga-production-reset.yml";
+const preGaRecoveryWatchdogPath = '.github/workflows/pre-ga-recovery-watchdog.yml';
 const stagingWorkflowPath = ".github/workflows/pre-ga-staging-reset-rehearsal.yml";
 const migration0060WorkflowPath = ".github/workflows/core-production-migrations-0060-0077.yml";
 const migration0078WorkflowPath = ".github/workflows/core-production-migration-0078.yml";
@@ -122,7 +123,8 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /STAGING_RESET_RUN_ID/);
   assert.match(workflow, /STAGING_CORE_RUNTIME_RUN_ID/);
   assert.match(workflow, /CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN/);
-  assert.doesNotMatch(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
+  assert.match(workflow, /CF_WORKER_READ_TOKEN: \${{ secrets\.CLOUDFLARE_API_TOKEN }}/);
+  assert.match(workflow, /CLOUDFLARE_API_TOKEN: \${{ secrets\.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}/);
   assert.match(workflow, /CONFIRM:\[\[:space:\]\]\*RESET_PRE_GA_PRODUCTION/);
   assert.match(workflow, /issues\/600/);
   assert.match(workflow, /PRE_GA_RESETTABLE/);
@@ -139,9 +141,66 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /\.name == "reset" and \.conclusion == "success"/);
   assert.match(workflow, /open-studio-core-staging-deploy\.yml/);
   assert.match(workflow, /staging_runtime_run_id/);
-  assert.match(workflow, /created_at >/);
+  assert.match(workflow, /\.run_attempt == 1/);
+  assert.match(workflow, /\.updated_at \/\/ \.run_started_at \/\/ \.created_at/);
   assert.match(workflow, /reset_completed/);
   assert.match(workflow, /\.name == "deploy" and \.conclusion == "success"/);
+  assert.match(workflow, /latest_staging_reset_id/);
+  assert.match(workflow, /Selected staging reset is superseded by a newer exact-SHA reset attempt/);
+  assert.match(workflow, /latest_runtime_id/);
+  assert.match(workflow, /Selected Core staging runtime evidence is superseded by a newer post-reset runtime attempt/);
+  assert.match(workflow, /runtime_issue_number/);
+  assert.match(workflow, /runtime_reset_lines/);
+  assert.match(workflow, /Core staging runtime request does not bind the selected STAGING_RESET_RUN_ID/);
+  assert.match(workflow, /Newest trusted Core staging runtime receipt is not PASS for the selected reset lineage/);
+  assert.match(workflow, /Staging reset lineage drifted before production mutation/);
+  assert.match(workflow, /Staging runtime evidence drifted before production mutation/);
+  assert.match(workflow, /selected_runtime_pre_mutation/);
+  assert.match(workflow, /Selected staging runtime run was rerun or lost successful first-attempt authority before production mutation/);
+  assert.match(workflow, /runtime_terminal_pre_mutation/);
+  assert.match(workflow, /Selected staging runtime terminal receipt was superseded before production mutation/);
+});
+
+test("lineage selectors invalidate reruns by effective attempt time", () => {
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  const runtime = fs.readFileSync(".github/workflows/open-studio-core-staging-deploy.yml", "utf8");
+  const sha = "a".repeat(40);
+  const resetSelector = '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("PRE_GA staging reset #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty';
+  const runtimeSelector = '[.[]?.workflow_runs[]? | select(.head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("Open Studio Core staging deploy #")) and ((.display_title // "") | endswith(" @ " + $sha)) and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty';
+  const priorRuntimeSelector = '[.[]?.workflow_runs[]? | select(.id != $current and .head_sha == $sha and .event == "issues" and .actor.login == "vmtct" and ((.display_title // "") | startswith("Open Studio Core staging deploy #")) and ((.display_title // "") | endswith(" @ " + $sha)) and ((.updated_at // .run_started_at // .created_at // "") > $reset))] | length';
+  assert.ok(workflow.includes(resetSelector));
+  assert.ok(workflow.includes(runtimeSelector));
+  assert.ok(runtime.includes(resetSelector));
+  assert.ok(runtime.includes(priorRuntimeSelector));
+  assert.match(runtime, /Selected STAGING_RESET_RUN_ID is superseded by a newer exact-SHA reset attempt/);
+
+  const resetPages = [{ workflow_runs: [
+    { id: 100, head_sha: sha, event: "issues", actor: { login: "vmtct" }, display_title: `PRE_GA staging reset #10 @ ${sha}`, created_at: "2026-09-10T01:00:00Z", updated_at: "2026-09-10T05:00:00Z", run_attempt: 2 },
+    { id: 200, head_sha: sha, event: "issues", actor: { login: "vmtct" }, display_title: `PRE_GA staging reset #20 @ ${sha}`, created_at: "2026-09-10T02:00:00Z", updated_at: "2026-09-10T02:10:00Z", run_attempt: 1 },
+  ] }];
+  const effectiveTime = (run) => run.updated_at ?? run.run_started_at ?? run.created_at ?? "";
+  const allRuns = (pages) => pages.flatMap((page) => page.workflow_runs ?? []);
+  const canonicalReset = (run) => run.head_sha === sha && run.event === "issues" && run.actor?.login === "vmtct" && run.display_title?.startsWith("PRE_GA staging reset #") && run.display_title?.endsWith(` @ ${sha}`);
+  const canonicalRuntime = (run) => run.head_sha === sha && run.event === "issues" && run.actor?.login === "vmtct" && run.display_title?.startsWith("Open Studio Core staging deploy #") && run.display_title?.endsWith(` @ ${sha}`);
+  const latestRunId = (pages, after = null, predicate = canonicalReset) => allRuns(pages)
+    .filter((run) => predicate(run) && (!after || effectiveTime(run) > after))
+    .sort((a, b) => effectiveTime(a).localeCompare(effectiveTime(b)))
+    .at(-1)?.id;
+  resetPages[0].workflow_runs.push({ id: 250, head_sha: sha, event: "issues", actor: { login: "vmtct" }, display_title: `Some unrelated issue @ ${sha}`, created_at: "2026-09-10T06:00:00Z", updated_at: "2026-09-10T06:01:00Z", conclusion: "skipped" });
+  assert.equal(latestRunId(resetPages), 100, "canonical rerun must supersede newer-created canonical reset while unrelated skipped run is ignored");
+
+  const resetAt = "2026-09-10T02:10:00Z";
+  const runtimePages = [{ workflow_runs: [
+    { id: 300, head_sha: sha, event: "issues", actor: { login: "vmtct" }, display_title: `Open Studio Core staging deploy #30 @ ${sha}`, created_at: "2026-09-10T01:30:00Z", updated_at: "2026-09-10T05:30:00Z", run_attempt: 2 },
+    { id: 400, head_sha: sha, event: "issues", actor: { login: "vmtct" }, display_title: `Open Studio Core staging deploy #40 @ ${sha}`, created_at: "2026-09-10T03:00:00Z", updated_at: "2026-09-10T03:10:00Z", run_attempt: 1 },
+  ] }];
+  runtimePages[0].workflow_runs.push({ id: 450, head_sha: sha, event: "issues", actor: { login: "vmtct" }, display_title: `Unrelated runtime issue @ ${sha}`, created_at: "2026-09-10T07:00:00Z", updated_at: "2026-09-10T07:01:00Z", conclusion: "skipped" });
+  assert.equal(latestRunId(runtimePages, resetAt, canonicalRuntime), 300, "canonical rerun of an older runtime must invalidate later lineage while unrelated skipped run is ignored");
+  const priorCount = allRuns(runtimePages).filter((run) => run.id !== 500 && canonicalRuntime(run) && effectiveTime(run) > resetAt).length;
+  assert.equal(priorCount, 2, "Open Studio must see rerun attempts by effective attempt time, not creation time");
+  const selectedRuntimeAfterRerun = { ...runtimePages[0].workflow_runs[1], run_attempt: 2, status: "completed", conclusion: "failure" };
+  const stillAuthoritative = selectedRuntimeAfterRerun.run_attempt === 1 && selectedRuntimeAfterRerun.status === "completed" && selectedRuntimeAfterRerun.conclusion === "success";
+  assert.equal(stillAuthoritative, false, "same run ID rerun must lose first-attempt production authority");
 });
 
 test("reset workflows generate Cloudflare types before typecheck on clean runners", () => {
@@ -175,6 +234,23 @@ test("staging rehearsal uses the same reset primitive against only canonical sta
   assert.match(workflow, /--env staging --remote/);
   assert.match(workflow, /time_travel\/bookmark/);
   assert.match(workflow, /time_travel\/restore/);
+  assert.match(workflow, /PRE_GA_STAGING_RESET: \*\*RECOVERY_ARMED\*\*/);
+  assert.match(workflow, /Recovery identity persisted before destructive mutation/);
+  assert.match(workflow, /PRE_GA staging reset #\{0\} @ \{1\}/);
+  assert.match(workflow, /IGNORED PRE_GA staging issue #\{0\} @ \{1\}/);
+  assert.match(workflow, /Production is explicitly \*\*LIVE_DURABLE\*\*/);
+  assert.ok((workflow.match(/verify_resettable_lifecycle/g) ?? []).length >= 3);
+  const stagingWipeAt = workflow.indexOf('pre-ga-reset.ts wipe staging');
+  const stagingAttemptedAt = workflow.indexOf('echo "mutation_attempted=true"');
+  assert.ok(workflow.lastIndexOf('verify_resettable_lifecycle') < stagingWipeAt && stagingAttemptedAt > stagingWipeAt);
+  assert.match(workflow, /id: mutate/);
+  assert.match(workflow, /mutation_attempted=false/);
+  assert.match(workflow, /mutation_attempted=true/);
+  assert.match(workflow, /reset_completed=true/);
+  assert.match(workflow, /if: always\(\) && steps\.mutate\.outputs\.mutation_attempted == 'true'.*steps\.mutate\.outputs\.reset_completed != 'true'/);
+  assert.match(workflow, /if: always\(\) && steps\.pass\.outcome != 'success'/);
+  assert.match(workflow, /Recover staging reset on interruption or failure/);
+  assert.match(workflow, /Do not continue runtime promotion unless this run has a terminal PASS/);
   assert.doesNotMatch(workflow, /pino-core-prod/);
   assert.doesNotMatch(workflow, /--env production --remote/);
 });
@@ -187,7 +263,31 @@ test("workflow snapshots before mutation and restores the exact bookmark on fail
   assert.match(workflow, /time_travel\/restore/);
   assert.match(workflow, /SNAPSHOT_BOOKMARK/);
   assert.match(workflow, /Time Travel rollback/);
-  assert.match(workflow, /trap 'code=\$\?; on_error/);
+  assert.match(workflow, /PRE_GA_PRODUCTION_RESET: \*\*RECOVERY_ARMED\*\*/);
+  assert.match(workflow, /Workflow run: \${GITHUB_RUN_ID}/);
+  assert.match(workflow, /Mutation attempted:/);
+  assert.match(workflow, /PRE_GA production reset #\{0\} @ \{1\}/);
+  assert.match(workflow, /IGNORED PRE_GA production reset issue #\{0\} @ \{1\}/);
+  assert.match(workflow, /id: arm/);
+  assert.match(workflow, /mutation_authorized=true/);
+  assert.match(workflow, /id: mutate/);
+  assert.match(workflow, /timeout-minutes: 25/);
+  assert.match(workflow, /steps\.arm\.outputs\.mutation_authorized/);
+  assert.match(workflow, /reset_completed=true/);
+  assert.match(workflow, /Recover production reset on interruption or failure/);
+  assert.match(workflow, /if: always\(\) && steps\.mutate\.outputs\.mutation_attempted == 'true'.*steps\.mutate\.outputs\.reset_completed != 'true'/);
+  assert.doesNotMatch(workflow, /if: always\(\) && steps\.arm\.outputs\.mutation_authorized == 'true'.*steps\.mutate\.outputs\.reset_completed != 'true'/);
+  assert.match(workflow, /Report production reset HOLD/);
+  assert.match(workflow, /steps\.pass\.outcome != 'success'/);
+  const armAt = workflow.indexOf('id: arm');
+  const mutateAt = workflow.indexOf('id: mutate', armAt + 1);
+  const recoveryArmedAt = workflow.indexOf('PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**', armAt);
+  const armedAt = workflow.indexOf('mutation_authorized=true', armAt);
+  const wipeAt2 = workflow.indexOf('pre-ga-reset.ts wipe production', mutateAt);
+  const attemptedAt = workflow.indexOf('echo "mutation_attempted=true"', mutateAt);
+  const durableCheckAt = workflow.indexOf('Production is explicitly **LIVE_DURABLE**', mutateAt);
+  assert.ok(armAt >= 0 && recoveryArmedAt > armAt && armedAt > recoveryArmedAt && mutateAt > armedAt && durableCheckAt > mutateAt && wipeAt2 > durableCheckAt && attemptedAt > wipeAt2);
+  assert.doesNotMatch(workflow, /trap 'code=\$\?; on_error/);
 });
 
 test("workflow rebuilds through exact 0080 and stops before secrets/runtime consumers", () => {
@@ -201,7 +301,8 @@ test("workflow rebuilds through exact 0080 and stops before secrets/runtime cons
   assert.doesNotMatch(workflow, /secret put/);
   assert.doesNotMatch(workflow, /versions deploy/);
   assert.doesNotMatch(workflow, /wrangler deploy/);
-  assert.match(workflow, /did not bootstrap production secrets, deploy Core\/Team\/Web, or seed Staff/);
+  assert.match(workflow, /canonicalized Founder local-auth custody/);
+  assert.match(workflow, /did not deploy production runtime secret versions, deploy Core\/Team\/Web, or seed Staff/);
 });
 
 test("Time Travel restore uses the documented bookmark query parameter", () => {
@@ -211,4 +312,44 @@ test("Time Travel restore uses the documented bookmark query parameter", () => {
   const restoreLine = workflow.split("\n").find((line) => line.includes("time_travel/restore?bookmark="));
   assert.ok(restoreLine);
   assert.doesNotMatch(restoreLine, /--data|restore_payload/);
+});
+
+
+test("independent watchdog can recover a hard-killed reset from the durable pre-mutation receipt", () => {
+  const production = fs.readFileSync(workflowPath, "utf8");
+  const staging = fs.readFileSync(stagingWorkflowPath, "utf8");
+  const watchdog = fs.readFileSync(preGaRecoveryWatchdogPath, "utf8");
+  for (const [flow, prefix, wipe] of [[production, "PRE_GA_PRODUCTION_RESET", "pre-ga-reset.ts wipe production"], [staging, "PRE_GA_STAGING_RESET", "pre-ga-reset.ts wipe staging"]]) {
+    const armed = flow.indexOf(`${prefix}: **RECOVERY_ARMED**`);
+    const destructive = flow.indexOf(wipe);
+    const armedEnd = flow.indexOf("          EOF", armed);
+    const armedBlock = flow.slice(armed, armedEnd);
+    assert.ok(armed > 0 && armedEnd > armed && destructive > armedEnd, `${prefix} recovery receipt must predate destructive mutation`);
+    assert.match(armedBlock, /Workflow run: \${GITHUB_RUN_ID}/, `${prefix} recovery receipt must bind workflow run`);
+    assert.match(armedBlock, /Workflow attempt: \${GITHUB_RUN_ATTEMPT}/, `${prefix} recovery receipt must bind workflow attempt`);
+  }
+  assert.match(watchdog, /workflow_run:/);
+  assert.match(watchdog, /PRE_GA Production Reset/);
+  assert.match(watchdog, /PRE_GA Staging Reset Rehearsal/);
+  assert.match(watchdog, /time_travel\/restore\?bookmark=/);
+  assert.match(watchdog, /Recovery ownership is the durable run-owned marker, not workflow recency/);
+  assert.match(watchdog, /A newer run cannot supersede an unresolved mutation it does not own/);
+  assert.match(watchdog, /WATCHDOG_RECOVERED/);
+  assert.match(watchdog, /WATCHDOG_HOLD/);
+  assert.match(watchdog, /Compensating rollback is safety authority/);
+  assert.doesNotMatch(watchdog, /Recovery refused because PRE_GA_RESETTABLE lifecycle authority is no longer live/);
+});
+
+test("production reset carries current Team staging authority through the production lineage", () => {
+  const workflow = fs.readFileSync(workflowPath, "utf8");
+  assert.match(workflow, /Team staging SHA:/);
+  assert.match(workflow, /Team staging run:/);
+  assert.match(workflow, /team_staging_sha=/);
+  assert.match(workflow, /team_staging_run_id=/);
+  assert.ok((workflow.match(/assert-team-staging-authority\.sh/g) ?? []).length >= 3);
+  const gateCheck = workflow.indexOf('Team staging authority embedded in Core runtime evidence is stale or superseded');
+  const recoveryArmed = workflow.indexOf('PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**');
+  const passCheck = workflow.lastIndexOf('assert-team-staging-authority.sh');
+  const passReceipt = workflow.lastIndexOf('PRE_GA_PRODUCTION_RESET: **PASS**');
+  assert.ok(gateCheck > 0 && recoveryArmed > gateCheck && passCheck > recoveryArmed && passReceipt > passCheck);
 });

@@ -1,0 +1,58 @@
+name: Production LIVE_DURABLE Latch
+run-name: "${{ github.actor == 'vmtct' && format('Latch LIVE_DURABLE @ {0}', github.sha) || format('IGNORED LIVE_DURABLE latch @ {0}', github.sha) }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Type DECLARE_LIVE_DURABLE
+        required: true
+        type: string
+
+permissions:
+  contents: write
+  issues: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+concurrency:
+  group: pino-core-production
+  cancel-in-progress: false
+
+jobs:
+  latch:
+    if: github.actor == 'vmtct' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout exact main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Create monotonic LIVE_DURABLE latch
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          [ "${{ inputs.confirm }}" = "DECLARE_LIVE_DURABLE" ] || { echo "Exact confirmation required" >&2; exit 1; }
+          main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$main_sha" = "$GITHUB_SHA" ] || { echo "Workflow source is not exact current main" >&2; exit 1; }
+          decision="$(gh api "/repos/${repo}/issues/600")"
+          jq -e '.state=="open" and .user.login=="vmtct" and .title=="P0 PINO Production: govern PRE_GA_RESETTABLE production reset release"' <<<"$decision" >/dev/null
+          history="$(gh api --paginate --slurp "/repos/${repo}/commits?sha=main&path=.github/pino/live-durable-latch.json&per_page=100")"
+          [ "$(jq '[.[]?[]?] | length' <<<"$history")" -eq 0 ] || { echo "LIVE_DURABLE latch already exists in main history" >&2; exit 1; }
+          [ "$(git rev-parse HEAD)" = "$GITHUB_SHA" ] || { echo "Checked-out source is not exact workflow main" >&2; exit 1; }
+          bash scripts/assert-no-unresolved-recovery.sh production || { echo "Unresolved production recovery blocks LIVE_DURABLE latch" >&2; exit 1; }
+          body="$(jq -cn --arg declaredAt "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg founder "$GITHUB_ACTOR" --arg sourceSha "$GITHUB_SHA" --arg runId "$GITHUB_RUN_ID" '{schema:"pino-live-durable-latch/v1",declaredAt:$declaredAt,founder:$founder,sourceSha:$sourceSha,workflowRun:$runId,issue:600}')"
+          mkdir -p .github/pino
+          printf '%s\n' "$body" > .github/pino/live-durable-latch.json
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git add .github/pino/live-durable-latch.json
+          git commit -m "governance: latch production LIVE_DURABLE"
+          latch_sha="$(git rev-parse HEAD)"
+          git push origin HEAD:main
+          gh issue comment 600 --repo "$repo" --body "Production is explicitly **LIVE_DURABLE**.\n\nMonotonic lifecycle latch commit: ${latch_sha}\nTransition workflow run: ${GITHUB_RUN_ID}\n\nPRE_GA destructive reset/local-auth mutation authority is permanently revoked." || echo "LIVE_DURABLE latch committed; issue evidence comment failed" >&2

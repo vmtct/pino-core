@@ -83,11 +83,14 @@ describe.sequential("Toppi Enrollment Management", () => {
   it("uses server command time for mutation eligibility instead of caller-supplied effectiveAt", async () => {
     const student = await createStudent("Future Guardian");
     const parent = await new ParentUserService(db, () => fixedNow).create(context(), { displayName: "Future Parent" });
-    await new GuardianRelationshipService(db, () => fixedNow).create(context(), { studentId: student.id, parentUserId: parent.id, relationshipType: "PARENT", isPrimaryGuardian: true, effectiveFrom: "2026-09-10T00:00:00.000Z" });
+    const serverCommandTime = Date.now();
+    const guardianStartsAt = new Date(serverCommandTime + 24 * 60 * 60 * 1000).toISOString();
+    const callerEffectiveAt = new Date(serverCommandTime + 48 * 60 * 60 * 1000).toISOString();
+    await new GuardianRelationshipService(db, () => fixedNow).create(context(), { studentId: student.id, parentUserId: parent.id, relationshipType: "PARENT", isPrimaryGuardian: true, effectiveFrom: guardianStartsAt });
     const operator = await provisionBoUser("toppi-server-time", ["team.bo.access", "toppi.enrollment.manage"], centerId);
     const response = await executeBoAccessAsPrincipal(env, {
       method: "POST", path: "toppi/enrollments", idempotencyKey: "server-time-eligibility",
-      body: { studentProfileId: student.id, centerId, program: "CONFIDENT_COMMUNICATION", level: 1, effectiveAt: "2026-09-15T00:00:00.000Z" },
+      body: { studentProfileId: student.id, centerId, program: "CONFIDENT_COMMUNICATION", level: 1, effectiveAt: callerEffectiveAt },
     }, operator.principal);
     expect(response.status).toBe(409);
     expect(response.body).toMatchObject({ error: { code: "TOPPI_GUARDIAN_REQUIRED" } });

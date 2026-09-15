@@ -1,4 +1,5 @@
 name: Syllabus 26C Production Reconciliation
+# PINO_RETIRED_SUPERSEDED_OPERATOR: superseded by canonical PRE_GA reset/migration authority.
 
 on:
   issues:
@@ -10,12 +11,12 @@ permissions:
   issues: write
 
 concurrency:
-  group: prod-syllabus-26c-reconciliation
+  group: pino-core-production
   cancel-in-progress: false
 
 jobs:
   reconcile:
-    if: github.event.issue.title == '[GPT] Syllabus 26C production reconciliation' && github.event.issue.user.login == 'vmtct'
+    if: ${{ false }} # retired superseded production reconciler
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:

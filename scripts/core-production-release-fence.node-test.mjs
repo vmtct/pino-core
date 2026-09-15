@@ -7,3 +7,20 @@ test('mutation then CLI failure restores only the uniquely marked direct success
 test('captured candidate deployment must match immutable active deployment',()=>{assert.equal(decideProductionRollback({...base,candidateDeploymentId:'d-new'}),'RESTORE');assert.equal(decideProductionRollback({...base,candidateDeploymentId:'d-candidate',currentDeploymentId:'d-external'}),'REFUSE');});
 test('same-version external redeploy and different-version drift are refused',()=>{assert.equal(decideProductionRollback({...base,currentVersion:'v-old',currentDeploymentId:'d-old'}),'NOOP');assert.equal(decideProductionRollback({...base,currentVersion:'v-old',currentDeploymentId:'d-external'}),'REFUSE');assert.equal(decideProductionRollback({...base,currentVersion:'v-third'}),'REFUSE');});
 test('canonical production workflow has late main and deployment fences and legacy writers deny stale candidates',()=>{const core=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');for(const token of ['main_predeploy','main_postdeploy','main_final','old_deployment_id','candidate_deployment_id','PINO_CORE_PRODUCTION_RELEASE:','core-production-release-fence.mjs']) assert.match(core,new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));for(const file of ['../.github/workflows/train2-wfm-onb-core-production-release.yml','../.github/workflows/wfm-onb-core-production-candidate-release.yml']) assert.match(readFileSync(new URL(file,import.meta.url),'utf8'),/LEGACY_OPERATOR_SUPERSEDED_BY_CANONICAL_CORE_RELEASE/);});
+
+test('core hard-kill traffic recovery is durable and independently serialized',()=>{
+  const release=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
+  const watchdog=readFileSync(new URL('../.github/workflows/production-release-recovery-watchdog.yml',import.meta.url),'utf8');
+  const helper=readFileSync(new URL('./recover-worker-promotion.sh',import.meta.url),'utf8');
+  const armedAt=release.indexOf('PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**');
+  const deployAt=release.indexOf('versions deploy "${version_id}@100%"');
+  assert.ok(armedAt>=0 && deployAt>armedAt,'durable marker must precede traffic mutation');
+  assert.match(watchdog,/workflow_run:/);
+  assert.match(watchdog,/workflows: \["Core Production Release"\]/);
+  assert.match(watchdog,/group: pino-core-production/);
+  assert.match(watchdog,/Workflow recency is not mutation ownership/);
+  assert.match(watchdog,/newer same-SHA runs cannot suppress recovery/);
+  assert.match(watchdog,/recover-worker-promotion\.sh 'pino-core'/);
+  assert.match(helper,/REFUSE_OWNERSHIP/);
+  assert.match(helper,/previous_deployment/);
+});

@@ -1,4 +1,5 @@
 name: Train2 WFM-ONB Core Production Release
+# PINO_RETIRED_SUPERSEDED_OPERATOR: canonical production authority moved to the current release workflow.
 
 on:
   issues:
@@ -12,7 +13,7 @@ permissions:
 
 jobs:
   release:
-    if: github.event.issue.title == '[GPT] Train2 WFM-ONB Core production release' && github.event.issue.user.login == 'vmtct'
+    if: ${{ false }} # retired superseded production operator
     concurrency:
       group: pino-core-production
       cancel-in-progress: false

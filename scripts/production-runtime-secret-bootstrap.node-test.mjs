@@ -162,6 +162,11 @@ test("production workflows fail closed on repository, authorization duplication,
   assert.match(release,/Bootstrap issue must contain exactly one CORE_SHA line/);
   assert.match(release,/Release authorization must contain exactly one CORE_SHA line/);
   assert.match(workflow,/Action: PLT_PRODUCTION_SECRET_BOOTSTRAPPED/);
+  assert.match(workflow,/pre-ga-production-reset\.yml/);
+  assert.match(workflow,/PRE_GA production reset #/);
+  assert.match(workflow,/PRE_GA_PRODUCTION_RESET: \*\*RECOVERY_ARMED\*\*/);
+  assert.match(workflow,/Newest production reset terminal receipt is not PASS for the canonical reset run/);
+  assert.match(workflow,/Production reset PASS does not post-date durable recovery arming/);
   const jobEnv=workflow.slice(workflow.indexOf("    env:\n"),workflow.indexOf("    steps:\n"));
   assert.doesNotMatch(jobEnv,/PINO_PRODUCTION_SOURCE_/);
   const mutationBlock=workflow.slice(workflow.indexOf("- name: Revalidate and materialize missing production secrets"));
@@ -212,6 +217,9 @@ test("workflow never generates durable secret material and release enumerates al
   const firstSecretWrite=workflow.indexOf("npx wrangler versions secret put");
   assert.ok(allSourcePreflight>0 && firstSecretWrite>allSourcePreflight);
   assert.match(workflow,/for target in "\$\{before_missing\[@\]\}"; do[\s\S]*source_name="PINO_PRODUCTION_SOURCE_\$\{target\}"[\s\S]*Authorized source mirror is unavailable/);
+  assert.match(workflow,/Only missing bindings were materialized[\s\S]*Existing bindings were not rotated/);
+  assert.ok((workflow.match(/has_original_missing "\$target" \|\| continue/g)??[]).length>=2);
+  assert.match(workflow,/became present without canonical step provenance/);
   assert.match(workflow,/status_write pending/);
   assert.match(workflow,/versions secret put .*--tag .*--message/);
   assert.match(workflow,/Unexpected out-of-band Worker version drift/);
