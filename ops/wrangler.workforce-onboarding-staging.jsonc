@@ -17,12 +17,6 @@
       "remote": true
     },
     {
-      "binding": "STAFF_REGISTRATION",
-      "service": "pino-core-staging",
-      "entrypoint": "StaffRegistrationControlPlane",
-      "remote": true
-    },
-    {
       "binding": "STAFF_PASSWORD",
       "service": "pino-core-staging",
       "entrypoint": "StaffPasswordControlPlane",

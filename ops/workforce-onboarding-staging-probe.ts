@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
 import { getPlatformProxy } from "wrangler";
 import { StaffRegistrationService, type StaffRegistrationSubmissionInput } from "../src/app/staff-registration-service";
+import { createTeamRegistrationClient, requireTeamStagingUrl, type TeamRegistrationClient } from "./workforce-onboarding-staging-registration";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
@@ -13,7 +14,6 @@ import type { WorkforceRequest, WorkforceResponse } from "../src/transport/workf
 
 interface ProbeEnv {
   DB: D1Database;
-  STAFF_REGISTRATION: { status(): Promise<{enabled:boolean}>; submit(input: StaffRegistrationSubmissionInput): Promise<{status:"PENDING"}> };
   BO_ACCESS: { executeWithStaffPassword(request: BoAccessRequest, token: string): Promise<BoAccessResponse> };
   STAFF_PASSWORD: { login(input:{email:string;password:string}):Promise<{token:string;userId:string;staffMemberId:string|null;email:string;founderBootstrapCreated:boolean;founderPasswordCredentialCreated:boolean}> };
   STAFF_PIN: {
@@ -39,11 +39,12 @@ const MANAGER_PERMISSIONS=["team.bo.access","access.role.view","access.user.view
 const SELF_PERMISSIONS=["staff.profile.view_self","staff.profile.update_self","staff.schedule.view_self","staff.timekeeping.view_self","staff.timekeeping.record_self","workforce.availability.submit"] as const;
 const context=createRequestContext("staging");
 const TEAM_AUTH_FILE=requiredAuthFile(process.env.STAGING_TEAM_AUTH_FILE,process.env.RUNNER_TEMP);
+const registration=createTeamRegistrationClient(requireTeamStagingUrl(process.env.TEAM_STAGING_URL));
 const platform=await getPlatformProxy<ProbeEnv>({configPath:"ops/wrangler.workforce-onboarding-staging.jsonc",remoteBindings:true,persist:false,envFiles:[]});
 
 try{
-  const {DB:db,STAFF_REGISTRATION:registration,BO_ACCESS:bo,STAFF_PASSWORD:passwords,STAFF_PIN:pins,WORKFORCE:workforce}=platform.env;
-  assert(db&&registration&&bo&&passwords&&pins&&workforce,"STAGING_BINDING_UNAVAILABLE");
+  const {DB:db,BO_ACCESS:bo,STAFF_PASSWORD:passwords,STAFF_PIN:pins,WORKFORCE:workforce}=platform.env;
+  assert(db&&bo&&passwords&&pins&&workforce,"STAGING_BINDING_UNAVAILABLE");
   const founder=await founderPrincipal(db,passwords);
   await ensurePermissionRegistry(db,context);
   const access=new AccessService(db);
@@ -111,7 +112,7 @@ async function ensureManager(
   db:D1Database,
   access:AccessService,
   founder:AccessPrincipal,
-  registration:ProbeEnv["STAFF_REGISTRATION"],
+  registration:TeamRegistrationClient,
   bootstrapRegistration:StaffRegistrationService,
   managerRoleId:CanonicalId<"access_role">,
 ){
