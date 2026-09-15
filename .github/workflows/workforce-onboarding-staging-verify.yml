@@ -25,6 +25,7 @@ jobs:
       ISSUE_BODY: ${{ github.event.issue.body }}
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
       CORE_STAGING_WORKER: pino-core-staging
+      TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
 
     steps:
       - name: Validate Founder staging request
