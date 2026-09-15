@@ -17,4 +17,5 @@ check_repo vmtct/pino-team-os \
   team-runtime-production-release.yml production-release-recovery-watchdog.yml \
   access-sync-worker-secret.yml bo-manager-access-reconcile.yml \
   tos-google-idp-reconcile.yml tos-canonical-external-eval.yml access-control-recovery-watchdog.yml
-check_repo vmtct/pino-web production-release.yml production-release-recovery-watchdog.yml
+check_repo vmtct/pino-web production-release.yml production-release-recovery-watchdog.yml \
+  piner-production-release.yml piner-production-release-recovery-watchdog.yml
