@@ -241,6 +241,14 @@ scenario_happy_rolling_window() {
   assert_status "$dir" "$TERMINAL_CONTEXT" success
   assert_comment_contains "$dir" "PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS"
 }
+scenario_all_present_immutable() {
+  local dir="$TMP/all-present"; make_fixture "$dir" all_present; write_fake_gh "$dir"; write_fake_curl "$dir"; write_fake_npx "$dir"
+  printf '%s\n' "$TARGET" >> "$dir/state/present-bindings"
+  run_step "$dir" no >/dev/null
+  [ "$(cat "$dir/state/write-count")" -eq 0 ]
+  assert_status "$dir" "$TERMINAL_CONTEXT" success
+  assert_comment_contains "$dir" "Existing bindings were not rotated."
+}
 scenario_provenance_failure_recovery() {
   local dir="$TMP/recovery"; make_fixture "$dir" provenance_fail_once; write_fake_gh "$dir"; write_fake_curl "$dir"; write_fake_npx "$dir"
   set +e; run_step "$dir" yes >/dev/null 2>&1; first_rc=$?; set -e
@@ -275,7 +283,8 @@ scenario_missing_source_prewrite_hold() {
 }
 
 scenario_happy_rolling_window
+scenario_all_present_immutable
 scenario_provenance_failure_recovery
 scenario_out_of_band_hold
 scenario_missing_source_prewrite_hold
-printf 'production runtime secret bootstrap executable behavior: PASS (4 scenarios, paginated recovery covered)\n'
+printf 'production runtime secret bootstrap executable behavior: PASS (5 scenarios, existing-binding immutability and paginated recovery covered)\n'
