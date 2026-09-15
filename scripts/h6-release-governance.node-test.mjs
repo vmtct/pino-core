@@ -18,6 +18,8 @@ test("H6 binds recovery ownership to run attempt", () => {
 
 test("H6 revalidates Web and evaluator serving identity downstream", () => {
   const flow = readFileSync(at(".github/workflows/pre-ga-production-local-auth-verification.yml"), "utf8");
+  const evaluatorAuthority = readFileSync(at("scripts/assert-team-evaluator-authority.sh"), "utf8");
   assert.match(flow, /pino-web-trusted-/);
   assert.match(flow, /assert-team-evaluator-authority\.sh/);
+  assert.ok(evaluatorAuthority.includes(String.raw`gsub("\\\\n"; "\n")`));
 });

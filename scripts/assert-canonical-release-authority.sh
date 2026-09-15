@@ -12,7 +12,7 @@ comments="$(gh api --paginate --slurp "/repos/${repo}/issues/${issue_number}/com
 terminal="$(jq -c --arg p "$prefix" '[.[][] | select(.user.login=="github-actions[bot]" and (((.body // "")|startswith($p + ": **PASS")) or ((.body // "")|startswith($p + ": **FAIL_SAFE")) or ((.body // "")|startswith($p + ": **REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$comments")"
 [ -n "$terminal" ]
 jq -e --arg p "$prefix" --arg sha "$sha" --arg dep "$deployment_id" --arg run "$run_id" '.body | startswith($p + ": **PASS") and contains("source: " + $sha) and contains("Deployment ID: " + $dep) and contains("Workflow run: " + $run) and contains("Workflow attempt: 1")' <<<"$terminal" >/dev/null
-terminal_body="$(jq -r '.body // ""' <<<"$terminal")"
+terminal_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$terminal")"
 auth_hash="$(sed -nE 's/^- Authorization body hash:[[:space:]]*([0-9a-f]{64})[[:space:]]*$/\1/p' <<<"$terminal_body")"
 [[ "$auth_hash" =~ ^[0-9a-f]{64}$ ]] || { echo "Terminal release receipt lacks exact authorization body hash" >&2; exit 1; }
 live_body="$(jq -r '.body // ""' <<<"$issue")"

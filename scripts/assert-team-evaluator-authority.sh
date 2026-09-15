@@ -7,7 +7,7 @@ jq -e --arg sha "$team_sha" '.head_sha==$sha and .path==".github/workflows/team-
 comments="$(gh api --paginate --slurp "/repos/${repo}/issues/${issue}/comments?per_page=100")"
 terminal="$(jq -c --arg run "$run_id" '[.[][]|select(.user.login=="github-actions[bot]")|select(((.body//"")|startswith("TEAM_RUNTIME_PRODUCTION_RELEASE: **PASS**")) and ((.body//"")|contains("Workflow run: "+$run)) and ((.body//"")|contains("Workflow attempt: 1")))]|sort_by(.created_at)|last//empty' <<<"$comments")"
 [ -n "$terminal" ] || { echo "Team PASS lacks evaluator-bearing exact-run receipt" >&2; exit 1; }
-body="$(jq -r '.body//""' <<<"$terminal")"
+body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$terminal")"
 evaluator_sha="$(sed -nE 's/^- Evaluator source:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$body")"
 version="$(sed -nE 's/^- Evaluator version:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p' <<<"$body")"
 deployment="$(sed -nE 's/^- Evaluator deployment:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p' <<<"$body")"

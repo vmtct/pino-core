@@ -105,4 +105,5 @@ test('terminal verifier requires exact canonical releases and supersedes older a
   assert.match(releaseAuthority, /run_attempt==1/);
   assert.match(releaseAuthority, /Selected .* run is superseded|superseded by a newer same-SHA attempt/);
   assert.match(releaseAuthority, /Deployment ID:/);
+  assert.ok(releaseAuthority.includes(String.raw`gsub("\\\\n"; "\n")`));
 });
