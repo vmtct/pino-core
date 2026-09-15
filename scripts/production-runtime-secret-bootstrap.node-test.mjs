@@ -213,11 +213,13 @@ test("workflow never generates durable secret material and release enumerates al
   assert.match(workflow,/hold_body="\$\(cat <<EOF/);
   assert.match(workflow,/evidence="\$\(cat <<EOF/);
   assert.doesNotMatch(workflow,/(?:start_body|hold_body|evidence)="[^"\n]*\\n/);
-  const allSourcePreflight=workflow.indexOf("Fail closed on the complete required-secret source set before any production secret write.");
+  const allSourcePreflight=workflow.indexOf("Fail closed on the complete original missing-secret source set before any production secret write.");
   const firstSecretWrite=workflow.indexOf("npx wrangler versions secret put");
   assert.ok(allSourcePreflight>0 && firstSecretWrite>allSourcePreflight);
-  assert.match(workflow,/for target in "\$\{required\[@\]\}"; do[\s\S]*source_name="PINO_PRODUCTION_SOURCE_\$\{target\}"[\s\S]*Authorized source mirror is unavailable/);
-  assert.match(workflow,/All required bindings were canonically rewritten\/rotated[\s\S]*pre-existing secret values were not trusted as custody proof/);
+  assert.match(workflow,/for target in "\$\{before_missing\[@\]\}"; do[\s\S]*source_name="PINO_PRODUCTION_SOURCE_\$\{target\}"[\s\S]*Authorized source mirror is unavailable/);
+  assert.match(workflow,/Only missing bindings were materialized[\s\S]*Existing bindings were not rotated/);
+  assert.ok((workflow.match(/has_original_missing "\$target" \|\| continue/g)??[]).length>=2);
+  assert.match(workflow,/became present without canonical step provenance/);
   assert.match(workflow,/status_write pending/);
   assert.match(workflow,/versions secret put .*--tag .*--message/);
   assert.match(workflow,/Unexpected out-of-band Worker version drift/);

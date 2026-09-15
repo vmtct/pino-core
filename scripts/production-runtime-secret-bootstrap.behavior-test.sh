@@ -42,7 +42,9 @@ make_fixture() {
   printf '0\n' > "$dir/state/write-count"
   printf '0\n' > "$dir/state/list-count"
   printf '0\n' > "$dir/state/status-id"
-  printf '0\n' > "$dir/state/secret-present"
+  : > "$dir/state/writes"
+  : > "$dir/state/present-bindings"
+  for target in "${REQUIRED[@]}"; do [ "$target" = "$TARGET" ] || printf '%s\n' "$target" >> "$dir/state/present-bindings"; done
   printf '%s\n' "$scenario" > "$dir/state/scenario"
   {
     printf 'CORE_SHA: %s\n' "$CORE_SHA"
@@ -146,10 +148,12 @@ case "$url" in
     "$jqbin" -cn --arg id "$serving" '{result:{deployments:[{versions:[{percentage:100,version_id:$id}]}]}}'
     ;;
   */settings)
-    "$jqbin" -cn '{result:{bindings:["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1"] | map({name:.,type:"secret_text"})}}'
+    bindings="$("$jqbin" -R -s 'split("\n") | map(select(length>0) | {name:.,type:"secret_text"})' "$state/present-bindings")"
+    "$jqbin" -cn --argjson bindings "$bindings" '{result:{bindings:$bindings}}'
     ;;
   */versions/*)
-    "$jqbin" -cn '{result:{resources:{bindings:["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1"] | map({name:.,type:"secret_text"})}}}'
+    bindings="$("$jqbin" -R -s 'split("\n") | map(select(length>0) | {name:.,type:"secret_text"})' "$state/present-bindings")"
+    "$jqbin" -cn --argjson bindings "$bindings" '{result:{resources:{bindings:$bindings}}}'
     ;;
   *) echo "unexpected curl URL: $url" >&2; exit 92;;
 esac
@@ -192,6 +196,8 @@ if [ "${1:-}" = versions ] && [ "${2:-}" = secret ] && [ "${3:-}" = put ]; then
   while [ "$#" -gt 0 ]; do case "$1" in --tag) tag="$2"; shift 2;; --message) message="$2"; shift 2;; *) shift;; esac; done
   cat >/dev/null
   writes=$(( $(cat "$state/write-count") + 1 )); printf '%s\n' "$writes" > "$state/write-count"
+  printf '%s\n' "$target" >> "$state/writes"
+  grep -Fxq "$target" "$state/present-bindings" || printf '%s\n' "$target" >> "$state/present-bindings"
   [ "$writes" -le 7 ] || { echo "secret written more than seven canonical steps" >&2; exit 95; }
   new_id="$(printf '%08d-0000-0000-0000-000000000000' "$((10+writes))")"
   { tail -n 9 "$state/versions"; printf '%s\n' "$new_id"; } > "$state/versions.next"; mv "$state/versions.next" "$state/versions"
@@ -228,9 +234,10 @@ assert_comment_contains() {
 scenario_happy_rolling_window() {
   local dir="$TMP/happy"; make_fixture "$dir" happy; write_fake_gh "$dir"; write_fake_curl "$dir"; write_fake_npx "$dir"
   run_step "$dir" yes >/dev/null
-  [ "$(cat "$dir/state/write-count")" -eq 7 ]
+  [ "$(cat "$dir/state/write-count")" -eq 1 ]
   [ "$(wc -l < "$dir/state/versions")" -eq 10 ]
-  [ "$(tail -n 1 "$dir/state/versions")" = "00000017-0000-0000-0000-000000000000" ]
+  [ "$(tail -n 1 "$dir/state/versions")" = "00000011-0000-0000-0000-000000000000" ]
+  [ "$(cat "$dir/state/writes")" = "$TARGET" ]
   assert_status "$dir" "$TERMINAL_CONTEXT" success
   assert_comment_contains "$dir" "PRODUCTION_RUNTIME_SECRET_BOOTSTRAP: PASS"
 }
@@ -238,7 +245,7 @@ scenario_provenance_failure_recovery() {
   local dir="$TMP/recovery"; make_fixture "$dir" provenance_fail_once; write_fake_gh "$dir"; write_fake_curl "$dir"; write_fake_npx "$dir"
   set +e; run_step "$dir" yes >/dev/null 2>&1; first_rc=$?; set -e
   [ "$first_rc" -ne 0 ]
-  [ "$(cat "$dir/state/write-count")" -eq 7 ]
+  [ "$(cat "$dir/state/write-count")" -eq 1 ]
   assert_status "$dir" "pino/psb/v1/${OPERATION_HASH}/s/07" pending
   assert_status "$dir" "$TERMINAL_CONTEXT" failure
   for n in $(seq 1 100); do
@@ -246,7 +253,7 @@ scenario_provenance_failure_recovery() {
   done
   [ "$(wc -l < "$dir/state/comments.jsonl")" -gt 100 ]
   run_step "$dir" yes >/dev/null
-  [ "$(cat "$dir/state/write-count")" -eq 7 ]
+  [ "$(cat "$dir/state/write-count")" -eq 1 ]
   assert_status "$dir" "pino/psb/v1/${OPERATION_HASH}/s/07" success
   assert_status "$dir" "$TERMINAL_CONTEXT" success
 }
