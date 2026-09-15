@@ -76,8 +76,8 @@ try{
   assert(staffLogin.staffMemberId,"REGISTRATION_STAFF_LOGIN_MISSING_STAFF");
   const pinStatus=requirePinData(await pins.statusWithStaffPassword(staffLogin.token),200,"STAFF_PIN_STATUS_FAILED");
   if(pinStatus.state==="NOT_CONFIGURED") requirePinData(await pins.configureWithStaffPassword(staffLogin.token,{pin:STAFF_PIN_CODE}),200,"STAFF_PIN_CONFIGURE_FAILED");
-  const pinLogin=requirePinData(await pins.login({loginIdentifier:STAFF_EMAIL,pin:STAFF_PIN_CODE}),200,"STAFF_PIN_LOGIN_FAILED");
-  assert(pinLogin.sessionToken&&typeof pinLogin.sessionToken==="string","STAFF_PIN_SESSION_MISSING");
+  const pinLogin=requirePinData<{token:string;expiresAt:string;principal:Record<string,unknown>}>(await pins.login({loginIdentifier:STAFF_EMAIL,pin:STAFF_PIN_CODE}),200,"STAFF_PIN_LOGIN_FAILED");
+  assert(pinLogin.token&&typeof pinLogin.token==="string","STAFF_PIN_SESSION_MISSING");
   const workforceContext=requireWorkforceData(await workforce.executeWithStaffPassword({method:"GET",path:"context"},staffLogin.token),200,"WORKFORCE_CONTEXT_FAILED");
   assert(workforceContext.userId===staffLogin.userId&&workforceContext.staffMemberId===staffLogin.staffMemberId,"WORKFORCE_CONTEXT_PRINCIPAL_DRIFT");
   const profile=requireWorkforceData(await workforce.executeWithStaffPassword({method:"GET",path:"profile"},staffLogin.token),200,"WORKFORCE_PROFILE_FAILED");
@@ -148,7 +148,7 @@ function submissionFor(email:string,password:string,displayLabel=`Greenfield Sta
 function requireDataRecord(response:BoAccessResponse,status:number,code:string){assert(response.status===status,`${code}_${response.status}`);return record(record(response.body).data);}
 function requireDataArray(response:BoAccessResponse,status:number,code:string):unknown[]{assert(response.status===status,`${code}_${response.status}`);const value=record(response.body).data;assert(Array.isArray(value),code);return value as unknown[];}
 function requireWorkforceData(response:WorkforceResponse,status:number,code:string){assert(response.status===status,`${code}_${response.status}`);return record(record(response.body).data);}
-function requirePinData(response:StaffPinResponse,status:number,code:string){assert(response.status===status,`${code}_${response.status}`);return record(record(response.body).data);}
+function requirePinData<T extends Record<string,unknown>=Record<string,unknown>>(response:StaffPinResponse,status:number,code:string):T{assert(response.status===status,`${code}_${response.status}`);return record(record(response.body).data) as T;}
 function record(value:unknown):Record<string,unknown>{assert(value!==null&&typeof value==="object"&&!Array.isArray(value),"EXPECTED_OBJECT");return value as Record<string,unknown>;}
 function canonicalString(value:unknown,code:string){assert(typeof value==="string"&&/^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value),code);return value;}
 function requiredEmail(value:string|undefined){const normalized=value?.trim().toLowerCase()??"";assert(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized),"STAGING_FOUNDER_EMAIL_SOURCE_INVALID");return normalized;}
