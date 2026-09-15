@@ -245,6 +245,7 @@ jobs:
           PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**
 
           Workflow run: ${GITHUB_RUN_ID}
+          Workflow attempt: ${GITHUB_RUN_ATTEMPT}
           Core source: ${CORE_SHA}
           Snapshot bookmark: ${SNAPSHOT_BOOKMARK}
           Production D1: ${D1_DATABASE_NAME} (${D1_DATABASE_ID})

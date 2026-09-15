@@ -322,7 +322,11 @@ test("independent watchdog can recover a hard-killed reset from the durable pre-
   for (const [flow, prefix, wipe] of [[production, "PRE_GA_PRODUCTION_RESET", "pre-ga-reset.ts wipe production"], [staging, "PRE_GA_STAGING_RESET", "pre-ga-reset.ts wipe staging"]]) {
     const armed = flow.indexOf(`${prefix}: **RECOVERY_ARMED**`);
     const destructive = flow.indexOf(wipe);
-    assert.ok(armed > 0 && destructive > armed, `${prefix} recovery receipt must predate destructive mutation`);
+    const armedEnd = flow.indexOf("          EOF", armed);
+    const armedBlock = flow.slice(armed, armedEnd);
+    assert.ok(armed > 0 && armedEnd > armed && destructive > armedEnd, `${prefix} recovery receipt must predate destructive mutation`);
+    assert.match(armedBlock, /Workflow run: \${GITHUB_RUN_ID}/, `${prefix} recovery receipt must bind workflow run`);
+    assert.match(armedBlock, /Workflow attempt: \${GITHUB_RUN_ATTEMPT}/, `${prefix} recovery receipt must bind workflow attempt`);
   }
   assert.match(watchdog, /workflow_run:/);
   assert.match(watchdog, /PRE_GA Production Reset/);
