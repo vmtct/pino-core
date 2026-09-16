@@ -11,12 +11,11 @@ permissions:
   pull-requests: read
   issues: write
 
-concurrency:
-  group: pino-core-production
-  cancel-in-progress: false
-
 jobs:
   migrate:
+    concurrency:
+      group: pino-core-production
+      cancel-in-progress: false
     if: ${{ false }} # retired superseded production migration operator
     runs-on: ubuntu-latest
     timeout-minutes: 30
