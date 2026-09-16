@@ -183,6 +183,8 @@ jobs:
           done
           custody_material=""
           for binding in "${required[@]}"; do
+            selected=0; for missing in "${missing_names[@]}"; do [ "$missing" = "$binding" ] && selected=1; done
+            [ "$selected" -eq 1 ] || continue
             custody_key="CUSTODY_REF_${binding}"
             mapfile -t custody_values < <(printf '%s\n' "$bootstrap_body" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
             [ "${#custody_values[@]}" -eq 1 ] || fail_gate "Bootstrap issue lacks exact custody evidence for ${binding}."
@@ -356,8 +358,11 @@ jobs:
           [ "$(jq -r '.state' <<<"$bootstrap_now")" = "open" ] || fail "Bootstrap authorization issue is no longer open."
           [ "$(grep -Ec "^CORE_SHA:[[:space:]]*${CORE_SHA}[[:space:]]*$" <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap authorization SHA changed before traffic promotion."
           [ "$(grep -Ec '^CONFIRM:[[:space:]]*SET_PRODUCTION_RUNTIME_SECRETS[[:space:]]*$' <<<"$bootstrap_body_now")" -eq 1 ] || fail "Bootstrap confirmation changed before traffic promotion."
+          final_missing_names=(); if [ "$PRODUCTION_SECRET_BEFORE_MISSING" != "none" ]; then IFS=',' read -r -a final_missing_names <<<"$PRODUCTION_SECRET_BEFORE_MISSING"; fi
           final_custody_material=""
           for binding in "${required_secrets[@]}"; do
+            selected=0; for missing in "${final_missing_names[@]}"; do [ "$missing" = "$binding" ] && selected=1; done
+            [ "$selected" -eq 1 ] || continue
             custody_key="CUSTODY_REF_${binding}"
             mapfile -t final_custody_values < <(printf '%s\n' "$bootstrap_body_now" | sed -nE "s/^${custody_key}:[[:space:]]*([[:graph:]]+)[[:space:]]*$/\\1/p")
             [ "${#final_custody_values[@]}" -eq 1 ] || fail "Bootstrap custody evidence changed for ${binding} before traffic promotion."
