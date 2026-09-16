@@ -357,6 +357,9 @@ test("independent watchdog can recover a hard-killed reset from the durable pre-
   assert.match(watchdog, /PRE_GA Production Reset/);
   assert.match(watchdog, /PRE_GA Staging Reset Rehearsal/);
   assert.match(watchdog, /github\.event\.workflow_run\.path/);
+  assert.match(watchdog, /workflow_file="\$\{workflow_path%@\*\}"/);
+  assert.match(watchdog, /case "\$workflow_file" in/);
+  assert.match(watchdog, /startsWith\(github\.event\.workflow_run\.path, '\.github\/workflows\/pre-ga-staging-reset-rehearsal\.yml@'\)/);
   assert.doesNotMatch(watchdog, /github\.event\.workflow_run\.name/);
   assert.match(watchdog, /\.github\/workflows\/pre-ga-production-reset\.yml/);
   assert.match(watchdog, /\.github\/workflows\/pre-ga-staging-reset-rehearsal\.yml/);
