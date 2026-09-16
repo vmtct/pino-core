@@ -11,7 +11,7 @@ const resetOp=r('ops/pre-ga-reset.ts');
 
 test('H3 F01 LIVE_DURABLE is serialized with PRE_GA mutation/recovery and refuses unresolved recovery',()=>{
   assert.match(latch,/concurrency:\n  group: pino-core-production/);
-  assert.match(pregaWatch,/PRE_GA Staging Reset Rehearsal.*pino-core-staging-recovery.*pino-core-production/);
+  assert.match(pregaWatch,/pre-ga-staging-reset-rehearsal\.yml.*pino-core-staging-recovery.*pino-core-production/);
   assert.ok(latch.indexOf('assert-no-unresolved-recovery.sh production') < latch.indexOf('git commit -m "governance: latch production LIVE_DURABLE"'));
 });
 test('H3 F02 non-success run recovery cannot be suppressed by ordinary PASS',()=>{

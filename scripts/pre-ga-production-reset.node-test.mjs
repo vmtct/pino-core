@@ -304,9 +304,14 @@ test("workflow snapshots before mutation and restores the exact bookmark on fail
   const recoveryArmedAt = workflow.indexOf('PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**', armAt);
   const armedAt = workflow.indexOf('mutation_authorized=true', armAt);
   const wipeAt2 = workflow.indexOf('pre-ga-reset.ts wipe production', mutateAt);
+  const custodyPreflightAt = workflow.indexOf('Production reset custody preflight failed:', armAt);
   const attemptedAt = workflow.indexOf('echo "mutation_attempted=true"', mutateAt);
   const durableCheckAt = workflow.indexOf('Production is explicitly **LIVE_DURABLE**', mutateAt);
-  assert.ok(armAt >= 0 && recoveryArmedAt > armAt && armedAt > recoveryArmedAt && mutateAt > armedAt && durableCheckAt > mutateAt && wipeAt2 > durableCheckAt && attemptedAt > wipeAt2);
+  assert.ok(armAt >= 0 && custodyPreflightAt > armAt && recoveryArmedAt > custodyPreflightAt && armedAt > recoveryArmedAt && mutateAt > armedAt && durableCheckAt > mutateAt && wipeAt2 > durableCheckAt && attemptedAt > wipeAt2);
+  const armBlock = workflow.slice(armAt, mutateAt);
+  assert.match(armBlock, /PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER/);
+  assert.match(armBlock, /PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
+  assert.match(armBlock, /PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD/);
   assert.doesNotMatch(workflow, /trap 'code=\$\?; on_error/);
 });
 
@@ -351,6 +356,27 @@ test("independent watchdog can recover a hard-killed reset from the durable pre-
   assert.match(watchdog, /workflow_run:/);
   assert.match(watchdog, /PRE_GA Production Reset/);
   assert.match(watchdog, /PRE_GA Staging Reset Rehearsal/);
+  assert.match(watchdog, /github\.event\.workflow_run\.path/);
+  assert.match(watchdog, /workflow_file="\$\{workflow_path%@\*\}"/);
+  assert.match(watchdog, /case "\$workflow_file" in/);
+  assert.match(watchdog, /startsWith\(github\.event\.workflow_run\.path, '\.github\/workflows\/pre-ga-staging-reset-rehearsal\.yml@'\)/);
+  const refQualifiedRecoveryPaths = [
+    ['.github/workflows/pre-ga-production-reset.yml@refs/heads/main', '.github/workflows/pre-ga-production-reset.yml'],
+    ['.github/workflows/pre-ga-staging-reset-rehearsal.yml@refs/heads/main', '.github/workflows/pre-ga-staging-reset-rehearsal.yml'],
+    ['.github/workflows/pre-ga-production-local-auth-verification.yml@refs/heads/main', '.github/workflows/pre-ga-production-local-auth-verification.yml'],
+  ];
+  for (const [qualified, bare] of refQualifiedRecoveryPaths) {
+    assert.equal(qualified.replace(/@[^@]*$/, ''), bare);
+    assert.ok(watchdog.includes(`'${bare}')`));
+  }
+  assert.match(watchdog, /if \[ "\$workflow_file" = '\.github\/workflows\/pre-ga-production-local-auth-verification\.yml' \]; then/);
+  assert.equal((watchdog.match(/\$workflow_path/g) ?? []).length, 1);
+  assert.doesNotMatch(watchdog, /github\.event\.workflow_run\.name/);
+  assert.match(watchdog, /\.github\/workflows\/pre-ga-production-reset\.yml/);
+  assert.match(watchdog, /\.github\/workflows\/pre-ga-staging-reset-rehearsal\.yml/);
+  assert.match(watchdog, /\.github\/workflows\/pre-ga-production-local-auth-verification\.yml/);
+  assert.match(watchdog, /Unsupported PRE_GA recovery workflow path/);
+  assert.doesNotMatch(watchdog, /\*\) exit 0/);
   assert.match(watchdog, /time_travel\/restore\?bookmark=/);
   assert.match(watchdog, /Recovery ownership is the durable run-owned marker, not workflow recency/);
   assert.match(watchdog, /A newer run cannot supersede an unresolved mutation it does not own/);

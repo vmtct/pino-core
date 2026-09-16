@@ -14,7 +14,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: ${{ github.event.workflow_run.name == 'PRE_GA Staging Reset Rehearsal' && 'pino-core-staging-recovery' || 'pino-core-production' }}
+  group: ${{ (github.event.workflow_run.path == '.github/workflows/pre-ga-staging-reset-rehearsal.yml' || startsWith(github.event.workflow_run.path, '.github/workflows/pre-ga-staging-reset-rehearsal.yml@')) && 'pino-core-staging-recovery' || 'pino-core-production' }}
   cancel-in-progress: false
 
 jobs:
@@ -41,15 +41,16 @@ jobs:
           set -euo pipefail
           run_id='${{ github.event.workflow_run.id }}'
           run_attempt='${{ github.event.workflow_run.run_attempt }}'
-          workflow='${{ github.event.workflow_run.name }}'
+          workflow_path='${{ github.event.workflow_run.path }}'
+          workflow_file="${workflow_path%@*}"
           head_sha='${{ github.event.workflow_run.head_sha }}'
           display='${{ github.event.workflow_run.display_title }}'
           repo="$GITHUB_REPOSITORY"
-          case "$workflow" in
-            'PRE_GA Production Reset') issue="$(sed -nE "s/^PRE_GA production reset #([1-9][0-9]*) @ ${head_sha}$/\\1/p" <<<"$display")"; prefix=PRE_GA_PRODUCTION_RESET; token="${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}"; wf_file=pre-ga-production-reset.yml ;;
-            'PRE_GA Staging Reset Rehearsal') issue="$(sed -nE "s/^PRE_GA staging reset #([1-9][0-9]*) @ ${head_sha}$/\\1/p" <<<"$display")"; prefix=PRE_GA_STAGING_RESET; token="${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}"; wf_file=pre-ga-staging-reset-rehearsal.yml ;;
-            'PRE_GA Production Local Auth Verification') issue="$(sed -nE "s/^PRE_GA production local-auth verification #([1-9][0-9]*) @ ${head_sha}$/\\1/p" <<<"$display")"; prefix=PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION; wf_file=pre-ga-production-local-auth-verification.yml ;;
-            *) exit 0 ;;
+          case "$workflow_file" in
+            '.github/workflows/pre-ga-production-reset.yml') issue="$(sed -nE "s/^PRE_GA production reset #([1-9][0-9]*) @ ${head_sha}$/\\1/p" <<<"$display")"; prefix=PRE_GA_PRODUCTION_RESET; token="${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}" ;;
+            '.github/workflows/pre-ga-staging-reset-rehearsal.yml') issue="$(sed -nE "s/^PRE_GA staging reset #([1-9][0-9]*) @ ${head_sha}$/\\1/p" <<<"$display")"; prefix=PRE_GA_STAGING_RESET; token="${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}" ;;
+            '.github/workflows/pre-ga-production-local-auth-verification.yml') issue="$(sed -nE "s/^PRE_GA production local-auth verification #([1-9][0-9]*) @ ${head_sha}$/\\1/p" <<<"$display")"; prefix=PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION ;;
+            *) echo "Unsupported PRE_GA recovery workflow path: $workflow_path" >&2; exit 1 ;;
           esac
           [ -n "$issue" ] || { echo "Cannot resolve recovery issue" >&2; exit 1; }
           comments="$(gh api --paginate --slurp "/repos/${repo}/issues/${issue}/comments?per_page=100")"
@@ -59,7 +60,7 @@ jobs:
           # Recovery ownership is the durable run-owned marker, not workflow recency.
           # A newer run cannot supersede an unresolved mutation it does not own.
 
-          if [ "$workflow" = 'PRE_GA Production Local Auth Verification' ]; then
+          if [ "$workflow_file" = '.github/workflows/pre-ga-production-local-auth-verification.yml' ]; then
             baseline="$(sed -nE 's/^Baseline registration intake enabled:[[:space:]]*(true|false)[[:space:]]*$/\1/p' <<<"$marker_body")"
             team_deployment="$(sed -nE 's/^Team deployment:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p' <<<"$marker_body")"
             [ -n "$baseline" ] && [ -n "$team_deployment" ] || { echo "Malformed local-auth recovery marker" >&2; exit 1; }
