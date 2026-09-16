@@ -195,6 +195,9 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
           CF_WORKER_READ_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER: ${{ secrets.PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER }}
+          PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
+          PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -246,6 +249,9 @@ jobs:
           verify_resettable_lifecycle
           bash scripts/assert-no-team-production-mutation.sh || { echo "Team/Web production mutation overlaps the production reset arming boundary" >&2; exit 1; }
           bash scripts/assert-no-unresolved-recovery.sh production || { echo "An earlier Core production mutation has unresolved recovery authority" >&2; exit 1; }
+          [ -n "${PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER:-}" ] || { echo "Production reset custody preflight failed: PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER unavailable" >&2; exit 1; }
+          [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL:-}" ] || { echo "Production reset custody preflight failed: PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL unavailable" >&2; exit 1; }
+          [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD:-}" ] || { echo "Production reset custody preflight failed: PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD unavailable" >&2; exit 1; }
           recovery_body="$(cat <<EOF
           PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**
 
