@@ -153,6 +153,8 @@ test("workflow requires one exact Founder reset authorization and live #600 life
   assert.match(workflow, /runtime_reset_lines/);
   assert.match(workflow, /Core staging runtime request does not bind the selected STAGING_RESET_RUN_ID/);
   assert.match(workflow, /Newest trusted Core staging runtime receipt is not PASS for the selected reset lineage/);
+  assert.match(workflow, /gsub\("\\\\\\\\n"; "\\n"\)/);
+  assert.doesNotMatch(workflow, /runtime_terminal_body=.*gsub\("\\\\n"; "\\n"\)/);
   assert.match(workflow, /Staging reset lineage drifted before production mutation/);
   assert.match(workflow, /Staging runtime evidence drifted before production mutation/);
   assert.match(workflow, /selected_runtime_pre_mutation/);

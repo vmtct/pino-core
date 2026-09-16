@@ -95,7 +95,7 @@ jobs:
           runtime_terminal="$(jq -c '[.[][] | select(.user.login == "github-actions[bot]" and ((.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: FAIL_SAFE")) or (.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$runtime_comments")"
           [ -n "$runtime_terminal" ] || reject "Core staging runtime issue has no trusted terminal receipt."
           jq -e --arg sha "$core_sha" --arg reset "$staging_run_id" '.body | startswith("OPEN_STUDIO_CORE_STAGING_DEPLOY: PASS") and contains("Core source: " + $sha) and contains("Staging reset run: " + $reset)' <<<"$runtime_terminal" >/dev/null || reject "Newest trusted Core staging runtime receipt is not PASS for the selected reset lineage."
-          runtime_terminal_body="$(jq -r '.body' <<<"$runtime_terminal")"
+          runtime_terminal_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$runtime_terminal")"
           mapfile -t runtime_auth_hash_lines < <(printf '%s\n' "$runtime_terminal_body" | sed -nE 's/^Authorization body hash:[[:space:]]*([0-9a-f]{64})[[:space:]]*$/\1/p')
           [ "${#runtime_auth_hash_lines[@]}" -eq 1 ] || reject "Core staging runtime PASS lacks one authorization body hash."
           [ "$(printf '%s' "$runtime_issue_body" | sha256sum | cut -d' ' -f1)" = "${runtime_auth_hash_lines[0]}" ] || reject "Core staging runtime authorization body changed after PASS."
