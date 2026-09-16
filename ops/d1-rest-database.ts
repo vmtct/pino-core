@@ -1,4 +1,4 @@
-export type D1RestParam = string | number | null;
+export type D1RestParam = string;
 
 interface D1RestQueryResult<T = unknown> {
   success?: boolean;
@@ -27,7 +27,8 @@ class RestPreparedStatement {
   ) {}
 
   bind(...values: unknown[]): D1PreparedStatement {
-    return new RestPreparedStatement(this.database, this.sql, values.map(normalizeParam)) as unknown as D1PreparedStatement;
+    const encoded = encodeBindings(this.sql, values);
+    return new RestPreparedStatement(this.database, encoded.sql, encoded.params) as unknown as D1PreparedStatement;
   }
 
   async all<T = Record<string, unknown>>(): Promise<D1Result<T>> {
@@ -107,10 +108,53 @@ class RestD1Database {
   }
 }
 
-function normalizeParam(value: unknown): D1RestParam {
-  if (value === null || typeof value === "string") return value;
-  if (typeof value === "number" && Number.isFinite(value)) return value;
-  throw new Error(`PRE_GA_D1_REST_UNSUPPORTED_PARAM:${typeof value}`);
+function encodeBindings(sql: string, values: readonly unknown[]): { sql: string; params: D1RestParam[] } {
+  let output = "";
+  const params: D1RestParam[] = [];
+  let valueIndex = 0;
+  let state: "code" | "single" | "double" | "backtick" | "bracket" | "line" | "block" = "code";
+
+  for (let index = 0; index < sql.length; index += 1) {
+    const char = sql[index]!;
+    const next = sql[index + 1];
+    if (state === "code") {
+      if (char === "'" || char === '"' || char === "`" || char === "[") {
+        state = char === "'" ? "single" : char === '"' ? "double" : char === "`" ? "backtick" : "bracket";
+        output += char;
+        continue;
+      }
+      if (char === "-" && next === "-") { state = "line"; output += "--"; index += 1; continue; }
+      if (char === "/" && next === "*") { state = "block"; output += "/*"; index += 1; continue; }
+      if (char === "?") {
+        if (/[0-9]/.test(next ?? "")) throw new Error("PRE_GA_D1_REST_NUMBERED_PARAM_UNSUPPORTED");
+        if (valueIndex >= values.length) throw new Error("PRE_GA_D1_REST_BIND_COUNT_MISMATCH");
+        const value = values[valueIndex++];
+        if (typeof value === "string") { output += "?"; params.push(value); continue; }
+        if (value === null) { output += "NULL"; continue; }
+        if (typeof value === "number" && Number.isSafeInteger(value)) {
+          output += "CAST(? AS INTEGER)";
+          params.push(String(value));
+          continue;
+        }
+        throw new Error(`PRE_GA_D1_REST_UNSUPPORTED_PARAM:${typeof value}`);
+      }
+      output += char;
+      continue;
+    }
+    output += char;
+    if (state === "line" && char === "\n") state = "code";
+    else if (state === "block" && char === "*" && next === "/") { output += "/"; index += 1; state = "code"; }
+    else if (state === "single" && char === "'") {
+      if (next === "'") { output += next; index += 1; } else state = "code";
+    } else if (state === "double" && char === '"') {
+      if (next === '"') { output += next; index += 1; } else state = "code";
+    } else if (state === "backtick" && char === "`") {
+      if (next === "`") { output += next; index += 1; } else state = "code";
+    } else if (state === "bracket" && char === "]") state = "code";
+  }
+
+  if (valueIndex !== values.length) throw new Error("PRE_GA_D1_REST_BIND_COUNT_MISMATCH");
+  return { sql: output, params };
 }
 
 export function createD1RestDatabase(options: D1RestDatabaseOptions): D1Database {
