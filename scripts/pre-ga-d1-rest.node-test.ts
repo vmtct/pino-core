@@ -58,13 +58,16 @@ test("D1 REST adapter submits prepared statements as one batch request", async (
   });
   const results = await db.batch([
     db.prepare("DELETE FROM child WHERE parent_id = ?").bind("parent-1"),
-    db.prepare("INSERT INTO audit(value) VALUES (?)").bind("value-1"),
+    db.prepare("INSERT INTO audit(value, version, subject_id) VALUES (?, ?, ?)").bind("value-1", 1, null),
   ]);
   assert.equal(results.length, 2);
   assert.deepEqual(requestBody, {
     batch: [
       { sql: "DELETE FROM child WHERE parent_id = ?", params: ["parent-1"] },
-      { sql: "INSERT INTO audit(value) VALUES (?)", params: ["value-1"] },
+      {
+        sql: "INSERT INTO audit(value, version, subject_id) VALUES (?, CAST(? AS INTEGER), NULL)",
+        params: ["value-1", "1"],
+      },
     ],
   });
 });
@@ -102,17 +105,54 @@ test("D1 REST adapter fails closed on API and statement failures", async () => {
   );
 });
 
-test("D1 REST adapter rejects unsupported bindings and malformed targets", () => {
+test("D1 REST adapter encodes required scalars into the documented string-only REST contract", async () => {
+  let requestBody: unknown = null;
   const db = createD1RestDatabase({
     accountId: ACCOUNT_ID,
     databaseId: DATABASE_ID,
     token: "d1-write-token",
-    fetchImpl: async () => jsonResponse({ success: true, result: [] }),
+    fetchImpl: async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body));
+      return jsonResponse({ success: true, result: [{ success: true, results: [], meta: {} }] });
+    },
   });
+  const sql = `SELECT ? AS text_value, ? AS integer_value, ? AS null_value,
+    '?' AS quoted_question, 'it''s ?' AS escaped_question, "?" AS quoted_identifier
+    /* ? */ -- ?
+`;
+  await db.prepare(sql).bind("value", 120000, null).all();
+  assert.deepEqual(requestBody, {
+    sql: `SELECT ? AS text_value, CAST(? AS INTEGER) AS integer_value, NULL AS null_value,
+    '?' AS quoted_question, 'it''s ?' AS escaped_question, "?" AS quoted_identifier
+    /* ? */ -- ?
+`,
+    params: ["value", "120000"],
+  });
+  assert.ok((requestBody as { params: unknown[] }).params.every((value) => typeof value === "string"));
+
   assert.throws(
-    () => db.prepare("SELECT ?").bind(1),
-    /PRE_GA_D1_REST_UNSUPPORTED_PARAM:number/,
+    () => db.prepare("SELECT ?").bind({ invalid: true }),
+    /PRE_GA_D1_REST_UNSUPPORTED_PARAM:object/,
   );
+  for (const value of [Number.NaN, 1.5, Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(
+      () => db.prepare("SELECT ?").bind(value),
+      /PRE_GA_D1_REST_UNSUPPORTED_PARAM:number/,
+    );
+  }
+  assert.throws(
+    () => db.prepare("SELECT ?, ?").bind("one"),
+    /PRE_GA_D1_REST_BIND_COUNT_MISMATCH/,
+  );
+  assert.throws(
+    () => db.prepare("SELECT ?").bind("one", "two"),
+    /PRE_GA_D1_REST_BIND_COUNT_MISMATCH/,
+  );
+  assert.throws(
+    () => db.prepare("SELECT ?1").bind("one"),
+    /PRE_GA_D1_REST_NUMBERED_PARAM_UNSUPPORTED/,
+  );
+
   assert.throws(
     () => createD1RestDatabase({ accountId: "bad", databaseId: DATABASE_ID, token: "x" }),
     /PRE_GA_D1_REST_ACCOUNT_ID_INVALID/,
