@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import crypto from "node:crypto";
 import test from "node:test";
 import {
   TARGET_FILENAME,
@@ -384,6 +385,17 @@ test("independent watchdog can recover a hard-killed reset from the durable pre-
   assert.match(watchdog, /WATCHDOG_HOLD/);
   assert.match(watchdog, /Compensating rollback is safety authority/);
   assert.doesNotMatch(watchdog, /Recovery refused because PRE_GA_RESETTABLE lifecycle authority is no longer live/);
+});
+
+
+test("live issue authority hashing preserves exact trailing-newline bytes", () => {
+  const helper = fs.readFileSync("scripts/assert-live-issue-authority.sh", "utf8");
+  assert.match(helper, /actual_hash="\$\(jq -j '\.body \/\/ ""' <<<"\$issue_json" \| sha256sum \| cut -d' ' -f1\)"/);
+  assert.doesNotMatch(helper, /body="\$\(jq -r/);
+  const exact = "CORE_SHA: abc\nCONFIRM: TEST\n";
+  const trimmed = exact.replace(/\n+$/, "");
+  const digest = (value) => crypto.createHash("sha256").update(value, "utf8").digest("hex");
+  assert.notEqual(digest(exact), digest(trimmed));
 });
 
 test("production reset carries current Team staging authority through the production lineage", () => {
