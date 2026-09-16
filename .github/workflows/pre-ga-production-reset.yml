@@ -11,12 +11,11 @@ permissions:
   pull-requests: read
   issues: write
 
-concurrency:
-  group: pino-core-production
-  cancel-in-progress: false
-
 jobs:
   reset:
+    concurrency:
+      group: pino-core-production
+      cancel-in-progress: false
     if: github.event.issue.title == '[GPT] PRE_GA production reset release' && github.event.issue.user.login == 'vmtct'
     runs-on: ubuntu-latest
     timeout-minutes: 55

@@ -213,12 +213,30 @@ test("reset workflows generate Cloudflare types before typecheck on clean runner
   }
 });
 
-test("production mutation workflows share one serialization lock", () => {
-  for (const path of [workflowPath, migration0060WorkflowPath, migration0078WorkflowPath, coreProductionReleaseWorkflowPath, productionSecretBootstrapWorkflowPath, week36ReconciliationWorkflowPath]) {
+test("production issue workflows serialize only eligible jobs", () => {
+  const issueWorkflowPaths = [
+    ".github/workflows/a-d-core-production-release.yml",
+    migration0078WorkflowPath,
+    migration0060WorkflowPath,
+    coreProductionReleaseWorkflowPath,
+    ".github/workflows/pre-ga-production-local-auth-verification.yml",
+    workflowPath,
+    ".github/workflows/prod-pinoria-wish-schema-0046-0049.yml",
+    ".github/workflows/prod-syllabus-26c-reconciliation-v2.yml",
+    ".github/workflows/prod-syllabus-26c-reconciliation.yml",
+    ".github/workflows/prod-syllabus-26c-session-linkage-reconciliation.yml",
+    ".github/workflows/prod-syllabus-delivery-window-schema.yml",
+    ".github/workflows/prod-toppi-enrollment-schema-0044.yml",
+    week36ReconciliationWorkflowPath,
+    ".github/workflows/prod-workforce-schema-0046-0059.yml",
+    productionSecretBootstrapWorkflowPath,
+    ".github/workflows/wfm-onb-core-production-candidate-release.yml",
+  ];
+  for (const path of issueWorkflowPaths) {
     const workflow = fs.readFileSync(path, "utf8");
-    assert.match(workflow, /group: pino-core-production/);
+    assert.doesNotMatch(workflow, /^concurrency:\n  group: pino-core-production/m, `${path} must not acquire the shared lock before job eligibility`);
+    assert.match(workflow, /^  [A-Za-z0-9_-]+:\n    concurrency:\n      group: pino-core-production\n      cancel-in-progress: false/m, `${path} must serialize its eligible mutation job`);
     assert.doesNotMatch(workflow, /pino-core-production-d1-migrations|pino-core-pre-ga-production-reset|prod-week36-off-reconciliation/);
-    assert.match(workflow, /cancel-in-progress: false/);
   }
 });
 
