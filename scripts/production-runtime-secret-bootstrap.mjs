@@ -92,6 +92,20 @@ export function custodyRefsHash(missingNames, custody) {
   }
   return createHash("sha256").update(material.length ? `${material.join("\n")}\n` : "", "utf8").digest("hex");
 }
+export function custodyMaterialHash(missingNames, custody, attestations) {
+  const missing = new Set(missingNames ?? []);
+  for (const name of missing) assertTarget(name);
+  const material = [];
+  for (const target of REQUIRED_PRODUCTION_SECRETS) {
+    if (!missing.has(target)) continue;
+    const ref = String(custody?.[target] ?? "").trim();
+    if (!ref || /\s/.test(ref)) throw new Error(`INVALID_CUSTODY_REF_${target}`);
+    const attestation = String(attestations?.[target] ?? "").trim().toLowerCase();
+    if (!/^[0-9a-f]{32}$/.test(attestation)) throw new Error(`INVALID_CUSTODY_ATTESTATION_${target}`);
+    material.push(`${target}=${ref}|${attestation}`);
+  }
+  return createHash("sha256").update(material.length ? `${material.join("\n")}\n` : "", "utf8").digest("hex");
+}
 export function validateReleaseBootstrapReference({ releaseBody, bootstrapIssue, currentSha }) {
   const body = String(releaseBody ?? "");
   const prefixCount = body.split(/\r?\n/).filter((line) => /^PRODUCTION_SECRET_BOOTSTRAP_ISSUE:/.test(line)).length;

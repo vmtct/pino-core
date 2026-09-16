@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import {
   REQUIRED_PRODUCTION_SECRETS, PRODUCTION_SECRET_WORKFLOW_PATH, operationHash, terminalContext, stepContext,
-  parseBootstrapIssue, validateMissingSecretInputs, requireAllSecretNames, requireAllSecretBindings, exactBotEvidenceCount, custodyRefsHash, validateReleaseBootstrapReference,
+  parseBootstrapIssue, validateMissingSecretInputs, requireAllSecretNames, requireAllSecretBindings, exactBotEvidenceCount, custodyRefsHash, custodyMaterialHash, validateReleaseBootstrapReference,
   newestExactContext, validateTrustedTerminalPass, assertSoleStatusesWriter, sourceMirrorName, custodyRefName,
   normalizeVersionIds, versionInventoryHash, diffVersionInventory, normalizeRecentVersionWindow, advanceRecentVersionWindow, classifyPendingStepRecovery, validateCanonicalStatusContext, requireTrustedTerminalPromotion,
   secretStepTag, secretStepMessage, parseStepSuccessDescription,
@@ -13,6 +13,7 @@ const sha="1700c8ac85b56d0a96c77f820abd14f57ddc0385";
 const issueNumber=590;
 const custody=REQUIRED_PRODUCTION_SECRETS.map(n=>`${custodyRefName(n)}: vault://prod/${n}`).join("\n");
 const bootstrapIssue={repositoryFullName:"vmtct/pino-core",authorLogin:"vmtct",title:"[GPT] Production runtime secret bootstrap",number:issueNumber,body:`CORE_SHA: ${sha}\nCONFIRM: SET_PRODUCTION_RUNTIME_SECRETS\n${custody}`};
+const custodyAttestations=Object.fromEntries(REQUIRED_PRODUCTION_SECRETS.map((name,index)=>[name,String(index+1).padStart(32,"0")]));
 
 test("canonical inventory/source/custody mapping is fixed",()=>{
   assert.deepEqual(REQUIRED_PRODUCTION_SECRETS,["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1"]);
@@ -62,6 +63,17 @@ test("custody hash commits exact opaque refs in canonical secret order",()=>{
   assert.notEqual(expected,custodyRefsHash(names,{...parsed.custody,STAFF_PASSWORD_PEPPER:"vault://prod/changed"}));
   assert.throws(()=>custodyRefsHash(names,{...parsed.custody,STAFF_PASSWORD_PEPPER:""}),/INVALID_CUSTODY_REF_STAFF_PASSWORD_PEPPER/);
   assert.throws(()=>custodyRefsHash(["UNKNOWN"],parsed.custody),/UNKNOWN_PRODUCTION_SECRET/);
+});
+test("release custody hash uses the immutable original-missing subset",()=>{
+  const parsed=parseBootstrapIssue(bootstrapIssue,sha);
+  const partial=REQUIRED_PRODUCTION_SECRETS.slice(2);
+  const partialCustody=Object.fromEntries(partial.map(name=>[name,parsed.custody[name]]));
+  const partialAttestations=Object.fromEntries(partial.map(name=>[name,custodyAttestations[name]]));
+  const partialHash=custodyMaterialHash(partial,parsed.custody,custodyAttestations);
+  assert.equal(partialHash,custodyMaterialHash([...partial].reverse(),partialCustody,partialAttestations));
+  assert.notEqual(partialHash,custodyMaterialHash(REQUIRED_PRODUCTION_SECRETS,parsed.custody,custodyAttestations));
+  assert.equal(custodyMaterialHash([],{},{}),custodyMaterialHash([],parsed.custody,custodyAttestations));
+  assert.throws(()=>custodyMaterialHash(partial,partialCustody,{...partialAttestations,STAFF_PASSWORD_PEPPER:""}),/INVALID_CUSTODY_ATTESTATION_STAFF_PASSWORD_PEPPER/);
 });
 test("release binds exactly one referenced bootstrap issue",()=>{
   const result=validateReleaseBootstrapReference({releaseBody:`CORE_SHA: ${sha}\nCONFIRM: RELEASE_PRODUCTION\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber}`,bootstrapIssue,currentSha:sha});
@@ -236,5 +248,7 @@ test("workflow never generates durable secret material and release enumerates al
   assert.match(release,/Trusted bootstrap PASS evidence changed before traffic promotion/);
   assert.match(release,/PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID/);
   assert.match(release,/PRODUCTION_SECRET_BEFORE_MISSING/);
-  assert.doesNotMatch(release,/final_missing_names=\(\); if \[ "\$before_missing"/);
+  assert.match(release,/selected=0; for missing in "\$\{missing_names\[@\]\}"/);
+  assert.match(release,/final_missing_names=\(\); if \[ "\$PRODUCTION_SECRET_BEFORE_MISSING" != "none" \]/);
+  assert.match(release,/selected=0; for missing in "\$\{final_missing_names\[@\]\}"/);
 });
