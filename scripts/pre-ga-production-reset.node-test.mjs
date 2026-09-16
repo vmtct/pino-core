@@ -367,6 +367,10 @@ test("production reset carries current Team staging authority through the produc
   assert.match(workflow, /team_staging_sha=/);
   assert.match(workflow, /team_staging_run_id=/);
   assert.ok((workflow.match(/assert-team-staging-authority\.sh/g) ?? []).length >= 3);
+  const helperCheckout = workflow.indexOf('Check out workflow authority helpers');
+  const firstAuthorityCall = workflow.indexOf('bash scripts/assert-team-staging-authority.sh');
+  const exactCheckout = workflow.indexOf('Check out exact approved main SHA');
+  assert.ok(helperCheckout > 0 && firstAuthorityCall > helperCheckout && exactCheckout > firstAuthorityCall, 'Team authority helper must exist before the pre-checkout gate executes it');
   const gateCheck = workflow.indexOf('Team staging authority embedded in Core runtime evidence is stale or superseded');
   const recoveryArmed = workflow.indexOf('PRE_GA_PRODUCTION_RESET: **RECOVERY_ARMED**');
   const passCheck = workflow.lastIndexOf('assert-team-staging-authority.sh');
