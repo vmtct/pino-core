@@ -1,4 +1,4 @@
-export type D1RestParam = string;
+export type D1RestParam = string | number | null;
 
 interface D1RestQueryResult<T = unknown> {
   success?: boolean;
@@ -108,7 +108,8 @@ class RestD1Database {
 }
 
 function normalizeParam(value: unknown): D1RestParam {
-  if (typeof value === "string") return value;
+  if (value === null || typeof value === "string") return value;
+  if (typeof value === "number" && Number.isFinite(value)) return value;
   throw new Error(`PRE_GA_D1_REST_UNSUPPORTED_PARAM:${typeof value}`);
 }
 

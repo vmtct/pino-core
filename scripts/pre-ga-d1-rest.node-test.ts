@@ -102,15 +102,25 @@ test("D1 REST adapter fails closed on API and statement failures", async () => {
   );
 });
 
-test("D1 REST adapter rejects unsupported bindings and malformed targets", () => {
+test("D1 REST adapter accepts D1 scalar bindings and rejects unsupported bindings and malformed targets", async () => {
+  let requestBody: unknown = null;
   const db = createD1RestDatabase({
     accountId: ACCOUNT_ID,
     databaseId: DATABASE_ID,
     token: "d1-write-token",
-    fetchImpl: async () => jsonResponse({ success: true, result: [] }),
+    fetchImpl: async (_input, init) => {
+      requestBody = JSON.parse(String(init?.body));
+      return jsonResponse({ success: true, result: [{ success: true, results: [], meta: {} }] });
+    },
   });
+  await db.prepare("SELECT ?, ?, ?").bind("value", 120000, null).all();
+  assert.deepEqual(requestBody, { sql: "SELECT ?, ?, ?", params: ["value", 120000, null] });
   assert.throws(
-    () => db.prepare("SELECT ?").bind(1),
+    () => db.prepare("SELECT ?").bind({ invalid: true }),
+    /PRE_GA_D1_REST_UNSUPPORTED_PARAM:object/,
+  );
+  assert.throws(
+    () => db.prepare("SELECT ?").bind(Number.NaN),
     /PRE_GA_D1_REST_UNSUPPORTED_PARAM:number/,
   );
   assert.throws(
