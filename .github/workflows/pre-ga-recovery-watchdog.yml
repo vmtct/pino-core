@@ -60,7 +60,7 @@ jobs:
           # Recovery ownership is the durable run-owned marker, not workflow recency.
           # A newer run cannot supersede an unresolved mutation it does not own.
 
-          if [ "$workflow_path" = '.github/workflows/pre-ga-production-local-auth-verification.yml' ]; then
+          if [ "$workflow_file" = '.github/workflows/pre-ga-production-local-auth-verification.yml' ]; then
             baseline="$(sed -nE 's/^Baseline registration intake enabled:[[:space:]]*(true|false)[[:space:]]*$/\1/p' <<<"$marker_body")"
             team_deployment="$(sed -nE 's/^Team deployment:[[:space:]]*([0-9a-f-]{36})[[:space:]]*$/\1/p' <<<"$marker_body")"
             [ -n "$baseline" ] && [ -n "$team_deployment" ] || { echo "Malformed local-auth recovery marker" >&2; exit 1; }

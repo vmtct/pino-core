@@ -360,6 +360,17 @@ test("independent watchdog can recover a hard-killed reset from the durable pre-
   assert.match(watchdog, /workflow_file="\$\{workflow_path%@\*\}"/);
   assert.match(watchdog, /case "\$workflow_file" in/);
   assert.match(watchdog, /startsWith\(github\.event\.workflow_run\.path, '\.github\/workflows\/pre-ga-staging-reset-rehearsal\.yml@'\)/);
+  const refQualifiedRecoveryPaths = [
+    ['.github/workflows/pre-ga-production-reset.yml@refs/heads/main', '.github/workflows/pre-ga-production-reset.yml'],
+    ['.github/workflows/pre-ga-staging-reset-rehearsal.yml@refs/heads/main', '.github/workflows/pre-ga-staging-reset-rehearsal.yml'],
+    ['.github/workflows/pre-ga-production-local-auth-verification.yml@refs/heads/main', '.github/workflows/pre-ga-production-local-auth-verification.yml'],
+  ];
+  for (const [qualified, bare] of refQualifiedRecoveryPaths) {
+    assert.equal(qualified.replace(/@[^@]*$/, ''), bare);
+    assert.ok(watchdog.includes(`'${bare}')`));
+  }
+  assert.match(watchdog, /if \[ "\$workflow_file" = '\.github\/workflows\/pre-ga-production-local-auth-verification\.yml' \]; then/);
+  assert.equal((watchdog.match(/\$workflow_path/g) ?? []).length, 1);
   assert.doesNotMatch(watchdog, /github\.event\.workflow_run\.name/);
   assert.match(watchdog, /\.github\/workflows\/pre-ga-production-reset\.yml/);
   assert.match(watchdog, /\.github\/workflows\/pre-ga-staging-reset-rehearsal\.yml/);
