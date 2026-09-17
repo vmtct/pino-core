@@ -15,10 +15,11 @@ const crossRepoFence = readFileSync(new URL('./assert-no-team-production-mutatio
 
 const releaseAuthorityPath = fileURLToPath(new URL('./assert-canonical-release-authority.sh', import.meta.url));
 
-function authorityRun(selectedRun, workflowRuns, issueBody = 'immutable approval', authorizedIssueBody = issueBody) {
+function authorityRun(selectedRun, workflowRuns, issueBody = 'immutable approval', authorizedIssueBody = issueBody, requestedIssue = '746', receiptRunId = selectedRun.id, receiptExtra = '') {
   const issue = { state: 'open', user: { login: 'vmtct' }, title: '[GPT] Core production release', body: issueBody };
   const authHash = createHash('sha256').update(authorizedIssueBody).digest('hex');
-  const comments = [[{ user: { login: 'github-actions[bot]' }, created_at: '2026-09-17T00:00:00Z', body: `CORE_PRODUCTION_RELEASE: **PASS**\n- Core source: ${selectedRun.head_sha}\n- Deployment ID: dep\n- Workflow run: ${selectedRun.id}\n- Workflow attempt: 1\n- Authorization body hash: ${authHash}` }]];
+  const deploymentId = '11111111-1111-4111-8111-111111111111';
+  const comments = [[{ user: { login: 'github-actions[bot]' }, created_at: '2026-09-17T00:00:00Z', body: `CORE_PRODUCTION_RELEASE: **PASS**\n- Core source: ${selectedRun.head_sha}\n- Deployment ID: ${deploymentId}\n- Workflow run: ${receiptRunId}\n- Workflow attempt: 1\n- Authorization body hash: ${authHash}${receiptExtra}` }]];
   const mock = String.raw`gh() {
     case "$*" in
       *"/comments"*) printf '%s' "$MOCK_COMMENTS" ;;
@@ -30,7 +31,7 @@ function authorityRun(selectedRun, workflowRuns, issueBody = 'immutable approval
   }
   export -f gh
   bash "$@"`;
-  return spawnSync('bash', ['-c', mock, 'authority-test', releaseAuthorityPath, 'vmtct/pino-core', 'core-production-release.yml', String(selectedRun.id), '746', selectedRun.head_sha, 'dep', issue.title, 'CORE_PRODUCTION_RELEASE', 'Core production release #'], {
+  return spawnSync('bash', ['-c', mock, 'authority-test', releaseAuthorityPath, 'vmtct/pino-core', 'core-production-release.yml', String(selectedRun.id), requestedIssue, selectedRun.head_sha, deploymentId, issue.title, 'CORE_PRODUCTION_RELEASE', 'Core production release #'], {
     encoding: 'utf8',
     env: { ...process.env, MOCK_RUN: JSON.stringify(selectedRun), MOCK_PAGES: JSON.stringify([{ workflow_runs: workflowRuns }]), MOCK_ISSUE: JSON.stringify(issue), MOCK_COMMENTS: JSON.stringify(comments) },
   });
@@ -131,7 +132,7 @@ test('terminal verifier requires exact canonical releases and supersedes older a
   assert.match(releaseAuthority, /run_attempt==1/);
   assert.match(releaseAuthority, /\.conclusion!=\"skipped\"/);
   assert.match(releaseAuthority, /Selected .* run is superseded|superseded by a newer same-SHA attempt/);
-  assert.match(releaseAuthority, /Deployment ID:/);
+  assert.match(releaseAuthority, /unique_field 'Deployment ID'/);
   assert.ok(releaseAuthority.includes(String.raw`gsub("\\\\n"; "\n")`));
 });
 test('release authority selector ignores only skipped newer runs', () => {
@@ -144,6 +145,15 @@ test('release authority selector ignores only skipped newer runs', () => {
     assert.notEqual(authorityRun(baseRun, [baseRun, newer]).status, 0, `newer ${conclusion ?? 'in_progress'} run must supersede`);
   }
   assert.notEqual(authorityRun(skipped, [skipped]).status, 0, 'selected skipped run must never satisfy canonical authority');
+});
+
+test('release authority binds the selected run to the exact issue and receipt run id', () => {
+  const sha = 'c'.repeat(40);
+  const run = { id: 123, head_sha: sha, path: '.github/workflows/core-production-release.yml', event: 'issues', run_attempt: 1, status: 'completed', conclusion: 'success', actor: { login: 'vmtct' }, triggering_actor: { login: 'vmtct' }, display_title: `Core production release #746 @ ${sha}`, created_at: '2026-09-17T02:30:00Z', updated_at: '2026-09-17T02:30:00Z' };
+  assert.equal(authorityRun(run, [run]).status, 0, 'exact issue and exact receipt run must satisfy authority');
+  assert.notEqual(authorityRun(run, [run], 'immutable approval', 'immutable approval', '999').status, 0, 'selected run from another issue must reject');
+  assert.notEqual(authorityRun(run, [run], 'immutable approval', 'immutable approval', '746', 1234).status, 0, 'receipt run substring must not satisfy exact selected run');
+  assert.notEqual(authorityRun(run, [run], 'immutable approval', 'immutable approval', '746', 123, '\n- Workflow run: 123').status, 0, 'duplicate receipt run fields must reject');
 });
 
 test('release authority body hash preserves exact trailing-newline bytes', () => {
