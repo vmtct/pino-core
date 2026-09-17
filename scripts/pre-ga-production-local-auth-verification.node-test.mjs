@@ -91,6 +91,7 @@ test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay
   assert.ok((workflow.match(/\.state=="open" and \.user\.login=="vmtct"/g) ?? []).length >= 3);
   assert.ok((workflow.match(/Current production data is disposable\/mock\./g) ?? []).length >= 3);
   assert.match(workflow, /\.path=="\.github\/workflows\/pre-ga-production-reset\.yml"/);
+  assert.match(workflow, /\.repository\.full_name=="vmtct\/pino-core"/);
   assert.doesNotMatch(workflow, /\.name=="PRE_GA Production Reset"/);
   assert.match(workflow, /reset_display=.*display_title/);
   assert.match(workflow, /PRE_GA production reset #\(\[1-9\]\[0-9\]\*\) @/);

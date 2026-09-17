@@ -95,7 +95,7 @@ jobs:
           echo "evaluator_deployment=$(jq -r '.deployment' <<<"$evaluator_authority")" >> "$GITHUB_OUTPUT"
           bash scripts/assert-canonical-release-authority.sh vmtct/pino-web production-release.yml "$web_release_run" "$web_release_issue" "${web_sha,,}" "${web_deployment,,}" "[GPT] Web production release" WEB_PRODUCTION_RELEASE "Web production release #" || reject "Web canonical release authority is stale, superseded, or non-terminal."
           reset="$(gh api "/repos/vmtct/pino-core/actions/runs/${reset_run}")" || reject "Cannot read governed production reset run."
-          jq -e --arg sha "${core_sha,,}" '.conclusion=="success" and .status=="completed" and .run_attempt==1 and .head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/pre-ga-production-reset.yml"' <<<"$reset" >/dev/null || reject "Reset run is not the trusted successful exact-Core-SHA canonical PRE_GA reset workflow."
+          jq -e --arg sha "${core_sha,,}" '.repository.full_name=="vmtct/pino-core" and .conclusion=="success" and .status=="completed" and .run_attempt==1 and .head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/pre-ga-production-reset.yml"' <<<"$reset" >/dev/null || reject "Reset run is not the trusted successful exact-Core-SHA canonical PRE_GA reset workflow."
           reset_display="$(jq -r '.display_title // empty' <<<"$reset")"
           reset_issue_number="$(sed -nE "s/^PRE_GA production reset #([1-9][0-9]*) @ ${core_sha,,}$/\1/p" <<<"$reset_display")"
           [ -n "$reset_issue_number" ] || reject "Reset run is not bound to one canonical reset issue."
