@@ -18,3 +18,27 @@ test('candidate binding mismatch blocks CI audit PR and freshness evidence',()=>
 test('main and merge-base binding mismatch fails closed',()=>{const r=evaluateMergeReadiness({...green,audit:{...green.audit,mainSha:'old',mergeBaseSha:'oldbase'},pr:{...green.pr,baseSha:'old'},freshness:{...green.freshness,targetMainSha:'old',mergeBaseSha:'oldbase'}});assert.equal(r.mergeAllowed,false);for(const reason of ['AUDIT_MAIN_BINDING_MISMATCH','AUDIT_MERGE_BASE_BINDING_MISMATCH','PR_BASE_BINDING_MISMATCH','FRESHNESS_MAIN_BINDING_MISMATCH','FRESHNESS_MERGE_BASE_BINDING_MISMATCH']) assert.ok(r.reasons.includes(reason));});
 test('untrusted or stale audit fails closed',()=>{const r=evaluateMergeReadiness({...green,audit:{...green.audit,contextTrusted:false,staleReasons:['MAIN_MOVED']}});assert.equal(r.mergeAllowed,false);assert.ok(r.reasons.includes('AUDIT_CONTEXT_NOT_TRUSTED'));assert.ok(r.reasons.includes('AUDIT_STALE'));});
 test('expected-head mismatch and nonmergeable PR block readiness',()=>{const r=evaluateMergeReadiness({...green,expectedHeadSha:'moved',pr:{...green.pr,mergeable:false}});assert.equal(r.mergeAllowed,false);assert.ok(r.reasons.includes('EXPECTED_HEAD_SHA_MISMATCH'));assert.ok(r.reasons.includes('PR_NOT_MERGEABLE'));});
+
+
+test('projection exposes one Production-owned gate summary',()=>{
+  const r=evaluateMergeReadiness(green);
+  assert.equal(r.schemaVersion,'PLT_MERGE_READINESS_V1');
+  assert.equal(r.decisionAuthority,'PRODUCTION');
+  assert.equal(r.evaluator,'PLT-MERGE');
+  assert.deepEqual(r.candidate,{candidateSha:'abc',targetMainSha:'main',mergeBaseSha:'base',expectedHeadSha:'abc'});
+  assert.deepEqual(Object.fromEntries(Object.entries(r.gates).map(([gate,value])=>[gate,value.status])),{
+    identity:'PASS',ci:'PASS',audit:'PASS',pr:'PASS',freshness:'PASS'
+  });
+  assert.deepEqual(r.blockers,[]);
+});
+
+test('projection maps blockers to their owning gate without re-judging evidence',()=>{
+  const r=evaluateMergeReadiness({...green,expectedHeadSha:'moved',audit:{...green.audit,p1:2}});
+  assert.equal(r.state,'DEV_HANDOFF_READY');
+  assert.deepEqual(r.gates.identity,{status:'BLOCKED',blockers:['EXPECTED_HEAD_SHA_MISMATCH']});
+  assert.deepEqual(r.gates.audit,{status:'BLOCKED',blockers:['P1_BLOCKING']});
+  assert.deepEqual(r.blockers,[
+    {code:'EXPECTED_HEAD_SHA_MISMATCH',gate:'identity'},
+    {code:'P1_BLOCKING',gate:'audit'}
+  ]);
+});
