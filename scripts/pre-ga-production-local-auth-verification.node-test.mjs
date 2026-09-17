@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 
 const workflow = readFileSync(new URL('../.github/workflows/pre-ga-production-local-auth-verification.yml', import.meta.url), 'utf8');
 const verifier = readFileSync(new URL('./pre-ga-production-verifier-worker.mjs', import.meta.url), 'utf8');
@@ -9,6 +12,30 @@ const retired = readFileSync(new URL('../.github/workflows/prod-e4-staff-first-l
 const watchdog = readFileSync(new URL('../.github/workflows/pre-ga-recovery-watchdog.yml', import.meta.url), 'utf8');
 const releaseAuthority = readFileSync(new URL('./assert-canonical-release-authority.sh', import.meta.url), 'utf8');
 const crossRepoFence = readFileSync(new URL('./assert-no-team-production-mutation.sh', import.meta.url), 'utf8');
+
+const releaseAuthorityPath = fileURLToPath(new URL('./assert-canonical-release-authority.sh', import.meta.url));
+
+function authorityRun(selectedRun, workflowRuns) {
+  const issueBody = 'immutable approval';
+  const issue = { state: 'open', user: { login: 'vmtct' }, title: '[GPT] Core production release', body: issueBody };
+  const authHash = createHash('sha256').update(issueBody).digest('hex');
+  const comments = [[{ user: { login: 'github-actions[bot]' }, created_at: '2026-09-17T00:00:00Z', body: `CORE_PRODUCTION_RELEASE: **PASS**\n- Core source: ${selectedRun.head_sha}\n- Deployment ID: dep\n- Workflow run: ${selectedRun.id}\n- Workflow attempt: 1\n- Authorization body hash: ${authHash}` }]];
+  const mock = String.raw`gh() {
+    case "$*" in
+      *"/comments"*) printf '%s' "$MOCK_COMMENTS" ;;
+      *"/actions/workflows/"*) printf '%s' "$MOCK_PAGES" ;;
+      *"/actions/runs/"*) printf '%s' "$MOCK_RUN" ;;
+      *"/issues/"*) printf '%s' "$MOCK_ISSUE" ;;
+      *) return 99 ;;
+    esac
+  }
+  export -f gh
+  bash "$@"`;
+  return spawnSync('bash', ['-c', mock, 'authority-test', releaseAuthorityPath, 'vmtct/pino-core', 'core-production-release.yml', String(selectedRun.id), '746', selectedRun.head_sha, 'dep', issue.title, 'CORE_PRODUCTION_RELEASE', 'Core production release #'], {
+    encoding: 'utf8',
+    env: { ...process.env, MOCK_RUN: JSON.stringify(selectedRun), MOCK_PAGES: JSON.stringify([{ workflow_runs: workflowRuns }]), MOCK_ISSUE: JSON.stringify(issue), MOCK_COMMENTS: JSON.stringify(comments) },
+  });
+}
 
 test('PRE_GA verifier is lifecycle, reset, exact-head and exact-serving fenced', () => {
   for (const token of [
@@ -107,4 +134,22 @@ test('terminal verifier requires exact canonical releases and supersedes older a
   assert.match(releaseAuthority, /Selected .* run is superseded|superseded by a newer same-SHA attempt/);
   assert.match(releaseAuthority, /Deployment ID:/);
   assert.ok(releaseAuthority.includes(String.raw`gsub("\\\\n"; "\n")`));
+});
+test('release authority selector ignores only skipped newer runs', () => {
+  const sha = 'a'.repeat(40);
+  const baseRun = { id: 1, head_sha: sha, path: '.github/workflows/core-production-release.yml', event: 'issues', run_attempt: 1, status: 'completed', conclusion: 'success', actor: { login: 'vmtct' }, triggering_actor: { login: 'vmtct' }, display_title: `Core production release #746 @ ${sha}`, created_at: '2026-09-17T00:00:00Z', updated_at: '2026-09-17T00:00:00Z' };
+  const skipped = { ...baseRun, id: 2, conclusion: 'skipped', display_title: `Core production release #751 @ ${sha}`, created_at: '2026-09-17T01:00:00Z', updated_at: '2026-09-17T01:00:00Z' };
+  assert.equal(authorityRun(baseRun, [baseRun, skipped]).status, 0, 'newer skipped issue event must not supersede canonical release');
+  for (const conclusion of [null, 'failure', 'cancelled', 'timed_out', 'action_required', 'stale', 'success', 'neutral', 'startup_failure']) {
+    const newer = { ...baseRun, id: 3, status: conclusion === null ? 'in_progress' : 'completed', conclusion, display_title: `Core production release #752 @ ${sha}`, created_at: '2026-09-17T02:00:00Z', updated_at: '2026-09-17T02:00:00Z' };
+    assert.notEqual(authorityRun(baseRun, [baseRun, newer]).status, 0, `newer ${conclusion ?? 'in_progress'} run must supersede`);
+  }
+  assert.notEqual(authorityRun(skipped, [skipped]).status, 0, 'selected skipped run must never satisfy canonical authority');
+});
+
+test('PRE_GA verifier checks out exact event source before repository authority scripts', () => {
+  const checkout = workflow.indexOf('- name: Check out event-pinned Core verification source');
+  const firstAuthority = workflow.indexOf('bash scripts/assert-canonical-release-authority.sh');
+  assert.ok(checkout >= 0 && checkout < firstAuthority, 'event-pinned checkout must precede repository helper execution');
+  assert.match(workflow, /GITHUB_SHA,,.*core_sha,,.*Verifier workflow source SHA does not match requested Core SHA/);
 });
