@@ -4,7 +4,7 @@ repo="${1:?repo}"; workflow="${2:?workflow}"; run_id="${3:?run}"; issue_number="
 run="$(gh api "/repos/${repo}/actions/runs/${run_id}")"
 jq -e --arg sha "$sha" --arg path ".github/workflows/${workflow}" '.head_sha==$sha and .path==$path and .event=="issues" and .run_attempt==1 and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct"' <<<"$run" >/dev/null
 pages="$(gh api --paginate --slurp "/repos/${repo}/actions/workflows/${workflow}/runs?event=issues&per_page=100")"
-latest="$(jq -r --arg sha "$sha" --arg prefix "$display_prefix" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and ((.display_title // "") | startswith($prefix)) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$pages")"
+latest="$(jq -r --arg sha "$sha" --arg prefix "$display_prefix" '[.[]?.workflow_runs[]? | select(.head_sha==$sha and .event=="issues" and .actor.login=="vmtct" and .conclusion!="skipped" and ((.display_title // "") | startswith($prefix)) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | .id // empty' <<<"$pages")"
 [ "$latest" = "$run_id" ] || { echo "Selected ${prefix} run is superseded by a newer same-SHA attempt" >&2; exit 1; }
 issue="$(gh api "/repos/${repo}/issues/${issue_number}")"
 jq -e --arg title "$title" '.state=="open" and .user.login=="vmtct" and .title==$title' <<<"$issue" >/dev/null

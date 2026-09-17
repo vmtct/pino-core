@@ -103,6 +103,7 @@ test('terminal verifier requires exact canonical releases and supersedes older a
   assert.match(workflow, /Verifier run was superseded by a newer same-SHA attempt/);
   assert.match(workflow, /Verifier run: \$\{GITHUB_RUN_ID\}/);
   assert.match(releaseAuthority, /run_attempt==1/);
+  assert.match(releaseAuthority, /\.conclusion!=\"skipped\"/);
   assert.match(releaseAuthority, /Selected .* run is superseded|superseded by a newer same-SHA attempt/);
   assert.match(releaseAuthority, /Deployment ID:/);
   assert.ok(releaseAuthority.includes(String.raw`gsub("\\\\n"; "\n")`));
