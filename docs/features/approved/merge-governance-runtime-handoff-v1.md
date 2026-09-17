@@ -53,6 +53,9 @@ NOT_APPLICABLE: no staff-facing UI/navigation is introduced by this runtime hand
 ## Errors and observability
 Missing/malformed evidence, audit HOLD/P0/P1, stale authority, drift, conflict, non-mergeable PR, or connector failure must fail closed with explicit reason codes.
 
+### Shadow evidence invalidation graph
+A read-only shadow evaluator may materialize evidence dependency status as `VALID`, `STALE`, `UNKNOWN`, or `ABSENT` under the Production Playbook `TRANSITIVE_EVIDENCE_INVALIDATION` invariant. It does not create `MERGE_READY`, invalidate canonical RC evidence, trigger reruns, or mutate repository/provider state. Missing bindings, missing upstream evidence, and dependency cycles fail closed as non-consumable shadow evidence. Promotion from shadow observation to canonical freshness consumption requires a separate Production authority transition.
+
 ## Required tests
 Unit tests for complete PASS, missing/malformed P0/P1, audit findings, head drift, stale freshness, and non-mergeable PR; integration tests for pre-mutation freshness, expected-head rejection, and the two-concurrent-PR target-main race where the second mutation must fail/revalidate after the first advances main.
 
