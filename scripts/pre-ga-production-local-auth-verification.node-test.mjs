@@ -39,7 +39,7 @@ function authorityRun(selectedRun, workflowRuns, issueBody = 'immutable approval
 
 test('PRE_GA verifier is lifecycle, reset, exact-head and exact-serving fenced', () => {
   for (const token of [
-    '/issues/600', 'PRE_GA_RESETTABLE', 'PRE_GA Production Reset',
+    '/issues/600', 'PRE_GA_RESETTABLE', 'PRE_GA production reset #',
     'CORE_DEPLOYMENT_ID', 'TEAM_DEPLOYMENT_ID', 'WEB_DEPLOYMENT_ID',
     'Core main changed during verification', 'Team main changed during verification',
     'Web main changed during verification', 'pino-core-production',
@@ -91,6 +91,8 @@ test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay
   assert.ok((workflow.match(/\.state=="open" and \.user\.login=="vmtct"/g) ?? []).length >= 3);
   assert.ok((workflow.match(/Current production data is disposable\/mock\./g) ?? []).length >= 3);
   assert.match(workflow, /\.path=="\.github\/workflows\/pre-ga-production-reset\.yml"/);
+  assert.match(workflow, /\.repository\.full_name=="vmtct\/pino-core"/);
+  assert.doesNotMatch(workflow, /\.name=="PRE_GA Production Reset"/);
   assert.match(workflow, /reset_jobs=/);
   assert.match(workflow, /\.name=="reset" and \.status=="completed" and \.conclusion=="success"/);
   assert.match(workflow, /\.run_attempt==1/);
