@@ -15,6 +15,5 @@ jq -e --arg p "$prefix" --arg sha "$sha" --arg dep "$deployment_id" --arg run "$
 terminal_body="$(jq -r '.body | gsub("\\\\n"; "\n")' <<<"$terminal")"
 auth_hash="$(sed -nE 's/^- Authorization body hash:[[:space:]]*([0-9a-f]{64})[[:space:]]*$/\1/p' <<<"$terminal_body")"
 [[ "$auth_hash" =~ ^[0-9a-f]{64}$ ]] || { echo "Terminal release receipt lacks exact authorization body hash" >&2; exit 1; }
-live_body="$(jq -r '.body // ""' <<<"$issue")"
-live_hash="$(printf '%s' "$live_body" | sha256sum | cut -d' ' -f1)"
+live_hash="$(jq -j '.body // ""' <<<"$issue" | sha256sum | cut -d' ' -f1)"
 [ "$live_hash" = "$auth_hash" ] || { echo "Selected release authorization body changed after PASS" >&2; exit 1; }

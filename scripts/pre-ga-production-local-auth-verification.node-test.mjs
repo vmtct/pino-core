@@ -15,10 +15,9 @@ const crossRepoFence = readFileSync(new URL('./assert-no-team-production-mutatio
 
 const releaseAuthorityPath = fileURLToPath(new URL('./assert-canonical-release-authority.sh', import.meta.url));
 
-function authorityRun(selectedRun, workflowRuns) {
-  const issueBody = 'immutable approval';
+function authorityRun(selectedRun, workflowRuns, issueBody = 'immutable approval', authorizedIssueBody = issueBody) {
   const issue = { state: 'open', user: { login: 'vmtct' }, title: '[GPT] Core production release', body: issueBody };
-  const authHash = createHash('sha256').update(issueBody).digest('hex');
+  const authHash = createHash('sha256').update(authorizedIssueBody).digest('hex');
   const comments = [[{ user: { login: 'github-actions[bot]' }, created_at: '2026-09-17T00:00:00Z', body: `CORE_PRODUCTION_RELEASE: **PASS**\n- Core source: ${selectedRun.head_sha}\n- Deployment ID: dep\n- Workflow run: ${selectedRun.id}\n- Workflow attempt: 1\n- Authorization body hash: ${authHash}` }]];
   const mock = String.raw`gh() {
     case "$*" in
@@ -145,6 +144,15 @@ test('release authority selector ignores only skipped newer runs', () => {
     assert.notEqual(authorityRun(baseRun, [baseRun, newer]).status, 0, `newer ${conclusion ?? 'in_progress'} run must supersede`);
   }
   assert.notEqual(authorityRun(skipped, [skipped]).status, 0, 'selected skipped run must never satisfy canonical authority');
+});
+
+test('release authority body hash preserves exact trailing-newline bytes', () => {
+  const sha = 'b'.repeat(40);
+  const run = { id: 4, head_sha: sha, path: '.github/workflows/core-production-release.yml', event: 'issues', run_attempt: 1, status: 'completed', conclusion: 'success', actor: { login: 'vmtct' }, triggering_actor: { login: 'vmtct' }, display_title: `Core production release #746 @ ${sha}`, created_at: '2026-09-17T03:00:00Z', updated_at: '2026-09-17T03:00:00Z' };
+  assert.equal(authorityRun(run, [run], 'immutable approval\n', 'immutable approval\n').status, 0, 'unchanged newline-terminated authorization must remain valid');
+  assert.notEqual(authorityRun(run, [run], 'immutable approval\n', 'immutable approval').status, 0, 'appending one newline after PASS must invalidate authority');
+  assert.notEqual(authorityRun(run, [run], 'immutable approval\n\n', 'immutable approval').status, 0, 'appending multiple newlines after PASS must invalidate authority');
+  assert.notEqual(authorityRun(run, [run], 'immutable approval', 'immutable approval\n').status, 0, 'removing a trailing newline after PASS must invalidate authority');
 });
 
 test('PRE_GA verifier checks out exact event source before repository authority scripts', () => {
