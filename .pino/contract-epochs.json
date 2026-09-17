@@ -107,6 +107,26 @@
         },
         {
           "repo": "pino-core",
+          "prefix": "docs/delivery-state-shadow-v1.md"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/delivery-state.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/delivery-state.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/evidence-invalidation-graph.mjs"
+        },
+        {
+          "repo": "pino-core",
+          "prefix": "scripts/lib/evidence-invalidation-graph.mjs"
+        },
+        {
+          "repo": "pino-core",
           "prefix": "scripts/independent-pre-main-audit.mjs"
         },
         {

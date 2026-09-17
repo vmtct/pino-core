@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { evaluateDeliveryState } from './lib/delivery-state.mjs';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { evaluateDeliveryState, resolveCanonicalReleaseContext } from './lib/delivery-state.mjs';
+
+const riskPolicy = JSON.parse(
+  readFileSync(resolve(import.meta.dirname, '../docs/release-risk-policy.json'), 'utf8')
+);
+const featureRegistry = JSON.parse(
+  readFileSync(resolve(import.meta.dirname, '../docs/features/feature-registry.json'), 'utf8')
+);
 
 const greenMerge = {
   candidateSha: 'abc',
@@ -89,13 +98,7 @@ function classAInput(overrides = {}) {
     merge: structuredClone(greenMerge),
     release: {
       riskClass: 'A',
-      requiredEvidence: [
-        'EXACT_ARTIFACT',
-        'CI_PASS',
-        'SPEC_CODE_TEST_REVIEW',
-        'PRODUCTION_ROLLBACK_READY',
-        'PRODUCTION_SMOKE'
-      ],
+      riskPolicy: structuredClone(riskPolicy),
       evidence: structuredClone(evidence)
     },
     ...overrides
@@ -170,15 +173,6 @@ test('artifact movement invalidates exact artifact and release authorization', (
 test('Class C required staging evidence fails closed when absent', () => {
   const input = classAInput();
   input.release.riskClass = 'C';
-  input.release.requiredEvidence = [
-    'EXACT_ARTIFACT',
-    'CI_PASS',
-    'SPEC_CODE_TEST_REVIEW',
-    'FULL_STAGING_E2E',    'PRODUCTION_PREFLIGHT',
-    'CONTROLLED_PROMOTION',
-    'PRODUCTION_ROLLBACK_READY',
-    'PRODUCTION_SMOKE'
-  ];
   const report = evaluateDeliveryState(input);
   assert.equal(report.release.readyCandidate, false);
   assert.ok(report.release.readinessBlockers.includes(
@@ -187,6 +181,44 @@ test('Class C required staging evidence fails closed when absent', () => {
   assert.ok(report.release.readinessBlockers.includes(
     'REQUIRED_PRE_RELEASE_EVIDENCE_NOT_VALID:PRODUCTION_PREFLIGHT'
   ));
+});
+
+test('caller cannot weaken canonical Class C evidence requirements', () => {
+  const input = classAInput();
+  input.release.riskClass = 'C';
+  input.release.requiredEvidence = [];
+  const report = evaluateDeliveryState(input);
+  assert.ok(report.release.requiredEvidence.includes('FULL_STAGING_E2E'));
+  assert.ok(report.release.requiredEvidence.includes('PRODUCTION_PREFLIGHT'));
+  assert.equal(report.release.readyCandidate, false);
+});
+
+test('malformed release risk policy fails closed before projection', () => {
+  const input = classAInput();
+  input.release.riskPolicy.defaultRiskClass = 'A';
+  assert.throws(() => evaluateDeliveryState(input), /RELEASE_RISK_POLICY_INVALID/);
+});
+
+test('canonical release context derives Class C from registry without caller risk authority', () => {
+  const canonical = resolveCanonicalReleaseContext({
+    featureCode: 'WFM-ONB',
+    registry: featureRegistry,
+    riskPolicy
+  });
+  assert.equal(canonical.riskClass, 'C');
+  assert.equal(canonical.classificationSource, 'EXPLICIT');
+  const report = evaluateDeliveryState({
+    ...classAInput(),
+    release: {
+      ...classAInput().release,
+      riskClass: 'A',
+      requiredEvidence: [],
+      ...canonical
+    }
+  });
+  assert.equal(report.release.riskClass, 'C');
+  assert.ok(report.release.requiredEvidence.includes('FULL_STAGING_E2E'));
+  assert.ok(report.release.requiredEvidence.includes('PRODUCTION_PREFLIGHT'));
 });
 
 test('invalid or missing risk class never becomes release-ready', () => {

@@ -6,7 +6,7 @@ Date: 2026-09-17
 
 ## Purpose
 
-`DELIVERY_STATE` is a single read-only projection for the evidence that currently spans PLT-MERGE and PLT-RELEASE.
+`DELIVERY_STATE` is a single read-only projection for delivery evidence that previously accumulated across merge/release governance wrappers.
 It exists to remove repeated narrative reconstruction without creating a new governance authority.
 
 During this shadow phase:
@@ -15,7 +15,7 @@ During this shadow phase:
 - the evaluator emits only `*_CANDIDATE` states;
 - the evaluator performs no Git, GitHub, Cloudflare, D1, browser, or production mutation;
 - existing merge and release paths remain active until an explicit cutover;
-- no new feature or workflow dependency should be added to PLT-ENTRY, PLT-CARE, PLT-MERGE, or PLT-RELEASE.
+- no new feature or workflow dependency should be added to PLT-ENTRY, PLT-CARE, or PLT-RELEASE; PLT-MERGE is already retired from the canonical path.
 
 ## Migration freeze
 
@@ -23,7 +23,7 @@ The four governance features are frozen for dependency growth while collapse is 
 
 - `PLT-ENTRY` — keep current compatibility behavior; target role is repository inspection/resume utility;
 - `PLT-CARE` — keep current compatibility behavior; target disposition is retirement;
-- `PLT-MERGE` — keep current merge invariants; target role is deterministic merge projection/helper;
+- `PLT-MERGE` — already retired as an active gate; existing deterministic checks may be reused only as internal helper code, never as a restored authority/projection layer;
 - `PLT-RELEASE` — keep current release invariants; target role is deterministic release projection/helper.
 
 Freeze does not retire or bypass any current safety requirement.
@@ -51,7 +51,7 @@ The projection is evidence, never an authorization receipt.
 
 ## Merge projection
 
-The evaluator reuses the existing exact-candidate merge-readiness evaluator.
+For shadow parity only, the evaluator reuses existing deterministic exact-candidate merge checks. This does not reactivate PLT-MERGE; the canonical merge gate remains Production/RC under Playbook section AA.
 It preserves candidate SHA, target-main SHA, merge-base, exact-head CI, independent audit, PR state, freshness, and expected-head checks.
 
 A positive result is `MERGE_READY_CANDIDATE` only.
@@ -66,6 +66,8 @@ Release readiness is split from release completion.
 - valid merged-composition evidence;
 - explicit release-authorization evidence bound to the intended artifact;
 - every risk-policy evidence item required before production mutation.
+
+The canonical CLI resolves `release.featureCode` through `docs/features/feature-registry.json`, derives the effective risk class from `docs/release-risk-policy.json`, and injects that validated policy into the evaluator. Caller-supplied `riskClass` or `requiredEvidence` is non-authoritative and cannot weaken the canonical Class A/B/C path.
 
 `RELEASE_COMPLETE_CANDIDATE` additionally requires promotion evidence and production smoke evidence.
 This prevents post-release verification from being incorrectly treated as a prerequisite for pre-release authorization.

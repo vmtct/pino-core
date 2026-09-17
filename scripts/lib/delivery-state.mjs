@@ -1,5 +1,6 @@
 import { evaluateMergeReadiness } from './merge-governance.mjs';
 import { evaluateEvidenceGraph, isEvidenceConsumable } from './evidence-invalidation-graph.mjs';
+import { resolveReleasePlan, validateFeatureReleasePolicy, validateReleaseRiskPolicy } from './release-risk.mjs';
 
 const RISK_CLASSES = new Set(['A', 'B', 'C']);
 const POST_RELEASE_EVIDENCE = new Set(['CONTROLLED_PROMOTION', 'PRODUCTION_SMOKE']);
@@ -15,6 +16,40 @@ function uniqueStrings(values, field) {
   return [...values];
 }
 
+function canonicalRequiredEvidence(policy, riskClass) {
+  const policyErrors = validateReleaseRiskPolicy(policy);
+  if (policyErrors.length > 0) {
+    throw new TypeError(`RELEASE_RISK_POLICY_INVALID:${policyErrors.join('|')}`);
+  }
+  if (!RISK_CLASSES.has(riskClass)) return [];
+  return uniqueStrings(policy.classes[riskClass].requiredEvidence, 'REQUIRED_EVIDENCE');
+}
+
+export function resolveCanonicalReleaseContext({featureCode, registry, riskPolicy}) {
+  const policyErrors = validateReleaseRiskPolicy(riskPolicy);
+  if (policyErrors.length > 0) {
+    throw new TypeError(`RELEASE_RISK_POLICY_INVALID:${policyErrors.join('|')}`);
+  }
+  if (!nonEmpty(featureCode)) throw new TypeError('DELIVERY_STATE_RELEASE_FEATURE_CODE_MISSING');
+  if (!Array.isArray(registry?.features)) throw new TypeError('DELIVERY_STATE_FEATURE_REGISTRY_INVALID');
+
+  const feature = registry.features.find((row) => row.featureCode === featureCode);
+  if (!feature) throw new TypeError(`DELIVERY_STATE_RELEASE_FEATURE_UNKNOWN:${featureCode}`);
+
+  const featurePolicyErrors = validateFeatureReleasePolicy(feature, riskPolicy);
+  if (featurePolicyErrors.length > 0) {
+    throw new TypeError(`DELIVERY_STATE_FEATURE_RELEASE_POLICY_INVALID:${featurePolicyErrors.join('|')}`);
+  }
+  const releasePlan = resolveReleasePlan(feature, riskPolicy);
+  return {
+    featureCode: feature.featureCode,
+    featureId: feature.featureId,
+    riskClass: releasePlan.riskClass,
+    classificationSource: releasePlan.classificationSource,
+    riskPolicy
+  };
+}
+
 function evidenceBlockers(graph, evidenceIds, prefix) {
   return evidenceIds.flatMap((id) =>
     isEvidenceConsumable(graph, id) ? [] : [`${prefix}:${id}`]
@@ -26,8 +61,8 @@ export function evaluateDeliveryState(input) {
   if (!nonEmpty(input.epoch)) throw new TypeError('DELIVERY_STATE_EPOCH_MISSING');
 
   const release = input.release ?? {};
-  const requiredEvidence = uniqueStrings(release.requiredEvidence ?? [], 'REQUIRED_EVIDENCE');
   const riskClass = release.riskClass ?? null;
+  const requiredEvidence = canonicalRequiredEvidence(release.riskPolicy, riskClass);
   const authorizationEvidenceId = release.authorizationEvidenceId ?? 'RELEASE_AUTHORIZATION';
   const mergedCompositionEvidenceId = release.mergedCompositionEvidenceId ?? 'MERGED_COMPOSITION';
   const promotionEvidenceId = release.promotionEvidenceId ?? 'CONTROLLED_PROMOTION';
@@ -89,7 +124,11 @@ export function evaluateDeliveryState(input) {
       readyCandidate: mergeReadyCandidate
     },
     release: {
+      featureCode: release.featureCode ?? null,
+      featureId: release.featureId ?? null,
       riskClass,
+      classificationSource: release.classificationSource ?? null,
+      riskPolicyAuthority: release.riskPolicy?.authority ?? null,
       requiredEvidence,
       preReleaseEvidence,
       postReleaseEvidence,
