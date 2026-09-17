@@ -19,7 +19,7 @@ During this shadow phase:
 
 ## Migration freeze
 
-The four governance features are frozen for dependency growth while collapse is evaluated:
+The legacy governance wrappers are being collapsed under these dispositions:
 
 - `PLT-ENTRY` — keep current compatibility behavior; target role is repository inspection/resume utility;
 - `PLT-CARE` — keep current compatibility behavior; target disposition is retirement;
@@ -37,9 +37,10 @@ DELIVERY_STATE
 version: 1
 mode: SHADOW_READ_ONLY
 authority: PRODUCTION_RC_ONLY
-stageCandidate: BLOCKED | MERGE_READY_CANDIDATE | RELEASE_READY_CANDIDATE | RELEASE_COMPLETE_CANDIDATE
+stageCandidate: EVIDENCE_ONLY | RELEASE_READY_CANDIDATE | RELEASE_COMPLETE_CANDIDATE
 
-merge.readyCandidate
+merge.evaluated: false
+merge.authority: PRODUCTION_MERGE_GATE
 release.readyCandidate
 release.completeCandidate
 release.readinessBlockers[]
@@ -51,11 +52,9 @@ The projection is evidence, never an authorization receipt.
 
 ## Merge projection
 
-For shadow parity only, the evaluator reuses existing deterministic exact-candidate merge checks. This does not reactivate PLT-MERGE; the canonical merge gate remains Production/RC under Playbook section AA.
-It preserves candidate SHA, target-main SHA, merge-base, exact-head CI, independent audit, PR state, freshness, and expected-head checks.
+`DELIVERY_STATE` does not calculate merge readiness. It carries only bounded merge identity context (candidate, target main, merge base) for observability and evidence provenance.
 
-A positive result is `MERGE_READY_CANDIDATE` only.
-Actual merge mutation still requires current Production authority plus late exact-head / target-main revalidation and the existing CAS or serialization protection.
+Canonical `MERGE_READY` is evaluated directly by Production/RC under Playbook section AA using current CI, independent review, PR state, freshness, blockers, and late exact-head/CAS safeguards. No `MERGE_READY_CANDIDATE` is emitted by this shadow evaluator.
 ## Release projection
 
 Release readiness is split from release completion.
@@ -91,7 +90,7 @@ Cutover must not occur merely because the new evaluator exists.
 For representative delivery states, compare old-path conclusions with `DELIVERY_STATE` and prove:
 
 1. every old blocking invariant is represented;
-2. no new projection can authorize mutation;
+2. no new projection can authorize mutation and no retired PLT-MERGE readiness projection is recreated;
 3. exact-head / main / artifact / provider movement invalidates only materially dependent evidence;
 4. release risk Class A/B/C requirements remain fail-closed;
 5. explicit production authorization remains mandatory;

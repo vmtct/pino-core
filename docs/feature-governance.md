@@ -18,7 +18,7 @@ Human-readable feature specs remain semantic authority. `docs/features/feature-r
 
 ## Governance-collapse shadow freeze — 2026-09-17
 
-While `docs/delivery-state-shadow-v1.md` is in shadow, PLT-ENTRY, PLT-CARE, PLT-MERGE, and PLT-RELEASE are frozen for new dependency growth. Existing safety requirements remain active until explicit cutover. The shadow evaluator is read-only evidence aggregation and grants no implementation, merge, release, or production authority.
+While `docs/delivery-state-shadow-v1.md` is in shadow, PLT-ENTRY, PLT-CARE, and PLT-RELEASE are frozen for new dependency growth; PLT-MERGE is already retired from the canonical path. Existing safety requirements remain active until explicit cutover. The shadow evaluator is read-only evidence aggregation and grants no implementation, merge, release, or production authority.
 
 ## Canonical lifecycle
 

@@ -113,7 +113,8 @@ test('shadow delivery state can be release-ready before promotion and smoke', ()
   const report = evaluateDeliveryState(classAInput());
   assert.equal(report.mode, 'SHADOW_READ_ONLY');
   assert.equal(report.authority, 'PRODUCTION_RC_ONLY');
-  assert.equal(report.merge.readyCandidate, true);
+  assert.equal(report.merge.evaluated, false);
+  assert.equal(report.merge.authority, 'PRODUCTION_MERGE_GATE');
   assert.equal(report.release.readyCandidate, true);
   assert.equal(report.release.completeCandidate, false);
   assert.equal(report.stageCandidate, 'RELEASE_READY_CANDIDATE');
@@ -123,6 +124,16 @@ test('shadow delivery state can be release-ready before promotion and smoke', ()
   assert.ok(report.release.completionBlockers.includes(
     'REQUIRED_POST_RELEASE_EVIDENCE_NOT_VALID:PRODUCTION_SMOKE'
   ));
+});
+
+test('legacy merge evidence never recreates a merge-ready projection', () => {
+  const input = classAInput();
+  input.release.evidence = input.release.evidence.filter((record) => record.id !== 'RELEASE_AUTHORIZATION');
+  const report = evaluateDeliveryState(input);
+  assert.equal(report.merge.evaluated, false);
+  assert.equal(report.merge.authority, 'PRODUCTION_MERGE_GATE');
+  assert.equal(report.stageCandidate, 'EVIDENCE_ONLY');
+  assert.equal(Object.hasOwn(report.merge, 'readyCandidate'), false);
 });
 
 test('promotion plus production smoke yields release-complete candidate', () => {

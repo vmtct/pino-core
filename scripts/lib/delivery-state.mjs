@@ -1,4 +1,3 @@
-import { evaluateMergeReadiness } from './merge-governance.mjs';
 import { evaluateEvidenceGraph, isEvidenceConsumable } from './evidence-invalidation-graph.mjs';
 import { resolveReleasePlan, validateFeatureReleasePolicy, validateReleaseRiskPolicy } from './release-risk.mjs';
 
@@ -102,13 +101,11 @@ export function evaluateDeliveryState(input) {
     )
   ];
 
-  const merge = evaluateMergeReadiness(input.merge ?? {});
-  const mergeReadyCandidate = merge.mergeAllowed === true;
+  const mergeContext = input.merge ?? {};
   const releaseReadyCandidate = releaseReadinessBlockers.length === 0;
   const releaseCompleteCandidate = releaseCompletionBlockers.length === 0;
 
-  let stageCandidate = 'BLOCKED';
-  if (mergeReadyCandidate) stageCandidate = 'MERGE_READY_CANDIDATE';
+  let stageCandidate = 'EVIDENCE_ONLY';
   if (releaseReadyCandidate) stageCandidate = 'RELEASE_READY_CANDIDATE';
   if (releaseCompleteCandidate) stageCandidate = 'RELEASE_COMPLETE_CANDIDATE';
   return {
@@ -120,8 +117,11 @@ export function evaluateDeliveryState(input) {
     changedIdentities: structuredClone(graph.changedIdentities),
     stageCandidate,
     merge: {
-      ...merge,
-      readyCandidate: mergeReadyCandidate
+      evaluated: false,
+      authority: 'PRODUCTION_MERGE_GATE',
+      candidateSha: mergeContext.candidateSha ?? null,
+      targetMainSha: mergeContext.targetMainSha ?? null,
+      mergeBaseSha: mergeContext.mergeBaseSha ?? null
     },
     release: {
       featureCode: release.featureCode ?? null,
