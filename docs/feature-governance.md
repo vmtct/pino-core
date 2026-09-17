@@ -16,6 +16,10 @@ The governance gate does **not** add a workflow engine, approval engine, or gene
 
 Human-readable feature specs remain semantic authority. `docs/features/feature-registry.json` is the machine-readable **active** registry that lets CI, PINO Local, and coding agents verify that the required evidence exists and that statuses do not drift. Fully retired identities move to `docs/features/retired-feature-registry.json`; that ledger preserves historical traceability but is never delivery authority.
 
+## Governance-collapse shadow freeze — 2026-09-17
+
+While `docs/delivery-state-shadow-v1.md` is in shadow, PLT-ENTRY, PLT-CARE, PLT-MERGE, and PLT-RELEASE are frozen for new dependency growth. Existing safety requirements remain active until explicit cutover. The shadow evaluator is read-only evidence aggregation and grants no implementation, merge, release, or production authority.
+
 ## Canonical lifecycle
 
 ```text
