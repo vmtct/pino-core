@@ -66,9 +66,17 @@ One ArtChitect profile belongs to one exact parent SyllabusVersion and contains:
 - Published ArtChitect content is immutable with its parent published SyllabusVersion.
 - Path/framework/EV identity is inherited/resolved from canonical curriculum context and is not duplicated as mutable profile fields merely to drive the editor.
 - There is no generic Art lesson-block/timing schema in v1.
-- Worksheet assets remain Media references; this slice does not own bytes, R2 prefixes, ingestion, or generic Media lifecycle.
+- Worksheet assets remain Media references. PSP-SYL/F1-MEDIA-PICKER may invoke a bounded Core Media ingestion/library capability from BO, but Media remains the owner of bytes, R2 storage, canonical MediaAsset identity, and lifecycle; the Art profile never stores an R2 key.
 - A DRAFT may be incomplete, but publish requires at least one valid worksheet Media ref; consumers must never fabricate missing assets.
 - Publish never records learner progress, Attendance, Assessment, Achievement, Collection, or Session state.
+
+## Founder-authorized BO Media Picker continuation — 2026-09-05
+
+`PSP-SYL/F1-MEDIA-PICKER` completes authoring without changing profile authority. In BO, an authorized Manager may upload a worksheet or choose an already-canonical worksheet from a bounded Media Library. Upload returns only canonical `MediaAssetId` plus display metadata; browser and profile payloads never receive R2 bucket/object-key authority.
+
+The picker exposes only Core-valid worksheet candidates: `ready`, `PROTECTED_MEMBER`, and MIME `application/pdf`, `image/png`, `image/jpeg`, or `image/webp`. Image/PDF preview is resolved by canonical Media ID through the protected BO facade. Upload retries are idempotent, errors remain visible/retryable, and ordered worksheet references can be reordered or removed before profile save. Existing profile save/publish validation remains the final authority.
+
+This is a bounded authoring adapter, not a generic Media CMS. The BO surface may list only assets readable from the configured protected-member media store; absence from the picker does not change Media identity or historical profile truth.
 
 ## TOS published projection
 
@@ -131,14 +139,14 @@ COMPLETE at requirements level. Stable failures must cover incompatible Path, st
 - generic Syllabus identity/publication;
 - Little Piner A+B+C profile implementation;
 - Journey/EV definition ownership;
-- generic Media CMS or new R2 prefix contract;
+- generic/unbounded Media CMS or caller-visible R2 prefix contract;
 - Session scheduling/Attendance;
 - per-learner content copies;
 - multi-user realtime editing.
 
 ## Technical Readiness
 
-`APPROVED_NOT_IMPLEMENTATION_READY`. The ArtChitect content shape and foundation boundary are approved. Runtime handoff remains blocked until `PLT-SYLLABUS/F1-PROFILES` is locally integrated and the Art-specific payload/authoring/read adapters are frozen. `PSP-LP-SYL` remains the separate Little Piner owner.
+`IMPLEMENTING`. The ArtChitect profile runtime is locally integrated. Founder-authorized PSP-SYL/F1-MEDIA-PICKER now completes BO worksheet attachment by reusing Core Media authority under the bounded handoff `pino-house-syllabus-media-picker-runtime-handoff-v1.md`. `PSP-LP-SYL` remains the separate Little Piner owner.
 
 ## Related
 

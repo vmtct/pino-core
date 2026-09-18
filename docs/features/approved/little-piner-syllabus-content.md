@@ -70,6 +70,12 @@ The local authoring UI may query a folder-scoped Worksheet Library backed by R2/
 
 Publish requires every referenced worksheet asset to resolve as an allowed canonical Media asset. TOS may preview and print those published assets.
 
+### Founder-authorized Block B Media Picker continuation — 2026-09-05
+
+`PSP-SYL/F1-MEDIA-PICKER` lets an authorized BO Manager upload or choose Block B worksheets without manually pasting UUIDs. Upload uses canonical Core Media ingestion and returns `MediaAssetId`; the picker lists only Core-valid `ready` `PROTECTED_MEMBER` PDF/image candidates and resolves protected preview by Media ID through the BO facade. The UI may reorder/remove selected worksheets before save.
+
+Media remains identity/storage authority and raw R2 bucket/object keys, folder prefixes, or public URLs never become profile authority. Upload retry is idempotent and the existing A+B+C profile save/publish validation remains authoritative. Piano Block C continues to use the exact published PSP-PIANO Practice Page picker and is not reimplemented here.
+
 ### Block C — Piano Sheet relation
 
 Block C stores exactly one reference to an **exact published `PSP-PIANO` Practice Page**.
@@ -166,7 +172,7 @@ COMPLETE at product-contract level. Stable failures cover missing/stale parent D
 
 - separate Little Piner Art and Little Piner Piano content authorities;
 - generic rich-text CMS for all PINO domains;
-- Media upload/storage ownership;
+- generic/unbounded Media CMS or Media storage ownership;
 - Piano Practice Resource/Page authoring;
 - Session scheduling, Attendance, roster mutation, or print-tracking state;
 - learner-specific syllabus copies;
@@ -174,7 +180,7 @@ COMPLETE at product-contract level. Stable failures cover missing/stale parent D
 
 ## Technical Readiness
 
-`APPROVED_NOT_IMPLEMENTATION_READY`. Ownership and product semantics are Founder-approved, including the neutral `HOUSE_CURRICULUM / little-piner` mapping. `PLT-SYLLABUS/F1-PROFILES` is the approved platform continuation that will materialize the owner/mapping, profile-attachment lifecycle, and atomic publish substrate. This child handoff remains closed until F1 is locally integrated and the exact Little Piner payload/commands, Media/Practice adapters, Delivery/TOS projection contract, and composed tests are frozen.
+`IMPLEMENTING`. The A+B+C profile runtime and neutral owner mapping are locally integrated. Founder-authorized PSP-SYL/F1-MEDIA-PICKER now completes Block B authoring by reusing Core Media authority under `pino-house-syllabus-media-picker-runtime-handoff-v1.md`; Delivery/TOS consumer packets remain separate dependencies.
 
 A future handoff may split Core authoring/publish and TOS read projection into bounded packets while preserving this single owner and A+B+C contract.
 
