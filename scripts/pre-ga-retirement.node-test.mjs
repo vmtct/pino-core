@@ -20,3 +20,17 @@ test("PRE_GA workflows are retired and cannot mutate", () => {
     assert.match(text, /    if: \${{ false }} # PRE_GA_RETIREMENT/, file);
   }
 });
+
+const activeWorkflows = [
+  ".github/workflows/production-runtime-secret-bootstrap.yml",
+  ".github/workflows/open-studio-core-staging-deploy.yml",
+];
+
+test("active delivery workflows do not depend on retired PRE_GA lineage", () => {
+  for (const file of activeWorkflows) {
+    const text = readFileSync(new URL(file, root), "utf8");
+    assert.doesNotMatch(text, /pre-ga-(production-reset|staging-reset-rehearsal)\.yml/, file);
+    assert.doesNotMatch(text, /STAGING_RESET_RUN_ID/, file);
+    assert.doesNotMatch(text, /PRE_GA_(PRODUCTION_RESET|STAGING_RESET)/, file);
+  }
+});

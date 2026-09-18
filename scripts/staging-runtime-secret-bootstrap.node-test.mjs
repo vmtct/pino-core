@@ -217,7 +217,7 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /secrets\.STAGING_FOUNDER_RECOVERY_PASSWORD/);
   assert.match(workflow, /FOUNDER_BOOTSTRAP_ISSUE/);
   assert.match(workflow, /RUNTIME_SECRET_BOOTSTRAP_ISSUE/);
-  assert.match(workflow, /STAGING_RESET_RUN_ID/);
+  assert.doesNotMatch(workflow, /STAGING_RESET_RUN_ID/);
   assert.match(workflow, /TEAM_STAGING_RUN_ID/);
   assert.match(workflow, /TEAM_STAGING_RUN_ID is not a trusted successful first-attempt Team staging deploy run/);
   assert.match(workflow, /repos\/vmtct\/pino-team-os\/actions\/runs\/\$\{team_staging_run_id\}/);
@@ -229,11 +229,11 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /echo "team_expected_version=\$team_expected_version"/);
   assert.match(workflow, /Open Studio Core staging deploy #\{0\} @ \{1\}/);
   assert.match(workflow, /IGNORED Open Studio issue #\{0\} @ \{1\}/);
-  assert.match(workflow, /Open Studio runtime evidence is one-shot for a staging reset lineage/);
-  assert.match(workflow, /STAGING_RESET_RUN_ID is not a successful exact-SHA canonical reset run/);
-  assert.match(workflow, /This staging reset lineage already has an Open Studio runtime attempt/);
-  assert.match(workflow, /Founder bootstrap PASS must post-date STAGING_RESET_RUN_ID/);
-  assert.match(workflow, /Runtime-secret PASS must post-date STAGING_RESET_RUN_ID/);
+  assert.match(workflow, /Open Studio runtime evidence is one-shot and cannot be re-run/);
+  assert.doesNotMatch(workflow, /pre-ga-staging-reset-rehearsal\.yml/);
+  assert.doesNotMatch(workflow, /staging reset lineage/i);
+  assert.doesNotMatch(workflow, /Founder bootstrap PASS must post-date STAGING_RESET_RUN_ID/);
+  assert.doesNotMatch(workflow, /Runtime-secret PASS must post-date STAGING_RESET_RUN_ID/);
   assert.match(workflow, /github-actions\[bot\]/);
   assert.match(workflow, /actions\/runs\/\$\{founder_run_id\}/);
   assert.match(workflow, /actions\/runs\/\$\{runtime_run_id\}/);
@@ -296,7 +296,7 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /if: always\(\) && steps\.deploy\.outputs\.promotion_attempted == 'true'.*steps\.pass\.outcome != 'success'/);
   assert.match(workflow, /Report staging failure[\s\S]*if: always\(\) && steps\.pass\.outcome != 'success'/);
   assert.match(workflow, /id: pass/);
-  assert.match(workflow, /Staging reset run:/);
+  assert.doesNotMatch(workflow, /Staging reset run:/);
   assert.match(workflow, /Refusing to overwrite unexpected staging active version during rollback/);
   assert.match(workflow, /Refusing to overwrite unexpected staging candidate deployment during rollback/);
   assert.match(workflow, /Cannot prove failed promotion is the exact sole deployment after the pinned staging baseline/);
