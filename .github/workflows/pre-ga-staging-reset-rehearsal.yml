@@ -1,10 +1,8 @@
-name: PRE_GA Staging Reset Rehearsal
-run-name: "${{ github.event.issue.title == '[GPT] PRE_GA staging reset rehearsal' && github.event.issue.user.login == 'vmtct' && format('PRE_GA staging reset #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED PRE_GA staging issue #{0} @ {1}', github.event.issue.number, github.sha) }}"
+name: "[RETIRED] PRE_GA Staging Reset Rehearsal"
+run-name: "RETIRED PRE_GA Staging Reset Rehearsal @ ${{ github.sha }}"
 
 on:
-  issues:
-    types: [opened]
-
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
@@ -17,7 +15,7 @@ concurrency:
 
 jobs:
   reset:
-    if: github.event.issue.title == '[GPT] PRE_GA staging reset rehearsal' && github.event.issue.user.login == 'vmtct'
+    if: ${{ false }} # PRE_GA_RETIREMENT
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
