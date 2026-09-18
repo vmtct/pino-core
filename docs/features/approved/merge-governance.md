@@ -20,9 +20,9 @@ surfaces: pino-core, pino-team-os, pino-web
 
 ## Founder decision provenance
 
-This authority is reconciled from the Founder's direct 2026-09-04 instruction to establish PLT-MERGE as the authority-first merge-governance boundary before any runtime implementation is promoted. That instruction is consumed under the already-canonical `docs/founder-delivery-entry-contract.md` Founder-language rule: a direct Founder instruction may supply or change a business decision, but the decision must be reconciled into the canonical approved spec before runtime implementation becomes merge-ready.
+Historically, the Founder’s 2026-09-04 instruction established PLT-MERGE as an authority-first merge-governance boundary. That decision is retained here only as provenance. It was superseded on 2026-09-17/18 by the Founder-approved simplified engineering lifecycle, under which RC/Production applies the Merge Gate directly and no standalone PLT-MERGE projection or authority layer exists.
 
-This PR establishes governance authority only. It does not itself implement merge execution, grant production authority, or make PLT-MERGE `LOCAL_INTEGRATED`.
+This retired record grants no current governance, merge, review, release, or production authority.
 
 ## Issue #553 Founder amendment — 2026-09-05
 
@@ -30,51 +30,39 @@ The Founder restores unresolved P1 as a merge blocker exactly like P0, reversing
 
 Trust-root, freshness, reviewer identity, candidate binding, and durable-status hardening remain required. Historical debt remains unchanged. P2/LOWER may be deferred only when separate applicable governance explicitly permits it. This amendment authorizes only the bounded local governance implementation for issue #553; it grants no merge or release authority.
 
-## Intent
+## Historical intent
 
-Own the exact-candidate transition from builder handoff to canonical main without conflating CI, audit, merge, or production authority.
+PLT-MERGE was designed to model the exact-candidate transition from builder handoff to canonical main. That design is retired and non-operative.
 
-## Lifecycle
+## Historical lifecycle
 
-Builders stop at `DEV_HANDOFF_READY` after implementation, local verification, immutable candidate push, and exact-head CI request/proof. PLT-MERGE then owns current-main reconcile, authoritative PRE-MAIN audit, freshness validation, `MERGE_READY`, and merge execution.
+The former design placed current-main reconcile, PRE-MAIN review, freshness validation, `MERGE_READY`, and merge execution behind PLT-MERGE. The current lifecycle no longer does so. RC/Production now establishes the Merge Gate directly from current candidate/head, target-main, relevant merge base/drift, candidate-bound CI, the one selected independent-review result when applicable, PR mergeability, unresolved blocking defects/holds, and exact-head/CAS mutation safety.
 
-`MERGE_READY` requires exact candidate SHA, exact current target-main SHA, exact-head CI green, trusted PRE-MAIN PASS with P0=0/P1=0, clean freshness, and mergeable PR context. Any candidate or relevant target-main movement invalidates readiness until the affected gates are reproven.
-
-Codex is reviewer-only. GPT/orchestrator owns implementation, finding remediation, reconcile/restack/rebase, conflict resolution, evidence repair, and merge orchestration. Merge execution must bind `expected_head_sha`.
-
-Merge-to-main authority never implies staging, D1 mutation, deployment, release, or production authority; those remain under PLT-RELEASE.
+Historical PRE-MAIN-specific wording in this document is provenance only. Current review selection and authority come from the canonical Production Playbook. Merge-to-main still never implies staging, D1 mutation, deployment, release, or production authority.
 
 ## Platform Foundations Review
 
 ### F1. Domain Authority and Canonical Identity
-Core owns PLT-MERGE identity and lifecycle vocabulary. Application repositories consume this contract and may not invent competing merge states.
+Historically, Core owned PLT-MERGE identity and lifecycle vocabulary. That identity is now retired. Application repositories must follow the current canonical Production lifecycle and must not revive PLT-MERGE as a competing merge state or authority layer.
 
-### F2. Access Control, Actor Context, and Trust Zone
-Merge authority is granted only by exact evidence evaluated by the orchestrator; no feature code, CI badge, or audit prose alone is authorization.
+### F2. Historical Access Control and Trust Boundary
+The retired design emphasized that no feature code, CI badge, reviewer prose, or projection alone could grant merge authority. That lesson remains valid, but current authority semantics come only from the canonical Production Playbook and Merge Gate.
 
-### F3. Lifecycle and Time
-Readiness is point-in-time. Candidate SHA, target main, CI, PR context, and authority freshness are rechecked immediately before merge. The final target-main check MUST occur inside a shared repository merge-serialization boundary, or through an equivalent atomic compare-and-swap guard, so another PR cannot move target main between freshness validation and mutation.
+### F3. Historical Lifecycle and Time
+The retired design treated readiness as point-in-time and required rechecking candidate/main state before mutation. Current RC/Production preserves the same safety principle directly through the Merge Gate without materializing a PLT-MERGE state.
 
-### F4. Mutation Safety, Idempotency, and Concurrency
-The implemented readiness evaluator is read-only and cannot mutate Git history. Future merge execution must serialize repository merge mutation (or use an equivalent atomic target-main guard), re-read the exact target-main SHA inside that boundary, and only then merge with exact expected-head protection. Any target-main/head drift or conflict fails closed.
+### F4. Historical Mutation Safety, Idempotency, and Concurrency
+The retired evaluator was read-only. Its durable safety lesson is preserved by the current canonical Merge Gate: immediately before mutation, RC/Production re-attests current head/main/mergeability and uses exact-head/CAS protection through the authorized GitHub merge path. This retired spec does not define or own that execution.
 
-### F5. Audit and Change Provenance
-Candidate SHA, target-main SHA, merge base, CI run, audit result, freshness evidence, PR number, and resulting merge SHA remain attributable.
+### F5. Historical Provenance
+The former design tracked candidate/main/merge-base, CI/review/freshness evidence, PR identity, and resulting merge SHA. Current provenance requirements come from the canonical Production Playbook.
 
-### F6. Policy, Configuration, and Decision Ownership
-Merge gates are engineering-governance invariants. Production release policy remains separate under PLT-RELEASE.
+### F6. Historical Policy Ownership
+The former PLT-MERGE slice was engineering governance only. It is now retired; current merge policy is owned directly by Production/RC, while release policy remains separate.
 
-### F7. Errors, Observability, and Operational Failure
-Missing CI, HOLD/P0/P1 findings, stale authority, moved head/main, unresolved PR context, or non-mergeable state blocks MERGE_READY with an explicit reason.
+### F7. Historical Failure Semantics
+The retired design failed closed on missing or stale evidence, moved head/main, unresolved blocking findings, conflict, or non-mergeable state. Current failure semantics are defined by the canonical Merge Gate, not by this document.
 
-## Acceptance criteria
+## Historical acceptance criteria
 
-- DEV_HANDOFF_READY is builder terminal state, not merge authority.
-- MERGE_READY requires all exact evidence gates.
-- P0/P1 findings or stale evidence block merge readiness.
-- The readiness evaluator fails closed when P0/P1 counts are missing or malformed.
-- Future merge execution must revalidate target-main inside a shared serialization boundary or equivalent atomic guard and require expected_head_sha before this slice can be promoted to LOCAL_INTEGRATED.
-- Codex has reviewer-only authority.
-- Merge never implies release or production authority.
-- Automated tests cover PASS and fail-closed readiness decisions.
-- Integration tests prove two concurrently audited PRs cannot both merge from the same stale target-main snapshot without the second revalidation failing or recomputing readiness.
+These criteria describe the retired design and are non-operative. The durable safety lessons retained by the current lifecycle are: exact candidate/head identity, current target-main/drift awareness, candidate-bound CI, one selected independent-review result when applicable, PR mergeability, no unresolved blocking defects/holds, and exact-head/CAS-safe merge mutation. The retired evaluator and `LOCAL_INTEGRATED` transition are not current gates.
