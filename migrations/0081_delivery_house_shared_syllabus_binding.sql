@@ -1,5 +1,6 @@
 -- Keep LF line endings: remote D1 migration parsing can reject CRLF trigger definitions.
 ALTER TABLE sessions ADD COLUMN learning_syllabus_version_id TEXT REFERENCES learning_syllabus_versions(id) ON DELETE RESTRICT;
+ALTER TABLE sessions ADD COLUMN last_syllabus_bind_idempotency_key_hash TEXT;
 
 CREATE INDEX idx_sessions_learning_syllabus_version
   ON sessions(learning_syllabus_version_id)

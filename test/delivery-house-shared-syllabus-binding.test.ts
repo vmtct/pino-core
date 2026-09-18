@@ -165,6 +165,25 @@ describe("PLT-DELIVERY F2 House shared Syllabus binding", () => {
     expect((await sessions.get(f.sessionId))?.version).toBe(2);
   });
 
+  it("does not let a losing concurrent bind to the same exact version commit receipt or audit", async () => {
+    const f = await fixture("same-target-race");
+    const shared = await learningSyllabus("HOUSE_PATH", f.pathId, "same-target-race", ["PUBLISHED"]);
+    const target = shared.versions[0]!;
+    const settled = await Promise.allSettled([
+      binding.bind(context(), f.sessionId, bindInput(target, 1, "d", "1")),
+      binding.bind(context(), f.sessionId, bindInput(target, 1, "e", "2")),
+    ]);
+
+    expect(settled.filter((value) => value.status === "fulfilled")).toHaveLength(1);
+    expect(settled.filter((value) => value.status === "rejected")).toHaveLength(1);
+    expect(await count("audit_events", "subject_id", f.sessionId, "action", "delivery.session_shared_syllabus_bound")).toBe(1);
+    expect(await count("command_receipts", "subject_id", f.sessionId, "command_scope", "delivery.session.shared_syllabus.bind")).toBe(1);
+    expect(await sessions.get(f.sessionId)).toMatchObject({
+      learningSyllabusVersionId: target,
+      version: 2,
+    });
+  });
+
   it("enforces owner compatibility in D1 even when application validation is bypassed", async () => {
     const f = await fixture("d1-guard");
     const other = await fixture("d1-guard-other");

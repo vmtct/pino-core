@@ -1,5 +1,4 @@
 import type { RequestContext } from "../../../app/request-context";
-import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
@@ -10,7 +9,7 @@ import type {
   LearningSyllabusVersionId,
 } from "../../catalog/domain/shared-learning-syllabus";
 import type { Session, SessionId } from "../domain/session";
-import { deliveryAudit, deliveryNotFound, deliveryStale, mapDeliveryError } from "./delivery-support";
+import { conditionalDeliveryAudit, deliveryAudit, deliveryNotFound, deliveryStale, mapDeliveryError } from "./delivery-support";
 import { SessionService } from "./session-service";
 
 const BIND_SCOPE = "delivery.session.shared_syllabus.bind";
@@ -174,12 +173,13 @@ export class SessionSharedSyllabusBindingService {
         this.db
           .prepare(
             `UPDATE sessions
-             SET learning_syllabus_version_id=?,version=version+1,updated_at=?
+             SET learning_syllabus_version_id=?,last_syllabus_bind_idempotency_key_hash=?,version=version+1,updated_at=?
              WHERE id=? AND version=? AND status='SCHEDULED'
                AND NOT EXISTS(SELECT 1 FROM session_participations WHERE session_id=?)`,
           )
           .bind(
             input.learningSyllabusVersionId,
+            input.idempotencyKeyHash,
             at,
             sessionId,
             input.expectedSessionVersion,
@@ -194,7 +194,21 @@ export class SessionSharedSyllabusBindingService {
           input.expectedSessionVersion + 1,
           input.learningSyllabusVersionId,
         ),
-        new AuditRepository(this.db).prepareAppend(event),
+        conditionalDeliveryAudit(
+          this.db,
+          event,
+          `EXISTS(
+            SELECT 1 FROM sessions
+            WHERE id=? AND version=? AND learning_syllabus_version_id=?
+              AND last_syllabus_bind_idempotency_key_hash=?
+          )`,
+          [
+            sessionId,
+            input.expectedSessionVersion + 1,
+            input.learningSyllabusVersionId,
+            input.idempotencyKeyHash,
+          ],
+        ),
       ]);
     } catch (error) {
       const racedReplay = await this.replay(input);
@@ -362,6 +376,7 @@ function guardedReceipt(
          (SELECT ? WHERE EXISTS(
            SELECT 1 FROM sessions
            WHERE id=? AND version=? AND learning_syllabus_version_id=?
+             AND last_syllabus_bind_idempotency_key_hash=?
          )),?,?,?,?,?,?
        )`,
     )
@@ -370,6 +385,7 @@ function guardedReceipt(
       sessionId,
       committedVersion,
       versionId,
+      input.idempotencyKeyHash,
       BIND_SCOPE,
       input.idempotencyKeyHash,
       input.requestFingerprint,
