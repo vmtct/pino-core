@@ -5,22 +5,34 @@ import { pathToFileURL } from "node:url";
 export const RESET_REPOSITORY = "vmtct/pino-core";
 export const RESET_WORKFLOW_PATH = ".github/workflows/pre-ga-production-reset.yml";
 
-function canonicalIdentity(run, sha, repository = RESET_REPOSITORY) {
+function canonicalRunEnvelope(run, sha, repository = RESET_REPOSITORY) {
+  const title = String(run?.display_title ?? "");
   return run?.repository?.full_name === repository
     && run?.head_sha === sha
     && run?.event === "issues"
-    && run?.actor?.login === "vmtct"
-    && run?.triggering_actor?.login === "vmtct"
     && run?.path === RESET_WORKFLOW_PATH
-    && String(run?.display_title ?? "").startsWith("PRE_GA production reset #")
-    && String(run?.display_title ?? "").endsWith(" @ " + sha);
+    && new RegExp("^PRE_GA production reset #[1-9][0-9]* @ " + sha + "$").test(title);
 }
 
 function successfulAttemptOne(run, sha, repository = RESET_REPOSITORY) {
-  return canonicalIdentity(run, sha, repository)
+  return canonicalRunEnvelope(run, sha, repository)
+    && run?.actor?.login === "vmtct"
+    && run?.triggering_actor?.login === "vmtct"
     && run?.run_attempt === 1
     && run?.status === "completed"
     && run?.conclusion === "success";
+}
+
+function orderingKey(run) {
+  const id = String(run?.id ?? "");
+  const createdAt = run?.created_at;
+  if (!/^[1-9][0-9]*$/.test(id)) throw new Error("RESET_AUTHORITY_RUN_ID_INVALID");
+  if (typeof createdAt !== "string"
+    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(createdAt)
+    || Number.isNaN(Date.parse(createdAt))) {
+    throw new Error("RESET_AUTHORITY_CREATED_AT_INVALID:" + id);
+  }
+  return { id, idBigInt: BigInt(id), createdAt };
 }
 
 export async function selectLatestSuccessfulResetAuthority({
@@ -30,17 +42,23 @@ export async function selectLatestSuccessfulResetAuthority({
   loadAttemptOne,
 }) {
   const runs = pages.flatMap((page) => page?.workflow_runs ?? [])
-    .filter((run) => canonicalIdentity(run, sha, repository))
+    .filter((run) => canonicalRunEnvelope(run, sha, repository))
+    .map((run) => ({ run, key: orderingKey(run) }))
     .sort((a, b) => {
-      const byCreated = String(a?.created_at ?? "").localeCompare(String(b?.created_at ?? ""));
+      const byCreated = a.key.createdAt.localeCompare(b.key.createdAt);
       if (byCreated !== 0) return byCreated;
-      return Number(a?.id ?? 0) - Number(b?.id ?? 0);
+      if (a.key.idBigInt < b.key.idBigInt) return -1;
+      if (a.key.idBigInt > b.key.idBigInt) return 1;
+      return 0;
     })
     .reverse();
 
-  for (const run of runs) {
-    const attemptOne = await loadAttemptOne(run.id);
-    if (successfulAttemptOne(attemptOne, sha, repository)) return String(run.id);
+  for (const { key } of runs) {
+    const attemptOne = await loadAttemptOne(key.id);
+    if (String(attemptOne?.id ?? "") !== key.id) {
+      throw new Error("RESET_AUTHORITY_ATTEMPT_ID_MISMATCH:" + key.id);
+    }
+    if (successfulAttemptOne(attemptOne, sha, repository)) return key.id;
   }
   return null;
 }

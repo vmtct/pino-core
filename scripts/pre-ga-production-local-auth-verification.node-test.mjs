@@ -150,6 +150,17 @@ test('production reset supersession stays monotonic after a successful run is re
   });
   assert.equal(selected, '202', 'R2 must remain latest successful authority after its rerun fails; R1 must never resurrect');
 
+  const r2TopLevelRerunByOtherActor = {
+    ...r2TopLevelAfterRerunFailure,
+    triggering_actor: { login: 'other-maintainer' },
+  };
+  const selectedAfterOtherActorRerun = await selectLatestSuccessfulResetAuthority({
+    pages: [{ workflow_runs: [r1, r2TopLevelRerunByOtherActor] }],
+    sha,
+    loadAttemptOne: async (id) => attempts.get(Number(id)),
+  });
+  assert.equal(selectedAfterOtherActorRerun, '202', 'mutable top-level triggering_actor from a rerun must not resurrect older R1');
+
   const queuedR3 = { ...identity(303, '2026-09-18T00:20:00Z'), run_attempt: 1, status: 'queued', conclusion: null };
   attempts.set(303, queuedR3);
   const selectedWithQueuedNewer = await selectLatestSuccessfulResetAuthority({
@@ -158,6 +169,36 @@ test('production reset supersession stays monotonic after a successful run is re
     loadAttemptOne: async (id) => attempts.get(Number(id)),
   });
   assert.equal(selectedWithQueuedNewer, '202', 'a merely queued newer reset must not supersede the latest successful reset authority');
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [r1, { ...identity(404, undefined), run_attempt: 1, status: 'queued', conclusion: null }] }],
+      sha,
+      loadAttemptOne: async (id) => attempts.get(Number(id)),
+    }),
+    /RESET_AUTHORITY_CREATED_AT_INVALID:404/,
+    'canonical-looking runs with malformed ordering time must fail closed instead of silently yielding older authority',
+  );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [r1, { ...identity(505, '2026-09-18T00:30:00Z'), id: null, run_attempt: 1, status: 'queued', conclusion: null }] }],
+      sha,
+      loadAttemptOne: async (id) => attempts.get(Number(id)),
+    }),
+    /RESET_AUTHORITY_RUN_ID_INVALID/,
+    'canonical-looking runs with malformed run identity must fail closed',
+  );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [r1, r2TopLevelAfterRerunFailure] }],
+      sha,
+      loadAttemptOne: async (id) => Number(id) === 202 ? { ...r2Attempt1, id: 999 } : r1,
+    }),
+    /RESET_AUTHORITY_ATTEMPT_ID_MISMATCH:202/,
+    'attempt-1 readback must bind to the exact enumerated run identity',
+  );
 });
 
 test('hard-kill recovery is durable outside the local-auth runner', () => {
