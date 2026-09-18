@@ -71,6 +71,8 @@ async function executePlanningWithPrincipal(
       };
     }
 
+    if (path === "check-in-exceptions/centers" && method === "GET") return { status: 200, body: { data: await checkInExceptions.listManagerCenters(principal) }, requestId: context.requestId };
+
     if (path === "check-in-exceptions" && method === "GET") {
       const centerId = parseCanonicalId<"center">(stringField(input.centerId));
       const status = input.status === undefined ? undefined : exceptionStatus(input.status);
