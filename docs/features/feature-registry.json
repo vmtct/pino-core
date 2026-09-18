@@ -611,7 +611,13 @@
         "docs/adr/0028-workforce-timekeeping.md",
         "docs/features/approved/workforce-timekeeping-center-network-handoff-v1.md",
         "docs/features/approved/workforce-timekeeping-center-network-hardening-handoff-v2.md",
-        "docs/features/approved/workforce-timekeeping-runtime-handoff-v1.md"
+        "docs/features/approved/workforce-timekeeping-runtime-handoff-v1.md",
+        "docs/features/approved/workforce-timekeeping-operations.md",
+        "docs/features/approved/workforce-timekeeping-operations-f0-manager-read-runtime-handoff-v1.md",
+        "docs/features/approved/workforce-timekeeping-operations-f2-correction-authority-runtime-handoff-v1.md",
+        "docs/features/approved/workforce-timekeeping-operations-f4-missed-checkout-runtime-handoff-v1.md",
+        "docs/features/approved/workforce-timekeeping-operations-f5-safe-anomalies-runtime-handoff-v1.md",
+        "docs/features/approved/workforce-timekeeping-operations-f6-composed-acceptance-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "IMPLEMENTED",
@@ -640,17 +646,27 @@
         {
           "featureId": "tos-access-control",
           "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "workforce-weekly-shift-planning",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "workforce-staff-records",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
         }
       ],
       "surfaces": [
-        "pino-core"
+        "pino-core",
+        "pino-team-os"
       ],
       "featureCode": "WFM-TIME",
       "domain": "WORKFORCE",
       "featureKind": "PRODUCT_CAPABILITY",
       "overlapsWithFeatureIds": [
         "team-os-workforce-core-cutover"
-      ]
+      ],
+      "scopeNote": "Owns canonical actual attendance plus bounded BO manager read, append-only correction, and missed-checkout resolution. Team OS is a facade only; WFM-DUTY remains separate; no payroll/overtime authority."
     },
     {
       "featureId": "workforce-staff-duty-lifecycle",
