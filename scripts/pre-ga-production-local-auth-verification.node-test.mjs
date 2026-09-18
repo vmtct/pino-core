@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 const workflow = readFileSync(new URL('../.github/workflows/pre-ga-production-local-auth-verification.yml', import.meta.url), 'utf8');
+const resetWorkflow = readFileSync(new URL('../.github/workflows/pre-ga-production-reset.yml', import.meta.url), 'utf8');
 const verifier = readFileSync(new URL('./pre-ga-production-verifier-worker.mjs', import.meta.url), 'utf8');
 const config = readFileSync(new URL('./pre-ga-production-verification.wrangler.jsonc', import.meta.url), 'utf8');
 const retired = readFileSync(new URL('../.github/workflows/prod-e4-staff-first-login-readonly-probe.yml', import.meta.url), 'utf8');
@@ -87,6 +88,12 @@ test('PRE_GA verification cleans synthetic residue and is superseded by LIVE_DUR
   assert.match(workflow, /synthetic_active_access_count==0/);
   assert.ok((workflow.match(/Production is explicitly \*\*LIVE_DURABLE\*\*/g) ?? []).length >= 3);
 });
+test('reset completion is serialized against verifier authority use', () => {
+  const sharedProductionLock = /concurrency:\n\s+group: pino-core-production\n\s+cancel-in-progress: false/;
+  assert.match(workflow, sharedProductionLock);
+  assert.match(resetWorkflow, sharedProductionLock);
+});
+
 test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay closed', () => {
   assert.ok((workflow.match(/\.state=="open" and \.user\.login=="vmtct"/g) ?? []).length >= 3);
   assert.ok((workflow.match(/Current production data is disposable\/mock\./g) ?? []).length >= 3);
@@ -101,6 +108,16 @@ test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay
   assert.match(workflow, /PRE_GA production reset #/);
   assert.match(workflow, /latest_reset_id/);
   assert.ok((workflow.match(/latest_reset_id=/g) ?? []).length >= 3, 'reset lineage must be re-attested at admission, pre-mutation, and terminal PASS');
+  const resetLineageSelectors = workflow.split('\n').filter((line) => line.includes('latest_reset_id="$(jq -r'));
+  assert.equal(resetLineageSelectors.length, 3, 'all three reset-lineage checks must use one canonical authority selector');
+  for (const selector of resetLineageSelectors) {
+    assert.match(selector, /\.repository\.full_name == "vmtct\/pino-core"/);
+    assert.match(selector, /\.status == "completed"/);
+    assert.match(selector, /\.conclusion == "success"/);
+    assert.match(selector, /\.run_attempt == 1/);
+    assert.match(selector, /\.triggering_actor\.login == "vmtct"/);
+    assert.match(selector, /\.path == "\.github\/workflows\/pre-ga-production-reset\.yml"/);
+  }
   assert.match(workflow, /Selected production reset run was superseded before fixture mutation/);
   assert.match(workflow, /Selected production reset run was superseded before terminal PASS/);
   const preMutationResetAt = workflow.indexOf('Selected production reset run was superseded before fixture mutation');
