@@ -642,6 +642,53 @@
       "featureKind": "PRODUCT_CAPABILITY"
     },
     {
+      "featureId": "workforce-unscheduled-checkin-exception",
+      "title": "Workforce Unscheduled Check-in Exception",
+      "specPath": "docs/features/approved/workforce-unscheduled-checkin-exception.md",
+      "supplementalPaths": [
+        "docs/features/approved/workforce-unscheduled-checkin-exception-runtime-handoff-v1.md",
+        "docs/adr/0028-workforce-timekeeping.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/workforce-unscheduled-checkin-exception.md",
+        "docs/features/approved/workforce-timekeeping.md",
+        "docs/features/approved/workforce-shift-operations.md",
+        "docs/features/approved/workforce-staff-duty-lifecycle.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/workforce-unscheduled-checkin-exception-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "workforce-timekeeping",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "workforce-shift-operations",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "workforce-staff-duty-lifecycle",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "WFM-EXC",
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY"
+    },
+    {
       "featureId": "d1-first-observation",
       "title": "D1 First Observation",
       "specPath": "docs/features/proposals/d1-observation.md",
@@ -1951,303 +1998,3 @@
       "dependencies": [
         {
           "featureId": "delivery-entry-governance",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        },
-        {
-          "featureId": "cross-project-slice-care-coordination",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        }
-      ],
-      "surfaces": [
-        "pino-core",
-        "pino-web",
-        "pino-team-os"
-      ],
-      "featureCode": "PLT-RELEASE",
-      "domain": "PLATFORM",
-      "featureKind": "GOVERNANCE",
-      "releasePolicy": {
-        "riskClass": "C",
-        "riskSignals": [
-          "DATABASE_OR_DATA_MIGRATION",
-          "AUTHN_OR_AUTHZ",
-          "CROSS_RUNTIME",
-          "EXTERNAL_INTEGRATION"
-        ],
-        "rationale": "#578/#579 govern staging D1 bootstrap, production authentication/cryptographic secret readiness, Cloudflare runtime configuration, and composed Core/Team release verification; canonical Class C FULL_E2E staging and production preflight/promotion/rollback/smoke evidence are mandatory."
-      }
-    },
-    {
-      "featureCode": "PNR-WISH",
-      "featureId": "pinoria-wish-management",
-      "domain": "PINORIA",
-      "title": "Pinoria Wish Management",
-      "specPath": "docs/features/approved/pinoria-wish-management.md",
-      "supplementalPaths": [
-        "docs/features/approved/pinoria-wish-management-runtime-handoff-v1.md"
-      ],
-      "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "STANDARD_V1",
-      "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": [
-        "docs/features/approved/pinoria-wish-management.md"
-      ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
-      "handoffPath": "docs/features/approved/pinoria-wish-management-runtime-handoff-v2.md",
-      "handoffStatus": "READY_FOR_IMPLEMENTATION",
-      "dependencies": [
-        {
-          "featureId": "pinoria-house-rollout",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "tos-access-control",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        }
-      ],
-      "surfaces": [
-        "pino-core",
-        "pino-team-os"
-      ],
-      "featureKind": "PRODUCT_CAPABILITY",
-      "overlapsWithFeatureIds": [
-        "pinoria-wardrobe-loadout"
-      ]
-    },
-    {
-      "featureCode": "PNR-ACT",
-      "featureId": "pinoria-activity-management",
-      "domain": "PINORIA",
-      "title": "Legacy Snapshot — Pinoria Activity Management",
-      "specPath": "docs/features/current/pinoria-activity-management.md",
-      "supplementalPaths": [],
-      "specStatus": "RECONSTRUCTED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "LEGACY_RECONSTRUCTED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [
-        {
-          "featureId": "pinoria-house-rollout",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "participation-attendance-visit-diary",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        }
-      ],
-      "surfaces": [
-        "pino-core",
-        "pino-team-os"
-      ],
-      "featureKind": "LEGACY_SNAPSHOT",
-      "overlapsWithFeatureIds": [
-        "pinoria-house-rollout"
-      ],
-      "scopeNote": "Reconstructed current-state evidence only. It overlaps the PNR-HOUSE activity surface but is not future implementation authority."
-    },
-    {
-      "featureCode": "PNR-COMP",
-      "featureId": "pinoria-companion-management",
-      "domain": "PINORIA",
-      "title": "Legacy Snapshot — Pinoria Companion Management",
-      "specPath": "docs/features/current/pinoria-companion-management.md",
-      "supplementalPaths": [],
-      "specStatus": "RECONSTRUCTED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "LEGACY_RECONSTRUCTED",
-      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
-      "foundationReviewEvidence": [],
-      "readinessStatus": "RECONSTRUCTED_ONLY",
-      "handoffPath": null,
-      "handoffStatus": "NOT_READY",
-      "dependencies": [
-        {
-          "featureId": "pinoria-companion-materialization-readiness",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        },
-        {
-          "featureId": "pinoria-house-rollout",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        }
-      ],
-      "surfaces": [
-        "pino-core",
-        "pino-team-os"
-      ],
-      "featureKind": "LEGACY_SNAPSHOT",
-      "overlapsWithFeatureIds": [
-        "pinoria-companion-materialization-readiness"
-      ],
-      "scopeNote": "Reconstructed current-state evidence only. Future progression/readiness semantics are owned by PNR-COMP-READY until a broader Companion feature is approved."
-    },
-    {
-      "supplementalPaths": [
-        "docs/features/proposals/little-piner-syllabus-content-boundary.md",
-        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md",
-        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md",
-        "docs/features/approved/pino-house-syllabus-media-picker-runtime-handoff-v1.md"
-      ],
-      "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "STANDARD_V1",
-      "foundationReviewStatus": "COMPLETE",
-      "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/art-syllabus-content-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_IMPLEMENTATION",
-      "surfaces": [
-        "pino-core",
-        "pino-team-os"
-      ],
-      "featureKind": "PRODUCT_CAPABILITY",
-      "scopeParentFeatureId": "learning-syllabus-catalog",
-      "featureId": "art-syllabus-content",
-      "title": "Art Syllabus Content",
-      "specPath": "docs/features/approved/art-syllabus-content.md",
-      "foundationReviewEvidence": [
-        "docs/features/approved/art-syllabus-content.md",
-        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md"
-      ],
-      "featureCode": "PSP-ART-SYL",
-      "domain": "PINER_SPACE",
-      "dependencies": [
-        {
-          "featureId": "learning-syllabus-catalog",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        }
-      ],
-      "scopeNote": "ArtChitect content profile only: one structured rich-content document plus publish-required worksheet Media refs and Họa cụ tags. Little Piner A+B+C is owned separately by PSP-LP-SYL and must not be duplicated here."
-    },
-    {
-      "supplementalPaths": [
-        "docs/features/proposals/little-piner-syllabus-content-boundary.md",
-        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md",
-        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md"
-      ],
-      "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "STANDARD_V1",
-      "foundationReviewStatus": "COMPLETE",
-      "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/piano-syllabus-content-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_IMPLEMENTATION",
-      "surfaces": [
-        "pino-core",
-        "pino-team-os"
-      ],
-      "featureKind": "PRODUCT_CAPABILITY",
-      "scopeParentFeatureId": "learning-syllabus-catalog",
-      "featureId": "piano-syllabus-content",
-      "title": "Piano Syllabus Content",
-      "specPath": "docs/features/approved/piano-syllabus-content.md",
-      "foundationReviewEvidence": [
-        "docs/features/approved/piano-syllabus-content.md",
-        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md"
-      ],
-      "featureCode": "PSP-PIANO-SYL",
-      "domain": "PINER_SPACE",
-      "dependencies": [
-        {
-          "featureId": "learning-syllabus-catalog",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        },
-        {
-          "featureId": "piano-practice",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        }
-      ],
-      "scopeNote": "PianoHouse content profile only: one exact published PSP-PIANO Practice Page relation per SyllabusVersion. Little Piner A+B+C is owned separately by PSP-LP-SYL and must not be duplicated here."
-    },
-    {
-      "supplementalPaths": [
-        "docs/features/proposals/little-piner-syllabus-content-boundary.md",
-        "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md",
-        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md",
-        "docs/features/approved/pino-house-syllabus-media-picker-runtime-handoff-v1.md"
-      ],
-      "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "STANDARD_V1",
-      "foundationReviewStatus": "COMPLETE",
-      "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/little-piner-syllabus-content-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_IMPLEMENTATION",
-      "surfaces": [
-        "pino-core",
-        "pino-team-os"
-      ],
-      "featureKind": "PRODUCT_CAPABILITY",
-      "scopeParentFeatureId": "learning-syllabus-catalog",
-      "featureId": "little-piner-syllabus-content",
-      "title": "Little Piner Syllabus Content",
-      "specPath": "docs/features/approved/little-piner-syllabus-content.md",
-      "foundationReviewEvidence": [
-        "docs/features/approved/little-piner-syllabus-content.md",
-        "docs/features/proposals/little-piner-syllabus-content-boundary.md"
-      ],
-      "featureCode": "PSP-LP-SYL",
-      "domain": "PINER_SPACE",
-      "dependencies": [
-        {
-          "featureId": "learning-syllabus-catalog",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        },
-        {
-          "featureId": "piano-practice",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "delivery-occurrence-capacity",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "workforce-staff-records",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        },
-        {
-          "featureId": "tos-access-control",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        }
-      ],
-      "scopeNote": "Little Piner interdisciplinary A+B+C content profile authored once per exact SyllabusVersion. Stored Session curriculum/Path chooses Art=A+B or Piano=B+C; canonical Workforce/Access context authorizes the staff reader. Shared B is never duplicated."
-    },
-    {
-      "supplementalPaths": [],
-      "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "STANDARD_V1",
-      "foundationReviewStatus": "COMPLETE",
-      "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/public-web-editorial-cms-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_IMPLEMENTATION",
-      "surfaces": [
-        "pino-core",
-        "pino-team-os",
-        "pino-web",
-        "toppi",
-        "pino-afterwork"
-      ],
-      "featureKind": "PRODUCT_CAPABILITY",
-      "featureId": "public-web-editorial-cms",
-      "title": "Public Web Editorial CMS",
-      "specPath": "docs/features/approved/public-web-editorial-cms.md",
-      "foundationReviewEvidence": [
-        "docs/features/approved/public-web-editorial-cms.md",
-        "docs/features/approved/public-web-editorial-cms-runtime-handoff-v1.md"
-      ],
-      "featureCode": "PLT-WEB-CMS",
-      "domain": "PLATFORM",
-      "dependencies": [
-        {
-          "featureId": "tos-access-control",
-          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
-        }
-      ],
-      "scopeNote": "Public editorial copy/media for PINO House, Toppi and Afterwork only; business truth, page structure, PSP-CMS and campaign-content remain separate."
-    }
-  ]
-}
