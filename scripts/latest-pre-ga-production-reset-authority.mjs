@@ -23,16 +23,31 @@ function successfulAttemptOne(run, sha, repository = RESET_REPOSITORY) {
     && run?.conclusion === "success";
 }
 
-function orderingKey(run) {
-  const id = String(run?.id ?? "");
-  const createdAt = run?.created_at;
-  if (!/^[1-9][0-9]*$/.test(id)) throw new Error("RESET_AUTHORITY_RUN_ID_INVALID");
-  if (typeof createdAt !== "string"
-    || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/.test(createdAt)
-    || Number.isNaN(Date.parse(createdAt))) {
+function canonicalRunId(value) {
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value) || value <= 0) throw new Error("RESET_AUTHORITY_RUN_ID_INVALID");
+    return String(value);
+  }
+  if (typeof value === "string" && /^[1-9][0-9]*$/.test(value)) return value;
+  throw new Error("RESET_AUTHORITY_RUN_ID_INVALID");
+}
+
+function canonicalCreatedAt(value, id) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/.test(value)) {
     throw new Error("RESET_AUTHORITY_CREATED_AT_INVALID:" + id);
   }
-  return { id, idBigInt: BigInt(id), createdAt };
+  const epochMs = Date.parse(value);
+  const roundTrip = Number.isFinite(epochMs)
+    ? new Date(epochMs).toISOString().replace(".000Z", "Z")
+    : "";
+  if (roundTrip !== value) throw new Error("RESET_AUTHORITY_CREATED_AT_INVALID:" + id);
+  return epochMs;
+}
+
+function orderingKey(run) {
+  const id = canonicalRunId(run?.id);
+  const createdAtMs = canonicalCreatedAt(run?.created_at, id);
+  return { id, idBigInt: BigInt(id), createdAtMs };
 }
 
 export async function selectLatestSuccessfulResetAuthority({
@@ -45,7 +60,7 @@ export async function selectLatestSuccessfulResetAuthority({
     .filter((run) => canonicalRunEnvelope(run, sha, repository))
     .map((run) => ({ run, key: orderingKey(run) }))
     .sort((a, b) => {
-      const byCreated = a.key.createdAt.localeCompare(b.key.createdAt);
+      const byCreated = a.key.createdAtMs - b.key.createdAtMs;
       if (byCreated !== 0) return byCreated;
       if (a.key.idBigInt < b.key.idBigInt) return -1;
       if (a.key.idBigInt > b.key.idBigInt) return 1;
@@ -55,12 +70,21 @@ export async function selectLatestSuccessfulResetAuthority({
 
   for (const { key } of runs) {
     const attemptOne = await loadAttemptOne(key.id);
-    if (String(attemptOne?.id ?? "") !== key.id) {
+    let attemptId;
+    try {
+      attemptId = canonicalRunId(attemptOne?.id);
+    } catch {
       throw new Error("RESET_AUTHORITY_ATTEMPT_ID_MISMATCH:" + key.id);
     }
+    if (attemptId !== key.id) throw new Error("RESET_AUTHORITY_ATTEMPT_ID_MISMATCH:" + key.id);
     if (successfulAttemptOne(attemptOne, sha, repository)) return key.id;
   }
   return null;
+}
+
+export function parseGitHubJsonPreservingIds(raw) {
+  const preserved = String(raw).replace(/("id"\s*:\s*)([1-9][0-9]*)(?=\s*[,}])/g, '$1"$2"');
+  return JSON.parse(preserved);
 }
 
 function ghJson(args) {
@@ -69,7 +93,7 @@ function ghJson(args) {
     const detail = String(result.stderr || result.stdout || "").trim();
     throw new Error("GH_API_FAILED:" + (detail || result.status));
   }
-  return JSON.parse(result.stdout);
+  return parseGitHubJsonPreservingIds(result.stdout);
 }
 
 async function main() {

@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { selectLatestSuccessfulResetAuthority } from './latest-pre-ga-production-reset-authority.mjs';
+import { parseGitHubJsonPreservingIds, selectLatestSuccessfulResetAuthority } from './latest-pre-ga-production-reset-authority.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/pre-ga-production-local-auth-verification.yml', import.meta.url), 'utf8');
 const resetWorkflow = readFileSync(new URL('../.github/workflows/pre-ga-production-reset.yml', import.meta.url), 'utf8');
@@ -199,6 +199,40 @@ test('production reset supersession stays monotonic after a successful run is re
     /RESET_AUTHORITY_ATTEMPT_ID_MISMATCH:202/,
     'attempt-1 readback must bind to the exact enumerated run identity',
   );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [r1, { ...identity(606, '2026-09-18T00:00:00.500Z'), run_attempt: 1, status: 'completed', conclusion: 'success' }] }],
+      sha,
+      loadAttemptOne: async (id) => id === '606' ? { ...identity('606', '2026-09-18T00:00:00.500Z'), run_attempt: 1, status: 'completed', conclusion: 'success' } : r1,
+    }),
+    /RESET_AUTHORITY_CREATED_AT_INVALID:606/,
+    'fractional provider timestamps are rejected fail-closed rather than lexically misordered',
+  );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [{ ...identity(707, '2026-02-30T00:00:00Z'), run_attempt: 1, status: 'completed', conclusion: 'success' }] }],
+      sha,
+      loadAttemptOne: async () => null,
+    }),
+    /RESET_AUTHORITY_CREATED_AT_INVALID:707/,
+    'nonexistent calendar dates must fail canonical timestamp round-trip validation',
+  );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [{ ...identity(808, '2026-09-18T00:40:00Z'), id: 9007199254740992, run_attempt: 1, status: 'completed', conclusion: 'success' }] }],
+      sha,
+      loadAttemptOne: async () => null,
+    }),
+    /RESET_AUTHORITY_RUN_ID_INVALID/,
+    'unsafe numeric run IDs must fail closed instead of relying on rounded IEEE-754 identity',
+  );
+
+  const preserved = parseGitHubJsonPreservingIds('{"workflow_runs":[{"id":9007199254740993,"repository":{"id":1332939115}}]}');
+  assert.equal(preserved.workflow_runs[0].id, '9007199254740993', 'raw GitHub run IDs must be preserved before JSON numeric decoding');
+  assert.equal(preserved.workflow_runs[0].repository.id, '1332939115', 'nested id fields are preserved as exact decimal strings');
 });
 
 test('hard-kill recovery is durable outside the local-auth runner', () => {
