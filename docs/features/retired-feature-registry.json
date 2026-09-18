@@ -216,6 +216,27 @@
         "learning-syllabus-catalog"
       ],
       "scopeNote": "Historical current-runtime Syllabus evidence is superseded for future authority by PLT-SYLLABUS. Legacy runtime remains compatibility evidence until later bounded consumer cutover."
+    },
+    {
+      "featureCode": "PLT-MERGE",
+      "featureId": "merge-governance",
+      "title": "Retired — Merge Governance",
+      "domain": "PLATFORM",
+      "formerFeatureKind": "GOVERNANCE",
+      "formerSpecStatus": "APPROVED",
+      "formerImplementationStatus": "PARTIAL",
+      "formerReadinessStatus": "READY_FOR_IMPLEMENTATION",
+      "specPath": "docs/features/approved/merge-governance.md",
+      "supplementalPaths": [
+        "docs/features/approved/merge-governance-runtime-handoff-v1.md",
+        "docs/founder-delivery-entry-contract.md"
+      ],
+      "retiredOn": "2026-09-18",
+      "retirementReason": "FOUNDER_SIMPLIFIED_ENGINEERING_LIFECYCLE",
+      "successorFeatureIds": [
+        "delivery-entry-governance"
+      ],
+      "scopeNote": "The standalone PLT-MERGE readiness projection and merge-authority layer are retired. PLT-ENTRY remains the active lifecycle-governance successor only and does not receive standalone merge authority. RC/Production applies the canonical Merge Gate directly from current candidate/head, target-main, CI, selected-review, drift/mergeability, blocking-defect, and exact-head/CAS evidence."
     }
   ]
 }

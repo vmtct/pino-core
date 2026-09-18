@@ -69,7 +69,7 @@ Remote-main movement is classified before material continuation:
 
 - `NONE` — no incoming canonical-main movement; continue.
 - `SAFE` — movement is outside the feature, dependency, shared, and contract boundaries; continue without forcing a branch sync.
-- `CONTRACT` — a relevant domain, shared path, contract bundle, dependency snapshot, or contract epoch moved. During implementation, the builder/coding agent reconciles in the same work session and reruns the entry gate before further material edits. After an immutable candidate reaches `DEV_HANDOFF_READY`, final current-main reconcile/restack belongs to Merge Tower orchestration, not the builder.
+- `CONTRACT` — a relevant domain, shared path, contract bundle, dependency snapshot, or contract epoch moved. During implementation, the builder/coding agent reconciles in the same work session and reruns the entry gate before further material edits. After an immutable candidate reaches `DEV_HANDOFF_READY`, final current-main reconcile/restack and the Merge Gate belong to RC/Production orchestration, not the builder.
 - `DESTRUCTIVE` — protected histories collide, the merge base cannot be trusted, or the remote canonical state cannot be resolved; require human review before mutation.
 
 `SAFE` drift is controlled divergence, not a failure. Main being ahead by itself is never sufficient to force reconciliation. Explicit non-PLATFORM path ownership overrides broad shared-directory prefixes, and a PLATFORM dependency label must not make unrelated domain contracts globally relevant.
@@ -82,9 +82,9 @@ The entry tool remains read-only. “Automatic reconcile” means the agent owns
 
 For implementation/builder work, the terminal state is `DEV_HANDOFF_READY`: implementation complete, local verification complete, immutable candidate pushed, and exact-head CI requested/proven. Builders stop there.
 
-After `DEV_HANDOFF_READY`, the separate canonical `PLT-MERGE / merge-governance` slice owns final current-main reconcile, authoritative independent PRE-MAIN audit, freshness revalidation, `MERGE_READY`, and merge execution. PLT-ENTRY does not implement or grant those merge authorities itself.
+After `DEV_HANDOFF_READY`, RC/Production applies the canonical Merge Gate directly. It re-attests the candidate/head, target-main, relevant drift/merge base, candidate-bound CI, the one selected independent-review result, PR mergeability, unresolved blocking defects/holds, and exact-head/CAS mutation safety immediately before merge. No standalone PLT-MERGE readiness projection or separate merge-authority slice is required. PLT-ENTRY remains delivery-entry governance and does not itself grant merge authority.
 
-Codex is reviewer-only within this flow: it may act as the fresh independent PRE-MAIN reviewer launched by canonical Core audit authority. GPT/orchestrator owns implementation, remediation of audit findings, reconcile/restack/rebase, conflict resolution, evidence repair, merge orchestration, and release preparation.
+The selected independent reviewer is reviewer-only within this flow. GPT/RC owns implementation, remediation of findings, reconcile/restack/rebase, conflict resolution, evidence repair, Merge Gate orchestration, and release preparation.
 
 These role boundaries do not grant staging, production, D1 mutation, deployment, or release authority. Production remains an explicit release action.
 
