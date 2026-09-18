@@ -2,15 +2,17 @@
 title: Merge Governance Runtime Handoff v1
 document_type: IMPLEMENTATION_HANDOFF
 feature_id: merge-governance
-spec_status: APPROVED
-implementation_status: PARTIAL
-handoff_status: READY_FOR_IMPLEMENTATION
+spec_status: RETIRED
+implementation_status: RETIRED
+handoff_status: RETIRED
 canonical_repo: pino-core
-authority: Implementation handoff subordinate to the approved parent feature spec
+authority: HISTORICAL_ONLY — retired with PLT-MERGE
 parent_spec: docs/features/approved/merge-governance.md
 ---
 
 # Merge Governance Runtime Handoff v1
+
+> **RETIRED — 2026-09-18.** Do not implement this handoff. Exact-head/CAS/fail-closed merge safeguards remain part of the canonical Merge Gate, but no PLT-MERGE projection, evaluator authority layer, or separate merge service is required.
 
 ## Purpose
 Integrate the approved PLT-MERGE contract into the real merge execution path. Parent spec authority wins on conflict.

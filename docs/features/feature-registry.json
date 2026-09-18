@@ -1897,38 +1897,6 @@
       "featureKind": "GOVERNANCE"
     },
     {
-      "featureCode": "PLT-MERGE",
-      "featureId": "merge-governance",
-      "domain": "PLATFORM",
-      "title": "Merge Governance",
-      "specPath": "docs/features/approved/merge-governance.md",
-      "supplementalPaths": [
-        "docs/founder-delivery-entry-contract.md"
-      ],
-      "specStatus": "APPROVED",
-      "implementationStatus": "PARTIAL",
-      "governanceMode": "STANDARD_V1",
-      "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": [
-        "docs/features/approved/merge-governance.md"
-      ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
-      "handoffPath": "docs/features/approved/merge-governance-runtime-handoff-v1.md",
-      "handoffStatus": "READY_FOR_IMPLEMENTATION",
-      "dependencies": [
-        {
-          "featureId": "delivery-entry-governance",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        }
-      ],
-      "surfaces": [
-        "pino-core",
-        "pino-team-os",
-        "pino-web"
-      ],
-      "featureKind": "GOVERNANCE"
-    },
-    {
       "featureCode": "PLT-CARE",
       "featureId": "cross-project-slice-care-coordination",
       "domain": "PLATFORM",

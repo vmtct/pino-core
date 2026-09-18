@@ -5,16 +5,18 @@ feature_code: PLT-MERGE
 feature_id: merge-governance
 feature_kind: GOVERNANCE
 domain: PLATFORM
-spec_status: APPROVED
-implementation_status: PARTIAL
+spec_status: RETIRED
+implementation_status: RETIRED
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: RETIRED
 canonical_repo: pino-core
-authority: Founder-approved Merge Tower merge boundary
+authority: HISTORICAL_ONLY — retired by Founder simplified engineering lifecycle
 surfaces: pino-core, pino-team-os, pino-web
 ---
 
 # Merge Governance
+
+> **RETIRED — 2026-09-18.** The standalone PLT-MERGE readiness projection and merge-authority layer are no longer part of the canonical engineering path. The current lifecycle is `BUILD → CI → SELECT ONE REVIEW MODE → MERGE GATE → DEPLOY / VERIFY`; RC/Production evaluates the Merge Gate directly. This document remains historical provenance only and must not be used to recreate a separate merge authority layer.
 
 ## Founder decision provenance
 
