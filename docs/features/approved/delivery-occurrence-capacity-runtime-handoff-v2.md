@@ -3,7 +3,7 @@ title: Delivery Calendar Occurrence and Capacity Runtime Handoff v2 — House Sh
 document_type: IMPLEMENTATION_HANDOFF
 feature_id: delivery-occurrence-capacity
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 authority: Bounded F2 continuation subordinate to the approved Delivery Calendar Occurrence and Capacity spec and PINO House syllabus-content technical readiness plan
@@ -72,7 +72,7 @@ Implementation stays inside `src/modules/delivery`, its existing BO delivery tra
 
 ## Persistence and migration
 
-Add migration `0066_delivery_house_shared_syllabus_binding.sql` or the next available migration number after exact-main reconciliation.
+Current-main re-entry uses `0081_delivery_house_shared_syllabus_binding.sql`, the next available migration after canonical production migration `0080_pinoria_companion_readiness_preprod_hardening.sql`. Historical 0079/0080 branch-order assumptions are superseded; migration ordering is re-attested from current main.
 
 The migration may add:
 
@@ -230,7 +230,7 @@ npm run verify
 git diff --check
 ```
 
-Before merge, exact-head CI must be successful and the exact candidate must receive a fresh independent PRE-MAIN audit with no unresolved P0/P1.
+Before merge, exact-head CI must be successful and the exact candidate must satisfy the one review mode selected by the current Production Playbook, with no unresolved blocking defects.
 
 ## Rollout and rollback safety
 
@@ -255,9 +255,15 @@ Stop and return for governance review if implementation would require any of the
 - destructive migration/backfill or production mutation;
 - unresolved P0/P1 security, correctness, migration, or approved-spec drift.
 
+## Engineering checkpoint
+
+Implementation is complete at **DEV_HANDOFF_READY** after current-main re-entry. This statement records engineering readiness only: it does not claim review PASS, merge, staging, deployment, or production authority. The exact candidate must still satisfy repository verification, exact-head CI, the selected review mode, and the canonical Merge Gate.
+
+The implementation preserves `primary_syllabus_id`, persists only caller-selected exact shared version IDs, exposes `UNBOUND | READY | FROZEN`, and keeps TOS projection outside this packet.
+
 ## Independent audit
 
-The PRE-MAIN reviewer must inspect exact candidate/base/merge-base and specifically verify:
+The reviewer selected under the current Production Playbook must inspect the exact candidate/current-main context and specifically verify:
 
 - the shared exact ID is persisted on Session and never inferred from latest publication;
 - DB/application owner compatibility covers direct House Path and neutral mapped House curriculum exactly;
@@ -281,7 +287,7 @@ The PRE-MAIN reviewer must inspect exact candidate/base/merge-base and specifica
 - existing Delivery/Participation/Open Studio/TOS regressions remain green;
 - full repository verification passes;
 - exact-head CI succeeds;
-- independent PRE-MAIN audit reports P0=0/P1=0;
+- the selected review mode reports no unresolved blocking findings;
 - no staging/production is claimed.
 
 Completion of this F2 closes only the PINO House syllabus-content readiness blocker for **Delivery exact-version binding**. Art/Piano/Little Piner child handoffs remain separately gated by their own payload/adapters, Media trust seam, local-authoring transport, and TOS projection contracts.
