@@ -90,6 +90,26 @@ describe("WFM-DUTY F0 staff duty lifecycle gates", () => {
     expect(result.obligations).toHaveLength(1);
   });
 
+  it("rejects requiredAt after blockingAt even when dueAt is absent", () => {
+    const ctx = context("TIMED_MILESTONE", "ENFORCED");
+    const result = evaluateStaffDutyGate(ctx, snapshots({
+      sourceAvailability: "AVAILABLE", sourceDomain: "LEARNING",
+      obligations: [obligation(ctx, { requiredAt: "2026-09-03T12:10:00.000Z", dueAt: null, blockingAt: "2026-09-03T12:05:00.000Z" })],
+    }));
+    expect(result.allowed).toBe(false);
+    expect(result.blockers).toEqual([expect.objectContaining({ code: "INVALID_OBLIGATION_TIMING" })]);
+  });
+
+  it("never defers CHECK_IN acknowledgement beyond the check-in boundary", () => {
+    const ctx = context("CHECK_IN", "ENFORCED", { now: "2026-09-03T12:00:00.000Z" });
+    const result = evaluateStaffDutyGate(ctx, snapshots({
+      sourceAvailability: "AVAILABLE", sourceDomain: "WORKFORCE",
+      obligations: [obligation(ctx, { blockingAt: "2026-09-03T12:30:00.000Z" })],
+    }));
+    expect(result.allowed).toBe(false);
+    expect(result.blockers).toEqual([expect.objectContaining({ code: "UNRESOLVED_OBLIGATION" })]);
+  });
+
   it("blocks a timed obligation once blockingAt is reached", () => {
     const ctx = context("TIMED_MILESTONE", "ENFORCED", { now: "2026-09-03T12:05:00.000Z" });
     const result = evaluateStaffDutyGate(ctx, snapshots({
