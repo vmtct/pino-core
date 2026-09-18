@@ -40,7 +40,7 @@ Workforce owns TimekeepingSession and its Core UUIDv7 identity. StaffMember and 
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-Authenticated self-service only. Record requires `staff.timekeeping.record_self`; current/history requires `staff.timekeeping.view_self`. Target self comes exclusively from `AccessPrincipal.staffMemberId`, inactive staff is denied, and no `team.tos.access` permission or public transport is added. No BO read is justified for v1.
+Authenticated self-service only. Record requires `staff.timekeeping.record_self`; current/history requires `staff.timekeeping.view_self`. Target self comes exclusively from `AccessPrincipal.staffMemberId`, inactive staff is denied, and no `team.tos.access` permission or public transport is added. The original WFM-TIME v1 did not authorize BO manager operations. The Founder-approved 2026-09-06 [Workforce Timekeeping Operations supplement](workforce-timekeeping-operations.md) authorizes bounded BO manager reads, append-only CLOSED timestamp corrections, and explicit missed-checkout resolution. WFM-TIME remains the sole TimekeepingSession truth and write authority, including assignment-required new check-in; Team OS is only a facade.
 
 ### F3. Lifecycle and Time
 
@@ -69,7 +69,7 @@ Stable errors distinguish invalid instant, open-session conflict/missing session
 
 ## Deferred decisions
 
-Missed checkout, wrong timestamps, void/reopen, manager correction authority, correction reasons/provenance, and an append-only correction representation require separate Founder/governance approval. Rounding/payable duration/late/early/overtime remain future versioned calculations. IP/location is passed ephemerally only when available and is not canonical session or audit state.
+Missed checkout, wrong-timestamp correction authority, correction reasons/provenance, and append-only correction representation are governed by the approved Workforce Timekeeping Operations supplement. Void/reopen remains deferred and is not authorized. Rounding/payable duration/late/early/overtime remain future versioned calculations. IP/location is passed ephemerally only when available and is not canonical session or audit state.
 
 ## Non-goals
 
