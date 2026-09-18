@@ -12,6 +12,7 @@ interface ProbeEnv { DB: D1Database }
 interface BootstrapRow { founder_user_id:string }
 interface CharacterRow { id:string; source_preset_id:string; config_json:string }
 interface VisitRow { id:string }
+interface VisitCountRow { count:number }
 interface PresetRow { id:string; config_json:string }
 interface VariantCheckRow { id:string; wearable_id:string; variant_key:string; variant_name:string; slot:string; rarity:string; item_key:string; item_name:string; item_set_id:string|null; item_metadata_json:string; item_status:string; variant_status:string; metadata_json:string }
 
@@ -89,11 +90,16 @@ try{
     `SELECT id FROM student_visits WHERE student_profile_id=? AND center_id=? AND checked_out_at IS NULL`
   ).bind(studentId,centerId).first<VisitRow>();
   if(!visit){
+    const visitCount=await db.prepare(
+      `SELECT COUNT(*) count FROM student_visits WHERE student_profile_id=? AND center_id=?`
+    ).bind(studentId,centerId).first<VisitCountRow>();
+    const generation=Number(visitCount?.count??0)+1;
+    assert(Number.isSafeInteger(generation)&&generation>0,"PINORIA_VISIT_GENERATION_INVALID");
     const house=new PinoriaHouseService(db,()=>new Date(NOW));
     const checked=await house.checkIn(context,{
       studentProfileId:studentId,centerId,presetId:null,checkedInAt:NOW,actorUserId,
-      idempotencyKeyHash:await sha256(`pinoria-house-checkin:${FIXTURE_VERSION}:${studentId}`),
-      requestFingerprint:await sha256(JSON.stringify({studentId,centerId,at:NOW})),
+      idempotencyKeyHash:await sha256(`pinoria-house-checkin:${FIXTURE_VERSION}:${studentId}:generation:${generation}`),
+      requestFingerprint:await sha256(JSON.stringify({studentId,centerId,at:NOW,generation})),
     });
     visit={id:checked.visit.id};
   }
