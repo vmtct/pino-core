@@ -94,7 +94,8 @@ jobs:
           [[ "$runtime_issue_number" =~ ^[1-9][0-9]*$ ]] || reject "Core staging runtime run does not expose a trusted issue-bound display title."
           runtime_issue="$(gh api "/repos/${repo}/issues/${runtime_issue_number}")" || reject "Cannot resolve Core staging runtime issue."
           jq -e '.state=="open" and .user.login=="vmtct" and .title=="[GPT] Open Studio Core staging deploy"' <<<"$runtime_issue" >/dev/null || reject "Core staging runtime authorization is no longer live/canonical."
-          runtime_issue_body="$(jq -r '.body // ""' <<<"$runtime_issue")"
+          runtime_issue_body_with_sentinel="$(jq -r '(.body // "") + "__PINO_BODY_SENTINEL__"' <<<"$runtime_issue")"
+          runtime_issue_body="${runtime_issue_body_with_sentinel%__PINO_BODY_SENTINEL__}"
           mapfile -t runtime_reset_lines < <(printf '%s\n' "$runtime_issue_body" | sed -nE 's/^STAGING_RESET_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
           [ "${#runtime_reset_lines[@]}" -eq 1 ] && [ "${runtime_reset_lines[0]}" = "$staging_run_id" ] || reject "Core staging runtime request does not bind the selected STAGING_RESET_RUN_ID."
           runtime_comments="$(gh api --paginate --slurp "/repos/${repo}/issues/${runtime_issue_number}/comments?per_page=100")" || reject "Cannot resolve Core staging runtime terminal receipt."
