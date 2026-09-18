@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { selectLatestSuccessfulResetAuthority } from './latest-pre-ga-production-reset-authority.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/pre-ga-production-local-auth-verification.yml', import.meta.url), 'utf8');
 const resetWorkflow = readFileSync(new URL('../.github/workflows/pre-ga-production-reset.yml', import.meta.url), 'utf8');
@@ -107,17 +108,9 @@ test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay
   assert.match(workflow, /\.run_attempt==1/);
   assert.match(workflow, /PRE_GA production reset #/);
   assert.match(workflow, /latest_reset_id/);
-  assert.ok((workflow.match(/latest_reset_id=/g) ?? []).length >= 3, 'reset lineage must be re-attested at admission, pre-mutation, and terminal PASS');
-  const resetLineageSelectors = workflow.split('\n').filter((line) => line.includes('latest_reset_id="$(jq -r'));
-  assert.equal(resetLineageSelectors.length, 3, 'all three reset-lineage checks must use one canonical authority selector');
-  for (const selector of resetLineageSelectors) {
-    assert.match(selector, /\.repository\.full_name == "vmtct\/pino-core"/);
-    assert.match(selector, /\.status == "completed"/);
-    assert.match(selector, /\.conclusion == "success"/);
-    assert.match(selector, /\.run_attempt == 1/);
-    assert.match(selector, /\.triggering_actor\.login == "vmtct"/);
-    assert.match(selector, /\.path == "\.github\/workflows\/pre-ga-production-reset\.yml"/);
-  }
+  assert.match(workflow, /actions\/runs\/\$\{reset_run\}\/attempts\/1/);
+  assert.equal((workflow.match(/latest-pre-ga-production-reset-authority\.mjs/g) ?? []).length, 3, 'reset lineage helper must be re-attested at admission, pre-mutation, and terminal PASS');
+  assert.match(workflow, /immutable attempt-1 authority/);
   assert.match(workflow, /Selected production reset run was superseded before fixture mutation/);
   assert.match(workflow, /Selected production reset run was superseded before terminal PASS/);
   const preMutationResetAt = workflow.indexOf('Selected production reset run was superseded before fixture mutation');
@@ -133,6 +126,39 @@ test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay
   assert.match(verifier, /PRE_GA_VERIFY_CLEANUP_FAILED/);
 });
 
+test('production reset supersession stays monotonic after a successful run is rerun', async () => {
+  const sha = 'd'.repeat(40);
+  const identity = (id, createdAt) => ({
+    id,
+    repository: { full_name: 'vmtct/pino-core' },
+    head_sha: sha,
+    event: 'issues',
+    actor: { login: 'vmtct' },
+    triggering_actor: { login: 'vmtct' },
+    path: '.github/workflows/pre-ga-production-reset.yml',
+    display_title: 'PRE_GA production reset #' + id + ' @ ' + sha,
+    created_at: createdAt,
+  });
+  const r1 = { ...identity(101, '2026-09-18T00:00:00Z'), run_attempt: 1, status: 'completed', conclusion: 'success' };
+  const r2Attempt1 = { ...identity(202, '2026-09-18T00:10:00Z'), run_attempt: 1, status: 'completed', conclusion: 'success' };
+  const r2TopLevelAfterRerunFailure = { ...identity(202, '2026-09-18T00:10:00Z'), run_attempt: 2, status: 'completed', conclusion: 'failure', updated_at: '2026-09-18T01:00:00Z' };
+  const attempts = new Map([[101, r1], [202, r2Attempt1]]);
+  const selected = await selectLatestSuccessfulResetAuthority({
+    pages: [{ workflow_runs: [r1, r2TopLevelAfterRerunFailure] }],
+    sha,
+    loadAttemptOne: async (id) => attempts.get(Number(id)),
+  });
+  assert.equal(selected, '202', 'R2 must remain latest successful authority after its rerun fails; R1 must never resurrect');
+
+  const queuedR3 = { ...identity(303, '2026-09-18T00:20:00Z'), run_attempt: 1, status: 'queued', conclusion: null };
+  attempts.set(303, queuedR3);
+  const selectedWithQueuedNewer = await selectLatestSuccessfulResetAuthority({
+    pages: [{ workflow_runs: [r1, r2TopLevelAfterRerunFailure, queuedR3] }],
+    sha,
+    loadAttemptOne: async (id) => attempts.get(Number(id)),
+  });
+  assert.equal(selectedWithQueuedNewer, '202', 'a merely queued newer reset must not supersede the latest successful reset authority');
+});
 
 test('hard-kill recovery is durable outside the local-auth runner', () => {
   assert.match(verifier, /"\/prepare", "\/run", "\/recover"/);
