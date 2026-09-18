@@ -4,8 +4,10 @@ import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
+import { parseGitHubJsonPreservingIds, selectLatestSuccessfulResetAuthority } from './latest-pre-ga-production-reset-authority.mjs';
 
 const workflow = readFileSync(new URL('../.github/workflows/pre-ga-production-local-auth-verification.yml', import.meta.url), 'utf8');
+const resetWorkflow = readFileSync(new URL('../.github/workflows/pre-ga-production-reset.yml', import.meta.url), 'utf8');
 const verifier = readFileSync(new URL('./pre-ga-production-verifier-worker.mjs', import.meta.url), 'utf8');
 const config = readFileSync(new URL('./pre-ga-production-verification.wrangler.jsonc', import.meta.url), 'utf8');
 const retired = readFileSync(new URL('../.github/workflows/prod-e4-staff-first-login-readonly-probe.yml', import.meta.url), 'utf8');
@@ -39,7 +41,7 @@ function authorityRun(selectedRun, workflowRuns, issueBody = 'immutable approval
 
 test('PRE_GA verifier is lifecycle, reset, exact-head and exact-serving fenced', () => {
   for (const token of [
-    '/issues/600', 'PRE_GA_RESETTABLE', 'PRE_GA Production Reset',
+    '/issues/600', 'PRE_GA_RESETTABLE', 'PRE_GA production reset #',
     'CORE_DEPLOYMENT_ID', 'TEAM_DEPLOYMENT_ID', 'WEB_DEPLOYMENT_ID',
     'Core main changed during verification', 'Team main changed during verification',
     'Web main changed during verification', 'pino-core-production',
@@ -87,15 +89,36 @@ test('PRE_GA verification cleans synthetic residue and is superseded by LIVE_DUR
   assert.match(workflow, /synthetic_active_access_count==0/);
   assert.ok((workflow.match(/Production is explicitly \*\*LIVE_DURABLE\*\*/g) ?? []).length >= 3);
 });
+test('reset completion is serialized against verifier authority use', () => {
+  const sharedProductionLock = /concurrency:\n\s+group: pino-core-production\n\s+cancel-in-progress: false/;
+  assert.match(workflow, sharedProductionLock);
+  assert.match(resetWorkflow, sharedProductionLock);
+});
+
 test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay closed', () => {
   assert.ok((workflow.match(/\.state=="open" and \.user\.login=="vmtct"/g) ?? []).length >= 3);
   assert.ok((workflow.match(/Current production data is disposable\/mock\./g) ?? []).length >= 3);
   assert.match(workflow, /\.path=="\.github\/workflows\/pre-ga-production-reset\.yml"/);
+  assert.match(workflow, /\.repository\.full_name=="vmtct\/pino-core"/);
+  assert.doesNotMatch(workflow, /\.name=="PRE_GA Production Reset"/);
+  assert.match(workflow, /reset_display=.*display_title/);
+  assert.match(workflow, /PRE_GA production reset #\(\[1-9\]\[0-9\]\*\) @/);
   assert.match(workflow, /reset_jobs=/);
   assert.match(workflow, /\.name=="reset" and \.status=="completed" and \.conclusion=="success"/);
   assert.match(workflow, /\.run_attempt==1/);
   assert.match(workflow, /PRE_GA production reset #/);
   assert.match(workflow, /latest_reset_id/);
+  assert.match(workflow, /actions\/runs\/\$\{reset_run\}\/attempts\/1/);
+  assert.equal((workflow.match(/latest-pre-ga-production-reset-authority\.mjs/g) ?? []).length, 3, 'reset lineage helper must be re-attested at admission, pre-mutation, and terminal PASS');
+  assert.match(workflow, /immutable attempt-1 authority/);
+  assert.match(workflow, /Selected production reset run was superseded before fixture mutation/);
+  assert.match(workflow, /Selected production reset run was superseded before terminal PASS/);
+  const preMutationResetAt = workflow.indexOf('Selected production reset run was superseded before fixture mutation');
+  const fixtureMutationAt = workflow.indexOf('http://127.0.0.1:8791/run');
+  const terminalResetAt = workflow.indexOf('Selected production reset run was superseded before terminal PASS');
+  const terminalPassAt = workflow.indexOf('PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **PASS**');
+  assert.ok(preMutationResetAt > 0 && fixtureMutationAt > preMutationResetAt, 'reset lineage re-attestation must precede fixture mutation');
+  assert.ok(terminalResetAt > fixtureMutationAt && terminalPassAt > terminalResetAt, 'reset lineage re-attestation must precede terminal PASS');
   assert.match(workflow, /PRE_GA_PRODUCTION_RESET: \*\*RECOVERY_ARMED\*\*/);
   assert.match(workflow, /Newest production reset terminal receipt is not PASS for selected reset run/);
   assert.match(workflow, /Production reset PASS does not post-date durable recovery arming/);
@@ -103,6 +126,114 @@ test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay
   assert.match(verifier, /PRE_GA_VERIFY_CLEANUP_FAILED/);
 });
 
+test('production reset supersession stays monotonic after a successful run is rerun', async () => {
+  const sha = 'd'.repeat(40);
+  const identity = (id, createdAt) => ({
+    id,
+    repository: { full_name: 'vmtct/pino-core' },
+    head_sha: sha,
+    event: 'issues',
+    actor: { login: 'vmtct' },
+    triggering_actor: { login: 'vmtct' },
+    path: '.github/workflows/pre-ga-production-reset.yml',
+    display_title: 'PRE_GA production reset #' + id + ' @ ' + sha,
+    created_at: createdAt,
+  });
+  const r1 = { ...identity(101, '2026-09-18T00:00:00Z'), run_attempt: 1, status: 'completed', conclusion: 'success' };
+  const r2Attempt1 = { ...identity(202, '2026-09-18T00:10:00Z'), run_attempt: 1, status: 'completed', conclusion: 'success' };
+  const r2TopLevelAfterRerunFailure = { ...identity(202, '2026-09-18T00:10:00Z'), run_attempt: 2, status: 'completed', conclusion: 'failure', updated_at: '2026-09-18T01:00:00Z' };
+  const attempts = new Map([[101, r1], [202, r2Attempt1]]);
+  const selected = await selectLatestSuccessfulResetAuthority({
+    pages: [{ workflow_runs: [r1, r2TopLevelAfterRerunFailure] }],
+    sha,
+    loadAttemptOne: async (id) => attempts.get(Number(id)),
+  });
+  assert.equal(selected, '202', 'R2 must remain latest successful authority after its rerun fails; R1 must never resurrect');
+
+  const r2TopLevelRerunByOtherActor = {
+    ...r2TopLevelAfterRerunFailure,
+    triggering_actor: { login: 'other-maintainer' },
+  };
+  const selectedAfterOtherActorRerun = await selectLatestSuccessfulResetAuthority({
+    pages: [{ workflow_runs: [r1, r2TopLevelRerunByOtherActor] }],
+    sha,
+    loadAttemptOne: async (id) => attempts.get(Number(id)),
+  });
+  assert.equal(selectedAfterOtherActorRerun, '202', 'mutable top-level triggering_actor from a rerun must not resurrect older R1');
+
+  const queuedR3 = { ...identity(303, '2026-09-18T00:20:00Z'), run_attempt: 1, status: 'queued', conclusion: null };
+  attempts.set(303, queuedR3);
+  const selectedWithQueuedNewer = await selectLatestSuccessfulResetAuthority({
+    pages: [{ workflow_runs: [r1, r2TopLevelAfterRerunFailure, queuedR3] }],
+    sha,
+    loadAttemptOne: async (id) => attempts.get(Number(id)),
+  });
+  assert.equal(selectedWithQueuedNewer, '202', 'a merely queued newer reset must not supersede the latest successful reset authority');
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [r1, { ...identity(404, undefined), run_attempt: 1, status: 'queued', conclusion: null }] }],
+      sha,
+      loadAttemptOne: async (id) => attempts.get(Number(id)),
+    }),
+    /RESET_AUTHORITY_CREATED_AT_INVALID:404/,
+    'canonical-looking runs with malformed ordering time must fail closed instead of silently yielding older authority',
+  );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [r1, { ...identity(505, '2026-09-18T00:30:00Z'), id: null, run_attempt: 1, status: 'queued', conclusion: null }] }],
+      sha,
+      loadAttemptOne: async (id) => attempts.get(Number(id)),
+    }),
+    /RESET_AUTHORITY_RUN_ID_INVALID/,
+    'canonical-looking runs with malformed run identity must fail closed',
+  );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [r1, r2TopLevelAfterRerunFailure] }],
+      sha,
+      loadAttemptOne: async (id) => Number(id) === 202 ? { ...r2Attempt1, id: 999 } : r1,
+    }),
+    /RESET_AUTHORITY_ATTEMPT_ID_MISMATCH:202/,
+    'attempt-1 readback must bind to the exact enumerated run identity',
+  );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [r1, { ...identity(606, '2026-09-18T00:00:00.500Z'), run_attempt: 1, status: 'completed', conclusion: 'success' }] }],
+      sha,
+      loadAttemptOne: async (id) => id === '606' ? { ...identity('606', '2026-09-18T00:00:00.500Z'), run_attempt: 1, status: 'completed', conclusion: 'success' } : r1,
+    }),
+    /RESET_AUTHORITY_CREATED_AT_INVALID:606/,
+    'fractional provider timestamps are rejected fail-closed rather than lexically misordered',
+  );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [{ ...identity(707, '2026-02-30T00:00:00Z'), run_attempt: 1, status: 'completed', conclusion: 'success' }] }],
+      sha,
+      loadAttemptOne: async () => null,
+    }),
+    /RESET_AUTHORITY_CREATED_AT_INVALID:707/,
+    'nonexistent calendar dates must fail canonical timestamp round-trip validation',
+  );
+
+  await assert.rejects(
+    () => selectLatestSuccessfulResetAuthority({
+      pages: [{ workflow_runs: [{ ...identity(808, '2026-09-18T00:40:00Z'), id: 9007199254740992, run_attempt: 1, status: 'completed', conclusion: 'success' }] }],
+      sha,
+      loadAttemptOne: async () => null,
+    }),
+    /RESET_AUTHORITY_RUN_ID_INVALID/,
+    'unsafe numeric run IDs must fail closed instead of relying on rounded IEEE-754 identity',
+  );
+
+  const preserved = parseGitHubJsonPreservingIds('{"workflow_runs":[{"id":9007199254740993,"repository":{"id":1332939115}}]}');
+  assert.equal(preserved.workflow_runs[0].id, '9007199254740993', 'raw GitHub run IDs must be preserved before JSON numeric decoding');
+  assert.equal(preserved.workflow_runs[0].repository.id, '1332939115', 'nested id fields are preserved as exact decimal strings');
+});
 
 test('hard-kill recovery is durable outside the local-auth runner', () => {
   assert.match(verifier, /"\/prepare", "\/run", "\/recover"/);
