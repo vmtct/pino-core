@@ -45,23 +45,23 @@ Historical PRE-MAIN-specific wording in this document is provenance only. Curren
 ### F1. Domain Authority and Canonical Identity
 Historically, Core owned PLT-MERGE identity and lifecycle vocabulary. That identity is now retired. Application repositories must follow the current canonical Production lifecycle and must not revive PLT-MERGE as a competing merge state or authority layer.
 
-### F2. Access Control, Actor Context, and Trust Zone
-Merge authority is granted only by exact evidence evaluated by the orchestrator; no feature code, CI badge, or audit prose alone is authorization.
+### F2. Historical Access Control and Trust Boundary
+The retired design emphasized that no feature code, CI badge, reviewer prose, or projection alone could grant merge authority. That lesson remains valid, but current authority semantics come only from the canonical Production Playbook and Merge Gate.
 
-### F3. Lifecycle and Time
-Readiness is point-in-time. Candidate SHA, target main, CI, PR context, and authority freshness are rechecked immediately before merge. The final target-main check MUST occur inside a shared repository merge-serialization boundary, or through an equivalent atomic compare-and-swap guard, so another PR cannot move target main between freshness validation and mutation.
+### F3. Historical Lifecycle and Time
+The retired design treated readiness as point-in-time and required rechecking candidate/main state before mutation. Current RC/Production preserves the same safety principle directly through the Merge Gate without materializing a PLT-MERGE state.
 
-### F4. Mutation Safety, Idempotency, and Concurrency
-The implemented readiness evaluator is read-only and cannot mutate Git history. Future merge execution must serialize repository merge mutation (or use an equivalent atomic target-main guard), re-read the exact target-main SHA inside that boundary, and only then merge with exact expected-head protection. Any target-main/head drift or conflict fails closed.
+### F4. Historical Mutation Safety, Idempotency, and Concurrency
+The retired evaluator was read-only. Its durable safety lesson is preserved by the current canonical Merge Gate: immediately before mutation, RC/Production re-attests current head/main/mergeability and uses exact-head/CAS protection through the authorized GitHub merge path. This retired spec does not define or own that execution.
 
-### F5. Audit and Change Provenance
-Candidate SHA, target-main SHA, merge base, CI run, audit result, freshness evidence, PR number, and resulting merge SHA remain attributable.
+### F5. Historical Provenance
+The former design tracked candidate/main/merge-base, CI/review/freshness evidence, PR identity, and resulting merge SHA. Current provenance requirements come from the canonical Production Playbook.
 
-### F6. Policy, Configuration, and Decision Ownership
-Merge gates are engineering-governance invariants. Production release policy remains separate under PLT-RELEASE.
+### F6. Historical Policy Ownership
+The former PLT-MERGE slice was engineering governance only. It is now retired; current merge policy is owned directly by Production/RC, while release policy remains separate.
 
-### F7. Errors, Observability, and Operational Failure
-Missing CI, HOLD/P0/P1 findings, stale authority, moved head/main, unresolved PR context, or non-mergeable state blocks MERGE_READY with an explicit reason.
+### F7. Historical Failure Semantics
+The retired design failed closed on missing or stale evidence, moved head/main, unresolved blocking findings, conflict, or non-mergeable state. Current failure semantics are defined by the canonical Merge Gate, not by this document.
 
 ## Historical acceptance criteria
 
