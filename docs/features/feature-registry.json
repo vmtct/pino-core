@@ -2089,7 +2089,8 @@
       "supplementalPaths": [
         "docs/features/proposals/little-piner-syllabus-content-boundary.md",
         "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md",
-        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md"
+        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md",
+        "docs/features/approved/pino-house-syllabus-media-picker-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -2165,7 +2166,8 @@
       "supplementalPaths": [
         "docs/features/proposals/little-piner-syllabus-content-boundary.md",
         "docs/features/proposals/pino-house-syllabus-content-founder-review-2026-09-01.md",
-        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md"
+        "docs/features/approved/pino-house-syllabus-content-technical-readiness-plan-v1.md",
+        "docs/features/approved/pino-house-syllabus-media-picker-runtime-handoff-v1.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",

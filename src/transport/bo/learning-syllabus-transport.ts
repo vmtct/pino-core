@@ -7,6 +7,9 @@ import { LittlePinerSyllabusProfileService } from "../../modules/catalog/applica
 import { PianoSyllabusProfileService } from "../../modules/catalog/application/piano-syllabus-profile-service";
 import type { LearningSyllabusOwner, LearningSyllabusProfileKind } from "../../modules/catalog/domain/shared-learning-syllabus";
 import { MediaAssetService } from "../../modules/media/application/media-asset-service";
+import { SyllabusWorksheetMediaService } from "../../modules/media/application/syllabus-worksheet-media-service";
+import { R2ProtectedMemberMediaIngestStorage } from "../../modules/media/infrastructure/r2/r2-protected-member-media-ingest-storage";
+import { R2ProtectedMemberMediaStorage } from "../../modules/media/infrastructure/r2/r2-protected-member-media-storage";
 import { PianoPracticeService } from "../../modules/piano-practice/application/piano-practice-service";
 import { PracticePublicationCertificateService } from "../../modules/piano-practice/application/practice-publication-certificate";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -20,7 +23,11 @@ type Permission="catalog.learning.view"|"catalog.learning.manage"|"catalog.learn
 
 export async function dispatchLearningSyllabusTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const parsed=parsePath(request.path);if(!parsed.path.startsWith("learning/syllabi"))return null;
-  const method=request.method.toUpperCase(),body=objectBody(request.body),practice=new PianoPracticeService(env.DB,()=>new Date(),undefined,undefined,new PracticePublicationCertificateService(env.PRACTICE_PUBLICATION_HMAC_KEY_V1)),media=new MediaAssetService(env.DB),artProfile=new ArtSyllabusProfileService(env.DB,media),pianoProfile=new PianoSyllabusProfileService(env.DB,practice),littlePinerProfile=new LittlePinerSyllabusProfileService(env.DB,media,practice),service=new LearningSyllabusService(env.DB,()=>new Date(),{ARTCHITECT:artProfile,PIANOHOUSE:pianoProfile,LITTLE_PINER:littlePinerProfile});
+  const method=request.method.toUpperCase(),body=objectBody(request.body),practice=new PianoPracticeService(env.DB,()=>new Date(),undefined,undefined,new PracticePublicationCertificateService(env.PRACTICE_PUBLICATION_HMAC_KEY_V1)),media=new MediaAssetService(env.DB),artProfile=new ArtSyllabusProfileService(env.DB,media),pianoProfile=new PianoSyllabusProfileService(env.DB,practice),littlePinerProfile=new LittlePinerSyllabusProfileService(env.DB,media,practice),service=new LearningSyllabusService(env.DB,()=>new Date(),{ARTCHITECT:artProfile,PIANOHOUSE:pianoProfile,LITTLE_PINER:littlePinerProfile}),worksheetMedia=new SyllabusWorksheetMediaService(env.DB,env.MEMBER_MEDIA?new R2ProtectedMemberMediaIngestStorage(env.MEMBER_MEDIA):null,env.MEMBER_MEDIA?new R2ProtectedMemberMediaStorage(env.MEMBER_MEDIA):null,env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim()||null);
+  if(parsed.path==="learning/syllabi/media"&&method==="GET"){await authorize(access,principal,"catalog.learning.view",{});return ok(await worksheetMedia.listSelectable());}
+  if(parsed.path==="learning/syllabi/media"&&method==="POST"){await authorize(access,principal,"catalog.learning.manage",{});return created(await worksheetMedia.ingest(context,principal.userId,{fileName:string(body.fileName),mimeType:string(body.mimeType),bytes:arrayBuffer(body.bytes),idempotencyKey:string(request.idempotencyKey)}));}
+  const mediaPreview=/^learning\/syllabi\/media\/([0-9a-f-]{36})\/preview$/.exec(parsed.path);
+  if(mediaPreview&&method==="GET"){await authorize(access,principal,"catalog.learning.view",{});return ok(await worksheetMedia.preview(canonicalId<"media_asset">(mediaPreview[1]!)));}
   if(parsed.path==="learning/syllabi"&&method==="GET"){
     const owner=optionalOwner(parsed.query);await authorize(access,principal,"catalog.learning.view",owner?resource(owner):{});return ok(await service.list(owner??undefined));
   }
@@ -72,6 +79,7 @@ function integer(value:unknown,min:number){if(!Number.isSafeInteger(value)||Numb
 function nullableRevision(value:unknown):number|null{return value===null||value===undefined?null:integer(value,1);}
 function idArray<T extends string>(value:unknown):CanonicalId<T>[]{if(!Array.isArray(value))invalid("ID list is invalid");return value.map(item=>canonicalId<T>(string(item)));}
 function profileKind(value:string):LearningSyllabusProfileKind{if(value==="artchitect-profile")return"ARTCHITECT";if(value==="pianohouse-profile")return"PIANOHOUSE";if(value==="little-piner-profile")return"LITTLE_PINER";invalid("Profile kind is invalid");}
+function arrayBuffer(value:unknown):ArrayBuffer{if(value instanceof ArrayBuffer)return value;if(ArrayBuffer.isView(value))return value.buffer.slice(value.byteOffset,value.byteOffset+value.byteLength) as ArrayBuffer;invalid("Media bytes are invalid");}
 function canonicalId<T extends string>(value:string):CanonicalId<T>{try{return parseCanonicalId<T>(value);}catch{invalid("Canonical ID is invalid");}}
 function nullableId<T extends string>(value:unknown):CanonicalId<T>|null{return value===null?null:canonicalId<T>(string(value));}
 function ok(data:unknown):Result{return{status:200,body:{data}};}function created(data:unknown):Result{return{status:201,body:{data}};}
