@@ -50,6 +50,8 @@ export interface StaffShiftAssignment {
   cancelledAt: string | null;
   cancellationReason: string | null;
   replacesAssignmentId: ShiftAssignmentId | null;
+  sourceKind?: "UNSCHEDULED_CHECKIN_EXCEPTION" | null;
+  sourceId?: string | null;
   createdAt: string;
   updatedAt: string;
 }
