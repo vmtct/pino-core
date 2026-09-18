@@ -174,11 +174,11 @@ test("production workflows fail closed on repository, authorization duplication,
   assert.match(release,/Bootstrap issue must contain exactly one CORE_SHA line/);
   assert.match(release,/Release authorization must contain exactly one CORE_SHA line/);
   assert.match(workflow,/Action: PLT_PRODUCTION_SECRET_BOOTSTRAPPED/);
-  assert.match(workflow,/pre-ga-production-reset\.yml/);
-  assert.match(workflow,/PRE_GA production reset #/);
-  assert.match(workflow,/PRE_GA_PRODUCTION_RESET: \*\*RECOVERY_ARMED\*\*/);
-  assert.match(workflow,/Newest production reset terminal receipt is not PASS for the canonical reset run/);
-  assert.match(workflow,/Production reset PASS does not post-date durable recovery arming/);
+  assert.doesNotMatch(workflow,/pre-ga-production-reset\.yml/);
+  assert.doesNotMatch(workflow,/PRE_GA production reset #/);
+  assert.doesNotMatch(workflow,/PRE_GA_PRODUCTION_RESET/);
+  assert.doesNotMatch(workflow,/production reset terminal receipt/i);
+  assert.doesNotMatch(workflow,/production reset PASS/i);
   const jobEnv=workflow.slice(workflow.indexOf("    env:\n"),workflow.indexOf("    steps:\n"));
   assert.doesNotMatch(jobEnv,/PINO_PRODUCTION_SOURCE_/);
   const mutationBlock=workflow.slice(workflow.indexOf("- name: Revalidate and materialize missing production secrets"));
