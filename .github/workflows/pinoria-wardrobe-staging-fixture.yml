@@ -72,12 +72,22 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          assert_live_main() {
+            local live_main
+            live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+            [ "$live_main" = "${{ steps.gate.outputs.core_sha }}" ] || { echo "Core main advanced; stale staging fixture authority refused" >&2; exit 1; }
+          }
+          assert_live_main
           npx vitest run --config ops/vitest.pinoria-wardrobe-staging-fixture.config.ts 2>&1 | tee "${RUNNER_TEMP}/pinoria-wardrobe-staging-fixture.log"
+          assert_live_main
 
       - name: Report PASS
         if: success()
         shell: bash
         run: |
+          set -euo pipefail
+          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$live_main" = "${{ steps.gate.outputs.core_sha }}" ] || { echo "Core main advanced before PASS; refusing stale terminal authority" >&2; exit 1; }
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WARDROBE_STAGING_FIXTURE: PASS\n\n- Core source: ${{ steps.gate.outputs.core_sha }}\n- Fixture version: fixture-v1\n- Cross-app synthetic learner: 019d2000-0001-7000-8000-000000000001\n- Canonical Pinoria character + five COMMON owned variants + five-slot loadout: PASS\n- Open Pinoria House presence snapshot with loadout: PASS\n\nStaging-only synthetic state was materialized. No Production Worker, Production D1, route/domain, Production Access policy, or real learner state was changed."
 
       - name: Report failure

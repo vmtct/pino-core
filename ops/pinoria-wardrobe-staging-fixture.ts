@@ -13,7 +13,7 @@ interface BootstrapRow { founder_user_id:string }
 interface CharacterRow { id:string; source_preset_id:string; config_json:string }
 interface VisitRow { id:string }
 interface PresetRow { id:string; config_json:string }
-interface VariantCheckRow { id:string; slot:string; item_status:string; variant_status:string; metadata_json:string }
+interface VariantCheckRow { id:string; wearable_id:string; variant_key:string; variant_name:string; slot:string; rarity:string; item_key:string; item_name:string; item_set_id:string|null; item_metadata_json:string; item_status:string; variant_status:string; metadata_json:string }
 
 const CENTER_ID="019d1000-0001-7000-8000-000000000001";
 const STUDENT_ID="019d2000-0001-7000-8000-000000000001";
@@ -125,17 +125,19 @@ function spec(slot:PinoriaWardrobeSlot,itemSuffix:string,variantSuffix:string){
   };
 }
 async function ensureCharacter(db:D1Database){
+  const preset=await db.prepare(
+    `SELECT id,config_json FROM pinoria_character_presets WHERE status='ACTIVE' ORDER BY sort_order,id LIMIT 1`
+  ).first<PresetRow>();
+  assert(preset,"ACTIVE_PINORIA_PRESET_REQUIRED");
   const existing=await db.prepare(
     `SELECT id,source_preset_id,config_json FROM pinoria_characters WHERE student_profile_id=?`
   ).bind(STUDENT_ID).first<CharacterRow>();
   if(existing){
     assert(existing.id===CHARACTER_ID,"PINORIA_CHARACTER_ID_DRIFT");
+    assert(existing.source_preset_id===preset.id,"PINORIA_CHARACTER_PRESET_DRIFT");
+    assert(existing.config_json===preset.config_json,"PINORIA_CHARACTER_CONFIG_DRIFT");
     return;
   }
-  const preset=await db.prepare(
-    `SELECT id,config_json FROM pinoria_character_presets WHERE status='ACTIVE' ORDER BY sort_order,id LIMIT 1`
-  ).first<PresetRow>();
-  assert(preset,"ACTIVE_PINORIA_PRESET_REQUIRED");
   await db.prepare(
     `INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version)
      VALUES(?,?,?,?,?,?,1)`
@@ -158,13 +160,21 @@ async function ensureCatalog(db:D1Database){
       NOW,NOW,JSON.stringify({wardrobeMvpGrantable:true,fixtureVersion:FIXTURE_VERSION}),
     ).run();
     const row=await db.prepare(
-      `SELECT v.id,w.slot,w.status item_status,v.status variant_status,v.metadata_json
+      `SELECT v.id,v.wearable_id,v.variant_key,v.display_name variant_name,v.status variant_status,v.metadata_json,
+              w.wearable_key item_key,w.display_name item_name,w.slot,w.rarity,w.set_id item_set_id,
+              w.metadata_json item_metadata_json,w.status item_status
        FROM pinoria_wearable_variants v
        JOIN pinoria_wearable_items w ON w.id=v.wearable_id
        WHERE v.id=? AND w.id=?`
     ).bind(entry.variantId,entry.itemId).first<VariantCheckRow>();
-    assert(row&&row.slot===entry.slot&&row.item_status==="ACTIVE"&&row.variant_status==="ACTIVE",
-      `WARDROBE_CATALOG_DRIFT_${entry.slot}`);
+    assert(row,"WARDROBE_CATALOG_ROW_MISSING");
+    assert(row.wearable_id===entry.itemId&&row.variant_key===entry.variantKey&&row.variant_name===`Fixture v1 ${entry.slot}`,
+      `WARDROBE_VARIANT_IDENTITY_DRIFT_${entry.slot}`);
+    assert(row.item_key===entry.itemKey&&row.item_name===`Fixture v1 ${entry.slot}`&&row.slot===entry.slot,
+      `WARDROBE_ITEM_IDENTITY_DRIFT_${entry.slot}`);
+    assert(row.rarity==="COMMON"&&row.item_set_id===null&&row.item_status==="ACTIVE"&&row.variant_status==="ACTIVE",
+      `WARDROBE_CATALOG_SEMANTIC_DRIFT_${entry.slot}`);
+    assert(row.item_metadata_json==="{}",`WARDROBE_ITEM_METADATA_DRIFT_${entry.slot}`);
     const metadata=JSON.parse(row.metadata_json) as {wardrobeMvpGrantable?:unknown;fixtureVersion?:unknown};
     assert(metadata.wardrobeMvpGrantable===true&&metadata.fixtureVersion===FIXTURE_VERSION,
       `WARDROBE_VARIANT_METADATA_DRIFT_${entry.slot}`);
