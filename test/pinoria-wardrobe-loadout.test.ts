@@ -84,6 +84,24 @@ describe("Pinoria Wardrobe F2 ownership mutations",()=>{
     const command=evidence(),result=await service.grant(context,{...command,studentProfileId,variantId:variants.rare,provenance:"STAFF_GRANT",sourceReference:"bo-f2-active-catalog",grantedByUserId:context.actor.actorId,grantPolicy:"CATALOG_ACTIVE"});
     expect(result.alreadyOwned).toBe(false);expect((await service.inventory(studentProfileId)).ownedVariants.map(item=>item.id)).toContain(variants.rare);
   });
+  it("rejects a stale concurrent distinct revoke and advances wardrobe lineage exactly once",async()=>{
+    const studentProfileId=await learner("Wardrobe F2 Concurrent Revoke Learner"),firstVariant=createCanonicalId<"pinoria_wearable_variant">(),secondVariant=createCanonicalId<"pinoria_wearable_variant">();
+    await db.batch([...wearable(firstVariant,"wardrobe-revoke-race-first","FACE","COMMON"),...wearable(secondVariant,"wardrobe-revoke-race-second","OUTFIT","COMMON")]);
+    const stable=new PinoriaWardrobeService(db);
+    await grant(stable,studentProfileId,firstVariant);await grant(stable,studentProfileId,secondVariant);
+    expect((await db.prepare(`SELECT version FROM pinoria_wardrobe_state WHERE student_profile_id=?`).bind(studentProfileId).first<{version:number}>())?.version).toBe(2);
+    const winningCommand=evidence(),losingCommand=evidence();
+    const staleService=new PinoriaWardrobeService(beforeFirstBatch(async()=>{
+      await stable.revoke(context,{...winningCommand,studentProfileId,variantId:secondVariant,reason:"Concurrent winner",revokedByUserId:context.actor.actorId});
+    }));
+    await expect(staleService.revoke(context,{...losingCommand,studentProfileId,variantId:firstVariant,reason:"Concurrent stale loser",revokedByUserId:context.actor.actorId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_STALE_VERSION"});
+    expect((await db.prepare(`SELECT version FROM pinoria_wardrobe_state WHERE student_profile_id=?`).bind(studentProfileId).first<{version:number}>())?.version).toBe(3);
+    expect((await db.prepare(`SELECT COUNT(*) count FROM pinoria_wearable_variant_revocations WHERE student_profile_id=?`).bind(studentProfileId).first<{count:number}>())?.count).toBe(1);
+    expect((await stable.inventory(studentProfileId)).ownedVariants.map(item=>item.id)).toContain(firstVariant);
+    expect((await stable.inventory(studentProfileId)).ownedVariants.map(item=>item.id)).not.toContain(secondVariant);
+    expect((await db.prepare(`SELECT COUNT(*) count FROM command_receipts WHERE command_scope='pinoria.wardrobe.variant.revoke' AND idempotency_key_hash=?`).bind(losingCommand.idempotencyKeyHash).first<{count:number}>())?.count).toBe(0);
+  });
+
   it("preserves acquisition history on revoke and requires unequip first",async()=>{
     const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Wardrobe F2 Revoke Learner");await service.grant(context,{...evidence(),studentProfileId,variantId:variants.headwear,provenance:"STAFF_GRANT",sourceReference:"bo-f2-revoke",grantedByUserId:context.actor.actorId,grantPolicy:"CATALOG_ACTIVE"});
     await service.apply(context,{...evidence(),studentProfileId,expectedVersion:0,slots:loadoutSlots({HEADWEAR:variants.headwear}),appliedByUserId:context.actor.actorId});

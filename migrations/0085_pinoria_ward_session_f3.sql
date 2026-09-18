@@ -50,7 +50,7 @@ WHEN
       AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=NEW.student_profile_id AND o.variant_id=v.id)
         OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=NEW.student_profile_id AND g.variant_id=v.id))
       AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=NEW.student_profile_id AND r.variant_id=v.id)
-      AND NOT EXISTS(SELECT 1 FROM pinoria_character_loadouts l JOIN pinoria_character_loadout_slots s ON s.character_id=l.character_id WHERE l.student_profile_id=NEW.student_profile_id AND s.slot=w.slot AND s.variant_id=v.id)
+      AND NOT EXISTS(SELECT 1 FROM pinoria_character_loadouts l JOIN pinoria_character_loadout_slots s ON s.character_id=l.character_id WHERE l.student_profile_id=NEW.student_profile_id AND s.slot=CASE WHEN w.slot='WINGS' THEN 'BACK' ELSE w.slot END AND s.variant_id=v.id)
   )
   OR NOT EXISTS(
     SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id
@@ -58,7 +58,7 @@ WHEN
       AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=NEW.student_profile_id AND o.variant_id=v.id)
         OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=NEW.student_profile_id AND g.variant_id=v.id))
       AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=NEW.student_profile_id AND r.variant_id=v.id)
-      AND NOT EXISTS(SELECT 1 FROM pinoria_character_loadouts l JOIN pinoria_character_loadout_slots s ON s.character_id=l.character_id WHERE l.student_profile_id=NEW.student_profile_id AND s.slot=w.slot AND s.variant_id=v.id)
+      AND NOT EXISTS(SELECT 1 FROM pinoria_character_loadouts l JOIN pinoria_character_loadout_slots s ON s.character_id=l.character_id WHERE l.student_profile_id=NEW.student_profile_id AND s.slot=CASE WHEN w.slot='WINGS' THEN 'BACK' ELSE w.slot END AND s.variant_id=v.id)
   )
   OR NOT EXISTS(
     SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id
@@ -66,7 +66,7 @@ WHEN
       AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=NEW.student_profile_id AND o.variant_id=v.id)
         OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=NEW.student_profile_id AND g.variant_id=v.id))
       AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=NEW.student_profile_id AND r.variant_id=v.id)
-      AND NOT EXISTS(SELECT 1 FROM pinoria_character_loadouts l JOIN pinoria_character_loadout_slots s ON s.character_id=l.character_id WHERE l.student_profile_id=NEW.student_profile_id AND s.slot=w.slot AND s.variant_id=v.id)
+      AND NOT EXISTS(SELECT 1 FROM pinoria_character_loadouts l JOIN pinoria_character_loadout_slots s ON s.character_id=l.character_id WHERE l.student_profile_id=NEW.student_profile_id AND s.slot=CASE WHEN w.slot='WINGS' THEN 'BACK' ELSE w.slot END AND s.variant_id=v.id)
   )
 BEGIN SELECT RAISE(ABORT,'PINORIA_WARD_SESSION_INVALID_CANDIDATE'); END;
 
@@ -91,7 +91,7 @@ WHEN NOT (
     WHERE l.student_profile_id=OLD.student_profile_id AND l.version=OLD.loadout_version_before+1
       AND l.last_command_key_hash=NEW.selected_command_key_hash
       AND CAST(json_extract(r.result_json,'$.version') AS INTEGER)=l.version
-      AND json_extract(json_extract(r.result_json,'$.slots'),'$."' || w.slot || '"')=NEW.selected_variant_id
+      AND json_extract(json_extract(r.result_json,'$.slots'),'$."' || (CASE WHEN w.slot='WINGS' THEN 'BACK' ELSE w.slot END) || '"')=NEW.selected_variant_id
   )
   AND EXISTS(
     SELECT 1 FROM pinoria_character_loadouts l
@@ -99,7 +99,7 @@ WHEN NOT (
     JOIN pinoria_wearable_variants v ON v.id=NEW.selected_variant_id
     JOIN pinoria_wearable_items w ON w.id=v.wearable_id
     WHERE l.student_profile_id=OLD.student_profile_id AND l.version=OLD.loadout_version_before+1
-      AND s.slot=w.slot AND s.variant_id=NEW.selected_variant_id AND s.loadout_version=l.version
+      AND s.slot=CASE WHEN w.slot='WINGS' THEN 'BACK' ELSE w.slot END AND s.variant_id=NEW.selected_variant_id AND s.loadout_version=l.version
   )
   AND EXISTS(
     SELECT 1 FROM pinoria_wearable_variants v JOIN pinoria_wearable_items w ON w.id=v.wearable_id

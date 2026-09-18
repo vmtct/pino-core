@@ -142,7 +142,7 @@ export class PinoriaWardrobeService{
 function emptySlots():SlotSelection{return{"HEAD/HAIR":null,FACE:null,HEADWEAR:null,OUTFIT:null,BACK:null,AURA_BACK:null,AURA_GROUND:null,PATH_MARK:null};}
 function copySlots(value:SlotSelection):SlotSelection{return{"HEAD/HAIR":value["HEAD/HAIR"],FACE:value.FACE,HEADWEAR:value.HEADWEAR,OUTFIT:value.OUTFIT,BACK:value.BACK,AURA_BACK:value.AURA_BACK,AURA_GROUND:value.AURA_GROUND,PATH_MARK:value.PATH_MARK};}
 function slotRows(rows:readonly LoadoutSlotRow[]):SlotSelection{const result=emptySlots();for(const row of rows)result[canonicalWardrobeSlot(row.slot)]=parseCanonicalId<"pinoria_wearable_variant">(row.variant_id);return result;}
-function canonicalWardrobeSlot(slot:TransitionalWearableSlot):PinoriaWardrobeSlot{return slot==="WINGS"?"BACK":slot;}
+export function canonicalWardrobeSlot(slot:TransitionalWearableSlot):PinoriaWardrobeSlot{return slot==="WINGS"?"BACK":slot;}
 function validateSlots(value:SlotSelection){if(!value||typeof value!=="object")invalid("Wardrobe slots are invalid");const keys=Object.keys(value).sort(),expected=[...PINORIA_WARDROBE_SLOTS].sort();if(keys.length!==expected.length||keys.some((key,index)=>key!==expected[index]))invalid("Wardrobe slots must contain the canonical eight-slot taxonomy");}
 function parseJson(value:string):unknown{return JSON.parse(value) as unknown;}
 function mvpGrantable(variant:VariantRow):boolean{if(variant.rarity!=="COMMON")return false;const metadata=parseJson(variant.variant_metadata_json);return typeof metadata==="object"&&metadata!==null&&"wardrobeMvpGrantable" in metadata&&(metadata as {wardrobeMvpGrantable?:unknown}).wardrobeMvpGrantable===true;}

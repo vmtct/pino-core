@@ -68,5 +68,17 @@ BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_VARIANT_EQUIPPED'); END;
 CREATE TRIGGER pinoria_variant_revocation_ownership_guard BEFORE INSERT ON pinoria_wearable_variant_revocations
 WHEN NOT EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=NEW.student_profile_id AND o.variant_id=NEW.variant_id) AND NOT EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=NEW.student_profile_id AND g.variant_id=NEW.variant_id)
 BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_UNOWNED_VARIANT'); END;
+CREATE TRIGGER pinoria_variant_revocation_state_guard BEFORE INSERT ON pinoria_wearable_variant_revocations
+WHEN NOT (
+  (NEW.wardrobe_version_before=0 AND NOT EXISTS(
+    SELECT 1 FROM pinoria_wardrobe_state s WHERE s.student_profile_id=NEW.student_profile_id
+  ))
+  OR EXISTS(
+    SELECT 1 FROM pinoria_wardrobe_state s
+    WHERE s.student_profile_id=NEW.student_profile_id AND s.version=NEW.wardrobe_version_before
+  )
+)
+BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_STATE_CONFLICT'); END;
+
 CREATE TRIGGER pinoria_variant_revocation_update_guard BEFORE UPDATE ON pinoria_wearable_variant_revocations BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_REVOCATION_IMMUTABLE'); END;
 CREATE TRIGGER pinoria_variant_revocation_delete_guard BEFORE DELETE ON pinoria_wearable_variant_revocations BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_REVOCATION_IMMUTABLE'); END;
