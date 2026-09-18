@@ -235,21 +235,15 @@ test('production reset supersession stays monotonic after a successful run is re
   assert.equal(preserved.workflow_runs[0].repository.id, '1332939115', 'nested id fields are preserved as exact decimal strings');
 });
 
-test('hard-kill recovery is durable outside the local-auth runner', () => {
+test('retired local-auth verifier and watchdog retain historical recovery logic but cannot auto-trigger', () => {
   assert.match(verifier, /"\/prepare", "\/run", "\/recover"/);
-  assert.match(verifier, /baselineIntakeEnabled/);
-  assert.match(verifier, /cleanupPriorFixtures\(env, founder\.cookie\)/);
-  assert.match(workflow, /PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: \*\*RECOVERY_ARMED\*\*/);
-  const armedAt = workflow.indexOf('PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **RECOVERY_ARMED**');
-  const runAt = workflow.indexOf('http://127.0.0.1:8791/run');
-  assert.ok(armedAt > 0 && runAt > armedAt, 'durable recovery receipt must precede fixture mutation');
-  assert.match(watchdog, /workflow_run:/);
-  assert.match(watchdog, /PRE_GA Production Local Auth Verification/);
+  assert.match(workflow, /if: \$\{\{ false \}\} # PRE_GA_RETIREMENT/);
+  assert.match(watchdog, /^name: "\[RETIRED\] PRE_GA Recovery Watchdog"/m);
+  assert.match(watchdog, /on:\n  workflow_dispatch:/);
+  assert.doesNotMatch(watchdog.split('permissions:')[0], /workflow_run:/);
+  assert.match(watchdog, /if: \$\{\{ false \}\} # PRE_GA_RETIREMENT/);
   assert.match(watchdog, /WATCHDOG_RECOVERED/);
   assert.match(watchdog, /127\.0\.0\.1:8791\/recover/);
-  assert.match(watchdog, /Team serving deployment drifted/);
-  assert.match(watchdog, /assert-no-team-production-mutation\.sh/);
-  assert.match(watchdog, /overlap_clear/);
   assert.match(crossRepoFence, /team-runtime-production-release\.yml/);
   assert.match(crossRepoFence, /production-release-recovery-watchdog\.yml/);
 });

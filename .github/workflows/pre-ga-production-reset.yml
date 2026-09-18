@@ -1,10 +1,8 @@
-name: PRE_GA Production Reset
-run-name: "${{ github.event.issue.title == '[GPT] PRE_GA production reset release' && github.event.issue.user.login == 'vmtct' && format('PRE_GA production reset #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED PRE_GA production reset issue #{0} @ {1}', github.event.issue.number, github.sha) }}"
+name: "[RETIRED] PRE_GA Production Reset"
+run-name: "RETIRED PRE_GA Production Reset @ ${{ github.sha }}"
 
 on:
-  issues:
-    types: [opened]
-
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
@@ -16,7 +14,7 @@ jobs:
     concurrency:
       group: pino-core-production
       cancel-in-progress: false
-    if: github.event.issue.title == '[GPT] PRE_GA production reset release' && github.event.issue.user.login == 'vmtct'
+    if: ${{ false }} # PRE_GA_RETIREMENT
     runs-on: ubuntu-latest
     timeout-minutes: 55
     env:

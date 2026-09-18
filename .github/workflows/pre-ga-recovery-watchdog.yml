@@ -1,13 +1,7 @@
-name: PRE_GA Recovery Watchdog
+name: "[RETIRED] PRE_GA Recovery Watchdog"
 
 on:
-  workflow_run:
-    workflows:
-      - PRE_GA Production Reset
-      - PRE_GA Staging Reset Rehearsal
-      - PRE_GA Production Local Auth Verification
-    types: [completed]
-
+  workflow_dispatch:
 permissions:
   contents: read
   actions: read
@@ -19,7 +13,7 @@ concurrency:
 
 jobs:
   recover:
-    if: github.event.workflow_run.conclusion != 'success' && github.event.workflow_run.actor.login == 'vmtct'
+    if: ${{ false }} # PRE_GA_RETIREMENT
     runs-on: ubuntu-latest
     timeout-minutes: 12
     env:
