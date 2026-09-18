@@ -1,6 +1,5 @@
 import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
-import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
@@ -9,6 +8,7 @@ import type { AccessPrincipal, AccessResourceContext } from "../../access-contro
 import type { CenterId } from "../../center/domain/center";
 import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
+import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
 import type {
   AvailabilityItem, AvailabilitySubmission, AvailabilitySubmissionId, ShiftAssignmentId,
   ShiftTemplate, ShiftTemplateId, StaffShiftAssignment, TermWeekContextProvider,
@@ -214,11 +214,9 @@ export class WorkforceShiftOperationsService {
     validateIsoDate(input.workDate, "workDate");
     const at = this.now();
     const id = createCanonicalId<"shift_assignment">(this.clock().valueOf());
-    const event = createAuditEvent(context, "WORKFORCE_SHIFT_ASSIGNMENT_CREATED", "shift_assignment", id, { staffMemberId: input.staffMemberId, centerId: input.centerId, workDate: input.workDate, shiftTemplateId: input.shiftTemplateId, termWeekId: input.termWeekId ?? null, replacesAssignmentId: input.replacesAssignmentId ?? null }, { type: "user", id: principal.userId }, at);
     try {
       await new D1AtomicWriter(this.db).commit([
-        this.db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,NULL,NULL,NULL,?,?,?)`).bind(id, input.staffMemberId, input.centerId, input.workDate, input.shiftTemplateId, input.termWeekId ?? null, principal.userId, at, input.replacesAssignmentId ?? null, at, at),
-        new AuditRepository(this.db).prepareAppend(event),
+        ...prepareCanonicalAssignmentCreate(this.db, context, principal, id, input, at),
         assignmentReceipt(this.db, "workforce.assignment.create", input, id, { assignmentId: id }, at),
       ]);
     } catch (cause) {

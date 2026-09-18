@@ -250,6 +250,53 @@
       "featureKind": "FOUNDATION"
     },
     {
+      "featureId": "workforce-unscheduled-checkin-exception",
+      "title": "Workforce Unscheduled Check-in Exception",
+      "specPath": "docs/features/approved/workforce-unscheduled-checkin-exception.md",
+      "supplementalPaths": [
+        "docs/features/approved/workforce-unscheduled-checkin-exception-runtime-handoff-v1.md",
+        "docs/adr/0028-workforce-timekeeping.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/workforce-unscheduled-checkin-exception.md",
+        "docs/features/approved/workforce-timekeeping.md",
+        "docs/features/approved/workforce-shift-operations.md",
+        "docs/features/approved/workforce-staff-duty-lifecycle.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/workforce-unscheduled-checkin-exception-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "workforce-timekeeping",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "workforce-shift-operations",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "workforce-staff-duty-lifecycle",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "WFM-EXC",
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY"
+    },
+    {
       "featureId": "workforce-identity-foundation",
       "title": "Workforce Identity Foundation",
       "specPath": "docs/features/approved/workforce-identity-foundation.md",

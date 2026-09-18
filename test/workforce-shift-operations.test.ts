@@ -9,6 +9,9 @@ import { OperatingCycleService } from "../src/modules/operating-cycle/applicatio
 import { D1OperatingCycleRepository } from "../src/modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import type { TermWeekId } from "../src/modules/operating-cycle/domain/operating-cycle";
 import { WorkforceShiftOperationsService, type AvailabilityPolicyGate, type WorkforceShiftAuthorizer } from "../src/modules/workforce/application/shift-operations-service";
+import { WorkforceUnscheduledCheckInExceptionService } from "../src/modules/workforce/application/unscheduled-checkin-exception-service";
+import { CenterTimeContextAdapter } from "../src/modules/workforce/application/center-time-context-adapter";
+import { WorkforceTimekeepingService } from "../src/modules/workforce/application/timekeeping-service";
 import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
 import type { ShiftTemplateId } from "../src/modules/workforce/domain/shift-operations";
 import { createCanonicalId, isCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -242,6 +245,168 @@ describe("Workforce shift operations", () => {
     boEntitled = true;
     granted.delete("workforce.assignment.assign");
     await expect(service.listAssignmentsForCenter(principal, { centerId, startDate: "2026-09-01", endDate: "2026-09-07" })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+  });
+
+  it("governs unscheduled check-in approval as a single-winner canonical assignment", async () => {
+    granted.add("staff.timekeeping.record_self");
+    await db.prepare("UPDATE workforce_shift_templates SET status='INACTIVE' WHERE center_id=? AND id<>?").bind(centerId, templateId).run();
+    const clock = () => new Date("2026-09-28T11:00:00.000Z");
+    const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), new CenterTimeContextAdapter(centers), clock);
+    const requestReplay = assignmentReplay();
+    const request = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Cover urgent absence", replay: requestReplay });
+    expect(request).toMatchObject({ staffMemberId: staffId, centerId, workDate: "2026-09-28", status: "REQUESTED", version: 1 });
+    expect((await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Cover urgent absence", replay: requestReplay })).id).toBe(request.id);
+    const otherPrincipal = { ...principal, staffMemberId: otherStaffId };
+    await expect(exceptions.requestSelf(createRequestContext("development"), otherPrincipal, { centerId, reason: "Cover urgent absence", replay: requestReplay })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_IDEMPOTENCY_CONFLICT" });
+    await expect(exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Changed", replay: { ...requestReplay, requestFingerprint: "f".repeat(64) } })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_IDEMPOTENCY_CONFLICT" });
+    const approveA = assignmentReplay(), approveB = assignmentReplay();
+    const results = await Promise.allSettled([
+      exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: approveA }),
+      exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: approveB }),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const approved = results.find((result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof exceptions.approve>>> => result.status === "fulfilled")!.value;
+    expect(approved.generatedAssignmentId).toBeTruthy();
+    expect((await exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: approveA })).generatedAssignmentId).toBe(approved.generatedAssignmentId);
+    granted.delete("workforce.assignment.assign");
+    await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: approveA })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    granted.add("workforce.assignment.assign");
+    await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: { ...approveA, requestFingerprint: "e".repeat(64) } })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_IDEMPOTENCY_CONFLICT" });
+    const assignment = await db.prepare(`SELECT status,source_kind,source_id FROM workforce_shift_assignments WHERE id=?`).bind(approved.generatedAssignmentId).first<{ status:string;source_kind:string|null;source_id:string|null }>();
+    expect(assignment).toEqual({ status: "ACTIVE", source_kind: "UNSCHEDULED_CHECKIN_EXCEPTION", source_id: request.id });
+    expect((await exceptions.getSelfState(principal, centerId)).kind).toBe("ELIGIBLE_ASSIGNMENT");
+    const audit = await db.prepare(`SELECT action FROM audit_events WHERE subject_id IN (?,?)`).bind(request.id, approved.generatedAssignmentId).all<{ action:string }>();
+    expect(audit.results.map((row) => row.action)).toEqual(expect.arrayContaining(["WORKFORCE_UNSCHEDULED_CHECKIN_REQUESTED", "WORKFORCE_UNSCHEDULED_CHECKIN_APPROVED", "WORKFORCE_SHIFT_ASSIGNMENT_CREATED"]));
+  });
+
+  it("fails exception approval closed when a normal assignment appears first", async () => {
+    granted.add("staff.timekeeping.record_self");
+    const clock = () => new Date("2026-09-29T11:00:00.000Z");
+    const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), new CenterTimeContextAdapter(centers), clock);
+    const request = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Unexpected cover", replay: assignmentReplay() });
+    await service.createAssignment(createRequestContext("development"), principal, { ...assignmentReplay(), staffMemberId: staffId, centerId, workDate: "2026-09-29", shiftTemplateId: templateId });
+    await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: assignmentReplay() })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_ELIGIBLE_ASSIGNMENT_EXISTS" });
+    const current = await db.prepare(`SELECT status,generated_assignment_id FROM workforce_unscheduled_checkin_requests WHERE id=?`).bind(request.id).first<{ status:string;generated_assignment_id:string|null }>();
+    expect(current).toEqual({ status: "REQUESTED", generated_assignment_id: null });
+    const generated = await db.prepare(`SELECT count(*) count FROM workforce_shift_assignments WHERE source_kind='UNSCHEDULED_CHECKIN_EXCEPTION' AND source_id=?`).bind(request.id).first<{ count:number }>();
+    expect(generated?.count).toBe(0);
+    const approvalAudit = await db.prepare(`SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='WORKFORCE_UNSCHEDULED_CHECKIN_APPROVED'`).bind(request.id).first<{ count:number }>();
+    expect(approvalAudit?.count).toBe(0);
+  });
+
+  it("fences StaffMember and Center activity inside exception approval write", async () => {
+    granted.add("staff.timekeeping.record_self");
+    await db.prepare("UPDATE workforce_shift_templates SET status='INACTIVE' WHERE center_id=? AND id<>?").bind(centerId, templateId).run();
+    const now = new Date("2026-10-07T11:00:00.000Z");
+    const normalCenterTime = new CenterTimeContextAdapter(centers);
+    const requestService = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), normalCenterTime, () => now);
+    const request = await requestService.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Atomic fence", replay: assignmentReplay() });
+    let injected = false;
+    const racingCenterTime = {
+      getCenterTimeContext: async (id: typeof centerId) => {
+        const context = await normalCenterTime.getCenterTimeContext(id);
+        if (!injected) {
+          injected = true;
+          await db.prepare("UPDATE workforce_staff_members SET status='inactive' WHERE id=?").bind(staffId).run();
+          await db.prepare("UPDATE centers SET status='inactive' WHERE id=?").bind(centerId).run();
+        }
+        return context;
+      },
+    };
+    const racingService = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), racingCenterTime, () => now);
+    await expect(racingService.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: assignmentReplay() })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_REQUEST_STALE" });
+    const current = await db.prepare("SELECT status,generated_assignment_id FROM workforce_unscheduled_checkin_requests WHERE id=?").bind(request.id).first<{ status:string;generated_assignment_id:string|null }>();
+    expect(current).toEqual({ status: "REQUESTED", generated_assignment_id: null });
+    const generated = await db.prepare("SELECT count(*) count FROM workforce_shift_assignments WHERE source_kind='UNSCHEDULED_CHECKIN_EXCEPTION' AND source_id=?").bind(request.id).first<{ count:number }>();
+    expect(generated?.count).toBe(0);
+    await db.prepare("UPDATE workforce_staff_members SET status='active' WHERE id=?").bind(staffId).run();
+    await db.prepare("UPDATE centers SET status='active' WHERE id=?").bind(centerId).run();
+  });
+
+  it("deduplicates concurrent unscheduled requests and supports governed decline", async () => {
+    granted.add("staff.timekeeping.record_self");
+    const clock = () => new Date("2026-09-30T11:00:00.000Z");
+    const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), new CenterTimeContextAdapter(centers), clock);
+    const contenders = await Promise.allSettled([
+      exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Emergency cover", replay: assignmentReplay() }),
+      exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Emergency cover", replay: assignmentReplay() }),
+    ]);
+    expect(contenders.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(contenders.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const request = (contenders.find((result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof exceptions.requestSelf>>> => result.status === "fulfilled")!).value;
+    const declineReplay = assignmentReplay();
+    const declined = await exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "Use normal scheduling", replay: declineReplay });
+    expect(declined).toMatchObject({ status: "DECLINED", generatedAssignmentId: null, declineReason: "Use normal scheduling", version: 2 });
+    expect((await exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "Use normal scheduling", replay: declineReplay })).status).toBe("DECLINED");
+    granted.delete("workforce.assignment.assign");
+    await expect(exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "Use normal scheduling", replay: declineReplay })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    granted.add("workforce.assignment.assign");
+    await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: assignmentReplay() })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_REQUEST_STALE" });
+  });
+
+  it("reports exactly one winner for concurrent decline mutations", async () => {
+    granted.add("staff.timekeeping.record_self");
+    await db.prepare("UPDATE workforce_shift_templates SET status='INACTIVE' WHERE center_id=? AND id<>?").bind(centerId, templateId).run();
+    const now = new Date("2026-10-06T11:00:00.000Z");
+    const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), new CenterTimeContextAdapter(centers), () => now);
+    const request = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Concurrent decline", replay: assignmentReplay() });
+    const results = await Promise.allSettled([
+      exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "A", replay: assignmentReplay() }),
+      exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "B", replay: assignmentReplay() }),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const audit = await db.prepare("SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='WORKFORCE_UNSCHEDULED_CHECKIN_DECLINED'").bind(request.id).first<{ count:number }>();
+    expect(audit?.count).toBe(1);
+  });
+
+  it("fails approval closed for inactive staff, date rollover, missing Manager permission, and template ambiguity", async () => {
+    granted.add("staff.timekeeping.record_self");
+    await db.prepare("UPDATE workforce_shift_templates SET status='INACTIVE' WHERE center_id=? AND id<>?").bind(centerId, templateId).run();
+    let now = new Date("2026-10-01T11:00:00.000Z");
+    const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), new CenterTimeContextAdapter(centers), () => now);
+    const inactiveRequest = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Cover", replay: assignmentReplay() });
+    await db.prepare(`UPDATE workforce_staff_members SET status='inactive' WHERE id=?`).bind(staffId).run();
+    await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: inactiveRequest.id, expectedVersion: 1, replay: assignmentReplay() })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_MEMBER_INACTIVE" });
+    await db.prepare(`UPDATE workforce_staff_members SET status='active' WHERE id=?`).bind(staffId).run();
+
+    now = new Date("2026-10-02T11:00:00.000Z");
+    await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: inactiveRequest.id, expectedVersion: 1, replay: assignmentReplay() })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_REQUEST_STALE" });
+
+    now = new Date("2026-10-03T11:00:00.000Z");
+    const permissionRequest = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Cover", replay: assignmentReplay() });
+    granted.delete("workforce.assignment.assign");
+    await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: permissionRequest.id, expectedVersion: 1, replay: assignmentReplay() })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    granted.add("workforce.assignment.assign");
+    await service.createShiftTemplate(principal, { centerId, code: `AMB-${createCanonicalId().slice(-8)}`, displayLabel: "Ambiguous", startLocalTime: "17:00", endLocalTime: "20:00" });
+    await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: permissionRequest.id, expectedVersion: 1, replay: assignmentReplay() })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_TEMPLATE_UNAVAILABLE" });
+  });
+
+  it("hands approved exception assignment into normal WFM-TIME and preserves cancellation/open-session guards", async () => {
+    granted.add("staff.timekeeping.record_self");
+    granted.add("staff.timekeeping.view_self");
+    await db.prepare("UPDATE workforce_shift_templates SET status='INACTIVE' WHERE center_id=? AND id<>?").bind(centerId, templateId).run();
+    const now = new Date("2026-10-04T11:00:00.000Z");
+    const centerTime = new CenterTimeContextAdapter(centers);
+    const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), centerTime, () => now);
+    const request = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Late cover", replay: assignmentReplay() });
+    const approved = await exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: assignmentReplay() });
+    const policy = { decide: () => Promise.resolve({ allowed: true as const }) };
+    const timekeeping = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now);
+    const session = await timekeeping.checkInSelf(createRequestContext("development"), principal, centerId, approved.generatedAssignmentId!);
+    expect(session.assignmentId).toBe(approved.generatedAssignmentId);
+    expect((await db.prepare(`SELECT assignment_id FROM workforce_timekeeping_sessions WHERE id=?`).bind(session.id).first<{ assignment_id:string }>())?.assignment_id).toBe(approved.generatedAssignmentId);
+    await expect(timekeeping.checkInSelf(createRequestContext("development"), principal, centerId, approved.generatedAssignmentId!)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CONFLICT" });
+    const later = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => new Date(now.valueOf()+60_000));
+    await later.checkOutSelf(createRequestContext("development"), principal);
+
+    const request2 = await new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date("2026-10-05T11:00:00.000Z")).requestSelf(createRequestContext("development"), principal, { centerId, reason: "Second cover", replay: assignmentReplay() });
+    const exceptions2 = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), centerTime, () => new Date("2026-10-05T11:00:00.000Z"));
+    const approved2 = await exceptions2.approve(createRequestContext("development"), principal, { requestId: request2.id, expectedVersion: 1, replay: assignmentReplay() });
+    await service.cancelAssignment(createRequestContext("development"), principal, approved2.generatedAssignmentId!, "Cancelled before arrival", assignmentReplay());
+    const timekeeping2 = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => new Date("2026-10-05T11:00:00.000Z"));
+    await expect(timekeeping2.checkInSelf(createRequestContext("development"), principal, centerId, approved2.generatedAssignmentId!)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_ASSIGNMENT_INVALID" });
   });
 });
 

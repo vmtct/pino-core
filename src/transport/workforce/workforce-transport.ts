@@ -15,6 +15,7 @@ import { R2PrivateStaffDocumentStorage } from "../../modules/workforce/infrastru
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
+import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { WorkforceInternalTrainingService } from "../../modules/workforce/application/internal-training-service";
 import { CenterNetworkCenterAdapter } from "../../modules/workforce/application/center-network-center-adapter";
 import { CenterNetworkPresenceService } from "../../modules/workforce/application/center-network-presence-service";
@@ -74,6 +75,7 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const timekeeping = timekeepingService(env, access);
   const training = new WorkforceInternalTrainingService(env.DB, access);
   const duty = staffDutyService(env, access);
+  const checkInExceptions = unscheduledCheckInService(env, access);
 
   if (path === "training/self" && method === "GET") return { data: await training.listSelf(principal) };
   const trainingLesson = path.match(/^training\/assignments\/([0-9a-f-]{36})\/lessons\/complete$/);
@@ -111,6 +113,8 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "duty/board" && method === "GET") return { data: await duty.getSelfBoard(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), workDate: stringField(input.workDate), ...(input.action === undefined ? {} : { action: dutyAction(input.action) }), ...(input.milestoneRef === undefined ? {} : { milestoneRef: optionalStringField(input.milestoneRef) }) }) };
   if (path === "duty/briefing/acknowledge" && method === "POST") return { data: await duty.acknowledgeSelf(context, principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), workDate: stringField(input.workDate), briefingRef: stringField(input.briefingRef), briefingRevision: stringField(input.briefingRevision) }) };
   if (path === "duty/checkout-exceptions" && method === "POST") return { data: await duty.requestCheckoutException(context, principal, { reason: stringField(input.reason) }) };
+  if (path === "check-in-exceptions/status" && method === "GET") return { data: await checkInExceptions.getSelfState(principal, parseCanonicalId<"center">(stringField(input.centerId))) };
+  if (path === "check-in-exceptions" && method === "POST") return { data: await checkInExceptions.requestSelf(context, principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), reason: stringField(input.reason), replay: await trainingReplay(request, input) }) };
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
   if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), parseCanonicalId<"shift_assignment">(stringField(input.assignmentId))) };
@@ -122,6 +126,11 @@ function shiftService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
   const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
   return new WorkforceShiftOperationsService(env.DB, access, cycles, new PolicyCenterAvailabilityGate(new PolicyResolver(env.DB)), activeStaff(env.DB));
+}
+
+function unscheduledCheckInService(env: Env, access: AccessService) {
+  const centers = new CenterService(new D1CenterRepository(env.DB));
+  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers));
 }
 
 function timekeepingService(env: Env, access: AccessService) {
