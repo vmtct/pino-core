@@ -100,6 +100,15 @@ test('remediation-induced lifecycle, reset-job, and ambiguous-approval gaps stay
   assert.match(workflow, /\.run_attempt==1/);
   assert.match(workflow, /PRE_GA production reset #/);
   assert.match(workflow, /latest_reset_id/);
+  assert.ok((workflow.match(/latest_reset_id=/g) ?? []).length >= 3, 'reset lineage must be re-attested at admission, pre-mutation, and terminal PASS');
+  assert.match(workflow, /Selected production reset run was superseded before fixture mutation/);
+  assert.match(workflow, /Selected production reset run was superseded before terminal PASS/);
+  const preMutationResetAt = workflow.indexOf('Selected production reset run was superseded before fixture mutation');
+  const fixtureMutationAt = workflow.indexOf('http://127.0.0.1:8791/run');
+  const terminalResetAt = workflow.indexOf('Selected production reset run was superseded before terminal PASS');
+  const terminalPassAt = workflow.indexOf('PRE_GA_PRODUCTION_LOCAL_AUTH_VERIFICATION: **PASS**');
+  assert.ok(preMutationResetAt > 0 && fixtureMutationAt > preMutationResetAt, 'reset lineage re-attestation must precede fixture mutation');
+  assert.ok(terminalResetAt > fixtureMutationAt && terminalPassAt > terminalResetAt, 'reset lineage re-attestation must precede terminal PASS');
   assert.match(workflow, /PRE_GA_PRODUCTION_RESET: \*\*RECOVERY_ARMED\*\*/);
   assert.match(workflow, /Newest production reset terminal receipt is not PASS for selected reset run/);
   assert.match(workflow, /Production reset PASS does not post-date durable recovery arming/);
