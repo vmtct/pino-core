@@ -41,7 +41,7 @@ export class SyllabusWorksheetMediaService {
   async listSelectable(limit=100):Promise<SyllabusWorksheetMediaSummary[]> {
     const bucket=this.requireBucket();
     const bounded=Math.min(Math.max(Math.trunc(limit),1),100);
-    const rows=(await this.db.prepare(`SELECT m.id,m.mime_type,m.byte_size,m.created_at,json_extract(r.result_json,'$.fileName') file_name FROM media_assets m LEFT JOIN command_receipts r ON r.subject_id=m.id AND r.command_scope='syllabus.worksheet-media.ingest' WHERE m.bucket=? AND m.status='ready' AND m.delivery_class='PROTECTED_MEMBER' AND m.mime_type IN ('application/pdf','image/png','image/jpeg','image/webp') ORDER BY m.created_at DESC,m.id DESC LIMIT ?`).bind(bucket,bounded).all<MediaRow>()).results;
+    const rows=(await this.db.prepare(`SELECT m.id,m.mime_type,m.byte_size,m.created_at,json_extract(r.result_json,'$.fileName') file_name FROM media_assets m LEFT JOIN command_receipts r ON r.subject_id=m.id AND r.command_scope='syllabus.worksheet-media.ingest' WHERE m.bucket=? AND m.status='ready' AND m.delivery_class='PROTECTED_MEMBER' AND m.mime_type IN ('application/pdf','image/png','image/jpeg','image/webp') AND NOT EXISTS(SELECT 1 FROM practice_media_bindings pmb WHERE pmb.media_asset_id=m.id) ORDER BY m.created_at DESC,m.id DESC LIMIT ?`).bind(bucket,bounded).all<MediaRow>()).results;
     return rows.map(row=>summary(row));
   }
 
@@ -80,7 +80,7 @@ export class SyllabusWorksheetMediaService {
     const bucket=this.requireBucket(),storage=this.readStorage;
     if(!storage)dependency("Protected worksheet media preview is not configured");
     const asset=await this.assets.get(mediaAssetId);
-    if(!asset||asset.bucket!==bucket||asset.status!=="ready"||asset.deliveryClass!=="PROTECTED_MEMBER"||!(SYLLABUS_WORKSHEET_MIME_TYPES as readonly string[]).includes(asset.mimeType))invalid("Worksheet media is not selectable");
+    if(!asset||asset.bucket!==bucket||asset.status!=="ready"||asset.deliveryClass!=="PROTECTED_MEMBER"||!(SYLLABUS_WORKSHEET_MIME_TYPES as readonly string[]).includes(asset.mimeType)||await this.isPracticeOwned(mediaAssetId))invalid("Worksheet media is not selectable");
     let object;
     try{object=await storage.get(asset.objectKey);}catch(cause){dependency("Protected worksheet media preview is unavailable",cause);}
     if(!object)dependency("Protected worksheet media object is unavailable");
@@ -90,6 +90,8 @@ export class SyllabusWorksheetMediaService {
     try{bytes=await new Response(object.body).arrayBuffer();}catch(cause){dependency("Protected worksheet media bytes could not be read",cause);}
     return{mediaAssetId:asset.id,mimeType:asset.mimeType as WorksheetMimeType,byteSize:asset.byteSize,createdAt:asset.createdAt,fileName:null,bytes};
   }
+
+  private async isPracticeOwned(mediaAssetId:CanonicalId<"media_asset">):Promise<boolean>{return (await this.db.prepare(`SELECT 1 ok FROM practice_media_bindings WHERE media_asset_id=? LIMIT 1`).bind(mediaAssetId).first<{ok:number}>())!==null;}
 
   private requireBucket():string { const value=this.bucketIdentity?.trim();if(!value)dependency("Protected worksheet media bucket identity is not configured");return value; }
   private async replay(keyHash:string,fingerprint:string):Promise<SyllabusWorksheetMediaUpload|null>{const row=await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(INGEST_SCOPE,keyHash).first<ReceiptRow>();if(!row)return null;if(row.request_fingerprint!==fingerprint)conflict("Idempotency key was already used for different worksheet media");const value=JSON.parse(row.result_json) as SyllabusWorksheetMediaUpload;return{...value,mediaAssetId:parseCanonicalId<"media_asset">(value.mediaAssetId)};}

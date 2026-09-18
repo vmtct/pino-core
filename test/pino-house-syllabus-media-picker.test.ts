@@ -57,6 +57,14 @@ describe("PSP-SYL/F1 bounded worksheet Media authority",()=>{
     expect(listed.every(item=>!Object.hasOwn(item,"objectKey")&&!Object.hasOwn(item,"bucket"))).toBe(true);
   });
 
+  it("excludes Practice-owned media from syllabus list and preview even in the same protected bucket",async()=>{
+    const service=new SyllabusWorksheetMediaService(db,ingestStorage,readStorage,bucket,()=>new Date(at)),practice=await seed("image/png","PROTECTED_MEMBER",bucket,"ready"),path=createCanonicalId<"path_program">();
+    await db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,"ACTIVE",?,?,1)`).bind(path,`practice-${path.slice(-6)}`,"Practice Path",at,at).run();
+    await db.prepare(`INSERT INTO practice_media_bindings(media_asset_id,path_program_id,created_by_user_id,created_at) VALUES(?,?,?,?)`).bind(practice,path,actor,at).run();
+    const listed=await service.listSelectable();expect(listed.some(item=>item.mediaAssetId===practice)).toBe(false);
+    await expect(service.preview(practice)).rejects.toMatchObject({code:"SYLLABUS_PUBLISH_INVALID",httpStatus:400});
+  });
+
   it("previews exact canonical image/PDF bytes and fails closed when unavailable",async()=>{
     const service=new SyllabusWorksheetMediaService(db,ingestStorage,readStorage,bucket,()=>new Date(at)),bytes=new Uint8Array([3,1,4,1,5]).buffer;
     const uploaded=await service.ingest(createRequestContext("development"),actor,{fileName:"preview.webp",mimeType:"image/webp",bytes,idempotencyKey:`preview-${createCanonicalId()}`});
