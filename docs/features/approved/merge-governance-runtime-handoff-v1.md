@@ -14,63 +14,63 @@ parent_spec: docs/features/approved/merge-governance.md
 
 > **RETIRED — 2026-09-18.** Do not implement this handoff. Exact-head/CAS/fail-closed merge safeguards remain part of the canonical Merge Gate, but no PLT-MERGE projection, evaluator authority layer, or separate merge service is required.
 
-## Purpose
-Integrate the approved PLT-MERGE contract into the real merge execution path. Parent spec authority wins on conflict.
+## Historical purpose
+This handoff formerly described integrating PLT-MERGE into merge execution. It is retained only as implementation provenance and must not be executed.
 
-## Scope
-Wire exact readiness evidence into merge orchestration, immediate freshness revalidation, expected-head protected merge execution, and merge provenance.
+## Historical scope
+The retired design described readiness evidence, freshness revalidation, expected-head protection, and merge provenance. The safety primitives remain relevant only through the canonical RC/Production Merge Gate; the PLT-MERGE orchestration layer does not.
 
 ## Non-goals
 No staging, D1 mutation, deployment, release, production promotion, or autonomous merge queue.
 
-## Dependencies and prerequisites
-PLT-ENTRY exact entry/drift evidence, exact-head CI, canonical PRE-MAIN audit, GitHub PR state, and PLT-RELEASE separation.
+## Historical dependencies and prerequisites
+The retired design depended on PLT-ENTRY entry/drift evidence, exact-head CI, PRE-MAIN review, GitHub PR state, and PLT-RELEASE separation. Current candidates instead follow the canonical Production Playbook; PRE-MAIN-specific dependency wording here is historical only.
 
-## Module and ownership boundary
-Core owns merge-governance contracts and evaluator. Application repos only consume them; merge mutation remains in the authorized orchestrator/connector path.
+## Historical module and ownership boundary
+The retired design assigned merge-governance contracts/evaluator ownership to Core. That evaluator no longer grants readiness or merge authority. Current merge mutation remains subject to RC/Production’s canonical Merge Gate and authorized GitHub mutation path.
 
-## Canonical model and contracts
-Inputs: candidate SHA, target-main SHA, merge base, CI run, audit verdict, integer P0/P1 counts, freshness, PR mergeability, expected head SHA. Output: DEV_HANDOFF_READY or MERGE_READY plus blocking reasons.
+## Historical model and contracts
+The former evaluator consumed candidate/main/CI/review/freshness/PR evidence and emitted readiness states. It is now fail-closed as `RETIRED`; current Merge Gate conclusions are made directly by RC/Production.
 ## Persistence and migration
 NOT_APPLICABLE: PLT-MERGE stores no product data and adds no migration.
 
 ## Access and trust boundary
 Only authenticated repository tooling with merge permission may mutate Git history. CI, feature code, UI state, or audit prose alone never grants merge authority.
 
-## Lifecycle and time
-DEV_HANDOFF_READY → fresh exact evidence → MERGE_READY → merge result. Candidate/main/authority movement invalidates readiness and requires revalidation.
+## Historical lifecycle and time
+The former lifecycle was `DEV_HANDOFF_READY → fresh exact evidence → MERGE_READY → merge result`. That PLT-MERGE state machine is retired. Current RC/Production applies the Merge Gate directly and revalidates only evidence materially affected by candidate/main movement.
 
-## Mutation safety, idempotency, and concurrency
-The evaluator is read-only. Future merge execution must enter a shared repository merge-serialization boundary (or use an equivalent atomic target-main compare-and-swap), re-read target main inside that boundary, then bind expected_head_sha. It must reject moved head/main/non-mergeable state before mutation and serialize the exact PR mutation attempt.
+## Historical mutation safety, idempotency, and concurrency
+The retired design required a read-only evaluator plus serialized/atomic merge mutation with expected-head protection. The evaluator is now retired and fail-closed. Equivalent current safety is enforced directly by the canonical Merge Gate and GitHub expected-head/CAS behavior, not by this handoff.
 
-## Audit and provenance
-Persist or report PR, candidate, target main, merge base, CI run, trusted audit result, freshness evidence, expected head SHA, and resulting merge SHA.
+## Historical audit and provenance
+The retired design tracked PR, candidate, target main, merge base, CI/review/freshness evidence, expected head SHA, and resulting merge SHA. Current provenance requirements come from the canonical Production Playbook; this handoff creates no authority.
 
-## Policy and configuration implications
-Engineering governance only. Production policy remains under PLT-RELEASE.
+## Historical policy and configuration implications
+This handoff formerly described engineering governance only. It is now non-operative; current Production policy and release closure remain governed by the canonical Production lifecycle and PLT-RELEASE where applicable.
 
 ## Team Surface Decision
 NOT_APPLICABLE: no staff-facing UI/navigation is introduced by this runtime handoff.
 
-## Errors and observability
-Missing/malformed evidence, audit HOLD/P0/P1, stale authority, drift, conflict, non-mergeable PR, or connector failure must fail closed with explicit reason codes.
+## Historical errors and observability
+The old design treated malformed/stale evidence, blocking findings, drift/conflict, non-mergeable PR state, and connector failures as fail-closed conditions. Those are retained as safety provenance only; current error semantics come from the canonical Merge Gate.
 
-## Required tests
-Unit tests for complete PASS, missing/malformed P0/P1, audit findings, head drift, stale freshness, and non-mergeable PR; integration tests for pre-mutation freshness, expected-head rejection, and the two-concurrent-PR target-main race where the second mutation must fail/revalidate after the first advances main.
+## Historical required tests
+The retired implementation expected unit/integration coverage for evidence failures, drift, mergeability, expected-head rejection, and concurrent-main movement. These test expectations are historical and do not authorize or require reimplementation of PLT-MERGE.
 
-## Validation commands
-`npm run verify:feature-contracts`; `npm run verify`; exact-head CI; fresh independent PRE-MAIN audit.
-## Release risk classification
-Class A governance/tooling unless future implementation introduces a stronger canonical signal. Merge completion still grants no production authority.
+## Historical validation commands
+The former validation set included feature-contract verification, full verify, exact-head CI, and PRE-MAIN audit. This is historical provenance only; current validation and review selection come from the canonical Production Playbook and the Founder-approved retirement override where applicable.
+## Historical release risk classification
+The handoff was formerly treated as governance/tooling. No future implementation is authorized from this document. Merge completion still never grants production authority.
 
-## Rollout and rollback safety
-Land Core governance and orchestration wiring before app-repo adoption. Rollback may remove orchestration wiring only while preserving fail-closed merge boundaries; no production rollback is authorized here.
+## Historical rollout and rollback safety
+The former rollout expected Core governance/orchestration wiring before app-repo adoption. No such rollout is authorized now. Current safety remains fail-closed around exact-head/current-main merge mutation; this retired handoff grants no production rollback or deployment authority.
 
-## Implementation stop conditions
-Stop on ambiguous authority, missing trusted audit evidence, unresolved main/head drift, unknown PR state, unavailable exact-head protection, or any need to invent release authority.
+## Historical implementation stop conditions
+The old handoff stopped on ambiguous authority, missing review evidence, unresolved main/head drift, unknown PR state, unavailable exact-head protection, or invented release authority. Those observations remain useful safety provenance, but this handoff itself must not be implemented.
 
-## Definition of Done
-The real merge path consumes the canonical evaluator, acquires repository merge serialization (or equivalent atomic target-main guard), rechecks target-main/freshness inside that boundary immediately before mutation, binds expected_head_sha, records provenance, passes integration tests, and has no unresolved P0/P1 findings. Only then may PLT-MERGE be promoted to LOCAL_INTEGRATED.
+## Historical definition of done
+This handoff can no longer reach `LOCAL_INTEGRATED`; PLT-MERGE is retired. Safe merge mutation still requires current-main/head re-attestation and exact-head/CAS protection through the canonical Merge Gate, not through this handoff.
 
-## Independent audit
-Require a fresh independent spec ↔ orchestration ↔ connector behavior ↔ tests PRE-MAIN audit on the exact candidate and current main before integration is accepted.
+## Historical independent-audit requirement
+The former PRE-MAIN audit requirement is non-operative. Current candidates use exactly the review mode selected by the canonical Production Playbook, and Founder-approved retirement items may use the explicitly recorded retirement audit override.
