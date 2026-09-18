@@ -25,9 +25,10 @@ let policyAllowed = true;
 const policy: AvailabilityPolicyGate = { decide: (input) => { policyCalls.push(input); return Promise.resolve(policyAllowed ? { allowed: true } : { allowed: false, reason: "CUTOFF" }); } };
 let granted = new Set<string>();
 let boEntitled = true;
+let deniedAssignmentCenterId: string | null = null;
 const authorizer: WorkforceShiftAuthorizer = {
   authorizeSurface: (_principal, surface, _resource, proof) => { if (surface === "BO" && !boEntitled) return Promise.reject(forbidden()); if (surface === "TOS" && !proof?.active) return Promise.reject(forbidden("ACCESS_SURFACE_DENIED")); return Promise.resolve(); },
-  authorize: (_principal, permission) => granted.has(permission) ? Promise.resolve() : Promise.reject(forbidden()),
+  authorize: (_principal, permission, resource) => granted.has(permission) && !(permission === "workforce.assignment.assign" && deniedAssignmentCenterId === resource.centerId) ? Promise.resolve() : Promise.reject(forbidden()),
 };
 let centerId: CanonicalId<"center">;
 let otherCenterId: CanonicalId<"center">;
@@ -61,11 +62,25 @@ describe("Workforce shift operations", () => {
   beforeEach(async () => {
     granted = new Set(["workforce.plan.view", "workforce.shift_template.manage", "workforce.assignment.assign", "workforce.availability.submit", "staff.schedule.view_self"]);
     boEntitled = true;
+    deniedAssignmentCenterId = null;
     policyAllowed = true;
     policyCalls.length = 0;
     service = new WorkforceShiftOperationsService(db, authorizer, cycles, policy, new StaffMemberService(db));
     const template = await service.createShiftTemplate(principal, { centerId, code: `SHIFT-${createCanonicalId().slice(-8)}`, displayLabel: "Evening", startLocalTime: "17:30", endLocalTime: "21:00" });
     templateId = template.id;
+  });
+
+  it("lists only active Centers where the manager has WFM-EXC assignment authority", async () => {
+    const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), new CenterTimeContextAdapter(centers));
+    deniedAssignmentCenterId = otherCenterId;
+    expect(await exceptions.listManagerCenters(principal)).toEqual([
+      expect.objectContaining({ id: centerId, displayName: "Cần Thơ", timeZone: "Asia/Ho_Chi_Minh" }),
+    ]);
+    deniedAssignmentCenterId = centerId;
+    const visible = await exceptions.listManagerCenters(principal);
+    expect(visible.map((item) => item.id)).toEqual([otherCenterId]);
+    granted.delete("workforce.assignment.assign");
+    expect(await exceptions.listManagerCenters(principal)).toEqual([]);
   });
 
   it("creates Center-scoped UUIDv7 templates, enforces code/time, and activates/deactivates", async () => {

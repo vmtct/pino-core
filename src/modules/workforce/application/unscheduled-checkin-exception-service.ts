@@ -63,6 +63,18 @@ export class WorkforceUnscheduledCheckInExceptionService {
     return (await this.findRequest(id))!;
   }
 
+  async listManagerCenters(principal:AccessPrincipal):Promise<Array<{id:CenterId;displayName:string;timeZone:string}>>{
+    const rows=await this.db.prepare(`SELECT id,display_name,time_zone FROM centers WHERE status='active' ORDER BY display_name,id`).all<{id:string;display_name:string;time_zone:string}>();
+    const visible:Array<{id:CenterId;displayName:string;timeZone:string}>=[];
+    for(const row of rows.results){
+      const centerId=parseCanonicalId<"center">(row.id);
+      try{await this.requireBo(principal,centerId);}
+      catch(error){if(isAuthorizationDenial(error))continue;throw error;}
+      visible.push({id:centerId,displayName:row.display_name,timeZone:row.time_zone});
+    }
+    return visible;
+  }
+
   async listForCenter(principal:AccessPrincipal,input:{centerId:CenterId;status?:"REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED"}):Promise<UnscheduledCheckInQueueItem[]>{
     await this.requireBo(principal,input.centerId);
     const rows=await this.db.prepare(`SELECT r.*,s.display_label staff_display_label,c.display_name center_display_name FROM workforce_unscheduled_checkin_requests r JOIN workforce_staff_members s ON s.id=r.staff_member_id JOIN centers c ON c.id=r.center_id WHERE r.center_id=? AND (? IS NULL OR r.status=?) ORDER BY CASE r.status WHEN 'REQUESTED' THEN 0 ELSE 1 END,r.requested_at DESC,r.id DESC`).bind(input.centerId,input.status??null,input.status??null).all<RequestRow&{staff_display_label:string;center_display_name:string}>();
@@ -180,6 +192,12 @@ export class WorkforceUnscheduledCheckInExceptionService {
   }
 }
 
+function isAuthorizationDenial(error:unknown){
+  if(error instanceof DomainError)return error.httpStatus===403;
+  if(!error||typeof error!=="object")return false;
+  const code=(error as {code?:unknown}).code;
+  return code==="ACCESS_PERMISSION_DENIED"||code==="ACCESS_SURFACE_DENIED";
+}
 function mapRequest(row:RequestRow):UnscheduledCheckInRequest{
   return {id:parseCanonicalId<"unscheduled_checkin_request">(row.id),staffMemberId:parseCanonicalId<"staff_member">(row.staff_member_id),centerId:parseCanonicalId<"center">(row.center_id),workDate:row.work_date,reason:row.reason,status:row.status,requestedAt:row.requested_at,requestedByUserId:parseCanonicalId<"access_user">(row.requested_by_user_id),approvedAt:row.approved_at,approvedByUserId:row.approved_by_user_id?parseCanonicalId<"access_user">(row.approved_by_user_id):null,declinedAt:row.declined_at,declinedByUserId:row.declined_by_user_id?parseCanonicalId<"access_user">(row.declined_by_user_id):null,declineReason:row.decline_reason,generatedAssignmentId:row.generated_assignment_id?parseCanonicalId<"shift_assignment">(row.generated_assignment_id):null,version:row.version,createdAt:row.created_at,updatedAt:row.updated_at};
 }
