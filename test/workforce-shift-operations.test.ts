@@ -256,6 +256,8 @@ describe("Workforce shift operations", () => {
     const request = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Cover urgent absence", replay: requestReplay });
     expect(request).toMatchObject({ staffMemberId: staffId, centerId, workDate: "2026-09-28", status: "REQUESTED", version: 1 });
     expect((await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Cover urgent absence", replay: requestReplay })).id).toBe(request.id);
+    const otherPrincipal = { ...principal, staffMemberId: otherStaffId };
+    await expect(exceptions.requestSelf(createRequestContext("development"), otherPrincipal, { centerId, reason: "Cover urgent absence", replay: requestReplay })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_IDEMPOTENCY_CONFLICT" });
     await expect(exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Changed", replay: { ...requestReplay, requestFingerprint: "f".repeat(64) } })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_IDEMPOTENCY_CONFLICT" });
     const approveA = assignmentReplay(), approveB = assignmentReplay();
     const results = await Promise.allSettled([
@@ -267,6 +269,9 @@ describe("Workforce shift operations", () => {
     const approved = results.find((result): result is PromiseFulfilledResult<Awaited<ReturnType<typeof exceptions.approve>>> => result.status === "fulfilled")!.value;
     expect(approved.generatedAssignmentId).toBeTruthy();
     expect((await exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: approveA })).generatedAssignmentId).toBe(approved.generatedAssignmentId);
+    granted.delete("workforce.assignment.assign");
+    await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: approveA })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    granted.add("workforce.assignment.assign");
     await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: { ...approveA, requestFingerprint: "e".repeat(64) } })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_IDEMPOTENCY_CONFLICT" });
     const assignment = await db.prepare(`SELECT status,source_kind,source_id FROM workforce_shift_assignments WHERE id=?`).bind(approved.generatedAssignmentId).first<{ status:string;source_kind:string|null;source_id:string|null }>();
     expect(assignment).toEqual({ status: "ACTIVE", source_kind: "UNSCHEDULED_CHECKIN_EXCEPTION", source_id: request.id });
@@ -290,6 +295,35 @@ describe("Workforce shift operations", () => {
     expect(approvalAudit?.count).toBe(0);
   });
 
+  it("fences StaffMember and Center activity inside exception approval write", async () => {
+    granted.add("staff.timekeeping.record_self");
+    await db.prepare("UPDATE workforce_shift_templates SET status='INACTIVE' WHERE center_id=? AND id<>?").bind(centerId, templateId).run();
+    const now = new Date("2026-10-07T11:00:00.000Z");
+    const normalCenterTime = new CenterTimeContextAdapter(centers);
+    const requestService = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), normalCenterTime, () => now);
+    const request = await requestService.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Atomic fence", replay: assignmentReplay() });
+    let injected = false;
+    const racingCenterTime = {
+      getCenterTimeContext: async (id: typeof centerId) => {
+        const context = await normalCenterTime.getCenterTimeContext(id);
+        if (!injected) {
+          injected = true;
+          await db.prepare("UPDATE workforce_staff_members SET status='inactive' WHERE id=?").bind(staffId).run();
+          await db.prepare("UPDATE centers SET status='inactive' WHERE id=?").bind(centerId).run();
+        }
+        return context;
+      },
+    };
+    const racingService = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), racingCenterTime, () => now);
+    await expect(racingService.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: assignmentReplay() })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_REQUEST_STALE" });
+    const current = await db.prepare("SELECT status,generated_assignment_id FROM workforce_unscheduled_checkin_requests WHERE id=?").bind(request.id).first<{ status:string;generated_assignment_id:string|null }>();
+    expect(current).toEqual({ status: "REQUESTED", generated_assignment_id: null });
+    const generated = await db.prepare("SELECT count(*) count FROM workforce_shift_assignments WHERE source_kind='UNSCHEDULED_CHECKIN_EXCEPTION' AND source_id=?").bind(request.id).first<{ count:number }>();
+    expect(generated?.count).toBe(0);
+    await db.prepare("UPDATE workforce_staff_members SET status='active' WHERE id=?").bind(staffId).run();
+    await db.prepare("UPDATE centers SET status='active' WHERE id=?").bind(centerId).run();
+  });
+
   it("deduplicates concurrent unscheduled requests and supports governed decline", async () => {
     granted.add("staff.timekeeping.record_self");
     const clock = () => new Date("2026-09-30T11:00:00.000Z");
@@ -305,7 +339,26 @@ describe("Workforce shift operations", () => {
     const declined = await exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "Use normal scheduling", replay: declineReplay });
     expect(declined).toMatchObject({ status: "DECLINED", generatedAssignmentId: null, declineReason: "Use normal scheduling", version: 2 });
     expect((await exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "Use normal scheduling", replay: declineReplay })).status).toBe("DECLINED");
+    granted.delete("workforce.assignment.assign");
+    await expect(exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "Use normal scheduling", replay: declineReplay })).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+    granted.add("workforce.assignment.assign");
     await expect(exceptions.approve(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, replay: assignmentReplay() })).rejects.toMatchObject({ code: "WORKFORCE_UNSCHEDULED_REQUEST_STALE" });
+  });
+
+  it("reports exactly one winner for concurrent decline mutations", async () => {
+    granted.add("staff.timekeeping.record_self");
+    await db.prepare("UPDATE workforce_shift_templates SET status='INACTIVE' WHERE center_id=? AND id<>?").bind(centerId, templateId).run();
+    const now = new Date("2026-10-06T11:00:00.000Z");
+    const exceptions = new WorkforceUnscheduledCheckInExceptionService(db, authorizer, new StaffMemberService(db), new CenterTimeContextAdapter(centers), () => now);
+    const request = await exceptions.requestSelf(createRequestContext("development"), principal, { centerId, reason: "Concurrent decline", replay: assignmentReplay() });
+    const results = await Promise.allSettled([
+      exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "A", replay: assignmentReplay() }),
+      exceptions.decline(createRequestContext("development"), principal, { requestId: request.id, expectedVersion: 1, reason: "B", replay: assignmentReplay() }),
+    ]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+    const audit = await db.prepare("SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='WORKFORCE_UNSCHEDULED_CHECKIN_DECLINED'").bind(request.id).first<{ count:number }>();
+    expect(audit?.count).toBe(1);
   });
 
   it("fails approval closed for inactive staff, date rollover, missing Manager permission, and template ambiguity", async () => {

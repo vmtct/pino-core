@@ -40,7 +40,7 @@ export class WorkforceUnscheduledCheckInExceptionService {
     const staffMemberId=requireStaff(principal);
     await this.requireSelf(principal,staffMemberId,input.centerId);
     const reason=boundedText(input.reason,"reason",500,ErrorCode.WorkforceUnscheduledInvalidReason);
-    const prior=await this.replayRequest("workforce.unscheduled_checkin.request",input.replay);
+    const prior=await this.replayRequest("workforce.unscheduled_checkin.request",input.replay,{staffMemberId,centerId:input.centerId});
     if(prior)return prior;
     const instant=this.clock(),at=instant.toISOString(),moment=await this.resolveCenterMoment(input.centerId,instant);
     if(await this.findEligibleAssignment(staffMemberId,input.centerId,moment.workDate))eligibleAssignmentExists();
@@ -56,7 +56,7 @@ export class WorkforceUnscheduledCheckInExceptionService {
         receipt(this.db,"workforce.unscheduled_checkin.request",input.replay,id,{requestId:id},at),
       ]);
     }catch(cause){
-      const raced=await this.replayRequest("workforce.unscheduled_checkin.request",input.replay);
+      const raced=await this.replayRequest("workforce.unscheduled_checkin.request",input.replay,{staffMemberId,centerId:input.centerId});
       if(raced)return raced;
       mapWriteError(cause);
     }
@@ -78,9 +78,9 @@ export class WorkforceUnscheduledCheckInExceptionService {
 
   async approve(context:RequestContext,principal:AccessPrincipal,input:{requestId:UnscheduledCheckInRequestId;expectedVersion:number;replay:UnscheduledCheckInReplay}):Promise<UnscheduledCheckInRequest>{
     validateReplay(input.replay); positiveVersion(input.expectedVersion);
-    const prior=await this.replayRequest("workforce.unscheduled_checkin.approve",input.replay); if(prior)return prior;
     const current=await this.findRequest(input.requestId); if(!current)notFound();
     await this.requireBo(principal,current.centerId);
+    const prior=await this.replayRequest("workforce.unscheduled_checkin.approve",input.replay,{requestId:input.requestId,centerId:current.centerId}); if(prior)return prior;
     if(current.status!=="REQUESTED"||current.version!==input.expectedVersion)stale();
     const proof=await this.staff.getAccessProof(current.staffMemberId); if(!proof.active)inactiveStaff();
     const instant=this.clock(),at=instant.toISOString(),moment=await this.resolveCenterMoment(current.centerId,instant);
@@ -92,25 +92,25 @@ export class WorkforceUnscheduledCheckInExceptionService {
     const approvalEvent=createAuditEvent(context,"WORKFORCE_UNSCHEDULED_CHECKIN_APPROVED","unscheduled_checkin_request",current.id,{staffMemberId:current.staffMemberId,centerId:current.centerId,workDate:current.workDate,generatedAssignmentId:assignmentId},{type:"user",id:principal.userId},at);
     try{
       await new D1AtomicWriter(this.db).commit([
-        this.db.prepare(`UPDATE workforce_unscheduled_checkin_requests SET status='APPROVED',approved_at=?,approved_by_user_id=?,generated_assignment_id=?,version=?,last_mutation_id=?,updated_at=? WHERE id=? AND status='REQUESTED' AND version=? AND NOT EXISTS(SELECT 1 FROM workforce_shift_assignments a WHERE a.staff_member_id=workforce_unscheduled_checkin_requests.staff_member_id AND a.center_id=workforce_unscheduled_checkin_requests.center_id AND a.work_date=workforce_unscheduled_checkin_requests.work_date AND a.status='ACTIVE')`).bind(at,principal.userId,assignmentId,nextVersion,mutationId,at,current.id,current.version),
+        this.db.prepare(`UPDATE workforce_unscheduled_checkin_requests SET status='APPROVED',approved_at=?,approved_by_user_id=?,generated_assignment_id=?,version=?,last_mutation_id=?,updated_at=? WHERE id=? AND status='REQUESTED' AND version=? AND EXISTS(SELECT 1 FROM workforce_staff_members s WHERE s.id=workforce_unscheduled_checkin_requests.staff_member_id AND s.status='active') AND EXISTS(SELECT 1 FROM centers c WHERE c.id=workforce_unscheduled_checkin_requests.center_id AND c.status='active') AND NOT EXISTS(SELECT 1 FROM workforce_shift_assignments a WHERE a.staff_member_id=workforce_unscheduled_checkin_requests.staff_member_id AND a.center_id=workforce_unscheduled_checkin_requests.center_id AND a.work_date=workforce_unscheduled_checkin_requests.work_date AND a.status='ACTIVE')`).bind(at,principal.userId,assignmentId,nextVersion,mutationId,at,current.id,current.version),
         ...prepareCanonicalAssignmentCreate(this.db,context,principal,assignmentId,{staffMemberId:current.staffMemberId,centerId:current.centerId,workDate:current.workDate,shiftTemplateId:parseCanonicalId<"shift_template">(template.id),termWeekId:null,replacesAssignmentId:null,sourceKind:"UNSCHEDULED_CHECKIN_EXCEPTION",sourceId:current.id},at),
         conditionalAudit(this.db,approvalEvent,current.id,mutationId),
         conditionalReceipt(this.db,"workforce.unscheduled_checkin.approve",input.replay,current.id,{requestId:current.id},at,current.id,mutationId),
       ]);
     }catch(cause){
-      const raced=await this.replayRequest("workforce.unscheduled_checkin.approve",input.replay); if(raced)return raced;
+      const raced=await this.replayRequest("workforce.unscheduled_checkin.approve",input.replay,{requestId:input.requestId,centerId:current.centerId}); if(raced)return raced;
       mapWriteError(cause);
     }
-    const approved=await this.findRequest(current.id);
-    if(!approved||approved.status!=="APPROVED"||approved.generatedAssignmentId!==assignmentId)stale();
-    return approved;
+    const approvedRow=await this.db.prepare(`SELECT * FROM workforce_unscheduled_checkin_requests WHERE id=?`).bind(current.id).first<RequestRow>();
+    if(!approvedRow||approvedRow.status!=="APPROVED"||approvedRow.generated_assignment_id!==assignmentId||approvedRow.last_mutation_id!==mutationId)stale();
+    return mapRequest(approvedRow);
   }
 
   async decline(context:RequestContext,principal:AccessPrincipal,input:{requestId:UnscheduledCheckInRequestId;expectedVersion:number;reason?:string|null;replay:UnscheduledCheckInReplay}):Promise<UnscheduledCheckInRequest>{
     validateReplay(input.replay); positiveVersion(input.expectedVersion);
-    const prior=await this.replayRequest("workforce.unscheduled_checkin.decline",input.replay); if(prior)return prior;
     const current=await this.findRequest(input.requestId); if(!current)notFound();
     await this.requireBo(principal,current.centerId);
+    const prior=await this.replayRequest("workforce.unscheduled_checkin.decline",input.replay,{requestId:input.requestId,centerId:current.centerId}); if(prior)return prior;
     if(current.status!=="REQUESTED"||current.version!==input.expectedVersion)stale();
     const reason=input.reason==null?null:boundedText(input.reason,"declineReason",500,ErrorCode.WorkforceUnscheduledInvalidReason);
     const at=this.clock().toISOString(),mutationId=createCanonicalId<"workforce_mutation">(),nextVersion=current.version+1;
@@ -122,10 +122,10 @@ export class WorkforceUnscheduledCheckInExceptionService {
         conditionalReceipt(this.db,"workforce.unscheduled_checkin.decline",input.replay,current.id,{requestId:current.id},at,current.id,mutationId),
       ]);
     }catch(cause){
-      const raced=await this.replayRequest("workforce.unscheduled_checkin.decline",input.replay); if(raced)return raced;
+      const raced=await this.replayRequest("workforce.unscheduled_checkin.decline",input.replay,{requestId:input.requestId,centerId:current.centerId}); if(raced)return raced;
       mapWriteError(cause);
     }
-    const declined=await this.findRequest(current.id); if(!declined||declined.status!=="DECLINED")stale(); return declined;
+    const declinedRow=await this.db.prepare(`SELECT * FROM workforce_unscheduled_checkin_requests WHERE id=?`).bind(current.id).first<RequestRow>(); if(!declinedRow||declinedRow.status!=="DECLINED"||declinedRow.last_mutation_id!==mutationId)stale(); return mapRequest(declinedRow);
   }
 
   private async requireSelf(principal:AccessPrincipal,staffMemberId:CanonicalId<"staff_member">,centerId:CenterId){
@@ -159,7 +159,7 @@ export class WorkforceUnscheduledCheckInExceptionService {
     const row=await this.db.prepare(`SELECT * FROM workforce_unscheduled_checkin_requests WHERE id=?`).bind(id).first<RequestRow>();
     return row?mapRequest(row):null;
   }
-  private async replayRequest(scope:string,replay:UnscheduledCheckInReplay):Promise<UnscheduledCheckInRequest|null>{
+  private async replayRequest(scope:string,replay:UnscheduledCheckInReplay,expected?:{staffMemberId?:CanonicalId<"staff_member">;centerId?:CenterId;requestId?:UnscheduledCheckInRequestId}):Promise<UnscheduledCheckInRequest|null>{
     const row=await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope,replay.idempotencyKeyHash).first<ReplayRow>();
     if(!row)return null;
     if(row.request_fingerprint!==replay.requestFingerprint)idempotencyConflict();
@@ -168,6 +168,9 @@ export class WorkforceUnscheduledCheckInExceptionService {
     if(typeof parsed.requestId!=="string")idempotencyConflict();
     const request=await this.findRequest(parseCanonicalId<"unscheduled_checkin_request">(parsed.requestId));
     if(!request)idempotencyConflict();
+    if(expected?.requestId&&request.id!==expected.requestId)idempotencyConflict();
+    if(expected?.staffMemberId&&request.staffMemberId!==expected.staffMemberId)idempotencyConflict();
+    if(expected?.centerId&&request.centerId!==expected.centerId)idempotencyConflict();
     return request;
   }
   private async resolveTemplate(centerId:CenterId,localTime:string):Promise<TemplateRow>{
