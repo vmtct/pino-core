@@ -4,12 +4,12 @@ document_type: FEATURE_SPEC
 feature_id: workforce-staff-duty-lifecycle
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: PARTIAL
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: IMPLEMENTING
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved WFM-DUTY lifecycle direction on 2026-09-03
-surfaces: pino-core
+surfaces: pino-core, pino-team-os
 code_modules: src/modules/workforce
 ---
 
