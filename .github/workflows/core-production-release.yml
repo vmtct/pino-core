@@ -28,6 +28,12 @@ jobs:
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
 
     steps:
+      - name: Check out workflow verifier source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Validate Founder release request
         id: gate
         shell: bash
