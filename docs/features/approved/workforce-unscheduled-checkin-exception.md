@@ -4,9 +4,9 @@ document_type: FEATURE_SPEC
 feature_id: workforce-unscheduled-checkin-exception
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: IMPLEMENTING
+readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved product contract for WFM-EXC
 surfaces: pino-core, pino-team-os
