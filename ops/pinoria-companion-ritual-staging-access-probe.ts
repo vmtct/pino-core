@@ -1,17 +1,18 @@
 import { getPlatformProxy } from "wrangler";
 import { createRequestContext } from "../src/app/request-context";
+import { ensureRitualStagingOperator } from "./pinoria-companion-ritual-staging-operator";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
 interface ProbeEnv { DB: D1Database }
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
-interface TargetRow { user_id: string; user_status: string; staff_member_id: string | null; staff_status: string | null }
 interface RoleRow { id: string; status: string }
 interface PermissionRow { permission_key: string }
 interface AssignmentRow { id: string; scope_type: string; scope_id: string | null }
 
 const TARGET_EMAIL=(process.env.PINO_STAGING_STAFF_EMAIL??"").trim().toLowerCase();
+const TARGET_PASSWORD=process.env.PINO_STAGING_STAFF_PASSWORD??"";
 assert(TARGET_EMAIL,"STAGING_STAFF_EMAIL_REQUIRED");
 const CENTER_ID = "019d1000-0001-7000-8000-000000000001";
 const ROLE_KEY = "pinoria-companion-ritual-staging";
@@ -46,17 +47,6 @@ try {
     email: bootstrap.normalized_email,
   };
   const access = new AccessService(db);
-  const target = await db.prepare(`
-    SELECT u.id user_id, u.status user_status, u.staff_member_id,
-           w.status staff_status
-    FROM access_users u
-    JOIN access_staff_password_credentials p ON p.user_id=u.id
-    LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
-    WHERE p.login_identifier=?
-  `).bind(TARGET_EMAIL).first<TargetRow>();
-  assert(target, "STAGING_TOS_OPERATOR_MISSING");
-  assert(target.user_status === "active", "STAGING_TOS_OPERATOR_INACTIVE");
-  assert(target.staff_member_id && target.staff_status === "active", "STAGING_TOS_OPERATOR_STAFF_INACTIVE");
 
   let roleId: CanonicalId<"access_role">;
   const existingRole = await db.prepare(`
@@ -80,6 +70,15 @@ try {
     assert(permissions.results.length === 1 && permissions.results[0]?.permission_key === ROLE_PERMISSION,
       "STAGING_RITUAL_ROLE_PERMISSION_DRIFT");
   }
+
+  const { target, operatorTransition } = await ensureRitualStagingOperator({
+    db, context, founder, roleId,
+    centerId: parseCanonicalId<"center">(CENTER_ID),
+    email: TARGET_EMAIL,
+    password: TARGET_PASSWORD,
+    teamStagingUrl: process.env.TEAM_STAGING_URL ?? "",
+  });
+
   const userId = parseCanonicalId<"access_user">(target.user_id);
   const assignments = await db.prepare(`
     SELECT id,scope_type,scope_id FROM access_role_assignments
@@ -104,7 +103,7 @@ try {
 
   console.log(JSON.stringify({
     status: "PASS",
-    targetEmail: TARGET_EMAIL,
+    operatorTransition,
     centerId: CENTER_ID,
     roleId,
     assignmentId,
