@@ -111,7 +111,7 @@ jobs:
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0081-0085" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed."
           gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **PASS**\n\nProduction ledger was already exact 0085. No migration mutation was required. FK and reviewed schema-object verification passed."
 
-      - name: Re-attest immediately before migration mutation
+      - name: Apply reviewed canonical migrations 0081 through 0085 only
         if: steps.preflight.outputs.state == 'READY'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
@@ -121,24 +121,15 @@ jobs:
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
           fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          wave="$RUNNER_TEMP/core-prod-0081-0085"
+          rm -rf "$wave"; mkdir -p "$wave/migrations"; cp wrangler.jsonc "$wave/wrangler.jsonc"
+          for f in 0081_delivery_house_shared_syllabus_binding.sql 0082_workforce_unscheduled_checkin_exception.sql 0083_workforce_timekeeping_corrections.sql 0084_pinoria_ward_learner_f2.sql 0085_pinoria_ward_session_f3.sql; do cp "migrations/$f" "$wave/migrations/$f"; done
+          node scripts/prod-migration-wave-0081-0085.mjs verify-target-files "$wave/migrations" || fail "Isolated migration wave drifted."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0081-0085" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced after preflight."
           node scripts/prod-migration-wave-0081-0085.mjs verify-files migrations || fail "Canonical migration catalog drifted."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/recheck-ledger.json" || fail "Cannot re-read production ledger."
           [ "$(node scripts/prod-migration-wave-0081-0085.mjs preflight-ledger "$RUNNER_TEMP/recheck-ledger.json" | jq -r '.state')" = "READY" ] || fail "Production ledger changed after preflight."
-
-      - name: Apply reviewed canonical migrations 0081 through 0085 only
-        if: steps.preflight.outputs.state == 'READY'
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          wave="$RUNNER_TEMP/core-prod-0081-0085"
-          rm -rf "$wave"; mkdir -p "$wave/migrations"; cp wrangler.jsonc "$wave/wrangler.jsonc"
-          for f in 0081_delivery_house_shared_syllabus_binding.sql 0082_workforce_unscheduled_checkin_exception.sql 0083_workforce_timekeeping_corrections.sql 0084_pinoria_ward_learner_f2.sql 0085_pinoria_ward_session_f3.sql; do cp "migrations/$f" "$wave/migrations/$f"; done
-          node scripts/prod-migration-wave-0081-0085.mjs verify-target-files "$wave/migrations"
           npx wrangler d1 migrations apply "$PROD_DB" --config "$wave/wrangler.jsonc" --env production --remote
 
       - name: Postflight exact 0085 invariants
