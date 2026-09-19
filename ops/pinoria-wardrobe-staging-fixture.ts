@@ -1,4 +1,4 @@
-import { getPlatformProxy } from "wrangler";
+import { createD1RestDatabase } from "./d1-rest-database";
 import { createRequestContext } from "../src/app/request-context";
 import { PinoriaHouseService } from "../src/modules/pinoria/application/pinoria-house-service";
 import {
@@ -8,7 +8,6 @@ import {
 } from "../src/modules/pinoria/application/pinoria-wardrobe-service";
 import { parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
-interface ProbeEnv { DB: D1Database }
 interface BootstrapRow { founder_user_id:string }
 interface CharacterRow { id:string; source_preset_id:string; config_json:string }
 interface VisitRow { id:string }
@@ -19,6 +18,8 @@ interface VariantCheckRow { id:string; wearable_id:string; variant_key:string; v
 const CENTER_ID="019d1000-0001-7000-8000-000000000001";
 const STUDENT_ID="019d2000-0001-7000-8000-000000000001";
 const CHARACTER_ID="019d3000-0001-7000-8000-000000000001";
+const ACCOUNT_ID="952c3c8a236f8e4cbcf6ee10b86ad70c";
+const DATABASE_ID="a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
 const FIXTURE_VERSION="fixture-v1";
 const NOW="2026-09-18T12:30:00.000Z";
 const context=createRequestContext("staging");
@@ -30,14 +31,9 @@ const specs=[
   spec("BACK","0014","0024"),
 ] as const;
 
-const platform=await getPlatformProxy<ProbeEnv>({
-  configPath:"ops/wrangler.workforce-planning-staging.jsonc",
-  remoteBindings:true,persist:false,envFiles:[],
-});
-
-try{
-  const db=platform.env.DB;
-  assert(db,"STAGING_DB_BINDING_UNAVAILABLE");
+const token=process.env.CLOUDFLARE_API_TOKEN?.trim();
+assert(token,"CLOUDFLARE_API_TOKEN_UNAVAILABLE");
+const db=createD1RestDatabase({accountId:ACCOUNT_ID,databaseId:DATABASE_ID,token});
   const actor=await db.prepare(
     `SELECT founder_user_id FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`
   ).first<BootstrapRow>();
@@ -119,7 +115,6 @@ try{
     characterId:present.character.id,visitId:visit.id,loadoutVersion:projection.version,
     slots:projection.slots,ownedVariantCount:inventory.ownedVariants.length,
   }));
-}finally{await platform.dispose();}
 
 function spec(slot:PinoriaWardrobeSlot,itemSuffix:string,variantSuffix:string){
   return{
