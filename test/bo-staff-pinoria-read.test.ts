@@ -62,7 +62,7 @@ describe("PNR-SELF F1 BO Staff Pinoria read", () => {
     });
     await wardrobe.apply(createRequestContext("development"), {
       studentProfileId, expectedVersion: 0, appliedByUserId: principal.userId,
-      slots: { "HEAD/HAIR": null, FACE: null, HEADWEAR: null, OUTFIT: null, BACK: variantId },
+      slots: { "HEAD/HAIR": null, FACE: null, HEADWEAR: null, OUTFIT: null, BACK: variantId, AURA_BACK: null, AURA_GROUND: null, PATH_MARK: null },
       idempotencyKeyHash: "3".repeat(64), requestFingerprint: "4".repeat(64),
     });
 
