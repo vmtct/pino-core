@@ -29,6 +29,9 @@ const specs=[
   spec("HEADWEAR","0012","0022"),
   spec("OUTFIT","0013","0023"),
   spec("BACK","0014","0024"),
+  spec("AURA_BACK","0015","0025"),
+  spec("AURA_GROUND","0016","0026"),
+  spec("PATH_MARK","0017","0027"),
 ] as const;
 
 const token=process.env.CLOUDFLARE_API_TOKEN?.trim();

@@ -95,7 +95,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "${{ steps.gate.outputs.core_sha }}"
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WARDROBE_STAGING_FIXTURE: PASS\n\n- Core source: ${{ steps.gate.outputs.core_sha }}\n- Authority lease: ${{ steps.gate.outputs.authority_lease }}\n- Fixture version: fixture-v1\n- Cross-app synthetic learner: 019d2000-0001-7000-8000-000000000001\n- Canonical Pinoria character + five COMMON owned variants + five-slot loadout: PASS\n- Open Pinoria House presence snapshot with loadout: PASS\n\nStaging-only synthetic state was materialized. No Production Worker, Production D1, route/domain, Production Access policy, or real learner state was changed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WARDROBE_STAGING_FIXTURE: PASS\n\n- Core source: ${{ steps.gate.outputs.core_sha }}\n- Authority lease: ${{ steps.gate.outputs.authority_lease }}\n- Fixture version: fixture-v1\n- Cross-app synthetic learner: 019d2000-0001-7000-8000-000000000001\n- Canonical Pinoria character + eight COMMON owned variants + eight-slot loadout: PASS\n- Open Pinoria House presence snapshot with loadout: PASS\n\nStaging-only synthetic state was materialized. No Production Worker, Production D1, route/domain, Production Access policy, or real learner state was changed."
 
       - name: Report failure
         if: failure()
