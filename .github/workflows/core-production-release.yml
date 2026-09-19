@@ -28,6 +28,12 @@ jobs:
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
 
     steps:
+      - name: Check out workflow verifier source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+
       - name: Validate Founder release request
         id: gate
         shell: bash
@@ -79,6 +85,30 @@ jobs:
           jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null \
             || fail_request "Newest same-SHA CI attempt is not terminal success."
 
+          migration_workflow="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml")" \
+            || fail_request "Cannot resolve canonical production migration workflow."
+          jq -e '.state=="active"' <<<"$migration_workflow" >/dev/null \
+            || fail_request "Canonical production migration workflow is not active."
+          migration_workflow_id="$(jq -r '.id' <<<"$migration_workflow")"
+          migration_runs="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&head_sha=${core_sha}&per_page=100")" \
+            || fail_request "Cannot enumerate production migration attempts."
+          latest_migration_run="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.created_at // "", .id // 0) | last // empty' <<<"$migration_runs")"
+          [ -n "$latest_migration_run" ] || fail_request "No exact-SHA production migration attempt exists."
+          jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_migration_run" >/dev/null \
+            || fail_request "Newest exact-SHA production migration attempt is not terminal success."
+          migration_run_id="$(jq -r '.id' <<<"$latest_migration_run")"
+          migration_run="$(gh api "/repos/${repo}/actions/runs/${migration_run_id}")" \
+            || fail_request "Cannot resolve newest production migration run."
+          jq -e --arg sha "$core_sha" --argjson wid "$migration_workflow_id" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$migration_run" >/dev/null \
+            || fail_request "Production migration run identity is not trusted."
+          migration_run_attempt="$(jq -r '.run_attempt' <<<"$migration_run")"
+          [[ "$migration_run_attempt" =~ ^[1-9][0-9]*$ ]] || fail_request "Production migration run attempt is invalid."
+
+          gh api "/repos/${repo}/actions/runs/${migration_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-jobs.json" \
+            || fail_request "Cannot resolve production migration jobs."
+          node scripts/prod-migration-wave-0081-0085.mjs release-run-jobs "$RUNNER_TEMP/production-migration-jobs.json" >/dev/null \
+            || fail_request "Production migration run did not execute one successful migrate job; skipped or failed runs are not release evidence."
+
           short_sha="${core_sha:0:12}"
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
           {
@@ -86,6 +116,9 @@ jobs:
             echo "SHORT_SHA=$short_sha"
             echo "VERSION_TAG=core-prod-$short_sha"
             echo "PRODUCTION_SECRET_BOOTSTRAP_ISSUE=$bootstrap_issue"
+            echo "PRODUCTION_MIGRATION_WORKFLOW_ID=$migration_workflow_id"
+            echo "PRODUCTION_MIGRATION_RUN_ID=$migration_run_id"
+            echo "PRODUCTION_MIGRATION_RUN_ATTEMPT=$migration_run_attempt"
           } >> "$GITHUB_ENV"
 
       - name: Check out exact approved main SHA
@@ -419,6 +452,21 @@ jobs:
           deployment_marker="PINO_CORE_PRODUCTION_RELEASE:${CORE_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${deployment_nonce}"
           recovery_body="PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\nSource SHA: ${CORE_SHA}\nOld deployment ID: ${old_deployment_id}\nOld version ID: ${old_version}\nCandidate version ID: ${version_id}\nDeployment marker: ${deployment_marker}\n\nIndependent recovery identity persisted before traffic mutation."
           comment "$recovery_body" >/dev/null || fail "Could not persist production traffic recovery identity before promotion."
+          migration_runs_predeploy="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&head_sha=${CORE_SHA}&per_page=100")" \
+            || fail "Cannot re-enumerate production migration attempts before traffic promotion."
+          latest_migration_predeploy="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.created_at // "", .id // 0) | last // empty' <<<"$migration_runs_predeploy")"
+          [ -n "$latest_migration_predeploy" ] || fail "Production migration evidence disappeared before traffic promotion."
+          [ "$(jq -r '.id' <<<"$latest_migration_predeploy")" = "$PRODUCTION_MIGRATION_RUN_ID" ] \
+            || fail "Production migration evidence was superseded before traffic promotion."
+          migration_run_predeploy="$(gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_RUN_ID}")" \
+            || fail "Cannot re-read production migration run before traffic promotion."
+          jq -e --arg sha "$CORE_SHA" --argjson wid "$PRODUCTION_MIGRATION_WORKFLOW_ID" --argjson attempt "$PRODUCTION_MIGRATION_RUN_ATTEMPT" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid and .run_attempt==$attempt' <<<"$migration_run_predeploy" >/dev/null \
+            || fail "Production migration run changed, reran, or is no longer successful before traffic promotion."
+          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-jobs-predeploy.json" \
+            || fail "Cannot re-read production migration jobs before traffic promotion."
+          node scripts/prod-migration-wave-0081-0085.mjs release-run-jobs "$RUNNER_TEMP/production-migration-jobs-predeploy.json" >/dev/null \
+            || fail "Production migration job evidence changed before traffic promotion."
+
           promotion_attempted=1
           set +e
           WRANGLER_OUTPUT_FILE_PATH="$deploy_output" \
