@@ -79,6 +79,23 @@ jobs:
           jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null \
             || fail_request "Newest same-SHA CI attempt is not terminal success."
 
+          migration_workflow="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml")" \
+            || fail_request "Cannot resolve canonical production migration workflow."
+          jq -e '.state=="active"' <<<"$migration_workflow" >/dev/null \
+            || fail_request "Canonical production migration workflow is not active."
+          migration_workflow_id="$(jq -r '.id' <<<"$migration_workflow")"
+          migration_runs="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&head_sha=${core_sha}&per_page=100")" \
+            || fail_request "Cannot enumerate production migration attempts."
+          latest_migration_run="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$migration_runs")"
+          [ -n "$latest_migration_run" ] || fail_request "No exact-SHA production migration attempt exists."
+          jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_migration_run" >/dev/null \
+            || fail_request "Newest exact-SHA production migration attempt is not terminal success."
+          migration_run_id="$(jq -r '.id' <<<"$latest_migration_run")"
+          migration_run="$(gh api "/repos/${repo}/actions/runs/${migration_run_id}")" \
+            || fail_request "Cannot resolve newest production migration run."
+          jq -e --arg sha "$core_sha" --argjson wid "$migration_workflow_id" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$migration_run" >/dev/null \
+            || fail_request "Production migration run identity is not trusted."
+
           short_sha="${core_sha:0:12}"
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
           {

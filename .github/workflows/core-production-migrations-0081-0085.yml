@@ -1,4 +1,5 @@
 name: Core Production Migrations 0081-0085
+run-name: "Core production migrations 0081-0085 #${{ github.event.issue.number }} @ ${{ github.sha }}"
 
 on:
   issues:
@@ -34,6 +35,8 @@ jobs:
           repo="$GITHUB_REPOSITORY"
           reject(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **REJECTED**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
           [ "$GITHUB_RUN_ATTEMPT" = "1" ] || reject "Migration authority is one-shot; use a fresh issue."
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
           mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
           [ "${#sha_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
           core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
@@ -105,6 +108,7 @@ jobs:
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name FROM sqlite_master WHERE name IN ('session_learning_syllabus_insert_guard','session_learning_syllabus_update_guard','workforce_unscheduled_checkin_requests','workforce_unscheduled_checkin_insert_guard','workforce_exception_assignment_context_insert','workforce_timekeeping_corrections','workforce_timekeeping_correction_insert_guard','pinoria_wearable_variant_revocations','pinoria_variant_revocation_state_guard','pinoria_ward_session_candidate_sets','pinoria_ward_session_update_guard') ORDER BY type,name" --json > "$RUNNER_TEMP/already-schema.json" || fail "Cannot inspect 0081-0085 schema."
           node scripts/prod-migration-wave-0081-0085.mjs postflight-schema "$RUNNER_TEMP/already-schema.json" >/dev/null || fail "Required 0081-0085 schema objects are missing."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during verification."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0081-0085" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed."
           gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **PASS**\n\nProduction ledger was already exact 0085. No migration mutation was required. FK and reviewed schema-object verification passed."
 
       - name: Re-attest immediately before migration mutation
@@ -117,6 +121,7 @@ jobs:
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
           fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0081-0085" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced after preflight."
           node scripts/prod-migration-wave-0081-0085.mjs verify-files migrations || fail "Canonical migration catalog drifted."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/recheck-ledger.json" || fail "Cannot re-read production ledger."
@@ -157,4 +162,5 @@ jobs:
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT (SELECT COUNT(*) FROM workforce_unscheduled_checkin_requests) unscheduled_requests,(SELECT COUNT(*) FROM workforce_timekeeping_corrections) timekeeping_corrections,(SELECT COUNT(*) FROM pinoria_wearable_variant_revocations) revocations,(SELECT COUNT(*) FROM pinoria_ward_session_candidate_sets) ward_sessions" --json > "$RUNNER_TEMP/new-tables.json" || fail "Cannot inspect new tables."
           node scripts/prod-migration-wave-0081-0085.mjs new-tables-empty "$RUNNER_TEMP/new-tables.json" >/dev/null || fail "New migration-owned tables are not empty immediately after apply."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main changed during migration execution; schema completed but runtime release must re-evaluate composition."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0081-0085" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed after migration execution."
           gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Required baseline: exact 0080\n- Applied reviewed wave: 0081 through 0085 only\n- Final ledger head: exact 0085\n- Foreign-key check: PASS\n- Legacy row-count preservation: PASS\n- New migration-owned tables: empty immediately after apply\n- Runtime/routes/domains/secrets/application-data mutation outside reviewed migration statements: not authorized\n\nDEPLOY / VERIFY may continue with Core runtime release."
