@@ -18,8 +18,9 @@ Inputs:
 PASS proves:
 - canonical workflow remains active
 - latest effective canonical exact-SHA run is selected by immutable creation ordering
-- queued/requested/waiting submissions do not supersede current authority while release and migration share the same production concurrency group
-- an in-progress or completed newer run is effective and supersedes older authority
+- a run becomes effective only after its `migrate` job has actually started execution
+- queued/pending or cancelled-before-start submissions do not supersede current authority while release and migration share the same production concurrency group
+- any newer run whose `migrate` job has started is effective and supersedes older authority, including later failure/cancellation
 - run identity is trusted and terminal-success
 - exactly one `migrate` job actually completed successfully
 - revalidation still sees the same workflow/run/attempt identity

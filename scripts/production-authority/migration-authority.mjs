@@ -2,10 +2,10 @@ import fs from 'node:fs';
 
 function fail(message){const e=new Error(message);e.code='MIGRATION_AUTHORITY_HOLD';throw e;}
 
-export function selectLatestCanonicalRun(runs,{candidate,displayPrefix}){
-  const effectiveStatuses=new Set(['in_progress','completed']);
+export function selectLatestCanonicalRun(runs,{candidate,displayPrefix,effectiveRunIds=null}){
+  const effectiveIds=effectiveRunIds?new Set(effectiveRunIds.map(Number)):null;
   const matches=(runs??[]).filter((run)=>
-    effectiveStatuses.has(run?.status) &&
+    (!effectiveIds||effectiveIds.has(Number(run?.id))) &&
     run?.event==='issues' &&
     run?.head_sha===candidate &&
     run?.actor?.login==='vmtct' &&
@@ -17,12 +17,12 @@ export function selectLatestCanonicalRun(runs,{candidate,displayPrefix}){
   return matches.at(-1)??null;
 }
 
-export function selectMigrationAuthority({candidate,displayPrefix,workflowMetadata,runs}){
+export function selectMigrationAuthority({candidate,displayPrefix,workflowMetadata,runs,effectiveRuns}){
   if(!/^[0-9a-f]{40}$/.test(candidate))fail('Candidate SHA is invalid.');
   if(workflowMetadata?.state!=='active')fail('Canonical production migration workflow is not active.');
   const workflowId=Number(workflowMetadata?.id);
   if(!Number.isInteger(workflowId)||workflowId<1)fail('Canonical migration workflow ID is invalid.');
-  const latest=selectLatestCanonicalRun(runs?.workflow_runs,{candidate,displayPrefix});
+  const latest=selectLatestCanonicalRun(runs?.workflow_runs,{candidate,displayPrefix,effectiveRunIds:effectiveRuns?.runIds??[]});
   if(!latest)fail('No exact-SHA production migration attempt exists.');
   if(latest.status!=='completed'||latest.conclusion!=='success')fail('Newest exact-SHA production migration attempt is not terminal success.');
   const runId=Number(latest.id);
@@ -30,9 +30,9 @@ export function selectMigrationAuthority({candidate,displayPrefix,workflowMetada
   return{workflowId,runId};
 }
 
-export function verifyMigrationAuthoritySnapshot({repo,candidate,workflow,workflowMetadata,runs,run,jobs,displayPrefix,expected=null}){
+export function verifyMigrationAuthoritySnapshot({repo,candidate,workflow,workflowMetadata,runs,effectiveRuns,run,jobs,displayPrefix,expected=null}){
   if(repo!=='vmtct/pino-core')fail('Repository is not canonical vmtct/pino-core.');
-  const{workflowId,runId}=selectMigrationAuthority({candidate,displayPrefix,workflowMetadata,runs});
+  const{workflowId,runId}=selectMigrationAuthority({candidate,displayPrefix,workflowMetadata,runs,effectiveRuns});
   if(Number(run?.id)!==runId||run?.repository?.full_name!==repo||run?.event!=='issues'||run?.head_sha!==candidate||run?.status!=='completed'||run?.conclusion!=='success'||run?.actor?.login!=='vmtct'||run?.triggering_actor?.login!=='vmtct'||Number(run?.workflow_id)!==workflowId)fail('Production migration run identity is not trusted.');
   const runAttempt=Number(run?.run_attempt);
   if(!Number.isInteger(runAttempt)||runAttempt<1)fail('Production migration run attempt is invalid.');
@@ -54,8 +54,8 @@ function args(values){const out={};for(let i=0;i<values.length;i+=1){if(!values[
 if(import.meta.url==='file://'+process.argv[1]){
   try{
     const[command,...rest]=process.argv.slice(2);const a=args(rest);
-    for(const key of['candidate','display-prefix','workflow-file','runs-file'])if(!a[key])fail('Missing --'+key+'.');
-    const base={candidate:a.candidate,displayPrefix:a['display-prefix'],workflowMetadata:read(a['workflow-file']),runs:read(a['runs-file'])};
+    for(const key of['candidate','display-prefix','workflow-file','runs-file','effective-runs-file'])if(!a[key])fail('Missing --'+key+'.');
+    const base={candidate:a.candidate,displayPrefix:a['display-prefix'],workflowMetadata:read(a['workflow-file']),runs:read(a['runs-file']),effectiveRuns:read(a['effective-runs-file'])};
     if(command==='select')console.log(JSON.stringify(selectMigrationAuthority(base)));
     else if(command==='verify'){
       for(const key of['repo','workflow','run-file','jobs-file'])if(!a[key])fail('Missing --'+key+'.');
