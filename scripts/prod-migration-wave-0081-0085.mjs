@@ -64,6 +64,7 @@ export function verifyPreservation(beforePayload,afterPayload){
   return{state:'PASS'};
 }
 export function verifyNewTablesEmpty(payload){const r=normalizeRows(payload)[0];if(!r)throw new Error('New-table query returned no row.');for(const key of ['unscheduled_requests','timekeeping_corrections','revocations','ward_sessions'])if(Number(r[key])!==0)throw new Error(`New table ${key} unexpectedly contains ${r[key]} rows.`);return{state:'PASS'};}
+export function verifyMigrationRunJobs(payload){const jobs=Array.isArray(payload?.jobs)?payload.jobs:[];const matches=jobs.filter(j=>j?.name==='migrate');if(matches.length!==1)throw new Error(`Expected exactly one migrate job, got ${matches.length}.`);const job=matches[0];if(job.status!=='completed'||job.conclusion!=='success')throw new Error(`Migrate job is not terminal success (status=${job.status??'missing'}, conclusion=${job.conclusion??'missing'}).`);return{state:'PASS',job_id:job.id??null};}
 function readJson(f){return JSON.parse(fs.readFileSync(f,'utf8'));} function files(dir='migrations'){return fs.readdirSync(path.resolve(dir));}
 if(import.meta.url===`file://${process.argv[1]}`){const[c,a,b]=process.argv.slice(2);try{
   if(c==='verify-files'){validateCanonicalTargetSet(files(a??'migrations'));console.log('PROD_MIGRATION_0081_0085_FILES: PASS');}
@@ -73,5 +74,6 @@ if(import.meta.url===`file://${process.argv[1]}`){const[c,a,b]=process.argv.slic
   else if(c==='postflight-schema'){console.log(JSON.stringify(verifySchemaObjects(readJson(a))));}
   else if(c==='preservation'){console.log(JSON.stringify(verifyPreservation(readJson(a),readJson(b))));}
   else if(c==='new-tables-empty'){console.log(JSON.stringify(verifyNewTablesEmpty(readJson(a))));}
+  else if(c==='release-run-jobs'){console.log(JSON.stringify(verifyMigrationRunJobs(readJson(a))));}
   else throw new Error('unknown command');
 }catch(e){console.error(`PROD_MIGRATION_0081_0085_GUARD: FAIL_SAFE ${e instanceof Error?e.message:String(e)}`);process.exit(1);}}

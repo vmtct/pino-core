@@ -96,9 +96,9 @@ jobs:
           jq -e --arg sha "$core_sha" --argjson wid "$migration_workflow_id" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$migration_run" >/dev/null \
             || fail_request "Production migration run identity is not trusted."
 
-          migration_jobs="$(gh api "/repos/${repo}/actions/runs/${migration_run_id}/jobs?filter=latest&per_page=100")" \
+          gh api "/repos/${repo}/actions/runs/${migration_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-jobs.json" \
             || fail_request "Cannot resolve production migration jobs."
-          jq -e '[.jobs[] | select(.name=="migrate")] | length==1 and .[0].status=="completed" and .[0].conclusion=="success"' <<<"$migration_jobs" >/dev/null \
+          node scripts/prod-migration-wave-0081-0085.mjs release-run-jobs "$RUNNER_TEMP/production-migration-jobs.json" >/dev/null \
             || fail_request "Production migration run did not execute one successful migrate job; skipped or failed runs are not release evidence."
 
           short_sha="${core_sha:0:12}"
