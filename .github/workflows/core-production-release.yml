@@ -451,6 +451,7 @@ jobs:
           [[ "$deployment_nonce" =~ ^[0-9a-f-]{36}$ ]] || fail "Cannot create production deployment proof nonce."
           deployment_marker="PINO_CORE_PRODUCTION_RELEASE:${CORE_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${deployment_nonce}"
           recovery_body="PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\nSource SHA: ${CORE_SHA}\nOld deployment ID: ${old_deployment_id}\nOld version ID: ${old_version}\nCandidate version ID: ${version_id}\nDeployment marker: ${deployment_marker}\n\nIndependent recovery identity persisted before traffic mutation."
+          comment "$recovery_body" >/dev/null || fail "Could not persist production traffic recovery identity before promotion."
           migration_runs_predeploy="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&head_sha=${CORE_SHA}&per_page=100")" \
             || fail "Cannot re-enumerate production migration attempts before traffic promotion."
           latest_migration_predeploy="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$migration_runs_predeploy")"
@@ -466,7 +467,6 @@ jobs:
           node scripts/prod-migration-wave-0081-0085.mjs release-run-jobs "$RUNNER_TEMP/production-migration-jobs-predeploy.json" >/dev/null \
             || fail "Production migration job evidence changed before traffic promotion."
 
-          comment "$recovery_body" >/dev/null || fail "Could not persist production traffic recovery identity before promotion."
           promotion_attempted=1
           set +e
           WRANGLER_OUTPUT_FILE_PATH="$deploy_output" \
