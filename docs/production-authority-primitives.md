@@ -1,0 +1,25 @@
+# Production Authority Primitives
+
+Status: MVP
+
+Purpose: centralize recurring Production safety invariants as reusable, read-only implementation primitives without creating a new lifecycle gate or approval layer.
+
+## Migration Execution Authority
+
+Consumer job: prove that the exact Core candidate has one current, trusted, actually-executed production migration wave before release, and revalidate that same authority immediately before traffic mutation.
+
+Inputs:
+- canonical repository
+- exact candidate SHA
+- canonical migration workflow
+- canonical display-title prefix
+- for revalidation: expected workflow ID, run ID, and run attempt
+
+PASS proves:
+- canonical workflow remains active
+- latest canonical exact-SHA run is selected by immutable creation ordering
+- run identity is trusted and terminal-success
+- exactly one `migrate` job actually completed successfully
+- revalidation still sees the same workflow/run/attempt identity
+
+This primitive is read-only. It does not add a lifecycle stage. It replaces duplicated inline authority logic inside existing release gates.

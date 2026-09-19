@@ -63,7 +63,7 @@
     "verify:prod-migration-0078": "node scripts/prod-migration-0078.mjs verify-files migrations && node --test scripts/prod-migration-0078.node-test.mjs",
     "verify:pre-ga-production-reset": "node scripts/pre-ga-production-reset.mjs verify-files migrations && node scripts/pre-ga-production-reset.mjs verify-config staging && node scripts/pre-ga-production-reset.mjs verify-config production && node --test scripts/pre-ga-production-reset.node-test.mjs && node --import tsx --test scripts/pre-ga-production-reset-plan.node-test.ts scripts/pre-ga-d1-rest.node-test.ts",
     "verify:pre-ga-retirement": "node --test scripts/pre-ga-retirement.node-test.mjs",
-    "verify:prod-migration-wave-0081-0085": "node scripts/prod-migration-wave-0081-0085.mjs verify-files migrations && node --test scripts/prod-migration-wave-0081-0085.node-test.mjs"
+        "verify:prod-migration-wave-0081-0085": "node scripts/prod-migration-wave-0081-0085.mjs verify-files migrations && node --test scripts/prod-migration-wave-0081-0085.node-test.mjs scripts/production-authority/migration-authority.node-test.mjs"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "0.21.2",
