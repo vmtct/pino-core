@@ -163,15 +163,15 @@ describe("Pinoria Wish private TOS transport",()=>{
     expect(await call(denied,{method:"POST",path:"pinoria/wardrobe/grants",idempotencyKey:"wardrobe-denied-grant",body:{centerId:center,studentProfileId:learner,variantId,provenance:"STAFF_GRANT",sourceReference:"denied"}})).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
     expect(await call(denied,{method:"POST",path:"pinoria/wardrobe/loadout",idempotencyKey:"wardrobe-denied-manage",body:{centerId:center,studentProfileId:learner,expectedVersion:0,slots:selected}})).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
   });
-  it("enforces the canonical five-slot Wardrobe wire contract",async()=>{
-    const operator=await staffUser("wardrobe-five-slot",["pinoria.wardrobe.view","pinoria.wardrobe.grant","pinoria.wardrobe.manage"],center);
-    const selected:Record<string,string|null>={"HEAD/HAIR":null,FACE:null,HEADWEAR:null,OUTFIT:null,BACK:null};
-    for(const slot of ["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"] as const){
+  it("enforces the canonical eight-slot Wardrobe wire contract",async()=>{
+    const operator=await staffUser("wardrobe-eight-slot",["pinoria.wardrobe.view","pinoria.wardrobe.grant","pinoria.wardrobe.manage"],center);
+    const selected:Record<string,string|null>={"HEAD/HAIR":null,FACE:null,HEADWEAR:null,OUTFIT:null,BACK:null,AURA_BACK:null,AURA_GROUND:null,PATH_MARK:null};
+    for(const slot of ["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK","AURA_BACK","AURA_GROUND","PATH_MARK"] as const){
       const variantId=await seedWardrobeVariant(slot);selected[slot]=variantId;
       const granted=await call(operator,{method:"POST",path:"pinoria/wardrobe/grants",idempotencyKey:`wardrobe-grant-${slot}`,body:{centerId:center,studentProfileId:learner,variantId,provenance:"STAFF_GRANT",sourceReference:`transport-${slot}`}});
       expect(granted.status).toBe(201);
     }
-    const applied=await call(operator,{method:"POST",path:"pinoria/wardrobe/loadout",idempotencyKey:"wardrobe-loadout-five-slot",body:{centerId:center,studentProfileId:learner,expectedVersion:0,slots:selected}});
+    const applied=await call(operator,{method:"POST",path:"pinoria/wardrobe/loadout",idempotencyKey:"wardrobe-loadout-eight-slot",body:{centerId:center,studentProfileId:learner,expectedVersion:0,slots:selected}});
     expect(applied).toMatchObject({status:200,body:{data:{version:1,slots:selected}}});
     const missingFace={...selected};delete missingFace.FACE;
     expect(await call(operator,{method:"POST",path:"pinoria/wardrobe/loadout",idempotencyKey:"wardrobe-loadout-missing-face",body:{centerId:center,studentProfileId:learner,expectedVersion:1,slots:missingFace}})).toMatchObject({status:400,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
@@ -192,7 +192,7 @@ async function seedBanner(){
   await phaseService.assignBanner(context,phaseId,{bannerId,expectedBannerVersion:1,featuredSlot:1,releaseRole:"NEW"});await phaseService.assignBanner(context,phaseId,{bannerId:secondBannerId,expectedBannerVersion:1,featuredSlot:2,releaseRole:"RERUN"});
   for(const id of [bannerId,secondBannerId]){await bannerService.schedule(context,id,2);await bannerService.activate(context,id,3);}
 }
-async function seedWardrobeVariant(slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"){
+async function seedWardrobeVariant(slot:"HEAD/HAIR"|"FACE"|"HEADWEAR"|"OUTFIT"|"BACK"|"AURA_BACK"|"AURA_GROUND"|"PATH_MARK"){
   const wearableId=createCanonicalId<"pinoria_wearable_item">(),variantId=createCanonicalId<"pinoria_wearable_variant">(),key=`wardrobe-tos-${slot.toLowerCase().replaceAll("/","-")}-${variantId.slice(-6)}`;
   await db.batch([wearable(wearableId,key,key,slot,"COMMON",null),db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json) VALUES(?,?,?,?,'ACTIVE',?,?,?)`).bind(variantId,wearableId,`${key}-v1`,key,at,at,JSON.stringify({wardrobeMvpGrantable:true}))]);
   return variantId;

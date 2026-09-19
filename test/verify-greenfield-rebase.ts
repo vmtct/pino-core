@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0083_workforce_timekeeping_corrections.sql");
+assert.equal(migrationNames.at(-1), "0085_pinoria_ward_session_f3.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -33,7 +33,7 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0083 and representative upgrade paths through Workforce timekeeping corrections, Workforce unscheduled check-in exception, Delivery House shared Syllabus binding, Pinoria Companion readiness hardening, Pinoria Ward F0 hardening, Workforce Staff Duty F1, and existing representative domains.");
+console.log("Verified fresh 0001..0085 and representative upgrade paths through Pinoria Ward F3 session choices, Pinoria Ward F2 learner loadout, Workforce timekeeping corrections, Workforce unscheduled check-in exception, Delivery House shared Syllabus binding, and existing representative domains.");
 
 function verifyPinoriaWardF0HardeningUpgrade() {
   const db = new DatabaseSync(":memory:");
