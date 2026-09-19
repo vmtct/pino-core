@@ -67,6 +67,17 @@ jobs:
           npm ci
           npm run types
 
+      - name: Reconcile cross-app staging member prerequisite
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          test "$(git rev-parse HEAD)" = "${{ steps.gate.outputs.core_sha }}"
+          echo "Using immutable staging authority lease: ${{ steps.gate.outputs.authority_lease }}"
+          node ops/staging-cross-app-fixtures.mjs --apply 2>&1 | tee "${RUNNER_TEMP}/cross-app-staging-fixture.log"
+
       - name: Materialize deterministic Pinoria Wardrobe fixture
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -91,12 +102,17 @@ jobs:
         shell: bash
         run: |
           set +e
+          prerequisite_diagnostic="${RUNNER_TEMP}/cross-app-staging-fixture.log"
           diagnostic="${RUNNER_TEMP}/pinoria-wardrobe-staging-fixture.log"
           {
             printf 'PINORIA_WARDROBE_STAGING_FIXTURE: FAIL_SAFE\n\nCore source: %s\nNo Production Worker, Production D1, route/domain, Production Access policy, or real learner state was authorized or changed.\n' "${{ steps.gate.outputs.core_sha }}"
+            if [ -s "$prerequisite_diagnostic" ]; then
+              printf '\nCross-app prerequisite diagnostic tail:\n'
+              tail -n 40 "$prerequisite_diagnostic" | tail -c 3500
+            fi
             if [ -s "$diagnostic" ]; then
-              printf '\nDiagnostic tail (staging fixture only):\n'
-              tail -n 60 "$diagnostic" | tail -c 7000
+              printf '\nPinoria fixture diagnostic tail:\n'
+              tail -n 40 "$diagnostic" | tail -c 3500
             fi
           } > "${RUNNER_TEMP}/pinoria-wardrobe-staging-failure.md"
           gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "${RUNNER_TEMP}/pinoria-wardrobe-staging-failure.md" || true
