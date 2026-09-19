@@ -258,7 +258,7 @@
         "docs/adr/0028-workforce-timekeeping.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "IMPLEMENTED",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
@@ -267,7 +267,7 @@
         "docs/features/approved/workforce-shift-operations.md",
         "docs/features/approved/workforce-staff-duty-lifecycle.md"
       ],
-      "readinessStatus": "IMPLEMENTING",
+      "readinessStatus": "LOCAL_INTEGRATED",
       "handoffPath": "docs/features/approved/workforce-unscheduled-checkin-exception-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
