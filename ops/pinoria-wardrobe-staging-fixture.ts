@@ -13,6 +13,7 @@ interface CharacterRow { id:string; source_preset_id:string; config_json:string 
 interface VisitRow { id:string; version:number }
 interface VisitCountRow { count:number }
 interface PresetRow { id:string; config_json:string }
+interface CenterRow { id:string; status:string }
 interface VariantCheckRow { id:string; wearable_id:string; variant_key:string; variant_name:string; slot:string; rarity:string; item_key:string; item_name:string; item_set_id:string|null; item_metadata_json:string; item_status:string; variant_status:string; metadata_json:string }
 
 const CENTER_ID="019d1000-0001-7000-8000-000000000001";
@@ -45,6 +46,7 @@ const db=createD1RestDatabase({accountId:ACCOUNT_ID,databaseId:DATABASE_ID,token
   const actorUserId=parseCanonicalId<"access_user">(actor.founder_user_id);
   const studentId=parseCanonicalId<"student_profile">(STUDENT_ID);
   const centerId=parseCanonicalId<"center">(CENTER_ID);
+  await ensureCenter(db);
 
   const learner=await db.prepare(
     `SELECT id FROM student_profiles WHERE id=? AND status='ACTIVE'`
@@ -143,6 +145,20 @@ function spec(slot:PinoriaWardrobeSlot,itemSuffix:string,variantSuffix:string){
     variantKey:"fixture-v1",
   };
 }
+async function ensureCenter(db:D1Database){
+  const existing=await db.prepare(
+    `SELECT id,status FROM centers WHERE id=?`
+  ).bind(CENTER_ID).first<CenterRow>();
+  if(existing){
+    assert(existing.status==="active","STAGING_CENTER_INACTIVE");
+    return;
+  }
+  await db.prepare(
+    `INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at)
+     VALUES(?,?,'Pinoria Staging Fixture','Asia/Ho_Chi_Minh','active',?,?)`
+  ).bind(CENTER_ID,"pinoria-staging-fixture",NOW,NOW).run();
+}
+
 async function ensureCharacter(db:D1Database){
   const preset=await db.prepare(
     `SELECT id,config_json FROM pinoria_character_presets WHERE status='ACTIVE' ORDER BY sort_order,id LIMIT 1`
