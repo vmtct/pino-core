@@ -3,7 +3,16 @@ import fs from 'node:fs';
 function fail(message){const e=new Error(message);e.code='MIGRATION_AUTHORITY_HOLD';throw e;}
 
 export function selectLatestCanonicalRun(runs,{candidate,displayPrefix}){
-  const matches=(runs??[]).filter((run)=>run?.event==='issues'&&run?.head_sha===candidate&&run?.actor?.login==='vmtct'&&typeof run?.display_title==='string'&&run.display_title.startsWith(displayPrefix)&&run.display_title.endsWith(' @ '+candidate));
+  const effectiveStatuses=new Set(['in_progress','completed']);
+  const matches=(runs??[]).filter((run)=>
+    effectiveStatuses.has(run?.status) &&
+    run?.event==='issues' &&
+    run?.head_sha===candidate &&
+    run?.actor?.login==='vmtct' &&
+    typeof run?.display_title==='string' &&
+    run.display_title.startsWith(displayPrefix) &&
+    run.display_title.endsWith(' @ '+candidate)
+  );
   matches.sort((a,b)=>String(a?.created_at??'').localeCompare(String(b?.created_at??''))||Number(a?.id??0)-Number(b?.id??0));
   return matches.at(-1)??null;
 }
