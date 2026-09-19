@@ -92,7 +92,7 @@ jobs:
           migration_workflow_id="$(jq -r '.id' <<<"$migration_workflow")"
           migration_runs="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&head_sha=${core_sha}&per_page=100")" \
             || fail_request "Cannot enumerate production migration attempts."
-          latest_migration_run="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$migration_runs")"
+          latest_migration_run="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.created_at // "", .id // 0) | last // empty' <<<"$migration_runs")"
           [ -n "$latest_migration_run" ] || fail_request "No exact-SHA production migration attempt exists."
           jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_migration_run" >/dev/null \
             || fail_request "Newest exact-SHA production migration attempt is not terminal success."
@@ -454,7 +454,7 @@ jobs:
           comment "$recovery_body" >/dev/null || fail "Could not persist production traffic recovery identity before promotion."
           migration_runs_predeploy="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&head_sha=${CORE_SHA}&per_page=100")" \
             || fail "Cannot re-enumerate production migration attempts before traffic promotion."
-          latest_migration_predeploy="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$migration_runs_predeploy")"
+          latest_migration_predeploy="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.created_at // "", .id // 0) | last // empty' <<<"$migration_runs_predeploy")"
           [ -n "$latest_migration_predeploy" ] || fail "Production migration evidence disappeared before traffic promotion."
           [ "$(jq -r '.id' <<<"$latest_migration_predeploy")" = "$PRODUCTION_MIGRATION_RUN_ID" ] \
             || fail "Production migration evidence was superseded before traffic promotion."
