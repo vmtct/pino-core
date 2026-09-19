@@ -1,0 +1,160 @@
+name: Core Production Migrations 0081-0085
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  migrate:
+    concurrency:
+      group: pino-core-production
+      cancel-in-progress: false
+    if: github.event.issue.title == '[GPT] Core production migrations 0081-0085' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      PROD_DB: pino-core-prod
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+
+    steps:
+      - name: Validate Founder migration request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          reject(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **REJECTED**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || reject "Migration authority is one-shot; use a fresh issue."
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          [ "$(grep -Ec '^CONFIRM:[[:space:]]*APPLY_PRODUCTION_MIGRATIONS_0081_0085[[:space:]]*$' <<<"$ISSUE_BODY")" -eq 1 ] || reject "Missing exact confirmation token."
+          main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve current main."
+          [ "$core_sha" = "$main_sha" ] || reject "Requested SHA is stale. Requested: $core_sha; current main: $main_sha."
+          prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${repo}/commits/${core_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
+          jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref=="main" and .merge_commit_sha==$sha)] | length>=1' <<<"$prs" >/dev/null || reject "Current main is not a merged PR."
+          ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" || reject "Cannot read exact-main CI."
+          latest="$(jq -c --arg sha "$core_sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at // .created_at // "")|last // empty' <<<"$ci")"
+          jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest" >/dev/null || reject "Newest exact-main CI is not terminal success."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - name: Check out exact approved main SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+
+      - name: Locked validation and wave guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci
+          npm run verify:prod-migration-wave-0081-0085
+          npm run migrate:local
+          npm run verify:migrations:portable
+
+      - name: Preflight exact production baseline
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated production D1 credential is unavailable."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/preflight-ledger.json" || fail "Cannot read production migration ledger."
+          verdict="$(node scripts/prod-migration-wave-0081-0085.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0080 nor exact 0085."
+          state="$(jq -r '.state' <<<"$verdict")"
+          echo "state=$state" >> "$GITHUB_OUTPUT"
+          if [ "$state" = "READY" ]; then
+            npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT (SELECT COUNT(*) FROM sessions) sessions,(SELECT COUNT(*) FROM workforce_shift_assignments) assignments,(SELECT COUNT(*) FROM workforce_timekeeping_sessions) timekeeping_sessions,(SELECT COUNT(*) FROM pinoria_character_loadout_slots) loadout_slots,(SELECT COUNT(*) FROM pinoria_manual_wearable_variant_grants) manual_grants" --json > "$RUNNER_TEMP/preflight-preservation.json" || fail "Cannot capture preservation counts."
+          fi
+
+      - name: Verify already-complete 0085 state
+        if: steps.preflight.outputs.state == 'ALREADY_COMPLETE'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/already-fk.json" || fail "Foreign-key check could not run."
+          jq -e 'all(.[]; ((.results // .result[0].results // []) | length)==0)' "$RUNNER_TEMP/already-fk.json" >/dev/null || fail "Foreign-key violations exist."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name FROM sqlite_master WHERE name IN ('session_learning_syllabus_insert_guard','session_learning_syllabus_update_guard','workforce_unscheduled_checkin_requests','workforce_unscheduled_checkin_insert_guard','workforce_exception_assignment_context_insert','workforce_timekeeping_corrections','workforce_timekeeping_correction_insert_guard','pinoria_wearable_variant_revocations','pinoria_variant_revocation_state_guard','pinoria_ward_session_candidate_sets','pinoria_ward_session_update_guard') ORDER BY type,name" --json > "$RUNNER_TEMP/already-schema.json" || fail "Cannot inspect 0081-0085 schema."
+          node scripts/prod-migration-wave-0081-0085.mjs postflight-schema "$RUNNER_TEMP/already-schema.json" >/dev/null || fail "Required 0081-0085 schema objects are missing."
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during verification."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **PASS**\n\nProduction ledger was already exact 0085. No migration mutation was required. FK and reviewed schema-object verification passed."
+
+      - name: Re-attest immediately before migration mutation
+        if: steps.preflight.outputs.state == 'READY'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced after preflight."
+          node scripts/prod-migration-wave-0081-0085.mjs verify-files migrations || fail "Canonical migration catalog drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/recheck-ledger.json" || fail "Cannot re-read production ledger."
+          [ "$(node scripts/prod-migration-wave-0081-0085.mjs preflight-ledger "$RUNNER_TEMP/recheck-ledger.json" | jq -r '.state')" = "READY" ] || fail "Production ledger changed after preflight."
+
+      - name: Apply reviewed canonical migrations 0081 through 0085 only
+        if: steps.preflight.outputs.state == 'READY'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          wave="$RUNNER_TEMP/core-prod-0081-0085"
+          rm -rf "$wave"; mkdir -p "$wave/migrations"; cp wrangler.jsonc "$wave/wrangler.jsonc"
+          for f in 0081_delivery_house_shared_syllabus_binding.sql 0082_workforce_unscheduled_checkin_exception.sql 0083_workforce_timekeeping_corrections.sql 0084_pinoria_ward_learner_f2.sql 0085_pinoria_ward_session_f3.sql; do cp "migrations/$f" "$wave/migrations/$f"; done
+          node scripts/prod-migration-wave-0081-0085.mjs verify-target-files "$wave/migrations"
+          npx wrangler d1 migrations apply "$PROD_DB" --config "$wave/wrangler.jsonc" --env production --remote
+
+      - name: Postflight exact 0085 invariants
+        if: steps.preflight.outputs.state == 'READY'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **FAIL_SAFE**\n\n$1\n\nOne or more reviewed migrations may have completed transactionally; investigate before any further production mutation."; exit 1; }
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/postflight-ledger.json" || fail "Cannot read postflight ledger."
+          node scripts/prod-migration-wave-0081-0085.mjs postflight-ledger "$RUNNER_TEMP/postflight-ledger.json" >/dev/null || fail "Postflight ledger is not exact 0085."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/fk.json" || fail "Foreign-key check could not run."
+          jq -e 'all(.[]; ((.results // .result[0].results // []) | length)==0)' "$RUNNER_TEMP/fk.json" >/dev/null || fail "Foreign-key violations exist."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name FROM sqlite_master WHERE name IN ('session_learning_syllabus_insert_guard','session_learning_syllabus_update_guard','workforce_unscheduled_checkin_requests','workforce_unscheduled_checkin_insert_guard','workforce_exception_assignment_context_insert','workforce_timekeeping_corrections','workforce_timekeeping_correction_insert_guard','pinoria_wearable_variant_revocations','pinoria_variant_revocation_state_guard','pinoria_ward_session_candidate_sets','pinoria_ward_session_update_guard') ORDER BY type,name" --json > "$RUNNER_TEMP/schema.json" || fail "Cannot inspect schema objects."
+          node scripts/prod-migration-wave-0081-0085.mjs postflight-schema "$RUNNER_TEMP/schema.json" >/dev/null || fail "Required schema objects are missing."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT (SELECT COUNT(*) FROM sessions) sessions,(SELECT COUNT(*) FROM workforce_shift_assignments) assignments,(SELECT COUNT(*) FROM workforce_timekeeping_sessions) timekeeping_sessions,(SELECT COUNT(*) FROM pinoria_character_loadout_slots) loadout_slots,(SELECT COUNT(*) FROM pinoria_manual_wearable_variant_grants) manual_grants" --json > "$RUNNER_TEMP/postflight-preservation.json" || fail "Cannot capture postflight preservation counts."
+          node scripts/prod-migration-wave-0081-0085.mjs preservation "$RUNNER_TEMP/preflight-preservation.json" "$RUNNER_TEMP/postflight-preservation.json" >/dev/null || fail "Legacy row-count preservation failed."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT (SELECT COUNT(*) FROM workforce_unscheduled_checkin_requests) unscheduled_requests,(SELECT COUNT(*) FROM workforce_timekeeping_corrections) timekeeping_corrections,(SELECT COUNT(*) FROM pinoria_wearable_variant_revocations) revocations,(SELECT COUNT(*) FROM pinoria_ward_session_candidate_sets) ward_sessions" --json > "$RUNNER_TEMP/new-tables.json" || fail "Cannot inspect new tables."
+          node scripts/prod-migration-wave-0081-0085.mjs new-tables-empty "$RUNNER_TEMP/new-tables.json" >/dev/null || fail "New migration-owned tables are not empty immediately after apply."
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main changed during migration execution; schema completed but runtime release must re-evaluate composition."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Required baseline: exact 0080\n- Applied reviewed wave: 0081 through 0085 only\n- Final ledger head: exact 0085\n- Foreign-key check: PASS\n- Legacy row-count preservation: PASS\n- New migration-owned tables: empty immediately after apply\n- Runtime/routes/domains/secrets/application-data mutation outside reviewed migration statements: not authorized\n\nDEPLOY / VERIFY may continue with Core runtime release."
