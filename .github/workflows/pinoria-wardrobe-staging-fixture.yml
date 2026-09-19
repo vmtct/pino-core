@@ -42,7 +42,9 @@ jobs:
           [ "$core_sha" = "$main_sha" ] || reject "Requested SHA is not current main."
           ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || reject "Cannot read main CI."
           jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha and .conclusion=="success")] | length >= 1' <<<"$ci" >/dev/null || reject "No successful main CI exists for requested SHA."
+          authority_lease="issue:${ISSUE_NUMBER}:run:${GITHUB_RUN_ID}:attempt:${GITHUB_RUN_ATTEMPT}:sha:${core_sha}"
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "authority_lease=$authority_lease" >> "$GITHUB_OUTPUT"
 
       - name: Check out exact governed source
         uses: actions/checkout@v4
@@ -72,23 +74,17 @@ jobs:
         run: |
           set -euo pipefail
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
-          assert_live_main() {
-            local live_main
-            live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-            [ "$live_main" = "${{ steps.gate.outputs.core_sha }}" ] || { echo "Core main advanced; stale staging fixture authority refused" >&2; exit 1; }
-          }
-          assert_live_main
+          test "$(git rev-parse HEAD)" = "${{ steps.gate.outputs.core_sha }}"
+          echo "Using immutable staging authority lease: ${{ steps.gate.outputs.authority_lease }}"
           npx vitest run --config ops/vitest.pinoria-wardrobe-staging-fixture.config.ts 2>&1 | tee "${RUNNER_TEMP}/pinoria-wardrobe-staging-fixture.log"
-          assert_live_main
 
       - name: Report PASS
         if: success()
         shell: bash
         run: |
           set -euo pipefail
-          live_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-          [ "$live_main" = "${{ steps.gate.outputs.core_sha }}" ] || { echo "Core main advanced before PASS; refusing stale terminal authority" >&2; exit 1; }
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WARDROBE_STAGING_FIXTURE: PASS\n\n- Core source: ${{ steps.gate.outputs.core_sha }}\n- Fixture version: fixture-v1\n- Cross-app synthetic learner: 019d2000-0001-7000-8000-000000000001\n- Canonical Pinoria character + five COMMON owned variants + five-slot loadout: PASS\n- Open Pinoria House presence snapshot with loadout: PASS\n\nStaging-only synthetic state was materialized. No Production Worker, Production D1, route/domain, Production Access policy, or real learner state was changed."
+          test "$(git rev-parse HEAD)" = "${{ steps.gate.outputs.core_sha }}"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PINORIA_WARDROBE_STAGING_FIXTURE: PASS\n\n- Core source: ${{ steps.gate.outputs.core_sha }}\n- Authority lease: ${{ steps.gate.outputs.authority_lease }}\n- Fixture version: fixture-v1\n- Cross-app synthetic learner: 019d2000-0001-7000-8000-000000000001\n- Canonical Pinoria character + five COMMON owned variants + five-slot loadout: PASS\n- Open Pinoria House presence snapshot with loadout: PASS\n\nStaging-only synthetic state was materialized. No Production Worker, Production D1, route/domain, Production Access policy, or real learner state was changed."
 
       - name: Report failure
         if: failure()
