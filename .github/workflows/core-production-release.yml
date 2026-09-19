@@ -442,6 +442,15 @@ jobs:
           main_predeploy="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main immediately before traffic promotion."
           [ "$main_predeploy" = "$CORE_SHA" ] || fail "Main advanced immediately before traffic promotion."
 
+          deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
+          rm -f "$deploy_output"
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
+          bash scripts/assert-no-team-production-mutation.sh || fail "Team/Web production mutation overlaps the Core promotion boundary."
+          bash scripts/assert-no-unresolved-recovery.sh production || fail "An earlier Core production mutation has unresolved recovery authority."
+          deployment_nonce="$(cat /proc/sys/kernel/random/uuid)"
+          [[ "$deployment_nonce" =~ ^[0-9a-f-]{36}$ ]] || fail "Cannot create production deployment proof nonce."
+          deployment_marker="PINO_CORE_PRODUCTION_RELEASE:${CORE_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${deployment_nonce}"
+          recovery_body="PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\nSource SHA: ${CORE_SHA}\nOld deployment ID: ${old_deployment_id}\nOld version ID: ${old_version}\nCandidate version ID: ${version_id}\nDeployment marker: ${deployment_marker}\n\nIndependent recovery identity persisted before traffic mutation."
           migration_runs_predeploy="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&head_sha=${CORE_SHA}&per_page=100")" \
             || fail "Cannot re-enumerate production migration attempts before traffic promotion."
           latest_migration_predeploy="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$migration_runs_predeploy")"
@@ -457,15 +466,6 @@ jobs:
           node scripts/prod-migration-wave-0081-0085.mjs release-run-jobs "$RUNNER_TEMP/production-migration-jobs-predeploy.json" >/dev/null \
             || fail "Production migration job evidence changed before traffic promotion."
 
-          deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
-          rm -f "$deploy_output"
-          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
-          bash scripts/assert-no-team-production-mutation.sh || fail "Team/Web production mutation overlaps the Core promotion boundary."
-          bash scripts/assert-no-unresolved-recovery.sh production || fail "An earlier Core production mutation has unresolved recovery authority."
-          deployment_nonce="$(cat /proc/sys/kernel/random/uuid)"
-          [[ "$deployment_nonce" =~ ^[0-9a-f-]{36}$ ]] || fail "Cannot create production deployment proof nonce."
-          deployment_marker="PINO_CORE_PRODUCTION_RELEASE:${CORE_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${deployment_nonce}"
-          recovery_body="PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\nSource SHA: ${CORE_SHA}\nOld deployment ID: ${old_deployment_id}\nOld version ID: ${old_version}\nCandidate version ID: ${version_id}\nDeployment marker: ${deployment_marker}\n\nIndependent recovery identity persisted before traffic mutation."
           comment "$recovery_body" >/dev/null || fail "Could not persist production traffic recovery identity before promotion."
           promotion_attempted=1
           set +e
