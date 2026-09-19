@@ -101,6 +101,8 @@ jobs:
             || fail_request "Cannot resolve newest production migration run."
           jq -e --arg sha "$core_sha" --argjson wid "$migration_workflow_id" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid' <<<"$migration_run" >/dev/null \
             || fail_request "Production migration run identity is not trusted."
+          migration_run_attempt="$(jq -r '.run_attempt' <<<"$migration_run")"
+          [[ "$migration_run_attempt" =~ ^[1-9][0-9]*$ ]] || fail_request "Production migration run attempt is invalid."
 
           gh api "/repos/${repo}/actions/runs/${migration_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-jobs.json" \
             || fail_request "Cannot resolve production migration jobs."
@@ -114,6 +116,9 @@ jobs:
             echo "SHORT_SHA=$short_sha"
             echo "VERSION_TAG=core-prod-$short_sha"
             echo "PRODUCTION_SECRET_BOOTSTRAP_ISSUE=$bootstrap_issue"
+            echo "PRODUCTION_MIGRATION_WORKFLOW_ID=$migration_workflow_id"
+            echo "PRODUCTION_MIGRATION_RUN_ID=$migration_run_id"
+            echo "PRODUCTION_MIGRATION_RUN_ATTEMPT=$migration_run_attempt"
           } >> "$GITHUB_ENV"
 
       - name: Check out exact approved main SHA
@@ -436,6 +441,21 @@ jobs:
             || fail "Core deployment drifted after preflight and before traffic promotion."
           main_predeploy="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main immediately before traffic promotion."
           [ "$main_predeploy" = "$CORE_SHA" ] || fail "Main advanced immediately before traffic promotion."
+
+          migration_runs_predeploy="$(gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&head_sha=${CORE_SHA}&per_page=100")" \
+            || fail "Cannot re-enumerate production migration attempts before traffic promotion."
+          latest_migration_predeploy="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.event=="issues" and .head_sha==$sha and .actor.login=="vmtct" and ((.display_title // "") | startswith("Core production migrations 0081-0085 #")) and ((.display_title // "") | endswith(" @ " + $sha)))] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$migration_runs_predeploy")"
+          [ -n "$latest_migration_predeploy" ] || fail "Production migration evidence disappeared before traffic promotion."
+          [ "$(jq -r '.id' <<<"$latest_migration_predeploy")" = "$PRODUCTION_MIGRATION_RUN_ID" ] \
+            || fail "Production migration evidence was superseded before traffic promotion."
+          migration_run_predeploy="$(gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_RUN_ID}")" \
+            || fail "Cannot re-read production migration run before traffic promotion."
+          jq -e --arg sha "$CORE_SHA" --argjson wid "$PRODUCTION_MIGRATION_WORKFLOW_ID" --argjson attempt "$PRODUCTION_MIGRATION_RUN_ATTEMPT" '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .workflow_id==$wid and .run_attempt==$attempt' <<<"$migration_run_predeploy" >/dev/null \
+            || fail "Production migration run changed, reran, or is no longer successful before traffic promotion."
+          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-jobs-predeploy.json" \
+            || fail "Cannot re-read production migration jobs before traffic promotion."
+          node scripts/prod-migration-wave-0081-0085.mjs release-run-jobs "$RUNNER_TEMP/production-migration-jobs-predeploy.json" >/dev/null \
+            || fail "Production migration job evidence changed before traffic promotion."
 
           deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
           rm -f "$deploy_output"
