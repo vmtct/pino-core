@@ -25,7 +25,7 @@ jobs:
       CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
       TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
       CENTER_ID: 019d1000-0001-7000-8000-000000000001
-      LEARNER_ID: 019d1000-0002-7000-8000-000000000002
+      LEARNER_ID: 019d2000-0001-7000-8000-000000000001
       PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
       PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
 
@@ -85,7 +85,7 @@ jobs:
           curl -fsS -c "$cookie" -X POST "${TEAM_STAGING_URL}/api/staff-auth/login" -H 'content-type: application/json' --data "$login_payload" >/dev/null
           team_curl() { curl -fsS -b "$cookie" "$@"; }
           available="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/pinoria/activities/available?centerId=${CENTER_ID}&studentProfileId=${LEARNER_ID}")"
-          ritual="$(jq -c '.data[]? | select(.handlerKey=="COMPANION_RITUAL")' <<<"$available")"
+          ritual="$(jq -c '.data[]? | select(.handlerKey=="COMPANION_RITUAL" and .key=="pinoria-readiness-staging-ritual-v1")' <<<"$available")"
           [ -n "$ritual" ] || { echo "COMPANION_RITUAL activity missing" >&2; exit 1; }
           jq -e '.eligible==false and .reason.code=="COMPANION_NOT_READY_FOR_RITUAL" and (.actions|length)==1 and .actions[0].key=="ADVANCE_COMPANION_MATERIALIZATION" and .actions[0].enabled==false' <<<"$ritual" >/dev/null
           activity_id="$(jq -r '.activityId' <<<"$ritual")"
@@ -100,7 +100,7 @@ jobs:
           jq -e '.error.code=="PLATFORM_CONFLICT"' "$RUNNER_TEMP/ritual-execute.json" >/dev/null
 
           after_available="$(team_curl "${TEAM_STAGING_URL}/api/tos-learning/pinoria/activities/available?centerId=${CENTER_ID}&studentProfileId=${LEARNER_ID}")"
-          after="$(jq -c '.data[]? | select(.handlerKey=="COMPANION_RITUAL") | .context.progression | {materializationLevel,state,stageFeedCount,readinessRuleKey,version}' <<<"$after_available")"
+          after="$(jq -c '.data[]? | select(.handlerKey=="COMPANION_RITUAL" and .key=="pinoria-readiness-staging-ritual-v1") | .context.progression | {materializationLevel,state,stageFeedCount,readinessRuleKey,version}' <<<"$after_available")"
           [ "$after" = "$before" ] || { echo "Companion progression changed during rejected ritual" >&2; exit 1; }
           echo "activity_id=$activity_id" >> "$GITHUB_OUTPUT"
           echo "progression_level=$(jq -r '.materializationLevel' <<<"$after")" >> "$GITHUB_OUTPUT"

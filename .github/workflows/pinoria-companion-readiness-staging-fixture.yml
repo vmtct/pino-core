@@ -66,6 +66,14 @@ jobs:
           npm ci
           npm run types
 
+      - name: Reconcile cross-app staging learner prerequisite
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          node ops/staging-cross-app-fixtures.mjs --apply
+
       - name: Materialize canonical staging learning fixture
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}

@@ -24,7 +24,7 @@ jobs:
       ISSUE_BODY: ${{ github.event.issue.body }}
       TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
       CENTER_ID: 019d1000-0001-7000-8000-000000000001
-      LEARNER_ID: 019d1000-0002-7000-8000-000000000002
+      LEARNER_ID: 019d2000-0001-7000-8000-000000000001
       PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
       PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
     steps:
