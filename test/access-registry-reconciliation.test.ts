@@ -137,6 +137,25 @@ describe("production-baseline private Access reconciliation", () => {
     expect(JSON.parse(audits.results.at(-1)!.payload_json)).toMatchObject({ permissionKey:"pinoria.companion.feed", from:"TOS", to:"BOTH", mode:"approved-metadata-transition" });
   });
 
+  it("converges concurrent approved Wardrobe five-slot to eight-slot description transitions", async () => {
+    const legacy = "View learner-owned wearable variants and the current five-slot Pinoria loadout within Center scope.";
+    await db.prepare(`UPDATE access_permissions SET description=? WHERE permission_key='pinoria.wardrobe.view'`).bind(legacy).run();
+    const before = Number((await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED' AND json_extract(payload_json,'$.mode')='approved-metadata-transition'`).first<{count:number}>())?.count ?? 0);
+    await Promise.all(Array.from({length:3},()=>ensurePermissionRegistry(db, createRequestContext("development"))));
+    const definition = PERMISSION_REGISTRY.find((item) => item.key === "pinoria.wardrobe.view")!;
+    const row = await db.prepare(`SELECT description FROM access_permissions WHERE permission_key='pinoria.wardrobe.view'`).first<{description:string}>();
+    expect(row?.description).toBe(definition.description);
+    const audits = await db.prepare(`SELECT payload_json FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED' AND json_extract(payload_json,'$.mode')='approved-metadata-transition' ORDER BY occurred_at,id`).all<{payload_json:string}>();
+    expect(audits.results).toHaveLength(before+1);
+    expect(JSON.parse(audits.results.at(-1)!.payload_json)).toMatchObject({
+      permissionKey:"pinoria.wardrobe.view",
+      field:"description",
+      from:legacy,
+      to:definition.description,
+      mode:"approved-metadata-transition",
+    });
+  });
+
   it("fails closed on metadata drift and on a claimed revision with missing rows", async () => {
     await db.prepare(`UPDATE access_permissions SET display_label='DRIFTED' WHERE permission_key='bo.operations.view'`).run();
     await expect(ensurePermissionRegistry(db, createRequestContext("development"))).rejects.toMatchObject({
