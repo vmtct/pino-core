@@ -79,14 +79,24 @@ export class PublicOpenStudioControlPlane extends WorkerEntrypoint<Env> {
 }
 
 
+function assertExpectedCoreVersion(env: Env, transport: WorkforceTransportContext = {}): void {
+  const expected = transport.expectedCoreVersionId?.trim();
+  if (!expected) return;
+  if (env.APP_ENV !== "staging") throw new Error("CORE_VERSION_GUARD_STAGING_ONLY");
+  const metadata = (env as Env & { CF_VERSION_METADATA?: WorkerVersionMetadata }).CF_VERSION_METADATA;
+  if (!metadata?.id || metadata.id !== expected) throw new Error("CORE_STAGING_VERSION_MISMATCH");
+}
+
 export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
-  async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> { return executeWorkforceRequest(this.env, request, identity, transport); }
-  async executeWithStaffPin(request:WorkforceRequest,token:string):Promise<WorkforceResponse>{return executeWorkforceStaffPinRequest(this.env,request,token);}
-  async executeWithStaffPassword(request:WorkforceRequest,token:string):Promise<WorkforceResponse>{return executeWorkforcePasswordRequest(this.env,request,token);}
-  async executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity): Promise<WorkforcePlanningResponse> {
+  async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> { assertExpectedCoreVersion(this.env, transport); return executeWorkforceRequest(this.env, request, identity, transport); }
+  async executeWithStaffPin(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforceStaffPinRequest(this.env,request,token,transport);}
+  async executeWithStaffPassword(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforcePasswordRequest(this.env,request,token,transport);}
+  async executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforcePlanningResponse> {
+    assertExpectedCoreVersion(this.env, transport);
     return executeWorkforcePlanningRequest(this.env, request, identity);
   }
-  async executePlanningWithStaffPassword(request: WorkforcePlanningRequest, token: string): Promise<WorkforcePlanningResponse> {
+  async executePlanningWithStaffPassword(request: WorkforcePlanningRequest, token: string, transport: WorkforceTransportContext = {}): Promise<WorkforcePlanningResponse> {
+    assertExpectedCoreVersion(this.env, transport);
     return executeWorkforcePlanningPasswordRequest(this.env, request, token);
   }
   async executeTraining(request: WorkforceTrainingRequest, identity: VerifiedAccessIdentity): Promise<WorkforceTrainingResponse> {

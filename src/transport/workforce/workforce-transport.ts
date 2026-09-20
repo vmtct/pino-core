@@ -31,7 +31,7 @@ import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { staffPinService } from "../tos/staff-pin-transport";
 
 export interface WorkforceRequest { method: string; path: string; body?: unknown; idempotencyKey?: string }
-export interface WorkforceTransportContext { serverObservedIp?: string }
+export interface WorkforceTransportContext { serverObservedIp?: string; expectedCoreVersionId?: string }
 export interface WorkforceResponse { status: number; body: unknown; requestId: string }
 
 export async function executeWorkforceRequest(env:Env,request:WorkforceRequest,identity:VerifiedAccessIdentity,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
