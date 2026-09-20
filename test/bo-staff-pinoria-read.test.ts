@@ -49,6 +49,24 @@ describe("PNR-SELF F1 BO Staff Pinoria read", () => {
     expect(replay.body).toEqual(response.body);
   });
 
+  it("atomically arbitrates concurrent same-key identity commands before identity mutation", async () => {
+    const principal = await provisionBo(["team.bo.access", "staff.record.view", "staff.record.update"]);
+    const staffA = await seedStaff("Atomic identity A");
+    const staffB = await seedStaff("Atomic identity B");
+    const key = `resolve-pinoria-race-${crypto.randomUUID()}`;
+    const command = (staffMemberId: CanonicalId<"staff_member">) => executeBoAccessAsPrincipal(env, {
+      method: "POST",
+      path: "workforce/staff-onboarding",
+      idempotencyKey: key,
+      body: { commandType: "RESOLVE_PINORIA_IDENTITY", staffMemberId, mode: "CREATE_STAFF_ONLY_PERSON" },
+    }, principal);
+
+    const results = await Promise.all([command(staffA), command(staffB)]);
+    expect(results.map((item) => item.status).sort()).toEqual([200, 409]);
+    expect(await count(`SELECT COUNT(*) total FROM person_staff_member_links WHERE staff_member_id IN (?,?)`, staffA, staffB)).toBe(1);
+    expect(await count(`SELECT COUNT(*) total FROM command_receipts WHERE command_scope='pinoria.staff-identity.resolve'`)).toBeGreaterThanOrEqual(1);
+  });
+
   it("keeps the BO Staff Pinoria surface read-only", async () => {
     const principal = await provisionBo(["team.bo.access", "staff.record.view", "staff.record.update"]);
     const staffMemberId = await seedStaff("Read only Staff");

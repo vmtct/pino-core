@@ -1,14 +1,14 @@
 import type { RequestContext } from "../../app/request-context";
 import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/staff-onboarding-service";
 import { StaffPinoriaReadService } from "../../app/staff-pinoria-read-service";
-import { StaffPinoriaIdentityService } from "../../app/staff-pinoria-identity-service";
+import { StaffPinoriaIdentityCommandService } from "../../app/staff-pinoria-identity-command-service";
 import { StaffRegistrationService } from "../../app/staff-registration-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
 import { StaffRecordsService, type StaffProfileInput } from "../../modules/workforce/application/staff-records-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
-import { createCanonicalId, parseCanonicalId } from "../../platform/ids/canonical-id";
+import { parseCanonicalId } from "../../platform/ids/canonical-id";
 import { commandReplayEvidence } from "../command-replay-evidence";
 import type { BoAccessRequest } from "./bo-transport";
 
@@ -132,26 +132,13 @@ export async function dispatchStaffOnboardingTransport(
       idempotencyKey,
       body: { commandType, staffMemberId, mode, studentProfileId },
     });
-    const scope = "pinoria.staff-identity.resolve";
-    const prior = await env.DB.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`)
-      .bind(scope, evidence.idempotencyKeyHash).first<{ request_fingerprint: string; result_json: string }>();
-    if (prior) {
-      if (prior.request_fingerprint !== evidence.requestFingerprint) throw new DomainError({ code: ErrorCode.WorkforceStaffOnboardingIdempotencyConflict, message: "Idempotency key was already used for a different command", category: "conflict", httpStatus: 409 });
-      return { status: 200, body: { data: JSON.parse(prior.result_json) } };
-    }
-    const identities = new StaffPinoriaIdentityService(env.DB);
-    const result = mode === "CREATE_STAFF_ONLY_PERSON"
-      ? await identities.resolveOrCreate(context, staffMemberId)
-      : await identities.linkToStudentPerson(context, staffMemberId, studentProfileId!);
-    try {
-      await env.DB.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`)
-        .bind(createCanonicalId(), scope, evidence.idempotencyKeyHash, evidence.requestFingerprint, staffMemberId, JSON.stringify(result), new Date().toISOString()).run();
-    } catch {
-      const raced = await env.DB.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`)
-        .bind(scope, evidence.idempotencyKeyHash).first<{ request_fingerprint: string; result_json: string }>();
-      if (!raced || raced.request_fingerprint !== evidence.requestFingerprint) throw new DomainError({ code: ErrorCode.WorkforceStaffOnboardingIdempotencyConflict, message: "Idempotency key was already used for a different command", category: "conflict", httpStatus: 409 });
-      return { status: 200, body: { data: JSON.parse(raced.result_json) } };
-    }
+    const result = await new StaffPinoriaIdentityCommandService(env.DB).execute(
+      context,
+      staffMemberId,
+      mode,
+      studentProfileId,
+      evidence,
+    );
     return { status: 200, body: { data: result } };
   }
   if (commandType !== "ONBOARD_STAFF_RECORD_ONLY") invalid("Unsupported staff onboarding command");
