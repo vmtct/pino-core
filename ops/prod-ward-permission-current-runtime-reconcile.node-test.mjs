@@ -1,42 +1,71 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  CURRENT_DESCRIPTION, STALE_DESCRIPTION, SERVING_CORE_SOURCE, classify, intentPayload, updatePayload, auditPayload
+  AUDIT_ACTION, CURRENT_DESCRIPTION, INTENT_ACTION, REPAIR_KEY, SERVING_CORE_SOURCE, STALE_DESCRIPTION,
+  auditPayload, classify, intentPayload, preflightPayload, updatePayload
 } from "./prod-ward-permission-current-runtime-reconcile.ts";
 
-const stale={row_count:1,shape_match_count:1,description:STALE_DESCRIPTION,intent_count:0,audit_count:0};
-test("reconcile state machine is fail closed without synthesizing recovery receipts",()=>{
-  assert.equal(classify(stale),"READY");
-  assert.equal(classify({...stale,intent_count:1}),"READY_INTENT");
-  assert.equal(classify({...stale,description:CURRENT_DESCRIPTION}),"ALREADY_CURRENT");
-  assert.equal(classify({...stale,description:CURRENT_DESCRIPTION,intent_count:1}),"AUDIT_PENDING");
-  assert.equal(classify({...stale,description:CURRENT_DESCRIPTION,intent_count:1,audit_count:1}),"COMPLETE");
-  assert.equal(classify({...stale,row_count:2}),"BLOCKED");
-  assert.equal(classify({...stale,shape_match_count:0}),"BLOCKED");
-  assert.equal(classify({...stale,audit_count:1}),"BLOCKED");
+const SHA_A="0123456789abcdef0123456789abcdef01234567";
+const SHA_B="1123456789abcdef0123456789abcdef01234567";
+const VERSION="80898c37-e23f-4e31-a5d7-7989b6b83894";
+const base={row_count:1,shape_match_count:1,description:STALE_DESCRIPTION,intent_total_count:0,intent_exact_count:0,audit_total_count:0,audit_exact_count:0};
+
+test("reconcile state machine is fail closed on non-exact or duplicate receipts",()=>{
+  assert.equal(classify(base),"READY");
+  assert.equal(classify({...base,intent_total_count:1,intent_exact_count:1}),"READY_INTENT");
+  assert.equal(classify({...base,description:CURRENT_DESCRIPTION}),"ALREADY_CURRENT");
+  assert.equal(classify({...base,description:CURRENT_DESCRIPTION,intent_total_count:1,intent_exact_count:1}),"AUDIT_PENDING");
+  assert.equal(classify({...base,description:CURRENT_DESCRIPTION,intent_total_count:1,intent_exact_count:1,audit_total_count:1,audit_exact_count:1}),"COMPLETE");
+  assert.equal(classify({...base,intent_total_count:1,intent_exact_count:0}),"BLOCKED");
+  assert.equal(classify({...base,audit_total_count:1,audit_exact_count:0}),"BLOCKED");
+  assert.equal(classify({...base,intent_total_count:2,intent_exact_count:2}),"BLOCKED");
+  assert.equal(classify({...base,row_count:2}),"BLOCKED");
+  assert.equal(classify({...base,shape_match_count:0}),"BLOCKED");
 });
-test("intent receipt is bounded to the stale row and serving identity",()=>{
-  const sql=intentPayload("2026-09-20T16:15:00.000Z","0123456789abcdef0123456789abcdef01234567","80898c37-e23f-4e31-a5d7-7989b6b83894").sql;
+
+test("preflight binds recovery receipts to exact authority epoch and payload",()=>{
+  const sql=preflightPayload(SHA_A,VERSION).sql;
+  for(const token of [INTENT_ACTION,AUDIT_ACTION,REPAIR_KEY,SHA_A,SERVING_CORE_SOURCE,VERSION,"permissionKey","fromDescription","toDescription","workflowCoreSha","servingCoreSource","servingVersion","subject_type='access_permission'","actor_type='founder'","schema_version=1","json(payload_json)=json(json_object("]) assert.match(sql,new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")));
+  assert.match(sql,/intent_total_count/);
+  assert.match(sql,/intent_exact_count/);
+  assert.match(sql,/audit_total_count/);
+  assert.match(sql,/audit_exact_count/);
+});
+
+test("intent receipt is broad-unique but exact-payload bound",()=>{
+  const sql=intentPayload("2026-09-20T16:15:00.000Z",SHA_A,VERSION).sql;
   assert.match(sql,/ACCESS_PERMISSION_METADATA_RECONCILE_INTENT/);
-  assert.match(sql,/five-slot/);
   assert.match(sql,new RegExp(SERVING_CORE_SOURCE));
+  assert.match(sql,new RegExp(SHA_A));
+  assert.match(sql,/current-serving-reconcile-intent/);
   assert.match(sql,/NOT EXISTS/);
+  assert.match(sql,/repairKey/);
 });
-test("update is a bounded CAS from five-slot to eight-slot only",()=>{
-  const sql=updatePayload("2026-09-20T16:15:00.000Z").sql;
+
+test("update CAS requires exact intent provenance for the same epoch",()=>{
+  const sql=updatePayload("2026-09-20T16:15:00.000Z",SHA_A,VERSION).sql;
   assert.match(sql,/UPDATE access_permissions/);
   assert.match(sql,/five-slot/);
   assert.match(sql,/eight-slot/);
-  assert.match(sql,/permission_key='pinoria\.wardrobe\.view'/);
-  assert.match(sql,/allowed_scopes_json='\["GLOBAL","CENTER"\]'/);
+  assert.match(sql,/EXISTS/);
+  assert.match(sql,new RegExp(SHA_A));
+  assert.match(sql,new RegExp(VERSION));
+  assert.match(sql,/current-serving-reconcile-intent/);
   assert.doesNotMatch(sql,/\bDELETE\b|\bDROP\b|\bALTER\b|access_role_assignments|access_roles/);
 });
-test("audit insert is idempotent and binds current serving identity",()=>{
-  const sql=auditPayload("2026-09-20T16:15:00.000Z","0123456789abcdef0123456789abcdef01234567","80898c37-e23f-4e31-a5d7-7989b6b83894").sql;
+
+test("final audit requires exact intent and keeps broad uniqueness",()=>{
+  const sql=auditPayload("2026-09-20T16:15:00.000Z",SHA_A,VERSION).sql;
   assert.match(sql,/ACCESS_PERMISSION_METADATA_RECONCILED/);
-  assert.match(sql,/serving-core-f98f4-wardrobe-view-eight-slot/);
   assert.match(sql,new RegExp(SERVING_CORE_SOURCE));
-  assert.match(sql,/80898c37-e23f-4e31-a5d7-7989b6b83894/);
+  assert.match(sql,new RegExp(SHA_A));
   assert.match(sql,/current-serving-reconcile/);
+  assert.match(sql,/EXISTS/);
   assert.match(sql,/NOT EXISTS/);
+});
+
+test("authority constructors reject malformed epoch inputs",()=>{
+  assert.throws(()=>preflightPayload("bad",VERSION),/coreSha invalid/);
+  assert.throws(()=>preflightPayload(SHA_A,"bad"),/servingVersion invalid/);
+  assert.throws(()=>updatePayload("2026-09-20T16:15:00.000Z",SHA_B,"bad"),/servingVersion invalid/);
 });
