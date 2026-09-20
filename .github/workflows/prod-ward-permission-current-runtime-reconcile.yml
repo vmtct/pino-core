@@ -70,6 +70,7 @@ jobs:
           set -euo pipefail
           npm ci
           node --import tsx --test ops/prod-ward-permission-current-runtime-reconcile.node-test.mjs
+          bash ops/prod-ward-permission-current-runtime-reconcile-workflow.behavior-test.sh
           npx vitest run test/prod-ward-permission-current-runtime-reconcile.test.ts
 
       - name: Reconcile current serving Ward metadata
@@ -143,16 +144,17 @@ jobs:
           fi
 
           if [ "$state" = "READY_INTENT" ]; then
-            check_authority || fail_before "Founder authority drifted immediately before metadata repair."
-            check_serving || fail_before "Core serving identity drifted immediately before metadata reconcile."
+            check_authority || fail_after "Founder authority drifted immediately before metadata reconcile."
+            check_serving || fail_after "Core serving identity drifted immediately before metadata reconcile."
             export OCCURRED_AT="$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')"
-            update_payload="$(npx tsx ops/prod-ward-permission-current-runtime-reconcile.ts --update)" || fail_before "Cannot construct bounded metadata CAS."
+            update_payload="$(npx tsx ops/prod-ward-permission-current-runtime-reconcile.ts --update)" || fail_after "Cannot construct bounded metadata CAS."
             update_response="$(curl -sS -w '\n%{http_code}' -X POST "$d1_api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$update_payload")" || fail_after "Production D1 metadata request did not complete."
             update_code="${update_response##*$'\n'}"; update_body="${update_response%$'\n'*}"
             [ "$update_code" = "200" ] || fail_after "Production D1 metadata repair returned HTTP ${update_code}."
             jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changes==1' <<<"$update_body" >/dev/null || fail_after "Five-slot to eight-slot description CAS did not change exactly one row."
             metrics="$(read_metrics)" || fail_after "Cannot read state after metadata repair."
-            [ "$(classify_metrics "$metrics")" = "AUDIT_PENDING" ] || fail_after "Metadata postflight is not AUDIT_PENDING."\n            state="AUDIT_PENDING"
+            [ "$(classify_metrics "$metrics")" = "AUDIT_PENDING" ] || fail_after "Metadata postflight is not AUDIT_PENDING."
+            state="AUDIT_PENDING"
           fi
 
           [ "$state" = "AUDIT_PENDING" ] || fail_after "Unexpected state before final reconcile receipt."
