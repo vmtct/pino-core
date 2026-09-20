@@ -86,6 +86,11 @@ export function verifyPresenceBackfill(payload){
   for(const key of ['missing_presence_for_house','orphan_learner_presence','missing_projection_for_presence'])if(Number(r[key])!==0)throw new Error(`Presence backfill integrity failure ${key}=${r[key]}`);
   return{state:'PASS',house_events:house,learner_presence_events:learnerEvents};
 }
+export function verifySteadyPresence(payload){
+  const r=normalizeRows(payload)[0];if(!r)throw new Error('Steady presence query returned no row.');
+  for(const key of ['missing_transition_evidence','orphan_learner_presence','orphan_learner_reconcile','missing_projection_for_presence'])if(Number(r[key])!==0)throw new Error(`Steady presence integrity failure ${key}=${r[key]}`);
+  return{state:'PASS',house_events:Number(r.house_events??0)};
+}
 export function verifyTemporaryBackfillTableAbsent(payload){
   const rows=normalizeRows(payload);const forbidden=new Set(['person_identity_backfill_v0086','person_student_identity_cutover_insert_v0086']);const present=rows.filter(r=>forbidden.has(r?.name)).map(r=>r.name);if(present.length)throw new Error(`Temporary 0086 migration artifacts still exist: ${present.join(', ')}`);
   return{state:'PASS'};
@@ -106,6 +111,7 @@ if(import.meta.url===`file://${process.argv[1]}`){const[c,a,b]=process.argv.slic
   else if(c==='identity-backfill'){console.log(JSON.stringify(verifyIdentityBackfill(readJson(a))));}
   else if(c==='steady-identity'){console.log(JSON.stringify(verifySteadyIdentity(readJson(a))));}
   else if(c==='presence-backfill'){console.log(JSON.stringify(verifyPresenceBackfill(readJson(a))));}
+  else if(c==='steady-presence'){console.log(JSON.stringify(verifySteadyPresence(readJson(a))));}
   else if(c==='temp-table-absent'){console.log(JSON.stringify(verifyTemporaryBackfillTableAbsent(readJson(a))));}
   else if(c==='legacy-bridge'){console.log(JSON.stringify(verifyLegacyBridge(readJson(a))));}
   else if(c==='release-run-jobs'){console.log(JSON.stringify(verifyMigrationRunJobs(readJson(a))));}
