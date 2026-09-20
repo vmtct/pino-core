@@ -215,7 +215,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "STAGING_FOUNDER_AUTH_RECOVERY: PASS\n\nCore source: ${CORE_SHA}\nRecovery ref: ${RECOVERY_REF}\nFounder identity source: canonical staging bootstrap state.\nTeam staging login + session proof: PASS\nRecovery audit count for ref: exactly 1\nRecovery bindings removed from active serving version: PASS\nClean staging Core version: ${{ steps.cleanup.outputs.clean_version }}\n\nNo credential value was printed. No production Worker, production D1, route/domain, Access policy, or production secret was changed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "STAGING_FOUNDER_AUTH_RECOVERY: PASS\n\nCore source: ${CORE_SHA}\nWorkflow run: ${GITHUB_RUN_ID}\nRecovery ref: ${RECOVERY_REF}\nFounder identity source: canonical staging bootstrap state.\nTeam staging login + session proof: PASS\nRecovery audit count for ref: exactly 1\nRecovery bindings removed from active serving version: PASS\nClean staging Core version: ${{ steps.cleanup.outputs.clean_version }}\n\nNo credential value was printed. No production Worker, production D1, route/domain, Access policy, or production secret was changed."
 
       - name: Roll back staging runtime on failure
         id: rollback
