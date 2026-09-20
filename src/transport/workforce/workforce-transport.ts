@@ -119,7 +119,10 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
   if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)), await optionalTimekeepingReplay(request,input), request.idempotencyKey === undefined) };
-  if (path === "timekeeping/check-out" && method === "POST") return { data: await timekeeping.checkOutSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, await optionalTimekeepingReplay(request,input), request.idempotencyKey === undefined) };
+  if (path === "timekeeping/check-out" && method === "POST") {
+    if (!request.idempotencyKey?.trim()) invalid("Idempotency-Key is required for timekeeping checkout");
+    return { data: await timekeeping.checkOutSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, await optionalTimekeepingReplay(request,input)) };
+  }
   throw new DomainError({ code: ErrorCode.NotFound, message: "Workforce operation not found", category: "not_found", httpStatus: 404 });
 }
 

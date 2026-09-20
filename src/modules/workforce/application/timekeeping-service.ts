@@ -120,12 +120,17 @@ export class WorkforceTimekeepingService {
       validateReplay(replay);
       const prior = await this.replaySession("workforce.timekeeping.check-out", replay, staffId);
       if (prior) { await this.requireSelf(principal, staffId, prior.centerId, "staff.timekeeping.record_self"); return prior; }
-    } else if (legacyTransportRetry) {
-      invalid("Idempotency-Key is required for timekeeping checkout");
     }
     await this.requireActiveStaff(staffId);
     const current = await this.findOpenSession(staffId);
     if (!current) {
+      if (!replay && legacyTransportRetry) {
+        const latest = await this.findLatestSession(staffId);
+        if (latest?.status === "CLOSED") {
+          await this.requireSelf(principal, staffId, latest.centerId, "staff.timekeeping.record_self");
+          return latest;
+        }
+      }
       notFound("No open TimekeepingSession exists for this StaffMember");
     }
     await this.requireSelf(principal, staffId, current.centerId, "staff.timekeeping.record_self");
