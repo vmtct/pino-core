@@ -1,0 +1,117 @@
+name: Founder Cloudflare Identity Reconcile
+run-name: "${{ github.event.issue.title == '[GPT] Founder Cloudflare identity reconcile' && github.event.issue.user.login == 'vmtct' && format('Founder Cloudflare identity reconcile #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Founder Cloudflare identity reconcile #{0} @ {1}', github.event.issue.number, github.sha) }}"
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: pino-core-production
+  cancel-in-progress: false
+
+jobs:
+  reconcile:
+    if: github.event.issue.title == '[GPT] Founder Cloudflare identity reconcile' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate Founder authority and exact current main
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "FOUNDER_CLOUDFLARE_IDENTITY_RECONCILE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || fail "Production identity reconciliation is one-shot."
+          target_sha="$(sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$ISSUE_BODY")"
+          confirm="$(sed -nE 's/^CONFIRM:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' <<<"$ISSUE_BODY")"
+          [ "$confirm" = "RECONCILE_FOUNDER_CLOUDFLARE_IDENTITY" ] || fail "Exact confirmation missing."
+          [ -n "$target_sha" ] || fail "CORE_SHA missing."
+          live_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$target_sha" = "$live_main" ] || fail "Requested SHA is not current Core main."
+          [ "$(git rev-parse HEAD)" = "$target_sha" ] || fail "Workflow checkout is not exact current Core main."
+          ci_ok="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$target_sha" --event push --limit 20 --json headSha,status,conclusion | jq -r --arg sha "$target_sha" '[.[] | select(.headSha==$sha and .status=="completed" and .conclusion=="success")] | length')"
+          [ "$ci_ok" -ge 1 ] || fail "Current Core main has no successful exact-head push CI."
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+          echo "CORE_SHA=$target_sha" >> "$GITHUB_ENV"
+          printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1 | sed 's/^/AUTH_BODY_HASH=/' >> "$GITHUB_ENV"
+
+      - name: Verify exact operator implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          node --import tsx --test ops/founder-cloudflare-identity-reconciliation.node-test.mjs
+
+      - name: Reconcile canonical Founder Cloudflare identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          comment() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$1"; }
+          fail_before() { comment "FOUNDER_CLOUDFLARE_IDENTITY_RECONCILE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          fail_after() { comment "FOUNDER_CLOUDFLARE_IDENTITY_RECONCILE: **FAIL_REVIEW**\n\n$1\n\nA bounded insert-only batch may have been attempted. Inspect postflight/audit evidence before retrying."; exit 1; }
+
+          preflight_payload="$(npx tsx ops/founder-cloudflare-identity-reconciliation.ts --emit-preflight-payload)"
+          response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$preflight_payload")" || fail_before "Cannot query production D1 preflight."
+          code="${response##*$'\n'}"; body="${response%$'\n'*}"
+          [ "$code" = "200" ] || fail_before "Production D1 preflight returned HTTP ${code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || fail_before "Preflight was not uniquely read-only."
+          metrics="$(jq -c '.result[0].results[0]' <<<"$body")"
+          export FOUNDER_IDENTITY_METRICS_JSON="$metrics"
+          state="$(npx tsx ops/founder-cloudflare-identity-reconciliation.ts --classify)"
+          if [ "$state" = "ALREADY_APPLIED" ]; then
+            comment "FOUNDER_CLOUDFLARE_IDENTITY_RECONCILE: **PASS_IDEMPOTENT**\n\nCanonical Founder already has exactly one Cloudflare identity matching bootstrap email. No mutation was necessary."
+            exit 0
+          fi
+          [ "$state" = "READY" ] || fail_before "Founder identity state is ambiguous or conflicts with canonical bootstrap."
+          founder_user_id="$(jq -r '.founder_user_id // empty' <<<"$metrics")"
+          [ -n "$founder_user_id" ] || fail_before "Canonical Founder user could not be resolved uniquely."
+          export FOUNDER_USER_ID="$founder_user_id"
+          export OCCURRED_AT="$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')"
+
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Founder Cloudflare identity reconcile" "$AUTH_BODY_HASH" || fail_before "Founder issue authority drifted before mutation."
+          [ "$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail_before "Core main advanced before mutation."
+          bash scripts/assert-no-unresolved-recovery.sh || fail_before "An unresolved production recovery blocks identity reconciliation."
+
+          mutation_payload="$(npx tsx ops/founder-cloudflare-identity-reconciliation.ts --emit-mutation-payload)" || fail_before "Cannot construct guarded mutation payload."
+          mutation_response="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$mutation_payload")" || fail_after "Production D1 request could not be completed."
+          mutation_code="${mutation_response##*$'\n'}"; mutation_body="${mutation_response%$'\n'*}"
+          [ "$mutation_code" = "200" ] || fail_after "Production D1 mutation returned HTTP ${mutation_code}."
+          jq -e '.success==true and all(.result[]?; .success==true)' <<<"$mutation_body" >/dev/null || fail_after "D1 mutation batch reported failure."
+
+          postflight_payload="$(npx tsx ops/founder-cloudflare-identity-reconciliation.ts --emit-preflight-payload)"
+          postflight="$(curl -sS -w '\n%{http_code}' -X POST "$api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$postflight_payload")" || fail_after "Cannot query production D1 postflight."
+          pcode="${postflight##*$'\n'}"; pbody="${postflight%$'\n'*}"
+          [ "$pcode" = "200" ] || fail_after "Production D1 postflight returned HTTP ${pcode}."
+          jq -e '.success==true and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0' <<<"$pbody" >/dev/null || fail_after "Postflight was not read-only."
+          after_metrics="$(jq -c '.result[0].results[0]' <<<"$pbody")"
+          export FOUNDER_IDENTITY_METRICS_JSON="$after_metrics"
+          [ "$(npx tsx ops/founder-cloudflare-identity-reconciliation.ts --classify)" = "ALREADY_APPLIED" ] || fail_after "Postflight does not contain exactly one canonical Founder Cloudflare identity."
+          [ "$(jq -r '.reconcile_audit_rows' <<<"$after_metrics")" -ge 1 ] || fail_after "Reconciliation audit evidence is missing."
+
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Founder Cloudflare identity reconcile" "$AUTH_BODY_HASH" || fail_after "Founder issue authority drifted before terminal PASS."
+          [ "$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail_after "Core main advanced before terminal PASS."
+
+          comment "FOUNDER_CLOUDFLARE_IDENTITY_RECONCILE: **PASS**\n\n- Core source guard: ${CORE_SHA}\n- canonical Founder bootstrap/role/GLOBAL assignment: verified\n- Cloudflare external identity: exactly one, bootstrap-email-bound\n- provider subject: intentionally UNBOUND until first verified Cloudflare login\n- conflicting bootstrap-email identity: 0\n- audit evidence: present\n- postflight: SELECT-only\n\nNo Founder role, permission, password credential, Staff identity, Access policy, route, Worker runtime, or traffic was changed."
