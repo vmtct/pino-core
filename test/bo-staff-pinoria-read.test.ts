@@ -25,6 +25,30 @@ beforeAll(async () => {
 });
 
 describe("PNR-SELF F1 BO Staff Pinoria read", () => {
+  it("resolves Staff Pinoria identity only through the governed staff-onboarding command surface", async () => {
+    const principal = await provisionBo(["team.bo.access", "staff.record.view", "staff.record.update"]);
+    const studentProfileId = await seedStudent("Former learner onboarding");
+    const staffMemberId = await seedStaff("Former learner onboarding Staff");
+    const people = new PersonIdentityService(db, () => new Date(at));
+    const learnerPerson = await people.ensureForStudent(createRequestContext("development"), studentProfileId);
+    const key = `resolve-pinoria-${crypto.randomUUID()}`;
+    const response = await executeBoAccessAsPrincipal(env, {
+      method: "POST",
+      path: "workforce/staff-onboarding",
+      idempotencyKey: key,
+      body: { commandType: "RESOLVE_PINORIA_IDENTITY", staffMemberId, mode: "LINK_EXISTING_STUDENT", studentProfileId },
+    }, principal);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ data: { staffMemberId, personId: learnerPerson.id } });
+    const replay = await executeBoAccessAsPrincipal(env, {
+      method: "POST",
+      path: "workforce/staff-onboarding",
+      idempotencyKey: key,
+      body: { commandType: "RESOLVE_PINORIA_IDENTITY", staffMemberId, mode: "LINK_EXISTING_STUDENT", studentProfileId },
+    }, principal);
+    expect(replay.body).toEqual(response.body);
+  });
+
   it("keeps the BO Staff Pinoria surface read-only", async () => {
     const principal = await provisionBo(["team.bo.access", "staff.record.view", "staff.record.update"]);
     const staffMemberId = await seedStaff("Read only Staff");

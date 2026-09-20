@@ -71,7 +71,7 @@ export class WorkforceTimekeepingService {
     private readonly presence?: TimekeepingPresenceBridge,
   ) {}
 
-  async checkInSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, centerId: CenterId, assignmentId: ShiftAssignmentId, replay?: TimekeepingReplayEvidence): Promise<TimekeepingSession> {
+  async checkInSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, centerId: CenterId, assignmentId: ShiftAssignmentId, replay?: TimekeepingReplayEvidence, legacyTransportRetry = false): Promise<TimekeepingSession> {
     const staffId = requireStaff(principal);
     if (replay) {
       validateReplay(replay);
@@ -80,6 +80,13 @@ export class WorkforceTimekeepingService {
         if (prior.centerId !== centerId || prior.assignmentId !== assignmentId) replayConflict();
         await this.requireSelf(principal, staffId, prior.centerId, "staff.timekeeping.record_self");
         return prior;
+      }
+    } else if (legacyTransportRetry) {
+      const current = await this.findOpenSession(staffId);
+      if (current) {
+        if (current.centerId !== centerId || current.assignmentId !== assignmentId) conflict("StaffMember already has an open TimekeepingSession");
+        await this.requireSelf(principal, staffId, current.centerId, "staff.timekeeping.record_self");
+        return current;
       }
     }
     await this.requireSelf(principal, staffId, centerId, "staff.timekeeping.record_self");
@@ -107,7 +114,7 @@ export class WorkforceTimekeepingService {
     return (await this.findSession(id))!;
   }
 
-  async checkOutSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, replay?: TimekeepingReplayEvidence): Promise<TimekeepingSession> {
+  async checkOutSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, replay?: TimekeepingReplayEvidence, legacyTransportRetry = false): Promise<TimekeepingSession> {
     const staffId = requireStaff(principal);
     if (replay) {
       validateReplay(replay);
@@ -116,7 +123,16 @@ export class WorkforceTimekeepingService {
     }
     await this.requireActiveStaff(staffId);
     const current = await this.findOpenSession(staffId);
-    if (!current) notFound("No open TimekeepingSession exists for this StaffMember");
+    if (!current) {
+      if (!replay && legacyTransportRetry) {
+        const latest = await this.findLatestSession(staffId);
+        if (latest?.status === "CLOSED") {
+          await this.requireSelf(principal, staffId, latest.centerId, "staff.timekeeping.record_self");
+          return latest;
+        }
+      }
+      notFound("No open TimekeepingSession exists for this StaffMember");
+    }
     await this.requireSelf(principal, staffId, current.centerId, "staff.timekeeping.record_self");
     const now = this.clock().toISOString();
     if (now <= current.checkInAt) invalid("check-out instant must be strictly after check-in instant");
@@ -219,6 +235,7 @@ export class WorkforceTimekeepingService {
   }
 
   private async findOpenSession(staffId: CanonicalId<"staff_member">): Promise<TimekeepingSession | null> { const row = await this.db.prepare(`SELECT * FROM workforce_timekeeping_sessions WHERE staff_member_id=? AND status='OPEN'`).bind(staffId).first<SessionRow>(); return row ? mapSession(row) : null; }
+  private async findLatestSession(staffId: CanonicalId<"staff_member">): Promise<TimekeepingSession | null> { const row = await this.db.prepare(`SELECT * FROM workforce_timekeeping_sessions WHERE staff_member_id=? ORDER BY rowid DESC LIMIT 1`).bind(staffId).first<SessionRow>(); return row ? mapSession(row) : null; }
   private async findSession(id: TimekeepingSessionId): Promise<TimekeepingSession | null> { const row = await this.db.prepare(`SELECT * FROM workforce_timekeeping_sessions WHERE id=?`).bind(id).first<SessionRow>(); return row ? mapSession(row) : null; }
   private async findAssignment(id: ShiftAssignmentId): Promise<StaffShiftAssignment | null> { const row = await this.db.prepare(`SELECT * FROM workforce_shift_assignments WHERE id=?`).bind(id).first<AssignmentRow>(); return row ? mapAssignment(row) : null; }
 }

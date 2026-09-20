@@ -71,6 +71,18 @@ describe("Workforce timekeeping", () => {
     await closeCurrent();
   });
 
+  it("converges legacy no-key check-in/out retries by canonical session state", async () => {
+    const assignmentId = await activeAssignment();
+    const firstIn = await service.checkInSelf(context(), principal, centerId, assignmentId, undefined, true);
+    const retryIn = await service.checkInSelf(context(), principal, centerId, assignmentId, undefined, true);
+    expect(retryIn.id).toBe(firstIn.id);
+    now = new Date(now.valueOf() + 60_000);
+    const firstOut = await service.checkOutSelf(context(), principal, undefined, true);
+    const retryOut = await service.checkOutSelf(context(), principal, undefined, true);
+    expect(retryOut.id).toBe(firstOut.id);
+    expect(retryOut.status).toBe("CLOSED");
+  });
+
   it("fails closed when Center timezone or policy decision is unavailable", async () => {
     const unavailable: CenterTimeContextProvider = { getCenterTimeContext: () => Promise.resolve(null) };
     const noTime = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), unavailable, policy, () => now);
@@ -139,8 +151,10 @@ describe("Workforce timekeeping", () => {
     await closeCurrent();
   });
 
-  it("rejects checkout without OPEN and checkout at/before check-in", async () => {
-    await expect(service.checkOutSelf(context(), principal)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_OPEN_SESSION_NOT_FOUND" });
+  it("rejects checkout with no session history and checkout at/before check-in", async () => {
+    const noHistoryStaffId = await insertStaff("No history Staff", "active");
+    const noHistoryPrincipal: AccessPrincipal = { ...principal, userId: createCanonicalId<"access_user">(), staffMemberId: noHistoryStaffId };
+    await expect(service.checkOutSelf(context(), noHistoryPrincipal)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_OPEN_SESSION_NOT_FOUND" });
     await service.checkInSelf(context(), principal, centerId, await activeAssignment());
     await expect(service.checkOutSelf(context(), principal)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_INVALID_INPUT" });
     now = new Date("2026-08-21T18:29:59.000Z");
