@@ -78,14 +78,17 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CORE_SHA"
           test -z "$(git status --porcelain)"
 
-      - name: Avoid unsupported terminal local minute
+      - name: Wait for safe staging mutation window
         shell: bash
         run: |
           set -euo pipefail
-          local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
-          if [ "$local_minute" = "23:59" ]; then
-            sleep 70
-          fi
+          while :; do
+            local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+            if [[ "$local_minute" < "23:45" ]]; then
+              break
+            fi
+            sleep 15
+          done
 
       - name: Revalidate authority immediately before staging D1 mutation
         shell: bash
@@ -104,7 +107,9 @@ jobs:
           set -euo pipefail
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
           [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Missing staging staff credentials" >&2; exit 1; }
-          npx vitest run --config ops/vitest.workforce-exception-staging.config.ts 2>&1 | tee "$RUNNER_TEMP/workforce-exception-staging.log"
+          local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+          [[ "$local_minute" < "23:45" ]] || { echo "Unsafe staging mutation window reached after authority revalidation" >&2; exit 1; }
+          timeout 600s npx vitest run --config ops/vitest.workforce-exception-staging.config.ts 2>&1 | tee "$RUNNER_TEMP/workforce-exception-staging.log"
 
       - name: Report PASS
         if: success()
