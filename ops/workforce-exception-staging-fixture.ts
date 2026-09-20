@@ -297,8 +297,11 @@ async function ensureRuntimeState(
 
   assertSafeMutationWindow();
   await db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason='staging fixture reconcile',cancellation_mutation_id=?,updated_at=? WHERE staff_member_id=? AND center_id=? AND work_date=? AND status='ACTIVE'`).bind(userId, at, createCanonicalId<"workforce_mutation">(), at, staffMemberId, centerId, workDate).run();
+  // This actor/Center/date tuple is owned exclusively by this staging fixture.
+  // Remove prior same-day exception state after cancelling its assignment so a replay
+  // deterministically starts from NO_ELIGIBLE_ASSIGNMENT instead of stale APPROVED history.
   assertSafeMutationWindow();
-  await db.prepare(`UPDATE workforce_unscheduled_checkin_requests SET status='CANCELLED',last_mutation_id=?,updated_at=? WHERE staff_member_id=? AND center_id=? AND work_date=? AND status='REQUESTED'`).bind(createCanonicalId<"workforce_mutation">(), at, staffMemberId, centerId, workDate).run();
+  await db.prepare(`DELETE FROM workforce_unscheduled_checkin_requests WHERE staff_member_id=? AND center_id=? AND work_date=?`).bind(staffMemberId, centerId, workDate).run();
 
   return { shiftTemplateId: parseCanonicalId<"shift_template">(template.id), workDate, startLocalTime, endLocalTime };
 }
