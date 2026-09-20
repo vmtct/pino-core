@@ -1,0 +1,238 @@
+import { env } from "cloudflare:test";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { StaffPinoriaIdentityService } from "../src/app/staff-pinoria-identity-service";
+import { PinoriaSelfService } from "../src/modules/pinoria/application/pinoria-self-service";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
+import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
+import { CenterService } from "../src/modules/center/application/center-service";
+import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
+import { PersonIdentityService } from "../src/modules/identity/application/person-identity-service";
+import { PinoriaHouseService } from "../src/modules/pinoria/application/pinoria-house-service";
+import { PinoriaPresenceService } from "../src/modules/pinoria/application/pinoria-presence-service";
+import { PinoriaStaffTimekeepingPresenceBridge } from "../src/modules/pinoria/application/pinoria-staff-timekeeping-presence-bridge";
+import { CenterTimeContextAdapter } from "../src/modules/workforce/application/center-time-context-adapter";
+import type { WorkforceShiftAuthorizer } from "../src/modules/workforce/application/shift-operations-service";
+import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
+import { WorkforceTimekeepingService, type TimekeepingPolicyGate, type TimekeepingPresenceBridge } from "../src/modules/workforce/application/timekeeping-service";
+import type { ShiftAssignmentId } from "../src/modules/workforce/domain/shift-operations";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+
+const db = env.DB;
+const context = () => createRequestContext("development");
+const centerRepository = new D1CenterRepository(db);
+const centerService = new CenterService(centerRepository);
+const centerTime = new CenterTimeContextAdapter(centerService);
+let centerId: CanonicalId<"center">;
+let staffId: CanonicalId<"staff_member">;
+let userId: CanonicalId<"access_user">;
+let principal: AccessPrincipal;
+let now: Date;
+let assignmentSlot = 0;
+
+const authorizer: WorkforceShiftAuthorizer = {
+  authorizeSurface: () => Promise.resolve(),
+  authorize: () => Promise.resolve(),
+};
+const policy: TimekeepingPolicyGate = { decide: () => Promise.resolve({ allowed: true }) };
+
+beforeAll(async () => {
+  centerId = (await ensureInitialCenter(centerRepository)).id;
+});
+
+beforeEach(async () => {
+  now = new Date("2026-09-07T01:00:00.000Z");
+  staffId = await insertStaff(`Presence Staff ${createCanonicalId().slice(-6)}`);
+  userId = createCanonicalId<"access_user">();
+  await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffId, now.toISOString(), now.toISOString()).run();
+  principal = { userId, staffMemberId: staffId, externalProvider: "local_password", externalSubject: `presence-${userId}`, email: `${userId}@pino.invalid` };
+});
+
+describe("PNR-SELF F2 Staff Timekeeping presence", () => {
+  it("fails closed before unresolved former-learner identity can split, then reuses the explicit learner Self", async () => {
+    const learnerId = createCanonicalId<"student_profile">();
+    const unlinkedStaffId = await insertStaff(`Former Learner Unresolved ${createCanonicalId().slice(-6)}`);
+    const unlinkedUserId = createCanonicalId<"access_user">();
+    const at = now.toISOString();
+    await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(unlinkedUserId, unlinkedStaffId, at, at).run();
+    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Former Learner Unresolved',2010,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId, at, at).run();
+    const people = new PersonIdentityService(db, () => now);
+    const learnerPerson = await people.ensureForStudent(context(), learnerId);
+    const learnerSelf = await new PinoriaSelfService(db, () => now).ensureForPerson(context(), learnerPerson.id);
+    const unresolvedPrincipal: AccessPrincipal = {
+      userId: unlinkedUserId,
+      staffMemberId: unlinkedStaffId,
+      externalProvider: "local_password",
+      externalSubject: `presence-${unlinkedUserId}`,
+      email: `${unlinkedUserId}@pino.invalid`,
+    };
+    const assignmentId = await activeAssignment(unlinkedStaffId, unlinkedUserId);
+    const service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, undefined, new PinoriaStaffTimekeepingPresenceBridge(db, () => now));
+
+    await expect(service.checkInSelf(context(), unresolvedPrincipal, centerId, assignmentId)).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    expect(await people.personForStaff(unlinkedStaffId)).toBeNull();
+    expect(await service.getCurrentSelfSession(unresolvedPrincipal)).toBeNull();
+
+    const linked = await new StaffPinoriaIdentityService(db, () => now).linkToStudentPerson(context(), unlinkedStaffId, learnerId);
+    expect(linked).toMatchObject({ personId: learnerPerson.id, pinoriaSelfId: learnerSelf.id });
+    const checkedIn = await service.checkInSelf(context(), unresolvedPrincipal, centerId, assignmentId);
+    const actor = (await new PinoriaPresenceService(db).snapshot(centerId)).actors.find((item) => item.sources.some((source) => source.sourceId === checkedIn.id));
+    expect(actor?.pinoriaSelfId).toBe(learnerSelf.id);
+  });
+
+  it("projects Staff-only check-in/out as one canonical Self ARRIVAL and DEPARTURE", async () => {
+    await new StaffPinoriaIdentityService(db, () => now).resolveOrCreate(context(), staffId);
+    const service = timekeeping();
+    const assignmentId = await activeAssignment(staffId);
+    const checkedIn = await service.checkInSelf(context(), principal, centerId, assignmentId, replay("a", "b"));
+    const replayed = await service.checkInSelf(context(), principal, centerId, assignmentId, replay("a", "b"));
+    expect(replayed.id).toBe(checkedIn.id);
+
+    const identity = new PersonIdentityService(db);
+    const person = await identity.personForStaff(staffId);
+    expect(person).not.toBeNull();
+    const projection = new PinoriaPresenceService(db);
+    const snapshot = await projection.snapshot(centerId);
+    const actor = snapshot.actors.find((item) => item.sources.some((source) => source.sourceId === checkedIn.id));
+    expect(actor).toMatchObject({ actorType: "STAFF", characterId: null });
+    expect(actor?.sources).toEqual([{ actorType: "STAFF", sourceType: "TIMEKEEPING_SESSION", sourceId: checkedIn.id, openedAt: checkedIn.checkInAt }]);
+    const arrival = await projection.events(centerId, 0, 200);
+    const ownArrival = arrival.events.filter((item) => item.kind === "PRESENCE_EVENT" && item.sourceId === checkedIn.id);
+    expect(ownArrival).toHaveLength(1);
+    expect(ownArrival[0]).toMatchObject({ type: "ARRIVAL", actorType: "STAFF", sourceType: "TIMEKEEPING_SESSION" });
+
+    now = new Date("2026-09-07T02:00:00.000Z");
+    const closed = await service.checkOutSelf(context(), principal, replay("c", "d"));
+    const replayedClose = await service.checkOutSelf(context(), principal, replay("c", "d"));
+    expect(replayedClose).toMatchObject({ id: closed.id, status: "CLOSED" });
+    expect((await projection.snapshot(centerId)).actors.some((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)).toBe(false);
+    const all = await projection.events(centerId, 0, 200);
+    expect(all.events.flatMap((item) => item.kind === "PRESENCE_EVENT" && item.sourceId === checkedIn.id ? [item.type] : [])).toEqual(["ARRIVAL", "DEPARTURE"]);
+    const duplicate = await db.prepare(`SELECT source_type,source_id,event_type,count(*) count FROM pinoria_presence_events WHERE source_type='TIMEKEEPING_SESSION' AND source_id=? GROUP BY source_type,source_id,event_type HAVING count(*)>1`).bind(checkedIn.id).all();
+    expect(duplicate.results).toEqual([]);
+  });
+
+  it("reads cursor and active sources in one snapshot statement", async () => {
+    await new StaffPinoriaIdentityService(db, () => now).resolveOrCreate(context(), staffId);
+    const service = timekeeping();
+    const checkedIn = await service.checkInSelf(context(), principal, centerId, await activeAssignment(staffId), replay("5", "6"));
+    let prepares = 0;
+    const singleStatementDb: Pick<D1Database, "prepare"> = {
+      prepare(query: string) {
+        prepares += 1;
+        if (prepares > 1) throw new Error("SNAPSHOT_TORN_READ");
+        return db.prepare(query);
+      },
+    };
+    const snapshot = await new PinoriaPresenceService(singleStatementDb as D1Database).snapshot(centerId);
+    expect(prepares).toBe(1);
+    expect(snapshot.cursor).toBeGreaterThan(0);
+    expect(snapshot.actors.some((actor) => actor.sources.some((source) => source.sourceId === checkedIn.id))).toBe(true);
+  });
+
+  it("rolls back the TimekeepingSession and audit when the atomic presence write fails", async () => {
+    const broken: TimekeepingPresenceBridge = {
+      planCheckIn: () => Promise.resolve([db.prepare(`INSERT INTO pinoria_presence_events(id) VALUES('invalid')`)]),
+      planCheckOut: () => Promise.resolve([]),
+    };
+    const service = timekeeping(broken);
+    const assignmentId = await activeAssignment(staffId);
+    await expect(service.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toBeTruthy();
+    expect(await service.getCurrentSelfSession(principal)).toBeNull();
+    const audit = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_TIMEKEEPING_CHECKED_IN' AND json_extract(payload_json,'$.staffMemberId')=?`).bind(staffId).first<{ count: number }>();
+    expect(audit?.count).toBe(0);
+  });
+
+  it("fails a changed payload under the same idempotency key without duplicating presence", async () => {
+    await new StaffPinoriaIdentityService(db, () => now).resolveOrCreate(context(), staffId);
+    const service = timekeeping();
+    const first = await activeAssignment(staffId);
+    const second = await activeAssignment(staffId);
+    const key = "e".repeat(64);
+    await service.checkInSelf(context(), principal, centerId, first, { idempotencyKeyHash: key, requestFingerprint: "f".repeat(64) });
+    await expect(service.checkInSelf(context(), principal, centerId, second, { idempotencyKeyHash: key, requestFingerprint: "0".repeat(64) })).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CONFLICT" });
+    const count = await db.prepare(`SELECT count(*) count FROM pinoria_presence_events e JOIN workforce_timekeeping_sessions t ON t.id=e.source_id WHERE e.source_type='TIMEKEEPING_SESSION' AND t.staff_member_id=?`).bind(staffId).first<{ count: number }>();
+    expect(count?.count).toBe(1);
+    now = new Date("2026-09-07T02:00:00.000Z");
+    await service.checkOutSelf(context(), principal);
+  });
+
+  it("keeps one actor across former-learner + Staff dual sources and emits no second hero", async () => {
+    const learnerId = createCanonicalId<"student_profile">();
+    const at = now.toISOString();
+    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Former Learner',2010,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId, at, at).run();
+    const people = new PersonIdentityService(db, () => now);
+    const learnerPerson = await people.ensureForStudent(context(), learnerId);
+    await people.linkStaffToPerson(context(), staffId, learnerPerson.id);
+    const house = new PinoriaHouseService(db, () => now);
+    const preset = (await house.listPresets())[0]!;
+    const learner = await house.checkIn(context(), { studentProfileId: learnerId, centerId, presetId: preset.id, checkedInAt: at, actorUserId: userId, ...replay("1", "2") });
+    const projection = new PinoriaPresenceService(db);
+    const afterLearner = await projection.events(centerId, 0, 200);
+    const learnerArrival = afterLearner.events.find((item) => item.kind === "PRESENCE_EVENT" && item.sourceId === learner.visit.id);
+    expect(learnerArrival).toMatchObject({ type: "ARRIVAL", actorType: "LEARNER" });
+
+    now = new Date("2026-09-07T01:10:00.000Z");
+    const service = timekeeping();
+    const staffSession = await service.checkInSelf(context(), principal, centerId, await activeAssignment(staffId));
+    const dual = await projection.snapshot(centerId);
+    const actor = dual.actors.find((item) => item.sources.some((source) => source.sourceId === staffSession.id));
+    expect(actor?.actorType).toBe("STAFF");
+    expect(new Set(actor?.sources.map((source) => source.sourceType))).toEqual(new Set(["STUDENT_VISIT", "TIMEKEEPING_SESSION"]));
+    expect(dual.actors.filter((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)).toHaveLength(1);
+    const afterStaff = await projection.events(centerId, afterLearner.cursor, 200);
+    expect(afterStaff.events).toHaveLength(1);
+    expect(afterStaff.events[0]).toMatchObject({ kind: "RECONCILE_REQUIRED", sourceType: "TIMEKEEPING_SESSION", sourceId: staffSession.id });
+
+    now = new Date("2026-09-07T01:20:00.000Z");
+    await house.checkOut(context(), { studentProfileId: learnerId, centerId, expectedVersion: learner.visit.version, checkedOutAt: now.toISOString(), actorUserId: userId, reason: "Switch to Staff source", ...replay("3", "4") });
+    const retained = await projection.snapshot(centerId);
+    expect(retained.actors.find((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)?.sources).toHaveLength(1);
+    expect(retained.actors.find((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)?.sources[0]?.sourceType).toBe("TIMEKEEPING_SESSION");
+    const afterLearnerClose = await projection.events(centerId, afterStaff.cursor, 200);
+    expect(afterLearnerClose.events).toHaveLength(1);
+    expect(afterLearnerClose.events[0]).toMatchObject({ kind: "RECONCILE_REQUIRED", sourceType: "STUDENT_VISIT" });
+
+    now = new Date("2026-09-07T02:00:00.000Z");
+    await service.checkOutSelf(context(), principal);
+    const afterFinal = await projection.events(centerId, afterLearnerClose.cursor, 200);
+    expect(afterFinal.events).toHaveLength(1);
+    expect(afterFinal.events[0]).toMatchObject({ kind: "PRESENCE_EVENT", type: "DEPARTURE", actorType: "STAFF", sourceType: "TIMEKEEPING_SESSION", sourceId: staffSession.id });
+    expect((await projection.snapshot(centerId)).actors.some((item) => item.pinoriaSelfId === actor?.pinoriaSelfId)).toBe(false);
+
+    // The old learner-only TV feed remains intact until F3 cuts over to unified presence.
+    expect((await house.events(centerId, 0, 200)).events.filter((item) => item.studentProfileId === learnerId).map((item) => item.type)).toEqual(["ARRIVAL", "DEPARTURE"]);
+  });
+});
+
+function replay(keyNibble: string, fingerprintNibble: string) {
+  return { idempotencyKeyHash: keyNibble.repeat(64), requestFingerprint: fingerprintNibble.repeat(64) };
+}
+function timekeeping(bridge: TimekeepingPresenceBridge = new PinoriaStaffTimekeepingPresenceBridge(db, () => now)) {
+  return new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, undefined, bridge);
+}
+async function insertStaff(label: string): Promise<CanonicalId<"staff_member">> {
+  const id = createCanonicalId<"staff_member">();
+  const at = "2026-09-07T00:00:00.000Z";
+  await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(id, label, at, at).run();
+  return id;
+}
+async function activeAssignment(memberId: CanonicalId<"staff_member">, assignedByUserId: CanonicalId<"access_user"> = userId): Promise<ShiftAssignmentId> {
+  const at = "2026-09-07T00:00:00.000Z";
+  const templateId = createCanonicalId<"shift_template">();
+  const offset = assignmentSlot++ * 2;
+  const start = `${String(Math.floor(offset / 60)).padStart(2, "0")}:${String(offset % 60).padStart(2, "0")}`;
+  const endOffset = offset + 1;
+  const end = `${String(Math.floor(endOffset / 60)).padStart(2, "0")}:${String(endOffset % 60).padStart(2, "0")}`;
+  await db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'Presence',?,?,'ACTIVE',?,?)`).bind(templateId, centerId, `PRES-${templateId.slice(-8)}`, start, end, at, at).run();
+  const id = createCanonicalId<"shift_assignment">();
+  const workDate = await workDateForNow();
+  await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(id, memberId, centerId, workDate, templateId, assignedByUserId, at, at, at).run();
+  return id;
+}
+async function workDateForNow(): Promise<string> {
+  const center = await centerTime.getCenterTimeContext(centerId);
+  const parts = new Intl.DateTimeFormat("en-US", { timeZone: center!.timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).formatToParts(now);
+  const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
+  return `${values.year}-${values.month}-${values.day}`;
+}

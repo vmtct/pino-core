@@ -14,4 +14,5 @@ describe("private Workforce transport",()=>{
     expect(result.body).toMatchObject({error:{code:"ACCESS_PRINCIPAL_UNKNOWN"}});
     expect((await env.DB.prepare("SELECT count(*) count FROM access_users WHERE id NOT IN (SELECT founder_user_id FROM access_bootstrap_state)").first<{count:number}>())?.count).toBe(0);
   });
+
 });

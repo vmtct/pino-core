@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0085_pinoria_ward_session_f3.sql");
+assert.equal(migrationNames.at(-1), "0087_pinoria_unified_presence.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -13,6 +13,7 @@ const migrationSql = new Map<string, string>(migrationNames.map((name) => [
 ]));
 
 verifyFreshChain();
+verifyPinoriaSelfIdentityUpgrade();
 verifyPinoriaWardF0HardeningUpgrade();
 verifyPinoriaCompanionReadinessHardeningUpgrade();
 verifySharedLearningSyllabusUpgrade();
@@ -33,7 +34,31 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0085 and representative upgrade paths through Pinoria Ward F3 session choices, Pinoria Ward F2 learner loadout, Workforce timekeeping corrections, Workforce unscheduled check-in exception, Delivery House shared Syllabus binding, and existing representative domains.");
+console.log("Verified fresh 0001..0086 and representative upgrade paths through Pinoria Ward F3 session choices, Pinoria Ward F2 learner loadout, Workforce timekeeping corrections, Workforce unscheduled check-in exception, Delivery House shared Syllabus binding, and existing representative domains.");
+
+function verifyPinoriaSelfIdentityUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0080_pinoria_companion_readiness_preprod_hardening.sql")) db.exec(requiredMigration(name));
+  const student = "00000000-0000-7000-8000-000000008601";
+  const staff = "00000000-0000-7000-8000-000000008602";
+  const character = "00000000-0000-7000-8000-000000008603";
+  const at = "2026-09-07T00:00:00.000Z";
+  const preset = db.prepare("SELECT id,config_json FROM pinoria_character_presets WHERE sort_order=1").get() as { id:string; config_json:string };
+  db.prepare("INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Identity Upgrade',2018,'YEAR_ONLY','ACTIVE',?,?,1)").run(student,at,at);
+  db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,'Identity Upgrade','active',?,?)").run(staff,at,at);
+  db.prepare("INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)").run(character,student,preset.id,preset.config_json,at,at);
+
+  db.exec(requiredMigration("0086_pinoria_self_identity.sql"));
+
+  const link=db.prepare("SELECT l.person_id personId,ps.id selfId,c.pinoria_self_id characterSelfId FROM person_student_profile_links l JOIN pinoria_selfs ps ON ps.person_id=l.person_id JOIN pinoria_characters c ON c.student_profile_id=l.student_profile_id WHERE l.student_profile_id=?").get(student) as {personId:string;selfId:string;characterSelfId:string};
+  assert.equal(link.characterSelfId,link.selfId);
+  assert.equal(scalar(db,"SELECT COUNT(*) FROM persons"),1);
+  assert.equal(scalar(db,"SELECT COUNT(*) FROM pinoria_selfs"),1);
+  assert.equal(scalar(db,"SELECT COUNT(*) FROM person_staff_member_links WHERE staff_member_id=?",staff),0,"same display label must not infer Staff identity");
+  assert.equal(scalar(db,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='person_identity_backfill_v0086'"),0);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  db.close();
+}
 
 function verifyPinoriaWardF0HardeningUpgrade() {
   const db = new DatabaseSync(":memory:");

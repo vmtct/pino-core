@@ -1,5 +1,7 @@
 import type { RequestContext } from "../../app/request-context";
 import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/staff-onboarding-service";
+import { StaffPinoriaReadService } from "../../app/staff-pinoria-read-service";
+import { StaffPinoriaIdentityCommandService } from "../../app/staff-pinoria-identity-command-service";
 import { StaffRegistrationService } from "../../app/staff-registration-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
@@ -7,6 +9,7 @@ import { StaffRecordsService, type StaffProfileInput } from "../../modules/workf
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { commandReplayEvidence } from "../command-replay-evidence";
 import type { BoAccessRequest } from "./bo-transport";
 
 export async function dispatchStaffOnboardingTransport(
@@ -61,6 +64,14 @@ export async function dispatchStaffOnboardingTransport(
     if (path === "access/users") return { status: 200, body: { data: await access.listUsers(principal, {}) } };
     return { status: 200, body: { data: await staff.listAdminBroad(principal) } };
   }
+  const pinoriaMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/pinoria$/);
+  if (pinoriaMatch) {
+    if (method !== "GET") invalid("Staff Pinoria read requires GET");
+    await access.authorizeSurface(principal, "BO", {});
+    const staffMemberId = parseCanonicalId<"staff_member">(pinoriaMatch[1]!);
+    await staff.get(principal, staffMemberId);
+    return { status: 200, body: { data: await new StaffPinoriaReadService(env.DB).get(staffMemberId) } };
+  }
   const statusMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/status$/);
   if (statusMatch) {
     if (method !== "POST") invalid("Staff status management requires POST");
@@ -104,6 +115,32 @@ export async function dispatchStaffOnboardingTransport(
   const idempotencyKey = request.idempotencyKey?.trim();
   if (!idempotencyKey) invalid("Idempotency-Key is required");
   if (commandType === "ONBOARD_STAFF_WITH_ACCESS" || commandType === "PROVISION_ACCESS_FOR_STAFF") throw new DomainError({ code: ErrorCode.WorkforceStaffOnboardingConflict, message: "Direct Access provisioning is retired; use Staff registration and password approval", category: "conflict", httpStatus: 409 });
+  if (commandType === "RESOLVE_PINORIA_IDENTITY") {
+    await access.authorizeSurface(principal, "BO", {});
+    await access.authorize(principal, "staff.record.update", {});
+    const staffMemberId = parseCanonicalId<"staff_member">(string(body.staffMemberId));
+    const mode = string(body.mode);
+    if (mode !== "CREATE_STAFF_ONLY_PERSON" && mode !== "LINK_EXISTING_STUDENT") invalid("Pinoria identity mode is invalid");
+    const studentProfileId = mode === "LINK_EXISTING_STUDENT"
+      ? parseCanonicalId<"student_profile">(string(body.studentProfileId))
+      : null;
+    if (mode === "CREATE_STAFF_ONLY_PERSON" && body.studentProfileId !== undefined) invalid("CREATE_STAFF_ONLY_PERSON does not accept studentProfileId");
+    await staff.get(principal, staffMemberId);
+    const evidence = await commandReplayEvidence({
+      method: "POST",
+      path: "workforce/staff-onboarding",
+      idempotencyKey,
+      body: { commandType, staffMemberId, mode, studentProfileId },
+    });
+    const result = await new StaffPinoriaIdentityCommandService(env.DB).execute(
+      context,
+      staffMemberId,
+      mode,
+      studentProfileId,
+      evidence,
+    );
+    return { status: 200, body: { data: result } };
+  }
   if (commandType !== "ONBOARD_STAFF_RECORD_ONLY") invalid("Unsupported staff onboarding command");
   const command: StaffOnboardingCommand = { commandType, idempotencyKey, staff: staffInput(body.staff) };
   const result = await new StaffOnboardingService(env.DB, undefined, env.STAFF_PIN_PEPPER).execute(context, principal, command);

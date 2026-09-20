@@ -3,9 +3,9 @@ title: Staff Pinoria Identity & Presence
 feature_id: pinoria-staff-identity-presence
 feature_kind: INTEGRATION_SLICE
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 surfaces: pino-core, pino-team-os
 ---
