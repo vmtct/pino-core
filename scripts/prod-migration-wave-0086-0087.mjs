@@ -74,6 +74,11 @@ export function verifyIdentityBackfill(payload){
   if(Number(r.characters_with_self)!==characters)throw new Error(`Character self backfill mismatch: ${r.characters_with_self} vs characters ${characters}`);
   return{state:'PASS',students,characters};
 }
+export function verifySteadyIdentity(payload){
+  const r=normalizeRows(payload)[0];if(!r)throw new Error('Steady identity query returned no row.');
+  if(Number(r.missing_identity_for_house)!==0)throw new Error(`House learner identity gap: ${r.missing_identity_for_house}`);
+  return{state:'PASS',house_students:Number(r.house_students??0)};
+}
 export function verifyPresenceBackfill(payload){
   const r=normalizeRows(payload)[0];if(!r)throw new Error('Presence backfill query returned no row.');
   const house=Number(r.house_events),learnerEvents=Number(r.learner_presence_events);
@@ -99,6 +104,7 @@ if(import.meta.url===`file://${process.argv[1]}`){const[c,a,b]=process.argv.slic
   else if(c==='postflight-schema'){console.log(JSON.stringify(verifySchemaObjects(readJson(a))));}
   else if(c==='preservation'){console.log(JSON.stringify(verifyPreservation(readJson(a),readJson(b))));}
   else if(c==='identity-backfill'){console.log(JSON.stringify(verifyIdentityBackfill(readJson(a))));}
+  else if(c==='steady-identity'){console.log(JSON.stringify(verifySteadyIdentity(readJson(a))));}
   else if(c==='presence-backfill'){console.log(JSON.stringify(verifyPresenceBackfill(readJson(a))));}
   else if(c==='temp-table-absent'){console.log(JSON.stringify(verifyTemporaryBackfillTableAbsent(readJson(a))));}
   else if(c==='legacy-bridge'){console.log(JSON.stringify(verifyLegacyBridge(readJson(a))));}

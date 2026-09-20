@@ -67,6 +67,32 @@ CREATE TRIGGER pinoria_presence_legacy_house_event_bridge
 AFTER INSERT ON pinoria_house_events
 WHEN COALESCE((SELECT enabled FROM pinoria_presence_legacy_bridge WHERE singleton=1),0)=1
 BEGIN
+  INSERT INTO persons(id,created_at,updated_at,version)
+  SELECT
+    substr(NEW.student_profile_id,1,35) || substr('0123456789abcdef',(instr('0123456789abcdef',substr(NEW.student_profile_id,36,1)) % 16)+1,1),
+    NEW.created_at,NEW.created_at,1
+  WHERE NOT EXISTS (
+    SELECT 1 FROM person_student_profile_links WHERE student_profile_id=NEW.student_profile_id
+  );
+
+  INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at)
+  SELECT
+    NEW.student_profile_id,
+    substr(NEW.student_profile_id,1,35) || substr('0123456789abcdef',(instr('0123456789abcdef',substr(NEW.student_profile_id,36,1)) % 16)+1,1),
+    'MIGRATION_STUDENT_COMPAT',
+    NEW.created_at
+  WHERE NOT EXISTS (
+    SELECT 1 FROM person_student_profile_links WHERE student_profile_id=NEW.student_profile_id
+  );
+
+  INSERT INTO pinoria_selfs(id,person_id,status,created_at,updated_at,version)
+  SELECT
+    substr(NEW.student_profile_id,1,35) || substr('0123456789abcdef',((instr('0123456789abcdef',substr(NEW.student_profile_id,36,1))+1) % 16)+1,1),
+    l.person_id,'ACTIVE',NEW.created_at,NEW.created_at,1
+  FROM person_student_profile_links l
+  WHERE l.student_profile_id=NEW.student_profile_id
+    AND NOT EXISTS (SELECT 1 FROM pinoria_selfs ps WHERE ps.person_id=l.person_id);
+
   INSERT INTO pinoria_presence_events(
     id,center_id,event_type,actor_type,source_type,source_id,pinoria_self_id,occurred_at,payload_json,created_at
   )
