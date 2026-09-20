@@ -9,6 +9,10 @@ export const TARGET_FILENAMES=[
   '0084_pinoria_ward_learner_f2.sql',
   '0085_pinoria_ward_session_f3.sql',
 ];
+export const LATER_CANONICAL_FILENAMES=[
+  '0086_pinoria_self_identity.sql',
+  '0087_pinoria_unified_presence.sql',
+];
 export const EXPECTED_SCHEMA_OBJECTS=[
   ['trigger','session_learning_syllabus_insert_guard'],
   ['trigger','session_learning_syllabus_update_guard'],
@@ -24,7 +28,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
 ];
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>85)throw new Error(`Unsupported canonical ledger head: ${head}`);
+  if(!Number.isInteger(head)||head<1||head>87)throw new Error(`Unsupported canonical ledger head: ${head}`);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const n=Number(name.slice(0,4)); if(n<1||n>head)continue;
@@ -35,6 +39,7 @@ export function canonicalLedgerPrefix(files,head){
   for(let id=1;id<=head;id+=1){const name=byNumber.get(id);if(!name)throw new Error(`Canonical migration ${String(id).padStart(4,'0')} is missing.`);out.push({id,name});}
   if(head>=80&&out[79]?.name!==BASELINE_FILENAME)throw new Error(`Canonical 0080 migration drift: expected ${BASELINE_FILENAME}, got ${out[79]?.name??'missing'}.`);
   for(let i=81;i<=Math.min(head,85);i+=1){const wanted=TARGET_FILENAMES[i-81];if(out[i-1]?.name!==wanted)throw new Error(`Canonical ${String(i).padStart(4,'0')} migration drift: expected ${wanted}, got ${out[i-1]?.name??'missing'}.`);}
+  for(let i=86;i<=Math.min(head,87);i+=1){const wanted=LATER_CANONICAL_FILENAMES[i-86];if(out[i-1]?.name!==wanted)throw new Error(`Canonical ${String(i).padStart(4,'0')} migration drift: expected ${wanted}, got ${out[i-1]?.name??'missing'}.`);}
   return out;
 }
 export function validateCanonicalTargetSet(files){
@@ -51,10 +56,11 @@ export function normalizeRows(payload){const containers=Array.isArray(payload)?p
 export function normalizeLedgerRows(payload){return normalizeRows(payload).map(row=>{const id=Number(row?.id),name=row?.name;if(!Number.isInteger(id)||id<1||typeof name!=='string'||!name)throw new Error('Production migration ledger contains an invalid id/name row.');return{id,name};});}
 function mismatch(applied,expected){if(applied.length!==expected.length)return `row count ${applied.length}, expected ${expected.length}`;for(let i=0;i<expected.length;i+=1){if(applied[i].id!==expected[i].id||applied[i].name!==expected[i].name)return `row ${i+1} is ${applied[i].id}:${applied[i].name}, expected ${expected[i].id}:${expected[i].name}`;}return null;}
 export function classifyProductionLedger(applied,files){
-  const e80=canonicalLedgerPrefix(files,80),e85=canonicalLedgerPrefix(files,85);
+  const e80=canonicalLedgerPrefix(files,80),e85=canonicalLedgerPrefix(files,85),e87=canonicalLedgerPrefix(files,87);
+  if(!mismatch(applied,e87))return{state:'ALREADY_COMPLETE_0087',head:'0087'};
   if(!mismatch(applied,e85))return{state:'ALREADY_COMPLETE',head:'0085'};
   if(!mismatch(applied,e80))return{state:'READY',head:'0080'};
-  throw new Error(`Production migration ledger is not exact canonical 0001-0080 baseline or exact 0001-0085 completion (0080=${mismatch(applied,e80)}; 0085=${mismatch(applied,e85)}).`);
+  throw new Error(`Production migration ledger is not exact canonical 0001-0080 baseline, exact 0001-0085 completion, or exact 0001-0087 completion (0080=${mismatch(applied,e80)}; 0085=${mismatch(applied,e85)}; 0087=${mismatch(applied,e87)}).`);
 }
 export function verifyPostflight(applied,files){const e85=canonicalLedgerPrefix(files,85);const drift=mismatch(applied,e85);if(drift)throw new Error(`Postflight migration ledger is not exact canonical 0001-0085 (${drift}).`);return{state:'PASS',head:'0085'};}
 export function verifySchemaObjects(payload){const keys=new Set(normalizeRows(payload).filter(r=>typeof r?.type==='string'&&typeof r?.name==='string').map(r=>`${r.type}:${r.name}`));const missing=EXPECTED_SCHEMA_OBJECTS.filter(([t,n])=>!keys.has(`${t}:${n}`));if(missing.length)throw new Error(`0081-0085 schema objects missing: ${missing.map(([t,n])=>`${t}:${n}`).join(', ')}`);return{state:'PASS',objects:EXPECTED_SCHEMA_OBJECTS.length};}

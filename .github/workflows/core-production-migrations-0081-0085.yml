@@ -86,15 +86,15 @@ jobs:
           fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated production D1 credential is unavailable."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/preflight-ledger.json" || fail "Cannot read production migration ledger."
-          verdict="$(node scripts/prod-migration-wave-0081-0085.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0080 nor exact 0085."
+          verdict="$(node scripts/prod-migration-wave-0081-0085.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0080, exact 0085, nor exact 0087."
           state="$(jq -r '.state' <<<"$verdict")"
           echo "state=$state" >> "$GITHUB_OUTPUT"
           if [ "$state" = "READY" ]; then
             npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT (SELECT COUNT(*) FROM sessions) sessions,(SELECT COUNT(*) FROM workforce_shift_assignments) assignments,(SELECT COUNT(*) FROM workforce_timekeeping_sessions) timekeeping_sessions,(SELECT COUNT(*) FROM pinoria_character_loadout_slots) loadout_slots,(SELECT COUNT(*) FROM pinoria_manual_wearable_variant_grants) manual_grants" --json > "$RUNNER_TEMP/preflight-preservation.json" || fail "Cannot capture preservation counts."
           fi
 
-      - name: Verify already-complete 0085 state
-        if: steps.preflight.outputs.state == 'ALREADY_COMPLETE'
+      - name: Verify already-complete 0085-or-later state
+        if: startsWith(steps.preflight.outputs.state, 'ALREADY_COMPLETE')
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
@@ -109,7 +109,8 @@ jobs:
           node scripts/prod-migration-wave-0081-0085.mjs postflight-schema "$RUNNER_TEMP/already-schema.json" >/dev/null || fail "Required 0081-0085 schema objects are missing."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during verification."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0081-0085" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed."
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **PASS**\n\nProduction ledger was already exact 0085. No migration mutation was required. FK and reviewed schema-object verification passed."
+          verified_state="${{ steps.preflight.outputs.state }}"
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **PASS**\n\nProduction ledger verification state: ${verified_state}. This is a non-mutating authority renewal over an already-applied canonical 0085-or-0087 ledger. No migration mutation was required. FK and reviewed 0081-0085 schema-object verification passed."
 
       - name: Apply reviewed canonical migrations 0081 through 0085 only
         if: steps.preflight.outputs.state == 'READY'

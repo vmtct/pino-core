@@ -109,6 +109,44 @@ BEGIN
   WHERE id=NEW.id;
 END;
 
+-- Catch up learner identity created by legacy Core after 0086 committed but before
+-- 0087 starts. Use the same deterministic transform as 0086 so this path converges.
+INSERT INTO persons(id,created_at,updated_at,version)
+SELECT
+  substr(s.id,1,35) || substr('0123456789abcdef',(instr('0123456789abcdef',substr(s.id,36,1)) % 16)+1,1),
+  s.created_at,s.updated_at,1
+FROM student_profiles s
+LEFT JOIN person_student_profile_links l ON l.student_profile_id=s.id
+WHERE l.student_profile_id IS NULL;
+
+INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at)
+SELECT
+  s.id,
+  substr(s.id,1,35) || substr('0123456789abcdef',(instr('0123456789abcdef',substr(s.id,36,1)) % 16)+1,1),
+  'MIGRATION_STUDENT_COMPAT',
+  s.updated_at
+FROM student_profiles s
+LEFT JOIN person_student_profile_links l ON l.student_profile_id=s.id
+WHERE l.student_profile_id IS NULL;
+
+INSERT INTO pinoria_selfs(id,person_id,status,created_at,updated_at,version)
+SELECT
+  substr(s.id,1,35) || substr('0123456789abcdef',((instr('0123456789abcdef',substr(s.id,36,1))+1) % 16)+1,1),
+  l.person_id,'ACTIVE',s.created_at,s.updated_at,1
+FROM student_profiles s
+JOIN person_student_profile_links l ON l.student_profile_id=s.id
+LEFT JOIN pinoria_selfs ps ON ps.person_id=l.person_id
+WHERE ps.id IS NULL;
+
+UPDATE pinoria_characters
+SET pinoria_self_id=(
+  SELECT ps.id
+  FROM person_student_profile_links l
+  JOIN pinoria_selfs ps ON ps.person_id=l.person_id
+  WHERE l.student_profile_id=pinoria_characters.student_profile_id
+)
+WHERE pinoria_self_id IS NULL;
+
 -- Before Staff presence existed every legacy learner House event was necessarily an
 -- actor transition. Preserve its payload and sequence order in the unified stream.
 INSERT INTO pinoria_presence_events(
@@ -126,3 +164,6 @@ INSERT INTO pinoria_presence_projection_stream(
 SELECT center_id,'PRESENCE_EVENT',id,pinoria_self_id,source_type,source_id,occurred_at,created_at
 FROM pinoria_presence_events
 ORDER BY sequence;
+
+-- 0087 now owns cutover compatibility through pinoria_presence_legacy_house_event_bridge.
+DROP TRIGGER person_student_identity_cutover_insert_v0086;

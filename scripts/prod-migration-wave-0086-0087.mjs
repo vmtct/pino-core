@@ -87,7 +87,7 @@ export function verifyPresenceBackfill(payload){
   return{state:'PASS',house_events:house,learner_presence_events:learnerEvents};
 }
 export function verifyTemporaryBackfillTableAbsent(payload){
-  const rows=normalizeRows(payload);if(rows.some(r=>r?.name==='person_identity_backfill_v0086'))throw new Error('Temporary person_identity_backfill_v0086 table still exists.');
+  const rows=normalizeRows(payload);const forbidden=new Set(['person_identity_backfill_v0086','person_student_identity_cutover_insert_v0086']);const present=rows.filter(r=>forbidden.has(r?.name)).map(r=>r.name);if(present.length)throw new Error(`Temporary 0086 migration artifacts still exist: ${present.join(', ')}`);
   return{state:'PASS'};
 }
 export function verifyLegacyBridge(payload){
