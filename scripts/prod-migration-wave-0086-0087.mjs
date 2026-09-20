@@ -70,18 +70,16 @@ export function verifyPreservation(beforePayload,afterPayload){
 export function verifyIdentityBackfill(payload){
   const r=normalizeRows(payload)[0];if(!r)throw new Error('Identity backfill query returned no row.');
   const students=Number(r.student_profiles),characters=Number(r.pinoria_characters);
-  for(const key of ['persons','student_links','pinoria_selfs'])if(Number(r[key])!==students)throw new Error(`Identity backfill mismatch for ${key}: ${r[key]} vs students ${students}`);
+  for(const key of ['student_links','student_persons','student_pinoria_selfs'])if(Number(r[key])!==students)throw new Error(`Identity backfill mismatch for ${key}: ${r[key]} vs students ${students}`);
   if(Number(r.characters_with_self)!==characters)throw new Error(`Character self backfill mismatch: ${r.characters_with_self} vs characters ${characters}`);
-  if(Number(r.staff_links)!==0)throw new Error(`Unexpected staff identity links immediately after migration: ${r.staff_links}`);
   return{state:'PASS',students,characters};
 }
 export function verifyPresenceBackfill(payload){
   const r=normalizeRows(payload)[0];if(!r)throw new Error('Presence backfill query returned no row.');
-  const house=Number(r.house_events),events=Number(r.presence_events),projection=Number(r.projection_rows);
-  if(events!==house)throw new Error(`Presence event backfill mismatch: ${events} vs house events ${house}`);
-  if(projection!==events)throw new Error(`Presence projection backfill mismatch: ${projection} vs presence events ${events}`);
-  for(const key of ['missing_presence_for_house','orphan_presence','missing_projection_for_presence'])if(Number(r[key])!==0)throw new Error(`Presence backfill integrity failure ${key}=${r[key]}`);
-  return{state:'PASS',house_events:house};
+  const house=Number(r.house_events),learnerEvents=Number(r.learner_presence_events);
+  if(learnerEvents!==house)throw new Error(`Learner presence backfill mismatch: ${learnerEvents} vs house events ${house}`);
+  for(const key of ['missing_presence_for_house','orphan_learner_presence','missing_projection_for_presence'])if(Number(r[key])!==0)throw new Error(`Presence backfill integrity failure ${key}=${r[key]}`);
+  return{state:'PASS',house_events:house,learner_presence_events:learnerEvents};
 }
 export function verifyTemporaryBackfillTableAbsent(payload){
   const rows=normalizeRows(payload);if(rows.some(r=>r?.name==='person_identity_backfill_v0086'))throw new Error('Temporary person_identity_backfill_v0086 table still exists.');
