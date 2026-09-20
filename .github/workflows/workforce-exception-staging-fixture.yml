@@ -78,6 +78,15 @@ jobs:
           test "$(git rev-parse HEAD)" = "$CORE_SHA"
           test -z "$(git status --porcelain)"
 
+      - name: Avoid unsupported terminal local minute
+        shell: bash
+        run: |
+          set -euo pipefail
+          local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+          if [ "$local_minute" = "23:59" ]; then
+            sleep 70
+          fi
+
       - name: Revalidate authority immediately before staging D1 mutation
         shell: bash
         run: |
