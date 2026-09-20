@@ -1,0 +1,174 @@
+name: Production Ward Permission Current Runtime Reconcile
+run-name: "${{ github.event.issue.title == '[GPT] Production Ward permission current-runtime reconcile' && github.event.issue.user.login == 'vmtct' && format('Production Ward permission current-runtime reconcile #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Production Ward permission current-runtime reconcile #{0} @ {1}', github.event.issue.number, github.sha) }}"
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: pino-core-production
+  cancel-in-progress: false
+
+jobs:
+  repair:
+    if: github.event.issue.title == '[GPT] Production Ward permission current-runtime reconcile' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CORE_WORKER: pino-core
+      EXPECTED_DEPLOYMENT_ID: df195b08-3c65-4d50-8fd3-2dcf26dc76f5
+      EXPECTED_SERVING_VERSION: 80898c37-e23f-4e31-a5d7-7989b6b83894
+      EXPECTED_SERVING_SOURCE: f98f4b6dfc7aa710c0fae51d9da5143df2025db6
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
+      CF_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate Founder authority and exact current main
+        shell: bash
+        run: |
+          set -euo pipefail
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "PROD_WARD_PERMISSION_CURRENT_RUNTIME_RECONCILE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted."; exit 1; }
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || fail "Production current-runtime reconcile is one-shot; open a fresh Founder issue after inspecting state."
+          target_sha="$(sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$ISSUE_BODY")"
+          serving_source="$(sed -nE 's/^SERVING_CORE_SOURCE:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$ISSUE_BODY")"
+          confirm="$(sed -nE 's/^CONFIRM:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' <<<"$ISSUE_BODY")"
+          [ "$confirm" = "RECONCILE_WARD_PERMISSION_CURRENT_RUNTIME" ] || fail "Exact confirmation missing."
+          [ "$serving_source" = "$EXPECTED_SERVING_SOURCE" ] || fail "Founder request is not bound to the expected serving Core source."
+          [ -n "$target_sha" ] || fail "CORE_SHA missing."
+          live_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$target_sha" = "$live_main" ] || fail "Requested SHA is not current Core main."
+          [ "$(git rev-parse HEAD)" = "$target_sha" ] || fail "Workflow checkout is not exact current Core main."
+          ci_ok="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$target_sha" --event push --limit 20 --json headSha,status,conclusion | jq -r --arg sha "$target_sha" '[.[] | select(.headSha==$sha and .status=="completed" and .conclusion=="success")] | length')"
+          [ "$ci_ok" -ge 1 ] || fail "Current Core main has no successful exact-head push CI."
+          [ -n "${CF_API_TOKEN:-}" ] || fail "Cloudflare serving-read credential unavailable."
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
+          echo "CORE_SHA=$target_sha" >> "$GITHUB_ENV"
+          printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1 | sed 's/^/AUTH_BODY_HASH=/' >> "$GITHUB_ENV"
+
+      - name: Verify exact reconcile implementation
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          node --import tsx --test ops/prod-ward-permission-current-runtime-reconcile.node-test.mjs
+          npx vitest run test/prod-ward-permission-current-runtime-reconcile.test.ts
+
+      - name: Reconcile current serving Ward metadata
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          d1_api="https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query"
+          cf_api="https://api.cloudflare.com/client/v4"
+          comment() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "$1"; }
+          fail_before() { comment "PROD_WARD_PERMISSION_CURRENT_RUNTIME_RECONCILE: **FAIL_SAFE**\n\n$1\n\nNo production mutation was attempted in this step."; exit 1; }
+          fail_after() { comment "PROD_WARD_PERMISSION_CURRENT_RUNTIME_RECONCILE: **FAIL_REVIEW**\n\n$1\n\nA bounded reconcile intent or permission-description update may already have been applied. Inspect read-only state before any retry."; exit 1; }
+
+          check_authority() {
+            bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Production Ward permission current-runtime reconcile" "$AUTH_BODY_HASH" || return 1
+            [ "$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || return 1
+          }
+          check_serving() {
+            local state deployment active
+            state="$(curl -fsS "$cf_api/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" -H "Authorization: Bearer ${CF_API_TOKEN}")" || return 1
+            jq -e '.success==true' <<<"$state" >/dev/null || return 1
+            deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$state")"
+            mapfile -t active_lines < <(jq -r '.result.deployments[0].versions[]? | select(.percentage==100) | .version_id // empty' <<<"$state")
+            [ "$deployment" = "$EXPECTED_DEPLOYMENT_ID" ] || return 1
+            [ "${#active_lines[@]}" -eq 1 ] || return 1
+            active="${active_lines[0]}"
+            [ "$active" = "$EXPECTED_SERVING_VERSION" ] || return 1
+          }
+          read_metrics() {
+            local payload response code body
+            payload="$(npx tsx ops/prod-ward-permission-current-runtime-reconcile.ts --preflight)"
+            response="$(curl -sS -w '\n%{http_code}' -X POST "$d1_api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$payload")" || return 1
+            code="${response##*$'\n'}"; body="${response%$'\n'*}"
+            [ "$code" = "200" ] || return 1
+            jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$body" >/dev/null || return 1
+            jq -c '.result[0].results[0]' <<<"$body"
+          }
+          classify_metrics() {
+            export REPAIR_METRICS_JSON="$1"
+            npx tsx ops/prod-ward-permission-current-runtime-reconcile.ts --classify
+          }
+
+          check_authority || fail_before "Founder issue/current-main authority is not stable."
+          check_serving || fail_before "Production Core is not the exact release #813 deployment/version."
+          metrics="$(read_metrics)" || fail_before "Cannot obtain a uniquely read-only production D1 preflight."
+          state="$(classify_metrics "$metrics")"
+
+          if [ "$state" = "COMPLETE" ]; then
+            comment "PROD_WARD_PERMISSION_CURRENT_RUNTIME_RECONCILE: **PASS_IDEMPOTENT**\n\nCurrent-serving Ward metadata reconcile and audit receipt are already complete. No production mutation was necessary."
+            exit 0
+          fi
+          if [ "$state" = "ALREADY_CURRENT" ]; then
+            comment "PROD_WARD_PERMISSION_CURRENT_RUNTIME_RECONCILE: **PASS_ALREADY_CURRENT**\n\nThe permission row already matches the current eight-slot serving contract. No production mutation was attempted and no synthetic repair receipt was created."
+            exit 0
+          fi
+          [ "$state" = "READY" ] || [ "$state" = "READY_INTENT" ] || [ "$state" = "AUDIT_PENDING" ] || fail_before "Ward permission state contains drift beyond the exact five-slot/current-runtime reconcile contract."
+
+          if [ "$state" = "READY" ]; then
+            check_authority || fail_before "Founder authority drifted immediately before reconcile intent."
+            check_serving || fail_before "Core serving identity drifted immediately before reconcile intent."
+            export OCCURRED_AT="$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')"
+            export SERVING_VERSION="$EXPECTED_SERVING_VERSION"
+            intent_payload="$(npx tsx ops/prod-ward-permission-current-runtime-reconcile.ts --intent)" || fail_before "Cannot construct bounded reconcile intent receipt."
+            intent_response="$(curl -sS -w '\n%{http_code}' -X POST "$d1_api" -H "Authorization: Bearer $D1_TOKEN" -H 'Content-Type: application/json' -d "$intent_payload")" || fail_after "Production D1 reconcile-intent request did not complete."
+            intent_code="${intent_response##*$'\n'}"; intent_body="${intent_response%$'\n'*}"
+            [ "$intent_code" = "200" ] || fail_after "Production D1 reconcile-intent insert returned HTTP ${intent_code}."
+            jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changes==1' <<<"$intent_body" >/dev/null || fail_after "Reconcile intent insert did not change exactly one row."
+            metrics="$(read_metrics)" || fail_after "Cannot read state after reconcile intent."
+            [ "$(classify_metrics "$metrics")" = "READY_INTENT" ] || fail_after "Intent postflight is not READY_INTENT."
+            state="READY_INTENT"
+          fi
+
+          if [ "$state" = "READY_INTENT" ]; then
+            check_authority || fail_before "Founder authority drifted immediately before metadata repair."
+            check_serving || fail_before "Core serving identity drifted immediately before metadata reconcile."
+            export OCCURRED_AT="$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')"
+            update_payload="$(npx tsx ops/prod-ward-permission-current-runtime-reconcile.ts --update)" || fail_before "Cannot construct bounded metadata CAS."
+            update_response="$(curl -sS -w '\n%{http_code}' -X POST "$d1_api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$update_payload")" || fail_after "Production D1 metadata request did not complete."
+            update_code="${update_response##*$'\n'}"; update_body="${update_response%$'\n'*}"
+            [ "$update_code" = "200" ] || fail_after "Production D1 metadata repair returned HTTP ${update_code}."
+            jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changes==1' <<<"$update_body" >/dev/null || fail_after "Five-slot to eight-slot description CAS did not change exactly one row."
+            metrics="$(read_metrics)" || fail_after "Cannot read state after metadata repair."
+            [ "$(classify_metrics "$metrics")" = "AUDIT_PENDING" ] || fail_after "Metadata postflight is not AUDIT_PENDING."\n            state="AUDIT_PENDING"
+          fi
+
+          [ "$state" = "AUDIT_PENDING" ] || fail_after "Unexpected state before final reconcile receipt."
+          check_authority || fail_after "Founder authority drifted before audit receipt."
+          check_serving || fail_after "Core serving identity drifted before audit receipt."
+          export OCCURRED_AT="$(date -u +'%Y-%m-%dT%H:%M:%S.000Z')"
+          export SERVING_VERSION="$EXPECTED_SERVING_VERSION"
+          audit_payload="$(npx tsx ops/prod-ward-permission-current-runtime-reconcile.ts --audit)" || fail_after "Cannot construct repair audit receipt."
+          audit_response="$(curl -sS -w '\n%{http_code}' -X POST "$d1_api" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$audit_payload")" || fail_after "Production D1 audit request did not complete."
+          audit_code="${audit_response##*$'\n'}"; audit_body="${audit_response%$'\n'*}"
+          [ "$audit_code" = "200" ] || fail_after "Production D1 audit insert returned HTTP ${audit_code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changes==1' <<<"$audit_body" >/dev/null || fail_after "Audit receipt insert returned unexpected mutation evidence."
+
+          metrics="$(read_metrics)" || fail_after "Cannot obtain final SELECT-only postflight."
+          [ "$(classify_metrics "$metrics")" = "COMPLETE" ] || fail_after "Final state is not COMPLETE."
+          check_authority || fail_after "Founder/current-main authority drifted before terminal PASS."
+          check_serving || fail_after "Serving Core release #813 identity drifted before terminal PASS."
+
+          comment "PROD_WARD_PERMISSION_CURRENT_RUNTIME_RECONCILE: **PASS**\n\n- Workflow Core source: ${CORE_SHA}\n- serving Core source: ${EXPECTED_SERVING_SOURCE}\n- serving deployment: ${EXPECTED_DEPLOYMENT_ID}\n- serving version: ${EXPECTED_SERVING_VERSION} at 100% before/after\n- permission: pinoria.wardrobe.view\n- metadata reconcile: five-slot description -> eight-slot description\n- authority fields: unchanged\n- audit receipt: present\n- final postflight: SELECT-only / COMPLETE\n\nThis reconcile changed only pinoria.wardrobe.view description metadata to match the currently serving Core release #813. No runtime traffic or other authority-bearing fields were changed."
