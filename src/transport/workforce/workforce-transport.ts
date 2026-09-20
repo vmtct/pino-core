@@ -118,8 +118,8 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "check-in-exceptions" && method === "POST") return { data: await checkInExceptions.requestSelf(context, principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), reason: stringField(input.reason), replay: await trainingReplay(request, input) }) };
   if (path === "timekeeping/current" && method === "GET") return { data: await timekeeping.getCurrentSelfSession(principal) };
   if (path === "timekeeping/history" && method === "GET") return { data: await timekeeping.listSelfSessions(principal, { centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate) }) };
-  if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)), await optionalTimekeepingReplay(request,input)) };
-  if (path === "timekeeping/check-out" && method === "POST") return { data: await timekeeping.checkOutSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, await optionalTimekeepingReplay(request,input)) };
+  if (path === "timekeeping/check-in" && method === "POST") return { data: await timekeeping.checkInSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, parseCanonicalId<"center">(stringField(input.centerId)), parseCanonicalId<"shift_assignment">(stringField(input.assignmentId)), await timekeepingReplay(request,input)) };
+  if (path === "timekeeping/check-out" && method === "POST") return { data: await timekeeping.checkOutSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, await timekeepingReplay(request,input)) };
   throw new DomainError({ code: ErrorCode.NotFound, message: "Workforce operation not found", category: "not_found", httpStatus: 404 });
 }
 
@@ -206,9 +206,9 @@ function stringField(value: unknown): string { if (typeof value !== "string" || 
 function optionalStringField(value: unknown): string | null { if (value === null) return null; if (typeof value !== "string") invalid("Optional string must be a string or null"); return value.trim() || null; }
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
 function dutyAction(value: unknown): "CHECK_IN" | "TIMED_MILESTONE" | "CHECK_OUT" { if (value !== "CHECK_IN" && value !== "TIMED_MILESTONE" && value !== "CHECK_OUT") invalid("Duty action is invalid"); return value; }
-async function optionalTimekeepingReplay(request:WorkforceRequest,body:Record<string,unknown>){
-  if(request.idempotencyKey===undefined)return undefined;
-  const key=request.idempotencyKey;if(typeof key!=="string"||!key.trim())invalid("Idempotency-Key must be non-empty when provided");
+async function timekeepingReplay(request:WorkforceRequest,body:Record<string,unknown>){
+  const key=request.idempotencyKey;
+  if(typeof key!=="string"||!key.trim())invalid("Idempotency-Key is required for timekeeping mutations");
   const path=request.path.replace(/^\/+|\/+$/g,"");
   return {idempotencyKeyHash:await trainingSha256(key.trim()),requestFingerprint:await trainingSha256(JSON.stringify({method:request.method.toUpperCase(),path,body}))};
 }
