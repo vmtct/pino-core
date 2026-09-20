@@ -25,23 +25,18 @@ beforeAll(async () => {
 });
 
 describe("PNR-SELF F1 BO Staff Pinoria read", () => {
-  it("exposes explicit BO identity resolution instead of letting check-in guess learner continuity", async () => {
+  it("keeps the BO Staff Pinoria surface read-only", async () => {
     const principal = await provisionBo(["team.bo.access", "staff.record.view", "staff.record.update"]);
-    const studentProfileId = await seedStudent("Former learner explicit");
-    const staffMemberId = await seedStaff("Former learner explicit Staff");
-    const people = new PersonIdentityService(db, () => new Date(at));
-    const learnerPerson = await people.ensureForStudent(createRequestContext("development"), studentProfileId);
-    const learnerSelf = await new PinoriaSelfService(db, () => new Date(at)).ensureForPerson(createRequestContext("development"), learnerPerson.id);
-
+    const staffMemberId = await seedStaff("Read only Staff");
     const response = await executeBoAccessAsPrincipal(env, {
       method: "POST",
-      path: `workforce/staff-records/${staffMemberId}/pinoria/identity`,
-      body: { mode: "LINK_EXISTING_STUDENT", studentProfileId },
+      path: `workforce/staff-records/${staffMemberId}/pinoria`,
+      body: {},
     }, principal);
 
-    expect(response.status).toBe(200);
-    expect(response.body).toMatchObject({ data: { staffMemberId, personId: learnerPerson.id, pinoriaSelfId: learnerSelf.id } });
-    expect(await people.personForStaff(staffMemberId)).toMatchObject({ id: learnerPerson.id });
+    expect(response.status).toBe(400);
+    expect(response.body).toMatchObject({ error: { code: "PLATFORM_INVALID_INPUT", message: "Staff Pinoria read requires GET" } });
+    expect(await count(`SELECT COUNT(*) total FROM person_staff_member_links WHERE staff_member_id=?`, staffMemberId)).toBe(0);
   });
 
   it("returns an explicit empty Pinoria projection without provisioning identity", async () => {
