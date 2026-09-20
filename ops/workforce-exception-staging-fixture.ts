@@ -1,11 +1,10 @@
-import { getPlatformProxy } from "wrangler";
+import { createD1RestDatabase } from "./d1-rest-database";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
-interface ProbeEnv { DB: D1Database }
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
 interface RoleRow { id: string; display_name: string; role_type: string; status: string; description: string | null }
 interface CenterRow { id: string; display_name: string; time_zone: string; status: "active" | "inactive" }
@@ -36,6 +35,8 @@ interface DedicatedActorRow {
 }
 
 const SOURCE_EMAIL = (process.env.PINO_STAGING_STAFF_EMAIL ?? "").trim().toLowerCase();
+const ACCOUNT_ID = "952c3c8a236f8e4cbcf6ee10b86ad70c";
+const DATABASE_ID = "a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
 export const WFM_EXCEPTION_EMAIL = "workforce-exception-staging-probe@pino.invalid";
 const STAFF_LABEL = "Staging Workforce Exception Probe";
 const STAFF_ROLE_LABEL = "STAGING_WFM_EXCEPTION_FIXTURE_V1";
@@ -53,50 +54,39 @@ const PERMISSIONS = [
   "staff.timekeeping.record_self",
 ] as const;
 const context = createRequestContext("staging");
-const platform = await getPlatformProxy<ProbeEnv>({
-  configPath: "ops/wrangler.workforce-planning-staging.jsonc",
-  remoteBindings: true,
-  persist: false,
-  envFiles: [],
-});
+const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
+assert(token, "CLOUDFLARE_API_TOKEN_UNAVAILABLE");
+const db = createD1RestDatabase({ accountId: ACCOUNT_ID, databaseId: DATABASE_ID, token });
+assert(SOURCE_EMAIL, "STAGING_SOURCE_EMAIL_REQUIRED");
+assert(SOURCE_EMAIL !== WFM_EXCEPTION_EMAIL, "STAGING_EXCEPTION_SOURCE_TARGET_ALIAS");
+assertSafeMutationWindow();
 
-try {
-  const db = platform.env.DB;
-  assert(db, "STAGING_DB_BINDING_UNAVAILABLE");
-  assert(SOURCE_EMAIL, "STAGING_SOURCE_EMAIL_REQUIRED");
-  assert(SOURCE_EMAIL !== WFM_EXCEPTION_EMAIL, "STAGING_EXCEPTION_SOURCE_TARGET_ALIAS");
-  assertSafeMutationWindow();
+await ensurePermissionRegistry(db, context);
+const access = new AccessService(db);
+const bootstrap = await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
+assert(bootstrap, "STAGING_FOUNDER_BOOTSTRAP_MISSING");
+const founder: AccessPrincipal = {
+  userId: parseCanonicalId<"access_user">(bootstrap.founder_user_id),
+  staffMemberId: null,
+  externalProvider: "local_password",
+  externalSubject: "workforce-exception-staging-fixture",
+  email: bootstrap.normalized_email,
+};
 
-  await ensurePermissionRegistry(db, context);
-  const access = new AccessService(db);
-  const bootstrap = await db.prepare(`SELECT founder_user_id,normalized_email FROM access_bootstrap_state WHERE bootstrap_key='founder-v1'`).first<BootstrapRow>();
-  assert(bootstrap, "STAGING_FOUNDER_BOOTSTRAP_MISSING");
-  const founder: AccessPrincipal = {
-    userId: parseCanonicalId<"access_user">(bootstrap.founder_user_id),
-    staffMemberId: null,
-    externalProvider: "local_password",
-    externalSubject: "workforce-exception-staging-fixture",
-    email: bootstrap.normalized_email,
-  };
-
-  const centerId = await ensureCenter(db, founder.userId);
-  const roleId = await ensureRole(db, founder.userId);
-  const actor = await ensureDedicatedActor(db);
-  await ensureDedicatedActorAuthority(db, access, founder, actor.userId, roleId, centerId);
-  const fixture = await ensureRuntimeState(db, actor.userId, actor.staffMemberId, centerId);
-
-  console.log(JSON.stringify({
-    status: "PASS",
-    targetEmail: WFM_EXCEPTION_EMAIL,
-    managerUserId: actor.userId,
-    staffMemberId: actor.staffMemberId,
-    roleId,
-    centerId,
-    ...fixture,
-  }));
-} finally {
-  await platform.dispose();
-}
+const centerId = await ensureCenter(db, founder.userId);
+const roleId = await ensureRole(db, founder.userId);
+const actor = await ensureDedicatedActor(db);
+await ensureDedicatedActorAuthority(db, access, founder, actor.userId, roleId, centerId);
+const fixture = await ensureRuntimeState(db, actor.userId, actor.staffMemberId, centerId);
+console.log(JSON.stringify({
+  status: "PASS",
+  targetEmail: WFM_EXCEPTION_EMAIL,
+  managerUserId: actor.userId,
+  staffMemberId: actor.staffMemberId,
+  roleId,
+  centerId,
+  ...fixture,
+}));
 
 function currentHoChiMinhMinute(): string {
   const parts = Object.fromEntries(new Intl.DateTimeFormat("en-GB", {
