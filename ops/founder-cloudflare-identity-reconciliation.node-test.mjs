@@ -1,0 +1,6 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { classify, buildMutationSql } from "./founder-cloudflare-identity-reconciliation.ts";
+const base={founder_bootstrap_rows:1,founder_identity_role_healthy:1,founder_global_assignments:1,founder_user_id:"018f0000-0000-7000-8000-000000000001",founder_cloudflare_identity_rows:0,founder_exact_email_identity_rows:0,conflicting_email_rows:0,bound_subject_rows:0,reconcile_audit_rows:0};
+test("classification is fail-closed",()=>{assert.equal(classify(base),"READY");assert.equal(classify({...base,founder_cloudflare_identity_rows:1,founder_exact_email_identity_rows:1}),"ALREADY_APPLIED");assert.equal(classify({...base,conflicting_email_rows:1}),"BLOCKED");assert.equal(classify({...base,founder_cloudflare_identity_rows:1}),"BLOCKED");});
+test("mutation is guarded insert-only and leaves subject unbound",()=>{const sql=buildMutationSql(base.founder_user_id,"2026-09-20T13:00:00.000Z","0123456789abcdef0123456789abcdef01234567");assert.match(sql,/INSERT INTO access_user_external_identities/);assert.match(sql,/[\x27]cloudflare_access[\x27],NULL,b\.normalized_email/);assert.match(sql,/ACCESS_FOUNDER_CLOUDFLARE_IDENTITY_RECONCILED/);assert.doesNotMatch(sql,/\bUPDATE\b|\bDELETE\b|\bDROP\b|\bALTER\b/);});
