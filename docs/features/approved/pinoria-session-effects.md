@@ -123,4 +123,3 @@ No Effect distribution controller, chance calculation, expected-participation ca
 - `PNR-HOUSE-VIS` — Pinoria House presentation direction.
 - `PNR-WARD` — current/resolved character appearance and loadout authority; overlap but not an F0-F2 merge prerequisite.
 - `PNR-WISH` — future Wish integration only; deferred from F0-F2.
-
