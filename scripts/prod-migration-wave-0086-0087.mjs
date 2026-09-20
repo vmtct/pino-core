@@ -23,6 +23,8 @@ export const EXPECTED_SCHEMA_OBJECTS=[
   ['trigger','pinoria_presence_event_delete_guard'],
   ['trigger','pinoria_presence_projection_update_guard'],
   ['trigger','pinoria_presence_projection_delete_guard'],
+  ['table','pinoria_presence_legacy_bridge'],
+  ['trigger','pinoria_presence_legacy_house_event_bridge'],
 ];
 
 export function canonicalLedgerPrefix(files,head){
@@ -85,6 +87,10 @@ export function verifyTemporaryBackfillTableAbsent(payload){
   const rows=normalizeRows(payload);if(rows.some(r=>r?.name==='person_identity_backfill_v0086'))throw new Error('Temporary person_identity_backfill_v0086 table still exists.');
   return{state:'PASS'};
 }
+export function verifyLegacyBridge(payload){
+  const rows=normalizeRows(payload);if(rows.length!==1||Number(rows[0]?.singleton)!==1||Number(rows[0]?.enabled)!==1)throw new Error('Legacy House-to-Presence bridge is not present and enabled.');
+  return{state:'PASS',enabled:1};
+}
 export function verifyMigrationRunJobs(payload){const jobs=Array.isArray(payload?.jobs)?payload.jobs:[];const matches=jobs.filter(j=>j?.name==='migrate');if(matches.length!==1)throw new Error(`Expected exactly one migrate job, got ${matches.length}.`);const job=matches[0];if(job.status!=='completed'||job.conclusion!=='success')throw new Error(`Migrate job is not terminal success (status=${job.status??'missing'}, conclusion=${job.conclusion??'missing'}).`);return{state:'PASS',job_id:job.id??null};}
 function readJson(f){return JSON.parse(fs.readFileSync(f,'utf8'));} function files(dir='migrations'){return fs.readdirSync(path.resolve(dir));}
 if(import.meta.url===`file://${process.argv[1]}`){const[c,a,b]=process.argv.slice(2);try{
@@ -97,6 +103,7 @@ if(import.meta.url===`file://${process.argv[1]}`){const[c,a,b]=process.argv.slic
   else if(c==='identity-backfill'){console.log(JSON.stringify(verifyIdentityBackfill(readJson(a))));}
   else if(c==='presence-backfill'){console.log(JSON.stringify(verifyPresenceBackfill(readJson(a))));}
   else if(c==='temp-table-absent'){console.log(JSON.stringify(verifyTemporaryBackfillTableAbsent(readJson(a))));}
+  else if(c==='legacy-bridge'){console.log(JSON.stringify(verifyLegacyBridge(readJson(a))));}
   else if(c==='release-run-jobs'){console.log(JSON.stringify(verifyMigrationRunJobs(readJson(a))));}
   else throw new Error('unknown command');
 }catch(e){console.error(`PROD_MIGRATION_0086_0087_GUARD: FAIL_SAFE ${e instanceof Error?e.message:String(e)}`);process.exit(1);}}

@@ -54,6 +54,35 @@ CREATE TRIGGER pinoria_presence_projection_delete_guard
 BEFORE DELETE ON pinoria_presence_projection_stream
 BEGIN SELECT RAISE(ABORT,'PINORIA_PRESENCE_PROJECTION_IMMUTABLE'); END;
 
+-- Compatibility bridge for the migration-to-runtime cutover. Legacy Core writes only
+-- pinoria_house_events; the new runtime temporarily disables this flag inside the same
+-- atomic House batch while it writes the richer unified-presence transition itself.
+CREATE TABLE pinoria_presence_legacy_bridge (
+  singleton INTEGER PRIMARY KEY CHECK(singleton=1),
+  enabled INTEGER NOT NULL CHECK(enabled IN (0,1))
+);
+INSERT INTO pinoria_presence_legacy_bridge(singleton,enabled) VALUES(1,1);
+
+CREATE TRIGGER pinoria_presence_legacy_house_event_bridge
+AFTER INSERT ON pinoria_house_events
+WHEN COALESCE((SELECT enabled FROM pinoria_presence_legacy_bridge WHERE singleton=1),0)=1
+BEGIN
+  INSERT INTO pinoria_presence_events(
+    id,center_id,event_type,actor_type,source_type,source_id,pinoria_self_id,occurred_at,payload_json,created_at
+  )
+  SELECT NEW.id,NEW.center_id,NEW.event_type,'LEARNER','STUDENT_VISIT',NEW.visit_id,ps.id,NEW.occurred_at,NEW.payload_json,NEW.created_at
+  FROM person_student_profile_links l
+  JOIN pinoria_selfs ps ON ps.person_id=l.person_id
+  WHERE l.student_profile_id=NEW.student_profile_id;
+
+  INSERT INTO pinoria_presence_projection_stream(
+    center_id,stream_kind,presence_event_id,pinoria_self_id,source_type,source_id,occurred_at,created_at
+  )
+  SELECT center_id,'PRESENCE_EVENT',id,pinoria_self_id,source_type,source_id,occurred_at,created_at
+  FROM pinoria_presence_events
+  WHERE id=NEW.id;
+END;
+
 -- Before Staff presence existed every legacy learner House event was necessarily an
 -- actor transition. Preserve its payload and sequence order in the unified stream.
 INSERT INTO pinoria_presence_events(
