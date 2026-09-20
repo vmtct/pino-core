@@ -120,7 +120,7 @@ test("release fence accepts only the exact canonical completed pair",()=>{
   assert.equal(state,"SAFE");
 });
 
-for(const kind of ["duplicate-sha","extra-key","wrong-version","invalid-sha"]){
+for(const kind of ["duplicate-sha","extra-key","wrong-version","invalid-sha","embedded-nul-sha","duplicate-repair-key"]){
   test(`release fence blocks malformed receipt provenance: ${kind}`,()=>{
     const db=freshDb();
     let intent=receipt(SHA_A,SERVING_VERSION,"current-serving-reconcile-intent");
@@ -135,9 +135,16 @@ for(const kind of ["duplicate-sha","extra-key","wrong-version","invalid-sha"]){
       const wrong="00000000-0000-0000-0000-000000000000";
       intentJson=JSON.stringify({...intent,servingVersion:wrong});
       auditJson=JSON.stringify({...audit,servingVersion:wrong});
-    }else{
+    }else if(kind==="invalid-sha"){
       intentJson=JSON.stringify({...intent,workflowCoreSha:"not-a-sha"});
       auditJson=JSON.stringify({...audit,workflowCoreSha:"not-a-sha"});
+    }else if(kind==="embedded-nul-sha"){
+      const nulSha=SHA_A+"\0evil";
+      intentJson=JSON.stringify({...intent,workflowCoreSha:nulSha});
+      auditJson=JSON.stringify({...audit,workflowCoreSha:nulSha});
+    }else{
+      intentJson='{"repairKey":"unrelated",'+JSON.stringify(intent).slice(1);
+      auditJson='{"repairKey":"unrelated",'+JSON.stringify(audit).slice(1);
     }
     insertReceipt(db,"00000000-0000-7000-8000-000000000201",INTENT_ACTION,intentJson);
     insertReceipt(db,"00000000-0000-7000-8000-000000000202",AUDIT_ACTION,auditJson);
@@ -148,6 +155,19 @@ for(const kind of ["duplicate-sha","extra-key","wrong-version","invalid-sha"]){
     assert.equal(state,"BLOCKED");
   });
 }
+
+test("release fence blocks duplicate-repairKey receipts even beside one canonical completed pair",()=>{
+  const db=exactCompletedDb();
+  const intent=JSON.stringify(receipt(SHA_B,SERVING_VERSION,"current-serving-reconcile-intent"));
+  const audit=JSON.stringify(receipt(SHA_B,SERVING_VERSION,"current-serving-reconcile"));
+  insertReceipt(db,"00000000-0000-7000-8000-000000000301",INTENT_ACTION,'{"repairKey":"unrelated",'+intent.slice(1));
+  insertReceipt(db,"00000000-0000-7000-8000-000000000302",AUDIT_ACTION,'{"repairKey":"unrelated",'+audit.slice(1));
+  const {row,state}=fenceState(db);
+  assert.equal(row.intent_total_count,2);
+  assert.equal(row.audit_total_count,2);
+  assert.equal(row.complete_pair_count,1);
+  assert.equal(state,"BLOCKED");
+});
 
 test("release fence blocks canonical permission-row shape drift",()=>{
   const db=exactCompletedDb();

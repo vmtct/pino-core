@@ -65,7 +65,13 @@ function broadReceiptPredicate(action:string):string{
   return `
       action=${literal(action)}
       AND environment='production'
-      AND json_extract(payload_json,'$.repairKey')=${literal(REPAIR_KEY)}`;
+      AND json_valid(payload_json)=1
+      AND EXISTS (
+        SELECT 1 FROM json_each(payload_json) AS repair_key_entry
+        WHERE repair_key_entry.key='repairKey'
+          AND repair_key_entry.type='text'
+          AND repair_key_entry.value=${literal(REPAIR_KEY)}
+      )`;
 }
 
 export function preflightPayload(coreSha:string,servingVersion:string): { sql: string } {
@@ -107,8 +113,14 @@ SELECT
       AND i.outcome='succeeded' AND a.outcome='succeeded'
       AND i.schema_version=1 AND a.schema_version=1
       AND json_valid(i.payload_json)=1 AND json_valid(a.payload_json)=1
-      AND length(json_extract(i.payload_json,'$.workflowCoreSha'))=40
+      AND json_type(i.payload_json,'$.workflowCoreSha')='text'
+      AND json_type(a.payload_json,'$.workflowCoreSha')='text'
+      AND length(CAST(json_extract(i.payload_json,'$.workflowCoreSha') AS BLOB))=40
+      AND length(CAST(json_extract(a.payload_json,'$.workflowCoreSha') AS BLOB))=40
+      AND instr(json_extract(i.payload_json,'$.workflowCoreSha'),char(0))=0
+      AND instr(json_extract(a.payload_json,'$.workflowCoreSha'),char(0))=0
       AND json_extract(i.payload_json,'$.workflowCoreSha') NOT GLOB '*[^0-9a-f]*'
+      AND json_extract(a.payload_json,'$.workflowCoreSha') NOT GLOB '*[^0-9a-f]*'
       AND json_extract(i.payload_json,'$.workflowCoreSha')=json_extract(a.payload_json,'$.workflowCoreSha')
       AND json(i.payload_json)=json(json_object(
         'repairKey',${literal(REPAIR_KEY)},
