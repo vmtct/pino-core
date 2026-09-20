@@ -74,6 +74,7 @@ jobs:
         run: |
           set -euo pipefail
           npm ci
+          npm run types
           npm run typecheck
           test "$(git rev-parse HEAD)" = "$CORE_SHA"
           test -z "$(git status --porcelain)"
