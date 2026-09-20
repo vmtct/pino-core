@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   AUDIT_ACTION, CURRENT_DESCRIPTION, INTENT_ACTION, REPAIR_KEY, SERVING_CORE_SOURCE, STALE_DESCRIPTION,
-  auditPayload, classify, intentPayload, preflightPayload, updatePayload
+  auditPayload, classify, classifyReleaseFence, intentPayload, preflightPayload, releaseFencePayload, updatePayload
 } from "./prod-ward-permission-current-runtime-reconcile.ts";
 
 const SHA_A="0123456789abcdef0123456789abcdef01234567";
@@ -68,4 +68,15 @@ test("authority constructors reject malformed epoch inputs",()=>{
   assert.throws(()=>preflightPayload("bad",VERSION),/coreSha invalid/);
   assert.throws(()=>preflightPayload(SHA_A,"bad"),/servingVersion invalid/);
   assert.throws(()=>updatePayload("2026-09-20T16:15:00.000Z",SHA_B,"bad"),/servingVersion invalid/);
+});
+
+
+test("release fence is safe only for zero receipts or one exact completed pair",()=>{
+  const sql=releaseFencePayload().sql;
+  for(const token of [INTENT_ACTION,AUDIT_ACTION,REPAIR_KEY,SERVING_CORE_SOURCE,"workflowCoreSha","servingVersion","complete_pair_count"]) assert.match(sql,new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")));
+  assert.equal(classifyReleaseFence({intent_total_count:0,audit_total_count:0,complete_pair_count:0}),"SAFE");
+  assert.equal(classifyReleaseFence({intent_total_count:1,audit_total_count:1,complete_pair_count:1}),"SAFE");
+  assert.equal(classifyReleaseFence({intent_total_count:1,audit_total_count:0,complete_pair_count:0}),"BLOCKED");
+  assert.equal(classifyReleaseFence({intent_total_count:1,audit_total_count:1,complete_pair_count:0}),"BLOCKED");
+  assert.equal(classifyReleaseFence({intent_total_count:2,audit_total_count:2,complete_pair_count:2}),"BLOCKED");
 });

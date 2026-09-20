@@ -21,6 +21,8 @@ export interface Metrics {
   audit_exact_count: number;
 }
 
+export interface ReleaseFenceMetrics { intent_total_count:number; audit_total_count:number; complete_pair_count:number; }
+
 export type RepairState = "READY" | "READY_INTENT" | "AUDIT_PENDING" | "ALREADY_CURRENT" | "COMPLETE" | "BLOCKED";
 
 function literal(value: string): string { return "'" + value.replaceAll("'", "''") + "'"; }
@@ -84,6 +86,47 @@ SELECT
   (SELECT COUNT(*) FROM audit_events WHERE ${broadReceiptPredicate(AUDIT_ACTION)}) audit_total_count,
   (SELECT COUNT(*) FROM audit_events WHERE ${exactReceiptPredicate(AUDIT_ACTION,"current-serving-reconcile",coreSha,servingVersion)}) audit_exact_count;
 ` };
+}
+
+export function releaseFencePayload(): { sql: string } {
+  return { sql: `
+SELECT
+  (SELECT COUNT(*) FROM audit_events WHERE ${broadReceiptPredicate(INTENT_ACTION)}) intent_total_count,
+  (SELECT COUNT(*) FROM audit_events WHERE ${broadReceiptPredicate(AUDIT_ACTION)}) audit_total_count,
+  (SELECT COUNT(*) FROM audit_events i JOIN audit_events a ON a.subject_id=i.subject_id
+    WHERE i.action=${literal(INTENT_ACTION)}
+      AND i.environment='production'
+      AND json_extract(i.payload_json,'$.repairKey')=${literal(REPAIR_KEY)}
+      AND a.action=${literal(AUDIT_ACTION)}
+      AND a.environment='production'
+      AND json_extract(a.payload_json,'$.repairKey')=${literal(REPAIR_KEY)}
+      AND i.actor_type='founder' AND i.actor_id IS NULL
+      AND a.actor_type='founder' AND a.actor_id IS NULL
+      AND i.subject_type='access_permission' AND a.subject_type='access_permission'
+      AND i.outcome='succeeded' AND a.outcome='succeeded'
+      AND i.schema_version=1 AND a.schema_version=1
+      AND json_extract(i.payload_json,'$.workflowCoreSha')=json_extract(a.payload_json,'$.workflowCoreSha')
+      AND json_extract(i.payload_json,'$.servingVersion')=json_extract(a.payload_json,'$.servingVersion')
+      AND json_extract(i.payload_json,'$.servingCoreSource')=${literal(SERVING_CORE_SOURCE)}
+      AND json_extract(a.payload_json,'$.servingCoreSource')=${literal(SERVING_CORE_SOURCE)}
+      AND json_extract(i.payload_json,'$.permissionKey')=${literal(PERMISSION_KEY)}
+      AND json_extract(a.payload_json,'$.permissionKey')=${literal(PERMISSION_KEY)}
+      AND json_extract(i.payload_json,'$.fromDescription')=${literal(STALE_DESCRIPTION)}
+      AND json_extract(a.payload_json,'$.fromDescription')=${literal(STALE_DESCRIPTION)}
+      AND json_extract(i.payload_json,'$.toDescription')=${literal(CURRENT_DESCRIPTION)}
+      AND json_extract(a.payload_json,'$.toDescription')=${literal(CURRENT_DESCRIPTION)}
+      AND json_extract(i.payload_json,'$.mode')='current-serving-reconcile-intent'
+      AND json_extract(a.payload_json,'$.mode')='current-serving-reconcile'
+      AND i.subject_id=(SELECT id FROM access_permissions WHERE permission_key=${literal(PERMISSION_KEY)})
+      AND (SELECT description FROM access_permissions WHERE permission_key=${literal(PERMISSION_KEY)})=${literal(CURRENT_DESCRIPTION)}
+  ) complete_pair_count;
+` };
+}
+
+export function classifyReleaseFence(metrics:ReleaseFenceMetrics):"SAFE"|"BLOCKED"{
+  if(metrics.intent_total_count===0 && metrics.audit_total_count===0 && metrics.complete_pair_count===0)return "SAFE";
+  if(metrics.intent_total_count===1 && metrics.audit_total_count===1 && metrics.complete_pair_count===1)return "SAFE";
+  return "BLOCKED";
 }
 
 export function classify(metrics: Metrics): RepairState {
@@ -204,6 +247,8 @@ function cli():void{
   if(mode==="--intent"){process.stdout.write(JSON.stringify(intentPayload(process.env.OCCURRED_AT??"",coreSha,servingVersion)));return;}
   if(mode==="--update"){process.stdout.write(JSON.stringify(updatePayload(process.env.OCCURRED_AT??"",coreSha,servingVersion)));return;}
   if(mode==="--audit"){process.stdout.write(JSON.stringify(auditPayload(process.env.OCCURRED_AT??"",coreSha,servingVersion)));return;}
+  if(mode==="--release-fence"){process.stdout.write(JSON.stringify(releaseFencePayload()));return;}
+  if(mode==="--classify-release-fence"){process.stdout.write(classifyReleaseFence(JSON.parse(process.env.RELEASE_FENCE_METRICS_JSON??"") as ReleaseFenceMetrics));return;}
   throw new Error("unknown mode");
 }
 if(import.meta.url===`file://${process.argv[1]}`)cli();

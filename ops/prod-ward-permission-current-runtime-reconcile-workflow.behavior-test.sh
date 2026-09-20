@@ -31,6 +31,8 @@ TMP_STATE="$(mktemp)"
 TMP_COMMENT="$(mktemp)"
 printf READY > "$TMP_STATE"
 AUTH_CALLS=0
+EXECUTOR_SHA="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+RECOVERY_MODE=0
 CORE_SHA="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 EXPECTED_SERVING_SOURCE="f98f4b6dfc7aa710c0fae51d9da5143df2025db6"
 EXPECTED_DEPLOYMENT_ID="df195b08-3c65-4d50-8fd3-2dcf26dc76f5"

@@ -51,17 +51,39 @@ jobs:
           target_sha="$(sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$ISSUE_BODY")"
           serving_source="$(sed -nE 's/^SERVING_CORE_SOURCE:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$ISSUE_BODY")"
           confirm="$(sed -nE 's/^CONFIRM:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' <<<"$ISSUE_BODY")"
-          [ "$confirm" = "RECONCILE_WARD_PERMISSION_CURRENT_RUNTIME" ] || fail "Exact confirmation missing."
           [ "$serving_source" = "$EXPECTED_SERVING_SOURCE" ] || fail "Founder request is not bound to the expected serving Core source."
           [ -n "$target_sha" ] || fail "CORE_SHA missing."
           live_main="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-          [ "$target_sha" = "$live_main" ] || fail "Requested SHA is not current Core main."
+          [ "$target_sha" = "$live_main" ] || fail "Requested executor SHA is not current Core main."
           [ "$(git rev-parse HEAD)" = "$target_sha" ] || fail "Workflow checkout is not exact current Core main."
           ci_ok="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$target_sha" --event push --limit 20 --json headSha,status,conclusion | jq -r --arg sha "$target_sha" '[.[] | select(.headSha==$sha and .status=="completed" and .conclusion=="success")] | length')"
           [ "$ci_ok" -ge 1 ] || fail "Current Core main has no successful exact-head push CI."
+
+          recovery_line_count="$(grep -Ec '^RECOVERY_EPOCH_SHA:[[:space:]]*' <<<"$ISSUE_BODY" || true)"
+          [ "$recovery_line_count" -le 1 ] || fail "Issue body may contain at most one RECOVERY_EPOCH_SHA line."
+          if [ "$recovery_line_count" -eq 1 ]; then
+            mapfile -t recovery_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^RECOVERY_EPOCH_SHA:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p')
+            [ "${#recovery_lines[@]}" -eq 1 ] || fail "RECOVERY_EPOCH_SHA must be exactly one lowercase 40-hex SHA."
+            recovery_epoch_sha="${recovery_lines[0]}"
+            [ "$confirm" = "RECOVER_WARD_PERMISSION_CURRENT_RUNTIME" ] || fail "Recovery request requires exact RECOVER_WARD_PERMISSION_CURRENT_RUNTIME confirmation."
+            git merge-base --is-ancestor "$recovery_epoch_sha" "$target_sha" || fail "Recovery epoch is not an ancestor of current Core main."
+            recovery_ci_ok="$(gh run list --repo "$GITHUB_REPOSITORY" --workflow CI --commit "$recovery_epoch_sha" --event push --limit 20 --json headSha,status,conclusion | jq -r --arg sha "$recovery_epoch_sha" '[.[] | select(.headSha==$sha and .status=="completed" and .conclusion=="success")] | length')"
+            [ "$recovery_ci_ok" -ge 1 ] || fail "Recovery epoch lacks successful exact-head push CI."
+            reconcile_epoch_sha="$recovery_epoch_sha"
+            recovery_mode=1
+          else
+            [ "$confirm" = "RECONCILE_WARD_PERMISSION_CURRENT_RUNTIME" ] || fail "Normal reconcile request requires exact RECONCILE_WARD_PERMISSION_CURRENT_RUNTIME confirmation."
+            reconcile_epoch_sha="$target_sha"
+            recovery_mode=0
+          fi
+
           [ -n "${CF_API_TOKEN:-}" ] || fail "Cloudflare serving-read credential unavailable."
           [ -n "${D1_TOKEN:-}" ] || fail "Production D1 credential unavailable."
-          echo "CORE_SHA=$target_sha" >> "$GITHUB_ENV"
+          {
+            echo "EXECUTOR_SHA=$target_sha"
+            echo "CORE_SHA=$reconcile_epoch_sha"
+            echo "RECOVERY_MODE=$recovery_mode"
+          } >> "$GITHUB_ENV"
           printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1 | sed 's/^/AUTH_BODY_HASH=/' >> "$GITHUB_ENV"
 
       - name: Verify exact reconcile implementation
@@ -71,6 +93,7 @@ jobs:
           npm ci
           node --import tsx --test ops/prod-ward-permission-current-runtime-reconcile.node-test.mjs
           bash ops/prod-ward-permission-current-runtime-reconcile-workflow.behavior-test.sh
+          bash ops/prod-ward-permission-current-runtime-reconcile-recovery.behavior-test.sh
           npx vitest run test/prod-ward-permission-current-runtime-reconcile.test.ts
 
       - name: Reconcile current serving Ward metadata
@@ -86,7 +109,7 @@ jobs:
 
           check_authority() {
             bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Production Ward permission current-runtime reconcile" "$AUTH_BODY_HASH" || return 1
-            [ "$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || return 1
+            [ "$(gh api "repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$EXECUTOR_SHA" ] || return 1
           }
           check_serving() {
             local state deployment active
@@ -127,6 +150,9 @@ jobs:
             exit 0
           fi
           [ "$state" = "READY" ] || [ "$state" = "READY_INTENT" ] || [ "$state" = "AUDIT_PENDING" ] || fail_before "Ward permission state contains drift beyond the exact five-slot/current-runtime reconcile contract."
+          if [ "$RECOVERY_MODE" = "1" ] && [ "$state" = "READY" ]; then
+            fail_before "Recovery epoch has no exact immutable intent receipt; use a normal current-main reconcile issue instead."
+          fi
 
           if [ "$state" = "READY" ]; then
             check_authority || fail_before "Founder authority drifted immediately before reconcile intent."
@@ -173,4 +199,4 @@ jobs:
           check_authority || fail_after "Founder/current-main authority drifted before terminal PASS."
           check_serving || fail_after "Serving Core release #813 identity drifted before terminal PASS."
 
-          comment "PROD_WARD_PERMISSION_CURRENT_RUNTIME_RECONCILE: **PASS**\n\n- Workflow Core source: ${CORE_SHA}\n- serving Core source: ${EXPECTED_SERVING_SOURCE}\n- serving deployment: ${EXPECTED_DEPLOYMENT_ID}\n- serving version: ${EXPECTED_SERVING_VERSION} at 100% before/after\n- permission: pinoria.wardrobe.view\n- metadata reconcile: five-slot description -> eight-slot description\n- authority fields: unchanged\n- audit receipt: present\n- final postflight: SELECT-only / COMPLETE\n\nThis reconcile changed only pinoria.wardrobe.view description metadata to match the currently serving Core release #813. No runtime traffic or other authority-bearing fields were changed."
+          comment "PROD_WARD_PERMISSION_CURRENT_RUNTIME_RECONCILE: **PASS**\n\n- Executor Core source: ${EXECUTOR_SHA}\n- reconcile epoch source: ${CORE_SHA}\n- recovery mode: ${RECOVERY_MODE}\n- serving Core source: ${EXPECTED_SERVING_SOURCE}\n- serving deployment: ${EXPECTED_DEPLOYMENT_ID}\n- serving version: ${EXPECTED_SERVING_VERSION} at 100% before/after\n- permission: pinoria.wardrobe.view\n- metadata reconcile: five-slot description -> eight-slot description\n- authority fields: unchanged\n- audit receipt: present\n- final postflight: SELECT-only / COMPLETE\n\nThis reconcile changed only pinoria.wardrobe.view description metadata to match the currently serving Core release #813. No runtime traffic or other authority-bearing fields were changed."
