@@ -99,7 +99,21 @@ BEGIN
   SELECT NEW.id,NEW.center_id,NEW.event_type,'LEARNER','STUDENT_VISIT',NEW.visit_id,ps.id,NEW.occurred_at,NEW.payload_json,NEW.created_at
   FROM person_student_profile_links l
   JOIN pinoria_selfs ps ON ps.person_id=l.person_id
-  WHERE l.student_profile_id=NEW.student_profile_id;
+  WHERE l.student_profile_id=NEW.student_profile_id
+    AND NOT (
+      EXISTS(
+        SELECT 1 FROM student_visits v
+        JOIN person_student_profile_links spl ON spl.student_profile_id=v.student_profile_id
+        JOIN pinoria_selfs sps ON sps.person_id=spl.person_id
+        WHERE sps.id=ps.id AND v.center_id=NEW.center_id AND v.checked_out_at IS NULL AND v.id<>NEW.visit_id
+      )
+      OR EXISTS(
+        SELECT 1 FROM workforce_timekeeping_sessions t
+        JOIN person_staff_member_links wpl ON wpl.staff_member_id=t.staff_member_id
+        JOIN pinoria_selfs wps ON wps.person_id=wpl.person_id
+        WHERE wps.id=ps.id AND t.center_id=NEW.center_id AND t.status='OPEN'
+      )
+    );
 
   INSERT INTO pinoria_presence_projection_stream(
     center_id,stream_kind,presence_event_id,pinoria_self_id,source_type,source_id,occurred_at,created_at
@@ -107,6 +121,29 @@ BEGIN
   SELECT center_id,'PRESENCE_EVENT',id,pinoria_self_id,source_type,source_id,occurred_at,created_at
   FROM pinoria_presence_events
   WHERE id=NEW.id;
+
+  INSERT INTO pinoria_presence_projection_stream(
+    center_id,stream_kind,presence_event_id,pinoria_self_id,source_type,source_id,occurred_at,created_at
+  )
+  SELECT NEW.center_id,'RECONCILE_REQUIRED',NULL,ps.id,'STUDENT_VISIT',NEW.visit_id,NEW.occurred_at,NEW.created_at
+  FROM person_student_profile_links l
+  JOIN pinoria_selfs ps ON ps.person_id=l.person_id
+  WHERE l.student_profile_id=NEW.student_profile_id
+    AND NOT EXISTS(SELECT 1 FROM pinoria_presence_events WHERE id=NEW.id)
+    AND (
+      EXISTS(
+        SELECT 1 FROM student_visits v
+        JOIN person_student_profile_links spl ON spl.student_profile_id=v.student_profile_id
+        JOIN pinoria_selfs sps ON sps.person_id=spl.person_id
+        WHERE sps.id=ps.id AND v.center_id=NEW.center_id AND v.checked_out_at IS NULL AND v.id<>NEW.visit_id
+      )
+      OR EXISTS(
+        SELECT 1 FROM workforce_timekeeping_sessions t
+        JOIN person_staff_member_links wpl ON wpl.staff_member_id=t.staff_member_id
+        JOIN pinoria_selfs wps ON wps.person_id=wpl.person_id
+        WHERE wps.id=ps.id AND t.center_id=NEW.center_id AND t.status='OPEN'
+      )
+    );
 END;
 
 -- Catch up learner identity created by legacy Core after 0086 committed but before
