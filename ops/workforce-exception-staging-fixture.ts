@@ -7,8 +7,9 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/pl
 
 interface ProbeEnv { DB: D1Database }
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
-interface RoleRow { id: string; updated_at: string }
-interface CenterRow { id: string; status: "active" | "inactive" }
+interface RoleRow { id: string; display_name: string; role_type: string; status: string; description: string | null }
+interface CenterRow { id: string; display_name: string; time_zone: string; status: "active" | "inactive" }
+interface OwnershipRow { canonical_id: string; entity_kind: string; metadata_json: string | null }
 interface TemplateRow { id: string; status: "ACTIVE" | "INACTIVE"; start_local_time: string; end_local_time: string }
 interface AssignmentScopeRow { id: string; role_id: string; scope_type: string; scope_id: string | null }
 interface CredentialMaterialRow {
@@ -41,6 +42,11 @@ const STAFF_ROLE_LABEL = "STAGING_WFM_EXCEPTION_FIXTURE_V1";
 const ROLE_KEY = "workforce-exception-staging-manager";
 const CENTER_KEY = "staging-workforce-exception-probe";
 const TEMPLATE_CODE = "staging-workforce-exception-active";
+const FIXTURE_SOURCE_SYSTEM = "PINO_STAGING_FIXTURE";
+const FIXTURE_SOURCE_SCOPE = "WFM_EXCEPTION_V1";
+const CENTER_DISPLAY_NAME = "Staging Workforce Exception Probe";
+const ROLE_DISPLAY_NAME = "Workforce Exception Staging Manager";
+const ROLE_DESCRIPTION = "STAGING_WFM_EXCEPTION_FIXTURE_V1: Center-scoped authority for the WFM exception Golden Journey";
 const PERMISSIONS = [
   "team.bo.access",
   "workforce.assignment.assign",
@@ -73,8 +79,8 @@ try {
     email: bootstrap.normalized_email,
   };
 
-  const centerId = await ensureCenter(db);
-  const roleId = await ensureRole(db, access, founder);
+  const centerId = await ensureCenter(db, founder.userId);
+  const roleId = await ensureRole(db, founder.userId);
   const actor = await ensureDedicatedActor(db);
   await ensureDedicatedActorAuthority(db, access, founder, actor.userId, roleId, centerId);
   const fixture = await ensureRuntimeState(db, actor.userId, actor.staffMemberId, centerId);
@@ -104,44 +110,72 @@ function currentHoChiMinhMinute(): string {
 
 function assertSafeMutationWindow() {
   const minute = currentHoChiMinhMinute();
-  assert(!(minute >= "23:45" && minute <= "23:59"), "STAGING_EXCEPTION_UNSAFE_MUTATION_WINDOW");
+  assert(!(minute >= "23:30" && minute <= "23:59"), "STAGING_EXCEPTION_UNSAFE_MUTATION_WINDOW");
 }
 
-async function ensureCenter(db: D1Database): Promise<CanonicalId<"center">> {
+async function readOwnership(db: D1Database, legacyId: string): Promise<OwnershipRow | null> {
+  return db.prepare(`SELECT canonical_id,entity_kind,metadata_json FROM legacy_id_mappings WHERE source_system=? AND source_scope=? AND legacy_id=?`).bind(FIXTURE_SOURCE_SYSTEM, FIXTURE_SOURCE_SCOPE, legacyId).first<OwnershipRow>();
+}
+
+function ownershipMetadata(resource: "center" | "access_role") {
+  return JSON.stringify({ fixture: FIXTURE_SOURCE_SCOPE, resource });
+}
+
+async function ensureCenter(db: D1Database, founderUserId: CanonicalId<"access_user">): Promise<CanonicalId<"center">> {
+  const legacyId = `center:${CENTER_KEY}`;
+  const [center, ownership] = await Promise.all([
+    db.prepare(`SELECT id,display_name,time_zone,status FROM centers WHERE center_key=?`).bind(CENTER_KEY).first<CenterRow>(),
+    readOwnership(db, legacyId),
+  ]);
+  if (center || ownership) {
+    assert(center && ownership, "STAGING_EXCEPTION_CENTER_OWNERSHIP_INCOMPLETE");
+    assert(ownership.canonical_id === center.id && ownership.entity_kind === "center" && ownership.metadata_json === ownershipMetadata("center"), "STAGING_EXCEPTION_CENTER_OWNERSHIP_DRIFT");
+    assert(center.display_name === CENTER_DISPLAY_NAME && center.time_zone === "Asia/Ho_Chi_Minh" && center.status === "active", "STAGING_EXCEPTION_CENTER_RESOURCE_DRIFT");
+    return parseCanonicalId<"center">(center.id);
+  }
+
   const at = new Date().toISOString();
-  let center = await db.prepare(`SELECT id,status FROM centers WHERE center_key=?`).bind(CENTER_KEY).first<CenterRow>();
-  if (!center) {
-    const id = createCanonicalId<"center">();
-    assertSafeMutationWindow();
-    await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(id, CENTER_KEY, "Staging Workforce Exception Probe", at, at).run();
-    center = { id, status: "active" };
-  } else if (center.status !== "active") {
-    assertSafeMutationWindow();
-    await db.prepare(`UPDATE centers SET status='active',updated_at=? WHERE id=?`).bind(at, center.id).run();
-  }
-  return parseCanonicalId<"center">(center.id);
+  const id = createCanonicalId<"center">();
+  const mappingId = createCanonicalId();
+  assertSafeMutationWindow();
+  await db.batch([
+    db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(id, CENTER_KEY, CENTER_DISPLAY_NAME, at, at),
+    db.prepare(`INSERT INTO legacy_id_mappings(id,source_system,source_scope,legacy_id,entity_kind,canonical_id,created_at,created_by,metadata_json) VALUES(?,?,?,?,?,?,?,?,?)`).bind(mappingId, FIXTURE_SOURCE_SYSTEM, FIXTURE_SOURCE_SCOPE, legacyId, "center", id, at, founderUserId, ownershipMetadata("center")),
+  ]);
+  return id;
 }
 
-async function ensureRole(db: D1Database, access: AccessService, founder: AccessPrincipal): Promise<CanonicalId<"access_role">> {
-  const existing = await db.prepare(`SELECT id,updated_at FROM access_roles WHERE role_key=?`).bind(ROLE_KEY).first<RoleRow>();
-  if (!existing) {
-    assertSafeMutationWindow();
-    return access.createRole(context, founder, {
-    roleKey: ROLE_KEY,
-    displayName: "Workforce Exception Staging Manager",
-    description: "Staging-only Center-scoped authority for the WFM exception Golden Journey",
-      permissionKeys: [...PERMISSIONS],
-    });
+async function ensureRole(db: D1Database, founderUserId: CanonicalId<"access_user">): Promise<CanonicalId<"access_role">> {
+  const legacyId = `role:${ROLE_KEY}`;
+  const [existing, ownership, permissionRows] = await Promise.all([
+    db.prepare(`SELECT id,display_name,role_type,status,description FROM access_roles WHERE role_key=?`).bind(ROLE_KEY).first<RoleRow>(),
+    readOwnership(db, legacyId),
+    db.prepare(`SELECT id,permission_key FROM access_permissions WHERE permission_key IN (?,?,?) ORDER BY permission_key`).bind(...PERMISSIONS).all<{ id: string; permission_key: string }>(),
+  ]);
+  assert(permissionRows.results.length === PERMISSIONS.length, "STAGING_EXCEPTION_PERMISSION_REGISTRY_INCOMPLETE");
+
+  if (existing || ownership) {
+    assert(existing && ownership, "STAGING_EXCEPTION_ROLE_OWNERSHIP_INCOMPLETE");
+    assert(ownership.canonical_id === existing.id && ownership.entity_kind === "access_role" && ownership.metadata_json === ownershipMetadata("access_role"), "STAGING_EXCEPTION_ROLE_OWNERSHIP_DRIFT");
+    assert(existing.display_name === ROLE_DISPLAY_NAME && existing.role_type === "custom" && existing.status === "active" && existing.description === ROLE_DESCRIPTION, "STAGING_EXCEPTION_ROLE_RESOURCE_DRIFT");
+    const rows = await db.prepare(`SELECT p.permission_key FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE rp.role_id=? ORDER BY p.permission_key`).bind(existing.id).all<{ permission_key: string }>();
+    const actual = rows.results.map(row => row.permission_key).sort();
+    const expected = [...PERMISSIONS].sort();
+    assert(JSON.stringify(actual) === JSON.stringify(expected), "STAGING_EXCEPTION_ROLE_PERMISSION_DRIFT");
+    return parseCanonicalId<"access_role">(existing.id);
   }
-  const roleId = parseCanonicalId<"access_role">(existing.id);
-  const rows = await db.prepare(`SELECT p.permission_key FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE rp.role_id=? ORDER BY p.permission_key`).bind(roleId).all<{ permission_key: string }>();
-  const actual = rows.results.map(row => row.permission_key).sort();
-  const expected = [...PERMISSIONS].sort();
-  if (JSON.stringify(actual) !== JSON.stringify(expected)) {
-    assertSafeMutationWindow();
-    await access.updateRole(context, founder, roleId, { permissionKeys: [...PERMISSIONS], expectedUpdatedAt: existing.updated_at });
-  }
-  return roleId;
+
+  const at = new Date().toISOString();
+  const id = createCanonicalId<"access_role">();
+  const mappingId = createCanonicalId();
+  const permissionByKey = new Map(permissionRows.results.map(row => [row.permission_key, row.id]));
+  assertSafeMutationWindow();
+  await db.batch([
+    db.prepare(`INSERT INTO access_roles(id,role_key,display_name,role_type,status,description,created_at,updated_at,archived_at) VALUES(?,?,?,'custom','active',?,?,?,NULL)`).bind(id, ROLE_KEY, ROLE_DISPLAY_NAME, ROLE_DESCRIPTION, at, at),
+    ...PERMISSIONS.map(key => db.prepare(`INSERT INTO access_role_permissions(role_id,permission_id,granted_at) VALUES(?,?,?)`).bind(id, permissionByKey.get(key), at)),
+    db.prepare(`INSERT INTO legacy_id_mappings(id,source_system,source_scope,legacy_id,entity_kind,canonical_id,created_at,created_by,metadata_json) VALUES(?,?,?,?,?,?,?,?,?)`).bind(mappingId, FIXTURE_SOURCE_SYSTEM, FIXTURE_SOURCE_SCOPE, legacyId, "access_role", id, at, founderUserId, ownershipMetadata("access_role")),
+  ]);
+  return id;
 }
 
 async function ensureDedicatedActor(db: D1Database): Promise<{ userId: CanonicalId<"access_user">; staffMemberId: CanonicalId<"staff_member"> }> {

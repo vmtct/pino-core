@@ -84,7 +84,7 @@ jobs:
           set -euo pipefail
           while :; do
             local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
-            if [[ "$local_minute" < "23:45" ]]; then
+            if [[ "$local_minute" < "23:30" ]]; then
               break
             fi
             sleep 15
@@ -108,8 +108,8 @@ jobs:
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
           [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Missing staging staff credentials" >&2; exit 1; }
           local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
-          [[ "$local_minute" < "23:45" ]] || { echo "Unsafe staging mutation window reached after authority revalidation" >&2; exit 1; }
-          timeout 600s npx vitest run --config ops/vitest.workforce-exception-staging.config.ts 2>&1 | tee "$RUNNER_TEMP/workforce-exception-staging.log"
+          [[ "$local_minute" < "23:30" ]] || { echo "Unsafe staging mutation window reached after authority revalidation" >&2; exit 1; }
+          timeout -k 5s 600s npx vitest run --config ops/vitest.workforce-exception-staging.config.ts 2>&1 | tee "$RUNNER_TEMP/workforce-exception-staging.log"
 
       - name: Report PASS
         if: success()
