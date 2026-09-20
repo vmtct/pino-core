@@ -16,6 +16,8 @@ interface SourceRow {
   config_json: string | null;
   loadout_version: number | null;
   loadout_slots_json: string | null;
+  ward_render_variants_json: string | null;
+  ward_active_sets_json: string | null;
 }
 interface StreamRow {
   sequence: number;
@@ -124,10 +126,27 @@ export class PinoriaPresenceService {
         SELECT COALESCE(MAX(sequence),0) cursor
         FROM pinoria_presence_projection_stream
         WHERE center_id=?
+      ), ward_set_catalog AS (
+        SELECT COALESCE(json_group_array(json_object(
+          'id',ws.id,'webmAssetKey',ws.webm_asset_key,
+          'members',json(COALESCE((SELECT json_group_array(wm.variant_id) FROM pinoria_ward_set_members wm WHERE wm.set_id=ws.id),'[]'))
+        )),'[]') payload
+        FROM pinoria_ward_sets ws
+        WHERE ws.status='ACTIVE' AND ws.webm_asset_key IS NOT NULL
+          AND EXISTS(SELECT 1 FROM pinoria_ward_set_members wm WHERE wm.set_id=ws.id)
       ), active_sources AS (
         SELECT ps.id pinoria_self_id,'LEARNER' actor_type,'STUDENT_VISIT' source_type,v.id source_id,v.checked_in_at opened_at,
           s.display_name,c.id character_id,c.config_json,l.version loadout_version,
-          COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}') loadout_slots_json
+          COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}') loadout_slots_json,
+          COALESCE((SELECT json_group_array(json_object(
+            'slot',CASE WHEN wi.slot='WINGS' THEN 'BACK' ELSE wi.slot END,
+            'variantId',wv.id,'renderMode',wv.render_mode,'assetKey',wv.asset_key,'posterAssetKey',wv.poster_asset_key,
+            'renderMetadata',json(wv.render_metadata_json)
+          )) FROM pinoria_character_loadout_slots rls
+          JOIN pinoria_wearable_variants wv ON wv.id=rls.variant_id AND wv.status='ACTIVE'
+          JOIN pinoria_wearable_items wi ON wi.id=wv.wearable_id AND wi.status='ACTIVE'
+          WHERE rls.character_id=c.id),'[]') ward_render_variants_json,
+          (SELECT payload FROM ward_set_catalog) ward_active_sets_json
         FROM student_visits v
         JOIN person_student_profile_links pl ON pl.student_profile_id=v.student_profile_id
         JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
@@ -138,7 +157,16 @@ export class PinoriaPresenceService {
         UNION ALL
         SELECT ps.id pinoria_self_id,'STAFF' actor_type,'TIMEKEEPING_SESSION' source_type,t.id source_id,t.check_in_at opened_at,
           w.display_label,c.id character_id,c.config_json,l.version loadout_version,
-          COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}') loadout_slots_json
+          COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}') loadout_slots_json,
+          COALESCE((SELECT json_group_array(json_object(
+            'slot',CASE WHEN wi.slot='WINGS' THEN 'BACK' ELSE wi.slot END,
+            'variantId',wv.id,'renderMode',wv.render_mode,'assetKey',wv.asset_key,'posterAssetKey',wv.poster_asset_key,
+            'renderMetadata',json(wv.render_metadata_json)
+          )) FROM pinoria_character_loadout_slots rls
+          JOIN pinoria_wearable_variants wv ON wv.id=rls.variant_id AND wv.status='ACTIVE'
+          JOIN pinoria_wearable_items wi ON wi.id=wv.wearable_id AND wi.status='ACTIVE'
+          WHERE rls.character_id=c.id),'[]') ward_render_variants_json,
+          (SELECT payload FROM ward_set_catalog) ward_active_sets_json
         FROM workforce_timekeeping_sessions t
         JOIN person_staff_member_links pl ON pl.staff_member_id=t.staff_member_id
         JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.status='ACTIVE'
@@ -156,7 +184,7 @@ export class PinoriaPresenceService {
     const actors = new Map<string, PinoriaPresenceActor>();
     for (const row of rows) {
       if (row.pinoria_self_id === null) continue;
-      if (!row.actor_type || !row.source_type || !row.source_id || !row.opened_at || row.display_name === null || row.loadout_slots_json === null) invalid("Presence snapshot source is incomplete");
+      if (!row.actor_type || !row.source_type || !row.source_id || !row.opened_at || row.display_name === null || row.loadout_slots_json === null || row.ward_render_variants_json === null || row.ward_active_sets_json === null) invalid("Presence snapshot source is incomplete");
       const pinoriaSelfId = parseCanonicalId<"pinoria_self">(row.pinoria_self_id);
       const source = { actorType: row.actor_type, sourceType: row.source_type, sourceId: parseCanonicalId(row.source_id), openedAt: row.opened_at };
       const existing = actors.get(row.pinoria_self_id);
@@ -168,6 +196,7 @@ export class PinoriaPresenceService {
           characterId: row.character_id ? parseCanonicalId<"pinoria_character">(row.character_id) : null,
           character: row.config_json ? parseJson(row.config_json) : null,
           loadout: row.character_id ? { version: row.loadout_version ?? 0, slots: parseLoadoutSlots(row.loadout_slots_json) } : null,
+          wardRender: row.character_id ? parseWardRender(row.ward_render_variants_json, row.ward_active_sets_json ?? "[]") : null,
           sources: [source],
         });
         continue;
@@ -181,6 +210,7 @@ export class PinoriaPresenceService {
         existing.characterId = parseCanonicalId<"pinoria_character">(row.character_id);
         existing.character = row.config_json ? parseJson(row.config_json) : null;
         existing.loadout = { version: row.loadout_version ?? 0, slots: parseLoadoutSlots(row.loadout_slots_json) };
+        existing.wardRender = parseWardRender(row.ward_render_variants_json, row.ward_active_sets_json ?? "[]");
       }
     }
     return { centerId, cursor, actors: [...actors.values()] };
@@ -275,5 +305,50 @@ function parseLoadoutSlots(value: string): Record<string, CanonicalId<"pinoria_w
     result[slot] = parseCanonicalId<"pinoria_wearable_variant">(variantId);
   }
   return result;
+}
+const WARD_RENDER_SLOTS = new Set(["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK","AURA_BACK","AURA_GROUND","PATH_MARK"]);
+function parseWardRender(variantsValue: string, setsValue: string) {
+  const parsed = parseJson(variantsValue);
+  if (!Array.isArray(parsed)) invalid("Presence Ward render projection is invalid");
+  const variants = parsed.map((entry) => {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) invalid("Presence Ward render projection is invalid");
+    const row = entry as Record<string, unknown>;
+    if (typeof row.slot !== "string" || !WARD_RENDER_SLOTS.has(row.slot)) invalid("Presence Ward render slot is invalid");
+    const renderMode = parseWardRenderMode(row.renderMode);
+    if (row.assetKey !== null && typeof row.assetKey !== "string") invalid("Presence Ward render asset is invalid");
+    if (row.posterAssetKey !== null && typeof row.posterAssetKey !== "string") invalid("Presence Ward render poster is invalid");
+    if (typeof row.variantId !== "string") invalid("Presence Ward render variant is invalid");
+    return {
+      slot: row.slot as "HEAD/HAIR" | "FACE" | "HEADWEAR" | "OUTFIT" | "BACK" | "AURA_BACK" | "AURA_GROUND" | "PATH_MARK",
+      variantId: parseCanonicalId<"pinoria_wearable_variant">(row.variantId),
+      renderMode,
+      assetKey: row.assetKey,
+      posterAssetKey: row.posterAssetKey,
+      renderMetadata: row.renderMetadata,
+    };
+  });
+  const equipped = new Set(variants.map((variant) => variant.variantId));
+  const parsedSets = parseJson(setsValue);
+  if (!Array.isArray(parsedSets)) invalid("Presence Ward set projection is invalid");
+  let webmAssetKey: string | null = null;
+  for (const entry of parsedSets) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) invalid("Presence Ward set projection is invalid");
+    const row = entry as Record<string, unknown>;
+    if (typeof row.webmAssetKey !== "string" || !row.webmAssetKey.trim()) invalid("Presence Ward set projection is invalid");
+    if (!Array.isArray(row.members) || row.members.length === 0) invalid("Presence Ward set projection is invalid");
+    const members = row.members.map((member) => {
+      if (typeof member !== "string") invalid("Presence Ward set projection is invalid");
+      return parseCanonicalId<"pinoria_wearable_variant">(member);
+    });
+    if (members.every((member) => equipped.has(member))) {
+      webmAssetKey = row.webmAssetKey;
+      break;
+    }
+  }
+  return { mode: webmAssetKey ? "SET_WEBM" as const : "LAYERED" as const, webmAssetKey, variants };
+}
+function parseWardRenderMode(value: unknown): "LAYER" | "STANDALONE" | "WEBM" {
+  if (value === "LAYER" || value === "STANDALONE" || value === "WEBM") return value;
+  return invalid("Presence Ward render mode is invalid");
 }
 function invalid(message: string): never { throw new DomainError({ code: ErrorCode.Conflict, message, category: "conflict", httpStatus: 409 }); }
