@@ -10,6 +10,7 @@ export const INTENT_ACTION = "ACCESS_PERMISSION_METADATA_RECONCILE_INTENT";
 export const AUDIT_ACTION = "ACCESS_PERMISSION_METADATA_RECONCILED";
 export const REPAIR_KEY = "serving-core-f98f4-wardrobe-view-eight-slot";
 export const SERVING_CORE_SOURCE = "f98f4b6dfc7aa710c0fae51d9da5143df2025db6";
+export const SERVING_VERSION = "80898c37-e23f-4e31-a5d7-7989b6b83894";
 
 export interface Metrics {
   row_count: number;
@@ -105,20 +106,41 @@ SELECT
       AND i.subject_type='access_permission' AND a.subject_type='access_permission'
       AND i.outcome='succeeded' AND a.outcome='succeeded'
       AND i.schema_version=1 AND a.schema_version=1
+      AND json_valid(i.payload_json)=1 AND json_valid(a.payload_json)=1
+      AND length(json_extract(i.payload_json,'$.workflowCoreSha'))=40
+      AND json_extract(i.payload_json,'$.workflowCoreSha') NOT GLOB '*[^0-9a-f]*'
       AND json_extract(i.payload_json,'$.workflowCoreSha')=json_extract(a.payload_json,'$.workflowCoreSha')
-      AND json_extract(i.payload_json,'$.servingVersion')=json_extract(a.payload_json,'$.servingVersion')
-      AND json_extract(i.payload_json,'$.servingCoreSource')=${literal(SERVING_CORE_SOURCE)}
-      AND json_extract(a.payload_json,'$.servingCoreSource')=${literal(SERVING_CORE_SOURCE)}
-      AND json_extract(i.payload_json,'$.permissionKey')=${literal(PERMISSION_KEY)}
-      AND json_extract(a.payload_json,'$.permissionKey')=${literal(PERMISSION_KEY)}
-      AND json_extract(i.payload_json,'$.fromDescription')=${literal(STALE_DESCRIPTION)}
-      AND json_extract(a.payload_json,'$.fromDescription')=${literal(STALE_DESCRIPTION)}
-      AND json_extract(i.payload_json,'$.toDescription')=${literal(CURRENT_DESCRIPTION)}
-      AND json_extract(a.payload_json,'$.toDescription')=${literal(CURRENT_DESCRIPTION)}
-      AND json_extract(i.payload_json,'$.mode')='current-serving-reconcile-intent'
-      AND json_extract(a.payload_json,'$.mode')='current-serving-reconcile'
+      AND json(i.payload_json)=json(json_object(
+        'repairKey',${literal(REPAIR_KEY)},
+        'permissionKey',${literal(PERMISSION_KEY)},
+        'fromDescription',${literal(STALE_DESCRIPTION)},
+        'toDescription',${literal(CURRENT_DESCRIPTION)},
+        'workflowCoreSha',json_extract(i.payload_json,'$.workflowCoreSha'),
+        'servingCoreSource',${literal(SERVING_CORE_SOURCE)},
+        'servingVersion',${literal(SERVING_VERSION)},
+        'mode','current-serving-reconcile-intent'
+      ))
+      AND json(a.payload_json)=json(json_object(
+        'repairKey',${literal(REPAIR_KEY)},
+        'permissionKey',${literal(PERMISSION_KEY)},
+        'fromDescription',${literal(STALE_DESCRIPTION)},
+        'toDescription',${literal(CURRENT_DESCRIPTION)},
+        'workflowCoreSha',json_extract(i.payload_json,'$.workflowCoreSha'),
+        'servingCoreSource',${literal(SERVING_CORE_SOURCE)},
+        'servingVersion',${literal(SERVING_VERSION)},
+        'mode','current-serving-reconcile'
+      ))
       AND i.subject_id=(SELECT id FROM access_permissions WHERE permission_key=${literal(PERMISSION_KEY)})
-      AND (SELECT description FROM access_permissions WHERE permission_key=${literal(PERMISSION_KEY)})=${literal(CURRENT_DESCRIPTION)}
+      AND (SELECT COUNT(*) FROM access_permissions WHERE permission_key=${literal(PERMISSION_KEY)})=1
+      AND (SELECT COUNT(*) FROM access_permissions
+        WHERE permission_key=${literal(PERMISSION_KEY)}
+          AND description=${literal(CURRENT_DESCRIPTION)}
+          AND domain=${literal(EXPECTED_DOMAIN)}
+          AND display_label=${literal(EXPECTED_LABEL)}
+          AND access_kind=${literal(EXPECTED_ACCESS_KIND)}
+          AND surface_applicability=${literal(EXPECTED_SURFACE)}
+          AND allowed_scopes_json=${literal(EXPECTED_SCOPES_JSON)}
+          AND contextual_policy IS NULL)=1
   ) complete_pair_count;
 ` };
 }

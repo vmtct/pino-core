@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  AUDIT_ACTION, CURRENT_DESCRIPTION, INTENT_ACTION, REPAIR_KEY, SERVING_CORE_SOURCE, STALE_DESCRIPTION,
+  AUDIT_ACTION, CURRENT_DESCRIPTION, INTENT_ACTION, REPAIR_KEY, SERVING_CORE_SOURCE, SERVING_VERSION, STALE_DESCRIPTION,
   auditPayload, classify, classifyReleaseFence, intentPayload, preflightPayload, releaseFencePayload, updatePayload
 } from "./prod-ward-permission-current-runtime-reconcile.ts";
 
@@ -73,7 +73,7 @@ test("authority constructors reject malformed epoch inputs",()=>{
 
 test("release fence is safe only for zero receipts or one exact completed pair",()=>{
   const sql=releaseFencePayload().sql;
-  for(const token of [INTENT_ACTION,AUDIT_ACTION,REPAIR_KEY,SERVING_CORE_SOURCE,"workflowCoreSha","servingVersion","complete_pair_count"]) assert.match(sql,new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")));
+  for(const token of [INTENT_ACTION,AUDIT_ACTION,REPAIR_KEY,SERVING_CORE_SOURCE,SERVING_VERSION,"workflowCoreSha","servingVersion","complete_pair_count","json_valid","json(i.payload_json)=json(json_object(","json(a.payload_json)=json(json_object(","NOT GLOB '*[^0-9a-f]*'","display_label"]) assert.match(sql,new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")));
   assert.equal(classifyReleaseFence({intent_total_count:0,audit_total_count:0,complete_pair_count:0}),"SAFE");
   assert.equal(classifyReleaseFence({intent_total_count:1,audit_total_count:1,complete_pair_count:1}),"SAFE");
   assert.equal(classifyReleaseFence({intent_total_count:1,audit_total_count:0,complete_pair_count:0}),"BLOCKED");
