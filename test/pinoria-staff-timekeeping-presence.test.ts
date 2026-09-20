@@ -1,6 +1,8 @@
 import { env } from "cloudflare:test";
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
+import { StaffPinoriaIdentityService } from "../src/app/staff-pinoria-identity-service";
+import { PinoriaSelfService } from "../src/modules/pinoria/application/pinoria-self-service";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
 import { CenterService } from "../src/modules/center/application/center-service";
@@ -47,7 +49,39 @@ beforeEach(async () => {
 });
 
 describe("PNR-SELF F2 Staff Timekeeping presence", () => {
+  it("fails closed before unresolved former-learner identity can split, then reuses the explicit learner Self", async () => {
+    const learnerId = createCanonicalId<"student_profile">();
+    const unlinkedStaffId = await insertStaff(`Former Learner Unresolved ${createCanonicalId().slice(-6)}`);
+    const unlinkedUserId = createCanonicalId<"access_user">();
+    const at = now.toISOString();
+    await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(unlinkedUserId, unlinkedStaffId, at, at).run();
+    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Former Learner Unresolved',2010,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId, at, at).run();
+    const people = new PersonIdentityService(db, () => now);
+    const learnerPerson = await people.ensureForStudent(context(), learnerId);
+    const learnerSelf = await new PinoriaSelfService(db, () => now).ensureForPerson(context(), learnerPerson.id);
+    const unresolvedPrincipal: AccessPrincipal = {
+      userId: unlinkedUserId,
+      staffMemberId: unlinkedStaffId,
+      externalProvider: "local_password",
+      externalSubject: `presence-${unlinkedUserId}`,
+      email: `${unlinkedUserId}@pino.invalid`,
+    };
+    const assignmentId = await activeAssignment(unlinkedStaffId, unlinkedUserId);
+    const service = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, policy, () => now, undefined, new PinoriaStaffTimekeepingPresenceBridge(db, () => now));
+
+    await expect(service.checkInSelf(context(), unresolvedPrincipal, centerId, assignmentId)).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    expect(await people.personForStaff(unlinkedStaffId)).toBeNull();
+    expect(await service.getCurrentSelfSession(unresolvedPrincipal)).toBeNull();
+
+    const linked = await new StaffPinoriaIdentityService(db, () => now).linkToStudentPerson(context(), unlinkedStaffId, learnerId);
+    expect(linked).toMatchObject({ personId: learnerPerson.id, pinoriaSelfId: learnerSelf.id });
+    const checkedIn = await service.checkInSelf(context(), unresolvedPrincipal, centerId, assignmentId);
+    const actor = (await new PinoriaPresenceService(db).snapshot(centerId)).actors.find((item) => item.sources.some((source) => source.sourceId === checkedIn.id));
+    expect(actor?.pinoriaSelfId).toBe(learnerSelf.id);
+  });
+
   it("projects Staff-only check-in/out as one canonical Self ARRIVAL and DEPARTURE", async () => {
+    await new StaffPinoriaIdentityService(db, () => now).resolveOrCreate(context(), staffId);
     const service = timekeeping();
     const assignmentId = await activeAssignment(staffId);
     const checkedIn = await service.checkInSelf(context(), principal, centerId, assignmentId, replay("a", "b"));
@@ -79,6 +113,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
   });
 
   it("reads cursor and active sources in one snapshot statement", async () => {
+    await new StaffPinoriaIdentityService(db, () => now).resolveOrCreate(context(), staffId);
     const service = timekeeping();
     const checkedIn = await service.checkInSelf(context(), principal, centerId, await activeAssignment(staffId), replay("5", "6"));
     let prepares = 0;
@@ -109,6 +144,7 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
   });
 
   it("fails a changed payload under the same idempotency key without duplicating presence", async () => {
+    await new StaffPinoriaIdentityService(db, () => now).resolveOrCreate(context(), staffId);
     const service = timekeeping();
     const first = await activeAssignment(staffId);
     const second = await activeAssignment(staffId);
@@ -181,7 +217,7 @@ async function insertStaff(label: string): Promise<CanonicalId<"staff_member">> 
   await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(id, label, at, at).run();
   return id;
 }
-async function activeAssignment(memberId: CanonicalId<"staff_member">): Promise<ShiftAssignmentId> {
+async function activeAssignment(memberId: CanonicalId<"staff_member">, assignedByUserId: CanonicalId<"access_user"> = userId): Promise<ShiftAssignmentId> {
   const at = "2026-09-07T00:00:00.000Z";
   const templateId = createCanonicalId<"shift_template">();
   const offset = assignmentSlot++ * 2;
@@ -191,7 +227,7 @@ async function activeAssignment(memberId: CanonicalId<"staff_member">): Promise<
   await db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'Presence',?,?,'ACTIVE',?,?)`).bind(templateId, centerId, `PRES-${templateId.slice(-8)}`, start, end, at, at).run();
   const id = createCanonicalId<"shift_assignment">();
   const workDate = await workDateForNow();
-  await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(id, memberId, centerId, workDate, templateId, userId, at, at, at).run();
+  await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(id, memberId, centerId, workDate, templateId, assignedByUserId, at, at, at).run();
   return id;
 }
 async function workDateForNow(): Promise<string> {

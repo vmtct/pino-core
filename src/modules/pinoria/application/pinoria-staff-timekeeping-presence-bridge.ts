@@ -1,4 +1,6 @@
 import type { RequestContext } from "../../../app/request-context";
+import { DomainError } from "../../../platform/errors/domain-error";
+import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
 import { PersonIdentityService } from "../../identity/application/person-identity-service";
 import type { TimekeepingPresenceBridge } from "../../workforce/application/timekeeping-service";
@@ -49,7 +51,15 @@ export class PinoriaStaffTimekeepingPresenceBridge implements TimekeepingPresenc
   }
 
   private async resolveSelf(context: RequestContext, staffMemberId: CanonicalId<"staff_member">) {
-    const person = await new PersonIdentityService(this.db, this.clock).createAndLinkStaff(context, staffMemberId);
+    const person = await new PersonIdentityService(this.db, this.clock).personForStaff(staffMemberId);
+    if (!person) {
+      throw new DomainError({
+        code: ErrorCode.Conflict,
+        message: "Staff Pinoria identity must be explicitly resolved before check-in",
+        category: "conflict",
+        httpStatus: 409,
+      });
+    }
     return (await new PinoriaSelfService(this.db, this.clock).ensureForPerson(context, person.id)).id;
   }
 }

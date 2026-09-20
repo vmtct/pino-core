@@ -1,5 +1,6 @@
 import type { RequestContext } from "../../app/request-context";
 import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/staff-onboarding-service";
+import { StaffPinoriaIdentityService } from "../../app/staff-pinoria-identity-service";
 import { StaffPinoriaReadService } from "../../app/staff-pinoria-read-service";
 import { StaffRegistrationService } from "../../app/staff-registration-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
@@ -69,6 +70,25 @@ export async function dispatchStaffOnboardingTransport(
     const staffMemberId = parseCanonicalId<"staff_member">(pinoriaMatch[1]!);
     await staff.get(principal, staffMemberId);
     return { status: 200, body: { data: await new StaffPinoriaReadService(env.DB).get(staffMemberId) } };
+  }
+  const pinoriaIdentityMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/pinoria\/identity$/);
+  if (pinoriaIdentityMatch) {
+    if (method !== "POST") invalid("Staff Pinoria identity resolution requires POST");
+    await access.authorizeSurface(principal, "BO", {});
+    await access.authorize(principal, "staff.record.update", {});
+    const staffMemberId = parseCanonicalId<"staff_member">(pinoriaIdentityMatch[1]!);
+    const body = object(request.body);
+    const mode = string(body.mode);
+    const identities = new StaffPinoriaIdentityService(env.DB);
+    if (mode === "CREATE_STAFF_ONLY_PERSON") {
+      if (body.studentProfileId !== undefined) invalid("CREATE_STAFF_ONLY_PERSON does not accept studentProfileId");
+      return { status: 200, body: { data: await identities.resolveOrCreate(context, staffMemberId) } };
+    }
+    if (mode === "LINK_EXISTING_STUDENT") {
+      const studentProfileId = parseCanonicalId<"student_profile">(string(body.studentProfileId));
+      return { status: 200, body: { data: await identities.linkToStudentPerson(context, staffMemberId, studentProfileId) } };
+    }
+    invalid("Staff Pinoria identity mode must be CREATE_STAFF_ONLY_PERSON or LINK_EXISTING_STUDENT");
   }
   const statusMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/status$/);
   if (statusMatch) {
