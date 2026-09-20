@@ -2,6 +2,7 @@ import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {PinoriaHouseService} from "../src/modules/pinoria/application/pinoria-house-service";
+import {PinoriaPresenceService} from "../src/modules/pinoria/application/pinoria-presence-service";
 import {PinoriaWardrobeService} from "../src/modules/pinoria/application/pinoria-wardrobe-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
@@ -32,7 +33,7 @@ function wearable(variantId:CanonicalId<"pinoria_wearable_variant">,key:string,s
   const wearableId=createCanonicalId<"pinoria_wearable_item">();
   return[
     db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,1)`).bind(wearableId,key,key,slot,rarity,at,at),
-    db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json) VALUES(?,?,?,?,'ACTIVE',?,?,?)`).bind(variantId,wearableId,`${key}-v1`,`${key} v1`,at,at,JSON.stringify({wardrobeMvpGrantable:grantable})),
+    db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,render_mode,asset_key,poster_asset_key,render_metadata_json) VALUES(?,?,?,?,'ACTIVE',?,?,?,'LAYER',?,NULL,?)`).bind(variantId,wearableId,`${key}-v1`,`${key} v1`,at,at,JSON.stringify({wardrobeMvpGrantable:grantable}),`pinoria/ward/${key}.png`,JSON.stringify({zIndex:slot==="AURA_GROUND"?5:slot==="PATH_MARK"?6:slot==="AURA_BACK"?8:20})),
   ];
 }
 type VariantId=CanonicalId<"pinoria_wearable_variant">;
@@ -190,6 +191,14 @@ describe("Pinoria Wardrobe loadout",()=>{
     for(const [index,variantId] of [variants.hair,variants.headwear,variants.outfit,variants.back].entries())await db.prepare(`INSERT INTO pinoria_ward_set_members(set_id,variant_id,sort_order,created_at) VALUES(?,?,?,?)`).bind(wardSetId,variantId,index,at).run();
     await db.prepare(`UPDATE pinoria_ward_sets SET status='ACTIVE',version=version+1,updated_at=? WHERE id=?`).bind(at,wardSetId).run();
     expect(await service.renderProjection(studentProfileId)).toMatchObject({mode:"SET_WEBM",webmAssetKey:"pinoria/ward/sets/moonlight.webm",activeSetId:wardSetId,effectSlots:{AURA_BACK:variants.auraBack,AURA_GROUND:variants.auraGround,PATH_MARK:variants.pathMark},suppressedStandardSlots:["HEAD/HAIR","FACE","HEADWEAR","OUTFIT","BACK"]});
+    const presenceActor=(await new PinoriaPresenceService(db).snapshot(centerId)).actors.find(item=>item.characterId===applied.characterId);
+    expect(presenceActor?.wardRender).toMatchObject({mode:"SET_WEBM",webmAssetKey:"pinoria/ward/sets/moonlight.webm"});
+    expect(presenceActor?.wardRender?.variants).toEqual(expect.arrayContaining([
+      expect.objectContaining({slot:"OUTFIT",variantId:variants.outfit,renderMode:"LAYER",assetKey:"pinoria/ward/wardrobe-outfit.png"}),
+      expect.objectContaining({slot:"AURA_BACK",variantId:variants.auraBack,assetKey:"pinoria/ward/wardrobe-aura-back.png"}),
+      expect.objectContaining({slot:"AURA_GROUND",variantId:variants.auraGround,assetKey:"pinoria/ward/wardrobe-aura-ground.png"}),
+      expect.objectContaining({slot:"PATH_MARK",variantId:variants.pathMark,assetKey:"pinoria/ward/wardrobe-path-mark.png"})
+    ]));
     const rows=(await db.prepare(`SELECT slot,variant_id FROM pinoria_character_loadout_slots WHERE character_id=? ORDER BY slot`).bind(applied.characterId).all<{slot:string;variant_id:string}>()).results;
     expect(rows).toHaveLength(8);expect(Object.fromEntries(rows.map(row=>[row.slot,row.variant_id]))).toEqual(selected);
     const columns=(await db.prepare(`PRAGMA table_info(pinoria_character_loadouts)`).all<{name:string}>()).results.map(row=>row.name);
