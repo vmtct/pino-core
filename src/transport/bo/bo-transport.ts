@@ -13,6 +13,7 @@ import { dispatchLearnerDeliveryControlPlane } from "./learner-delivery-control-
 import { dispatchLearningSyllabusTransport } from "./learning-syllabus-transport";
 import { dispatchStaffOnboardingTransport } from "./staff-onboarding-transport";
 import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
+import { dispatchPinoriaEffectCatalogTransport } from "./pinoria-effect-catalog-transport";
 import { dispatchPinoriaWardCatalogTransport } from "./pinoria-ward-catalog-transport";
 import { dispatchPinoriaWardSetTransport } from "./pinoria-ward-set-transport";
 import { dispatchPinoriaWardLearnerTransport } from "./pinoria-ward-learner-transport";
@@ -91,6 +92,8 @@ async function executeBoWithPrincipal(
     if(syllabus)return{status:syllabus.status,body:syllabus.body,requestId:context.requestId};
     const practice=await dispatchPianoPracticeTransport(env,actorContext,access,principal,request);
     if(practice)return{status:practice.status,body:practice.body,requestId:context.requestId};
+    const effectCatalog=await dispatchPinoriaEffectCatalogTransport(access,principal,request);
+    if(effectCatalog)return{status:effectCatalog.status,body:effectCatalog.body,requestId:context.requestId};
     const wardCatalog=await dispatchPinoriaWardCatalogTransport(env,actorContext,access,principal,request);
     if(wardCatalog)return{status:wardCatalog.status,body:wardCatalog.body,requestId:context.requestId};
     const webCms=await dispatchWebCmsTransport(env,actorContext,access,principal,request);
