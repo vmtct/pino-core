@@ -44,8 +44,10 @@ export class PinoriaHouseService{
     const eventId=createCanonicalId<"pinoria_house_event">(),visits=new StudentVisitService(this.db,this.clock),visit=await visits.checkInStudent(context,{studentProfileId:input.studentProfileId,centerId:input.centerId,checkedInAt:input.checkedInAt,recordedByUserId:input.actorUserId,reason:"PINO Arrival Desk",additionalStatements:({visitId,checkedInAt,committedAt})=>[
       ...(newCharacter?[this.db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,pinoria_self_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,1)`).bind(newCharacter.id,input.studentProfileId,pinoriaSelf.id,newCharacter.preset.id,newCharacter.preset.config_json,committedAt,committedAt),new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_CHARACTER_PROVISIONED","pinoria_character",newCharacter.id,{studentProfileId:input.studentProfileId,personId:person.id,pinoriaSelfId:pinoriaSelf.id,presetId:newCharacter.preset.id},{type:"user",id:input.actorUserId},committedAt))]:[]),
       ...(linkExistingCharacter?[this.db.prepare(`UPDATE pinoria_characters SET pinoria_self_id=?,updated_at=?,version=version+1 WHERE id=? AND student_profile_id=? AND pinoria_self_id IS NULL`).bind(pinoriaSelf.id,committedAt,character.id,input.studentProfileId),new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_CHARACTER_SELF_LINKED","pinoria_character",parseCanonicalId<"pinoria_character">(character.id),{studentProfileId:input.studentProfileId,personId:person.id,pinoriaSelfId:pinoriaSelf.id},{type:"user",id:input.actorUserId},committedAt))]:[]),
+      this.legacyPresenceBridge(false),
       ...this.houseEventStatements({eventId,centerId:input.centerId,eventType:"ARRIVAL",studentProfileId:input.studentProfileId,visitId,characterId:parseCanonicalId<"pinoria_character">(character.id),occurredAt:checkedInAt,displayName:student.displayName,configJson:character.config_json,createdAt:committedAt},projectionStream),
       ...new PinoriaPresenceService(this.db).learnerTransitionStatements({eventId,eventType:"ARRIVAL",centerId:input.centerId,visitId,pinoriaSelfId:pinoriaSelf.id,occurredAt:checkedInAt,createdAt:committedAt}),
+      this.legacyPresenceBridge(true),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_HOUSE_CHECKED_IN","student_visit",visitId,{studentProfileId:input.studentProfileId,centerId:input.centerId,characterId:character.id,pinoriaSelfId:pinoriaSelf.id},{type:"user",id:input.actorUserId},committedAt)),
       receipt(this.db,"pinoria.house.check-in",input,visitId,{visitId,characterId:character.id},committedAt),
     ]});
@@ -58,8 +60,10 @@ export class PinoriaHouseService{
     const people=new PersonIdentityService(this.db,this.clock),person=await people.ensureForStudent(context,input.studentProfileId),pinoriaSelf=await new PinoriaSelfService(this.db,this.clock).ensureForPerson(context,person.id);
     if(character.pinoria_self_id&&character.pinoria_self_id!==pinoriaSelf.id)conflict("Learner character is linked to another Pinoria Self");
     const projectionStream=await this.projectionStreamAvailable();const eventId=createCanonicalId<"pinoria_house_event">(),visits=new StudentVisitService(this.db,this.clock),visit=await visits.checkOutStudent(context,{studentProfileId:input.studentProfileId,centerId:input.centerId,checkedOutAt:input.checkedOutAt,checkedOutByUserId:input.actorUserId,reason:input.reason,expectedVersion:input.expectedVersion,additionalStatements:({visit,checkedOutAt,committedAt})=>[
+      this.legacyPresenceBridge(false),
       ...this.houseEventStatements({eventId,centerId:input.centerId,eventType:"DEPARTURE",studentProfileId:input.studentProfileId,visitId:visit.id,characterId:parseCanonicalId<"pinoria_character">(character.id),occurredAt:checkedOutAt,displayName:student.displayName,configJson:character.config_json,createdAt:committedAt},projectionStream),
       ...new PinoriaPresenceService(this.db).learnerTransitionStatements({eventId,eventType:"DEPARTURE",centerId:input.centerId,visitId:visit.id,pinoriaSelfId:pinoriaSelf.id,occurredAt:checkedOutAt,createdAt:committedAt}),
+      this.legacyPresenceBridge(true),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"PINORIA_HOUSE_CHECKED_OUT","student_visit",visit.id,{studentProfileId:input.studentProfileId,centerId:input.centerId,characterId:character.id,pinoriaSelfId:pinoriaSelf.id},{type:"user",id:input.actorUserId},committedAt)),
       receipt(this.db,"pinoria.house.check-out",input,visit.id,{visitId:visit.id,characterId:character.id},committedAt),
     ]});return{visit,character:{id:character.id,config:JSON.parse(character.config_json) as CharacterConfig}};
@@ -90,6 +94,7 @@ export class PinoriaHouseService{
     const visibleRows=reconcileIndex<0?rows:rows.slice(0,reconcileIndex),visible=visibleRows.map(row=>projectionEvent(row));
     return{centerId,after,cursor:visibleRows.at(-1)?.sequence??after,events:visible};
   }
+  private legacyPresenceBridge(enabled:boolean){return this.db.prepare(`UPDATE pinoria_presence_legacy_bridge SET enabled=? WHERE singleton=1`).bind(enabled?1:0);}
   private async projectionStreamAvailable(){return Boolean(await this.db.prepare(`SELECT 1 present FROM sqlite_master WHERE type='table' AND name='pinoria_house_projection_stream'`).first<{present:number}>());}
   private houseEventStatements(input:{eventId:CanonicalId<"pinoria_house_event">;centerId:CanonicalId<"center">;eventType:"ARRIVAL"|"DEPARTURE";studentProfileId:CanonicalId<"student_profile">;visitId:CanonicalId<"student_visit">;characterId:CanonicalId<"pinoria_character">;occurredAt:string;displayName:string;configJson:string;createdAt:string},projectionStream:boolean):D1PreparedStatement[]{
     const eventStatement=projectionStream

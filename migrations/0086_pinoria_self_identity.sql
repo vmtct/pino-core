@@ -101,3 +101,29 @@ WHEN NEW.pinoria_self_id IS NOT NULL AND NOT EXISTS (
 BEGIN SELECT RAISE(ABORT,'PINORIA_CHARACTER_SELF_IDENTITY_MISMATCH'); END;
 
 DROP TABLE person_identity_backfill_v0086;
+
+-- Temporary cutover guard: 0086 and 0087 are separate D1 migration transactions.
+-- Keep legacy-created learners identity-complete until 0087 installs the House bridge.
+CREATE TRIGGER person_student_identity_cutover_insert_v0086
+AFTER INSERT ON student_profiles
+WHEN NOT EXISTS (SELECT 1 FROM person_student_profile_links WHERE student_profile_id=NEW.id)
+BEGIN
+  INSERT INTO persons(id,created_at,updated_at,version)
+  VALUES(
+    substr(NEW.id,1,35) || substr('0123456789abcdef',(instr('0123456789abcdef',substr(NEW.id,36,1)) % 16)+1,1),
+    NEW.created_at,NEW.updated_at,1
+  );
+  INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at)
+  VALUES(
+    NEW.id,
+    substr(NEW.id,1,35) || substr('0123456789abcdef',(instr('0123456789abcdef',substr(NEW.id,36,1)) % 16)+1,1),
+    'MIGRATION_STUDENT_COMPAT',
+    NEW.updated_at
+  );
+  INSERT INTO pinoria_selfs(id,person_id,status,created_at,updated_at,version)
+  VALUES(
+    substr(NEW.id,1,35) || substr('0123456789abcdef',((instr('0123456789abcdef',substr(NEW.id,36,1))+1) % 16)+1,1),
+    substr(NEW.id,1,35) || substr('0123456789abcdef',(instr('0123456789abcdef',substr(NEW.id,36,1)) % 16)+1,1),
+    'ACTIVE',NEW.created_at,NEW.updated_at,1
+  );
+END;

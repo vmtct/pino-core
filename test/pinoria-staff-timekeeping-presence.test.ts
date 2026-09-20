@@ -202,6 +202,51 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
 
     // The old learner-only TV feed remains intact until F3 cuts over to unified presence.
     expect((await house.events(centerId, 0, 200)).events.filter((item) => item.studentProfileId === learnerId).map((item) => item.type)).toEqual(["ARRIVAL", "DEPARTURE"]);
+    expect(await db.prepare(`SELECT enabled FROM pinoria_presence_legacy_bridge WHERE singleton=1`).first<{enabled:number}>()).toEqual({enabled:1});
+  });
+
+  it("legacy learner departure reconciles instead of removing a Self with an open Staff source", async () => {
+    const learnerId=createCanonicalId<"student_profile">(),at=now.toISOString();
+    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Legacy Overlap Learner',2011,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId,at,at).run();
+    const house=new PinoriaHouseService(db,()=>now),preset=(await house.listPresets())[0]!;
+    const learner=await house.checkIn(context(),{studentProfileId:learnerId,centerId,presetId:preset.id,checkedInAt:at,actorUserId:userId,...replay("b","c")});
+    const people=new PersonIdentityService(db,()=>now),person=await people.personForStudent(learnerId);
+    expect(person).not.toBeNull();
+    await people.linkStaffToPerson(context(),staffId,person!.id);
+    const staffSession=createCanonicalId<"timekeeping_session">();
+    await db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,NULL,'2026-09-07','OPEN',?,NULL,NULL,?,?)`).bind(staffSession,staffId,centerId,at,at,at).run();
+
+    now=new Date("2026-09-07T01:20:00.000Z");
+    const closedAt=now.toISOString(),departureId=createCanonicalId<"pinoria_house_event">();
+    await db.prepare(`UPDATE student_visits SET checked_out_at=?,checked_out_by_user_id=?,checkout_reason='legacy overlap probe',updated_at=?,version=version+1 WHERE id=?`).bind(closedAt,userId,closedAt,learner.visit.id).run();
+    const character=await db.prepare(`SELECT id FROM pinoria_characters WHERE student_profile_id=?`).bind(learnerId).first<{id:string}>();
+    expect(character).not.toBeNull();
+    await db.prepare(`INSERT INTO pinoria_house_events(id,center_id,event_type,student_profile_id,visit_id,character_id,occurred_at,payload_json,created_at) VALUES(?,?,'DEPARTURE',?,?,?,?,json_object('displayName','Legacy Overlap Learner'),?)`).bind(departureId,centerId,learnerId,learner.visit.id,character!.id,closedAt,closedAt).run();
+
+    expect(await db.prepare(`SELECT id FROM pinoria_presence_events WHERE id=?`).bind(departureId).first()).toBeNull();
+    expect(await db.prepare(`SELECT stream_kind,source_type,source_id FROM pinoria_presence_projection_stream WHERE source_type='STUDENT_VISIT' AND source_id=? AND occurred_at=? ORDER BY sequence DESC LIMIT 1`).bind(learner.visit.id,closedAt).first()).toMatchObject({stream_kind:"RECONCILE_REQUIRED",source_type:"STUDENT_VISIT",source_id:learner.visit.id});
+    const learnerPerson=await new PersonIdentityService(db).personForStudent(learnerId);
+    expect(learnerPerson).not.toBeNull();
+    const identity=await new PinoriaSelfService(db).forPerson(learnerPerson!.id);
+    expect(identity).not.toBeNull();
+    const retained=(await new PinoriaPresenceService(db).snapshot(centerId)).actors.find((actor)=>actor.pinoriaSelfId===identity!.id);
+    expect(retained?.sources.some((source)=>source.sourceType==="TIMEKEEPING_SESSION"&&source.sourceId===staffSession)).toBe(true);
+  });
+
+  it("provisions identity and mirrors a post-migration legacy House-only learner write", async () => {
+    const learnerId=createCanonicalId<"student_profile">(),characterId=createCanonicalId<"pinoria_character">(),visitId=createCanonicalId<"student_visit">(),eventId=createCanonicalId<"pinoria_house_event">(),at=now.toISOString();
+    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Legacy Bridge Learner',2012,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId,at,at).run();
+    expect(await db.prepare(`SELECT person_id FROM person_student_profile_links WHERE student_profile_id=?`).bind(learnerId).first()).toBeNull();
+    const preset=await db.prepare(`SELECT id,config_json FROM pinoria_character_presets WHERE status='ACTIVE' ORDER BY sort_order,id LIMIT 1`).first<{id:string;config_json:string}>();
+    expect(preset).not.toBeNull();
+    await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,pinoria_self_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,NULL,?,?,?,?,1)`).bind(characterId,learnerId,preset!.id,preset!.config_json,at,at).run();
+    await db.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,recorded_by_user_id,check_in_reason,created_at,updated_at,version) VALUES(?,?,?,?,?,'legacy runtime bridge probe',?,?,1)`).bind(visitId,learnerId,centerId,at,userId,at,at).run();
+    await db.prepare(`INSERT INTO pinoria_house_events(id,center_id,event_type,student_profile_id,visit_id,character_id,occurred_at,payload_json,created_at) VALUES(?,?,'ARRIVAL',?,?,?,?,json_object('displayName','Legacy Bridge Learner'),?)`).bind(eventId,centerId,learnerId,visitId,characterId,at,at).run();
+    const identity=await db.prepare(`SELECT l.person_id,ps.id pinoria_self_id FROM person_student_profile_links l JOIN pinoria_selfs ps ON ps.person_id=l.person_id WHERE l.student_profile_id=?`).bind(learnerId).first<{person_id:string;pinoria_self_id:string}>();
+    expect(identity).not.toBeNull();
+    expect(await db.prepare(`SELECT actor_type,source_type,source_id,pinoria_self_id FROM pinoria_presence_events WHERE id=?`).bind(eventId).first()).toMatchObject({actor_type:"LEARNER",source_type:"STUDENT_VISIT",source_id:visitId,pinoria_self_id:identity!.pinoria_self_id});
+    expect(await db.prepare(`SELECT stream_kind,presence_event_id FROM pinoria_presence_projection_stream WHERE presence_event_id=?`).bind(eventId).first()).toMatchObject({stream_kind:"PRESENCE_EVENT",presence_event_id:eventId});
+    expect(await db.prepare(`SELECT enabled FROM pinoria_presence_legacy_bridge WHERE singleton=1`).first<{enabled:number}>()).toEqual({enabled:1});
   });
 });
 
