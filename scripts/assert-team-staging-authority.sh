@@ -20,5 +20,5 @@ terminal="$(jq -c --arg run "$run_id" '[.[][] | select(.user.login=="github-acti
 terminal_body="$(jq -r '.body // ""' <<<"$terminal")"
 auth_hash="$(sed -nE 's/^[[:space:]]*Authorization body hash:[[:space:]]*([0-9a-f]{64})[[:space:]]*$/\1/p' <<<"$terminal_body")"
 [[ "$auth_hash" =~ ^[0-9a-f]{64}$ ]] || { echo "Team staging receipt lacks exact authorization body hash" >&2; exit 1; }
-live_body="$(jq -r '.body // ""' <<<"$issue")"
-[ "$(printf '%s' "$live_body" | sha256sum | cut -d' ' -f1)" = "$auth_hash" ] || { echo "Team staging authorization body changed after PASS" >&2; exit 1; }
+live_hash="$(jq -j '.body // ""' <<<"$issue" | sha256sum | cut -d' ' -f1)"
+[ "$live_hash" = "$auth_hash" ] || { echo "Team staging authorization body changed after PASS" >&2; exit 1; }
