@@ -16,6 +16,8 @@ assert.match(fixtureWorkflow,/RUN_DELIVERY_SYLLABUS_STAGING_FIXTURE/);
 assert.match(fixtureWorkflow,/CLOUDFLARE_D1_STAGING_WRITE_TOKEN/);
 assert.match(fixtureWorkflow,/npx tsx ops\/delivery-syllabus-staging-fixture\.ts/);
 assert.match(e2eWorkflow,/RUN_DELIVERY_SYLLABUS_CROSS_RUNTIME_STAGING_E2E/);
+assert.match(e2eWorkflow,/Fixture workflow job did not execute successfully/);
+assert.match(e2eWorkflow,/Newer published version V2/);
 assert.match(e2eWorkflow,/delivery-syllabus-staging-probe@pino\.invalid/);
 assert.match(e2eWorkflow,/learningSyllabusVersionId/);
 assert.match(e2eWorkflow,/Staging exact V1/);
