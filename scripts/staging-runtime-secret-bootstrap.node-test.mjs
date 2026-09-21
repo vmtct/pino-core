@@ -182,8 +182,9 @@ test("Founder recovery operator is exact-main, staging-only, one-shot, and prove
   assert.match(text, /ACCESS_FOUNDER_PASSWORD_RECOVERED/);
   assert.match(text, /Prove governed recovery credential already canonical/);
   assert.match(text, /already_canonical=true/);
-  assert.match(text, /Promote exact reviewed canonical credential base/);
-  assert.match(text, /canonical recovery-base promotion/);
+  assert.match(text, /Verify already-canonical serving version needs no recovery mutation/);
+  assert.match(text, /Already-canonical serving version unexpectedly contains recovery bindings/);
+  assert.match(text, /Core main drifted during already-canonical recovery no-op/);
   assert.match(text, /steps\.canonical_clean\.outputs\.clean_version/);
   assert.match(text, /Recovery mode: \${mode}/);
   assert.match(text, /credential already canonical; no recovery mutation required/);
@@ -192,6 +193,9 @@ test("Founder recovery operator is exact-main, staging-only, one-shot, and prove
   assert.match(text, /versions view .*clean_version.*--env staging --json/);
   assert.match(text, /Recovery bindings still present after cleanup/);
   assert.match(text, /old_version/);
+  assert.match(text, /Core main drifted after Founder recovery-required decision and before recovery mutation/);
+  assert.ok(text.indexOf("Core main drifted after Founder recovery-required decision and before recovery mutation") < text.indexOf("WRANGLER_OUTPUT_FILE_PATH=\"$upload\" npx wrangler versions upload"));
+  assert.ok(text.indexOf("already_canonical=false") < text.indexOf("Core main drifted after Founder recovery-required decision and before recovery mutation"));
   assert.match(text, /versions upload --env staging.*Founder recovery base/);
   assert.match(text, /Staging latest version drifted after exact reviewed recovery-base upload/);
   assert.match(text, /Staging latest version drifted before recovery cleanup/);
