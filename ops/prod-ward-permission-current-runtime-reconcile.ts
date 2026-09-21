@@ -67,7 +67,7 @@ function broadReceiptPredicate(action:string):string{
       AND environment='production'
       AND json_valid(payload_json)=1
       AND EXISTS (
-        SELECT 1 FROM json_each(payload_json) AS repair_key_entry
+        SELECT 1 FROM json_tree(payload_json) AS repair_key_entry
         WHERE repair_key_entry.key='repairKey'
           AND repair_key_entry.type='text'
           AND repair_key_entry.value=${literal(REPAIR_KEY)}

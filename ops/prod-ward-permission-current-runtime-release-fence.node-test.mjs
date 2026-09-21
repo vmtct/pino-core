@@ -169,6 +169,17 @@ test("release fence blocks duplicate-repairKey receipts even beside one canonica
   assert.equal(state,"BLOCKED");
 });
 
+test("release fence blocks nested or array repairKey receipts beside one canonical completed pair",()=>{
+  const db=exactCompletedDb();
+  insertReceipt(db,"00000000-0000-7000-8000-000000000311",INTENT_ACTION,JSON.stringify({meta:{repairKey:REPAIR_KEY}}));
+  insertReceipt(db,"00000000-0000-7000-8000-000000000312",AUDIT_ACTION,JSON.stringify([{repairKey:REPAIR_KEY}]));
+  const {row,state}=fenceState(db);
+  assert.equal(row.intent_total_count,2);
+  assert.equal(row.audit_total_count,2);
+  assert.equal(row.complete_pair_count,1);
+  assert.equal(state,"BLOCKED");
+});
+
 test("release fence blocks canonical permission-row shape drift",()=>{
   const db=exactCompletedDb();
   assert.equal(fenceState(db).state,"SAFE");
