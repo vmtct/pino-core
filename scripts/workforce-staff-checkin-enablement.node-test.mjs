@@ -1,0 +1,37 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+
+const fixture = readFileSync(new URL("../ops/workforce-staff-checkin-staging-fixture.ts", import.meta.url), "utf8");
+const workflow = readFileSync(new URL("../.github/workflows/workforce-staff-checkin-cross-runtime-staging-e2e.yml", import.meta.url), "utf8");
+
+test("staff check-in fixture owns identity, policy, and active assignment setup", () => {
+  assert.match(fixture, /StaffPinoriaIdentityService/);
+  assert.match(fixture, /resolveOrCreate\(context, actor\.staffMemberId\)/);
+  assert.match(fixture, /FIXTURE_SOURCE_SCOPE = "WFM_STAFF_CHECKIN_V1"/);
+  assert.match(fixture, /WORKFORCE_TIMEKEEPING_POLICY/);
+  assert.match(fixture, /INSERT INTO workforce_shift_assignments/);
+  assert.doesNotMatch(fixture, /password_hash|password_salt/);
+  assert.doesNotMatch(fixture, /DELETE FROM workforce_unscheduled_checkin_requests/);
+});
+
+test("dedicated GJ runner proves timekeeping and unified Staff presence", () => {
+  assert.match(workflow, /GJ-WFM-STAFF-CHECKIN-01/);
+  assert.match(workflow, /\/api\/workforce\/timekeeping\/check-in/);
+  assert.match(workflow, /\/api\/pinoria-tv\/snapshot/);
+  assert.match(workflow, /TIMEKEEPING_SESSION/);
+  assert.match(workflow, /actorType=="STAFF"/);
+  assert.match(workflow, /\/api\/workforce\/timekeeping\/check-out/);
+  assert.match(workflow, /open session belongs to another Center/);
+  assert.match(workflow, /assert-wfm-staff-checkin-cross-runtime-staging-authority\.sh/);
+  assert.match(workflow, /assert_safe_window/);
+  assert.match(workflow, /checkin_replay/);
+  assert.match(workflow, /checkout_replay/);
+  assert.match(workflow, /PINO_STAGING_STAFF_EMAIL: \$\{\{ secrets\.PINO_STAGING_STAFF_EMAIL \}\}/);
+  assert.match(workflow, /\[ "\$checkin_code" = "201" \]/);
+  assert.match(workflow, /\[ "\$checkin_replay_code" = "201" \]/);
+  assert.match(workflow, /\[ "\$checkout_code" = "201" \]/);
+  assert.match(workflow, /\[ "\$checkout_replay_code" = "201" \]/);
+  assert.doesNotMatch(workflow, /workforce-exception-staging-probe@pino\.invalid/);
+  assert.doesNotMatch(workflow, /check-in-exceptions/);
+});
