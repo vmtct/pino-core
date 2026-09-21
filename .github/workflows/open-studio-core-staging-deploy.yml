@@ -241,14 +241,15 @@ jobs:
             receipt_version="$(jq -r --arg tag "$center_tag" '[.[] | select(.annotations["workers/tag"] == $tag)] | sort_by(.metadata.created_on) | last | .id // empty' <<<"$versions")"
             [ -n "$receipt_version" ] && [ "$latest_version" = "$receipt_version" ] || { echo "Latest staging version does not match Center-secret receipt chain" >&2; exit 1; }
           else
-            [ "$latest_version" = "${{ steps.gate.outputs.founder_version }}" ] || { echo "Latest staging version drifted after Founder/Center receipt chain" >&2; exit 1; }
+            receipt_version="${{ steps.gate.outputs.founder_version }}"
+            [ -n "$receipt_version" ] && [ "$old_version" = "$receipt_version" ] || { echo "Active staging version does not match Founder/Center receipt chain" >&2; exit 1; }
           fi
-          latest_details="$(npx wrangler versions view "$latest_version" --env staging --json)"
+          receipt_details="$(npx wrangler versions view "$receipt_version" --env staging --json)"
           [[ "${PINO_STAGING_FOUNDER_EMAIL:-}" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "Governed staging Founder email source unavailable or invalid" >&2; exit 1; }
           [ "${#PINO_STAGING_FOUNDER_PASSWORD}" -ge 10 ] && [ "${#PINO_STAGING_FOUNDER_PASSWORD}" -le 128 ] || { echo "Governed staging Founder password custody unavailable or invalid" >&2; exit 1; }
           [ -n "${CENTER_AGENT_SOURCE:-}" ] || { echo "Governed staging Center-agent source unavailable" >&2; exit 1; }
           for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN; do
-            jq -e --arg b "$binding" '[.resources.bindings[]?.name] | index($b) != null' <<<"$latest_details" >/dev/null || { echo "Missing staging binding on exact receipt-chain version: $binding" >&2; exit 1; }
+            jq -e --arg b "$binding" '[.resources.bindings[]?.name] | index($b) != null' <<<"$receipt_details" >/dev/null || { echo "Missing staging binding on exact receipt-chain version: $binding" >&2; exit 1; }
           done
           domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")"
           jq -e --arg s "$CORE_STAGING_WORKER" '[.result[]? | select(.service == $s)] | length == 0' <<<"$domains" >/dev/null || { echo "Staging Core unexpectedly owns a custom domain" >&2; exit 1; }
@@ -277,6 +278,7 @@ jobs:
           echo "old_deployment_id=$old_deployment_id" >> "$GITHUB_OUTPUT"
           echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
           echo "latest_version=$latest_version" >> "$GITHUB_OUTPUT"
+          echo "receipt_version=$receipt_version" >> "$GITHUB_OUTPUT"
           echo "center_id=$center_id" >> "$GITHUB_OUTPUT"
       - name: Upload and promote exact staging Core version
         id: deploy
