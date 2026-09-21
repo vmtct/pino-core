@@ -29,7 +29,7 @@ describe("production Ward current-runtime metadata reconcile",()=>{
     await env.DB.prepare("UPDATE access_permissions SET description=? WHERE permission_key='pinoria.wardrobe.view'")
       .bind(STALE_DESCRIPTION).run();
     expect(await state(SHA_A)).toBe("READY");
-    expect(await releaseFenceState()).toBe("SAFE");
+    expect(await releaseFenceState()).toBe("BLOCKED");
 
     const intent=await env.DB.prepare(intentPayload("2026-09-20T16:15:00.000Z",SHA_A,VERSION).sql).run();
     expect(Number(intent.meta.changes)).toBe(1);

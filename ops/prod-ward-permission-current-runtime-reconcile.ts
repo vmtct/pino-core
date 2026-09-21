@@ -22,7 +22,7 @@ export interface Metrics {
   audit_exact_count: number;
 }
 
-export interface ReleaseFenceMetrics { intent_total_count:number; audit_total_count:number; complete_pair_count:number; }
+export interface ReleaseFenceMetrics { permission_row_count:number; permission_shape_match_count:number; intent_total_count:number; audit_total_count:number; complete_pair_count:number; }
 
 export type RepairState = "READY" | "READY_INTENT" | "AUDIT_PENDING" | "ALREADY_CURRENT" | "COMPLETE" | "BLOCKED";
 
@@ -98,6 +98,16 @@ SELECT
 export function releaseFencePayload(): { sql: string } {
   return { sql: `
 SELECT
+  (SELECT COUNT(*) FROM access_permissions WHERE permission_key=${literal(PERMISSION_KEY)}) permission_row_count,
+  (SELECT COUNT(*) FROM access_permissions
+    WHERE permission_key=${literal(PERMISSION_KEY)}
+      AND description=${literal(CURRENT_DESCRIPTION)}
+      AND domain=${literal(EXPECTED_DOMAIN)}
+      AND display_label=${literal(EXPECTED_LABEL)}
+      AND access_kind=${literal(EXPECTED_ACCESS_KIND)}
+      AND surface_applicability=${literal(EXPECTED_SURFACE)}
+      AND allowed_scopes_json=${literal(EXPECTED_SCOPES_JSON)}
+      AND contextual_policy IS NULL) permission_shape_match_count,
   (SELECT COUNT(*) FROM audit_events WHERE ${broadReceiptPredicate(INTENT_ACTION)}) intent_total_count,
   (SELECT COUNT(*) FROM audit_events WHERE ${broadReceiptPredicate(AUDIT_ACTION)}) audit_total_count,
   (SELECT COUNT(*) FROM audit_events i JOIN audit_events a ON a.subject_id=i.subject_id
@@ -158,6 +168,7 @@ SELECT
 }
 
 export function classifyReleaseFence(metrics:ReleaseFenceMetrics):"SAFE"|"BLOCKED"{
+  if(metrics.permission_row_count!==1 || metrics.permission_shape_match_count!==1)return "BLOCKED";
   if(metrics.intent_total_count===0 && metrics.audit_total_count===0 && metrics.complete_pair_count===0)return "SAFE";
   if(metrics.intent_total_count===1 && metrics.audit_total_count===1 && metrics.complete_pair_count===1)return "SAFE";
   return "BLOCKED";

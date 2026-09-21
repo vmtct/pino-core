@@ -176,6 +176,27 @@ test("release fence blocks canonical permission-row shape drift",()=>{
   assert.equal(fenceState(db).state,"BLOCKED");
 });
 
+test("release fence blocks zero-receipt permission-row absence or shape drift",()=>{
+  const missing=freshDb();
+  missing.prepare("DELETE FROM access_permissions WHERE permission_key=?").run(PERMISSION_KEY);
+  let result=fenceState(missing);
+  assert.equal(result.row.intent_total_count,0);
+  assert.equal(result.row.audit_total_count,0);
+  assert.equal(result.row.complete_pair_count,0);
+  assert.equal(result.row.permission_row_count,0);
+  assert.equal(result.state,"BLOCKED");
+
+  const drift=freshDb();
+  drift.prepare("UPDATE access_permissions SET display_label='Drifted label' WHERE permission_key=?").run(PERMISSION_KEY);
+  result=fenceState(drift);
+  assert.equal(result.row.intent_total_count,0);
+  assert.equal(result.row.audit_total_count,0);
+  assert.equal(result.row.complete_pair_count,0);
+  assert.equal(result.row.permission_row_count,1);
+  assert.equal(result.row.permission_shape_match_count,0);
+  assert.equal(result.state,"BLOCKED");
+});
+
 test("fixture uses append-only audit semantics",()=>{
   const db=exactCompletedDb();
   assert.throws(()=>db.exec("UPDATE audit_events SET schema_version=2"),/append-only/);
