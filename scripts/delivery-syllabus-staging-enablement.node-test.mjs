@@ -11,6 +11,7 @@ assert.match(fixture,/Staging newer V2/);
 assert.match(fixture,/learning_syllabus_version_id/);
 assert.match(fixture,/0199f001-0000-7000-8000-000000000004/);
 assert.match(fixture,/verifyPersistedFixture/);
+assert.match(fixture,/await db\.batch\(\[\s*db\.prepare\("INSERT INTO learning_syllabus_versions[\s\S]*Staging exact V1[\s\S]*Staging newer V2[\s\S]*\]\);/);
 assert.match(fixtureWorkflow,/RUN_DELIVERY_SYLLABUS_STAGING_FIXTURE/);
 assert.match(fixtureWorkflow,/CLOUDFLARE_D1_STAGING_WRITE_TOKEN/);
 assert.match(fixtureWorkflow,/npx tsx ops\/delivery-syllabus-staging-fixture\.ts/);

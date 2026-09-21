@@ -159,8 +159,10 @@ async function ensureVersions(founderUserId:string){
   const rows=await db.prepare("SELECT id,syllabus_id,version_number,state,title FROM learning_syllabus_versions WHERE syllabus_id=? ORDER BY version_number").bind(DELIVERY_SYLLABUS_FIXTURE.syllabusId).all<VersionRow>();
   if(!rows.results.length){
     assertSafeMutationWindow(); const at=new Date().toISOString();
-    await db.prepare("INSERT INTO learning_syllabus_versions(id,syllabus_id,version_number,state,title,tags_json,revision,created_by_user_id,created_at,updated_at,published_by_user_id,published_at) VALUES(?,?,1,'PUBLISHED','Staging exact V1','[]',1,?,?,?,?,?)").bind(DELIVERY_SYLLABUS_FIXTURE.v1Id,DELIVERY_SYLLABUS_FIXTURE.syllabusId,founderUserId,at,at,founderUserId,at).run();
-    await db.prepare("INSERT INTO learning_syllabus_versions(id,syllabus_id,version_number,state,title,tags_json,revision,created_by_user_id,created_at,updated_at,published_by_user_id,published_at) VALUES(?,?,2,'PUBLISHED','Staging newer V2','[]',1,?,?,?,?,?)").bind(DELIVERY_SYLLABUS_FIXTURE.v2Id,DELIVERY_SYLLABUS_FIXTURE.syllabusId,founderUserId,at,at,founderUserId,at).run();
+    await db.batch([
+      db.prepare("INSERT INTO learning_syllabus_versions(id,syllabus_id,version_number,state,title,tags_json,revision,created_by_user_id,created_at,updated_at,published_by_user_id,published_at) VALUES(?,?,1,'PUBLISHED','Staging exact V1','[]',1,?,?,?,?,?)").bind(DELIVERY_SYLLABUS_FIXTURE.v1Id,DELIVERY_SYLLABUS_FIXTURE.syllabusId,founderUserId,at,at,founderUserId,at),
+      db.prepare("INSERT INTO learning_syllabus_versions(id,syllabus_id,version_number,state,title,tags_json,revision,created_by_user_id,created_at,updated_at,published_by_user_id,published_at) VALUES(?,?,2,'PUBLISHED','Staging newer V2','[]',1,?,?,?,?,?)").bind(DELIVERY_SYLLABUS_FIXTURE.v2Id,DELIVERY_SYLLABUS_FIXTURE.syllabusId,founderUserId,at,at,founderUserId,at),
+    ]);
     return;
   }
   assert(rows.results.length===2,"STAGING_DELIVERY_VERSION_COUNT_DRIFT");
