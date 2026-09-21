@@ -233,6 +233,8 @@ test("production issue workflows serialize only eligible jobs", () => {
     week36ReconciliationWorkflowPath,
     ".github/workflows/prod-workforce-schema-0046-0059.yml",
     productionSecretBootstrapWorkflowPath,
+    ".github/workflows/prod-founder-cloudflare-identity-reconcile.yml",
+    ".github/workflows/prod-ward-permission-current-runtime-reconcile.yml",
     ".github/workflows/wfm-onb-core-production-candidate-release.yml",
   ];
   for (const path of issueWorkflowPaths) {
