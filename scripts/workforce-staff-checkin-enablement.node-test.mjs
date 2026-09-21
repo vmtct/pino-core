@@ -37,6 +37,11 @@ test("dedicated GJ runner proves timekeeping and unified Staff presence", () => 
   assert.match(workflow, /checkin_replay/);
   assert.match(workflow, /checkout_replay/);
   assert.match(workflow, /PINO_STAGING_STAFF_EMAIL: workforce-staff-checkin-staging-probe@pino\.invalid/);
+  const loginPayloadIndex = workflow.indexOf("login_payload=");
+  const loginRevalidateIndex = workflow.indexOf("\n          revalidate\n", loginPayloadIndex);
+  const loginPostIndex = workflow.indexOf("login_code=", loginPayloadIndex);
+  assert(loginPayloadIndex >= 0 && loginRevalidateIndex > loginPayloadIndex && loginPostIndex > loginRevalidateIndex,
+    "live issue/staging authority must revalidate before Staff login POST");
   assert.match(workflow, /\[ "\$checkin_code" = "201" \]/);
   assert.match(workflow, /\[ "\$checkin_replay_code" = "201" \]/);
   assert.match(workflow, /\[ "\$checkout_code" = "201" \]/);

@@ -174,6 +174,7 @@ jobs:
           trap 'rm -f "$cookie" "$RUNNER_TEMP"/wfm-staff-checkin-*.json' EXIT
           login_body="$RUNNER_TEMP/wfm-staff-checkin-login.json"
           login_payload="$(jq -n --arg email "$PINO_STAGING_STAFF_EMAIL" --arg password "$PINO_STAGING_STAFF_PASSWORD" '{email:$email,password:$password}')"
+          revalidate
           login_code="$(curl -sS -o "$login_body" -w '%{http_code}' -c "$cookie" -X POST "${TEAM_STAGING_URL}/api/staff-auth/login" -H 'content-type: application/json' --data "$login_payload")"
           [ "$login_code" = "200" ] || { echo "Dedicated Staff Check-In fixture login failed" >&2; exit 1; }
           jq -e '.data.userId and .data.staffMemberId and .data.email' "$login_body" >/dev/null || { echo "Dedicated fixture login response invalid" >&2; exit 1; }
