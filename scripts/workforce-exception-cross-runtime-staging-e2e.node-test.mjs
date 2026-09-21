@@ -10,8 +10,8 @@ test("Core owns WFM exception cross-runtime credential custody and exact mutatio
   assert.match(workflow, /PINO_STAGING_STAFF_PASSWORD: \$\{\{ secrets\.PINO_STAGING_STAFF_PASSWORD \}\}/);
   assert.match(workflow, /PINO_STAGING_STAFF_EMAIL: workforce-exception-staging-probe@pino\.invalid/);
   assert.doesNotMatch(workflow, /gh secret set|actions\/secrets|sealed_value/);
-  assert.match(workflow, /group: pino-core-staging-worker-mutation/);
-  assert.match(fixture, /group: pino-core-staging-worker-mutation/);
+  assert.match(workflow, /github\.event\.issue\.title == '\[GPT\] Workforce exception cross-runtime staging E2E' && 'pino-core-staging-worker-mutation' \|\| format\('\{0\}-\{1\}', github\.workflow, github\.run_id\)/);
+  assert.match(fixture, /github\.event\.issue\.title == '\[GPT\] Workforce exception staging fixture' && 'pino-core-staging-worker-mutation' \|\| format\('\{0\}-\{1\}', github\.workflow, github\.run_id\)/);
   assert.match(workflow, /TEAM_STAGING_RUN_ID:/);
   assert.match(workflow, /RUN_WORKFORCE_EXCEPTION_CROSS_RUNTIME_STAGING_E2E/);
   assert.match(workflow, /bash scripts\/assert-team-staging-authority\.sh "\$TEAM_STAGING_RUN_ID" "\$TEAM_SHA"/);
