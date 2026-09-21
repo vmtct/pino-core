@@ -9,6 +9,7 @@ import { PolicyService } from "../src/modules/policy-center/application/policy-s
 import { WORKFORCE_TIMEKEEPING_POLICY } from "../src/modules/workforce/domain/policy";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
+import { assertDedicatedActorAuthorityIsolated } from "./workforce-staff-checkin-staging-guards";
 
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
 interface CredentialMaterialRow {
@@ -82,6 +83,7 @@ const roleId = await ensureRole(db, founder.userId);
 const access = new AccessService(db);
 const actor = await ensureDedicatedActor(db, founder.userId);
 await ensureActorAuthority(db, access, founder, actor.userId, roleId, centerId);
+await reconcileDedicatedActorCredentialMaterial(db, actor);
 const identity = await new StaffPinoriaIdentityService(db).resolveOrCreate(context, actor.staffMemberId);
 await ensureTimekeepingPolicy(db, access, founder, centerId);
 const runtime = await ensureRuntimeState(db, founder.userId, actor.staffMemberId, centerId);
@@ -189,7 +191,7 @@ async function ensureRole(db: D1Database, founderUserId: CanonicalId<"access_use
 async function ensureDedicatedActor(
   db: D1Database,
   founderUserId: CanonicalId<"access_user">,
-): Promise<{ userId: CanonicalId<"access_user">; staffMemberId: CanonicalId<"staff_member"> }> {
+): Promise<{ userId: CanonicalId<"access_user">; staffMemberId: CanonicalId<"staff_member">; source: CredentialMaterialRow; materialDrift: boolean }> {
   assert(SOURCE_EMAIL !== WFM_STAFF_CHECKIN_EMAIL, "STAGING_STAFF_CHECKIN_SOURCE_TARGET_ALIAS");
   const source = await db.prepare(`SELECT user_id,password_hash,password_salt,kdf,iterations,pepper_version FROM access_staff_password_credentials WHERE login_identifier=?`)
     .bind(SOURCE_EMAIL).first<CredentialMaterialRow>();
@@ -232,15 +234,7 @@ async function ensureDedicatedActor(
   const userId = parseCanonicalId<"access_user">(target.user_id);
   const staffMemberId = parseCanonicalId<"staff_member">(target.staff_member_id);
   const materialDrift = target.password_hash !== source.password_hash || target.password_salt !== source.password_salt || target.kdf !== source.kdf || target.iterations !== source.iterations || target.pepper_version !== source.pepper_version;
-  if (materialDrift) {
-    const at = new Date().toISOString();
-    assertSafeMutationWindow();
-    await db.batch([
-      db.prepare(`UPDATE access_staff_password_credentials SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=?,failed_attempt_count=0,locked_until=NULL,updated_at=?,version=version+1 WHERE user_id=?`).bind(source.password_hash, source.password_salt, source.kdf, source.iterations, source.pepper_version, at, userId),
-      db.prepare(`UPDATE access_staff_sessions SET revoked_at=?,revocation_reason='staging credential material reconciled',version=version+1 WHERE user_id=? AND revoked_at IS NULL`).bind(at, userId),
-    ]);
-  }
-  return { userId, staffMemberId };
+  return { userId, staffMemberId, source, materialDrift };
 }
 
 async function ensureActorAuthority(
@@ -249,14 +243,32 @@ async function ensureActorAuthority(
 ) {
   const active = await db.prepare(`SELECT id,role_id,scope_type,scope_id FROM access_role_assignments WHERE user_id=? AND status='active' ORDER BY created_at,id`)
     .bind(userId).all<RoleAssignmentRow>();
+  assertDedicatedActorAuthorityIsolated(active.results, roleId, centerId);
   const exact = active.results.filter(row => row.role_id === roleId && row.scope_type === "CENTER" && row.scope_id === centerId);
-  const drift = active.results.filter(row => row.role_id !== roleId || row.scope_type !== "CENTER" || row.scope_id !== centerId);
-  assert(drift.length === 0, "STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_AUTHORITY_DRIFT");
-  assert(exact.length <= 1, "STAGING_STAFF_CHECKIN_ROLE_ASSIGNMENT_AMBIGUOUS");
   if (!exact.length) {
     assertSafeMutationWindow();
     await access.assignRole(context, founder, { userId, roleId, scopeType: "CENTER", scopeId: centerId });
   }
+}
+
+async function reconcileDedicatedActorCredentialMaterial(
+  db: D1Database,
+  actor: {
+    userId: CanonicalId<"access_user">;
+    staffMemberId: CanonicalId<"staff_member">;
+    source: CredentialMaterialRow;
+    materialDrift: boolean;
+  },
+) {
+  if (!actor.materialDrift) return;
+  const at = new Date().toISOString();
+  assertSafeMutationWindow();
+  await db.batch([
+    db.prepare(`UPDATE access_staff_password_credentials SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=?,failed_attempt_count=0,locked_until=NULL,updated_at=?,version=version+1 WHERE user_id=?`)
+      .bind(actor.source.password_hash, actor.source.password_salt, actor.source.kdf, actor.source.iterations, actor.source.pepper_version, at, actor.userId),
+    db.prepare(`UPDATE access_staff_sessions SET revoked_at=?,revocation_reason='staging credential material reconciled',version=version+1 WHERE user_id=? AND revoked_at IS NULL`)
+      .bind(at, actor.userId),
+  ]);
 }
 
 async function ensureTimekeepingPolicy(

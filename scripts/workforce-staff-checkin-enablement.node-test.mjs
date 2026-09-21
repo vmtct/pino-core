@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 
 const fixture = readFileSync(new URL("../ops/workforce-staff-checkin-staging-fixture.ts", import.meta.url), "utf8");
+const guards = readFileSync(new URL("../ops/workforce-staff-checkin-staging-guards.ts", import.meta.url), "utf8");
 const workflow = readFileSync(new URL("../.github/workflows/workforce-staff-checkin-cross-runtime-staging-e2e.yml", import.meta.url), "utf8");
 
 test("staff check-in fixture owns identity, policy, and active assignment setup", () => {
@@ -14,7 +15,10 @@ test("staff check-in fixture owns identity, policy, and active assignment setup"
   assert.match(fixture, /WFM_STAFF_CHECKIN_EMAIL = "workforce-staff-checkin-staging-probe@pino\.invalid"/);
   assert.match(fixture, /STAGING_STAFF_CHECKIN_DEDICATED_USER_OWNERSHIP_DRIFT/);
   assert.match(fixture, /STAGING_STAFF_CHECKIN_DEDICATED_STAFF_OWNERSHIP_DRIFT/);
-  assert.match(fixture, /STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_AUTHORITY_DRIFT/);
+  assert.match(guards, /STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_AUTHORITY_DRIFT/);
+  const authorityIndex = fixture.indexOf("await ensureActorAuthority");
+  const credentialIndex = fixture.indexOf("await reconcileDedicatedActorCredentialMaterial");
+  assert(authorityIndex >= 0 && credentialIndex > authorityIndex, "credential reconciliation must follow authority isolation");
   assert.match(fixture, /stored_state === "DRAFT"/);
   assert.match(fixture, /policy-publish-v1/);
   assert.doesNotMatch(fixture, /DELETE FROM workforce_unscheduled_checkin_requests/);
