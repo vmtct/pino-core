@@ -204,6 +204,22 @@ test("Founder recovery operator is exact-main, staging-only, one-shot, and prove
   assert.doesNotMatch(text, /--env production/);
 });
 
+test("Core staging deploy ALREADY_PRESENT binds the active clean Founder version and ignores superseded unpromoted latest uploads", async () => {
+  const workflow = await readFile(".github/workflows/open-studio-core-staging-deploy.yml", "utf8");
+  const start = workflow.indexOf("- name: Verify staging runtime perimeter");
+  const end = workflow.indexOf("\n      - name: Upload and promote exact staging Core version", start);
+  const preflight = workflow.slice(start, end);
+  assert.match(preflight, /if \[ "\$\{\{ steps\.gate\.outputs\.center_state \}\}" = "CREATED" \]; then/);
+  assert.match(preflight, /Latest staging version does not match Center-secret receipt chain/);
+  assert.match(preflight, /receipt_version="\$\{\{ steps\.gate\.outputs\.founder_version \}\}"/);
+  assert.match(preflight, /\[ -n "\$receipt_version" \] && \[ "\$old_version" = "\$receipt_version" \]/);
+  assert.match(preflight, /Active staging version does not match Founder\/Center receipt chain/);
+  assert.doesNotMatch(preflight, /\[ "\$latest_version" = "\$\{\{ steps\.gate\.outputs\.founder_version \}\}" \]/);
+  assert.match(preflight, /receipt_details="\$\(npx wrangler versions view "\$receipt_version" --env staging --json\)"/);
+  assert.match(preflight, /<<<"\$receipt_details"/);
+  assert.match(preflight, /echo "receipt_version=\$receipt_version" >> "\$GITHUB_OUTPUT"/);
+});
+
 test("runbook defines retrievable Founder custody and bounded recovery proof", async () => {
   const text = await readFile("docs/staging-integration-runbook.md", "utf8");
   assert.match(text, /authorized external custody/);
@@ -266,7 +282,7 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /Newest trusted runtime-secret bootstrap receipt is not PASS/);
   assert.match(workflow, /Runtime-secret PASS must be later than Founder bootstrap PASS/);
   assert.match(workflow, /staging-runtime-secrets-\$\{CORE_SHA:0:12\}-\$\{\{ steps\.gate\.outputs\.runtime_issue_number \}\}/);
-  assert.match(workflow, /Latest staging version drifted after Founder\/Center receipt chain/);
+  assert.match(workflow, /Active staging version does not match Founder\/Center receipt chain/);
   assert.match(workflow, /CLOUDFLARE_D1_STAGING_READ_TOKEN/);
   assert.match(workflow, /Staging Founder D1 read-only proof failed/);
   assert.match(workflow, /Staging Founder D1 state is not clean for bootstrap receipt/);
