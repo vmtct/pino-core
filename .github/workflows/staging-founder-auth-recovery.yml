@@ -160,7 +160,7 @@ jobs:
           [ -n "$version_id" ] || { echo "Cannot resolve exact reviewed recovery base version" >&2; exit 1; }
           echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
 
-      - name: Verify already-canonical serving version needs no recovery mutation
+      - name: Verify or clean already-canonical serving version
         if: steps.canonical.outputs.already_canonical == 'true'
         id: canonical_clean
         env:
@@ -171,10 +171,51 @@ jobs:
           set -euo pipefail
           version_id="${{ steps.preflight.outputs.old_version }}"
           details="$(npx wrangler versions view "$version_id" --env staging --json)"
-          jq -e '[.resources.bindings[]? | select(.type == "secret_text") | .name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$details" >/dev/null || { echo "Already-canonical serving version unexpectedly contains recovery bindings" >&2; exit 1; }
           current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted during already-canonical recovery no-op" >&2; exit 1; }
-          echo "clean_version=$version_id" >> "$GITHUB_OUTPUT"
+          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted during already-canonical recovery cleanup" >&2; exit 1; }
+          if jq -e '[.resources.bindings[]? | select(.type == "secret_text") | .name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$details" >/dev/null; then
+            echo "clean_version=$version_id" >> "$GITHUB_OUTPUT"
+            echo "serving_changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          upload="$RUNNER_TEMP/founder-recovery-canonical-clean-base.ndjson"
+          rm -f "$upload"
+          WRANGLER_OUTPUT_FILE_PATH="$upload" npx wrangler versions upload --env staging --tag "founder-recovery-canonical-clean-base-${CORE_SHA:0:12}-${ISSUE_NUMBER}" --message "Founder canonical cleanup base ${CORE_SHA}" >/dev/null
+          base_version="$(jq -r 'select(.type == "version-upload") | .version_id // empty' "$upload" | tail -1)"
+          [ -n "$base_version" ] || { echo "Cannot resolve exact reviewed canonical cleanup base version" >&2; exit 1; }
+          versions="$(npx wrangler versions list --env staging --json)"
+          latest="$(jq -r 'sort_by(.created_on) | last | .id // empty' <<<"$versions")"
+          [ "$latest" = "$base_version" ] || { echo "Staging latest version drifted after canonical cleanup base upload" >&2; exit 1; }
+
+          base_details="$(npx wrangler versions view "$base_version" --env staging --json)"
+          if jq -e '[.resources.bindings[]? | select(.type == "secret_text") | .name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$base_details" >/dev/null; then
+            clean_version="$base_version"
+          else
+            first_tag="founder-recovery-canonical-clean-password-${CORE_SHA:0:12}-${ISSUE_NUMBER}"
+            final_tag="founder-recovery-canonical-clean-final-${CORE_SHA:0:12}-${ISSUE_NUMBER}"
+            npx wrangler versions secret delete PINO_FOUNDER_RECOVERY_PASSWORD --env staging --tag "$first_tag" --message "Remove stale one-shot Founder recovery password" >/dev/null
+            versions="$(npx wrangler versions list --env staging --json)"
+            password_clean_version="$(jq -r --arg tag "$first_tag" '[.[] | select(.annotations["workers/tag"] == $tag)] | sort_by(.created_on) | last | .id // empty' <<<"$versions")"
+            latest="$(jq -r 'sort_by(.created_on) | last | .id // empty' <<<"$versions")"
+            [ -n "$password_clean_version" ] && [ "$latest" = "$password_clean_version" ] || { echo "Staging latest version drifted after stale recovery password cleanup" >&2; exit 1; }
+            npx wrangler versions secret delete PINO_FOUNDER_RECOVERY_REF --env staging --tag "$final_tag" --message "Remove stale one-shot Founder recovery ref" >/dev/null
+            versions="$(npx wrangler versions list --env staging --json)"
+            clean_version="$(jq -r --arg tag "$final_tag" '[.[] | select(.annotations["workers/tag"] == $tag)] | sort_by(.created_on) | last | .id // empty' <<<"$versions")"
+            latest="$(jq -r 'sort_by(.created_on) | last | .id // empty' <<<"$versions")"
+            [ -n "$clean_version" ] && [ "$latest" = "$clean_version" ] || { echo "Staging latest version drifted during canonical recovery cleanup" >&2; exit 1; }
+          fi
+
+          clean_details="$(npx wrangler versions view "$clean_version" --env staging --json)"
+          jq -e '[.resources.bindings[]? | select(.type == "secret_text") | .name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$clean_details" >/dev/null || { echo "Recovery bindings still present after canonical cleanup" >&2; exit 1; }
+          current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted before canonical cleanup promotion" >&2; exit 1; }
+          npx wrangler versions deploy "${clean_version}@100%" --env staging -y >/dev/null
+          deployments="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CLOUDFLARE_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$deployments" | head -1)"
+          [ "$active" = "$clean_version" ] || { echo "Canonical recovery cleanup version is not active at 100%" >&2; exit 1; }
+          echo "clean_version=$clean_version" >> "$GITHUB_OUTPUT"
+          echo "serving_changed=true" >> "$GITHUB_OUTPUT"
 
       - name: Materialize one-shot recovery binding and promote it
         if: steps.canonical.outputs.already_canonical != 'true'
