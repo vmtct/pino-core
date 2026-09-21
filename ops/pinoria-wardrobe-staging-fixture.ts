@@ -2,7 +2,7 @@ import { createD1RestDatabase } from "./d1-rest-database";
 import { createRequestContext } from "../src/app/request-context";
 import { PinoriaHouseService } from "../src/modules/pinoria/application/pinoria-house-service";
 import { PinoriaPresenceService } from "../src/modules/pinoria/application/pinoria-presence-service";
-import { stagingWardRenderSpec } from "./pinoria-wardrobe-staging-render-spec";
+import { PINORIA_WARDROBE_STAGING_V2_TIMELINE, stagingWardRenderSpec } from "./pinoria-wardrobe-staging-render-spec";
 import {
   PINORIA_WARDROBE_SLOTS,
   PinoriaWardrobeService,
@@ -29,8 +29,8 @@ const CHARACTER_ID="019d3000-0001-7000-8000-000000000001";
 const ACCOUNT_ID="952c3c8a236f8e4cbcf6ee10b86ad70c";
 const DATABASE_ID="a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
 const FIXTURE_VERSION="fixture-v2";
-const NOW="2026-09-18T12:32:00.000Z";
-const RECONCILE_CHECKOUT_AT="2026-09-18T12:31:00.000Z";
+const NOW=PINORIA_WARDROBE_STAGING_V2_TIMELINE.checkInAt;
+const RECONCILE_CHECKOUT_AT=PINORIA_WARDROBE_STAGING_V2_TIMELINE.reconcileCheckoutAt;
 const context=createRequestContext("staging");
 const specs=[
   spec("HEAD/HAIR","0030","0040"),
