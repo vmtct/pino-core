@@ -1,6 +1,12 @@
 import { PINORIA_WARDROBE_SLOTS, type PinoriaWardrobeSlot } from "../src/modules/pinoria/application/pinoria-wardrobe-service";
 import { isUsableWardRender, type WardRenderMode } from "../src/modules/pinoria/domain/ward-render-contract";
 
+export const PINORIA_WARDROBE_STAGING_V2_TIMELINE = {
+  fixtureV1CheckInAt: "2026-09-18T12:32:00.000Z",
+  reconcileCheckoutAt: "2026-09-18T12:33:00.000Z",
+  checkInAt: "2026-09-18T12:34:00.000Z",
+} as const;
+
 export interface PinoriaWardrobeStagingRenderSpec {
   renderMode: WardRenderMode;
   assetKey: string;
