@@ -11,7 +11,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: workforce-exception-staging-fixture
+  group: pino-core-staging-worker-mutation
   cancel-in-progress: false
 
 jobs:
