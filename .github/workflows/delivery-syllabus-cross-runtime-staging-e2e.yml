@@ -132,6 +132,7 @@ jobs:
           echo "team_version_id=$team_version_id" >> "$GITHUB_OUTPUT"
           echo "core_deployment_id=$core_deployment_id" >> "$GITHUB_OUTPUT"
           echo "core_version_id=$core_version_id" >> "$GITHUB_OUTPUT"
+          echo "core_marker=$core_marker" >> "$GITHUB_OUTPUT"
           echo "core_run_id=$core_run_id" >> "$GITHUB_OUTPUT"
           echo "core_run_attempt=$core_run_attempt" >> "$GITHUB_OUTPUT"
 
@@ -153,6 +154,9 @@ jobs:
           TEAM_STAGING_VERSION_ID: ${{ steps.staging.outputs.team_version_id }}
           CORE_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.core_deployment_id }}
           CORE_STAGING_VERSION_ID: ${{ steps.staging.outputs.core_version_id }}
+          CORE_STAGING_DEPLOYMENT_MARKER: ${{ steps.staging.outputs.core_marker }}
+          CORE_STAGING_DEPLOY_RUN_ID: ${{ steps.staging.outputs.core_run_id }}
+          CORE_STAGING_DEPLOY_RUN_ATTEMPT: ${{ steps.staging.outputs.core_run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
@@ -162,11 +166,7 @@ jobs:
           [[ "$local_minute" < "23:30" ]] || { echo "Unsafe staging mutation window" >&2; exit 1; }
 
           revalidate() {
-            current_core="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-            current_team="$(gh api "/repos/vmtct/pino-team-os/git/ref/heads/main" --jq '.object.sha')"
-            [ "$current_core" = "$CORE_SHA" ] || { echo "Core main drifted during Golden Journey" >&2; return 1; }
-            [ "$current_team" = "$TEAM_SHA" ] || { echo "Team main drifted during Golden Journey" >&2; return 1; }
-            bash scripts/assert-team-staging-authority.sh "$TEAM_STAGING_RUN_ID" "$TEAM_SHA"
+            bash scripts/assert-delivery-syllabus-cross-runtime-staging-authority.sh
           }
 
           revalidate
@@ -199,9 +199,20 @@ jobs:
 
       - name: Report PASS
         if: success()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          TEAM_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.team_deployment_id }}
+          TEAM_STAGING_VERSION_ID: ${{ steps.staging.outputs.team_version_id }}
+          CORE_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.core_deployment_id }}
+          CORE_STAGING_VERSION_ID: ${{ steps.staging.outputs.core_version_id }}
+          CORE_STAGING_DEPLOYMENT_MARKER: ${{ steps.staging.outputs.core_marker }}
+          CORE_STAGING_DEPLOY_RUN_ID: ${{ steps.staging.outputs.core_run_id }}
+          CORE_STAGING_DEPLOY_RUN_ATTEMPT: ${{ steps.staging.outputs.core_run_attempt }}
         shell: bash
         run: |
           set -euo pipefail
+          bash scripts/assert-delivery-syllabus-cross-runtime-staging-authority.sh
           {
             echo "DELIVERY_SYLLABUS_CROSS_RUNTIME_STAGING_E2E: PASS"
             echo

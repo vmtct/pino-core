@@ -106,7 +106,16 @@ jobs:
           [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] || { echo "PINO_STAGING_STAFF_EMAIL unavailable" >&2; exit 1; }
           local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
           [[ "$local_minute" < "23:30" ]] || { echo "Unsafe staging mutation window" >&2; exit 1; }
-          timeout -k 5s 600s npx vitest run --config ops/vitest.delivery-syllabus-staging.config.ts 2>&1 | tee "$RUNNER_TEMP/delivery-syllabus-staging.log"
+          fixture_output="$(timeout -k 5s 600s npx tsx ops/delivery-syllabus-staging-fixture.ts)"
+          printf '%s\n' "$fixture_output" | tee "$RUNNER_TEMP/delivery-syllabus-staging.log"
+          fixture_json="$(printf '%s\n' "$fixture_output" | tail -n 1)"
+          jq -e --arg session "0199f001-0000-7000-8000-000000000006" --arg v1 "0199f001-0000-7000-8000-000000000004" --arg v2 "0199f001-0000-7000-8000-000000000005" '
+            .status=="PASS"
+            and .fixture=="DELIVERY_SYLLABUS_EXACT_VERSION_V1"
+            and .sessionId==$session
+            and .boundVersionId==$v1
+            and .newerVersionId==$v2
+          ' <<<"$fixture_json" >/dev/null
 
       - name: Report PASS
         if: success()

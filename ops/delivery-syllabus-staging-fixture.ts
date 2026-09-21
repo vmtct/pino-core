@@ -49,6 +49,7 @@ await ensureRoleAndAssignment(bootstrap.founder_user_id);
 await ensureSyllabus(bootstrap.founder_user_id);
 await ensureVersions(bootstrap.founder_user_id);
 await ensureSession(bootstrap.founder_user_id);
+await verifyPersistedFixture();
 
 console.log(JSON.stringify({
   status:"PASS",
@@ -177,6 +178,19 @@ async function ensureSession(founderUserId:string){
     return;
   }
   assert(row.center_id===DELIVERY_SYLLABUS_FIXTURE.centerId&&row.path_program_id===DELIVERY_SYLLABUS_FIXTURE.pathId&&row.learning_syllabus_version_id===DELIVERY_SYLLABUS_FIXTURE.v1Id&&row.status==="SCHEDULED","STAGING_DELIVERY_SESSION_DRIFT");
+}
+
+
+async function verifyPersistedFixture(){
+  const center=await db.prepare("SELECT id,center_key,display_name,time_zone,status FROM centers WHERE id=?").bind(DELIVERY_SYLLABUS_FIXTURE.centerId).first<CenterRow>();
+  assert(center&&center.id===DELIVERY_SYLLABUS_FIXTURE.centerId&&center.center_key==="staging-delivery-syllabus"&&center.status==="active","STAGING_DELIVERY_CENTER_VERIFY_FAILED");
+  const versions=await db.prepare("SELECT id,syllabus_id,version_number,state,title FROM learning_syllabus_versions WHERE syllabus_id=? ORDER BY version_number").bind(DELIVERY_SYLLABUS_FIXTURE.syllabusId).all<VersionRow>();
+  assert(versions.results.length===2,"STAGING_DELIVERY_VERSION_VERIFY_COUNT_FAILED");
+  const [v1,v2]=versions.results;
+  assert(v1?.id===DELIVERY_SYLLABUS_FIXTURE.v1Id&&v1.version_number===1&&v1.state==="PUBLISHED"&&v1.title==="Staging exact V1","STAGING_DELIVERY_V1_VERIFY_FAILED");
+  assert(v2?.id===DELIVERY_SYLLABUS_FIXTURE.v2Id&&v2.version_number===2&&v2.state==="PUBLISHED"&&v2.title==="Staging newer V2","STAGING_DELIVERY_V2_VERIFY_FAILED");
+  const session=await db.prepare("SELECT id,center_id,path_program_id,learning_syllabus_version_id,status,version FROM sessions WHERE id=?").bind(DELIVERY_SYLLABUS_FIXTURE.sessionId).first<SessionRow>();
+  assert(session&&session.center_id===DELIVERY_SYLLABUS_FIXTURE.centerId&&session.path_program_id===DELIVERY_SYLLABUS_FIXTURE.pathId&&session.learning_syllabus_version_id===DELIVERY_SYLLABUS_FIXTURE.v1Id&&session.status==="SCHEDULED","STAGING_DELIVERY_SESSION_VERIFY_FAILED");
 }
 
 function currentMinute(){
