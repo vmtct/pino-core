@@ -182,8 +182,9 @@ test("Founder recovery operator is exact-main, staging-only, one-shot, and prove
   assert.match(text, /ACCESS_FOUNDER_PASSWORD_RECOVERED/);
   assert.match(text, /Prove governed recovery credential already canonical/);
   assert.match(text, /already_canonical=true/);
-  assert.match(text, /Promote exact reviewed canonical credential base/);
-  assert.match(text, /canonical recovery-base promotion/);
+  assert.match(text, /Verify already-canonical serving version needs no recovery mutation/);
+  assert.match(text, /Already-canonical serving version unexpectedly contains recovery bindings/);
+  assert.match(text, /Core main drifted during already-canonical recovery no-op/);
   assert.match(text, /steps\.canonical_clean\.outputs\.clean_version/);
   assert.match(text, /Recovery mode: \${mode}/);
   assert.match(text, /credential already canonical; no recovery mutation required/);

@@ -143,6 +143,7 @@ jobs:
           echo "already_canonical=true" >> "$GITHUB_OUTPUT"
 
       - name: Upload exact reviewed recovery base
+        if: steps.canonical.outputs.already_canonical != 'true'
         id: recovery_base
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -157,7 +158,7 @@ jobs:
           [ -n "$version_id" ] || { echo "Cannot resolve exact reviewed recovery base version" >&2; exit 1; }
           echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
 
-      - name: Promote exact reviewed canonical credential base
+      - name: Verify already-canonical serving version needs no recovery mutation
         if: steps.canonical.outputs.already_canonical == 'true'
         id: canonical_clean
         env:
@@ -166,21 +167,11 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          version_id="${{ steps.recovery_base.outputs.version_id }}"
-          versions="$(npx wrangler versions list --env staging --json)"
-          latest="$(jq -r 'sort_by(.created_on) | last | .id // empty' <<<"$versions")"
-          [ "$latest" = "$version_id" ] || { echo "Staging latest version drifted after canonical recovery-base upload" >&2; exit 1; }
+          version_id="${{ steps.preflight.outputs.old_version }}"
           details="$(npx wrangler versions view "$version_id" --env staging --json)"
-          jq -e '[.resources.bindings[]? | select(.type == "secret_text") | .name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$details" >/dev/null || { echo "Exact reviewed canonical base unexpectedly contains recovery bindings" >&2; exit 1; }
+          jq -e '[.resources.bindings[]? | select(.type == "secret_text") | .name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$details" >/dev/null || { echo "Already-canonical serving version unexpectedly contains recovery bindings" >&2; exit 1; }
           current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
-          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted before canonical recovery-base promotion" >&2; exit 1; }
-          if [ "$version_id" != "${{ steps.preflight.outputs.old_version }}" ]; then
-            echo "serving_changed=true" >> "$GITHUB_OUTPUT"
-          fi
-          npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
-          current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
-          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
-          [ "$active" = "$version_id" ] || { echo "Canonical recovery base is not active at 100%" >&2; exit 1; }
+          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted during already-canonical recovery no-op" >&2; exit 1; }
           echo "clean_version=$version_id" >> "$GITHUB_OUTPUT"
 
       - name: Materialize one-shot recovery binding and promote it
