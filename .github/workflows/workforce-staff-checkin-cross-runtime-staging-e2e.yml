@@ -26,7 +26,7 @@ jobs:
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
       CORE_STAGING_WORKER: pino-core-staging
       TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
-      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
+      PINO_STAGING_STAFF_EMAIL: workforce-staff-checkin-staging-probe@pino.invalid
       PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
 
     steps:

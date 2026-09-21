@@ -11,7 +11,12 @@ test("staff check-in fixture owns identity, policy, and active assignment setup"
   assert.match(fixture, /FIXTURE_SOURCE_SCOPE = "WFM_STAFF_CHECKIN_V1"/);
   assert.match(fixture, /WORKFORCE_TIMEKEEPING_POLICY/);
   assert.match(fixture, /INSERT INTO workforce_shift_assignments/);
-  assert.doesNotMatch(fixture, /password_hash|password_salt/);
+  assert.match(fixture, /WFM_STAFF_CHECKIN_EMAIL = "workforce-staff-checkin-staging-probe@pino\.invalid"/);
+  assert.match(fixture, /STAGING_STAFF_CHECKIN_DEDICATED_USER_OWNERSHIP_DRIFT/);
+  assert.match(fixture, /STAGING_STAFF_CHECKIN_DEDICATED_STAFF_OWNERSHIP_DRIFT/);
+  assert.match(fixture, /STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_AUTHORITY_DRIFT/);
+  assert.match(fixture, /stored_state === "DRAFT"/);
+  assert.match(fixture, /policy-publish-v1/);
   assert.doesNotMatch(fixture, /DELETE FROM workforce_unscheduled_checkin_requests/);
 });
 
@@ -27,7 +32,7 @@ test("dedicated GJ runner proves timekeeping and unified Staff presence", () => 
   assert.match(workflow, /assert_safe_window/);
   assert.match(workflow, /checkin_replay/);
   assert.match(workflow, /checkout_replay/);
-  assert.match(workflow, /PINO_STAGING_STAFF_EMAIL: \$\{\{ secrets\.PINO_STAGING_STAFF_EMAIL \}\}/);
+  assert.match(workflow, /PINO_STAGING_STAFF_EMAIL: workforce-staff-checkin-staging-probe@pino\.invalid/);
   assert.match(workflow, /\[ "\$checkin_code" = "201" \]/);
   assert.match(workflow, /\[ "\$checkin_replay_code" = "201" \]/);
   assert.match(workflow, /\[ "\$checkout_code" = "201" \]/);

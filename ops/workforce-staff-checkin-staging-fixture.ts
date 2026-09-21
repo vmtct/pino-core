@@ -11,18 +11,42 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/pl
 import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
 
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
-interface ActorRow { user_id: string; staff_member_id: string | null; user_status: string; staff_status: string | null; staff_email: string | null }
+interface CredentialMaterialRow {
+  user_id: string;
+  password_hash: string;
+  password_salt: string;
+  kdf: "PBKDF2_SHA256";
+  iterations: number;
+  pepper_version: number;
+}
+interface DedicatedActorRow {
+  user_id: string;
+  staff_member_id: string | null;
+  user_status: string;
+  staff_status: string | null;
+  staff_display_label: string | null;
+  staff_email: string | null;
+  staff_role_label: string | null;
+  password_hash: string;
+  password_salt: string;
+  kdf: "PBKDF2_SHA256";
+  iterations: number;
+  pepper_version: number;
+}
 interface CenterRow { id: string; display_name: string; time_zone: string; status: string }
 interface OwnershipRow { canonical_id: string; entity_kind: string; metadata_json: string | null }
 interface RoleRow { id: string; display_name: string; role_type: string; status: string; description: string | null }
 interface RoleAssignmentRow { id: string; role_id: string; scope_type: string; scope_id: string | null }
 interface TemplateRow { id: string; status: string; start_local_time: string; end_local_time: string }
 interface AssignmentRow { id: string; shift_template_id: string }
-interface PolicyStreamRow { id: string }
-interface PolicyVersionRow { stored_state: string; effective_from: string | null; effective_until: string | null; payload_json: string }
+interface PolicyStreamRow { id: string; revision: number }
+interface PolicyVersionRow { id: string; stored_state: "DRAFT" | "PUBLISHED"; effective_from: string | null; effective_until: string | null; payload_json: string }
 interface PermissionRow { id: string; permission_key: string }
 
 const SOURCE_EMAIL = (process.env.PINO_STAGING_STAFF_EMAIL ?? "").trim().toLowerCase();
+export const WFM_STAFF_CHECKIN_EMAIL = "workforce-staff-checkin-staging-probe@pino.invalid";
+const STAFF_LABEL = "Staging Workforce Staff Check-In Probe";
+const STAFF_ROLE_LABEL = "STAGING_WFM_STAFF_CHECKIN_FIXTURE_V1";
 const ACCOUNT_ID = "952c3c8a236f8e4cbcf6ee10b86ad70c";
 const DATABASE_ID = "a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
 const CENTER_KEY = "staging-workforce-staff-checkin-probe";
@@ -53,26 +77,17 @@ const founder: AccessPrincipal = {
   externalSubject: "workforce-staff-checkin-staging-fixture",
   email: bootstrap.normalized_email,
 };
-const actorRow = await db.prepare(`SELECT u.id user_id,u.staff_member_id,u.status user_status,w.status staff_status,w.email staff_email
-  FROM access_staff_password_credentials p JOIN access_users u ON u.id=p.user_id LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
-  WHERE p.login_identifier=?`).bind(SOURCE_EMAIL).first<ActorRow>();
-assert(actorRow?.staff_member_id && actorRow.user_status === "active" && actorRow.staff_status === "active", "STAGING_STAFF_CHECKIN_SOURCE_ACTOR_INVALID");
-assert(actorRow.staff_email?.trim().toLowerCase() === SOURCE_EMAIL, "STAGING_STAFF_CHECKIN_SOURCE_ACTOR_EMAIL_DRIFT");
-const actor = {
-  userId: parseCanonicalId<"access_user">(actorRow.user_id),
-  staffMemberId: parseCanonicalId<"staff_member">(actorRow.staff_member_id),
-};
-
 const centerId = await ensureCenter(db, founder.userId);
 const roleId = await ensureRole(db, founder.userId);
 const access = new AccessService(db);
+const actor = await ensureDedicatedActor(db, founder.userId);
 await ensureActorAuthority(db, access, founder, actor.userId, roleId, centerId);
 const identity = await new StaffPinoriaIdentityService(db).resolveOrCreate(context, actor.staffMemberId);
 await ensureTimekeepingPolicy(db, access, founder, centerId);
 const runtime = await ensureRuntimeState(db, founder.userId, actor.staffMemberId, centerId);
 console.log(JSON.stringify({
   status: "PASS",
-  targetEmail: SOURCE_EMAIL,
+  targetEmail: WFM_STAFF_CHECKIN_EMAIL,
   userId: actor.userId,
   staffMemberId: actor.staffMemberId,
   personId: identity.personId,
@@ -98,7 +113,7 @@ function assertSafeMutationWindow() {
   const minute = hcmMinute();
   assert(!(minute >= "23:30" && minute <= "23:59"), "STAGING_STAFF_CHECKIN_UNSAFE_MUTATION_WINDOW");
 }
-function ownershipMetadata(resource: "center" | "access_role") {
+function ownershipMetadata(resource: "center" | "access_role" | "access_user" | "staff_member") {
   return JSON.stringify({ fixture: FIXTURE_SOURCE_SCOPE, resource });
 }
 async function readOwnership(db: D1Database, legacyId: string): Promise<OwnershipRow | null> {
@@ -171,6 +186,63 @@ async function ensureRole(db: D1Database, founderUserId: CanonicalId<"access_use
   return id;
 }
 
+async function ensureDedicatedActor(
+  db: D1Database,
+  founderUserId: CanonicalId<"access_user">,
+): Promise<{ userId: CanonicalId<"access_user">; staffMemberId: CanonicalId<"staff_member"> }> {
+  assert(SOURCE_EMAIL !== WFM_STAFF_CHECKIN_EMAIL, "STAGING_STAFF_CHECKIN_SOURCE_TARGET_ALIAS");
+  const source = await db.prepare(`SELECT user_id,password_hash,password_salt,kdf,iterations,pepper_version FROM access_staff_password_credentials WHERE login_identifier=?`)
+    .bind(SOURCE_EMAIL).first<CredentialMaterialRow>();
+  assert(source, "STAGING_STAFF_CHECKIN_SOURCE_CREDENTIAL_UNAVAILABLE");
+  const userLegacyId = `user:${WFM_STAFF_CHECKIN_EMAIL}`;
+  const staffLegacyId = `staff:${WFM_STAFF_CHECKIN_EMAIL}`;
+  let target = await db.prepare(`SELECT u.id user_id,u.staff_member_id,u.status user_status,w.status staff_status,w.display_label staff_display_label,w.email staff_email,w.role_label staff_role_label,p.password_hash,p.password_salt,p.kdf,p.iterations,p.pepper_version
+    FROM access_staff_password_credentials p JOIN access_users u ON u.id=p.user_id LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id
+    WHERE p.login_identifier=?`).bind(WFM_STAFF_CHECKIN_EMAIL).first<DedicatedActorRow>();
+  const [userOwnership, staffOwnership] = await Promise.all([readOwnership(db, userLegacyId), readOwnership(db, staffLegacyId)]);
+
+  if (!target) {
+    assert(!userOwnership && !staffOwnership, "STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_OWNERSHIP_ORPHANED");
+    const at = new Date().toISOString();
+    const staffMemberId = createCanonicalId<"staff_member">();
+    const userId = createCanonicalId<"access_user">();
+    assertSafeMutationWindow();
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,role_label,created_at,updated_at) VALUES(?,?,'active',?,?,?,?)`).bind(staffMemberId, STAFF_LABEL, WFM_STAFF_CHECKIN_EMAIL, STAFF_ROLE_LABEL, at, at),
+      db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
+      db.prepare(`INSERT INTO access_staff_password_credentials(user_id,login_identifier,password_hash,password_salt,kdf,iterations,pepper_version,failed_attempt_count,locked_until,configured_at,updated_at,version) VALUES(?,?,?,?,?,?,?,0,NULL,?,?,1)`).bind(userId, WFM_STAFF_CHECKIN_EMAIL, source.password_hash, source.password_salt, source.kdf, source.iterations, source.pepper_version, at, at),
+      db.prepare(`INSERT INTO legacy_id_mappings(id,source_system,source_scope,legacy_id,entity_kind,canonical_id,created_at,created_by,metadata_json) VALUES(?,?,?,?,?,?,?,?,?)`).bind(createCanonicalId(), FIXTURE_SOURCE_SYSTEM, FIXTURE_SOURCE_SCOPE, userLegacyId, "access_user", userId, at, founderUserId, ownershipMetadata("access_user")),
+      db.prepare(`INSERT INTO legacy_id_mappings(id,source_system,source_scope,legacy_id,entity_kind,canonical_id,created_at,created_by,metadata_json) VALUES(?,?,?,?,?,?,?,?,?)`).bind(createCanonicalId(), FIXTURE_SOURCE_SYSTEM, FIXTURE_SOURCE_SCOPE, staffLegacyId, "staff_member", staffMemberId, at, founderUserId, ownershipMetadata("staff_member")),
+    ]);
+    target = {
+      user_id: userId, staff_member_id: staffMemberId, user_status: "active", staff_status: "active",
+      staff_display_label: STAFF_LABEL, staff_email: WFM_STAFF_CHECKIN_EMAIL, staff_role_label: STAFF_ROLE_LABEL,
+      password_hash: source.password_hash, password_salt: source.password_salt, kdf: source.kdf,
+      iterations: source.iterations, pepper_version: source.pepper_version,
+    };
+  } else {
+    assert(target.staff_member_id && userOwnership && staffOwnership, "STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_OWNERSHIP_INCOMPLETE");
+    assert(userOwnership.canonical_id === target.user_id && userOwnership.entity_kind === "access_user" && userOwnership.metadata_json === ownershipMetadata("access_user"), "STAGING_STAFF_CHECKIN_DEDICATED_USER_OWNERSHIP_DRIFT");
+    assert(staffOwnership.canonical_id === target.staff_member_id && staffOwnership.entity_kind === "staff_member" && staffOwnership.metadata_json === ownershipMetadata("staff_member"), "STAGING_STAFF_CHECKIN_DEDICATED_STAFF_OWNERSHIP_DRIFT");
+  }
+
+  assert(target.user_status === "active" && target.staff_member_id && target.staff_status === "active", "STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_INVALID");
+  assert(target.user_id !== source.user_id, "STAGING_STAFF_CHECKIN_SOURCE_TARGET_ALIAS");
+  assert(target.staff_display_label === STAFF_LABEL && target.staff_email?.trim().toLowerCase() === WFM_STAFF_CHECKIN_EMAIL && target.staff_role_label === STAFF_ROLE_LABEL, "STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_DRIFT");
+  const userId = parseCanonicalId<"access_user">(target.user_id);
+  const staffMemberId = parseCanonicalId<"staff_member">(target.staff_member_id);
+  const materialDrift = target.password_hash !== source.password_hash || target.password_salt !== source.password_salt || target.kdf !== source.kdf || target.iterations !== source.iterations || target.pepper_version !== source.pepper_version;
+  if (materialDrift) {
+    const at = new Date().toISOString();
+    assertSafeMutationWindow();
+    await db.batch([
+      db.prepare(`UPDATE access_staff_password_credentials SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=?,failed_attempt_count=0,locked_until=NULL,updated_at=?,version=version+1 WHERE user_id=?`).bind(source.password_hash, source.password_salt, source.kdf, source.iterations, source.pepper_version, at, userId),
+      db.prepare(`UPDATE access_staff_sessions SET revoked_at=?,revocation_reason='staging credential material reconciled',version=version+1 WHERE user_id=? AND revoked_at IS NULL`).bind(at, userId),
+    ]);
+  }
+  return { userId, staffMemberId };
+}
+
 async function ensureActorAuthority(
   db: D1Database, access: AccessService, founder: AccessPrincipal, userId: CanonicalId<"access_user">,
   roleId: CanonicalId<"access_role">, centerId: CanonicalId<"center">,
@@ -178,6 +250,8 @@ async function ensureActorAuthority(
   const active = await db.prepare(`SELECT id,role_id,scope_type,scope_id FROM access_role_assignments WHERE user_id=? AND status='active' ORDER BY created_at,id`)
     .bind(userId).all<RoleAssignmentRow>();
   const exact = active.results.filter(row => row.role_id === roleId && row.scope_type === "CENTER" && row.scope_id === centerId);
+  const drift = active.results.filter(row => row.role_id !== roleId || row.scope_type !== "CENTER" || row.scope_id !== centerId);
+  assert(drift.length === 0, "STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_AUTHORITY_DRIFT");
   assert(exact.length <= 1, "STAGING_STAFF_CHECKIN_ROLE_ASSIGNMENT_AMBIGUOUS");
   if (!exact.length) {
     assertSafeMutationWindow();
@@ -189,28 +263,43 @@ async function ensureTimekeepingPolicy(
   db: D1Database, access: AccessService, founder: AccessPrincipal, centerId: CanonicalId<"center">,
 ) {
   const service = new PolicyService(db, access, createPolicyDefinitionRegistry());
-  let stream = await db.prepare(`SELECT id FROM policy_streams WHERE domain=? AND policy_key=? AND target_type='CENTER' AND target_id=?`)
-    .bind(WORKFORCE_TIMEKEEPING_POLICY.domain, WORKFORCE_TIMEKEEPING_POLICY.key, centerId).first<PolicyStreamRow>();
   const allowed = { allowedActions: ["CHECK_IN", "CHECK_OUT"] as Array<"CHECK_IN" | "CHECK_OUT"> };
+  let stream = await db.prepare(`SELECT id,revision FROM policy_streams WHERE domain=? AND policy_key=? AND target_type='CENTER' AND target_id=?`)
+    .bind(WORKFORCE_TIMEKEEPING_POLICY.domain, WORKFORCE_TIMEKEEPING_POLICY.key, centerId).first<PolicyStreamRow>();
+
   if (!stream) {
     const createBody = { value: allowed, changeReason: "Synthetic Staff Check-In Golden Journey allow policy", expectedRevision: 0 };
-    const draft = await service.createDraft(context, founder, WORKFORCE_TIMEKEEPING_POLICY, { type: "CENTER", id: centerId }, {
+    await service.createDraft(context, founder, WORKFORCE_TIMEKEEPING_POLICY, { type: "CENTER", id: centerId }, {
       ...await commandReplayEvidence({ method: "POST", path: `ops/wfm-staff-checkin/${centerId}/policy/create`, idempotencyKey: `wfm-staff-checkin:${centerId}:policy-create-v1`, body: createBody }),
       ...createBody,
     });
-    const publishBody = { effectiveFrom: POLICY_EFFECTIVE_FROM, expectedRevision: draft.revision };
-    await service.publish(context, founder, WORKFORCE_TIMEKEEPING_POLICY, draft.versionId, {
-      ...await commandReplayEvidence({ method: "POST", path: `ops/wfm-staff-checkin/${centerId}/policy/publish`, idempotencyKey: `wfm-staff-checkin:${centerId}:policy-publish-v1`, body: publishBody }),
-      ...publishBody,
-    });
-    stream = await db.prepare(`SELECT id FROM policy_streams WHERE domain=? AND policy_key=? AND target_type='CENTER' AND target_id=?`)
+    stream = await db.prepare(`SELECT id,revision FROM policy_streams WHERE domain=? AND policy_key=? AND target_type='CENTER' AND target_id=?`)
       .bind(WORKFORCE_TIMEKEEPING_POLICY.domain, WORKFORCE_TIMEKEEPING_POLICY.key, centerId).first<PolicyStreamRow>();
   }
   assert(stream, "STAGING_STAFF_CHECKIN_POLICY_STREAM_MISSING");
-  const versions = await db.prepare(`SELECT stored_state,effective_from,effective_until,payload_json FROM policy_versions WHERE stream_id=? ORDER BY version,id`)
+
+  let versions = await db.prepare(`SELECT id,stored_state,effective_from,effective_until,payload_json FROM policy_versions WHERE stream_id=? ORDER BY version,id`)
     .bind(stream.id).all<PolicyVersionRow>();
   assert(versions.results.length === 1, "STAGING_STAFF_CHECKIN_POLICY_VERSION_DRIFT");
-  const version = versions.results[0]!;
+  let version = versions.results[0]!;
+  assert(JSON.stringify(JSON.parse(version.payload_json)) === JSON.stringify(allowed), "STAGING_STAFF_CHECKIN_POLICY_PAYLOAD_DRIFT");
+
+  if (version.stored_state === "DRAFT") {
+    assert(version.effective_from === null && version.effective_until === null, "STAGING_STAFF_CHECKIN_POLICY_DRAFT_DRIFT");
+    const publishBody = { effectiveFrom: POLICY_EFFECTIVE_FROM, expectedRevision: stream.revision };
+    assertSafeMutationWindow();
+    await service.publish(context, founder, WORKFORCE_TIMEKEEPING_POLICY, parseCanonicalId<"policy_version">(version.id), {
+      ...await commandReplayEvidence({ method: "POST", path: `ops/wfm-staff-checkin/${centerId}/policy/publish`, idempotencyKey: `wfm-staff-checkin:${centerId}:policy-publish-v1`, body: publishBody }),
+      ...publishBody,
+    });
+    stream = await db.prepare(`SELECT id,revision FROM policy_streams WHERE id=?`).bind(stream.id).first<PolicyStreamRow>();
+    assert(stream, "STAGING_STAFF_CHECKIN_POLICY_STREAM_MISSING_AFTER_PUBLISH");
+    versions = await db.prepare(`SELECT id,stored_state,effective_from,effective_until,payload_json FROM policy_versions WHERE stream_id=? ORDER BY version,id`)
+      .bind(stream.id).all<PolicyVersionRow>();
+    assert(versions.results.length === 1, "STAGING_STAFF_CHECKIN_POLICY_VERSION_DRIFT_AFTER_PUBLISH");
+    version = versions.results[0]!;
+  }
+
   assert(version.stored_state === "PUBLISHED" && version.effective_from === POLICY_EFFECTIVE_FROM && version.effective_until === null, "STAGING_STAFF_CHECKIN_POLICY_STATE_DRIFT");
   assert(JSON.stringify(JSON.parse(version.payload_json)) === JSON.stringify(allowed), "STAGING_STAFF_CHECKIN_POLICY_PAYLOAD_DRIFT");
 }
