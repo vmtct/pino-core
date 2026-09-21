@@ -26,6 +26,7 @@ jobs:
       ISSUE_BODY: ${{ github.event.issue.body }}
       CORE_WORKER: pino-core
       CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      PROD_DB_ID: 2f26900d-ffa0-40aa-9d4e-01b72eb4bd71
 
     steps:
       - name: Check out workflow verifier source
@@ -300,6 +301,7 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
         shell: bash
         run: |
           set -euo pipefail
@@ -352,6 +354,19 @@ jobs:
 
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] \
             || fail "CLOUDFLARE_API_TOKEN is unavailable. No Cloudflare mutation was attempted."
+          [ -n "${D1_TOKEN:-}" ] || fail "Production D1 read credential is unavailable before Ward reconcile fence."
+
+          ward_fence_payload="$(npx tsx ops/prod-ward-permission-current-runtime-reconcile.ts --release-fence)" \
+            || fail "Cannot construct Ward reconcile release fence query."
+          ward_fence_response="$(curl -sS -w '\n%{http_code}' -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$ward_fence_payload")" \
+            || fail "Cannot read Ward reconcile receipt state before Core release."
+          ward_fence_code="${ward_fence_response##*$'\n'}"; ward_fence_body="${ward_fence_response%$'\n'*}"
+          [ "$ward_fence_code" = "200" ] || fail "Ward reconcile release fence returned HTTP ${ward_fence_code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0 and (.result[0].results|length)==1' <<<"$ward_fence_body" >/dev/null \
+            || fail "Ward reconcile release fence was not a unique read-only SELECT."
+          export RELEASE_FENCE_METRICS_JSON="$(jq -c '.result[0].results[0]' <<<"$ward_fence_body")"
+          [ "$(npx tsx ops/prod-ward-permission-current-runtime-reconcile.ts --classify-release-fence)" = "SAFE" ] \
+            || fail "Ward reconcile receipt state is partial or ambiguous; complete exact same-epoch recovery before changing Core Production traffic."
 
           deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" \
             || fail "Cannot inspect current Core deployment."
