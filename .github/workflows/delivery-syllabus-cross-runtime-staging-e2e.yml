@@ -1,0 +1,253 @@
+name: Delivery Syllabus Cross-Runtime Staging E2E
+run-name: "${{ github.event.issue.title == '[GPT] Delivery syllabus cross-runtime staging E2E' && github.event.issue.user.login == 'vmtct' && format('Delivery Syllabus Cross-Runtime Staging E2E #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Delivery syllabus cross-runtime staging issue #{0} @ {1}', github.event.issue.number, github.sha) }}"
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: ${{ github.event.issue.title == '[GPT] Delivery syllabus cross-runtime staging E2E' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    if: github.event.issue.title == '[GPT] Delivery syllabus cross-runtime staging E2E' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CORE_STAGING_WORKER: pino-core-staging
+      TEAM_STAGING_WORKER: pino-team-os-staging
+      TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
+      PINO_STAGING_STAFF_EMAIL: delivery-syllabus-staging-probe@pino.invalid
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
+      SESSION_ID: 0199f001-0000-7000-8000-000000000006
+      V1_ID: 0199f001-0000-7000-8000-000000000004
+      V2_ID: 0199f001-0000-7000-8000-000000000005
+
+    steps:
+      - name: Validate cross-runtime staging request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
+          reject() {
+            {
+              echo "DELIVERY_SYLLABUS_CROSS_RUNTIME_STAGING_E2E: REJECTED"
+              echo
+              echo "$1"
+              echo
+              echo "No staging or Production mutation was attempted."
+            } > "$RUNNER_TEMP/reject.txt"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/reject.txt"
+            exit 1
+          }
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || reject "Golden Journey authority is one-shot; create a fresh issue for retry."
+          mapfile -t core_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          mapfile -t team_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^TEAM_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          mapfile -t team_run_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^TEAM_STAGING_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          mapfile -t fixture_run_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^FIXTURE_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          [ "${#core_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
+          [ "${#team_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one TEAM_SHA line."
+          [ "${#team_run_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one TEAM_STAGING_RUN_ID line."
+          [ "${#fixture_run_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one FIXTURE_RUN_ID line."
+          grep -Eq '^CONFIRM:[[:space:]]*RUN_DELIVERY_SYLLABUS_CROSS_RUNTIME_STAGING_E2E[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing explicit confirmation."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${core_lines[0]}")"
+          team_sha="$(tr 'A-F' 'a-f' <<<"${team_lines[0]}")"
+          team_run_id="${team_run_lines[0]}"
+          fixture_run_id="${fixture_run_lines[0]}"
+          core_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve Core main."
+          team_main="$(gh api "/repos/vmtct/pino-team-os/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve Team main."
+          [ "$core_sha" = "$core_main" ] || reject "Requested CORE_SHA is not current Core main."
+          [ "$team_sha" = "$team_main" ] || reject "Requested TEAM_SHA is not current Team main."
+          ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || reject "Cannot read Core CI."
+          jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' <<<"$ci" >/dev/null || reject "No successful completed main CI exists for CORE_SHA."
+          fixture_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${fixture_run_id}")" || reject "Cannot resolve fixture workflow run."
+          jq -e --arg sha "$core_sha" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/delivery-syllabus-staging-fixture.yml" and .run_attempt==1' <<<"$fixture_run" >/dev/null || reject "Fixture workflow run identity is not trusted for exact Core SHA."
+          fixture_jobs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${fixture_run_id}/jobs?per_page=100")" || reject "Cannot resolve fixture workflow jobs."
+          jq -e '[.jobs[] | select(.name=="fixture" and .status=="completed" and .conclusion=="success")] | length == 1' <<<"$fixture_jobs" >/dev/null || reject "Fixture workflow job did not execute successfully."
+          fixture_display="$(jq -r '.display_title // empty' <<<"$fixture_run")"
+          fixture_issue_number="$(sed -nE "s/^Delivery Syllabus Staging Fixture #([1-9][0-9]*) @ ${core_sha}$/\1/p" <<<"$fixture_display")"
+          [ -n "$fixture_issue_number" ] || reject "Fixture workflow run is not bound to one canonical fixture issue."
+          fixture_issue="$(gh api "/repos/${GITHUB_REPOSITORY}/issues/${fixture_issue_number}")" || reject "Cannot resolve fixture issue."
+          jq -e '.user.login=="vmtct" and .title=="[GPT] Delivery syllabus staging fixture"' <<<"$fixture_issue" >/dev/null || reject "Fixture issue authority is invalid."
+          fixture_comments="$(gh api --paginate --slurp "/repos/${GITHUB_REPOSITORY}/issues/${fixture_issue_number}/comments?per_page=100")" || reject "Cannot read fixture terminal receipt."
+          fixture_terminal="$(jq -c '[.[][] | select(.user.login=="github-actions[bot]" and ((.body|startswith("DELIVERY_SYLLABUS_STAGING_FIXTURE: PASS")) or (.body|startswith("DELIVERY_SYLLABUS_STAGING_FIXTURE: FAIL_SAFE")) or (.body|startswith("DELIVERY_SYLLABUS_STAGING_FIXTURE: REJECTED"))))] | sort_by(.created_at) | last // empty' <<<"$fixture_comments")"
+          [ -n "$fixture_terminal" ] || reject "Fixture workflow has no terminal receipt."
+          jq -e --arg sha "$core_sha" --arg session "$SESSION_ID" --arg v1 "$V1_ID" --arg v2 "$V2_ID" '.body | startswith("DELIVERY_SYLLABUS_STAGING_FIXTURE: PASS") and contains("Core source: " + $sha) and contains("Session: " + $session) and contains("Bound exact version V1: " + $v1) and contains("Newer published version V2: " + $v2)' <<<"$fixture_terminal" >/dev/null || reject "Fixture terminal receipt does not prove the exact persisted V1/V2 scenario."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "team_sha=$team_sha" >> "$GITHUB_OUTPUT"
+          echo "team_staging_run_id=$team_run_id" >> "$GITHUB_OUTPUT"
+          echo "fixture_run_id=$fixture_run_id" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+          echo "TEAM_SHA=$team_sha" >> "$GITHUB_ENV"
+          echo "TEAM_STAGING_RUN_ID=$team_run_id" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Verify exact active Team and Core staging revisions
+        id: staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "PINO_STAGING_STAFF_PASSWORD unavailable" >&2; exit 1; }
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          bash scripts/assert-team-staging-authority.sh "$TEAM_STAGING_RUN_ID" "$TEAM_SHA"
+
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          team_state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${TEAM_STAGING_WORKER}/deployments" "${auth[@]}")"
+          jq -e '.success == true' <<<"$team_state" >/dev/null
+          team_deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$team_state")"
+          team_message="$(jq -r '.result.deployments[0].annotations["workers/message"] // empty' <<<"$team_state")"
+          mapfile -t team_versions < <(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$team_state")
+          [ -n "$team_deployment_id" ] && [ "${#team_versions[@]}" -eq 1 ] || { echo "Team staging does not have one exact active deployment/version" >&2; exit 1; }
+          [ "$team_message" = "Workforce staging ${TEAM_SHA} run ${TEAM_STAGING_RUN_ID}" ] || { echo "Team staging provenance marker is invalid" >&2; exit 1; }
+          team_version_id="${team_versions[0]}"
+
+          core_state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments" "${auth[@]}")"
+          jq -e '.success == true' <<<"$core_state" >/dev/null
+          core_deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$core_state")"
+          core_marker="$(jq -r '.result.deployments[0].annotations["workers/message"] // empty' <<<"$core_state")"
+          mapfile -t core_versions < <(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$core_state")
+          [ -n "$core_deployment_id" ] && [ "${#core_versions[@]}" -eq 1 ] || { echo "Core staging does not have one exact active deployment/version" >&2; exit 1; }
+          core_version_id="${core_versions[0]}"
+          if [[ ! "$core_marker" =~ ^PINO_STAGING_RUNTIME_EVIDENCE:([0-9a-f]{40}):([0-9]+):([1-9][0-9]*):([0-9a-f-]{36})$ ]]; then
+            echo "Core staging deployment marker is not canonical runtime evidence" >&2
+            exit 1
+          fi
+          [ "${BASH_REMATCH[1]}" = "$CORE_SHA" ] || { echo "Active Core staging SHA does not match CORE_SHA" >&2; exit 1; }
+          core_run_id="${BASH_REMATCH[2]}"
+          core_run_attempt="${BASH_REMATCH[3]}"
+          core_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${core_run_id}")"
+          jq -e --arg sha "$CORE_SHA" --argjson attempt "$core_run_attempt" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/open-studio-core-staging-deploy.yml" and .run_attempt==$attempt' <<<"$core_run" >/dev/null
+          echo "team_deployment_id=$team_deployment_id" >> "$GITHUB_OUTPUT"
+          echo "team_version_id=$team_version_id" >> "$GITHUB_OUTPUT"
+          echo "core_deployment_id=$core_deployment_id" >> "$GITHUB_OUTPUT"
+          echo "core_version_id=$core_version_id" >> "$GITHUB_OUTPUT"
+          echo "core_marker=$core_marker" >> "$GITHUB_OUTPUT"
+          echo "core_run_id=$core_run_id" >> "$GITHUB_OUTPUT"
+          echo "core_run_attempt=$core_run_attempt" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for safe staging mutation window
+        shell: bash
+        run: |
+          set -euo pipefail
+          while :; do
+            local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+            [[ "$local_minute" < "23:30" ]] && break
+            sleep 15
+          done
+
+      - name: Prove exact shared syllabus version through Team staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          TEAM_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.team_deployment_id }}
+          TEAM_STAGING_VERSION_ID: ${{ steps.staging.outputs.team_version_id }}
+          CORE_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.core_deployment_id }}
+          CORE_STAGING_VERSION_ID: ${{ steps.staging.outputs.core_version_id }}
+          CORE_STAGING_DEPLOYMENT_MARKER: ${{ steps.staging.outputs.core_marker }}
+          CORE_STAGING_DEPLOY_RUN_ID: ${{ steps.staging.outputs.core_run_id }}
+          CORE_STAGING_DEPLOY_RUN_ATTEMPT: ${{ steps.staging.outputs.core_run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Missing Core-custodied staging credential" >&2; exit 1; }
+          echo "::add-mask::$PINO_STAGING_STAFF_PASSWORD"
+          local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+          [[ "$local_minute" < "23:30" ]] || { echo "Unsafe staging mutation window" >&2; exit 1; }
+
+          revalidate() {
+            bash scripts/assert-delivery-syllabus-cross-runtime-staging-authority.sh
+          }
+
+          revalidate
+          cookie="$RUNNER_TEMP/delivery-syllabus-cookie.txt"
+          trap 'rm -f "$cookie" "$RUNNER_TEMP"/delivery-syllabus-*.json' EXIT
+          login_body="$RUNNER_TEMP/delivery-syllabus-login.json"
+          login_payload="$(jq -n --arg email "$PINO_STAGING_STAFF_EMAIL" --arg password "$PINO_STAGING_STAFF_PASSWORD" '{email:$email,password:$password}')"
+          login_code="$(curl -sS -o "$login_body" -w '%{http_code}' -c "$cookie" -X POST "${TEAM_STAGING_URL}/api/staff-auth/login" -H 'content-type: application/json' --data "$login_payload")"
+          [ "$login_code" = "200" ] || { echo "Delivery syllabus fixture login failed: HTTP $login_code" >&2; cat "$login_body" >&2; exit 1; }
+          jq -e '.data.userId and .data.staffMemberId and .data.email=="delivery-syllabus-staging-probe@pino.invalid"' "$login_body" >/dev/null || { echo "Delivery syllabus fixture login response invalid" >&2; exit 1; }
+
+          revalidate
+          options_body="$RUNNER_TEMP/delivery-syllabus-options.json"
+          options_code="$(curl -sS -o "$options_body" -w '%{http_code}' -b "$cookie" "${TEAM_STAGING_URL}/api/tos-learning/sessions/${SESSION_ID}/learning-options")"
+          [ "$options_code" = "200" ] || { echo "Team TOS learning-options failed: HTTP $options_code" >&2; cat "$options_body" >&2; exit 1; }
+          jq -e --arg v1 "$V1_ID" --arg v2 "$V2_ID" '
+            .data.learningSyllabusVersionId==$v1
+            and .data.learningSyllabusVersion.id==$v1
+            and .data.learningSyllabusVersion.id!=$v2
+            and .data.learningSyllabusVersion.versionNumber==1
+            and .data.learningSyllabusVersion.state=="PUBLISHED"
+            and .data.learningSyllabusVersion.title=="Staging exact V1"
+          ' "$options_body" >/dev/null || { echo "Team did not project exact bound V1" >&2; cat "$options_body" >&2; exit 1; }
+          if grep -q "Staging newer V2" "$options_body"; then
+            echo "Newer V2 leaked into exact bound projection" >&2
+            cat "$options_body" >&2
+            exit 1
+          fi
+          revalidate
+
+      - name: Report PASS
+        if: success()
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          TEAM_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.team_deployment_id }}
+          TEAM_STAGING_VERSION_ID: ${{ steps.staging.outputs.team_version_id }}
+          CORE_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.core_deployment_id }}
+          CORE_STAGING_VERSION_ID: ${{ steps.staging.outputs.core_version_id }}
+          CORE_STAGING_DEPLOYMENT_MARKER: ${{ steps.staging.outputs.core_marker }}
+          CORE_STAGING_DEPLOY_RUN_ID: ${{ steps.staging.outputs.core_run_id }}
+          CORE_STAGING_DEPLOY_RUN_ATTEMPT: ${{ steps.staging.outputs.core_run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/assert-delivery-syllabus-cross-runtime-staging-authority.sh
+          {
+            echo "DELIVERY_SYLLABUS_CROSS_RUNTIME_STAGING_E2E: PASS"
+            echo
+            echo "Core source: ${CORE_SHA}"
+            echo "Team source: ${TEAM_SHA}"
+            echo "Fixture run: ${{ steps.gate.outputs.fixture_run_id }}"
+            echo "Team staging run: ${TEAM_STAGING_RUN_ID}"
+            echo "Core staging run: ${{ steps.staging.outputs.core_run_id }} attempt ${{ steps.staging.outputs.core_run_attempt }}"
+            echo "Session: ${SESSION_ID}"
+            echo "Exact bound V1: ${V1_ID}"
+            echo "Newer published V2: ${V2_ID}"
+            echo "Journey: Team TOS login -> Team /api/tos-learning -> Core exact Session-bound V1 projection"
+            echo "Golden Journey: GJ-DELIVERY-SYLLABUS-01"
+            echo
+            echo "No Production mutation was performed."
+          } > "$RUNNER_TEMP/pass.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pass.txt"
+
+      - name: Report failure
+        if: failure()
+        shell: bash
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "DELIVERY_SYLLABUS_CROSS_RUNTIME_STAGING_E2E: FAIL_SAFE
+
+          Core source: ${CORE_SHA:-unknown}
+          Team source: ${TEAM_SHA:-unknown}
+          No Production mutation was authorized by this workflow." || true

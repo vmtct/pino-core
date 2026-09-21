@@ -1,0 +1,150 @@
+name: Delivery Syllabus Staging Fixture
+run-name: "${{ github.event.issue.title == '[GPT] Delivery syllabus staging fixture' && github.event.issue.user.login == 'vmtct' && format('Delivery Syllabus Staging Fixture #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Delivery syllabus staging fixture #{0} @ {1}', github.event.issue.number, github.sha) }}"
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: ${{ github.event.issue.title == '[GPT] Delivery syllabus staging fixture' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  fixture:
+    if: github.event.issue.title == '[GPT] Delivery syllabus staging fixture' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
+
+    steps:
+      - name: Validate staging request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
+          reject() {
+            {
+              echo "DELIVERY_SYLLABUS_STAGING_FIXTURE: REJECTED"
+              echo
+              echo "$1"
+              echo
+              echo "No staging or Production mutation was attempted."
+            } > "$RUNNER_TEMP/reject.txt"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/reject.txt"
+            exit 1
+          }
+          mapfile -t sha_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
+          grep -Eq '^CONFIRM:[[:space:]]*RUN_DELIVERY_SYLLABUS_STAGING_FIXTURE[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing explicit confirmation."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve Core main."
+          [ "$core_sha" = "$current_main" ] || reject "Requested CORE_SHA is not current Core main."
+          runs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs?head_sha=${core_sha}&event=push&per_page=30")" || reject "Cannot read Core main CI."
+          latest_ci="$(jq -c '[.workflow_runs[] | select(.name=="CI")] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$runs")"
+          jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null || reject "Newest Core main CI for CORE_SHA is not terminal success."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate exact source
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci
+          npm run types
+          npm run typecheck
+          node scripts/delivery-syllabus-staging-enablement.node-test.mjs
+
+      - name: Wait for safe staging mutation window
+        shell: bash
+        run: |
+          set -euo pipefail
+          while :; do
+            local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+            [[ "$local_minute" < "23:30" ]] && break
+            sleep 15
+          done
+
+      - name: Revalidate authority immediately before staging D1 mutation
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] Delivery syllabus staging fixture" "$AUTH_BODY_HASH"
+          current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted before Delivery syllabus fixture mutation" >&2; exit 1; }
+
+      - name: Materialize exact-version fixture
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_D1_STAGING_WRITE_TOKEN unavailable" >&2; exit 1; }
+          [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] || { echo "PINO_STAGING_STAFF_EMAIL unavailable" >&2; exit 1; }
+          local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+          [[ "$local_minute" < "23:30" ]] || { echo "Unsafe staging mutation window" >&2; exit 1; }
+          fixture_output="$(timeout -k 5s 600s npx tsx ops/delivery-syllabus-staging-fixture.ts)"
+          printf '%s\n' "$fixture_output" | tee "$RUNNER_TEMP/delivery-syllabus-staging.log"
+          fixture_json="$(printf '%s\n' "$fixture_output" | tail -n 1)"
+          jq -e --arg session "0199f001-0000-7000-8000-000000000006" --arg v1 "0199f001-0000-7000-8000-000000000004" --arg v2 "0199f001-0000-7000-8000-000000000005" '
+            .status=="PASS"
+            and .fixture=="DELIVERY_SYLLABUS_EXACT_VERSION_V1"
+            and .sessionId==$session
+            and .boundVersionId==$v1
+            and .newerVersionId==$v2
+          ' <<<"$fixture_json" >/dev/null
+
+      - name: Report PASS
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] Delivery syllabus staging fixture" "$AUTH_BODY_HASH"
+          current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted before fixture PASS" >&2; exit 1; }
+          {
+            echo "DELIVERY_SYLLABUS_STAGING_FIXTURE: PASS"
+            echo
+            echo "Core source: ${CORE_SHA}"
+            echo "Fixture actor: delivery-syllabus-staging-probe@pino.invalid"
+            echo "Session: 0199f001-0000-7000-8000-000000000006"
+            echo "Bound exact version V1: 0199f001-0000-7000-8000-000000000004"
+            echo "Newer published version V2: 0199f001-0000-7000-8000-000000000005"
+            echo "Golden Journey target: GJ-DELIVERY-SYLLABUS-01"
+            echo
+            echo "Staging-only synthetic state was reconciled. No Production Worker, Production D1, route/domain, or real Staff state was changed."
+          } > "$RUNNER_TEMP/pass.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pass.txt"
+
+      - name: Report failure
+        if: failure()
+        shell: bash
+        run: |
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "DELIVERY_SYLLABUS_STAGING_FIXTURE: FAIL_SAFE
+
+          Core source: ${CORE_SHA:-unknown}
+          Synthetic staging state may require a fresh fixture reconcile before retry.
+          No Production mutation was authorized by this workflow." || true
