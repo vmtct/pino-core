@@ -151,6 +151,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted after Founder recovery-required decision and before recovery mutation" >&2; exit 1; }
           upload="$RUNNER_TEMP/founder-recovery-base.ndjson"
           rm -f "$upload"
           WRANGLER_OUTPUT_FILE_PATH="$upload" npx wrangler versions upload --env staging --tag "founder-recovery-base-${CORE_SHA:0:12}-${ISSUE_NUMBER}" --message "Founder recovery base ${CORE_SHA}" >/dev/null
