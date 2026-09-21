@@ -11,7 +11,7 @@ permissions:
   issues: write
 
 concurrency:
-  group: pino-core-staging-worker-mutation
+  group: ${{ github.event.issue.title == '[GPT] Workforce exception cross-runtime staging E2E' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
   cancel-in-progress: false
 
 jobs:
