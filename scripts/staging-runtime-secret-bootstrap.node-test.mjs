@@ -180,6 +180,13 @@ test("Founder recovery operator is exact-main, staging-only, one-shot, and prove
   assert.match(text, /PINO_FOUNDER_RECOVERY_REF/);
   assert.match(text, /TEAM_STAGING_URL.*pino-team-os-staging/);
   assert.match(text, /ACCESS_FOUNDER_PASSWORD_RECOVERED/);
+  assert.match(text, /Prove governed recovery credential already canonical/);
+  assert.match(text, /already_canonical=true/);
+  assert.match(text, /Promote exact reviewed canonical credential base/);
+  assert.match(text, /canonical recovery-base promotion/);
+  assert.match(text, /steps\.canonical_clean\.outputs\.clean_version/);
+  assert.match(text, /Recovery mode: \${mode}/);
+  assert.match(text, /credential already canonical; no recovery mutation required/);
   assert.match(text, /versions secret delete PINO_FOUNDER_RECOVERY_PASSWORD/);
   assert.match(text, /versions secret delete PINO_FOUNDER_RECOVERY_REF/);
   assert.match(text, /versions view .*clean_version.*--env staging --json/);
@@ -197,6 +204,7 @@ test("runbook defines retrievable Founder custody and bounded recovery proof", a
   const text = await readFile("docs/staging-integration-runbook.md", "utf8");
   assert.match(text, /authorized external custody/);
   assert.match(text, /staging-founder-auth-recovery\.yml/);
+  assert.match(text, /ALREADY_CANONICAL/);
   assert.match(text, /exactly one `ACCESS_FOUNDER_PASSWORD_RECOVERED` audit event/);
   assert.match(text, /removes the recovery bindings from the active serving version/);
   assert.match(text, /never the password/);

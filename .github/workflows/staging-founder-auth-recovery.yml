@@ -119,6 +119,29 @@ jobs:
           [ -n "$old_version" ] || { echo "Cannot resolve active staging Core version" >&2; exit 1; }
           echo "old_version=$old_version" >> "$GITHUB_OUTPUT"
 
+      - name: Prove governed recovery credential already canonical
+        id: canonical
+        env:
+          STAGING_FOUNDER_RECOVERY_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cookie="$RUNNER_TEMP/founder-recovery-canonical-cookie.txt"
+          body="$RUNNER_TEMP/founder-recovery-canonical-login.json"
+          trap 'rm -f "$cookie" "$body"' EXIT
+          payload="$(jq -n --arg email "$STAGING_FOUNDER_EMAIL" --arg password "$STAGING_FOUNDER_RECOVERY_PASSWORD" '{email:$email,password:$password}')"
+          code="$(curl -sS -o "$body" -w '%{http_code}' -c "$cookie" -X POST "${TEAM_STAGING_URL}/api/staff-auth/login" -H 'content-type: application/json' --data "$payload")"
+          if [ "$code" = "401" ]; then
+            echo "already_canonical=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [ "$code" = "200" ] || { echo "Founder canonical credential preflight returned HTTP ${code}" >&2; exit 1; }
+          status="$(curl -fsS -b "$cookie" "${TEAM_STAGING_URL}/api/staff-auth/status")"
+          [ "$(jq -r '.data.email // empty' <<<"$status")" = "$STAGING_FOUNDER_EMAIL" ] || { echo "Canonical Founder session identity mismatch" >&2; exit 1; }
+          current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted during canonical Founder credential proof" >&2; exit 1; }
+          echo "already_canonical=true" >> "$GITHUB_OUTPUT"
+
       - name: Upload exact reviewed recovery base
         id: recovery_base
         env:
@@ -134,7 +157,34 @@ jobs:
           [ -n "$version_id" ] || { echo "Cannot resolve exact reviewed recovery base version" >&2; exit 1; }
           echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
 
+      - name: Promote exact reviewed canonical credential base
+        if: steps.canonical.outputs.already_canonical == 'true'
+        id: canonical_clean
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version_id="${{ steps.recovery_base.outputs.version_id }}"
+          versions="$(npx wrangler versions list --env staging --json)"
+          latest="$(jq -r 'sort_by(.created_on) | last | .id // empty' <<<"$versions")"
+          [ "$latest" = "$version_id" ] || { echo "Staging latest version drifted after canonical recovery-base upload" >&2; exit 1; }
+          details="$(npx wrangler versions view "$version_id" --env staging --json)"
+          jq -e '[.resources.bindings[]? | select(.type == "secret_text") | .name] | index("PINO_FOUNDER_RECOVERY_PASSWORD") == null and index("PINO_FOUNDER_RECOVERY_REF") == null' <<<"$details" >/dev/null || { echo "Exact reviewed canonical base unexpectedly contains recovery bindings" >&2; exit 1; }
+          current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted before canonical recovery-base promotion" >&2; exit 1; }
+          if [ "$version_id" != "${{ steps.preflight.outputs.old_version }}" ]; then
+            echo "serving_changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          npx wrangler versions deploy "${version_id}@100%" --env staging -y >/dev/null
+          current="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")"
+          active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$current" | head -1)"
+          [ "$active" = "$version_id" ] || { echo "Canonical recovery base is not active at 100%" >&2; exit 1; }
+          echo "clean_version=$version_id" >> "$GITHUB_OUTPUT"
+
       - name: Materialize one-shot recovery binding and promote it
+        if: steps.canonical.outputs.already_canonical != 'true'
         id: recovery_version
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -164,6 +214,7 @@ jobs:
           [ "$active" = "$version_id" ] || { echo "Recovery-bearing version is not active at 100%" >&2; exit 1; }
 
       - name: Prove Founder recovery through Team staging
+        if: steps.canonical.outputs.already_canonical != 'true'
         id: prove
         env:
           STAGING_FOUNDER_RECOVERY_PASSWORD: ${{ secrets.STAGING_FOUNDER_RECOVERY_PASSWORD }}
@@ -188,6 +239,7 @@ jobs:
           echo "recovery_proven=true" >> "$GITHUB_OUTPUT"
 
       - name: Remove one-shot recovery bindings and keep recovered credential
+        if: steps.canonical.outputs.already_canonical != 'true'
         id: cleanup
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -215,11 +267,23 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "STAGING_FOUNDER_AUTH_RECOVERY: PASS\n\nCore source: ${CORE_SHA}\nWorkflow run: ${GITHUB_RUN_ID}\nRecovery ref: ${RECOVERY_REF}\nFounder identity source: canonical staging bootstrap state.\nTeam staging login + session proof: PASS\nRecovery audit count for ref: exactly 1\nRecovery bindings removed from active serving version: PASS\nClean staging Core version: ${{ steps.cleanup.outputs.clean_version }}\n\nNo credential value was printed. No production Worker, production D1, route/domain, Access policy, or production secret was changed."
+          current_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ "$current_main" = "$CORE_SHA" ] || { echo "Core main drifted before Founder recovery PASS" >&2; exit 1; }
+          if [ "${{ steps.canonical.outputs.already_canonical }}" = "true" ]; then
+            mode="ALREADY_CANONICAL"
+            audit_line="Recovery audit count for ref: 0 (credential already canonical; no recovery mutation required)"
+            clean_version="${{ steps.canonical_clean.outputs.clean_version }}"
+          else
+            mode="RECOVERED"
+            audit_line="Recovery audit count for ref: exactly 1"
+            clean_version="${{ steps.cleanup.outputs.clean_version }}"
+          fi
+          [ -n "$clean_version" ] || { echo "Clean staging Core version unavailable" >&2; exit 1; }
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body "STAGING_FOUNDER_AUTH_RECOVERY: PASS\n\nCore source: ${CORE_SHA}\nWorkflow run: ${GITHUB_RUN_ID}\nRecovery ref: ${RECOVERY_REF}\nRecovery mode: ${mode}\nFounder identity source: canonical staging bootstrap state.\nTeam staging login + session proof: PASS\n${audit_line}\nRecovery bindings removed from active serving version: PASS\nClean staging Core version: ${clean_version}\n\nNo credential value was printed. No production Worker, production D1, route/domain, Access policy, or production secret was changed."
 
       - name: Roll back staging runtime on failure
         id: rollback
-        if: failure() && steps.recovery_version.outputs.serving_changed == 'true' && steps.preflight.outputs.old_version != ''
+        if: failure() && (steps.recovery_version.outputs.serving_changed == 'true' || steps.canonical_clean.outputs.serving_changed == 'true') && steps.preflight.outputs.old_version != ''
         continue-on-error: true
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
