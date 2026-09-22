@@ -186,6 +186,16 @@ describe("Workforce timekeeping", () => {
     await expect(db.prepare(`DELETE FROM workforce_timekeeping_sessions WHERE id=?`).bind(first.id).run()).rejects.toThrow(/WORKFORCE_TIMEKEEPING_DELETE_FORBIDDEN/);
   });
 
+  it("authorizes an empty current read against an explicit Center hint without widening scope", async () => {
+    const scopedAuthorizer: WorkforceShiftAuthorizer = {
+      authorizeSurface: (_principal, surface, resource, proof) => surface === "TOS" && proof?.active && resource.centerId === centerId ? Promise.resolve() : Promise.reject(forbidden("ACCESS_SURFACE_DENIED")),
+      authorize: (_principal, permission, resource) => permission === "staff.timekeeping.view_self" && resource.centerId === centerId ? Promise.resolve() : Promise.reject(forbidden()),
+    };
+    const scoped = new WorkforceTimekeepingService(db, scopedAuthorizer, new StaffMemberService(db), centerTime, policy, () => now);
+    await expect(scoped.getCurrentSelfSession(principal)).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
+    await expect(scoped.getCurrentSelfSession(principal, centerId)).resolves.toBeNull();
+  });
+
   it("protects own current/history reads with view_self and Center/date scoping", async () => {
     const own = await service.checkInSelf(context(), principal, centerId, await activeAssignment());
     const history = await service.listSelfSessions(principal, { centerId, startDate: "2026-08-22", endDate: "2026-08-22" });

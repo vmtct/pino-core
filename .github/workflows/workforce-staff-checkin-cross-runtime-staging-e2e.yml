@@ -205,7 +205,7 @@ jobs:
           [[ "$assignment_id" =~ ^[0-9a-f-]{36}$ ]] || fail "Dedicated Staff Check-In assignment missing"
 
           current_body="$RUNNER_TEMP/wfm-staff-checkin-current-before.json"
-          team_get "timekeeping current before" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current" "$current_body"
+          team_get "timekeeping current before" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current?centerId=${center_id}" "$current_body"
           existing_session_id="$(jq -r '.data.id // empty' "$current_body")"
           if [ -n "$existing_session_id" ]; then
             existing_center_id="$(jq -r '.data.centerId // empty' "$current_body")"
@@ -239,7 +239,7 @@ jobs:
           jq -e --arg session "$session_id" '[.data.actors[]? | select(.actorType=="STAFF" and any(.sources[]?; .sourceType=="TIMEKEEPING_SESSION" and .sourceId==$session))] | length == 1' "$presence_body" >/dev/null || fail "Unified Pinoria snapshot lacks exact Staff TIMEKEEPING_SESSION presence"
 
           current_open_body="$RUNNER_TEMP/wfm-staff-checkin-current-open.json"
-          team_get "timekeeping current open" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current" "$current_open_body"
+          team_get "timekeeping current open" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current?centerId=${center_id}" "$current_open_body"
           [ "$(jq -r '.data.id // empty' "$current_open_body")" = "$session_id" ] || fail "Current timekeeping session does not match check-in"
 
           checkout_key="staging-wfm-staff-checkout-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -260,7 +260,7 @@ jobs:
           jq -e --arg session "$session_id" '([.data.actors[]?.sources[]? | select(.sourceType=="TIMEKEEPING_SESSION" and .sourceId==$session)] | length) == 0' "$presence_after_body" >/dev/null || fail "Closed Staff session still appears in unified Pinoria presence"
 
           current_after_body="$RUNNER_TEMP/wfm-staff-checkin-current-after.json"
-          team_get "timekeeping current after" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current" "$current_after_body"
+          team_get "timekeeping current after" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current?centerId=${center_id}" "$current_after_body"
           jq -e '.data == null' "$current_after_body" >/dev/null || fail "Closed Staff session remains current"
           revalidate
 
