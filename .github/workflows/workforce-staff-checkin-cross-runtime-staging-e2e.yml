@@ -170,6 +170,20 @@ jobs:
           [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || fail "Missing Core-custodied staging credential"
           echo "::add-mask::$PINO_STAGING_STAFF_PASSWORD"
 
+          team_get() {
+            local label="$1" url="$2" body="$3" auth_mode="${4:-session}" code
+            if [ "$auth_mode" = "session" ]; then
+              code="$(curl -sS -o "$body" -w '%{http_code}' -b "$cookie" "$url")"
+            else
+              code="$(curl -sS -o "$body" -w '%{http_code}' "$url")"
+            fi
+            if [ "$code" != "200" ]; then
+              echo "${label} failed: HTTP ${code}" >&2
+              cat "$body" >&2 || true
+              exit 1
+            fi
+          }
+
           cookie="$RUNNER_TEMP/wfm-staff-checkin-cross-runtime-cookie.txt"
           trap 'rm -f "$cookie" "$RUNNER_TEMP"/wfm-staff-checkin-*.json' EXIT
           login_body="$RUNNER_TEMP/wfm-staff-checkin-login.json"
@@ -180,18 +194,18 @@ jobs:
           jq -e '.data.userId and .data.staffMemberId and .data.email' "$login_body" >/dev/null || { echo "Dedicated fixture login response invalid" >&2; exit 1; }
 
           context_body="$RUNNER_TEMP/wfm-staff-checkin-context.json"
-          curl -fsS -b "$cookie" "${TEAM_STAGING_URL}/api/workforce/context" > "$context_body"
+          team_get "workforce context" "${TEAM_STAGING_URL}/api/workforce/context" "$context_body"
           center_id="$(jq -r '.data.centers[]? | select(.key=="staging-workforce-staff-checkin-probe") | .id // empty' "$context_body" | head -1)"
           [[ "$center_id" =~ ^[0-9a-f-]{36}$ ]] || fail "Synthetic Staff Check-In Center missing from context"
 
           work_date="$(TZ=Asia/Ho_Chi_Minh date +%F)"
           schedule_body="$RUNNER_TEMP/wfm-staff-checkin-schedule.json"
-          curl -fsS -b "$cookie" "${TEAM_STAGING_URL}/api/workforce/schedule?centerId=${center_id}&startDate=${work_date}&endDate=${work_date}" > "$schedule_body"
+          team_get "workforce schedule" "${TEAM_STAGING_URL}/api/workforce/schedule?centerId=${center_id}&startDate=${work_date}&endDate=${work_date}" "$schedule_body"
           assignment_id="$(jq -r '.data[]? | select(.status=="ACTIVE" and .shift.code=="staging-workforce-staff-checkin-active") | .id // empty' "$schedule_body" | head -1)"
           [[ "$assignment_id" =~ ^[0-9a-f-]{36}$ ]] || fail "Dedicated Staff Check-In assignment missing"
 
           current_body="$RUNNER_TEMP/wfm-staff-checkin-current-before.json"
-          curl -fsS -b "$cookie" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current" > "$current_body"
+          team_get "timekeeping current before" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current" "$current_body"
           existing_session_id="$(jq -r '.data.id // empty' "$current_body")"
           if [ -n "$existing_session_id" ]; then
             existing_center_id="$(jq -r '.data.centerId // empty' "$current_body")"
@@ -221,11 +235,11 @@ jobs:
           [ "$(jq -r '.data.id // empty' "$checkin_replay_body")" = "$session_id" ] || fail "Staff check-in receipt replay changed session identity"
 
           presence_body="$RUNNER_TEMP/wfm-staff-checkin-presence-open.json"
-          curl -fsS "${TEAM_STAGING_URL}/api/pinoria-tv/snapshot?centerId=${center_id}" > "$presence_body"
+          team_get "pinoria snapshot open" "${TEAM_STAGING_URL}/api/pinoria-tv/snapshot?centerId=${center_id}" "$presence_body" "none"
           jq -e --arg session "$session_id" '[.data.actors[]? | select(.actorType=="STAFF" and any(.sources[]?; .sourceType=="TIMEKEEPING_SESSION" and .sourceId==$session))] | length == 1' "$presence_body" >/dev/null || fail "Unified Pinoria snapshot lacks exact Staff TIMEKEEPING_SESSION presence"
 
           current_open_body="$RUNNER_TEMP/wfm-staff-checkin-current-open.json"
-          curl -fsS -b "$cookie" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current" > "$current_open_body"
+          team_get "timekeeping current open" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current" "$current_open_body"
           [ "$(jq -r '.data.id // empty' "$current_open_body")" = "$session_id" ] || fail "Current timekeeping session does not match check-in"
 
           checkout_key="staging-wfm-staff-checkout-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
@@ -242,11 +256,11 @@ jobs:
           [ "$(jq -r '.data.id // empty' "$checkout_replay_body")" = "$session_id" ] || fail "Staff check-out receipt replay changed session identity"
 
           presence_after_body="$RUNNER_TEMP/wfm-staff-checkin-presence-closed.json"
-          curl -fsS "${TEAM_STAGING_URL}/api/pinoria-tv/snapshot?centerId=${center_id}" > "$presence_after_body"
+          team_get "pinoria snapshot closed" "${TEAM_STAGING_URL}/api/pinoria-tv/snapshot?centerId=${center_id}" "$presence_after_body" "none"
           jq -e --arg session "$session_id" '([.data.actors[]?.sources[]? | select(.sourceType=="TIMEKEEPING_SESSION" and .sourceId==$session)] | length) == 0' "$presence_after_body" >/dev/null || fail "Closed Staff session still appears in unified Pinoria presence"
 
           current_after_body="$RUNNER_TEMP/wfm-staff-checkin-current-after.json"
-          curl -fsS -b "$cookie" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current" > "$current_after_body"
+          team_get "timekeeping current after" "${TEAM_STAGING_URL}/api/workforce/timekeeping/current" "$current_after_body"
           jq -e '.data == null' "$current_after_body" >/dev/null || fail "Closed Staff session remains current"
           revalidate
 
