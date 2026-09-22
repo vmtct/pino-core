@@ -2352,6 +2352,52 @@
         }
       ],
       "scopeNote": "Public editorial copy/media for PINO House, Toppi and Afterwork only; business truth, page structure, PSP-CMS and campaign-content remain separate."
+    },
+    {
+      "featureId": "recurring-learning-commercial-ops",
+      "title": "Recurring Learning Commercial Operations",
+      "specPath": "docs/features/approved/recurring-learning-commercial-ops.md",
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/recurring-learning-commercial-ops.md",
+        "docs/features/approved/recurring-learning-commercial-spine.md",
+        "docs/features/approved/recurring-learning-commercial-spine-runtime-handoff-v1.md",
+        "docs/features/approved/bo-operational-read-plane-school-students-f2.md",
+        "docs/platform-foundations.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/recurring-learning-commercial-ops-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "recurring-learning-commercial-spine",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "delivery-occurrence-capacity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "bo-operational-read-plane",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PLT-COMMERCIAL-OPS",
+      "domain": "PLATFORM",
+      "featureKind": "EXPERIENCE_SLICE",
+      "scopeParentFeatureId": "recurring-learning-commercial-spine",
+      "scopeNote": "BO owner surface composes existing commercial and delivery contracts; underlying Subscription, Service Unit, Enrollment and Attendance semantics remain with their canonical owners."
     }
   ]
 }
