@@ -21,6 +21,7 @@ test("Presence workflow proves mixed live StudentVisit + Timekeeping sources thr
   assert.match(workflow, /GJ-PNR-PRESENCE-01/);
   assert.match(workflow, /pinoria-presence-live-staging-fixture\.ts/);
   assert.match(workflow, /\/api\/workforce\/timekeeping\/check-in/);
+  assert.equal((workflow.match(/\/api\/workforce\/timekeeping\/current\?centerId=\$\{center_id\}/g) ?? []).length, 3);
   assert.match(workflow, /\/api\/pinoria-tv\/snapshot/);
   assert.match(workflow, /sourceType=="STUDENT_VISIT"/);
   assert.match(workflow, /sourceType=="TIMEKEEPING_SESSION"/);
