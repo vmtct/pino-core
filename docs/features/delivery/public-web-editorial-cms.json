@@ -7,13 +7,13 @@
   "repositories": {
     "pino-core": {
       "branch": "feat/plt-web-cms-f2-manifest-bootstrap",
-      "headSha": "e9c7a8262a31eab350222f9def14f7192a222771",
-      "mainSha": "e9c7a8262a31eab350222f9def14f7192a222771",
-      "baseMainSha": "e9c7a8262a31eab350222f9def14f7192a222771"
+      "headSha": "c6f007739dec159cbe8017c6d7270ac1796fcaa8",
+      "mainSha": "a993461f0b415d0c843696ca581538cbd7129018",
+      "baseMainSha": "a993461f0b415d0c843696ca581538cbd7129018"
     }
   },
   "contractEpochs": {
-    "feature-governance": 67,
+    "feature-governance": 68,
     "schema": 29,
     "auth": 22,
     "workforce": 20,
