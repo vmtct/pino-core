@@ -74,7 +74,7 @@ export class StudentIntakeService {
     statements.push(
       this.db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',NULL,?,?,1)`).bind(studentProfileId, displayName, birth.birthYear, birth.birthMonth, birth.birthDay, birth.birthPrecision, at, at),
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.student_created", "student_profile", studentProfileId, { birthPrecision: birth.birthPrecision, sourceRegistrationId: null, source: "BO_STUDENT_INTAKE" }, at)),
-      this.db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,?,1,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(guardianRelationshipId, studentProfileId, parentUserId, input.relationshipType, effectiveFrom, at, at),
+      this.db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,(SELECT p.id FROM parent_users p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL LIMIT 1),?,1,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(guardianRelationshipId, studentProfileId, parentUserId, input.contactType, normalizedContact, input.relationshipType, effectiveFrom, at, at),
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.guardian_relationship_created", "guardian_relationship", guardianRelationshipId, { studentId: studentProfileId, parentUserId, relationshipType: input.relationshipType, isPrimaryGuardian: true, effectiveFrom, sourceRegistrationId: null }, at)),
       receipt(this.db, scope, input, studentProfileId, { studentProfileId, parentUserId, guardianRelationshipId, parentReused: Boolean(existingParent) }, at),
     );
@@ -84,7 +84,7 @@ export class StudentIntakeService {
     } catch (error) {
       const raced = await this.replay(scope, input);
       if (raced) return raced;
-      mapIdentityError(error);
+      mapStudentIntakeError(error);
     }
     return { studentProfileId, parentUserId, guardianRelationshipId, parentReused: Boolean(existingParent) };
   }
@@ -103,6 +103,13 @@ export class StudentIntakeService {
       parentReused: value.parentReused === true,
     };
   }
+}
+
+function mapStudentIntakeError(error: unknown): never {
+  if (String(error).includes("NOT NULL constraint failed: guardian_relationships.parent_user_id")) {
+    throw new DomainError({ code: ErrorCode.Conflict, message: "Parent contact ownership changed during Student intake", category: "conflict", httpStatus: 409, cause: error });
+  }
+  mapIdentityError(error);
 }
 
 function receipt(db: D1Database, scope: string, input: StudentIntakeReplay, subjectId: CanonicalId, result: Record<string, unknown>, at: string): D1PreparedStatement {

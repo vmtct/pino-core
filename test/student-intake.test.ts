@@ -8,6 +8,25 @@ const clock = () => new Date("2026-09-22T12:30:00.000Z");
 const context = () => createRequestContext("development");
 const service = new StudentIntakeService(db, clock);
 
+function databaseWithBeforeBatchRace(action: () => Promise<void>): D1Database {
+  let fired = false;
+  return new Proxy(db, {
+    get(target, property) {
+      if (property === "batch") {
+        return async (statements: D1PreparedStatement[]) => {
+          if (!fired) {
+            fired = true;
+            await action();
+          }
+          return target.batch(statements);
+        };
+      }
+      const value = Reflect.get(target, property, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  }) as D1Database;
+}
+
 async function intake(overrides: Partial<Parameters<StudentIntakeService["create"]>[1]> = {}) {
   return service.create(context(), {
     idempotencyKeyHash: "a".repeat(64),
@@ -57,5 +76,51 @@ describe("BO Student Intake", () => {
     const replay = await intake({ idempotencyKeyHash: "1".repeat(64), requestFingerprint: "2".repeat(64), contactValue: "replay@example.com", contactType: "EMAIL" });
     expect(replay).toEqual(first);
     await expect(intake({ idempotencyKeyHash: "1".repeat(64), requestFingerprint: "3".repeat(64), displayName: "Changed", contactValue: "replay@example.com", contactType: "EMAIL" })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+  });
+
+  it("fails closed if a reused Parent loses the active contact before the atomic batch", async () => {
+    const first = await intake({ idempotencyKeyHash: "4".repeat(64), requestFingerprint: "5".repeat(64), contactValue: "race-contact@example.com", contactType: "EMAIL" });
+    const racedDb = databaseWithBeforeBatchRace(async () => {
+      await db.prepare(`UPDATE parent_contact_identifiers SET retired_at=? WHERE parent_user_id=? AND retired_at IS NULL`).bind(clock().toISOString(), first.parentUserId).run();
+    });
+    const racedService = new StudentIntakeService(racedDb, clock);
+    await expect(racedService.create(context(), {
+      idempotencyKeyHash: "6".repeat(64),
+      requestFingerprint: "7".repeat(64),
+      displayName: "Race Contact Student",
+      birthYear: 2019,
+      birthMonth: 4,
+      birthDay: 2,
+      birthPrecision: "FULL_DATE",
+      guardianDisplayName: "Race Parent",
+      contactType: "EMAIL",
+      contactValue: "race-contact@example.com",
+      relationshipType: "PARENT",
+      effectiveFrom: "2026-09-22T12:30:00.000Z",
+    })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    expect(await db.prepare(`SELECT id FROM student_profiles WHERE display_name='Race Contact Student'`).first()).toBeNull();
+  });
+
+  it("fails closed if a reused Parent becomes inactive before the atomic batch", async () => {
+    const first = await intake({ idempotencyKeyHash: "8".repeat(64), requestFingerprint: "9".repeat(64), contactValue: "race-status@example.com", contactType: "EMAIL" });
+    const racedDb = databaseWithBeforeBatchRace(async () => {
+      await db.prepare(`UPDATE parent_users SET status='ARCHIVED',updated_at=?,version=version+1 WHERE id=?`).bind(clock().toISOString(), first.parentUserId).run();
+    });
+    const racedService = new StudentIntakeService(racedDb, clock);
+    await expect(racedService.create(context(), {
+      idempotencyKeyHash: "0".repeat(64),
+      requestFingerprint: "a".repeat(64),
+      displayName: "Race Status Student",
+      birthYear: 2019,
+      birthMonth: 5,
+      birthDay: 3,
+      birthPrecision: "FULL_DATE",
+      guardianDisplayName: "Race Parent",
+      contactType: "EMAIL",
+      contactValue: "race-status@example.com",
+      relationshipType: "PARENT",
+      effectiveFrom: "2026-09-22T12:30:00.000Z",
+    })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    expect(await db.prepare(`SELECT id FROM student_profiles WHERE display_name='Race Status Student'`).first()).toBeNull();
   });
 });
