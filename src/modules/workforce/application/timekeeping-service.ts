@@ -158,10 +158,10 @@ export class WorkforceTimekeepingService {
     return (await this.findSession(current.id))!;
   }
 
-  async getCurrentSelfSession(principal: AccessPrincipal): Promise<TimekeepingSession | null> {
+  async getCurrentSelfSession(principal: AccessPrincipal, centerHint?: CenterId): Promise<TimekeepingSession | null> {
     const staffId = requireStaff(principal);
     const current = await this.findOpenSession(staffId);
-    await this.requireSelf(principal, staffId, current?.centerId, "staff.timekeeping.view_self");
+    await this.requireSelf(principal, staffId, current?.centerId ?? centerHint, "staff.timekeeping.view_self");
     return current;
   }
 
