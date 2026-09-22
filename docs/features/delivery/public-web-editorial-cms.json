@@ -6,19 +6,19 @@
   "stage": "ENTRY_RECONCILE",
   "repositories": {
     "pino-core": {
-      "branch": "feat/plt-web-cms-f0-contract",
-      "headSha": "8d30ea405eeb54f32a1a4c5c38dda9b954e68467",
-      "mainSha": "ef1fc5aab7d76a08b749037e37933f39b39a4417",
-      "baseMainSha": "ef1fc5aab7d76a08b749037e37933f39b39a4417"
+      "branch": "feat/plt-web-cms-f2-manifest-bootstrap",
+      "headSha": "c6f007739dec159cbe8017c6d7270ac1796fcaa8",
+      "mainSha": "a993461f0b415d0c843696ca581538cbd7129018",
+      "baseMainSha": "a993461f0b415d0c843696ca581538cbd7129018"
     }
   },
   "contractEpochs": {
-    "feature-governance": 32,
-    "schema": 7,
-    "auth": 7,
-    "workforce": 3,
+    "feature-governance": 68,
+    "schema": 29,
+    "auth": 22,
+    "workforce": 20,
     "toppi": 3,
-    "pinoria": 2,
+    "pinoria": 4,
     "piner-space": 1
   },
   "dependencyReadiness": {

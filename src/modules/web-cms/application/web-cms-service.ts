@@ -91,6 +91,12 @@ export class WebCmsService {
     this.media = new MediaAssetService(db);
   }
 
+  async manifestState(site: WebCmsSite): Promise<{ revision: number; slots: WebCmsSlotSummary[] }> {
+    const manifest = await this.db.prepare("SELECT revision FROM web_cms_manifests WHERE site=?").bind(site).first<{ revision: number }>();
+    if (!manifest) invalid("Web CMS manifest is missing");
+    return { revision: manifest.revision, slots: await this.registry({ site }) };
+  }
+
   async registry(filter: { site?: WebCmsSite; page?: string; includeRetired?: boolean } = {}): Promise<WebCmsSlotSummary[]> {
     const clauses: string[] = [];
     const bindings: unknown[] = [];
