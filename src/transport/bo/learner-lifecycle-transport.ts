@@ -10,6 +10,7 @@ import {SessionService} from "../../modules/delivery/application/session-service
 import {GuardianRelationshipService} from "../../modules/identity/application/guardian-relationship-service";
 import {ParentUserService} from "../../modules/identity/application/parent-user-service";
 import {StudentProfileService} from "../../modules/identity/application/student-profile-service";
+import {StudentIntakeService} from "../../modules/identity/application/student-intake-service";
 import type {ParentContactIdentifierType} from "../../modules/identity/domain/parent-user";
 import type {BirthPrecision} from "../../modules/identity/domain/student-profile";
 import {CommercialOverlayService} from "../../modules/membership/application/commercial-overlay-service";
@@ -43,6 +44,7 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const students=new StudentProfileService(db),guardians=new GuardianRelationshipService(db),parents=new ParentUserService(db),memberships=new HouseMembershipService(db),subscriptions=new SubscriptionService(db),overlays=new CommercialOverlayService(db),enrollments=new EnrollmentService(db),completion=new SubscriptionProjectedCompletionService(db),classes=new RunningClassService(db),sessions=new SessionService(db),registrations=new RegistrationService(db),bookings=new BookingService(db),specialties=new SpecialtyCatalogService(db),openStudioQueries=new OpenStudioAdminQueryService(db),claimAdmissions=new OpenStudioClaimAdmissionService(db,new OpenStudioListingService(db,new OpenStudioCatalogReader(db),new OpenStudioSessionReader(db)),new PolicyResolver(db),new OpenStudioMembershipReader(db),new OpenStudioEligibilityMembershipReader(db),new OpenStudioAdmissionPlanner(db));
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
+  if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body);return created(await new StudentIntakeService(db).create(context,{...replay,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
   const openStudioDirectory=path==="open-studio/learners";
   if(method==="GET"&&(path==="learners"||openStudioDirectory)){
     if(openStudioDirectory)await authorize(access,principal,"open_studio.manage",{});
@@ -123,6 +125,10 @@ function string(value:unknown):string{if(typeof value!=="string"||!value.trim())
 function nullableString(value:unknown):string|null{if(value===null)return null;return string(value);}
 function integer(value:unknown,min:number):number{if(!Number.isSafeInteger(value)||Number(value)<min)invalid("Integer field is invalid");return Number(value);}
 function integerRange(value:unknown,min:number,max:number):number{const result=integer(value,min);if(result>max)invalid("Integer field is invalid");return result;}
+function nullableInteger(value:unknown,min:number):number|null{if(value===null)return null;return integer(value,min);}
+function nullableIntegerRange(value:unknown,min:number,max:number):number|null{if(value===null)return null;return integerRange(value,min,max);}
+function studentBirthPrecision(value:unknown):"UNKNOWN"|"YEAR_ONLY"|"YEAR_MONTH"|"FULL_DATE"{if(!["UNKNOWN","YEAR_ONLY","YEAR_MONTH","FULL_DATE"].includes(String(value)))invalid("Birth precision is invalid");return value as "UNKNOWN"|"YEAR_ONLY"|"YEAR_MONTH"|"FULL_DATE";}
+function guardianRelationshipType(value:unknown):"PARENT"|"GUARDIAN"|"OTHER"{if(!["PARENT","GUARDIAN","OTHER"].includes(String(value)))invalid("Guardian relationship type is invalid");return value as "PARENT"|"GUARDIAN"|"OTHER";}
 function id<T extends string>(value:unknown):CanonicalId<T>{return parseCanonicalId<T>(string(value));}
 function nullableId<T extends string>(value:unknown):CanonicalId<T>|null{return value===null?null:id<T>(value);}
 function birthPrecision(value:unknown):BirthPrecision{if(value!=="YEAR_MONTH"&&value!=="FULL_DATE")invalid("Birth precision is invalid");return value;}
