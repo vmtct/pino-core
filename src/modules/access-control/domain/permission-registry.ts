@@ -90,6 +90,7 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.competency.award", "pinoria", "Award Pinoria competency", "Award an evidence-backed Pinoria competency credential for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.companion.feed", "pinoria", "Feed Pinoria Companion", "Consume learner-owned Fruit to feed one selected Companion within Center scope.", "mutation", "BOTH", CENTER_SCOPES),
   permission("student.profile.view", "student", "View student profile", "View the permitted student learning profile context.", "read", "BOTH", ALL_SCOPES),
+  permission("student.profile.manage", "student", "Manage student identity", "Create canonical Student identity with Parent contact and Guardian relationship from the private BO intake surface.", "mutation", "BO", GLOBAL_ONLY),
   permission("membership.subscription.view", "membership", "View subscriptions", "View subscription, service-unit, pause, grace, and specialty entitlement state.", "read", "BO", ALL_SCOPES),
   permission("membership.subscription.manage", "membership", "Manage subscriptions", "Manage subscription commercial state, service units, pauses, grace, and specialty entitlements.", "mutation", "BO", ALL_SCOPES),
   permission("student.content_preview.manage", "student", "Manage content preview", "Assign, replace, convert, or expire a Student's targeted member-content preview.", "mutation", "BOTH", ALL_SCOPES),

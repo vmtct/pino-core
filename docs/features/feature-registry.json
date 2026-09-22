@@ -17,7 +17,9 @@
         "docs/features/approved/bo-operational-read-plane-runtime-handoff-v4.md",
         "docs/features/approved/bo-operational-read-plane-school-student-companion-actions-f4a.md",
         "docs/features/approved/bo-operational-read-plane-school-student-companion-lifecycle-f4b.md",
-        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v5.md"
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v5.md",
+        "docs/features/approved/bo-operational-read-plane-school-student-intake-f5.md",
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v6.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -28,7 +30,7 @@
         "docs/features/approved/bo-operational-read-plane-school-students-f2-foundation-review.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v5.md",
+      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v6.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -55,7 +57,7 @@
       "featureCode": "PLT-BO",
       "domain": "PLATFORM",
       "featureKind": "FOUNDATION",
-      "scopeNote": "F0 owns the canonical operational read plane. F1 owns BO shell/IA presentation composition. Founder-approved F2 adds SCHOOL and materializes Students. F3 composes bounded canonical Pinoria readiness into selected Student detail. F4a adds only bounded Companion Feed by delegating to existing Pinoria command, permission, OPEN Visit, idempotency and audit authority. F4b reserves future Student Companion lifecycle actions as APPROVED_NOT_IMPLEMENTATION_READY: Hatch and canonical Ritual may be surfaced only after owner-contract reconcile; Evolve is not a second mutation under the current Pinoria model; Retire requires a separately approved Pinoria contract. Manual Fruit/Sigil correction remains out of scope."
+      "scopeNote": "F0 owns the canonical operational read plane. F1 owns BO shell/IA presentation composition. Founder-approved F2 adds SCHOOL and materializes Students. F3 composes bounded canonical Pinoria readiness into selected Student detail. F4a adds only bounded Companion Feed by delegating to existing Pinoria command, permission, OPEN Visit, idempotency and audit authority. F4b reserves future Student Companion lifecycle actions as APPROVED_NOT_IMPLEMENTATION_READY: Hatch and canonical Ritual may be surfaced only after owner-contract reconcile; Evolve is not a second mutation under the current Pinoria model; Retire requires a separately approved Pinoria contract. Manual Fruit/Sigil correction remains out of scope. F5 adds Founder-approved bounded Student Intake: PLT-BO composes the BO surface while Core Identity owns POST student-intakes, exact active contact Parent reuse, atomic replay/audit semantics, and GLOBAL student.profile.manage authorization; it does not create Membership, Subscription, Enrollment, Attendance, Visit, reward or credential state. F5 adds only BO Student intake: new Student plus contact-matched ACTIVE Parent reuse/new Parent and one primary Guardian under BO-only GLOBAL student.profile.manage; no House Membership, commercial, fuzzy merge, automatic role grant, or schema expansion."
     },
     {
       "featureId": "afterwork-experience",
@@ -460,7 +462,7 @@
     },
     {
       "featureId": "workforce-scheduling",
-      "title": "Workforce Scheduling \u2014 Future Aggregate",
+      "title": "Workforce Scheduling — Future Aggregate",
       "specPath": "docs/features/proposals/workforce-scheduling.md",
       "supplementalPaths": [
         "docs/features/proposals/te-pa-operating-model.md",
@@ -2123,7 +2125,7 @@
       "featureCode": "PNR-ACT",
       "featureId": "pinoria-activity-management",
       "domain": "PINORIA",
-      "title": "Legacy Snapshot \u2014 Pinoria Activity Management",
+      "title": "Legacy Snapshot — Pinoria Activity Management",
       "specPath": "docs/features/current/pinoria-activity-management.md",
       "supplementalPaths": [],
       "specStatus": "RECONSTRUCTED",
@@ -2158,7 +2160,7 @@
       "featureCode": "PNR-COMP",
       "featureId": "pinoria-companion-management",
       "domain": "PINORIA",
-      "title": "Legacy Snapshot \u2014 Pinoria Companion Management",
+      "title": "Legacy Snapshot — Pinoria Companion Management",
       "specPath": "docs/features/current/pinoria-companion-management.md",
       "supplementalPaths": [],
       "specStatus": "RECONSTRUCTED",
@@ -2224,7 +2226,7 @@
           "requiredRuntimeState": "LOCAL_INTEGRATED"
         }
       ],
-      "scopeNote": "ArtChitect content profile only: one structured rich-content document plus publish-required worksheet Media refs and H\u1ecda c\u1ee5 tags. Little Piner A+B+C is owned separately by PSP-LP-SYL and must not be duplicated here."
+      "scopeNote": "ArtChitect content profile only: one structured rich-content document plus publish-required worksheet Media refs and Họa cụ tags. Little Piner A+B+C is owned separately by PSP-LP-SYL and must not be duplicated here."
     },
     {
       "supplementalPaths": [
