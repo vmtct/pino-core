@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
@@ -9,6 +9,7 @@ import { manifestEntries } from "../src/modules/web-cms/domain/editorial-content
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { dispatchWebCmsTransport } from "../src/transport/bo/web-cms-transport";
 import { publicWebCms } from "../src/transport/http/routes/public-web-cms";
+import { executeFounderRequest } from "../src/transport/founder/founder-transport";
 
 const db=env.DB;const service=new WebCmsService(db);const access=new AccessService(db);let actor:CanonicalId<"access_user">;let seq=1;
 const ctx=()=>createRequestContext("development");
@@ -99,6 +100,28 @@ describe("PLT-WEB-CMS F0 core",()=>{
     const rollbackEvidence=replay(),rollbackInput={...rollbackEvidence,expectedRevision:second.revision,targetRevisionId:publishedA.id};
     const [rollbackA,rollbackB]=await Promise.all([service.rollbackSlot(ctx(),actor,registered.id,rollbackInput),service.rollbackSlot(ctx(),actor,registered.id,rollbackInput)]);expect(rollbackB).toEqual(rollbackA);
   });
+  it("syncs only the source-controlled manifest through private Founder transport and no-ops when unchanged",async()=>{
+    const site="PINOHOUSE" as const,page=`founder-manifest-${seq}`,key="hero-copy",before=await manifestRevision(site);
+    const manifest={schemaVersion:1,site,slots:[{page,key,kind:"BODY",fallback:text("Nguồn","Source")}]} as const;
+    const fetchSpy=vi.spyOn(globalThis,"fetch").mockImplementation(()=>Promise.resolve(new Response(JSON.stringify(manifest),{status:200,headers:{"content-type":"application/json"}})));
+    const founder={actorType:"founder" as const,subject:actor};
+    try{
+      const first=await executeFounderRequest(env,{method:"POST",path:"web-cms/manifests/sync",body:{site}},founder);
+      expect(first.status).toBe(200);expect(first.body).toMatchObject({data:{site,revision:before+1,registeredCount:1,changed:true}});
+      expect((await slot(site,page)).sourceFallback).toEqual(text("Nguồn","Source"));
+      const second=await executeFounderRequest(env,{method:"POST",path:"web-cms/manifests/sync",body:{site}},founder);
+      expect(second.status).toBe(200);expect(second.body).toMatchObject({data:{site,revision:before+1,registeredCount:1,changed:false}});
+      expect(fetchSpy).toHaveBeenCalledTimes(2);
+    }finally{fetchSpy.mockRestore();}
+  });
+  it("rejects caller-supplied manifest locations and unsupported source sites",async()=>{
+    const founder={actorType:"founder" as const,subject:actor};
+    const injected=await executeFounderRequest(env,{method:"POST",path:"web-cms/manifests/sync",body:{site:"PINOHOUSE",sourceUrl:"https://example.invalid/manifest.json"}},founder);
+    expect(injected).toMatchObject({status:400,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
+    const unsupported=await executeFounderRequest(env,{method:"POST",path:"web-cms/manifests/sync",body:{site:"TOPPI"}},founder);
+    expect(unsupported).toMatchObject({status:400,body:{error:{code:"WEB_CMS_INVALID_VALUE"}}});
+  });
+
   it("keeps the unauthenticated public route bounded to published/fallback presentation data",async()=>{
     const page=`public-${seq}`;await syncText("PINOHOUSE",page,"public-copy",text("An toàn","Safe"));const registered=await slot("PINOHOUSE",page);await service.saveDraft(ctx(),actor,registered.id,{...replay(),expectedRevision:registered.currentRevision,value:text("Riêng tư","Private draft")});
     const response=await publicWebCms(new Request("https://core.example/v1/web-cms/bundles/PINOHOUSE?locale=en"),env,ctx());expect(response?.status).toBe(200);if(!response)throw new Error("Public Web CMS route was not handled");const payload=await response.json();const serialized=JSON.stringify(payload);

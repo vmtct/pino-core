@@ -13,6 +13,10 @@ import { FounderMirrorProjectionService, type FounderMirrorPersonaKind } from ".
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
+import { WebCmsService, type WebCmsSlotSummary } from "../../modules/web-cms/application/web-cms-service";
+import { readWebCmsSourceManifest } from "../../modules/web-cms/application/web-cms-manifest-source";
+import { webCmsSite, type WebCmsManifestEntry } from "../../modules/web-cms/domain/editorial-content";
+import { commandReplayEvidence } from "../command-replay-evidence";
 
 export interface FounderRequest { method:string;path:string;body?:unknown;idempotencyKey?:string }
 export interface FounderResponse { status:number;body:unknown;requestId:string }
@@ -22,6 +26,15 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
     const wish=new FounderWishBannerService(env.DB),releasePhases=new FounderWishReleasePhaseService(env.DB),catalog=new FounderWishCatalogService(env.DB),wardCatalog=new FounderPinoriaWardCatalogService(env.DB),rules=new FounderWishRuleService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB),mirror=new FounderMirrorProjectionService(env.DB),studentPinoria=new StudentPinoriaReadService(env.DB);
+    if(method==="POST"&&path==="web-cms/manifests/sync"){
+      exactKeys(body,["site"]);
+      const site=webCmsSite(requiredString(body.site)),source=await readWebCmsSourceManifest(site),service=new WebCmsService(env.DB),state=await service.manifestState(site);
+      if(sameWebCmsManifest(state.slots,source.slots))return ok({site,revision:state.revision,registeredCount:source.slots.length,retiredCount:0,changed:false,sourceDigest:source.sourceDigest,sourceUrl:source.sourceUrl},context.requestId);
+      const commandBody={site,expectedRevision:state.revision,slots:source.slots};
+      const replay=await commandReplayEvidence({method,path,idempotencyKey:`web-cms-source:${site}:${state.revision}:${source.sourceDigest}`,body:commandBody});
+      const result=await service.syncManifest(context,parseCanonicalId<"access_user">(actor.subject),{...replay,...commandBody});
+      return ok({...result,changed:true,sourceDigest:source.sourceDigest,sourceUrl:source.sourceUrl},context.requestId);
+    }
     if(method==="GET"&&path==="mirror/personas")return ok(await mirror.search(personaKind(body.kind),body.query==null?"":stringField(body.query),optionalInteger(body.limit,30)),context.requestId);
     const mirrorPersona=/^mirror\/personas\/(learner|staff)\/([^/]+)$/.exec(path);
     if(method==="GET"&&mirrorPersona){const kind=mirrorPersona[1] as FounderMirrorPersonaKind,id=founderMirrorPersonaId(mirrorPersona[2]!);const data=await mirror.get(kind,id);if(!data)notFound("Founder Mirror persona not found");return ok(data,context.requestId);}
@@ -162,6 +175,11 @@ function wardGender(value:unknown):"ALL"|"FEMALE"|"MALE"{const gender=requiredSt
 function wardRenderMode(value:unknown):"LAYER"|"STANDALONE"|"WEBM"{const mode=requiredString(value);if(!["LAYER","STANDALONE","WEBM"].includes(mode))invalid("Wearable render mode is invalid");return mode as "LAYER"|"STANDALONE"|"WEBM";}
 function wardRarityStars(value:unknown):number{const rarity=requiredInteger(value);if(rarity>5)invalid("Wearable rarityStars must be 1..5");return rarity;}
 function stringArray(value:unknown):string[]{if(value===undefined)return[];if(!Array.isArray(value))invalid("String array is invalid");const items:unknown[]=value;const result:string[]=[];for(const item of items){if(typeof item!=="string"||!item.trim())invalid("String array is invalid");result.push(item.trim());}return result;}
+function sameWebCmsManifest(current:WebCmsSlotSummary[],desired:WebCmsManifestEntry[]):boolean{
+  const normalize=(values:Array<{page:string;key:string;kind:string;fallback:unknown}>)=>values.map(value=>({page:value.page,key:value.key,kind:value.kind,fallback:value.fallback})).sort((a,b)=>a.page.localeCompare(b.page)||a.key.localeCompare(b.key));
+  return JSON.stringify(normalize(current.map(slot=>({page:slot.page,key:slot.key,kind:slot.kind,fallback:slot.sourceFallback}))))===JSON.stringify(normalize(desired));
+}
+function exactKeys(value:Record<string,unknown>,allowed:readonly string[]){if(Object.keys(value).some(key=>!allowed.includes(key)))invalid("Request contains unsupported fields");}
 function objectBody(value:unknown):Record<string,unknown>{if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function requiredString(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
 function requiredInteger(value:unknown):number{if(!Number.isSafeInteger(value)||Number(value)<1)invalid("Required integer is invalid");return Number(value);}
