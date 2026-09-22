@@ -97,6 +97,7 @@ describe("Operating Cycle foundation", () => {
       findTermById: () => Promise.resolve(term),
       listTermsForCenter: () => Promise.resolve([term]),
       insertTermWeek: () => Promise.resolve(),
+      insertTermWeekWithAudit: () => Promise.resolve(),
       listTermWeeks: () => Promise.resolve([week]),
       findTermWeeksForDate: () => Promise.resolve([week, { ...week, id: createCanonicalId<"term-week">() }]),
       findTermWeekContext: () => Promise.resolve({ id: week.id, centerId, startDate: week.startDate, endDate: week.endDate }),
