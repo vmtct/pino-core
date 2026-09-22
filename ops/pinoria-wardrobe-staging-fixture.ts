@@ -1,6 +1,8 @@
 import { createD1RestDatabase } from "./d1-rest-database";
 import { createRequestContext } from "../src/app/request-context";
 import { PinoriaHouseService } from "../src/modules/pinoria/application/pinoria-house-service";
+import { PinoriaPresenceService } from "../src/modules/pinoria/application/pinoria-presence-service";
+import { PINORIA_WARDROBE_STAGING_V2_TIMELINE, stagingWardRenderSpec } from "./pinoria-wardrobe-staging-render-spec";
 import {
   PINORIA_WARDROBE_SLOTS,
   PinoriaWardrobeService,
@@ -14,26 +16,31 @@ interface VisitRow { id:string; version:number }
 interface VisitCountRow { count:number }
 interface PresetRow { id:string; config_json:string }
 interface CenterRow { id:string; status:string }
-interface VariantCheckRow { id:string; wearable_id:string; variant_key:string; variant_name:string; slot:string; rarity:string; item_key:string; item_name:string; item_set_id:string|null; item_metadata_json:string; item_status:string; variant_status:string; metadata_json:string }
+interface VariantCheckRow {
+  id:string; wearable_id:string; variant_key:string; variant_name:string; slot:string; rarity:string;
+  item_key:string; item_name:string; item_set_id:string|null; item_metadata_json:string; item_status:string;
+  variant_status:string; metadata_json:string; render_mode:string; asset_key:string|null; poster_asset_key:string|null;
+  render_metadata_json:string; asset_revision:string|null; asset_checksum:string|null;
+}
 
 const CENTER_ID="019d1000-0001-7000-8000-000000000001";
 const STUDENT_ID="019d2000-0001-7000-8000-000000000001";
 const CHARACTER_ID="019d3000-0001-7000-8000-000000000001";
 const ACCOUNT_ID="952c3c8a236f8e4cbcf6ee10b86ad70c";
 const DATABASE_ID="a1eb92f1-66b8-4f03-a01b-73dfec1480f4";
-const FIXTURE_VERSION="fixture-v1";
-const NOW="2026-09-18T12:32:00.000Z";
-const RECONCILE_CHECKOUT_AT="2026-09-18T12:31:00.000Z";
+const FIXTURE_VERSION="fixture-v2";
+const NOW=PINORIA_WARDROBE_STAGING_V2_TIMELINE.checkInAt;
+const RECONCILE_CHECKOUT_AT=PINORIA_WARDROBE_STAGING_V2_TIMELINE.reconcileCheckoutAt;
 const context=createRequestContext("staging");
 const specs=[
-  spec("HEAD/HAIR","0010","0020"),
-  spec("FACE","0011","0021"),
-  spec("HEADWEAR","0012","0022"),
-  spec("OUTFIT","0013","0023"),
-  spec("BACK","0014","0024"),
-  spec("AURA_BACK","0015","0025"),
-  spec("AURA_GROUND","0016","0026"),
-  spec("PATH_MARK","0017","0027"),
+  spec("HEAD/HAIR","0030","0040"),
+  spec("FACE","0031","0041"),
+  spec("HEADWEAR","0032","0042"),
+  spec("OUTFIT","0033","0043"),
+  spec("BACK","0034","0044"),
+  spec("AURA_BACK","0035","0045"),
+  spec("AURA_GROUND","0036","0046"),
+  spec("PATH_MARK","0037","0047"),
 ] as const;
 
 const token=process.env.CLOUDFLARE_API_TOKEN?.trim();
@@ -130,10 +137,24 @@ const db=createD1RestDatabase({accountId:ACCOUNT_ID,databaseId:DATABASE_ID,token
   assert(present.character.loadout&&sameSlots(present.character.loadout.slots,desired),"PINORIA_HOUSE_LOADOUT_VERIFY_FAILED");
   assert(inventory.ownedVariants.length>=PINORIA_WARDROBE_SLOTS.length,"WARDROBE_OWNERSHIP_VERIFY_FAILED");
 
+  const unified=await new PinoriaPresenceService(db).snapshot(centerId);
+  const unifiedActor=unified.actors.find(row=>row.sources.some(source=>source.sourceType==="STUDENT_VISIT"&&String(source.sourceId)===visit.id));
+  assert(unifiedActor?.characterId===CHARACTER_ID,"PINORIA_UNIFIED_CHARACTER_VERIFY_FAILED");
+  assert(unifiedActor.loadout&&sameSlots(unifiedActor.loadout.slots,desired),"PINORIA_UNIFIED_LOADOUT_VERIFY_FAILED");
+  assert(unifiedActor.wardRender?.mode==="LAYERED","PINORIA_UNIFIED_WARD_RENDER_MODE_VERIFY_FAILED");
+  assert(unifiedActor.wardRender.variants.length===PINORIA_WARDROBE_SLOTS.length,"PINORIA_UNIFIED_WARD_RENDER_COUNT_VERIFY_FAILED");
+  for(const entry of specs){
+    const render=stagingWardRenderSpec(entry.slot);
+    const variant=unifiedActor.wardRender.variants.find(row=>row.variantId===entry.variantId);
+    assert(variant&&variant.slot===entry.slot&&variant.renderMode===render.renderMode&&variant.assetKey===render.assetKey,
+      `PINORIA_UNIFIED_WARD_RENDER_VERIFY_FAILED_${entry.slot}`);
+  }
+
   console.log(JSON.stringify({
     status:"PASS",fixtureVersion:FIXTURE_VERSION,centerId,studentProfileId:studentId,
     characterId:present.character.id,visitId:visit.id,loadoutVersion:projection.version,
     slots:projection.slots,ownedVariantCount:inventory.ownedVariants.length,
+    wardRenderMode:unifiedActor.wardRender.mode,wardRenderVariantCount:unifiedActor.wardRender.variants.length,
   }));
 
 function spec(slot:PinoriaWardrobeSlot,itemSuffix:string,variantSuffix:string){
@@ -141,8 +162,8 @@ function spec(slot:PinoriaWardrobeSlot,itemSuffix:string,variantSuffix:string){
     slot,
     itemId:`019d3000-${itemSuffix}-7000-8000-000000000001`,
     variantId:`019d3000-${variantSuffix}-7000-8000-000000000001`,
-    itemKey:`fixture-v1-${slot.toLowerCase().replaceAll("/","-")}`,
-    variantKey:"fixture-v1",
+    itemKey:`${FIXTURE_VERSION}-${slot.toLowerCase().replaceAll("/","-")}`,
+    variantKey:FIXTURE_VERSION,
   };
 }
 async function ensureCenter(db:D1Database){
@@ -185,17 +206,23 @@ async function ensureCatalog(db:D1Database){
       `INSERT OR IGNORE INTO pinoria_wearable_items(
         id,wearable_key,display_name,slot,rarity,set_id,metadata_json,status,created_at,updated_at,version
       ) VALUES(?,?,?,?,'COMMON',NULL,'{}','ACTIVE',?,?,1)`
-    ).bind(entry.itemId,entry.itemKey,`Fixture v1 ${entry.slot}`,entry.slot,NOW,NOW).run();
+    ).bind(entry.itemId,entry.itemKey,`Fixture v2 ${entry.slot}`,entry.slot,NOW,NOW).run();
+    const render=stagingWardRenderSpec(entry.slot);
+    const variantMetadata=JSON.stringify({wardrobeMvpGrantable:true,fixtureVersion:FIXTURE_VERSION});
+    const renderMetadata=JSON.stringify(render.renderMetadata);
     await db.prepare(
       `INSERT OR IGNORE INTO pinoria_wearable_variants(
-        id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,version
-      ) VALUES(?,?,?,?,'ACTIVE',?,?,?,1)`
+        id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,version,
+        render_mode,asset_key,poster_asset_key,render_metadata_json,asset_revision,asset_checksum
+      ) VALUES(?,?,?,?,'ACTIVE',?,?,?,1,?,?,?,?,?,?)`
     ).bind(
-      entry.variantId,entry.itemId,entry.variantKey,`Fixture v1 ${entry.slot}`,
-      NOW,NOW,JSON.stringify({wardrobeMvpGrantable:true,fixtureVersion:FIXTURE_VERSION}),
+      entry.variantId,entry.itemId,entry.variantKey,`Fixture v2 ${entry.slot}`,
+      NOW,NOW,variantMetadata,render.renderMode,render.assetKey,render.posterAssetKey,renderMetadata,
+      render.assetRevision,render.assetChecksum,
     ).run();
     const row=await db.prepare(
       `SELECT v.id,v.wearable_id,v.variant_key,v.display_name variant_name,v.status variant_status,v.metadata_json,
+              v.render_mode,v.asset_key,v.poster_asset_key,v.render_metadata_json,v.asset_revision,v.asset_checksum,
               w.wearable_key item_key,w.display_name item_name,w.slot,w.rarity,w.set_id item_set_id,
               w.metadata_json item_metadata_json,w.status item_status
        FROM pinoria_wearable_variants v
@@ -203,9 +230,9 @@ async function ensureCatalog(db:D1Database){
        WHERE v.id=? AND w.id=?`
     ).bind(entry.variantId,entry.itemId).first<VariantCheckRow>();
     assert(row,"WARDROBE_CATALOG_ROW_MISSING");
-    assert(row.wearable_id===entry.itemId&&row.variant_key===entry.variantKey&&row.variant_name===`Fixture v1 ${entry.slot}`,
+    assert(row.wearable_id===entry.itemId&&row.variant_key===entry.variantKey&&row.variant_name===`Fixture v2 ${entry.slot}`,
       `WARDROBE_VARIANT_IDENTITY_DRIFT_${entry.slot}`);
-    assert(row.item_key===entry.itemKey&&row.item_name===`Fixture v1 ${entry.slot}`&&row.slot===entry.slot,
+    assert(row.item_key===entry.itemKey&&row.item_name===`Fixture v2 ${entry.slot}`&&row.slot===entry.slot,
       `WARDROBE_ITEM_IDENTITY_DRIFT_${entry.slot}`);
     assert(row.rarity==="COMMON"&&row.item_set_id===null&&row.item_status==="ACTIVE"&&row.variant_status==="ACTIVE",
       `WARDROBE_CATALOG_SEMANTIC_DRIFT_${entry.slot}`);
@@ -213,6 +240,10 @@ async function ensureCatalog(db:D1Database){
     const metadata=JSON.parse(row.metadata_json) as {wardrobeMvpGrantable?:unknown;fixtureVersion?:unknown};
     assert(metadata.wardrobeMvpGrantable===true&&metadata.fixtureVersion===FIXTURE_VERSION,
       `WARDROBE_VARIANT_METADATA_DRIFT_${entry.slot}`);
+    assert(row.render_mode===render.renderMode&&row.asset_key===render.assetKey&&row.poster_asset_key===render.posterAssetKey,
+      `WARDROBE_VARIANT_RENDER_MEDIA_DRIFT_${entry.slot}`);
+    assert(row.render_metadata_json===renderMetadata&&row.asset_revision===render.assetRevision&&row.asset_checksum===render.assetChecksum,
+      `WARDROBE_VARIANT_RENDER_EVIDENCE_DRIFT_${entry.slot}`);
   }
 }
 
