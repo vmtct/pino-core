@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { StudentIntakeService } from "../src/modules/identity/application/student-intake-service";
 
@@ -7,25 +7,6 @@ const db = env.DB;
 const clock = () => new Date("2026-09-22T12:30:00.000Z");
 const context = () => createRequestContext("development");
 const service = new StudentIntakeService(db, clock);
-
-function databaseWithBeforeBatchRace(action: () => Promise<void>): D1Database {
-  let fired = false;
-  return new Proxy(db, {
-    get(target, property) {
-      if (property === "batch") {
-        return async (statements: D1PreparedStatement[]) => {
-          if (!fired) {
-            fired = true;
-            await action();
-          }
-          return target.batch(statements);
-        };
-      }
-      const value = Reflect.get(target, property, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  }) as D1Database;
-}
 
 async function intake(overrides: Partial<Parameters<StudentIntakeService["create"]>[1]> = {}) {
   return service.create(context(), {
@@ -80,11 +61,12 @@ describe("BO Student Intake", () => {
 
   it("fails closed if a reused Parent loses the active contact before the atomic batch", async () => {
     const first = await intake({ idempotencyKeyHash: "4".repeat(64), requestFingerprint: "5".repeat(64), contactValue: "race-contact@example.com", contactType: "EMAIL" });
-    const racedDb = databaseWithBeforeBatchRace(async () => {
+    const originalBatch = db.batch.bind(db);
+    const batchSpy = vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
       await db.prepare(`UPDATE parent_contact_identifiers SET retired_at=? WHERE parent_user_id=? AND retired_at IS NULL`).bind(clock().toISOString(), first.parentUserId).run();
+      return originalBatch(statements);
     });
-    const racedService = new StudentIntakeService(racedDb, clock);
-    await expect(racedService.create(context(), {
+    await expect(new StudentIntakeService(db, clock).create(context(), {
       idempotencyKeyHash: "6".repeat(64),
       requestFingerprint: "7".repeat(64),
       displayName: "Race Contact Student",
@@ -98,16 +80,18 @@ describe("BO Student Intake", () => {
       relationshipType: "PARENT",
       effectiveFrom: "2026-09-22T12:30:00.000Z",
     })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    batchSpy.mockRestore();
     expect(await db.prepare(`SELECT id FROM student_profiles WHERE display_name='Race Contact Student'`).first()).toBeNull();
   });
 
   it("fails closed if a reused Parent becomes inactive before the atomic batch", async () => {
     const first = await intake({ idempotencyKeyHash: "8".repeat(64), requestFingerprint: "9".repeat(64), contactValue: "race-status@example.com", contactType: "EMAIL" });
-    const racedDb = databaseWithBeforeBatchRace(async () => {
+    const originalBatch = db.batch.bind(db);
+    const batchSpy = vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
       await db.prepare(`UPDATE parent_users SET status='ARCHIVED',updated_at=?,version=version+1 WHERE id=?`).bind(clock().toISOString(), first.parentUserId).run();
+      return originalBatch(statements);
     });
-    const racedService = new StudentIntakeService(racedDb, clock);
-    await expect(racedService.create(context(), {
+    await expect(new StudentIntakeService(db, clock).create(context(), {
       idempotencyKeyHash: "0".repeat(64),
       requestFingerprint: "a".repeat(64),
       displayName: "Race Status Student",
@@ -121,6 +105,7 @@ describe("BO Student Intake", () => {
       relationshipType: "PARENT",
       effectiveFrom: "2026-09-22T12:30:00.000Z",
     })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    batchSpy.mockRestore();
     expect(await db.prepare(`SELECT id FROM student_profiles WHERE display_name='Race Status Student'`).first()).toBeNull();
   });
 });
