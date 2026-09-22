@@ -1,7 +1,9 @@
+import { AuditRepository } from "../../../../platform/audit/audit-repository";
+import type { AuditEvent } from "../../../../platform/audit/audit-event";
 import { DomainError } from "../../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../../../platform/ids/canonical-id";
-import type { SqlExecutor } from "../../../../platform/persistence/sql-executor";
+import { D1AtomicWriter } from "../../../../platform/persistence/atomic-writer";
 import type { CenterId } from "../../../center/domain/center";
 import type { OperatingCycleRepository } from "../../domain/operating-cycle-repository";
 import { parseRhythmKey, type Term, type TermId, type TermWeek, type TermWeekContext, type TermWeekId } from "../../domain/operating-cycle";
@@ -30,7 +32,7 @@ interface TermWeekRow {
 }
 
 export class D1OperatingCycleRepository implements OperatingCycleRepository {
-  constructor(private readonly executor: SqlExecutor) {}
+  constructor(private readonly executor: D1Database) {}
 
   async insertTerm(term: Term): Promise<void> {
     try {
@@ -80,6 +82,21 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
         termWeek.createdAt,
         termWeek.updatedAt,
       ).run();
+    } catch (cause) {
+      if (hasCause(cause, "TERM_WEEK_OUTSIDE_TERM")) conflict(ErrorCode.TermWeekOutsideTerm, "TermWeek dates must lie within its Term", cause);
+      if (hasCause(cause, "TERM_WEEK_OVERLAP")) conflict(ErrorCode.TermWeekOverlap, "TermWeeks in one Term must not overlap", cause);
+      if (hasCause(cause, "UNIQUE constraint failed")) conflict(ErrorCode.TermWeekConflict, "TermWeek ordinal or code already exists in this Term", cause);
+      persistenceUnavailable(cause);
+    }
+  }
+
+  async insertTermWeekWithAudit(termWeek: TermWeek, event: AuditEvent): Promise<void> {
+    const insert = this.executor.prepare(`
+      INSERT INTO term_weeks(id, term_id, code, ordinal, start_date, end_date, rhythm_key, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).bind(termWeek.id, termWeek.termId, termWeek.code, termWeek.ordinal, termWeek.startDate, termWeek.endDate, termWeek.rhythmKey, termWeek.createdAt, termWeek.updatedAt);
+    try {
+      await new D1AtomicWriter(this.executor).commit([insert, new AuditRepository(this.executor).prepareAppend(event)]);
     } catch (cause) {
       if (hasCause(cause, "TERM_WEEK_OUTSIDE_TERM")) conflict(ErrorCode.TermWeekOutsideTerm, "TermWeek dates must lie within its Term", cause);
       if (hasCause(cause, "TERM_WEEK_OVERLAP")) conflict(ErrorCode.TermWeekOverlap, "TermWeeks in one Term must not overlap", cause);

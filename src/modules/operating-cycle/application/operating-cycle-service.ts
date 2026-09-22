@@ -1,3 +1,5 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
@@ -75,30 +77,22 @@ export class OperatingCycleService {
   }
 
   async createTermWeek(input: CreateTermWeekInput): Promise<TermWeek> {
-    validateOrdinal(input.ordinal);
-    validateDateRange(input.startDate, input.endDate);
-    const term = await this.requireTerm(input.termId);
-    if (input.startDate < term.startDate || input.endDate > term.endDate) {
-      throw new DomainError({
-        code: ErrorCode.TermWeekOutsideTerm,
-        message: "TermWeek dates must lie within its Term",
-        category: "conflict",
-        httpStatus: 409,
-      });
-    }
-    const at = this.clock().toISOString();
-    const termWeek: TermWeek = {
-      id: createCanonicalId<"term-week">(this.clock().valueOf()),
-      termId: input.termId,
-      code: validateText(input.code, "code", 96),
-      ordinal: input.ordinal,
-      startDate: input.startDate,
-      endDate: input.endDate,
-      rhythmKey: parseRhythmKey(input.rhythmKey),
-      createdAt: at,
-      updatedAt: at,
-    };
+    const termWeek = await this.prepareTermWeek(input);
     await this.cycles.insertTermWeek(termWeek);
+    return termWeek;
+  }
+
+  async createTermWeekWithAudit(context: RequestContext, input: CreateTermWeekInput): Promise<TermWeek> {
+    const termWeek = await this.prepareTermWeek(input);
+    const event = createAuditEvent(context, "OPERATING_CYCLE_TERM_WEEK_CREATED", "term_week", termWeek.id, {
+      termId: termWeek.termId,
+      code: termWeek.code,
+      ordinal: termWeek.ordinal,
+      startDate: termWeek.startDate,
+      endDate: termWeek.endDate,
+      rhythmKey: termWeek.rhythmKey,
+    }, undefined, termWeek.createdAt);
+    await this.cycles.insertTermWeekWithAudit(termWeek, event);
     return termWeek;
   }
 
@@ -126,6 +120,32 @@ export class OperatingCycleService {
 
   async getTermWeekContext(termWeekId: TermWeekId): Promise<TermWeekContext | null> {
     return this.cycles.findTermWeekContext(termWeekId);
+  }
+
+  private async prepareTermWeek(input: CreateTermWeekInput): Promise<TermWeek> {
+    validateOrdinal(input.ordinal);
+    validateDateRange(input.startDate, input.endDate);
+    const term = await this.requireTerm(input.termId);
+    if (input.startDate < term.startDate || input.endDate > term.endDate) {
+      throw new DomainError({
+        code: ErrorCode.TermWeekOutsideTerm,
+        message: "TermWeek dates must lie within its Term",
+        category: "conflict",
+        httpStatus: 409,
+      });
+    }
+    const at = this.clock().toISOString();
+    return {
+      id: createCanonicalId<"term-week">(this.clock().valueOf()),
+      termId: input.termId,
+      code: validateText(input.code, "code", 96),
+      ordinal: input.ordinal,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      rhythmKey: parseRhythmKey(input.rhythmKey),
+      createdAt: at,
+      updatedAt: at,
+    };
   }
 
   private async requireTerm(termId: TermId): Promise<Term> {
