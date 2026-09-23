@@ -22,7 +22,8 @@ CREATE TABLE tc_synthetic_resources (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
   namespace TEXT NOT NULL CHECK (namespace='TC-PROD-V1'),
   resource_kind TEXT NOT NULL CHECK (length(trim(resource_kind)) BETWEEN 1 AND 80),
-  resource_id TEXT NOT NULL CHECK (length(trim(resource_id)) BETWEEN 1 AND 200),
+  resource_id TEXT NOT NULL CHECK (length(resource_id)=36 AND lower(resource_id)=resource_id AND substr(resource_id,15,1)='7'),
+  origin_token TEXT NOT NULL UNIQUE CHECK (length(origin_token)=36 AND lower(origin_token)=origin_token AND substr(origin_token,15,1)='7'),
   lease_key TEXT NOT NULL REFERENCES tc_synthetic_leases(lease_key) ON DELETE RESTRICT,
   owner_run_id TEXT NOT NULL CHECK (length(trim(owner_run_id)) BETWEEN 8 AND 128),
   state TEXT NOT NULL CHECK (state IN ('CLAIMED','BASELINED','MUTATED','RECONCILE_REQUIRED','RESTORED')),
@@ -42,7 +43,7 @@ CREATE INDEX idx_tc_synthetic_resources_lease_state
   ON tc_synthetic_resources(lease_key,state);
 
 CREATE TRIGGER tc_synthetic_resource_owner_immutable
-BEFORE UPDATE OF namespace,resource_kind,resource_id,lease_key,owner_run_id,created_at ON tc_synthetic_resources
+BEFORE UPDATE OF namespace,resource_kind,resource_id,origin_token,lease_key,owner_run_id,created_at ON tc_synthetic_resources
 BEGIN
   SELECT RAISE(ABORT,'TC_SYNTHETIC_RESOURCE_OWNER_IMMUTABLE');
 END;
