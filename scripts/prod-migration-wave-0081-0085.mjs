@@ -13,6 +13,7 @@ export const LATER_CANONICAL_FILENAMES=[
   '0086_pinoria_self_identity.sql',
   '0087_pinoria_unified_presence.sql',
   '0088_ai_data_change_sets.sql',
+  '0089_tc_production_synthetic_registry.sql',
 ];
 export const EXPECTED_SCHEMA_OBJECTS=[
   ['trigger','session_learning_syllabus_insert_guard'],
@@ -29,7 +30,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
 ];
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>88)throw new Error(`Unsupported canonical ledger head: ${head}`);
+  if(!Number.isInteger(head)||head<1||head>89)throw new Error(`Unsupported canonical ledger head: ${head}`);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const n=Number(name.slice(0,4)); if(n<1||n>head)continue;
@@ -40,7 +41,7 @@ export function canonicalLedgerPrefix(files,head){
   for(let id=1;id<=head;id+=1){const name=byNumber.get(id);if(!name)throw new Error(`Canonical migration ${String(id).padStart(4,'0')} is missing.`);out.push({id,name});}
   if(head>=80&&out[79]?.name!==BASELINE_FILENAME)throw new Error(`Canonical 0080 migration drift: expected ${BASELINE_FILENAME}, got ${out[79]?.name??'missing'}.`);
   for(let i=81;i<=Math.min(head,85);i+=1){const wanted=TARGET_FILENAMES[i-81];if(out[i-1]?.name!==wanted)throw new Error(`Canonical ${String(i).padStart(4,'0')} migration drift: expected ${wanted}, got ${out[i-1]?.name??'missing'}.`);}
-  for(let i=86;i<=Math.min(head,88);i+=1){const wanted=LATER_CANONICAL_FILENAMES[i-86];if(out[i-1]?.name!==wanted)throw new Error(`Canonical ${String(i).padStart(4,'0')} migration drift: expected ${wanted}, got ${out[i-1]?.name??'missing'}.`);}
+  for(let i=86;i<=Math.min(head,89);i+=1){const wanted=LATER_CANONICAL_FILENAMES[i-86];if(out[i-1]?.name!==wanted)throw new Error(`Canonical ${String(i).padStart(4,'0')} migration drift: expected ${wanted}, got ${out[i-1]?.name??'missing'}.`);}
   return out;
 }
 export function validateCanonicalTargetSet(files){
@@ -57,7 +58,8 @@ export function normalizeRows(payload){const containers=Array.isArray(payload)?p
 export function normalizeLedgerRows(payload){return normalizeRows(payload).map(row=>{const id=Number(row?.id),name=row?.name;if(!Number.isInteger(id)||id<1||typeof name!=='string'||!name)throw new Error('Production migration ledger contains an invalid id/name row.');return{id,name};});}
 function mismatch(applied,expected){if(applied.length!==expected.length)return `row count ${applied.length}, expected ${expected.length}`;for(let i=0;i<expected.length;i+=1){if(applied[i].id!==expected[i].id||applied[i].name!==expected[i].name)return `row ${i+1} is ${applied[i].id}:${applied[i].name}, expected ${expected[i].id}:${expected[i].name}`;}return null;}
 export function classifyProductionLedger(applied,files){
-  const e80=canonicalLedgerPrefix(files,80),e85=canonicalLedgerPrefix(files,85),e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88);
+  const e80=canonicalLedgerPrefix(files,80),e85=canonicalLedgerPrefix(files,85),e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89);
+  if(!mismatch(applied,e89))return{state:'ALREADY_COMPLETE_0089',head:'0089'};
   if(!mismatch(applied,e88))return{state:'ALREADY_COMPLETE_0088',head:'0088'};
   if(!mismatch(applied,e87))return{state:'ALREADY_COMPLETE_0087',head:'0087'};
   if(!mismatch(applied,e85))return{state:'ALREADY_COMPLETE',head:'0085'};
