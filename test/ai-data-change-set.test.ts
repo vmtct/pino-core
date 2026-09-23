@@ -60,6 +60,30 @@ describe("AI Data change-set Founder gate",()=>{
     await expect(service.approveAndApply(result.id,result.planHash,founderUserId)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
   });
 
+  it("prevents a stale apply batch from writing after reconcile and rejection",async()=>{
+    const pending=await service.submitFromGpt(proposal("ai-data-race-001","Race-safe proposal","AI-TERM-RACE"));
+    let enteredBatch!:()=>void,releaseBatch!:()=>void;
+    const entered=new Promise<void>(resolve=>{enteredBatch=resolve;});
+    const released=new Promise<void>(resolve=>{releaseBatch=resolve;});
+    const gatedDb={
+      prepare:db.prepare.bind(db),
+      batch:async(statements:D1PreparedStatement[])=>{enteredBatch();await released;return db.batch(statements);},
+    } as unknown as D1Database;
+    const gatedService=new AiDataChangeSetService(gatedDb,clock);
+    const applying=gatedService.approveAndApply(pending.id,pending.planHash,founderUserId);
+    await entered;
+
+    const reconciled=await service.reconcile(pending.id,founderUserId);
+    expect(reconciled.status).toBe("PENDING_APPROVAL");
+    const rejected=await service.reject(pending.id,"Founder rejected after no-row reconciliation",founderUserId);
+    expect(rejected.status).toBe("REJECTED");
+
+    releaseBatch();
+    await expect(applying).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    expect(await db.prepare("SELECT count(*) count FROM terms WHERE code='AI-TERM-RACE'").first()).toEqual({count:0});
+    expect(await service.get(pending.id)).toMatchObject({status:"REJECTED",applyReceipt:null});
+  });
+
   it("reconciles an uncertain no-side-effect attempt back to approval without retrying",async()=>{
     const pending=await service.submitFromGpt(proposal("ai-data-reconcile-none","Reconcile none","AI-TERM-NONE"));
     const at=clock().toISOString(),attempt=pending.plan.operations[0]!.recordId;

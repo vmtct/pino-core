@@ -142,9 +142,10 @@ export class AiDataChangeSetService {
     const receipt={attemptId,planHash:expectedPlanHash,appliedByUserId:actorUserId,appliedAt:at,
       operationCount:current.plan.operations.length,records:current.plan.operations.map(op=>({ref:op.ref,resource:op.resource,targetTable:op.targetTable,recordId:op.recordId}))};
     try{
+      const fence={changeSetId:current.id,attemptId,planHash:expectedPlanHash};
       const statements=[...current.plan.operations]
         .sort((a,b)=>(a.resource==="operating_term"?0:1)-(b.resource==="operating_term"?0:1))
-        .map(op=>applyStatement(this.db,op,at));
+        .map(op=>applyStatement(this.db,op,at,fence));
       statements.push(this.db.prepare(`UPDATE ai_change_sets SET status='APPLIED',applied_at=?,apply_receipt_json=?,updated_at=?,version=version+1
         WHERE id=? AND status='APPLYING' AND apply_attempt_id=? AND plan_hash=?`)
         .bind(at,JSON.stringify(receipt),at,current.id,attemptId,expectedPlanHash));
@@ -319,15 +320,20 @@ function previewPlan(plan:NormalizedPlan):AiDataPreview{
   return{operationCount:plan.operations.length,destructiveOperationCount:0,
     destinationTables:[...counts.entries()].sort(([a],[b])=>a.localeCompare(b)).map(([table,creates])=>({table,creates}))};
 }
-function applyStatement(db:D1Database,operation:NormalizedOperation,at:string):D1PreparedStatement{
+function applyStatement(db:D1Database,operation:NormalizedOperation,at:string,
+  fence:{changeSetId:string;attemptId:string;planHash:string}):D1PreparedStatement{
   if(operation.resource==="operating_term"){
     return db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?)`).bind(operation.recordId,operation.data.centerId,operation.data.code,operation.data.displayName,
-      operation.data.startDate,operation.data.endDate,at,at);
+      SELECT ?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM ai_change_sets
+        WHERE id=? AND status='APPLYING' AND apply_attempt_id=? AND plan_hash=?)`).bind(
+      operation.recordId,operation.data.centerId,operation.data.code,operation.data.displayName,
+      operation.data.startDate,operation.data.endDate,at,at,fence.changeSetId,fence.attemptId,fence.planHash);
   }
   return db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?)`).bind(operation.recordId,operation.data.termId,operation.data.code,operation.data.ordinal,
-    operation.data.startDate,operation.data.endDate,operation.data.rhythmKey,at,at);
+    SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM ai_change_sets
+      WHERE id=? AND status='APPLYING' AND apply_attempt_id=? AND plan_hash=?)`).bind(
+    operation.recordId,operation.data.termId,operation.data.code,operation.data.ordinal,operation.data.startDate,
+    operation.data.endDate,operation.data.rhythmKey,at,at,fence.changeSetId,fence.attemptId,fence.planHash);
 }
 async function inspectAppliedRecords(db:D1Database,plan:NormalizedPlan):Promise<{present:string[];missing:string[];mismatched:string[]}>{
   const present:string[]=[],missing:string[]=[],mismatched:string[]=[];
