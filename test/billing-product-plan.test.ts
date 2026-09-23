@@ -1,0 +1,171 @@
+import {env} from "cloudflare:test";
+import {beforeAll,describe,expect,it} from "vitest";
+import {createRequestContext} from "../src/app/request-context";
+import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
+import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
+import {BillingService} from "../src/modules/billing/application/billing-service";
+import {SubscriptionService} from "../src/modules/membership/application/subscription-service";
+import {ErrorCode} from "../src/platform/errors/error-codes";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+
+const db=env.DB;
+const clock=()=>new Date("2026-09-23T05:00:00.000Z");
+const context=()=>createRequestContext("development");
+const billing=new BillingService(db,clock);
+const subscriptions=new SubscriptionService(db,clock);
+const students=new StudentProfileService(db,clock);
+const paths=new PathProgramService(db,clock);
+
+let actorId:CanonicalId<"access_user">;
+let parentId:CanonicalId<"parent_user">;
+let otherParentId:CanonicalId<"parent_user">;
+let studentId:CanonicalId<"student_profile">;
+let pathId:CanonicalId<"path_program">;
+
+beforeAll(async()=>{
+  const at="2026-01-01T00:00:00.000Z";
+  actorId=createCanonicalId<"access_user">();
+  parentId=createCanonicalId<"parent_user">();
+  otherParentId=createCanonicalId<"parent_user">();
+  await db.batch([
+    db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(actorId,at,at),
+    db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Billing Parent','ACTIVE',?,?,1)").bind(parentId,at,at),
+    db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Other Parent','ACTIVE',?,?,1)").bind(otherParentId,at,at),
+  ]);
+  studentId=(await students.create(context(),{displayName:"Billing Student",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
+  pathId=(await paths.create(context(),{code:"billing-path",displayName:"Billing Path"})).id;
+  const guardianId=createCanonicalId<"guardian_relationship">();
+  await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
+    .bind(guardianId,studentId,parentId,at,at,at).run();
+});
+
+describe("PLT-BILLING Product Plan matrix",()=>{
+  it("seeds all 18 configurable path-independent plans with Entry and Hero anchors",async()=>{
+    const plans=await billing.listProductPlans();
+    expect(plans).toHaveLength(18);
+    expect(plans.find(p=>p.cadence===1&&p.termWeeks===12)).toMatchObject({
+      listPriceMinor:1990000,badge:"ENTRY",purchasedUnits:12,enabled:true,currency:"VND",
+    });
+    expect(plans.find(p=>p.cadence===2&&p.termWeeks===12)).toMatchObject({
+      listPriceMinor:3900000,badge:"HERO",purchasedUnits:24,enabled:true,currency:"VND",
+    });
+    expect(await columnExists("product_plans","path_program_id")).toBe(false);
+  });
+  it("allows price/availability configuration but keeps cadence and term immutable",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===3&&p.termWeeks===24)!;
+    const updated=await billing.updateProductPlan(context(),plan.id,{
+      listPriceMinor:10100000,enabled:false,badge:"STANDARD",expectedVersion:plan.version,actorUserId:actorId,
+    });
+    expect(updated).toMatchObject({listPriceMinor:10100000,enabled:false,cadence:3,termWeeks:24,version:plan.version+1});
+    await expect(db.prepare("UPDATE product_plans SET cadence=4 WHERE id=?").bind(plan.id).run()).rejects.toThrow(/IDENTITY_IMMUTABLE/);
+  });
+});
+
+describe("PLT-BILLING atomic sale",()=>{
+  it("snapshots plan economics and contractual dates atomically and replays idempotently",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12)!;
+    const input=saleInput("hero-sale",plan.id);
+    const sale=await billing.createSale(context(),input);
+    const replay=await billing.createSale(context(),input);
+    expect(replay.subscriptionId).toBe(sale.subscriptionId);
+    expect(replay.bill.bill.id).toBe(sale.bill.bill.id);
+    expect(sale).toMatchObject({purchasedUnits:24,contractualStartsOn:"2026-10-01",contractualEndsOn:"2026-12-24"});
+    expect(sale.bill).toMatchObject({grossAmountMinor:3900000,itemDiscountMinor:100000,netAmountMinor:3700000,collectedAmountMinor:0,balanceMinor:3700000,paymentState:"OPEN"});
+    const subscription=await subscriptions.get(sale.subscriptionId);
+    expect(subscription).toMatchObject({
+      lifecycle:"ACTIVE",serviceStartsOn:"2026-10-01",contractualEndsOn:"2026-12-24",
+      weeklyCommitment:2,productPlanId:plan.id,termWeeks:12,
+    });
+    expect(await subscriptions.historicalBalance(sale.subscriptionId)).toBe(24);
+    expect(await countWhere("bill_items","subscription_id",sale.subscriptionId)).toBe(1);
+  });
+
+  it("does not reprice historical sale snapshots after Product Plan changes",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===1&&p.termWeeks===12)!;
+    const sale=await billing.createSale(context(),saleInput("entry-history",plan.id,0,0));
+    const before=sale.bill.items[0]!.unitPriceMinor;
+    await billing.updateProductPlan(context(),plan.id,{
+      listPriceMinor:2190000,enabled:true,badge:"ENTRY",expectedVersion:plan.version,actorUserId:actorId,
+    });
+    const after=await billing.billSummary(sale.bill.bill.id,"2026-10-01");
+    expect(before).toBe(1990000);
+    expect(after.items[0]!.unitPriceMinor).toBe(1990000);
+    expect((await subscriptions.get(sale.subscriptionId))?.weeklyCommitment).toBe(1);
+    expect((await subscriptions.get(sale.subscriptionId))?.termWeeks).toBe(12);
+  });
+
+  it("rejects payer without Guardian authority and discounts beyond the sold value",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===24)!;
+    await expect(billing.createSale(context(),{...saleInput("wrong-parent",plan.id),payerParentUserId:otherParentId}))
+      .rejects.toMatchObject({code:ErrorCode.BillingPayerStudentMismatch});
+    await expect(billing.createSale(context(),saleInput("over-discount",plan.id,7300000,0)))
+      .rejects.toMatchObject({code:ErrorCode.BillingFinancialConflict});
+  });
+});
+describe("PLT-BILLING payments, refunds and voids",()=>{
+  it("derives partial/paid state and reopens after refund without negative transaction amounts",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===1&&p.termWeeks===24)!;
+    const sale=await billing.createSale(context(),saleInput("payments",plan.id,0,0));
+    const first=await billing.recordTransaction(context(),sale.bill.bill.id,transactionInput("pay-a","PAYMENT",1000000));
+    expect((await billing.billSummary(sale.bill.bill.id,"2026-10-01")).paymentState).toBe("PARTIALLY_PAID");
+    await billing.recordTransaction(context(),sale.bill.bill.id,transactionInput("pay-b","PAYMENT",2900000));
+    expect((await billing.billSummary(sale.bill.bill.id,"2026-10-01")).paymentState).toBe("PAID");
+    const refund=await billing.recordTransaction(context(),sale.bill.bill.id,transactionInput("refund-a","REFUND",500000));
+    let summary=await billing.billSummary(sale.bill.bill.id,"2026-10-01");
+    expect(summary).toMatchObject({collectedAmountMinor:3400000,balanceMinor:500000,paymentState:"PARTIALLY_PAID"});
+    await expect(billing.recordTransaction(context(),sale.bill.bill.id,transactionInput("overpay","PAYMENT",600000)))
+      .rejects.toMatchObject({code:ErrorCode.BillingFinancialConflict});
+    await expect(billing.recordTransaction(context(),sale.bill.bill.id,transactionInput("over-refund","REFUND",3500000)))
+      .rejects.toMatchObject({code:ErrorCode.BillingFinancialConflict});
+    await billing.voidTransaction(context(),refund.id,{expectedVersion:refund.version,reason:"Refund entered in error",voidedByUserId:actorId});
+    summary=await billing.billSummary(sale.bill.bill.id,"2026-10-01");
+    expect(summary).toMatchObject({collectedAmountMinor:3900000,balanceMinor:0,paymentState:"PAID"});
+    expect(first.amountMinor).toBeGreaterThan(0);
+  });
+
+  it("voids only unpaid Bills and preserves history",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===4&&p.termWeeks===12)!;
+    const sale=await billing.createSale(context(),saleInput("void-bill",plan.id,0,0));
+    const voided=await billing.voidBill(context(),sale.bill.bill.id,{
+      expectedVersion:sale.bill.bill.version,reason:"Duplicate commercial sale",voidedByUserId:actorId,
+    });
+    expect(voided.paymentState).toBe("VOID");
+    expect(voided.bill.voidedAt).not.toBeNull();
+    await expect(db.prepare("DELETE FROM bills WHERE id=?").bind(sale.bill.bill.id).run()).rejects.toThrow(/HISTORY_IMMUTABLE/);
+  });
+});
+
+function saleInput(seed:string,productPlanId:CanonicalId<"product_plan">,itemDiscountMinor=100000,billDiscountMinor=100000){
+  return {
+    payerParentUserId:parentId,
+    studentProfileId:studentId,
+    pathProgramId:pathId,
+    productPlanId,
+    contractualStartsOn:"2026-10-01",
+    itemDiscountMinor,
+    billDiscountMinor,
+    dueOn:"2026-10-15",
+    campaignReference:"campaign:"+seed,
+    createdByUserId:actorId,
+    idempotencyKeyHash:hash(seed+"-key"),
+    requestFingerprint:hash(seed+"-fingerprint"),
+  };
+}
+function transactionInput(seed:string,transactionKind:"PAYMENT"|"REFUND",amountMinor:number){
+  return {
+    transactionKind,amountMinor,occurredAt:"2026-09-23T06:00:00.000Z",method:"BANK_TRANSFER" as const,
+    reference:"ref-"+seed,createdByUserId:actorId,
+    idempotencyKeyHash:hash(seed+"-key"),requestFingerprint:hash(seed+"-fingerprint"),
+  };
+}
+function hash(seed:string){
+  return Array.from({length:64},(_,i)=>"0123456789abcdef"[(seed.charCodeAt(i%seed.length)+i)%16]).join("");
+}
+async function countWhere(table:string,column:string,value:string){
+  const row=await db.prepare(`SELECT count(*) count FROM ${table} WHERE ${column}=?`).bind(value).first<{count:number}>();
+  return Number(row?.count??0);
+}
+async function columnExists(table:string,column:string){
+  const rows=await db.prepare(`PRAGMA table_info(${table})`).all<{name:string}>();
+  return rows.results.some(row=>row.name===column);
+}

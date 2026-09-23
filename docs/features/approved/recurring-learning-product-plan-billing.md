@@ -83,13 +83,26 @@ Core owns Product Plan, Bill, Bill Item, Payment, sale snapshot and financial de
 
 ## Platform Foundations Review
 
-F1 COMPLETE: canonical IDs and ownership are explicit; Product Plan is path-independent and Bill/Payment are separate from Subscription.
-F2 COMPLETE: BO commands require server-side access permission and canonical payer/Student context.
-F3 COMPLETE: contractual dates, financial occurrence time and record time are separate.
-F4 COMPLETE: sale is atomic/idempotent; configuration uses optimistic versioning; confirmed financial facts are immutable/voidable.
-F5 COMPLETE: sale, plan configuration, payment/refund and void actions are audited with actor and reason.
-F6 COMPLETE: matrix values are BO configuration; commercial snapshots are immutable historical facts; no price formula is authority.
-F7 COMPLETE: validation, insufficient authority, stale version and financial consistency fail closed without fabricated state.
+### F1. Domain Authority and Canonical Identity
+COMPLETE. Canonical IDs and ownership are explicit; Product Plan is path-independent and Bill/Payment are separate from Subscription.
+
+### F2. Access Control, Actor Context, and Trust Zone
+COMPLETE. BO commands require server-side access permission and canonical payer/Student context.
+
+### F3. Lifecycle and Time
+COMPLETE. Contractual dates, financial occurrence time and record time are separate.
+
+### F4. Mutation Safety, Idempotency, and Concurrency
+COMPLETE. Sale is atomic/idempotent; configuration uses optimistic versioning; confirmed financial facts are immutable/voidable.
+
+### F5. Audit and Change Provenance
+COMPLETE. Sale, plan configuration, payment/refund and void actions are audited with actor and reason.
+
+### F6. Policy, Configuration, and Decision Ownership
+COMPLETE. Matrix values are BO configuration; commercial snapshots are immutable historical facts; no price formula is authority.
+
+### F7. Errors, Observability, and Operational Failure
+COMPLETE. Validation, insufficient authority, stale version and financial consistency fail closed without fabricated state.
 
 ## Non-goals
 
