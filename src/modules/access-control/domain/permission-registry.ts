@@ -102,6 +102,7 @@ export const PERMISSION_REGISTRY = [
   permission("practice.resource.publish", "practice", "Publish Practice resources", "Publish immutable Piano Practice resource versions within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
   permission("practice.repertoire_access.manage", "practice", "Manage learner repertoire access", "Grant, inspect, and revoke explicit Student access to one Piano repertoire within Path or global scope.", "mutation", "BO", PRACTICE_SCOPES),
   permission("delivery.schedule.manage", "delivery", "Manage delivery schedule", "Manage Learning Spaces, Running Classes, exclusions, materialization, and dated Session decisions.", "mutation", "BO", ALL_SCOPES),
+  permission("operating_cycle.manage", "operating_cycle", "Manage operating cycle", "Create canonical Terms and TermWeeks for an authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("learning.policy.manage", "learning", "Manage learning policy", "Manage typed learner and member-content policy through Policy Center.", "mutation", "BO", GLOBAL_ONLY),
   permission("acquisition.lead.manage", "acquisition", "Manage acquisition leads", "View and manage cross-brand acquisition intents and manual contact follow-up.", "mutation", "BO", GLOBAL_ONLY),
   permission("open_studio.manage", "open_studio", "Manage Open Studio", "Manage Open Studio listings, Pass issuance, and bounded operational authority.", "mutation", "BOTH", ALL_SCOPES),

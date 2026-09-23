@@ -4,7 +4,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId } from "../../../platform/ids/canonical-id";
 import type { Center, CenterId } from "../../center/domain/center";
-import type { OperatingCycleRepository } from "../domain/operating-cycle-repository";
+import type { OperatingCycleReplayEvidence, OperatingCycleRepository } from "../domain/operating-cycle-repository";
 import {
   parseRhythmKey,
   validateDateRange,
@@ -48,21 +48,24 @@ export class OperatingCycleService {
   ) {}
 
   async createTerm(input: CreateTermInput): Promise<Term> {
-    await this.centers.requireActiveCenter(input.centerId);
-    validateDateRange(input.startDate, input.endDate);
-    const at = this.clock().toISOString();
-    const term: Term = {
-      id: createCanonicalId<"term">(this.clock().valueOf()),
-      centerId: input.centerId,
-      code: validateText(input.code, "code", 96),
-      displayName: validateText(input.displayName, "displayName", 160),
-      startDate: input.startDate,
-      endDate: input.endDate,
-      createdAt: at,
-      updatedAt: at,
-    };
+    const term = await this.prepareTerm(input);
     await this.cycles.insertTerm(term);
     return term;
+  }
+
+  async createTermWithAudit(context: RequestContext, input: CreateTermInput & OperatingCycleReplayEvidence): Promise<Term> {
+    const replay = await this.cycles.replayCreatedTerm("operating_cycle.term.create", input);
+    if (replay) return replay;
+    const term = await this.prepareTerm(input);
+    const event = createAuditEvent(context, "OPERATING_CYCLE_TERM_CREATED", "term", term.id, {
+      centerId: term.centerId,
+      code: term.code,
+      displayName: term.displayName,
+      startDate: term.startDate,
+      endDate: term.endDate,
+    }, undefined, term.createdAt);
+    await this.cycles.insertTermWithAuditAndReceipt(term, event, input);
+    return (await this.cycles.replayCreatedTerm("operating_cycle.term.create", input)) ?? term;
   }
 
   async getTerm(termId: TermId, centerId: CenterId): Promise<Term | null> {
@@ -82,7 +85,9 @@ export class OperatingCycleService {
     return termWeek;
   }
 
-  async createTermWeekWithAudit(context: RequestContext, input: CreateTermWeekInput): Promise<TermWeek> {
+  async createTermWeekWithAudit(context: RequestContext, input: CreateTermWeekInput & OperatingCycleReplayEvidence): Promise<TermWeek> {
+    const replay = await this.cycles.replayCreatedTermWeek("operating_cycle.term_week.create", input);
+    if (replay) return replay;
     const termWeek = await this.prepareTermWeek(input);
     const event = createAuditEvent(context, "OPERATING_CYCLE_TERM_WEEK_CREATED", "term_week", termWeek.id, {
       termId: termWeek.termId,
@@ -92,8 +97,8 @@ export class OperatingCycleService {
       endDate: termWeek.endDate,
       rhythmKey: termWeek.rhythmKey,
     }, undefined, termWeek.createdAt);
-    await this.cycles.insertTermWeekWithAudit(termWeek, event);
-    return termWeek;
+    await this.cycles.insertTermWeekWithAuditAndReceipt(termWeek, event, input);
+    return (await this.cycles.replayCreatedTermWeek("operating_cycle.term_week.create", input)) ?? termWeek;
   }
 
   async listTermWeeks(termId: TermId): Promise<TermWeek[]> {
@@ -120,6 +125,22 @@ export class OperatingCycleService {
 
   async getTermWeekContext(termWeekId: TermWeekId): Promise<TermWeekContext | null> {
     return this.cycles.findTermWeekContext(termWeekId);
+  }
+
+  private async prepareTerm(input: CreateTermInput): Promise<Term> {
+    await this.centers.requireActiveCenter(input.centerId);
+    validateDateRange(input.startDate, input.endDate);
+    const at = this.clock().toISOString();
+    return {
+      id: createCanonicalId<"term">(this.clock().valueOf()),
+      centerId: input.centerId,
+      code: validateText(input.code, "code", 96),
+      displayName: validateText(input.displayName, "displayName", 160),
+      startDate: input.startDate,
+      endDate: input.endDate,
+      createdAt: at,
+      updatedAt: at,
+    };
   }
 
   private async prepareTermWeek(input: CreateTermWeekInput): Promise<TermWeek> {

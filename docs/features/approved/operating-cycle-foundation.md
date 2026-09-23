@@ -9,7 +9,7 @@ foundation_review_status: COMPLETE
 readiness_status: LOCAL_INTEGRATED
 canonical_repo: pino-core
 authority: Founder-approved canonical Term and TermWeek decision
-surfaces: pino-core
+surfaces: pino-core, pino-team-os
 related_adrs: docs/adr/0026-operating-cycle-term-week-foundation.md
 code_modules: src/modules/operating-cycle
 ---
@@ -27,7 +27,7 @@ Provide neutral shared temporal context for PINO operations and learning. A PINO
 - A caller can resolve a date to exactly one TermWeek within an explicit Term and Center context.
 - `rhythm_key` records a descriptive contextual key only.
 
-V1 has no public HTTP transport, TOS/BO UI, update, delete, import, or production seed/deployment.
+The original V1 foundation had no public HTTP transport or Team UI. The Founder-approved BO management amendment (2026-09-23) adds private BO creation for Terms and TermWeeks only; update, delete, import, and public transport remain out of scope.
 
 ## Domain Rules
 
@@ -49,7 +49,7 @@ V1 has no public HTTP transport, TOS/BO UI, update, delete, import, or productio
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-V1 exposes Core-internal/admin application contracts only, with no HTTP or Team surface. It registers no permission because there is no transport enforcement point. Any BO management transport requires a separately approved permission, scope, server authorization, and audit contract. There is no `team.tos.access`, footer, or navigation change.
+The original V1 contracts remain internal. The Founder-approved BO management amendment adds private BO creation guarded by the BO-only, Center-scoped `operating_cycle.manage` permission. Server authorization is mandatory and each privileged create emits actor-bound atomic audit evidence. There is no TOS exposure or navigation change.
 
 ### F3. Lifecycle and Time
 
@@ -57,11 +57,11 @@ No lifecycle `status` is introduced because draft/active/closed transitions, act
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
-Database constraints protect canonical ID form, date order, positive ordinal, Center-scoped Term code uniqueness, and per-Term week code/ordinal uniqueness. D1 triggers protect parent containment and fail-closed non-overlap inside the write boundary, including concurrent attempts. Create is not idempotent and has no caller command receipt because no retriable external transport exists; duplicates return stable conflicts.
+Database constraints protect canonical ID form, date order, positive ordinal, Center-scoped Term code uniqueness, and per-Term week code/ordinal uniqueness. D1 triggers protect parent containment and fail-closed non-overlap inside the write boundary, including concurrent attempts. Native/internal create remains non-idempotent; BO Term and TermWeek creation requires `Idempotency-Key`, request fingerprinting, command-receipt replay, and atomic state + audit + receipt persistence.
 
 ### F5. Audit and Change Provenance
 
-V1 creation is a trusted internal/admin foundation contract with repository migration and application logs as provenance; there is no user-facing privileged transport. Adding BO mutations, corrections, lifecycle transitions, or deletion requires actor-bound atomic audit semantics before exposure.
+Native V1 creation remains a trusted internal/admin foundation contract. BO Term and TermWeek creation uses actor-bound atomic audit semantics in the same write boundary as state and replay receipt. Corrections, lifecycle transitions, and deletion remain unapproved.
 
 ### F6. Policy, Configuration, and Decision Ownership
 
@@ -75,7 +75,7 @@ The typical 12-week PINO cadence and selection/meaning of rhythm keys are produc
 
 #### `OPERATIONAL_DECISION`
 
-Creating a particular Term and its TermWeeks, including codes, dates, ordinals, and rhythm labels, is an operational decision made through a future authorized admin workflow.
+Creating a particular Term and its TermWeeks, including codes, dates, ordinals, and rhythm labels, is an operational decision made through the authorized BO workflow. The UI must not infer seven-day cadence, ISO week identity, or rhythm.
 
 #### `DEPLOYMENT_CONFIG`
 
@@ -90,11 +90,12 @@ Stable errors cover invalid input, missing Term/TermWeek, duplicate conflicts, o
 - Fresh migrations create `terms` and `term_weeks` with the stated invariants and no 12-week cap.
 - Native contracts create/get/list Terms, create/list ordered TermWeeks, and resolve dates fail-closed.
 - Center scope, UUIDv7 identity, duplicate, containment, overlap, adjacency, 13th-week, rhythm, and ambiguous/none resolution cases are tested.
-- No Workforce implementation, public/team transport, Notion dependency, or production mutation is included.
+- No Workforce implementation, public transport, Notion dependency, correction/delete flow, or production data seed is included.
+- Private BO Term/TermWeek create transport is Center-scoped, replay-safe, actor-audited, and does not infer cadence or rhythm.
 
 ## Non-goals
 
-ShiftTemplate, availability, assignments, timekeeping, scheduling compilation, CoverageDemand, Learning/Pinoria/campaign behavior, generic rules DSL, calendar/ISO-week replacement, Team OS UI, imports, and production release.
+ShiftTemplate, availability, assignments, timekeeping, scheduling compilation, CoverageDemand, Learning/Pinoria/campaign behavior, generic rules DSL, calendar/ISO-week replacement, TOS UI, Operating Cycle correction/delete/import, and production data seeding.
 
 ## Technical Readiness
 

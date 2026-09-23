@@ -245,7 +245,8 @@
         }
       ],
       "surfaces": [
-        "pino-core"
+        "pino-core",
+        "pino-team-os"
       ],
       "featureCode": "PLT-CYCLE",
       "domain": "PLATFORM",
