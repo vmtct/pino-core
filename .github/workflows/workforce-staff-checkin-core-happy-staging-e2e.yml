@@ -160,6 +160,8 @@ jobs:
           set -euo pipefail
           test "$(git -C team-source rev-parse HEAD)" = "$TEAM_SHA"
           test -z "$(git -C team-source status --porcelain)"
+          cp ops/workforce-staff-checkin-core-happy-staging.spec.ts.txt team-source/e2e/wfm-staff-checkin-core-owned-happy-staging.spec.ts
+          cmp -s ops/workforce-staff-checkin-core-happy-staging.spec.ts.txt team-source/e2e/wfm-staff-checkin-core-owned-happy-staging.spec.ts
           cd team-source
           npm ci
           npx playwright install --with-deps chromium
@@ -196,6 +198,7 @@ jobs:
           CORE_STAGING_DEPLOY_RUN_ID: ${{ steps.staging.outputs.core_run_id }}
           CORE_STAGING_DEPLOY_RUN_ATTEMPT: ${{ steps.staging.outputs.core_run_attempt }}
           PINO_HAPPY_RECEIPT_PATH: ${{ runner.temp }}/wfm-staff-checkin-happy-receipt.json
+          PINO_HAPPY_AUTHORITY_SCRIPT: ${{ github.workspace }}/scripts/assert-wfm-staff-checkin-happy-forward-mutation-authority.sh
         shell: bash
         run: |
           set -euo pipefail
@@ -204,10 +207,27 @@ jobs:
           local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
           [[ "$local_minute" < "23:30" ]] || { echo "Unsafe staging mutation window" >&2; exit 1; }
           bash scripts/assert-wfm-staff-checkin-cross-runtime-staging-authority.sh
+          cmp -s ops/workforce-staff-checkin-core-happy-staging.spec.ts.txt team-source/e2e/wfm-staff-checkin-core-owned-happy-staging.spec.ts
           cd team-source
-          npx playwright test e2e/wfm-staff-checkin-happy-staging.spec.ts --workers=1 --retries=0
+          npx playwright test e2e/wfm-staff-checkin-core-owned-happy-staging.spec.ts --workers=1 --retries=0
           test -s "$PINO_HAPPY_RECEIPT_PATH"
-          jq -e '.journey_id=="GJ-WFM-STAFF-CHECKIN-01" and .mode=="UI_DRIVEN_API_VERIFIED" and .result=="PASS" and ([.checks[]] | all(.=="PASS"))' "$PINO_HAPPY_RECEIPT_PATH" >/dev/null
+          jq -e --arg version "$CORE_STAGING_VERSION_ID" '
+            .schema_version==1
+            and .kind=="PINO_HAPPY_JOURNEY_RECEIPT"
+            and .journey_id=="GJ-WFM-STAFF-CHECKIN-01"
+            and .mode=="UI_DRIVEN_API_VERIFIED"
+            and .result=="PASS"
+            and .core_staging_version_id==$version
+            and (.center_id|test("^[0-9a-f-]{36}$"))
+            and (.assignment_id|test("^[0-9a-f-]{36}$"))
+            and (.timekeeping_session_id|test("^[0-9a-f-]{36}$"))
+            and .checks.staff_login_ui=="PASS"
+            and .checks.briefing_gate_ui=="PASS"
+            and .checks.check_in_ui=="PASS"
+            and .checks.core_timekeeping_api=="PASS"
+            and .checks.team_pinoria_presence_api=="PASS"
+            and .checks.cleanup_api=="PASS"
+          ' "$PINO_HAPPY_RECEIPT_PATH" >/dev/null
 
       - name: Upload happy journey receipt
         if: always()
