@@ -73,7 +73,7 @@ export class ProductionSyntheticRegistry {
 
   async claimResource(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string }): Promise<string> {
     const lease = await this.requireMutationLease(input.leaseKey, input.ownerRunId);
-    const existing = await this.resource(input.resourceKind, input.resourceId);
+    const existing = await this.activeResource(input.resourceKind, input.resourceId);
     if (existing) {
       assertResourceOwner(existing, input.leaseKey, input.ownerRunId);
       return existing.id;
@@ -92,7 +92,7 @@ export class ProductionSyntheticRegistry {
 
   async baselineResource(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string; baselineHash: string }): Promise<void> {
     await this.requireMutationLease(input.leaseKey, input.ownerRunId);
-    const row = await this.requireResource(input.resourceKind, input.resourceId);
+    const row = await this.requireResource(input.resourceKind, input.resourceId, input.leaseKey, input.ownerRunId);
     assertResourceOwner(row, input.leaseKey, input.ownerRunId);
     const hash = exactHash(input.baselineHash);
     if (row.state === "BASELINED" && row.baseline_hash === hash) return;
@@ -105,7 +105,7 @@ export class ProductionSyntheticRegistry {
 
   async markMutated(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string }): Promise<void> {
     await this.requireMutationLease(input.leaseKey, input.ownerRunId);
-    const row = await this.requireResource(input.resourceKind, input.resourceId);
+    const row = await this.requireResource(input.resourceKind, input.resourceId, input.leaseKey, input.ownerRunId);
     assertResourceOwner(row, input.leaseKey, input.ownerRunId);
     if (row.state === "MUTATED") return;
     if (row.state !== "BASELINED" || !row.baseline_hash) throw new Error("TC_RESOURCE_NOT_BASELINED");
@@ -116,14 +116,14 @@ export class ProductionSyntheticRegistry {
 
   async requireOwnedMutationTarget(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string }): Promise<ResourceRow> {
     await this.requireMutationLease(input.leaseKey, input.ownerRunId);
-    const row = await this.requireResource(input.resourceKind, input.resourceId);
+    const row = await this.requireResource(input.resourceKind, input.resourceId, input.leaseKey, input.ownerRunId);
     assertResourceOwner(row, input.leaseKey, input.ownerRunId);
     if (row.state !== "BASELINED" && row.state !== "MUTATED") throw new Error("TC_TARGET_NOT_MUTATION_READY");
     return row;
   }
 
   async markReconcileRequired(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string }): Promise<void> {
-    const row = await this.requireResource(input.resourceKind, input.resourceId);
+    const row = await this.requireResource(input.resourceKind, input.resourceId, input.leaseKey, input.ownerRunId);
     assertResourceOwner(row, input.leaseKey, input.ownerRunId);
     if (row.state === "RECONCILE_REQUIRED") return;
     if (row.state !== "MUTATED") throw new Error("TC_RESOURCE_NOT_MUTATED");
@@ -133,7 +133,7 @@ export class ProductionSyntheticRegistry {
   }
 
   async restoreResource(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string; postStateHash: string }): Promise<"RESTORED" | "RECONCILE_REQUIRED"> {
-    const row = await this.requireResource(input.resourceKind, input.resourceId);
+    const row = await this.requireResource(input.resourceKind, input.resourceId, input.leaseKey, input.ownerRunId);
     assertResourceOwner(row, input.leaseKey, input.ownerRunId);
     const post = exactHash(input.postStateHash);
     if (!row.baseline_hash) throw new Error("TC_RESOURCE_BASELINE_MISSING");
@@ -180,13 +180,16 @@ export class ProductionSyntheticRegistry {
     return row;
   }
 
-  private async resource(resourceKind: string, resourceId: string): Promise<ResourceRow | null> {
+  private async activeResource(resourceKind: string, resourceId: string): Promise<ResourceRow | null> {
     return this.db.prepare(`SELECT id,namespace,resource_kind,resource_id,lease_key,owner_run_id,state,baseline_hash,post_state_hash,expires_at
-      FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=? AND resource_id=?`)
+      FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=? AND resource_id=? AND state!='RESTORED' LIMIT 1`)
       .bind(TC_PRODUCTION_NAMESPACE, cleanToken(resourceKind, "resourceKind", 80), cleanToken(resourceId, "resourceId", 200)).first<ResourceRow>();
   }
-  private async requireResource(resourceKind: string, resourceId: string): Promise<ResourceRow> {
-    const row = await this.resource(resourceKind, resourceId);
+  private async requireResource(resourceKind: string, resourceId: string, leaseKey: string, ownerRunId: string): Promise<ResourceRow> {
+    const row = await this.db.prepare(`SELECT id,namespace,resource_kind,resource_id,lease_key,owner_run_id,state,baseline_hash,post_state_hash,expires_at
+      FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=? AND resource_id=? AND lease_key=? AND owner_run_id=?
+      ORDER BY created_at DESC LIMIT 1`)
+      .bind(TC_PRODUCTION_NAMESPACE, cleanToken(resourceKind, "resourceKind", 80), cleanToken(resourceId, "resourceId", 200), leaseKey, ownerRunId).first<ResourceRow>();
     if (!row) throw new Error("TC_RESOURCE_NOT_FOUND");
     return row;
   }

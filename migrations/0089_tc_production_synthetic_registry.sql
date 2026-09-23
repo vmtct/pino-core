@@ -31,9 +31,12 @@ CREATE TABLE tc_synthetic_resources (
   expires_at TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  restored_at TEXT,
-  UNIQUE(namespace,resource_kind,resource_id)
+  restored_at TEXT
 );
+
+CREATE UNIQUE INDEX idx_tc_synthetic_one_live_resource_claim
+  ON tc_synthetic_resources(namespace,resource_kind,resource_id)
+  WHERE state!='RESTORED';
 
 CREATE INDEX idx_tc_synthetic_resources_lease_state
   ON tc_synthetic_resources(lease_key,state);

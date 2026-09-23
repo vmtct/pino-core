@@ -119,6 +119,30 @@ describe("ProductionSyntheticRegistry", () => {
     await expect(registry.closeLease(l.leaseKey, l.ownerRunId)).resolves.toBeUndefined();
   });
 
+  it("allows a restored synthetic resource to be claimed again by a later lease while preserving history", async () => {
+    const firstNow = new Date("2026-09-23T10:00:00.000Z");
+    let current = firstNow;
+    const registry = new ProductionSyntheticRegistry(db, () => current);
+    const first = lease(firstNow, "reuse-first");
+    const resource = { resourceKind: "TIMEKEEPING_ACTIVE_STATE", resourceId: "synthetic-staff-1" };
+    await registry.openLease(first);
+    const firstClaim = await registry.claimResource({ leaseKey: first.leaseKey, ownerRunId: first.ownerRunId, ...resource });
+    await registry.baselineResource({ leaseKey: first.leaseKey, ownerRunId: first.ownerRunId, ...resource, baselineHash: baseline });
+    await registry.markMutated({ leaseKey: first.leaseKey, ownerRunId: first.ownerRunId, ...resource });
+    await registry.restoreResource({ leaseKey: first.leaseKey, ownerRunId: first.ownerRunId, ...resource, postStateHash: baseline });
+    await registry.closeLease(first.leaseKey, first.ownerRunId);
+
+    current = new Date(Date.parse(first.expiresAt) + 60_000);
+    const second = lease(current, "reuse-second");
+    await registry.openLease(second);
+    const secondClaim = await registry.claimResource({ leaseKey: second.leaseKey, ownerRunId: second.ownerRunId, ...resource });
+    expect(secondClaim).not.toBe(firstClaim);
+    expect(Number((await db.prepare("SELECT count(*) count FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=? AND resource_id=?")
+      .bind(TC_PRODUCTION_NAMESPACE, resource.resourceKind, resource.resourceId).first<{ count:number }>())?.count ?? 0)).toBe(2);
+    expect(Number((await db.prepare("SELECT count(*) count FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=? AND resource_id=? AND state!='RESTORED'")
+      .bind(TC_PRODUCTION_NAMESPACE, resource.resourceKind, resource.resourceId).first<{ count:number }>())?.count ?? 0)).toBe(1);
+  });
+
   it("expires a clean prior lease before admitting the next namespace lease", async () => {
     const start = new Date("2026-09-23T10:00:00.000Z");
     let current = start;

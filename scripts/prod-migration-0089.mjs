@@ -7,6 +7,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
   ['table','tc_synthetic_leases'],
   ['index','idx_tc_synthetic_one_active_namespace'],
   ['table','tc_synthetic_resources'],
+  ['index','idx_tc_synthetic_one_live_resource_claim'],
   ['index','idx_tc_synthetic_resources_lease_state'],
   ['trigger','tc_synthetic_resource_owner_immutable'],
   ['trigger','tc_synthetic_resource_transition'],
