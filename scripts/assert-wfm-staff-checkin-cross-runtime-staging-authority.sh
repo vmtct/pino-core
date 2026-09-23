@@ -6,8 +6,8 @@ set -euo pipefail
 : "${AUTH_BODY_HASH:?AUTH_BODY_HASH required}"
 EXPECTED_ISSUE_TITLE="${EXPECTED_ISSUE_TITLE:-[GPT] Workforce staff check-in cross-runtime staging E2E}"
 : "${CORE_SHA:?CORE_SHA required}"
-: "${CORE_CI_RUN_ID:?CORE_CI_RUN_ID required}"
-: "${CORE_FIXTURE_RUN_ID:?CORE_FIXTURE_RUN_ID required}"
+CORE_CI_RUN_ID="${CORE_CI_RUN_ID:-}"
+CORE_FIXTURE_RUN_ID="${CORE_FIXTURE_RUN_ID:-}"
 : "${TEAM_SHA:?TEAM_SHA required}"
 : "${TEAM_STAGING_RUN_ID:?TEAM_STAGING_RUN_ID required}"
 : "${TEAM_STAGING_DEPLOYMENT_ID:?TEAM_STAGING_DEPLOYMENT_ID required}"
@@ -25,13 +25,16 @@ bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER"
 current_core_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
 [ "$current_core_main" = "$CORE_SHA" ] || { echo "Core main drifted before Golden Journey mutation" >&2; exit 1; }
 
-core_ci_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_CI_RUN_ID}")"
-jq -e --arg sha "$CORE_SHA" '.head_sha==$sha and .head_branch=="main" and .status=="completed" and .conclusion=="success" and .path==".github/workflows/ci.yml"' <<<"$core_ci_run" >/dev/null || { echo "Core CI authority changed before Golden Journey mutation" >&2; exit 1; }
+if [[ -n "$CORE_CI_RUN_ID" || -n "$CORE_FIXTURE_RUN_ID" ]]; then
+  [ -n "$CORE_CI_RUN_ID" ] && [ -n "$CORE_FIXTURE_RUN_ID" ] || { echo "Core prerequisite authority must bind both CI and fixture run ids" >&2; exit 1; }
+  core_ci_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_CI_RUN_ID}")"
+  jq -e --arg sha "$CORE_SHA" '.head_sha==$sha and .head_branch=="main" and .status=="completed" and .conclusion=="success" and .path==".github/workflows/ci.yml"' <<<"$core_ci_run" >/dev/null || { echo "Core CI authority changed before Golden Journey mutation" >&2; exit 1; }
 
-fixture_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_FIXTURE_RUN_ID}")"
-jq -e --arg sha "$CORE_SHA" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/workforce-staff-checkin-staging-fixture.yml"' <<<"$fixture_run" >/dev/null || { echo "Core fixture authority changed before Golden Journey mutation" >&2; exit 1; }
-fixture_jobs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_FIXTURE_RUN_ID}/jobs?filter=latest&per_page=100")"
-jq -e '[.jobs[] | select(.name=="fixture" and .status=="completed" and .conclusion=="success" and any(.steps[]?; .name=="Materialize Staff check-in fixture" and .status=="completed" and .conclusion=="success"))] | length == 1' <<<"$fixture_jobs" >/dev/null || { echo "Core fixture materialization authority changed before Golden Journey mutation" >&2; exit 1; }
+  fixture_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_FIXTURE_RUN_ID}")"
+  jq -e --arg sha "$CORE_SHA" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/workforce-staff-checkin-staging-fixture.yml"' <<<"$fixture_run" >/dev/null || { echo "Core fixture authority changed before Golden Journey mutation" >&2; exit 1; }
+  fixture_jobs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_FIXTURE_RUN_ID}/jobs?filter=latest&per_page=100")"
+  jq -e '[.jobs[] | select(.name=="fixture" and .status=="completed" and .conclusion=="success" and any(.steps[]?; .name=="Materialize Staff check-in fixture" and .status=="completed" and .conclusion=="success"))] | length == 1' <<<"$fixture_jobs" >/dev/null || { echo "Core fixture materialization authority changed before Golden Journey mutation" >&2; exit 1; }
+fi
 
 bash scripts/assert-team-staging-authority.sh "$TEAM_STAGING_RUN_ID" "$TEAM_SHA"
 

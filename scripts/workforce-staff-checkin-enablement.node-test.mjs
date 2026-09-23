@@ -83,6 +83,8 @@ test("Core-owned happy runner keeps credential custody in Core and runs guarded 
   assert.ok(coreOwnedHappySpec.includes("cleanup may only compensate this run"));
   assert.ok(coreOwnedHappySpec.includes("expectedSessionId: cleanupCurrent.data.id"));
   assert.ok(happyWorkflow.includes("CORE_CI_RUN_ID"));
-  assert.ok(authority.includes("CORE_FIXTURE_RUN_ID"));
+  assert.ok(authority.includes('CORE_CI_RUN_ID="${CORE_CI_RUN_ID:-}"'));
+  assert.ok(authority.includes('CORE_FIXTURE_RUN_ID="${CORE_FIXTURE_RUN_ID:-}"'));
+  assert.ok(authority.includes('Core prerequisite authority must bind both CI and fixture run ids'));
   assert.ok(authority.includes("open-studio-core-staging-deploy.yml"));
 });
