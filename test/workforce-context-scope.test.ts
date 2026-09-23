@@ -1,0 +1,100 @@
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { AccessService } from "../src/modules/access-control/application/access-service";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import type { AccessPrincipal, AccessScopeType } from "../src/modules/access-control/domain/types";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { executeWorkforceAsPrincipal } from "../src/transport/workforce/workforce-transport";
+
+const db = env.DB;
+let access: AccessService;
+let founder: AccessPrincipal;
+let centerA: CanonicalId<"center">;
+let centerB: CanonicalId<"center">;
+let weekA: CanonicalId<"term-week">;
+let weekB: CanonicalId<"term-week">;
+
+async function seedCenter(label: string) {
+  const centerId = createCanonicalId<"center">();
+  const termId = createCanonicalId<"term">();
+  const weekId = createCanonicalId<"term-week">();
+  const at = new Date().toISOString();
+  await db.batch([
+    db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at)
+      VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(centerId, `ctx-${label.toLowerCase()}-${centerId.slice(-6)}`, `Context ${label}`, at, at),
+    db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at)
+      VALUES(?,?,?,?,'2026-09-01','2026-09-30',?,?)`).bind(termId, centerId, `TERM-${label}-${termId.slice(-6)}`, `Term ${label}`, at, at),
+    db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at)
+      VALUES(?,?,?,1,'2026-09-01','2026-09-07','BUILD',?,?)`).bind(weekId, termId, `W-${label}`, at, at),
+  ]);
+  return { centerId, weekId };
+}
+
+async function staffPrincipal(scopeType: AccessScopeType, scopeId: CanonicalId | null) {
+  const userId = createCanonicalId<"access_user">();
+  const staffMemberId = createCanonicalId<"staff_member">();
+  const at = new Date().toISOString();
+  const email = `context-scope-${userId.slice(-8)}@pino.invalid`;
+  await db.batch([
+    db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at)
+      VALUES(?,?,'active',?,?,?)`).bind(staffMemberId, "Context Scope Staff", email, at, at),
+    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at)
+      VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
+  ]);
+  const roleId = await access.createRole(createRequestContext("development"), founder, {
+    roleKey: `context-scope-${userId.slice(-8)}`,
+    displayName: "Context scope TOS",
+    permissionKeys: ["workforce.availability.submit"],
+  });
+  await access.assignRole(createRequestContext("development"), founder, { userId, roleId, scopeType, scopeId });
+  const principal: AccessPrincipal = {
+    userId,
+    staffMemberId,
+    externalProvider: "local_password",
+    externalSubject: `local-password:${userId}`,
+    email,
+  };
+  return principal;
+}
+
+beforeAll(async () => {
+  const bootstrap = await ensureFounderBootstrap(db, createRequestContext("development"), "context-scope-founder@pino.invalid");
+  await ensurePermissionRegistry(db, createRequestContext("development"));
+  access = new AccessService(db);
+  founder = {
+    userId: bootstrap.founderUserId,
+    staffMemberId: null,
+    externalProvider: "local_password",
+    externalSubject: `local-password:${bootstrap.founderUserId}`,
+    email: bootstrap.normalizedEmail,
+  };
+  const a = await seedCenter("A");
+  const b = await seedCenter("B");
+  centerA = a.centerId;
+  centerB = b.centerId;
+  weekA = a.weekId;
+  weekB = b.weekId;
+});
+
+describe("Workforce context scope projection", () => {
+  it("exposes only the Center and TermWeeks authorized by a CENTER-scoped TOS assignment", async () => {
+    const principal = await staffPrincipal("CENTER", centerA);
+    const response = await executeWorkforceAsPrincipal(env, { method: "GET", path: "context" }, principal);
+    expect(response.status).toBe(200);
+    const data = (response.body as { data: { centers: Array<{ id: string }>; termWeeks: Array<{ id: string; centerId: string }> } }).data;
+    expect(data.centers.map((item) => item.id)).toEqual([centerA]);
+    expect(data.termWeeks).toEqual([expect.objectContaining({ id: weekA, centerId: centerA })]);
+    expect(data.termWeeks.some((item) => item.id === weekB || item.centerId === centerB)).toBe(false);
+  });
+
+  it("preserves all active Center visibility for a GLOBAL TOS assignment", async () => {
+    const principal = await staffPrincipal("GLOBAL", null);
+    const response = await executeWorkforceAsPrincipal(env, { method: "GET", path: "context" }, principal);
+    expect(response.status).toBe(200);
+    const data = (response.body as { data: { centers: Array<{ id: string }>; termWeeks: Array<{ id: string }> } }).data;
+    expect(data.centers.map((item) => item.id)).toEqual(expect.arrayContaining([centerA, centerB]));
+    expect(data.termWeeks.map((item) => item.id)).toEqual(expect.arrayContaining([weekA, weekB]));
+  });
+});

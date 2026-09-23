@@ -174,8 +174,68 @@ function activeStaff(db: D1Database) {
 }
 
 async function contextProjection(db: D1Database, principal: AccessPrincipal) {
-  const centers = await db.prepare(`SELECT id,center_key key,display_name displayName,time_zone timeZone FROM centers WHERE status='active' ORDER BY display_name,id`).all();
-  const weeks = await db.prepare(`SELECT tw.id,tw.term_id termId,t.center_id centerId,tw.code,tw.ordinal,tw.start_date startDate,tw.end_date endDate FROM term_weeks tw JOIN terms t ON t.id=tw.term_id ORDER BY tw.start_date DESC,tw.ordinal DESC,tw.id`).all();
+  const at = new Date().toISOString();
+  const centers = await db.prepare(`
+    SELECT c.id,c.center_key key,c.display_name displayName,c.time_zone timeZone
+    FROM centers c
+    WHERE c.status='active'
+      AND EXISTS (
+        SELECT 1
+        FROM access_role_assignments a
+        JOIN access_roles r ON r.id=a.role_id
+        WHERE a.user_id=?
+          AND a.status='active'
+          AND r.status='active'
+          AND a.effective_from<=?
+          AND (a.effective_until IS NULL OR a.effective_until>?)
+          AND (
+            (a.scope_type='GLOBAL' AND a.scope_id IS NULL)
+            OR (a.scope_type='CENTER' AND a.scope_id=c.id)
+          )
+          AND (
+            (r.role_type='system' AND r.role_key='founder')
+            OR EXISTS (
+              SELECT 1
+              FROM access_role_permissions rp
+              JOIN access_permissions p ON p.id=rp.permission_id
+              WHERE rp.role_id=r.id
+                AND p.surface_applicability IN ('TOS','BOTH')
+            )
+          )
+      )
+    ORDER BY c.display_name,c.id
+  `).bind(principal.userId,at,at).all();
+  const weeks = await db.prepare(`
+    SELECT tw.id,tw.term_id termId,t.center_id centerId,tw.code,tw.ordinal,tw.start_date startDate,tw.end_date endDate
+    FROM term_weeks tw
+    JOIN terms t ON t.id=tw.term_id
+    JOIN centers c ON c.id=t.center_id AND c.status='active'
+    WHERE EXISTS (
+      SELECT 1
+      FROM access_role_assignments a
+      JOIN access_roles r ON r.id=a.role_id
+      WHERE a.user_id=?
+        AND a.status='active'
+        AND r.status='active'
+        AND a.effective_from<=?
+        AND (a.effective_until IS NULL OR a.effective_until>?)
+        AND (
+          (a.scope_type='GLOBAL' AND a.scope_id IS NULL)
+          OR (a.scope_type='CENTER' AND a.scope_id=c.id)
+        )
+        AND (
+          (r.role_type='system' AND r.role_key='founder')
+          OR EXISTS (
+            SELECT 1
+            FROM access_role_permissions rp
+            JOIN access_permissions p ON p.id=rp.permission_id
+            WHERE rp.role_id=r.id
+              AND p.surface_applicability IN ('TOS','BOTH')
+          )
+        )
+    )
+    ORDER BY tw.start_date DESC,tw.ordinal DESC,tw.id
+  `).bind(principal.userId,at,at).all();
   return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, centers: centers.results, termWeeks: weeks.results } };
 }
 
