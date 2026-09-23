@@ -30,6 +30,7 @@ describe("Workforce Staff check-in staging fixture", () => {
     expect(wrangler).toContain('"staging"');
     expect(wrangler).toContain('"version_metadata": { "binding": "CF_VERSION_METADATA" }');
     expect(fixture).toContain('FIXTURE_SOURCE_SCOPE = "WFM_STAFF_CHECKIN_V1"');
+    expect(fixture).toContain('"staff.profile.view_self"');
     expect(fixture).toContain("StaffPinoriaIdentityService");
     expect(fixture).toContain("INSERT INTO workforce_shift_assignments");
     expect(fixture).not.toContain("DELETE FROM workforce_unscheduled_checkin_requests");

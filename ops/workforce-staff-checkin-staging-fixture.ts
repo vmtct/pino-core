@@ -59,7 +59,7 @@ const TEMPLATE_CODE = "staging-workforce-staff-checkin-active";
 const FIXTURE_SOURCE_SYSTEM = "PINO_STAGING_FIXTURE";
 const FIXTURE_SOURCE_SCOPE = "WFM_STAFF_CHECKIN_V1";
 const POLICY_EFFECTIVE_FROM = "2026-09-20T17:00:00.000Z";
-const REQUIRED_PERMISSIONS = ["staff.schedule.view_self", "staff.timekeeping.view_self", "staff.timekeeping.record_self"] as const;
+const REQUIRED_PERMISSIONS = ["staff.profile.view_self", "staff.schedule.view_self", "staff.timekeeping.view_self", "staff.timekeeping.record_self"] as const;
 const context = createRequestContext("staging");
 
 const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
@@ -150,7 +150,7 @@ async function ensureRole(db: D1Database, founderUserId: CanonicalId<"access_use
   const [role, ownership, permissionRows] = await Promise.all([
     db.prepare(`SELECT id,display_name,role_type,status,description FROM access_roles WHERE role_key=?`).bind(ROLE_KEY).first<RoleRow>(),
     readOwnership(db, legacyId),
-    db.prepare(`SELECT id,permission_key FROM access_permissions WHERE permission_key IN (?,?,?) ORDER BY permission_key`)
+    db.prepare(`SELECT id,permission_key FROM access_permissions WHERE permission_key IN (?,?,?,?) ORDER BY permission_key`)
       .bind(...REQUIRED_PERMISSIONS).all<PermissionRow>(),
   ]);
   const requiredKeys = new Set<string>(REQUIRED_PERMISSIONS);

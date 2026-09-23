@@ -7,6 +7,7 @@ import { evaluateFeatureAuthorization } from "../src/modules/access-control/doma
 import { PERMISSION_REGISTRY,getPermissionDefinition } from "../src/modules/access-control/domain/permission-registry";
 import type { AccessPrincipal, EffectiveGrant } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
+import { executeWorkforceAsPrincipal } from "../src/transport/workforce/workforce-transport";
 
 const db = env.DB;
 const context = () => createRequestContext("development");
@@ -124,6 +125,24 @@ describe("TOS Access Control runtime", () => {
     await expect(service.authorizeSurface(staff.principal, "TOS", {}, { staffMemberId: staff.staffMemberId, active: true })).rejects.toMatchObject({ details: { reason: "TOS_PERMISSION_REQUIRED" } });
   });
 
+  it("serves self profile through Workforce transport for the exact CENTER-scoped Staff Check-In fixture grants", async () => {
+    const staff = await createStaffUser("staff-checkin-profile-probe@pino.invalid");
+    const centerId = createCanonicalId<"center">();
+    const at = new Date().toISOString();
+    await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'Staff Check-In Profile Probe','Asia/Ho_Chi_Minh','active',?,?)`)
+      .bind(centerId, `staff-checkin-profile-${centerId.slice(-8)}`, at, at).run();
+    const role = await service.createRole(context(), founder, {
+      roleKey: `staff-checkin-profile-${staff.userId.slice(-8)}`,
+      displayName: "Staff Check-In profile fixture",
+      permissionKeys: ["staff.profile.view_self", "staff.schedule.view_self", "staff.timekeeping.view_self", "staff.timekeeping.record_self"],
+    });
+    await service.assignRole(context(), founder, { userId: staff.userId, roleId: role, scopeType: "CENTER", scopeId: centerId });
+
+    const response = await executeWorkforceAsPrincipal(env, { method: "GET", path: "profile" }, staff.principal);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ data: { id: staff.staffMemberId, status: "active" } });
+  });
+
   it("enforces exact scopes and GLOBAL-only permission constraints", () => {
     const principal = syntheticPrincipal();
     const centerA = createCanonicalId<"center">();
@@ -143,6 +162,21 @@ describe("TOS Access Control runtime", () => {
     const selfService = grant("workforce.availability.submit", "GLOBAL", null, "TOS", "SELF_STAFF_ONLY");
     expect(evaluateFeatureAuthorization(principal, "workforce.availability.submit", { targetStaffMemberId: own }, [selfService]).allowed).toBe(true);
     expect(evaluateFeatureAuthorization(principal, "workforce.availability.submit", { targetStaffMemberId: other }, [selfService])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
+  });
+
+  it("allows subject-only self profile reads from a scoped grant without widening other self permissions", () => {
+    const principal = syntheticPrincipal();
+    const own = principal.staffMemberId!;
+    const other = createCanonicalId<"staff_member">();
+    const center = createCanonicalId<"center">();
+    const foreignCenter = createCanonicalId<"center">();
+    const profileRead = grant("staff.profile.view_self", "CENTER", center, "TOS", "SELF_STAFF_ONLY");
+    const profileUpdate = grant("staff.profile.update_self", "CENTER", center, "TOS", "SELF_STAFF_ONLY");
+
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.view_self", { targetStaffMemberId: own }, [profileRead]).allowed).toBe(true);
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.view_self", { targetStaffMemberId: other }, [profileRead])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.view_self", { targetStaffMemberId: own, centerId: foreignCenter }, [profileRead])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: own }, [profileUpdate])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
   });
 
   it("denies unknown and suspended canonical principals promptly", async () => {
