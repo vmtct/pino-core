@@ -163,6 +163,14 @@ describe("Workforce timekeeping", () => {
     await service.checkOutSelf(context(), principal);
   });
 
+  it("fails closed when checkout expected-session authority no longer matches the current open session", async () => {
+    const opened = await service.checkInSelf(context(), principal, centerId, await activeAssignment());
+    now = new Date("2026-08-21T19:30:00.000Z");
+    await expect(service.checkOutSelf(context(), principal, undefined, false, createCanonicalId<"timekeeping_session">())).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CONFLICT" });
+    expect(await service.getCurrentSelfSession(principal)).toMatchObject({ id: opened.id, status: "OPEN" });
+    await expect(service.checkOutSelf(context(), principal, undefined, false, opened.id)).resolves.toMatchObject({ id: opened.id, status: "CLOSED" });
+  });
+
   it("lets only one concurrent checkout win and emits one success audit", async () => {
     const opened = await service.checkInSelf(context(), principal, centerId, await activeAssignment());
     now = new Date("2026-08-21T19:30:00.000Z");

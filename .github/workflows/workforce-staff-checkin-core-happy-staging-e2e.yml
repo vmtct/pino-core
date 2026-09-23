@@ -1,0 +1,301 @@
+name: Workforce Staff Check-In Core-Owned Happy Staging E2E
+run-name: "${{ github.event.issue.title == '[GPT] Workforce staff check-in core-owned happy staging E2E' && github.event.issue.user.login == 'vmtct' && format('Workforce Staff Check-In Core-Owned Happy Staging E2E #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Workforce Staff Check-In core-owned happy staging issue #{0} @ {1}', github.event.issue.number, github.sha) }}"
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: ${{ github.event.issue.title == '[GPT] Workforce staff check-in core-owned happy staging E2E' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    if: github.event.issue.title == '[GPT] Workforce staff check-in core-owned happy staging E2E' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CORE_STAGING_WORKER: pino-core-staging
+      TEAM_STAGING_URL: https://pino-team-os-staging.minhtri-van42.workers.dev
+      PINO_STAGING_STAFF_EMAIL: workforce-staff-checkin-staging-probe@pino.invalid
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
+
+    steps:
+      - name: Validate Core-owned happy staging request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
+          reject() {
+            {
+              echo "WORKFORCE_STAFF_CHECKIN_CORE_HAPPY_STAGING_E2E: REJECTED"
+              echo
+              echo "$1"
+              echo
+              echo "No staging or production mutation was attempted."
+            } > "$RUNNER_TEMP/reject.txt"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/reject.txt"
+            exit 1
+          }
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || reject "Golden Journey authority is one-shot; create a fresh issue for retry."
+          mapfile -t core_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          mapfile -t team_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^TEAM_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          mapfile -t team_run_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^TEAM_STAGING_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          mapfile -t fixture_run_lines < <(printf '%s\n' "$ISSUE_BODY" | sed -nE 's/^CORE_FIXTURE_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')
+          [ "${#core_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
+          [ "${#team_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one TEAM_SHA line."
+          [ "${#team_run_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one TEAM_STAGING_RUN_ID line."
+          [ "${#fixture_run_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one CORE_FIXTURE_RUN_ID line."
+          grep -Eq '^CONFIRM:[[:space:]]*RUN_WORKFORCE_STAFF_CHECKIN_CORE_HAPPY_STAGING_E2E[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing explicit confirmation."
+
+          core_sha="$(tr 'A-F' 'a-f' <<<"${core_lines[0]}")"
+          team_sha="$(tr 'A-F' 'a-f' <<<"${team_lines[0]}")"
+          team_run_id="${team_run_lines[0]}"
+          fixture_run_id="${fixture_run_lines[0]}"
+          core_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve Core main."
+          [ "$core_sha" = "$core_main" ] || reject "Requested CORE_SHA is not current Core main."
+          team_main="$(gh api "/repos/vmtct/pino-team-os/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve Team main."
+          [ "$team_sha" = "$team_main" ] || reject "Requested TEAM_SHA is not current Team main."
+
+          ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || reject "Cannot read Core CI."
+          jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' <<<"$ci" >/dev/null || reject "No successful completed main CI exists for CORE_SHA."
+          core_ci_run_id="$(jq -r --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")][0].id // empty' <<<"$ci")"
+          [ -n "$core_ci_run_id" ] || reject "Cannot bind exact successful Core CI run."
+
+          fixture_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${fixture_run_id}")" || reject "Cannot read Core fixture run."
+          jq -e --arg sha "$core_sha" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/workforce-staff-checkin-staging-fixture.yml"' <<<"$fixture_run" >/dev/null || reject "Core fixture run is not a successful exact-SHA Staff Check-In fixture authority."
+          fixture_jobs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${fixture_run_id}/jobs?filter=latest&per_page=100")" || reject "Cannot read Core fixture jobs."
+          jq -e '[.jobs[] | select(.name=="fixture" and .status=="completed" and .conclusion=="success" and any(.steps[]?; .name=="Materialize Staff check-in fixture" and .status=="completed" and .conclusion=="success"))] | length == 1' <<<"$fixture_jobs" >/dev/null || reject "Core fixture run did not materialize the Staff Check-In fixture successfully."
+
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "team_sha=$team_sha" >> "$GITHUB_OUTPUT"
+          echo "team_staging_run_id=$team_run_id" >> "$GITHUB_OUTPUT"
+          echo "core_fixture_run_id=$fixture_run_id" >> "$GITHUB_OUTPUT"
+          echo "core_ci_run_id=$core_ci_run_id" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+          echo "TEAM_SHA=$team_sha" >> "$GITHUB_ENV"
+          echo "TEAM_STAGING_RUN_ID=$team_run_id" >> "$GITHUB_ENV"
+          echo "CORE_FIXTURE_RUN_ID=$fixture_run_id" >> "$GITHUB_ENV"
+          echo "CORE_CI_RUN_ID=$core_ci_run_id" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Verify exact active Team and Core staging revisions
+        id: staging
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "CLOUDFLARE_API_TOKEN unavailable" >&2; exit 1; }
+          [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Core-custodied staging Staff credentials unavailable" >&2; exit 1; }
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          bash scripts/assert-team-staging-authority.sh "$TEAM_STAGING_RUN_ID" "$TEAM_SHA"
+
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          team_state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/pino-team-os-staging/deployments" "${auth[@]}")"
+          jq -e '.success == true' <<<"$team_state" >/dev/null
+          team_deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$team_state")"
+          team_message="$(jq -r '.result.deployments[0].annotations["workers/message"] // empty' <<<"$team_state")"
+          mapfile -t team_versions < <(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$team_state")
+          [ -n "$team_deployment_id" ] && [ "${#team_versions[@]}" -eq 1 ] || { echo "Team staging does not have one exact active deployment/version" >&2; exit 1; }
+          [ "$team_message" = "Workforce staging ${TEAM_SHA} run ${TEAM_STAGING_RUN_ID}" ] || { echo "Team staging provenance marker is invalid" >&2; exit 1; }
+          team_version_id="${team_versions[0]}"
+
+          core_state="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments" "${auth[@]}")"
+          jq -e '.success == true' <<<"$core_state" >/dev/null
+          core_deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$core_state")"
+          core_marker="$(jq -r '.result.deployments[0].annotations["workers/message"] // empty' <<<"$core_state")"
+          mapfile -t core_versions < <(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$core_state")
+          [ -n "$core_deployment_id" ] && [ "${#core_versions[@]}" -eq 1 ] || { echo "Core staging does not have one exact active deployment/version" >&2; exit 1; }
+          core_version_id="${core_versions[0]}"
+          if [[ ! "$core_marker" =~ ^PINO_STAGING_RUNTIME_EVIDENCE:([0-9a-f]{40}):([0-9]+):([1-9][0-9]*):([0-9a-f-]{36})$ ]]; then
+            echo "Core staging deployment marker is not canonical runtime evidence" >&2
+            exit 1
+          fi
+          [ "${BASH_REMATCH[1]}" = "$CORE_SHA" ] || { echo "Active Core staging SHA does not match requested CORE_SHA" >&2; exit 1; }
+          core_run_id="${BASH_REMATCH[2]}"
+          core_run_attempt="${BASH_REMATCH[3]}"
+          core_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${core_run_id}")"
+          jq -e --arg sha "$CORE_SHA" --argjson attempt "$core_run_attempt" '.head_sha == $sha and .event == "issues" and .status == "completed" and .conclusion == "success" and .actor.login == "vmtct" and .triggering_actor.login == "vmtct" and .path == ".github/workflows/open-studio-core-staging-deploy.yml" and .run_attempt == $attempt' <<<"$core_run" >/dev/null
+
+          echo "team_deployment_id=$team_deployment_id" >> "$GITHUB_OUTPUT"
+          echo "team_version_id=$team_version_id" >> "$GITHUB_OUTPUT"
+          echo "core_deployment_id=$core_deployment_id" >> "$GITHUB_OUTPUT"
+          echo "core_version_id=$core_version_id" >> "$GITHUB_OUTPUT"
+          echo "core_marker=$core_marker" >> "$GITHUB_OUTPUT"
+          echo "core_run_id=$core_run_id" >> "$GITHUB_OUTPUT"
+          echo "core_run_attempt=$core_run_attempt" >> "$GITHUB_OUTPUT"
+
+      - name: Check out exact Team test source
+        uses: actions/checkout@v4
+        with:
+          repository: vmtct/pino-team-os
+          ref: ${{ steps.gate.outputs.team_sha }}
+          path: team-source
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: team-source/package-lock.json
+
+      - name: Install exact Team browser test dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C team-source rev-parse HEAD)" = "$TEAM_SHA"
+          test -z "$(git -C team-source status --porcelain)"
+          cp ops/workforce-staff-checkin-core-happy-staging.spec.ts.txt team-source/e2e/wfm-staff-checkin-core-owned-happy-staging.spec.ts
+          cmp -s ops/workforce-staff-checkin-core-happy-staging.spec.ts.txt team-source/e2e/wfm-staff-checkin-core-owned-happy-staging.spec.ts
+          cd team-source
+          npm ci
+          npx playwright install --with-deps chromium
+
+      - name: Revalidate exact authority before happy-path mutation
+        env:
+          EXPECTED_ISSUE_TITLE: "[GPT] Workforce staff check-in core-owned happy staging E2E"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          TEAM_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.team_deployment_id }}
+          TEAM_STAGING_VERSION_ID: ${{ steps.staging.outputs.team_version_id }}
+          CORE_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.core_deployment_id }}
+          CORE_STAGING_VERSION_ID: ${{ steps.staging.outputs.core_version_id }}
+          CORE_STAGING_DEPLOYMENT_MARKER: ${{ steps.staging.outputs.core_marker }}
+          CORE_STAGING_DEPLOY_RUN_ID: ${{ steps.staging.outputs.core_run_id }}
+          CORE_STAGING_DEPLOY_RUN_ATTEMPT: ${{ steps.staging.outputs.core_run_attempt }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+          [[ "$local_minute" < "23:30" ]] || { echo "Unsafe staging mutation window" >&2; exit 1; }
+          bash scripts/assert-wfm-staff-checkin-cross-runtime-staging-authority.sh
+
+      - name: Run UI-driven, API-verified happy journey
+        env:
+          EXPECTED_ISSUE_TITLE: "[GPT] Workforce staff check-in core-owned happy staging E2E"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          TEAM_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.team_deployment_id }}
+          TEAM_STAGING_VERSION_ID: ${{ steps.staging.outputs.team_version_id }}
+          CORE_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.core_deployment_id }}
+          CORE_STAGING_VERSION_ID: ${{ steps.staging.outputs.core_version_id }}
+          CORE_STAGING_DEPLOYMENT_MARKER: ${{ steps.staging.outputs.core_marker }}
+          CORE_STAGING_DEPLOY_RUN_ID: ${{ steps.staging.outputs.core_run_id }}
+          CORE_STAGING_DEPLOY_RUN_ATTEMPT: ${{ steps.staging.outputs.core_run_attempt }}
+          PINO_HAPPY_RECEIPT_PATH: ${{ runner.temp }}/wfm-staff-checkin-happy-receipt.json
+          PINO_HAPPY_AUTHORITY_SCRIPT: ${{ github.workspace }}/scripts/assert-wfm-staff-checkin-happy-forward-mutation-authority.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] && [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Missing Core-custodied staging Staff credentials" >&2; exit 1; }
+          echo "::add-mask::$PINO_STAGING_STAFF_PASSWORD"
+          local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+          [[ "$local_minute" < "23:30" ]] || { echo "Unsafe staging mutation window" >&2; exit 1; }
+          bash scripts/assert-wfm-staff-checkin-cross-runtime-staging-authority.sh
+          cmp -s ops/workforce-staff-checkin-core-happy-staging.spec.ts.txt team-source/e2e/wfm-staff-checkin-core-owned-happy-staging.spec.ts
+          cd team-source
+          npx playwright test e2e/wfm-staff-checkin-core-owned-happy-staging.spec.ts --workers=1 --retries=0
+          test -s "$PINO_HAPPY_RECEIPT_PATH"
+          jq -e --arg version "$CORE_STAGING_VERSION_ID" '
+            .schema_version==1
+            and .kind=="PINO_HAPPY_JOURNEY_RECEIPT"
+            and .journey_id=="GJ-WFM-STAFF-CHECKIN-01"
+            and .mode=="UI_DRIVEN_API_VERIFIED"
+            and .result=="PASS"
+            and .core_staging_version_id==$version
+            and (.center_id|test("^[0-9a-f-]{36}$"))
+            and (.assignment_id|test("^[0-9a-f-]{36}$"))
+            and (.timekeeping_session_id|test("^[0-9a-f-]{36}$"))
+            and .checks.staff_login_ui=="PASS"
+            and .checks.briefing_gate_ui=="PASS"
+            and .checks.check_in_ui=="PASS"
+            and .checks.core_timekeeping_api=="PASS"
+            and .checks.team_pinoria_presence_api=="PASS"
+            and .checks.cleanup_api=="PASS"
+          ' "$PINO_HAPPY_RECEIPT_PATH" >/dev/null
+
+      - name: Upload happy journey receipt
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wfm-staff-checkin-core-owned-happy-receipt-${{ github.run_id }}
+          path: ${{ runner.temp }}/wfm-staff-checkin-happy-receipt.json
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Report PASS
+        if: success()
+        env:
+          EXPECTED_ISSUE_TITLE: "[GPT] Workforce staff check-in core-owned happy staging E2E"
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+          TEAM_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.team_deployment_id }}
+          TEAM_STAGING_VERSION_ID: ${{ steps.staging.outputs.team_version_id }}
+          CORE_STAGING_DEPLOYMENT_ID: ${{ steps.staging.outputs.core_deployment_id }}
+          CORE_STAGING_VERSION_ID: ${{ steps.staging.outputs.core_version_id }}
+          CORE_STAGING_DEPLOYMENT_MARKER: ${{ steps.staging.outputs.core_marker }}
+          CORE_STAGING_DEPLOY_RUN_ID: ${{ steps.staging.outputs.core_run_id }}
+          CORE_STAGING_DEPLOY_RUN_ATTEMPT: ${{ steps.staging.outputs.core_run_attempt }}
+          PINO_HAPPY_RECEIPT_PATH: ${{ runner.temp }}/wfm-staff-checkin-happy-receipt.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/assert-wfm-staff-checkin-cross-runtime-staging-authority.sh
+          receipt="$PINO_HAPPY_RECEIPT_PATH"
+          test -s "$receipt"
+          session_id="$(jq -r '.timekeeping_session_id // empty' "$receipt")"
+          center_id="$(jq -r '.center_id // empty' "$receipt")"
+          assignment_id="$(jq -r '.assignment_id // empty' "$receipt")"
+          [[ "$session_id" =~ ^[0-9a-f-]{36}$ ]] || { echo "Happy receipt session id invalid" >&2; exit 1; }
+          {
+            echo "WORKFORCE_STAFF_CHECKIN_CORE_HAPPY_STAGING_E2E: PASS"
+            echo
+            echo "Golden Journey: GJ-WFM-STAFF-CHECKIN-01"
+            echo "Mode: UI_DRIVEN_API_VERIFIED"
+            echo "Core source: ${CORE_SHA}"
+            echo "Team source: ${TEAM_SHA}"
+            echo "Team staging run/version: ${TEAM_STAGING_RUN_ID} / ${{ steps.staging.outputs.team_version_id }}"
+            echo "Core staging run/version: ${{ steps.staging.outputs.core_run_id }} / ${{ steps.staging.outputs.core_version_id }}"
+            echo "Core fixture run: ${CORE_FIXTURE_RUN_ID}"
+            echo "Timekeeping session: ${session_id}"
+            echo "Fixture Center: ${center_id}"
+            echo "Fixture assignment: ${assignment_id}"
+            echo "Checks: Staff login UI -> briefing UI -> Check-in UI -> Core timekeeping API -> Team Pinoria presence API -> cleanup"
+            echo "Credential custody: Core staging secret only; Team source receives credential only as ephemeral process env in this Core-owned run."
+            echo
+            echo "No Production mutation was performed."
+          } > "$RUNNER_TEMP/pass.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pass.txt"
+
+      - name: Report failure
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "WORKFORCE_STAFF_CHECKIN_CORE_HAPPY_STAGING_E2E: FAIL_SAFE"
+            echo
+            echo "Core source: ${CORE_SHA:-unknown}"
+            echo "Team source: ${TEAM_SHA:-unknown}"
+            echo "Synthetic staging fixture state may require a fresh fixture reconcile before retry if a Golden Journey write already occurred."
+            echo "No Production mutation was authorized by this workflow."
+          } > "$RUNNER_TEMP/failure.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/failure.txt" || true

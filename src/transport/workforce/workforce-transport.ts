@@ -124,7 +124,8 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   }
   if (path === "timekeeping/check-out" && method === "POST") {
     if (!request.idempotencyKey?.trim()) invalid("Idempotency-Key is required for timekeeping checkout");
-    return { data: await timekeeping.checkOutSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, await optionalTimekeepingReplay(request,input)) };
+    const expectedSessionId = input.expectedSessionId === undefined ? undefined : parseCanonicalId<"timekeeping_session">(stringField(input.expectedSessionId));
+    return { data: await timekeeping.checkOutSelf({ ...context, ...(transport.serverObservedIp ? { serverObservedIp: transport.serverObservedIp } : {}) }, principal, await optionalTimekeepingReplay(request,input), false, expectedSessionId) };
   }
   throw new DomainError({ code: ErrorCode.NotFound, message: "Workforce operation not found", category: "not_found", httpStatus: 404 });
 }
