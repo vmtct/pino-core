@@ -5,6 +5,8 @@ import test from "node:test";
 const fixture = readFileSync(new URL("../ops/workforce-staff-checkin-staging-fixture.ts", import.meta.url), "utf8");
 const guards = readFileSync(new URL("../ops/workforce-staff-checkin-staging-guards.ts", import.meta.url), "utf8");
 const workflow = readFileSync(new URL("../.github/workflows/workforce-staff-checkin-cross-runtime-staging-e2e.yml", import.meta.url), "utf8");
+const happyWorkflow = readFileSync(new URL("../.github/workflows/workforce-staff-checkin-core-happy-staging-e2e.yml", import.meta.url), "utf8");
+const authority = readFileSync(new URL("./assert-wfm-staff-checkin-cross-runtime-staging-authority.sh", import.meta.url), "utf8");
 
 test("staff check-in fixture owns identity, policy, and active assignment setup", () => {
   assert.match(fixture, /StaffPinoriaIdentityService/);
@@ -48,4 +50,22 @@ test("dedicated GJ runner proves timekeeping and unified Staff presence", () => 
   assert.match(workflow, /\[ "\$checkout_replay_code" = "201" \]/);
   assert.doesNotMatch(workflow, /workforce-exception-staging-probe@pino\.invalid/);
   assert.doesNotMatch(workflow, /check-in-exceptions/);
+});
+
+
+test("Core-owned happy runner keeps credential custody in Core and executes exact Team UI source", () => {
+  assert.match(happyWorkflow, /\[GPT\] Workforce staff check-in core-owned happy staging E2E/);
+  assert.match(happyWorkflow, /PINO_STAGING_STAFF_PASSWORD: \$\{\{ secrets\.PINO_STAGING_STAFF_PASSWORD \}\}/);
+  assert.match(happyWorkflow, /repository: vmtct\/pino-team-os/);
+  assert.match(happyWorkflow, /ref: \$\{\{ steps\.gate\.outputs\.team_sha \}\}/);
+  assert.match(happyWorkflow, /CORE_FIXTURE_RUN_ID/);
+  assert.match(happyWorkflow, /workforce-staff-checkin-staging-fixture\.yml/);
+  assert.match(happyWorkflow, /e2e\/wfm-staff-checkin-happy-staging\.spec\.ts/);
+  assert.match(happyWorkflow, /UI_DRIVEN_API_VERIFIED/);
+  assert.match(happyWorkflow, /PINO_HAPPY_RECEIPT_PATH/);
+  assert.match(happyWorkflow, /assert-wfm-staff-checkin-cross-runtime-staging-authority\.sh/);
+  assert.match(happyWorkflow, /No Production mutation was performed/);
+  assert.doesNotMatch(happyWorkflow, /PINO_CORE_RELEASE_READ_TOKEN/);
+  assert.match(authority, /EXPECTED_ISSUE_TITLE=/);
+  assert.match(authority, /"\$EXPECTED_ISSUE_TITLE" "\$AUTH_BODY_HASH"/);
 });
