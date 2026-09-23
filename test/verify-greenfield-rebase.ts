@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0089_tc_production_synthetic_registry.sql");
+assert.equal(migrationNames.at(-1), "0090_membership_contractual_end.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
