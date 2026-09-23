@@ -59,6 +59,7 @@ test("Core-owned happy runner keeps credential custody in Core and executes exac
   assert.match(happyWorkflow, /repository: vmtct\/pino-team-os/);
   assert.match(happyWorkflow, /ref: \$\{\{ steps\.gate\.outputs\.team_sha \}\}/);
   assert.match(happyWorkflow, /CORE_FIXTURE_RUN_ID/);
+  assert.match(happyWorkflow, /RUN_WORKFORCE_STAFF_CHECKIN_CORE_HAPPY_STAGING_E2E/);
   assert.match(happyWorkflow, /workforce-staff-checkin-staging-fixture\.yml/);
   assert.match(happyWorkflow, /e2e\/wfm-staff-checkin-happy-staging\.spec\.ts/);
   assert.match(happyWorkflow, /UI_DRIVEN_API_VERIFIED/);
