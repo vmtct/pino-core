@@ -86,7 +86,7 @@ jobs:
           fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated production D1 credential is unavailable."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/preflight-ledger.json" || fail "Cannot read production migration ledger."
-          verdict="$(node scripts/prod-migration-wave-0081-0085.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0080, exact 0085, nor exact 0087."
+          verdict="$(node scripts/prod-migration-wave-0081-0085.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0080, exact 0085, exact 0087, nor exact 0088."
           state="$(jq -r '.state' <<<"$verdict")"
           echo "state=$state" >> "$GITHUB_OUTPUT"
           if [ "$state" = "READY" ]; then
@@ -110,7 +110,7 @@ jobs:
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during verification."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migrations 0081-0085" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed."
           verified_state="${{ steps.preflight.outputs.state }}"
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **PASS**\n\nProduction ledger verification state: ${verified_state}. This is a non-mutating authority renewal over an already-applied canonical 0085-or-0087 ledger. No migration mutation was required. FK and reviewed 0081-0085 schema-object verification passed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATIONS_0081_0085: **PASS**\n\nProduction ledger verification state: ${verified_state}. This is a non-mutating authority renewal over an already-applied canonical 0085-or-later ledger. No migration mutation was required. FK and reviewed 0081-0085 schema-object verification passed."
 
       - name: Apply reviewed canonical migrations 0081 through 0085 only
         if: steps.preflight.outputs.state == 'READY'
