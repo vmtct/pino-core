@@ -22,6 +22,7 @@ interface ResourceRow {
   namespace: string;
   resource_kind: string;
   resource_id: string;
+  origin_token: string;
   lease_key: string;
   owner_run_id: string;
   state: ResourceState;
@@ -71,29 +72,26 @@ export class ProductionSyntheticRegistry {
     ).run();
   }
 
-  async claimResource(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string }): Promise<string> {
+  async claimResource(input: { leaseKey: string; ownerRunId: string; resourceKind: string }): Promise<{ registryId: string; resourceId: string; originToken: string }> {
     const lease = await this.requireMutationLease(input.leaseKey, input.ownerRunId);
-    const existing = await this.activeResource(input.resourceKind, input.resourceId);
-    if (existing) {
-      assertResourceOwner(existing, input.leaseKey, input.ownerRunId);
-      return existing.id;
-    }
-    const id = createCanonicalId();
+    const registryId = createCanonicalId();
+    const resourceId = createCanonicalId();
+    const originToken = createCanonicalId();
     const at = this.clock().toISOString();
     await this.db.prepare(`INSERT INTO tc_synthetic_resources(
-      id,namespace,resource_kind,resource_id,lease_key,owner_run_id,state,baseline_hash,post_state_hash,expires_at,created_at,updated_at,restored_at
-    ) VALUES(?,?,?,?,?,?,'CLAIMED',NULL,NULL,?,?,?,NULL)`).bind(
-      id, TC_PRODUCTION_NAMESPACE, cleanToken(input.resourceKind, "resourceKind", 80),
-      cleanToken(input.resourceId, "resourceId", 200), lease.lease_key, input.ownerRunId,
-      lease.expires_at, at, at,
+      id,namespace,resource_kind,resource_id,origin_token,lease_key,owner_run_id,state,baseline_hash,post_state_hash,expires_at,created_at,updated_at,restored_at
+    ) VALUES(?,?,?,?,?,?,?,'CLAIMED',NULL,NULL,?,?,?,NULL)`).bind(
+      registryId, TC_PRODUCTION_NAMESPACE, cleanToken(input.resourceKind, "resourceKind", 80),
+      resourceId, originToken, lease.lease_key, input.ownerRunId, lease.expires_at, at, at,
     ).run();
-    return id;
+    return { registryId, resourceId, originToken };
   }
 
-  async baselineResource(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string; baselineHash: string }): Promise<void> {
+  async baselineResource(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string; originToken: string; baselineHash: string }): Promise<void> {
     await this.requireMutationLease(input.leaseKey, input.ownerRunId);
     const row = await this.requireResource(input.resourceKind, input.resourceId, input.leaseKey, input.ownerRunId);
     assertResourceOwner(row, input.leaseKey, input.ownerRunId);
+    assertResourceOrigin(row, input.originToken);
     const hash = exactHash(input.baselineHash);
     if (row.state === "BASELINED" && row.baseline_hash === hash) return;
     if (row.state !== "CLAIMED") throw new Error("TC_RESOURCE_NOT_CLAIMED");
@@ -180,13 +178,8 @@ export class ProductionSyntheticRegistry {
     return row;
   }
 
-  private async activeResource(resourceKind: string, resourceId: string): Promise<ResourceRow | null> {
-    return this.db.prepare(`SELECT id,namespace,resource_kind,resource_id,lease_key,owner_run_id,state,baseline_hash,post_state_hash,expires_at
-      FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=? AND resource_id=? AND state!='RESTORED' LIMIT 1`)
-      .bind(TC_PRODUCTION_NAMESPACE, cleanToken(resourceKind, "resourceKind", 80), cleanToken(resourceId, "resourceId", 200)).first<ResourceRow>();
-  }
   private async requireResource(resourceKind: string, resourceId: string, leaseKey: string, ownerRunId: string): Promise<ResourceRow> {
-    const row = await this.db.prepare(`SELECT id,namespace,resource_kind,resource_id,lease_key,owner_run_id,state,baseline_hash,post_state_hash,expires_at
+    const row = await this.db.prepare(`SELECT id,namespace,resource_kind,resource_id,origin_token,lease_key,owner_run_id,state,baseline_hash,post_state_hash,expires_at
       FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=? AND resource_id=? AND lease_key=? AND owner_run_id=?
       ORDER BY created_at DESC LIMIT 1`)
       .bind(TC_PRODUCTION_NAMESPACE, cleanToken(resourceKind, "resourceKind", 80), cleanToken(resourceId, "resourceId", 200), leaseKey, ownerRunId).first<ResourceRow>();
@@ -216,6 +209,9 @@ function assertLeaseIdentity(row: LeaseRow, input: ProductionSyntheticLeaseInput
     || row.team_sha !== input.teamSha.toLowerCase() || row.window_start !== input.windowStart || row.expires_at !== input.expiresAt) {
     throw new Error("TC_LEASE_REPLAY_DRIFT");
   }
+}
+function assertResourceOrigin(row: ResourceRow, originToken: string): void {
+  if (row.origin_token !== cleanToken(originToken, "originToken", 64, 36)) throw new Error("TC_RESOURCE_ORIGIN_MISMATCH");
 }
 function assertResourceOwner(row: ResourceRow, leaseKey: string, ownerRunId: string): void {
   if (row.namespace !== TC_PRODUCTION_NAMESPACE || row.lease_key !== leaseKey || row.owner_run_id !== ownerRunId) {
