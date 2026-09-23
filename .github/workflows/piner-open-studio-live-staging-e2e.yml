@@ -1,0 +1,258 @@
+name: Piner Open Studio Live Staging E2E
+run-name: "${{ github.event.issue.title == '[GPT] Piner Open Studio live staging E2E' && github.event.issue.user.login == 'vmtct' && format('Piner Open Studio Live Staging E2E #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Piner Open Studio live staging issue #{0} @ {1}', github.event.issue.number, github.sha) }}"
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  issues: write
+
+concurrency:
+  group: ${{ github.event.issue.title == '[GPT] Piner Open Studio live staging E2E' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    if: github.event.issue.title == '[GPT] Piner Open Studio live staging E2E' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      WEB_STAGING_URL: https://pino-web-staging.minhtri-van42.workers.dev
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CORE_STAGING_WORKER: pino-core-staging
+      PINO_STAGING_STAFF_EMAIL: ${{ secrets.PINO_STAGING_STAFF_EMAIL }}
+      PINO_STAGING_STAFF_PASSWORD: ${{ secrets.PINO_STAGING_STAFF_PASSWORD }}
+
+    steps:
+      - name: Validate governed live staging request
+        id: gate
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
+          reject() {
+            {
+              echo "PINER_OPEN_STUDIO_LIVE_STAGING_E2E: REJECTED"
+              echo
+              echo "$1"
+              echo
+              echo "No staging or Production mutation was attempted."
+            } > "$RUNNER_TEMP/reject.txt"
+            gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/reject.txt"
+            exit 1
+          }
+          one_line() {
+            local key="$1" pattern="$2"
+            mapfile -t values < <(printf '%s\n' "$ISSUE_BODY" | sed -nE "$pattern")
+            [ "${#values[@]}" -eq 1 ] || reject "Issue body must contain exactly one ${key} line."
+            printf '%s' "${values[0]}"
+          }
+          core_sha="$(one_line CORE_SHA 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p' | tr 'A-F' 'a-f')"
+          web_sha="$(one_line WEB_SHA 's/^WEB_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p' | tr 'A-F' 'a-f')"
+          core_run_id="$(one_line CORE_STAGING_RUN_ID 's/^CORE_STAGING_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')"
+          web_run_id="$(one_line WEB_STAGING_RUN_ID 's/^WEB_STAGING_RUN_ID:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p')"
+          grep -Eq '^CONFIRM:[[:space:]]*RUN_PINER_OPEN_STUDIO_LIVE_STAGING_E2E[[:space:]]*$' <<<"$ISSUE_BODY" || reject "Missing explicit confirmation."
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || reject "Golden Journey authority is one-shot; create a fresh issue for retry."
+
+          core_main="$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve Core main."
+          web_main="$(gh api "/repos/vmtct/pino-web/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve Web main."
+          [ "$core_sha" = "$core_main" ] || reject "Requested CORE_SHA is not current Core main."
+          [ "$web_sha" = "$web_main" ] || reject "Requested WEB_SHA is not current Web main."
+
+          newest_successful_ci() {
+            local repo="$1" sha="$2"
+            gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${sha}&branch=main&per_page=20" |
+              jq -r --arg sha "$sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last | select(.status=="completed" and .conclusion=="success") | .id // empty'
+          }
+          [ -n "$(newest_successful_ci "$GITHUB_REPOSITORY" "$core_sha")" ] || reject "Newest exact-main Core CI is not terminal success."
+          [ -n "$(newest_successful_ci "vmtct/pino-web" "$web_sha")" ] || reject "Newest exact-main Web CI is not terminal success."
+
+          core_run="$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$core_run_id")" || reject "Cannot resolve Core staging run."
+          web_run="$(gh api "/repos/vmtct/pino-web/actions/runs/$web_run_id")" || reject "Cannot resolve Web staging run."
+          jq -e --arg sha "$core_sha" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/open-studio-core-staging-deploy.yml"' <<<"$core_run" >/dev/null || reject "Core staging run is not trusted for exact CORE_SHA."
+          jq -e --arg sha "$web_sha" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .run_attempt==1 and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/web-staging-deploy.yml"' <<<"$web_run" >/dev/null || reject "Web staging run is not trusted for exact WEB_SHA."
+
+          newest_core_run="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/open-studio-core-staging-deploy.yml/runs?event=issues&status=success&per_page=20" --jq '[.workflow_runs[] | select(.run_attempt==1)] | sort_by(.created_at) | last | .id // empty')"
+          newest_web_run="$(gh api "/repos/vmtct/pino-web/actions/workflows/web-staging-deploy.yml/runs?event=issues&status=success&per_page=20" --jq '[.workflow_runs[] | select(.run_attempt==1)] | sort_by(.created_at) | last | .id // empty')"
+          [ "$core_run_id" = "$newest_core_run" ] || reject "CORE_STAGING_RUN_ID is superseded."
+          [ "$web_run_id" = "$newest_web_run" ] || reject "WEB_STAGING_RUN_ID is superseded."
+
+          build_info="$RUNNER_TEMP/web-build-info.json"
+          curl -fsS --max-time 20 "$WEB_STAGING_URL/build-info.json" -o "$build_info" || reject "Cannot read live Web staging build identity."
+          jq -e --arg sha "$web_sha" '.sha==$sha or .commit==$sha or .sourceSha==$sha' "$build_info" >/dev/null || reject "Live Web staging does not serve exact WEB_SHA."
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || reject "CLOUDFLARE_API_TOKEN unavailable for Core staging identity."
+          core_state="$(curl -fsS --max-time 20 -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/deployments")" || reject "Cannot read active Core staging deployment."
+          jq -e '.success == true' <<<"$core_state" >/dev/null || reject "Core staging deployment API response is not successful."
+          core_deployment_id="$(jq -r '.result.deployments[0].id // empty' <<<"$core_state")"
+          core_marker="$(jq -r '.result.deployments[0].annotations["workers/message"] // empty' <<<"$core_state")"
+          mapfile -t core_versions < <(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$core_state")
+          [ -n "$core_deployment_id" ] && [ "${#core_versions[@]}" -eq 1 ] || reject "Core staging does not have one exact active deployment/version."
+          core_version_id="${core_versions[0]}"
+          if [[ ! "$core_marker" =~ ^PINO_STAGING_RUNTIME_EVIDENCE:([0-9a-f]{40}):([0-9]+):([1-9][0-9]*):([0-9a-f-]{36})$ ]]; then
+            reject "Core staging deployment marker is not canonical runtime evidence."
+          fi
+          [ "${BASH_REMATCH[1]}" = "$core_sha" ] || reject "Active Core staging SHA does not match CORE_SHA."
+          [ "${BASH_REMATCH[2]}" = "$core_run_id" ] || reject "Active Core staging deployment is not bound to CORE_STAGING_RUN_ID."
+          [ "${BASH_REMATCH[3]}" = "1" ] || reject "Active Core staging deployment was not produced by first-attempt authority."
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+          echo "web_sha=$web_sha" >> "$GITHUB_OUTPUT"
+          echo "core_run_id=$core_run_id" >> "$GITHUB_OUTPUT"
+          echo "web_run_id=$web_run_id" >> "$GITHUB_OUTPUT"
+          echo "core_deployment_id=$core_deployment_id" >> "$GITHUB_OUTPUT"
+          echo "core_version_id=$core_version_id" >> "$GITHUB_OUTPUT"
+          echo "core_marker=$core_marker" >> "$GITHUB_OUTPUT"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+          echo "WEB_SHA=$web_sha" >> "$GITHUB_ENV"
+          echo "CORE_STAGING_RUN_ID=$core_run_id" >> "$GITHUB_ENV"
+          echo "WEB_STAGING_RUN_ID=$web_run_id" >> "$GITHUB_ENV"
+
+      - name: Checkout exact Core source
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Validate Core source and governance
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run types
+          npm run typecheck
+          npx vitest run --config ops/vitest.piner-open-studio-live-staging.config.ts
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+
+      - name: Revalidate authority before synthetic staging mutation
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CORE_STAGING_DEPLOYMENT_ID: ${{ steps.gate.outputs.core_deployment_id }}
+          CORE_STAGING_VERSION_ID: ${{ steps.gate.outputs.core_version_id }}
+          CORE_STAGING_DEPLOYMENT_MARKER: ${{ steps.gate.outputs.core_marker }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash scripts/assert-piner-open-studio-live-staging-authority.sh
+          local_minute="$(TZ=Asia/Ho_Chi_Minh date +%H:%M)"
+          [[ "$local_minute" < "23:30" ]] || { echo "Unsafe staging mutation window" >&2; exit 1; }
+
+      - name: Materialize governed Parent-PIN staging fixture
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+          PINER_STAGING_AUTH_FILE: ${{ runner.temp }}/piner-staging-auth.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "Staging D1 token unavailable" >&2; exit 1; }
+          [ -n "${PINO_STAGING_STAFF_EMAIL:-}" ] || { echo "Staging staff email unavailable" >&2; exit 1; }
+          [ -n "${PINO_STAGING_STAFF_PASSWORD:-}" ] || { echo "Staging staff password unavailable" >&2; exit 1; }
+          umask 077
+          : > "$PINER_STAGING_AUTH_FILE"
+          timeout -k 5s 600s npx vitest run --config ops/vitest.piner-open-studio-live-staging-runtime.config.ts
+          test -s "$PINER_STAGING_AUTH_FILE"
+          chmod 600 "$PINER_STAGING_AUTH_FILE"
+
+      - name: Checkout exact Web source
+        uses: actions/checkout@v4
+        with:
+          repository: vmtct/pino-web
+          ref: ${{ steps.gate.outputs.web_sha }}
+          path: web
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.2.15
+
+      - name: Validate exact Web runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd web
+          test "$(git rev-parse HEAD)" = "$WEB_SHA"
+          bun install --frozen-lockfile
+          bun run typecheck
+          node --test --experimental-strip-types test/piner-staging-binding.test.ts
+          bunx playwright install --with-deps chromium
+
+      - name: Run live Piner Open Studio Golden Journey
+        env:
+          E2E_BASE_URL: ${{ env.WEB_STAGING_URL }}
+          PINER_STAGING_AUTH_FILE: ${{ runner.temp }}/piner-staging-auth.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd web
+          bunx playwright test e2e/piner-open-studio-staging-live.spec.ts --project=chromium --reporter=line
+
+      - name: Final freshness fence
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CORE_STAGING_DEPLOYMENT_ID: ${{ steps.gate.outputs.core_deployment_id }}
+          CORE_STAGING_VERSION_ID: ${{ steps.gate.outputs.core_version_id }}
+          CORE_STAGING_DEPLOYMENT_MARKER: ${{ steps.gate.outputs.core_marker }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$GITHUB_WORKSPACE"
+          bash scripts/assert-piner-open-studio-live-staging-authority.sh
+
+      - name: Report PASS
+        if: success()
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "PINER_OPEN_STUDIO_LIVE_STAGING_E2E: PASS"
+            echo
+            echo "Core source: $CORE_SHA"
+            echo "Web source: $WEB_SHA"
+            echo "Core staging run: $CORE_STAGING_RUN_ID"
+            echo "Core staging deployment: ${{ steps.gate.outputs.core_deployment_id }}"
+            echo "Core staging version: ${{ steps.gate.outputs.core_version_id }}"
+            echo "Web staging run: $WEB_STAGING_RUN_ID"
+            echo "Journey: Parent PIN login -> mandatory PIN change -> admission/reservation -> cancellation"
+            echo "Golden Journey: GJ-PINER-OPEN-STUDIO-01"
+            echo "Fixture authority: issue-governed synthetic staging Parent/Piner only"
+            echo "Freshness: exact current mains + newest successful staging deploy receipts + live Web build identity"
+            echo
+            echo "No Production mutation was performed."
+          } > "$RUNNER_TEMP/pass.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/pass.txt"
+
+      - name: Remove runner-local Parent PIN material
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/piner-staging-auth.json"
+
+      - name: Report failure
+        if: failure()
+        shell: bash
+        run: |
+          {
+            echo "PINER_OPEN_STUDIO_LIVE_STAGING_E2E: FAIL_SAFE"
+            echo
+            echo "Core source: ${CORE_SHA:-unknown}"
+            echo "Web source: $WEB_SHA"
+            echo "Synthetic staging fixture state may exist if fixture materialization completed."
+            echo "Use a fresh governed issue for any retry."
+            echo "No Production mutation was authorized by this workflow."
+          } > "$RUNNER_TEMP/failure.txt"
+          gh issue comment "$ISSUE_NUMBER" --repo "$GITHUB_REPOSITORY" --body-file "$RUNNER_TEMP/failure.txt" || true
