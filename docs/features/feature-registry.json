@@ -2400,6 +2400,43 @@
       "featureKind": "EXPERIENCE_SLICE",
       "scopeParentFeatureId": "recurring-learning-commercial-spine",
       "scopeNote": "BO owner surface composes existing commercial and delivery contracts; underlying Subscription, Service Unit, Enrollment and Attendance semantics remain with their canonical owners."
+    },
+    {
+      "featureId": "ai-data-change-set-control-plane",
+      "title": "AI Data Change-Set Control Plane",
+      "specPath": "docs/features/approved/ai-data-change-set-control-plane.md",
+      "supplementalPaths": [
+        "docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v1.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/ai-data-change-set-control-plane.md",
+        "docs/platform-foundations.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "operating-cycle-foundation",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PLT-AI-DATA",
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION",
+      "scopeNote": "Governed AI-originated create-only Change Sets. Proposal callers never receive Founder apply authority; v1 targets Terms and TermWeeks through code-owned adapters."
     }
   ]
 }

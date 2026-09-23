@@ -29,6 +29,7 @@ import { PinoriaPlsLedgerService } from "./modules/pinoria/application/pinoria-p
 import { executeCenterNetworkHeartbeat, type CenterNetworkHeartbeatRequest, type CenterNetworkHeartbeatResponse } from "./transport/workforce/center-network-presence-transport";
 import { executeWorkforceTrainingRequest, executeWorkforceTrainingPasswordRequest, type WorkforceTrainingRequest, type WorkforceTrainingResponse } from "./transport/workforce/workforce-training-transport";
 import { StaffMemberService } from "./modules/workforce/application/staff-member-service";
+import { AiDataChangeSetService, type AiDataProposalInput } from "./modules/ai-data/application/ai-data-change-set-service";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -57,6 +58,12 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
       .bind(principal.userId, now, now).first<{ present: number }>();
     if (!founder) throw new Error("FOUNDER_AUTH_REQUIRED");
     return executeFounderRequest(this.env, request, { actorType: "founder", subject: principal.userId, email: principal.email });
+  }
+}
+
+export class AiDataProposalControlPlane extends WorkerEntrypoint<Env> {
+  async submit(input: AiDataProposalInput) {
+    return new AiDataChangeSetService(this.env.DB).submitFromGpt(input);
   }
 }
 
