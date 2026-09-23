@@ -4,6 +4,7 @@ set -euo pipefail
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY required}"
 : "${ISSUE_NUMBER:?ISSUE_NUMBER required}"
 : "${AUTH_BODY_HASH:?AUTH_BODY_HASH required}"
+EXPECTED_ISSUE_TITLE="${EXPECTED_ISSUE_TITLE:-[GPT] Workforce staff check-in cross-runtime staging E2E}"
 : "${CORE_SHA:?CORE_SHA required}"
 : "${TEAM_SHA:?TEAM_SHA required}"
 : "${TEAM_STAGING_RUN_ID:?TEAM_STAGING_RUN_ID required}"
@@ -18,7 +19,7 @@ set -euo pipefail
 : "${CLOUDFLARE_API_TOKEN:?CLOUDFLARE_API_TOKEN required}"
 : "${CLOUDFLARE_ACCOUNT_ID:?CLOUDFLARE_ACCOUNT_ID required}"
 
-bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "[GPT] Workforce staff check-in cross-runtime staging E2E" "$AUTH_BODY_HASH"
+bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "$EXPECTED_ISSUE_TITLE" "$AUTH_BODY_HASH"
 current_core_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
 [ "$current_core_main" = "$CORE_SHA" ] || { echo "Core main drifted before Golden Journey mutation" >&2; exit 1; }
 bash scripts/assert-team-staging-authority.sh "$TEAM_STAGING_RUN_ID" "$TEAM_SHA"
