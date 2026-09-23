@@ -114,7 +114,7 @@ export class WorkforceTimekeepingService {
     return (await this.findSession(id))!;
   }
 
-  async checkOutSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, replay?: TimekeepingReplayEvidence, legacyTransportRetry = false): Promise<TimekeepingSession> {
+  async checkOutSelf(context: TimekeepingRequestContext, principal: AccessPrincipal, replay?: TimekeepingReplayEvidence, legacyTransportRetry = false, expectedSessionId?: TimekeepingSessionId): Promise<TimekeepingSession> {
     const staffId = requireStaff(principal);
     if (replay) {
       validateReplay(replay);
@@ -134,6 +134,7 @@ export class WorkforceTimekeepingService {
       notFound("No open TimekeepingSession exists for this StaffMember");
     }
     await this.requireSelf(principal, staffId, current.centerId, "staff.timekeeping.record_self");
+    if (expectedSessionId !== undefined && current.id !== expectedSessionId) conflict("Open TimekeepingSession does not match expected session");
     const now = this.clock().toISOString();
     if (now <= current.checkInAt) invalid("check-out instant must be strictly after check-in instant");
     const assignment = current.assignmentId ? await this.findAssignment(current.assignmentId) : null;

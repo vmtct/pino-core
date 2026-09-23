@@ -74,10 +74,15 @@ test("Core-owned happy runner keeps credential custody in Core and runs guarded 
   assert.ok(happyWorkflow.includes("wfm-staff-checkin-core-owned-happy-staging.spec.ts"));
   assert.ok(happyWorkflow.includes("PINO_HAPPY_AUTHORITY_SCRIPT"));
   assert.ok(happyWorkflow.includes('checks.staff_login_ui=="PASS"'));
+  assert.ok(happyForwardGuard.includes("local_minute_after"));
   assert.ok(happyForwardGuard.includes("23:30"));
   assert.ok(happyForwardGuard.includes("assert-wfm-staff-checkin-cross-runtime-staging-authority.sh"));
   assert.ok(coreOwnedHappySpec.includes('assertForwardMutationAuthority("staff-login")'));
   assert.ok(coreOwnedHappySpec.includes('assertForwardMutationAuthority("briefing-acknowledge")'));
   assert.ok(coreOwnedHappySpec.includes('assertForwardMutationAuthority("check-in")'));
   assert.ok(coreOwnedHappySpec.includes("cleanup may only compensate this run"));
+  assert.ok(coreOwnedHappySpec.includes("expectedSessionId: cleanupCurrent.data.id"));
+  assert.ok(happyWorkflow.includes("CORE_CI_RUN_ID"));
+  assert.ok(authority.includes("CORE_FIXTURE_RUN_ID"));
+  assert.ok(authority.includes("open-studio-core-staging-deploy.yml"));
 });

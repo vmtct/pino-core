@@ -6,6 +6,8 @@ set -euo pipefail
 : "${AUTH_BODY_HASH:?AUTH_BODY_HASH required}"
 EXPECTED_ISSUE_TITLE="${EXPECTED_ISSUE_TITLE:-[GPT] Workforce staff check-in cross-runtime staging E2E}"
 : "${CORE_SHA:?CORE_SHA required}"
+: "${CORE_CI_RUN_ID:?CORE_CI_RUN_ID required}"
+: "${CORE_FIXTURE_RUN_ID:?CORE_FIXTURE_RUN_ID required}"
 : "${TEAM_SHA:?TEAM_SHA required}"
 : "${TEAM_STAGING_RUN_ID:?TEAM_STAGING_RUN_ID required}"
 : "${TEAM_STAGING_DEPLOYMENT_ID:?TEAM_STAGING_DEPLOYMENT_ID required}"
@@ -22,6 +24,15 @@ EXPECTED_ISSUE_TITLE="${EXPECTED_ISSUE_TITLE:-[GPT] Workforce staff check-in cro
 bash scripts/assert-live-issue-authority.sh "$GITHUB_REPOSITORY" "$ISSUE_NUMBER" "$EXPECTED_ISSUE_TITLE" "$AUTH_BODY_HASH"
 current_core_main="$(gh api "/repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
 [ "$current_core_main" = "$CORE_SHA" ] || { echo "Core main drifted before Golden Journey mutation" >&2; exit 1; }
+
+core_ci_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_CI_RUN_ID}")"
+jq -e --arg sha "$CORE_SHA" '.head_sha==$sha and .head_branch=="main" and .status=="completed" and .conclusion=="success" and .path==".github/workflows/ci.yml"' <<<"$core_ci_run" >/dev/null || { echo "Core CI authority changed before Golden Journey mutation" >&2; exit 1; }
+
+fixture_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_FIXTURE_RUN_ID}")"
+jq -e --arg sha "$CORE_SHA" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/workforce-staff-checkin-staging-fixture.yml"' <<<"$fixture_run" >/dev/null || { echo "Core fixture authority changed before Golden Journey mutation" >&2; exit 1; }
+fixture_jobs="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_FIXTURE_RUN_ID}/jobs?filter=latest&per_page=100")"
+jq -e '[.jobs[] | select(.name=="fixture" and .status=="completed" and .conclusion=="success" and any(.steps[]?; .name=="Materialize Staff check-in fixture" and .status=="completed" and .conclusion=="success"))] | length == 1' <<<"$fixture_jobs" >/dev/null || { echo "Core fixture materialization authority changed before Golden Journey mutation" >&2; exit 1; }
+
 bash scripts/assert-team-staging-authority.sh "$TEAM_STAGING_RUN_ID" "$TEAM_SHA"
 
 api="https://api.cloudflare.com/client/v4"
@@ -51,3 +62,6 @@ fi
 [ "${BASH_REMATCH[1]}" = "$CORE_SHA" ] || { echo "Core staging marker SHA drifted" >&2; exit 1; }
 [ "${BASH_REMATCH[2]}" = "$CORE_STAGING_DEPLOY_RUN_ID" ] || { echo "Core staging marker run id drifted" >&2; exit 1; }
 [ "${BASH_REMATCH[3]}" = "$CORE_STAGING_DEPLOY_RUN_ATTEMPT" ] || { echo "Core staging marker attempt drifted" >&2; exit 1; }
+
+core_deploy_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${CORE_STAGING_DEPLOY_RUN_ID}")"
+jq -e --arg sha "$CORE_SHA" --argjson attempt "$CORE_STAGING_DEPLOY_RUN_ATTEMPT" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/open-studio-core-staging-deploy.yml" and .run_attempt==$attempt' <<<"$core_deploy_run" >/dev/null || { echo "Core staging deploy authority changed before Golden Journey mutation" >&2; exit 1; }

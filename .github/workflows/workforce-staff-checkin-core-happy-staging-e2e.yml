@@ -70,6 +70,8 @@ jobs:
 
           ci="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&status=completed&per_page=20")" || reject "Cannot read Core CI."
           jq -e --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")] | length >= 1' <<<"$ci" >/dev/null || reject "No successful completed main CI exists for CORE_SHA."
+          core_ci_run_id="$(jq -r --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")][0].id // empty' <<<"$ci")"
+          [ -n "$core_ci_run_id" ] || reject "Cannot bind exact successful Core CI run."
 
           fixture_run="$(gh api "/repos/${GITHUB_REPOSITORY}/actions/runs/${fixture_run_id}")" || reject "Cannot read Core fixture run."
           jq -e --arg sha "$core_sha" '.head_sha==$sha and .event=="issues" and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .triggering_actor.login=="vmtct" and .path==".github/workflows/workforce-staff-checkin-staging-fixture.yml"' <<<"$fixture_run" >/dev/null || reject "Core fixture run is not a successful exact-SHA Staff Check-In fixture authority."
@@ -80,10 +82,12 @@ jobs:
           echo "team_sha=$team_sha" >> "$GITHUB_OUTPUT"
           echo "team_staging_run_id=$team_run_id" >> "$GITHUB_OUTPUT"
           echo "core_fixture_run_id=$fixture_run_id" >> "$GITHUB_OUTPUT"
+          echo "core_ci_run_id=$core_ci_run_id" >> "$GITHUB_OUTPUT"
           echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
           echo "TEAM_SHA=$team_sha" >> "$GITHUB_ENV"
           echo "TEAM_STAGING_RUN_ID=$team_run_id" >> "$GITHUB_ENV"
           echo "CORE_FIXTURE_RUN_ID=$fixture_run_id" >> "$GITHUB_ENV"
+          echo "CORE_CI_RUN_ID=$core_ci_run_id" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@v4
         with:

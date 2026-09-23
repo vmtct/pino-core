@@ -153,7 +153,7 @@ test("staff login -> briefing -> UI check-in -> API timekeeping/presence verific
           ...coreHeaders,
           "idempotency-key": `happy-cleanup-${cleanupCurrent.data.id}`,
         },
-        data: {},
+        data: { expectedSessionId: cleanupCurrent.data.id },
       });
       expect(checkoutResponse.status()).toBe(201);
       const closed = await checkoutResponse.json() as TimekeepingState;
