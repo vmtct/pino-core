@@ -42,8 +42,14 @@ describe("Piner Open Studio live staging governance", () => {
     expect(authority).toContain("PINO_STAGING_RUNTIME_EVIDENCE");
   });
 
-  it("keeps PIN material runner-local and runs the exact Web journey", () => {
-    expect(workflow).toContain("CLOUDFLARE_D1_STAGING_WRITE_TOKEN");
+  it("uses Workers-capable remote-binding authority while keeping PIN material runner-local", () => {
+    const materialize = workflow.slice(
+      workflow.indexOf("- name: Materialize governed Parent-PIN staging fixture"),
+      workflow.indexOf("- name: Checkout exact Web source"),
+    );
+    expect(materialize).toContain("secrets.CLOUDFLARE_API_TOKEN");
+    expect(materialize).not.toContain("CLOUDFLARE_D1_STAGING_WRITE_TOKEN");
+    expect(fixture).toContain("remoteBindings: true");
     expect(workflow).toContain("PINER_STAGING_AUTH_FILE");
     expect(workflow).toContain('chmod 600 "$PINER_STAGING_AUTH_FILE"');
     expect(workflow).toContain("repository: vmtct/pino-web");
