@@ -153,7 +153,9 @@ jobs:
 
       - name: Materialize governed Parent-PIN staging fixture
         env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}
+          # getPlatformProxy(remoteBindings:true) requires Workers/edge-preview authority;
+          # the D1-only token cannot establish the remote binding session (CF 10023).
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
           PINER_STAGING_AUTH_FILE: ${{ runner.temp }}/piner-staging-auth.json
         shell: bash
