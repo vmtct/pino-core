@@ -165,6 +165,92 @@ describe("ProductionSyntheticRegistry", () => {
     await expect(registry.closeLease(l.leaseKey, l.ownerRunId)).resolves.toBeUndefined();
   });
 
+  it("recovers an interrupted claim after expiry without making CLAIMED mutation-eligible", async () => {
+    const startNow = new Date("2026-09-23T10:00:00.000Z");
+    let current = startNow;
+    const registry = new ProductionSyntheticRegistry(db, () => current);
+    const l = lease(startNow, "interrupted");
+    await registry.openLease(l);
+    await claim(registry, l, "STAFF_CREDENTIAL");
+
+    const recoveredBeforeExpiry = await registry.listUnresolvedResources(l.leaseKey, l.ownerRunId);
+    expect(recoveredBeforeExpiry).toHaveLength(1);
+    const pending = recoveredBeforeExpiry[0];
+    if (!pending) throw new Error("expected interrupted claim");
+    expect(pending).toMatchObject({ state: "CLAIMED", baseline_hash: null });
+    await expect(registry.requireOwnedMutationTarget({
+      leaseKey: l.leaseKey,
+      ownerRunId: l.ownerRunId,
+      resourceKind: pending.resource_kind,
+      resourceId: pending.resource_id,
+    })).rejects.toThrow("TC_TARGET_NOT_MUTATION_READY");
+
+    current = new Date(Date.parse(l.expiresAt) + 1);
+    const recovered = (await registry.listUnresolvedResources(l.leaseKey, l.ownerRunId))[0];
+    if (!recovered) throw new Error("expected recoverable interrupted claim");
+    await registry.abandonClaim({
+      leaseKey: l.leaseKey,
+      ownerRunId: l.ownerRunId,
+      resourceKind: recovered.resource_kind,
+      resourceId: recovered.resource_id,
+      originToken: recovered.origin_token,
+    });
+    await expect(registry.closeLease(l.leaseKey, l.ownerRunId)).resolves.toBeUndefined();
+
+    const next = lease(current, "after-interrupted");
+    await expect(registry.openLease(next)).resolves.toBeUndefined();
+  });
+
+  it("serializes claim versus close so CLOSED can never coexist with an unresolved claim", async () => {
+    const now = new Date("2026-09-23T10:00:00.000Z");
+    const registry = new ProductionSyntheticRegistry(db, () => now);
+    const l = lease(now, "race");
+    await registry.openLease(l);
+
+    const [closeResult, claimResult] = await Promise.allSettled([
+      registry.closeLease(l.leaseKey, l.ownerRunId),
+      registry.claimResource({ leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "TIMEKEEPING_SESSION" }),
+    ]);
+    const leaseRow = await db.prepare("SELECT status FROM tc_synthetic_leases WHERE lease_key=?").bind(l.leaseKey).first<{ status:string }>();
+    const unresolved = Number((await db.prepare("SELECT count(*) count FROM tc_synthetic_resources WHERE lease_key=? AND state!='RESTORED'")
+      .bind(l.leaseKey).first<{ count:number }>())?.count ?? 0);
+    expect(leaseRow?.status === "CLOSED" && unresolved > 0).toBe(false);
+
+    if (claimResult.status === "fulfilled") {
+      expect(closeResult.status).toBe("rejected");
+      const target = {
+        leaseKey: l.leaseKey,
+        ownerRunId: l.ownerRunId,
+        resourceKind: "TIMEKEEPING_SESSION",
+        resourceId: claimResult.value.resourceId,
+        originToken: claimResult.value.originToken,
+      };
+      await registry.abandonClaim(target);
+      await expect(registry.closeLease(l.leaseKey, l.ownerRunId)).resolves.toBeUndefined();
+    } else {
+      expect(closeResult.status).toBe("fulfilled");
+      await expect(registry.claimResource({
+        leaseKey: l.leaseKey,
+        ownerRunId: l.ownerRunId,
+        resourceKind: "TIMEKEEPING_SESSION",
+      })).rejects.toThrow("TC_CLAIM_LEASE_NOT_MUTATION_READY");
+    }
+  });
+
+  it("enforces lease/resource atomicity against direct D1 bypass", async () => {
+    const now = new Date("2026-09-23T10:00:00.000Z");
+    const registry = new ProductionSyntheticRegistry(db, () => now);
+    const l = lease(now, "direct-guard");
+    await registry.openLease(l);
+    const target = await claim(registry, l, "CENTER");
+    await expect(db.prepare("UPDATE tc_synthetic_leases SET status='CLOSED' WHERE lease_key=?").bind(l.leaseKey).run())
+      .rejects.toThrow("TC_SYNTHETIC_LEASE_UNRESTORED_RESOURCES");
+    await registry.abandonClaim(target);
+    await registry.closeLease(l.leaseKey, l.ownerRunId);
+    await expect(db.prepare("UPDATE tc_synthetic_leases SET status='ACTIVE' WHERE lease_key=?").bind(l.leaseKey).run())
+      .rejects.toThrow("TC_SYNTHETIC_LEASE_INVALID_TRANSITION");
+  });
+
   it("allows a restored logical fixture kind to be claimed again by a later lease while preserving history", async () => {
     const firstNow = new Date("2026-09-23T10:00:00.000Z");
     let current = firstNow;

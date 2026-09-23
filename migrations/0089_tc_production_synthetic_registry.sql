@@ -42,6 +42,38 @@ CREATE UNIQUE INDEX idx_tc_synthetic_one_live_resource_claim
 CREATE INDEX idx_tc_synthetic_resources_lease_state
   ON tc_synthetic_resources(lease_key,state);
 
+CREATE TRIGGER tc_synthetic_lease_status_transition
+BEFORE UPDATE OF status ON tc_synthetic_leases
+WHEN NOT (
+  NEW.status = OLD.status
+  OR (OLD.status='ACTIVE' AND NEW.status IN ('CLOSED','EXPIRED'))
+)
+BEGIN
+  SELECT RAISE(ABORT,'TC_SYNTHETIC_LEASE_INVALID_TRANSITION');
+END;
+
+CREATE TRIGGER tc_synthetic_lease_terminal_guard
+BEFORE UPDATE OF status ON tc_synthetic_leases
+WHEN OLD.status='ACTIVE' AND NEW.status IN ('CLOSED','EXPIRED')
+  AND EXISTS (SELECT 1 FROM tc_synthetic_resources r WHERE r.lease_key=OLD.lease_key AND r.state!='RESTORED')
+BEGIN
+  SELECT RAISE(ABORT,'TC_SYNTHETIC_LEASE_UNRESTORED_RESOURCES');
+END;
+
+CREATE TRIGGER tc_synthetic_resource_insert_guard
+BEFORE INSERT ON tc_synthetic_resources
+WHEN NOT EXISTS (
+  SELECT 1 FROM tc_synthetic_leases l
+   WHERE l.lease_key=NEW.lease_key
+     AND l.namespace=NEW.namespace
+     AND l.owner_run_id=NEW.owner_run_id
+     AND l.status='ACTIVE'
+     AND l.expires_at=NEW.expires_at
+)
+BEGIN
+  SELECT RAISE(ABORT,'TC_SYNTHETIC_RESOURCE_LEASE_NOT_ACTIVE');
+END;
+
 CREATE TRIGGER tc_synthetic_resource_owner_immutable
 BEFORE UPDATE OF namespace,resource_kind,resource_id,origin_token,lease_key,owner_run_id,created_at ON tc_synthetic_resources
 BEGIN
@@ -52,7 +84,7 @@ CREATE TRIGGER tc_synthetic_resource_transition
 BEFORE UPDATE OF state ON tc_synthetic_resources
 WHEN NOT (
   NEW.state = OLD.state
-  OR (OLD.state='CLAIMED' AND NEW.state='BASELINED')
+  OR (OLD.state='CLAIMED' AND NEW.state IN ('BASELINED','RESTORED'))
   OR (OLD.state='BASELINED' AND NEW.state IN ('MUTATED','RESTORED'))
   OR (OLD.state='MUTATED' AND NEW.state IN ('RESTORED','RECONCILE_REQUIRED'))
   OR (OLD.state='RECONCILE_REQUIRED' AND NEW.state='RESTORED')

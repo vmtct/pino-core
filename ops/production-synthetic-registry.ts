@@ -56,10 +56,11 @@ export class ProductionSyntheticRegistry {
         return;
       }
       if (Date.parse(active.expires_at) < this.clock().getTime()) {
-        const unresolved = await this.unrestoredCount(active.lease_key);
-        if (unresolved !== 0) throw new Error("TC_PREVIOUS_LEASE_UNRESTORED");
-        await this.db.prepare(`UPDATE tc_synthetic_leases SET status='EXPIRED',updated_at=? WHERE lease_key=? AND status='ACTIVE'`)
+        const expired = await this.db.prepare(`UPDATE tc_synthetic_leases SET status='EXPIRED',updated_at=?
+          WHERE lease_key=? AND status='ACTIVE'
+            AND NOT EXISTS (SELECT 1 FROM tc_synthetic_resources r WHERE r.lease_key=tc_synthetic_leases.lease_key AND r.state!='RESTORED')`)
           .bind(at, active.lease_key).run();
+        if (Number(expired.meta.changes ?? 0) !== 1) throw new Error("TC_PREVIOUS_LEASE_UNRESTORED");
       } else {
         throw new Error("TC_ACTIVE_LEASE_EXISTS");
       }
@@ -73,17 +74,22 @@ export class ProductionSyntheticRegistry {
   }
 
   async claimResource(input: { leaseKey: string; ownerRunId: string; resourceKind: string }): Promise<{ registryId: string; resourceId: string; originToken: string }> {
-    const lease = await this.requireMutationLease(input.leaseKey, input.ownerRunId);
     const registryId = createCanonicalId();
     const resourceId = createCanonicalId();
     const originToken = createCanonicalId();
+    const resourceKind = cleanToken(input.resourceKind, "resourceKind", 80);
     const at = this.clock().toISOString();
-    await this.db.prepare(`INSERT INTO tc_synthetic_resources(
+    const inserted = await this.db.prepare(`INSERT INTO tc_synthetic_resources(
       id,namespace,resource_kind,resource_id,origin_token,lease_key,owner_run_id,state,baseline_hash,post_state_hash,expires_at,created_at,updated_at,restored_at
-    ) VALUES(?,?,?,?,?,?,?,'CLAIMED',NULL,NULL,?,?,?,NULL)`).bind(
-      registryId, TC_PRODUCTION_NAMESPACE, cleanToken(input.resourceKind, "resourceKind", 80),
-      resourceId, originToken, lease.lease_key, input.ownerRunId, lease.expires_at, at, at,
+    )
+    SELECT ?,namespace,?,?,?,lease_key,owner_run_id,'CLAIMED',NULL,NULL,expires_at,?,?,NULL
+      FROM tc_synthetic_leases
+     WHERE lease_key=? AND namespace=? AND owner_run_id=? AND status='ACTIVE'
+       AND window_start<=? AND expires_at>=?`).bind(
+      registryId, resourceKind, resourceId, originToken, at, at,
+      input.leaseKey, TC_PRODUCTION_NAMESPACE, input.ownerRunId, at, at,
     ).run();
+    if (Number(inserted.meta.changes ?? 0) !== 1) throw new Error("TC_CLAIM_LEASE_NOT_MUTATION_READY");
     return { registryId, resourceId, originToken };
   }
 
@@ -120,6 +126,27 @@ export class ProductionSyntheticRegistry {
     return row;
   }
 
+  async listUnresolvedResources(leaseKey: string, ownerRunId: string): Promise<ResourceRow[]> {
+    await this.requireLeaseIdentity(leaseKey, ownerRunId);
+    const result = await this.db.prepare(`SELECT id,namespace,resource_kind,resource_id,origin_token,lease_key,owner_run_id,state,baseline_hash,post_state_hash,expires_at
+      FROM tc_synthetic_resources WHERE lease_key=? AND owner_run_id=? AND state!='RESTORED' ORDER BY created_at,id`)
+      .bind(leaseKey, ownerRunId).all<ResourceRow>();
+    return result.results ?? [];
+  }
+
+  async abandonClaim(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string; originToken: string }): Promise<void> {
+    await this.requireLeaseIdentity(input.leaseKey, input.ownerRunId);
+    const row = await this.requireResource(input.resourceKind, input.resourceId, input.leaseKey, input.ownerRunId);
+    assertResourceOwner(row, input.leaseKey, input.ownerRunId);
+    assertResourceOrigin(row, input.originToken);
+    if (row.state === "RESTORED") return;
+    if (row.state !== "CLAIMED" || row.baseline_hash !== null) throw new Error("TC_CLAIM_NOT_ABANDONABLE");
+    const at = this.clock().toISOString();
+    const restored = await this.db.prepare(`UPDATE tc_synthetic_resources SET state='RESTORED',restored_at=?,updated_at=?
+      WHERE id=? AND state='CLAIMED' AND baseline_hash IS NULL`).bind(at, at, row.id).run();
+    if (Number(restored.meta.changes ?? 0) !== 1) throw new Error("TC_CLAIM_ABANDON_CAS_FAILED");
+  }
+
   async markReconcileRequired(input: { leaseKey: string; ownerRunId: string; resourceKind: string; resourceId: string }): Promise<void> {
     const row = await this.requireResource(input.resourceKind, input.resourceId, input.leaseKey, input.ownerRunId);
     assertResourceOwner(row, input.leaseKey, input.ownerRunId);
@@ -154,12 +181,14 @@ export class ProductionSyntheticRegistry {
   async closeLease(leaseKey: string, ownerRunId: string): Promise<void> {
     const lease = await this.requireLeaseIdentity(leaseKey, ownerRunId);
     if (lease.status === "CLOSED") return;
-    const unresolved = await this.unrestoredCount(leaseKey);
-    if (unresolved !== 0) throw new Error("TC_LEASE_HAS_UNRESTORED_RESOURCES");
     const at = this.clock().toISOString();
     const result = await this.db.prepare(`UPDATE tc_synthetic_leases SET status='CLOSED',closed_at=?,updated_at=?
-      WHERE lease_key=? AND status IN ('ACTIVE','EXPIRED')`).bind(at, at, leaseKey).run();
-    if (Number(result.meta.changes ?? 0) !== 1) throw new Error("TC_LEASE_CLOSE_CAS_FAILED");
+      WHERE lease_key=? AND owner_run_id=? AND namespace=? AND status IN ('ACTIVE','EXPIRED')
+        AND NOT EXISTS (SELECT 1 FROM tc_synthetic_resources r WHERE r.lease_key=tc_synthetic_leases.lease_key AND r.state!='RESTORED')`)
+      .bind(at, at, leaseKey, ownerRunId, TC_PRODUCTION_NAMESPACE).run();
+    if (Number(result.meta.changes ?? 0) === 1) return;
+    if (await this.unrestoredCount(leaseKey)) throw new Error("TC_LEASE_HAS_UNRESTORED_RESOURCES");
+    throw new Error("TC_LEASE_CLOSE_CAS_FAILED");
   }
 
   private async requireMutationLease(leaseKey: string, ownerRunId: string): Promise<LeaseRow> {
