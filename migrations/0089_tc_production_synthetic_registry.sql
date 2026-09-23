@@ -52,7 +52,7 @@ BEFORE UPDATE OF state ON tc_synthetic_resources
 WHEN NOT (
   NEW.state = OLD.state
   OR (OLD.state='CLAIMED' AND NEW.state='BASELINED')
-  OR (OLD.state='BASELINED' AND NEW.state='MUTATED')
+  OR (OLD.state='BASELINED' AND NEW.state IN ('MUTATED','RESTORED'))
   OR (OLD.state='MUTATED' AND NEW.state IN ('RESTORED','RECONCILE_REQUIRED'))
   OR (OLD.state='RECONCILE_REQUIRED' AND NEW.state='RESTORED')
 )

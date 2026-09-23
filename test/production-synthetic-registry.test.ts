@@ -100,6 +100,18 @@ describe("ProductionSyntheticRegistry", () => {
     await expect(registry.restoreResource({ ...target, postStateHash: baseline })).resolves.toBe("RESTORED");
   });
 
+  it("closes a no-op failed journey by proving a BASELINED resource never changed", async () => {
+    const now = new Date("2026-09-23T10:00:00.000Z");
+    const registry = new ProductionSyntheticRegistry(db, () => now);
+    const l = lease(now, "noop");
+    const target = { leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "STAFF_CREDENTIAL", resourceId: "synthetic-user-noop" };
+    await registry.openLease(l);
+    await registry.claimResource(target);
+    await registry.baselineResource({ ...target, baselineHash: baseline });
+    await expect(registry.restoreResource({ ...target, postStateHash: baseline })).resolves.toBe("RESTORED");
+    await expect(registry.closeLease(l.leaseKey, l.ownerRunId)).resolves.toBeUndefined();
+  });
+
   it("blocks new destructive mutation after expiry but still permits cleanup", async () => {
     const startNow = new Date("2026-09-23T10:00:00.000Z");
     let current = startNow;

@@ -145,10 +145,10 @@ export class ProductionSyntheticRegistry {
       if (row.state === "MUTATED") await this.markReconcileRequired(input);
       return "RECONCILE_REQUIRED";
     }
-    if (row.state !== "MUTATED" && row.state !== "RECONCILE_REQUIRED") throw new Error("TC_RESOURCE_NOT_RESTORABLE");
+    if (row.state !== "BASELINED" && row.state !== "MUTATED" && row.state !== "RECONCILE_REQUIRED") throw new Error("TC_RESOURCE_NOT_RESTORABLE");
     const at = this.clock().toISOString();
     const result = await this.db.prepare(`UPDATE tc_synthetic_resources SET state='RESTORED',post_state_hash=?,restored_at=?,updated_at=?
-      WHERE id=? AND state IN ('MUTATED','RECONCILE_REQUIRED') AND baseline_hash=?`).bind(post, at, at, row.id, row.baseline_hash).run();
+      WHERE id=? AND state IN ('BASELINED','MUTATED','RECONCILE_REQUIRED') AND baseline_hash=?`).bind(post, at, at, row.id, row.baseline_hash).run();
     if (Number(result.meta.changes ?? 0) !== 1) throw new Error("TC_RESTORE_CAS_FAILED");
     return "RESTORED";
   }
