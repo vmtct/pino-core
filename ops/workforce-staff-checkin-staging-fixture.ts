@@ -9,7 +9,7 @@ import { PolicyService } from "../src/modules/policy-center/application/policy-s
 import { WORKFORCE_TIMEKEEPING_POLICY } from "../src/modules/workforce/domain/policy";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
-import { assertDedicatedActorAuthorityIsolated } from "./workforce-staff-checkin-staging-guards";
+import { assertDedicatedActorAuthorityIsolated, assertFixtureRoleExclusiveToActor } from "./workforce-staff-checkin-staging-guards";
 
 interface BootstrapRow { founder_user_id: string; normalized_email: string }
 interface CredentialMaterialRow {
@@ -59,7 +59,7 @@ const TEMPLATE_CODE = "staging-workforce-staff-checkin-active";
 const FIXTURE_SOURCE_SYSTEM = "PINO_STAGING_FIXTURE";
 const FIXTURE_SOURCE_SCOPE = "WFM_STAFF_CHECKIN_V1";
 const POLICY_EFFECTIVE_FROM = "2026-09-20T17:00:00.000Z";
-const REQUIRED_PERMISSIONS = ["staff.schedule.view_self", "staff.timekeeping.view_self", "staff.timekeeping.record_self"] as const;
+const REQUIRED_PERMISSIONS = ["staff.profile.view_self", "staff.schedule.view_self", "staff.timekeeping.view_self", "staff.timekeeping.record_self"] as const;
 const context = createRequestContext("staging");
 
 const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
@@ -79,9 +79,9 @@ const founder: AccessPrincipal = {
   email: bootstrap.normalized_email,
 };
 const centerId = await ensureCenter(db, founder.userId);
-const roleId = await ensureRole(db, founder.userId);
-const access = new AccessService(db);
 const actor = await ensureDedicatedActor(db, founder.userId);
+const roleId = await ensureRole(db, founder.userId, actor.userId);
+const access = new AccessService(db);
 await ensureActorAuthority(db, access, founder, actor.userId, roleId, centerId);
 await reconcileDedicatedActorCredentialMaterial(db, actor);
 const identity = await new StaffPinoriaIdentityService(db).resolveOrCreate(context, actor.staffMemberId);
@@ -145,12 +145,16 @@ async function ensureCenter(db: D1Database, founderUserId: CanonicalId<"access_u
   return id;
 }
 
-async function ensureRole(db: D1Database, founderUserId: CanonicalId<"access_user">): Promise<CanonicalId<"access_role">> {
+async function ensureRole(
+  db: D1Database,
+  founderUserId: CanonicalId<"access_user">,
+  actorUserId: CanonicalId<"access_user">,
+): Promise<CanonicalId<"access_role">> {
   const legacyId = `role:${ROLE_KEY}`;
   const [role, ownership, permissionRows] = await Promise.all([
     db.prepare(`SELECT id,display_name,role_type,status,description FROM access_roles WHERE role_key=?`).bind(ROLE_KEY).first<RoleRow>(),
     readOwnership(db, legacyId),
-    db.prepare(`SELECT id,permission_key FROM access_permissions WHERE permission_key IN (?,?,?) ORDER BY permission_key`)
+    db.prepare(`SELECT id,permission_key FROM access_permissions WHERE permission_key IN (?,?,?,?) ORDER BY permission_key`)
       .bind(...REQUIRED_PERMISSIONS).all<PermissionRow>(),
   ]);
   const requiredKeys = new Set<string>(REQUIRED_PERMISSIONS);
@@ -160,6 +164,9 @@ async function ensureRole(db: D1Database, founderUserId: CanonicalId<"access_use
     assert(role && ownership, "STAGING_STAFF_CHECKIN_ROLE_OWNERSHIP_INCOMPLETE");
     assert(ownership.canonical_id === role.id && ownership.entity_kind === "access_role" && ownership.metadata_json === ownershipMetadata("access_role"), "STAGING_STAFF_CHECKIN_ROLE_OWNERSHIP_DRIFT");
     assert(role.display_name === ROLE_DISPLAY_NAME && role.role_type === "custom" && role.status === "active" && role.description === ROLE_DESCRIPTION, "STAGING_STAFF_CHECKIN_ROLE_DRIFT");
+    const assignments = await db.prepare(`SELECT user_id FROM access_role_assignments WHERE role_id=? ORDER BY user_id,id`)
+      .bind(role.id).all<{ user_id: string }>();
+    assertFixtureRoleExclusiveToActor(assignments.results, actorUserId);
     const permissions = await db.prepare(`SELECT p.permission_key FROM access_role_permissions rp JOIN access_permissions p ON p.id=rp.permission_id WHERE rp.role_id=? ORDER BY p.permission_key`)
       .bind(role.id).all<{ permission_key: string }>();
     assert(permissions.results.every(row => requiredKeys.has(row.permission_key)), "STAGING_STAFF_CHECKIN_ROLE_PERMISSION_DRIFT");
