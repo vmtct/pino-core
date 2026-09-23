@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { assertDedicatedActorAuthorityIsolated } from "./workforce-staff-checkin-staging-guards";
+import { assertDedicatedActorAuthorityIsolated, assertFixtureRoleExclusiveToActor } from "./workforce-staff-checkin-staging-guards";
 
 describe("Workforce Staff check-in staging fixture", () => {
   it("prepares canonical Staff Pinoria identity and an isolated check-in assignment", async () => {
@@ -22,6 +22,16 @@ describe("Workforce Staff check-in staging fixture", () => {
     }).toThrow("STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_AUTHORITY_DRIFT");
     expect(credentialWrites).toBe(0);
     expect(sessionRevokes).toBe(0);
+  });
+
+  it("rejects foreign fixture-role assignees before any permission write", () => {
+    let permissionWrites = 0;
+    expect(() => {
+      assertFixtureRoleExclusiveToActor([{ user_id: "foreign-user" }], "synthetic-user");
+      permissionWrites += 1;
+    }).toThrow("STAGING_STAFF_CHECKIN_ROLE_FOREIGN_ASSIGNEE_DRIFT");
+    expect(permissionWrites).toBe(0);
+    expect(() => assertFixtureRoleExclusiveToActor([{ user_id: "synthetic-user" }], "synthetic-user")).not.toThrow();
   });
 
   it("binds a dedicated fixture scope without exception-flow cleanup", () => {

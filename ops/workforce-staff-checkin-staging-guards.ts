@@ -14,3 +14,12 @@ export function assertDedicatedActorAuthorityIsolated(
   if (drift.length !== 0) throw new Error("STAGING_STAFF_CHECKIN_DEDICATED_ACTOR_AUTHORITY_DRIFT");
   if (exact.length > 1) throw new Error("STAGING_STAFF_CHECKIN_ROLE_ASSIGNMENT_AMBIGUOUS");
 }
+
+export function assertFixtureRoleExclusiveToActor(
+  assignments: Array<{ user_id: string }>,
+  actorUserId: string,
+): void {
+  if (assignments.some(row => row.user_id !== actorUserId)) {
+    throw new Error("STAGING_STAFF_CHECKIN_ROLE_FOREIGN_ASSIGNEE_DRIFT");
+  }
+}
