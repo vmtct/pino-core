@@ -27,6 +27,22 @@ function lease(clock: Date, suffix = "a") {
   };
 }
 
+async function claim(registry: ProductionSyntheticRegistry, l: ReturnType<typeof lease>, resourceKind: string) {
+  const created = await registry.claimResource({
+    leaseKey: l.leaseKey,
+    ownerRunId: l.ownerRunId,
+    resourceKind,
+  });
+  return {
+    leaseKey: l.leaseKey,
+    ownerRunId: l.ownerRunId,
+    resourceKind,
+    resourceId: created.resourceId,
+    originToken: created.originToken,
+    registryId: created.registryId,
+  };
+}
+
 beforeEach(async () => {
   await db.exec("DELETE FROM tc_synthetic_resources; DELETE FROM tc_synthetic_leases;");
 });
@@ -52,24 +68,46 @@ describe("ProductionSyntheticRegistry", () => {
     const registry = new ProductionSyntheticRegistry(db, () => now);
     const l = lease(now);
     await registry.openLease(l);
-    const id = await registry.claimResource({
-      leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "TIMEKEEPING_SESSION", resourceId: "synthetic-session-1",
-    });
-    expect(id).toMatch(/^[0-9a-f-]{36}$/);
-    await registry.baselineResource({
-      leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "TIMEKEEPING_SESSION", resourceId: "synthetic-session-1", baselineHash: baseline,
-    });
-    await registry.markMutated({
-      leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "TIMEKEEPING_SESSION", resourceId: "synthetic-session-1",
-    });
+    const target = await claim(registry, l, "TIMEKEEPING_SESSION");
+    expect(target.registryId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(target.resourceId).toMatch(/^[0-9a-f-]{36}$/);
+    expect(target.originToken).toMatch(/^[0-9a-f-]{36}$/);
+    await registry.baselineResource({ ...target, baselineHash: baseline });
+    await registry.markMutated(target);
     await expect(registry.closeLease(l.leaseKey, l.ownerRunId)).rejects.toThrow("TC_LEASE_HAS_UNRESTORED_RESOURCES");
-    await expect(registry.restoreResource({
-      leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "TIMEKEEPING_SESSION", resourceId: "synthetic-session-1", postStateHash: baseline,
-    })).resolves.toBe("RESTORED");
+    await expect(registry.restoreResource({ ...target, postStateHash: baseline })).resolves.toBe("RESTORED");
     await expect(registry.closeLease(l.leaseKey, l.ownerRunId)).resolves.toBeUndefined();
-
     expect(await db.prepare("SELECT namespace,status FROM tc_synthetic_leases WHERE lease_key=?").bind(l.leaseKey).first())
       .toMatchObject({ namespace: TC_PRODUCTION_NAMESPACE, status: "CLOSED" });
+  });
+
+  it("cannot convert an arbitrary ambient Production identity into a mutation target", async () => {
+    const now = new Date("2026-09-23T10:00:00.000Z");
+    const registry = new ProductionSyntheticRegistry(db, () => now);
+    const l = lease(now, "foreign");
+    await registry.openLease(l);
+    const ambient = {
+      leaseKey: l.leaseKey,
+      ownerRunId: l.ownerRunId,
+      resourceKind: "STAFF_CREDENTIAL",
+      resourceId: "11111111-1111-7111-8111-111111111111",
+      originToken: "22222222-2222-7222-8222-222222222222",
+    };
+    await expect(registry.baselineResource({ ...ambient, baselineHash: baseline })).rejects.toThrow("TC_RESOURCE_NOT_FOUND");
+    await expect(registry.requireOwnedMutationTarget(ambient)).rejects.toThrow("TC_RESOURCE_NOT_FOUND");
+
+    const owned = await claim(registry, l, "STAFF_CREDENTIAL");
+    await expect(registry.baselineResource({
+      ...owned,
+      originToken: ambient.originToken,
+      baselineHash: baseline,
+    })).rejects.toThrow("TC_RESOURCE_ORIGIN_MISMATCH");
+    await registry.baselineResource({ ...owned, baselineHash: baseline });
+    await expect(registry.requireOwnedMutationTarget(owned)).resolves.toMatchObject({
+      resource_id: owned.resourceId,
+      origin_token: owned.originToken,
+      state: "BASELINED",
+    });
   });
 
   it("fails closed when a different run tries to use an owned resource", async () => {
@@ -77,11 +115,11 @@ describe("ProductionSyntheticRegistry", () => {
     const registry = new ProductionSyntheticRegistry(db, () => now);
     const l = lease(now);
     await registry.openLease(l);
-    await registry.claimResource({
-      leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "CENTER", resourceId: "tc-prod-center",
-    });
+    const target = await claim(registry, l, "CENTER");
     await expect(registry.baselineResource({
-      leaseKey: l.leaseKey, ownerRunId: "tc-prod-run-other-12345678", resourceKind: "CENTER", resourceId: "tc-prod-center", baselineHash: baseline,
+      ...target,
+      ownerRunId: "tc-prod-run-other-12345678",
+      baselineHash: baseline,
     })).rejects.toThrow("TC_LEASE_OWNER_MISMATCH");
   });
 
@@ -90,8 +128,7 @@ describe("ProductionSyntheticRegistry", () => {
     const registry = new ProductionSyntheticRegistry(db, () => now);
     const l = lease(now);
     await registry.openLease(l);
-    const target = { leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "WARD_LOADOUT", resourceId: "synthetic-self-1" };
-    await registry.claimResource(target);
+    const target = await claim(registry, l, "WARD_LOADOUT");
     await registry.baselineResource({ ...target, baselineHash: baseline });
     await registry.markMutated(target);
     await expect(registry.restoreResource({ ...target, postStateHash: changed })).resolves.toBe("RECONCILE_REQUIRED");
@@ -104,9 +141,8 @@ describe("ProductionSyntheticRegistry", () => {
     const now = new Date("2026-09-23T10:00:00.000Z");
     const registry = new ProductionSyntheticRegistry(db, () => now);
     const l = lease(now, "noop");
-    const target = { leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "STAFF_CREDENTIAL", resourceId: "synthetic-user-noop" };
     await registry.openLease(l);
-    await registry.claimResource(target);
+    const target = await claim(registry, l, "STAFF_CREDENTIAL");
     await registry.baselineResource({ ...target, baselineHash: baseline });
     await expect(registry.restoreResource({ ...target, postStateHash: baseline })).resolves.toBe("RESTORED");
     await expect(registry.closeLease(l.leaseKey, l.ownerRunId)).resolves.toBeUndefined();
@@ -118,12 +154,10 @@ describe("ProductionSyntheticRegistry", () => {
     const registry = new ProductionSyntheticRegistry(db, () => current);
     const l = lease(startNow);
     await registry.openLease(l);
-    const target = { leaseKey: l.leaseKey, ownerRunId: l.ownerRunId, resourceKind: "OPEN_STUDIO_BOOKING", resourceId: "synthetic-booking-1" };
-    await registry.claimResource(target);
+    const target = await claim(registry, l, "OPEN_STUDIO_BOOKING");
     await registry.baselineResource({ ...target, baselineHash: baseline });
     current = new Date(Date.parse(l.expiresAt) + 1);
     await expect(registry.markMutated(target)).rejects.toThrow("TC_LEASE_OUTSIDE_WINDOW");
-
     current = startNow;
     await registry.markMutated(target);
     current = new Date(Date.parse(l.expiresAt) + 1);
@@ -131,28 +165,26 @@ describe("ProductionSyntheticRegistry", () => {
     await expect(registry.closeLease(l.leaseKey, l.ownerRunId)).resolves.toBeUndefined();
   });
 
-  it("allows a restored synthetic resource to be claimed again by a later lease while preserving history", async () => {
+  it("allows a restored logical fixture kind to be claimed again by a later lease while preserving history", async () => {
     const firstNow = new Date("2026-09-23T10:00:00.000Z");
     let current = firstNow;
     const registry = new ProductionSyntheticRegistry(db, () => current);
     const first = lease(firstNow, "reuse-first");
-    const resource = { resourceKind: "TIMEKEEPING_ACTIVE_STATE", resourceId: "synthetic-staff-1" };
     await registry.openLease(first);
-    const firstClaim = await registry.claimResource({ leaseKey: first.leaseKey, ownerRunId: first.ownerRunId, ...resource });
-    await registry.baselineResource({ leaseKey: first.leaseKey, ownerRunId: first.ownerRunId, ...resource, baselineHash: baseline });
-    await registry.markMutated({ leaseKey: first.leaseKey, ownerRunId: first.ownerRunId, ...resource });
-    await registry.restoreResource({ leaseKey: first.leaseKey, ownerRunId: first.ownerRunId, ...resource, postStateHash: baseline });
+    const firstTarget = await claim(registry, first, "TIMEKEEPING_ACTIVE_STATE");
+    await registry.baselineResource({ ...firstTarget, baselineHash: baseline });
+    await registry.markMutated(firstTarget);
+    await registry.restoreResource({ ...firstTarget, postStateHash: baseline });
     await registry.closeLease(first.leaseKey, first.ownerRunId);
 
     current = new Date(Date.parse(first.expiresAt) + 60_000);
     const second = lease(current, "reuse-second");
     await registry.openLease(second);
-    const secondClaim = await registry.claimResource({ leaseKey: second.leaseKey, ownerRunId: second.ownerRunId, ...resource });
-    expect(secondClaim).not.toBe(firstClaim);
-    expect(Number((await db.prepare("SELECT count(*) count FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=? AND resource_id=?")
-      .bind(TC_PRODUCTION_NAMESPACE, resource.resourceKind, resource.resourceId).first<{ count:number }>())?.count ?? 0)).toBe(2);
-    expect(Number((await db.prepare("SELECT count(*) count FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=? AND resource_id=? AND state!='RESTORED'")
-      .bind(TC_PRODUCTION_NAMESPACE, resource.resourceKind, resource.resourceId).first<{ count:number }>())?.count ?? 0)).toBe(1);
+    const secondTarget = await claim(registry, second, "TIMEKEEPING_ACTIVE_STATE");
+    expect(secondTarget.resourceId).not.toBe(firstTarget.resourceId);
+    expect(secondTarget.originToken).not.toBe(firstTarget.originToken);
+    expect(Number((await db.prepare("SELECT count(*) count FROM tc_synthetic_resources WHERE namespace=? AND resource_kind=?")
+      .bind(TC_PRODUCTION_NAMESPACE, firstTarget.resourceKind).first<{ count:number }>())?.count ?? 0)).toBe(2);
   });
 
   it("expires a clean prior lease before admitting the next namespace lease", async () => {
