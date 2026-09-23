@@ -10,6 +10,10 @@ import {
 const files=fs.readdirSync(new URL('../migrations/',import.meta.url));
 const e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89);
 
+const workflow=fs.readFileSync(new URL('../.github/workflows/core-production-migration-0089.yml',import.meta.url),'utf8');
+const schemaQueries=[...workflow.matchAll(/SELECT type,name FROM sqlite_master WHERE name IN \(([^\n]+)\) ORDER BY type,name/g)].map(m=>m[1]);
+
+
 test('canonical 0089 file and isolated set are exact',()=>{
   assert.deepEqual(validateCanonicalTargetSet(files),[TARGET_FILENAME]);
   assert.deepEqual(validateIsolatedTargetSet([TARGET_FILENAME]),[TARGET_FILENAME]);
@@ -25,6 +29,14 @@ test('postflight requires every reviewed 0089 schema object',()=>{
   const rows=EXPECTED_SCHEMA_OBJECTS.map(([type,name])=>({type,name}));
   assert.equal(verifySchemaObjects([{results:rows}]).objects,EXPECTED_SCHEMA_OBJECTS.length);
   assert.throws(()=>verifySchemaObjects([{results:rows.slice(0,-1)}]),/schema objects missing/);
+});
+test('workflow postflight queries enumerate every reviewed 0089 schema object',()=>{
+  assert.equal(schemaQueries.length,2,'expected already-complete and fresh-postflight schema queries');
+  const expectedNames=EXPECTED_SCHEMA_OBJECTS.map(([,name])=>name).sort();
+  for(const namesSql of schemaQueries){
+    const actual=[...namesSql.matchAll(/'([^']+)'/g)].map(m=>m[1]).sort();
+    assert.deepEqual(actual,expectedNames);
+  }
 });
 test('0089 migration leaves synthetic registry empty',()=>{
   assert.deepEqual(verifyEmptySyntheticRegistry([{results:[{leases:0,resources:0}]}]),{state:'PASS',leases:0,resources:0});
