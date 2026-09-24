@@ -2,8 +2,10 @@ import fs from 'node:fs';
 
 function fail(message){const e=new Error(message);e.code='MIGRATION_AUTHORITY_HOLD';throw e;}
 
-export function selectLatestCanonicalRun(runs,{candidate,displayPrefix}){
+export function selectLatestCanonicalRun(runs,{candidate,displayPrefix,effectiveRunIds=[]}){
+  const effective=new Set((effectiveRunIds??[]).map(Number));
   const matches=(runs??[]).filter((run)=>
+    effective.has(Number(run?.id)) &&
     run?.event==='issues' &&
     run?.head_sha===candidate &&
     run?.actor?.login==='vmtct' &&
