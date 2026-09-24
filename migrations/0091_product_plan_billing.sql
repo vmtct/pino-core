@@ -112,6 +112,39 @@ CREATE TRIGGER bill_item_update_guard BEFORE UPDATE ON bill_items
 BEGIN SELECT RAISE(ABORT,'BILLING_BILL_ITEM_IMMUTABLE'); END;
 CREATE TRIGGER bill_item_delete_guard BEFORE DELETE ON bill_items
 BEGIN SELECT RAISE(ABORT,'BILLING_BILL_ITEM_IMMUTABLE'); END;
+CREATE TRIGGER bill_item_sale_authority_guard BEFORE INSERT ON bill_items
+BEGIN
+  SELECT RAISE(ABORT,'BILLING_SALE_PLAN_STALE')
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM product_plans p
+      JOIN bills b ON b.id=NEW.bill_id
+      WHERE p.id=NEW.product_plan_id
+        AND p.enabled=1
+        AND p.list_price_minor=NEW.unit_price_minor
+        AND p.currency=b.currency
+    );
+  SELECT RAISE(ABORT,'BILLING_SALE_AUTHORITY_STALE')
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM bills b
+      JOIN parent_users pu ON pu.id=b.payer_parent_user_id AND pu.status='ACTIVE'
+      JOIN student_profiles sp ON sp.id=NEW.student_profile_id AND sp.status='ACTIVE'
+      JOIN subscriptions s ON s.id=NEW.subscription_id
+        AND s.student_profile_id=NEW.student_profile_id
+        AND s.product_plan_id=NEW.product_plan_id
+      JOIN path_programs pp ON pp.id=s.path_program_id AND pp.status='ACTIVE'
+      WHERE b.id=NEW.bill_id
+        AND EXISTS (
+          SELECT 1 FROM guardian_relationships g
+          WHERE g.parent_user_id=b.payer_parent_user_id
+            AND g.student_id=NEW.student_profile_id
+            AND g.status='ACTIVE'
+            AND g.effective_from<=b.created_at
+            AND (g.effective_until_exclusive IS NULL OR b.created_at<g.effective_until_exclusive)
+        )
+    );
+END;
 
 CREATE TABLE payment_transactions (
   id TEXT PRIMARY KEY NOT NULL CHECK (length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
@@ -134,6 +167,12 @@ CREATE TABLE payment_transactions (
       OR (status='VOID' AND voided_by_user_id IS NOT NULL AND voided_at IS NOT NULL AND void_reason IS NOT NULL))
 );
 CREATE INDEX idx_payment_transactions_bill ON payment_transactions(bill_id,occurred_at,id);
+CREATE TRIGGER bill_void_financial_guard BEFORE UPDATE OF voided_at ON bills
+WHEN OLD.voided_at IS NULL AND NEW.voided_at IS NOT NULL
+BEGIN
+  SELECT RAISE(ABORT,'BILLING_BILL_HAS_CONFIRMED_TRANSACTIONS')
+    WHERE EXISTS (SELECT 1 FROM payment_transactions WHERE bill_id=OLD.id AND status='CONFIRMED');
+END;
 CREATE TRIGGER payment_transaction_confirmed_insert_guard BEFORE INSERT ON payment_transactions
 WHEN NEW.status='CONFIRMED'
 BEGIN

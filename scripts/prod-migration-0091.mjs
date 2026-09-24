@@ -8,6 +8,8 @@ export const EXPECTED_SCHEMA_OBJECTS=[
   ['column','contractual_starts_on'],['column','product_plan_id'],['column','term_weeks'],
   ['trigger','payment_transaction_confirmed_insert_guard'],
   ['trigger','payment_transaction_void_financial_guard'],
+  ['trigger','bill_void_financial_guard'],
+  ['trigger','bill_item_sale_authority_guard'],
   ['trigger','subscription_product_plan_contract_insert_guard'],
   ['trigger','subscription_product_plan_contract_update_guard'],
 ];

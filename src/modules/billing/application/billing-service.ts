@@ -374,10 +374,12 @@ function replayConflict():never {
 }
 function mapBillingError(error:unknown):never {
   const text=String(error);
+  if(text.includes("BILLING_SALE_PLAN_STALE"))unavailable("Product Plan changed before sale commit");
+  if(text.includes("BILLING_SALE_AUTHORITY_STALE"))authority("Sale authority changed before commit");
+  if(text.includes("BILLING_BILL_HAS_CONFIRMED_TRANSACTIONS"))financial("Bill with confirmed financial transactions cannot be voided");
   if(text.includes("BILLING_PRODUCT_PLAN_IDENTITY")||text.includes("BILLING_PRODUCT_PLAN_HISTORY"))financial("Product Plan identity is immutable");
   if(text.includes("BILLING_SUBSCRIPTION_PLAN_SNAPSHOT")||text.includes("BILLING_SUBSCRIPTION_CONTRACT"))financial("Subscription Product Plan contract snapshot is immutable or invalid");
   if(text.includes("BILLING_BILL")||text.includes("BILLING_PAYMENT_TRANSACTION")||text.includes("BILLING_BILL_ITEM"))financial("Billing history is immutable");
-  if(text.includes("BILLING_PAYMENT_EXCEEDS_BALANCE")||text.includes("BILLING_REFUND_EXCEEDS_COLLECTED")||text.includes("BILLING_VOID_BREAKS_FINANCIAL_BALANCE")||text.includes("BILLING_TRANSACTION_ON_VOID_BILL"))financial("Billing transaction would violate financial consistency");
   if(text.includes("BILLING_PAYMENT_EXCEEDS_BALANCE")||text.includes("BILLING_REFUND_EXCEEDS_COLLECTED")||text.includes("BILLING_VOID_BREAKS_FINANCIAL_BALANCE")||text.includes("BILLING_TRANSACTION_ON_VOID_BILL"))financial("Billing transaction would violate financial consistency");
   if(text.includes("idx_product_plans_entry_badge")||text.includes("idx_product_plans_hero_badge"))financial("ENTRY or HERO badge is already assigned");
   if(text.includes("UNIQUE"))financial("Billing fact already exists");

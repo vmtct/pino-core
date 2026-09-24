@@ -104,6 +104,41 @@ describe("PLT-BILLING atomic sale",()=>{
     await expect(billing.createSale(context(),saleInput("over-discount",plan.id,7300000,0)))
       .rejects.toMatchObject({code:ErrorCode.BillingFinancialConflict});
   });
+
+  it("fails closed when Product Plan economics change after sale preflight",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===5&&p.termWeeks===48)!;
+    const originalPrice=plan.listPriceMinor,at=clock().toISOString();
+    const guarded=billingWithPreCommitMutation(async()=>{
+      await db.prepare("UPDATE product_plans SET list_price_minor=?,updated_at=?,version=version+1 WHERE id=?")
+        .bind(originalPrice+1000,at,plan.id).run();
+    });
+    const input=saleInput("stale-plan-commit",plan.id,0,0);
+    try {
+      await expect(guarded.createSale(context(),input)).rejects.toMatchObject({code:ErrorCode.BillingProductPlanUnavailable});
+      expect(await countWhere("bills","campaign_reference",input.campaignReference)).toBe(0);
+    } finally {
+      await db.prepare("UPDATE product_plans SET list_price_minor=?,updated_at=?,version=version+1 WHERE id=?")
+        .bind(originalPrice,at,plan.id).run();
+    }
+  });
+
+  it("fails closed when Guardian authority is revoked after sale preflight",async()=>{
+    const at="2026-01-01T00:00:00.000Z",commitAt=clock().toISOString();
+    const payer=createCanonicalId<"parent_user">(),guardianId=createCanonicalId<"guardian_relationship">();
+    await db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Race Parent','ACTIVE',?,?,1)")
+      .bind(payer,at,at).run();
+    const learner=(await students.create(context(),{displayName:"Race Student",birthYear:2019,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
+    await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',0,'ACTIVE',?,?,?,1)")
+      .bind(guardianId,learner,payer,at,at,at).run();
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===6&&p.termWeeks===24)!;
+    const guarded=billingWithPreCommitMutation(async()=>{
+      await db.prepare("UPDATE guardian_relationships SET status='ENDED',effective_until_exclusive=?,updated_at=?,version=version+1 WHERE id=?")
+        .bind(commitAt,commitAt,guardianId).run();
+    });
+    const input={...saleInput("stale-guardian-commit",plan.id,0,0),payerParentUserId:payer,studentProfileId:learner};
+    await expect(guarded.createSale(context(),input)).rejects.toMatchObject({code:ErrorCode.BillingPayerStudentMismatch});
+    expect(await countWhere("bills","campaign_reference",input.campaignReference)).toBe(0);
+  });
 });
 describe("PLT-BILLING payments, refunds and voids",()=>{
   it("derives partial/paid state and reopens after refund without negative transaction amounts",async()=>{
@@ -152,6 +187,22 @@ describe("PLT-BILLING payments, refunds and voids",()=>{
     });
   });
 
+
+  it("serializes Bill void against a concurrent confirmed payment",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===6&&p.termWeeks===48)!;
+    const sale=await billing.createSale(context(),saleInput("concurrent-bill-void",plan.id,0,0));
+    const results=await Promise.allSettled([
+      billing.recordTransaction(context(),sale.bill.bill.id,transactionInput("void-race-payment","PAYMENT",1000000)),
+      billing.voidBill(context(),sale.bill.bill.id,{expectedVersion:sale.bill.bill.version,reason:"Concurrent duplicate sale",voidedByUserId:actorId}),
+    ]);
+    expect(results.filter(item=>item.status==="fulfilled")).toHaveLength(1);
+    expect(results.filter(item=>item.status==="rejected")).toHaveLength(1);
+    const rejected=results.find(item=>item.status==="rejected");
+    expect(rejected).toMatchObject({status:"rejected",reason:{code:ErrorCode.BillingFinancialConflict}});
+    const summary=await billing.billSummary(sale.bill.bill.id,"2026-10-01");
+    expect(summary.bill.voidedAt!==null&&summary.transactions.some(item=>item.status==="CONFIRMED")).toBe(false);
+  });
+
   it("voids only unpaid Bills and preserves history",async()=>{
     const plan=(await billing.listProductPlans()).find(p=>p.cadence===4&&p.termWeeks===12)!;
     const sale=await billing.createSale(context(),saleInput("void-bill",plan.id,0,0));
@@ -189,6 +240,17 @@ function transactionInput(seed:string,transactionKind:"PAYMENT"|"REFUND",amountM
 }
 function hash(seed:string){
   return Array.from({length:64},(_,i)=>"0123456789abcdef"[(seed.charCodeAt(i%seed.length)+i)%16]).join("");
+}
+function billingWithPreCommitMutation(mutate:()=>Promise<unknown>){
+  let pending=true;
+  const intercepted={
+    prepare:db.prepare.bind(db),
+    batch:async(statements:D1PreparedStatement[])=>{
+      if(pending){pending=false;await mutate();}
+      return db.batch(statements);
+    },
+  } as unknown as D1Database;
+  return new BillingService(intercepted,clock);
 }
 async function countWhere(table:string,column:string,value:string){
   const row=await db.prepare(`SELECT count(*) count FROM ${table} WHERE ${column}=?`).bind(value).first<{count:number}>();

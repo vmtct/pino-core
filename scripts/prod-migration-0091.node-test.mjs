@@ -32,6 +32,9 @@ test('workflow verifies Billing matrix, contract and financial invariants',()=>{
   assert.match(workflow,/plan_count/);
   assert.match(workflow,/contract_violations/);
   assert.match(workflow,/financial_violations/);
+  assert.match(workflow,/bill_void_financial_guard/);
+  assert.match(workflow,/bill_item_sale_authority_guard/);
+  assert.match(workflow,/voided_at IS NOT NULL/);
   assert.match(workflow,/billing-invariant/);
 });
 test('Billing invariant requires 18 plans and zero violations',()=>{
