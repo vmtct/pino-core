@@ -9,7 +9,7 @@ interface StudentRow {
 interface HouseRow { id: string; student_id: string; joined_at: string; }
 interface SubscriptionRow {
   id: string; student_profile_id: string; path_program_id: string; path_display_name: string;
-  lifecycle: string; service_starts_on: string | null; contractual_ends_on: string | null; weekly_session_commitment: number;
+  lifecycle: string; service_starts_on: string | null; contractual_starts_on: string | null; contractual_ends_on: string | null; weekly_session_commitment: number;
   predecessor_subscription_id: string | null; transition_kind: string | null;
   commercial_reference: string | null; completed_at: string | null; version: number;
   historical_balance: number;
@@ -66,7 +66,7 @@ export class LearnerLifecycleReadService {
       .bind(studentId).first<StudentRow>();
     if (!student) notFound("Student Profile");
     const house = await this.db.prepare(`SELECT id,student_id,joined_at FROM house_memberships WHERE student_id=?`).bind(studentId).first<HouseRow>();
-    const subscriptions = (await this.db.prepare(`SELECT s.id,s.student_profile_id,s.path_program_id,p.display_name path_display_name,s.lifecycle,s.service_starts_on,s.contractual_ends_on,s.weekly_session_commitment,s.predecessor_subscription_id,s.transition_kind,s.commercial_reference,s.completed_at,s.version,
+    const subscriptions = (await this.db.prepare(`SELECT s.id,s.student_profile_id,s.path_program_id,p.display_name path_display_name,s.lifecycle,s.service_starts_on,s.contractual_starts_on,s.contractual_ends_on,s.weekly_session_commitment,s.predecessor_subscription_id,s.transition_kind,s.commercial_reference,s.completed_at,s.version,
       COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) historical_balance
       FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.student_profile_id=? ORDER BY s.created_at DESC,s.id DESC`)
       .bind(studentId).all<SubscriptionRow>()).results;
@@ -124,7 +124,7 @@ function mapSubscription(row: SubscriptionRow) {
     id: parseCanonicalId<"subscription">(row.id),
     studentProfileId: parseCanonicalId<"student_profile">(row.student_profile_id),
     pathProgramId: parseCanonicalId<"path_program">(row.path_program_id), pathDisplayName: row.path_display_name,
-    lifecycle: row.lifecycle, serviceStartsOn: row.service_starts_on, contractualEndsOn: row.contractual_ends_on, weeklyCommitment: row.weekly_session_commitment,
+    lifecycle: row.lifecycle, serviceStartsOn: row.service_starts_on, contractualStartsOn: row.contractual_starts_on, contractualEndsOn: row.contractual_ends_on, weeklyCommitment: row.weekly_session_commitment,
     predecessorSubscriptionId: row.predecessor_subscription_id ? parseCanonicalId<"subscription">(row.predecessor_subscription_id) : null,
     transitionType: row.transition_kind, commercialReference: row.commercial_reference,
     completedAt: row.completed_at, version: row.version,

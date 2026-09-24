@@ -1,0 +1,138 @@
+import type {RequestContext} from "../../app/request-context";
+import type {AccessService} from "../../modules/access-control/application/access-service";
+import type {AccessPrincipal} from "../../modules/access-control/domain/types";
+import {BillingService} from "../../modules/billing/application/billing-service";
+import type {PaymentMethod,PaymentTransactionKind,ProductPlanBadge} from "../../modules/billing/domain/billing";
+import {DomainError} from "../../platform/errors/domain-error";
+import {ErrorCode} from "../../platform/errors/error-codes";
+import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
+import {commandReplayEvidence} from "../command-replay-evidence";
+import type {BoAccessRequest} from "./bo-transport";
+
+export interface BillingDispatchResult {status:number;body:{data:unknown}}
+
+export async function dispatchBillingTransport(
+  env:Env,
+  context:RequestContext,
+  access:AccessService,
+  principal:AccessPrincipal,
+  request:BoAccessRequest,
+):Promise<BillingDispatchResult|null> {
+  const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,"");
+  if(!path.startsWith("billing/"))return null;
+  await access.authorizeSurface(principal,"BO",{});
+  const body=objectBody(request.body),service=new BillingService(env.DB);
+  if(method==="GET"&&path==="billing/product-plans"){
+    await access.authorize(principal,"billing.view",{});
+    return ok(await service.listProductPlans());
+  }
+
+  const planMatch=/^billing\/product-plans\/([0-9a-f-]{36})$/.exec(path);
+  if(method==="PATCH"&&planMatch){
+    await access.authorize(principal,"billing.manage",{});
+    return ok(await service.updateProductPlan(context,id<"product_plan">(planMatch[1]!),{
+      listPriceMinor:integer(body.listPriceMinor,0),
+      enabled:boolean(body.enabled),
+      badge:badge(body.badge),
+      expectedVersion:integer(body.expectedVersion,1),
+      actorUserId:principal.userId,
+    }));
+  }
+
+  if(method==="POST"&&path==="billing/sales"){
+    await access.authorize(principal,"billing.manage",{pathId:id<"path_program">(requiredString(body.pathProgramId))});
+    const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
+    return created(await service.createSale(context,{
+      ...replay,
+      payerParentUserId:id<"parent_user">(requiredString(body.payerParentUserId)),
+      studentProfileId:id<"student_profile">(requiredString(body.studentProfileId)),
+      pathProgramId:id<"path_program">(requiredString(body.pathProgramId)),
+      productPlanId:id<"product_plan">(requiredString(body.productPlanId)),
+      contractualStartsOn:requiredString(body.contractualStartsOn),
+      itemDiscountMinor:body.itemDiscountMinor===undefined?0:integer(body.itemDiscountMinor,0),
+      billDiscountMinor:body.billDiscountMinor===undefined?0:integer(body.billDiscountMinor,0),
+      dueOn:nullableString(body.dueOn),
+      campaignReference:nullableString(body.campaignReference),
+      createdByUserId:principal.userId,
+    }));
+  }
+
+  const billMatch=/^billing\/bills\/([0-9a-f-]{36})(?:\/(transactions|void))?$/.exec(path);
+  if(billMatch){
+    const billId=id<"bill">(billMatch[1]!),action=billMatch[2];
+    if(method==="GET"&&!action){
+      await access.authorize(principal,"billing.view",{});
+      return ok(await service.billSummary(billId,body.asOfLocalDate===undefined?undefined:requiredString(body.asOfLocalDate)));
+    }
+    if(method==="POST"&&action==="transactions"){
+      await access.authorize(principal,"billing.manage",{});
+      const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
+      return created(await service.recordTransaction(context,billId,{
+        ...replay,
+        transactionKind:transactionKind(body.transactionKind),
+        amountMinor:integer(body.amountMinor,1),
+        occurredAt:requiredString(body.occurredAt),
+        method:paymentMethod(body.method),
+        reference:nullableString(body.reference),
+        note:nullableString(body.note),
+        createdByUserId:principal.userId,
+      }));
+    }
+    if(method==="POST"&&action==="void"){
+      await access.authorize(principal,"billing.manage",{});
+      return ok(await service.voidBill(context,billId,{
+        expectedVersion:integer(body.expectedVersion,1),
+        reason:requiredString(body.reason),
+        voidedByUserId:principal.userId,
+      }));
+    }
+  }
+
+  const transactionVoid=/^billing\/transactions\/([0-9a-f-]{36})\/void$/.exec(path);
+  if(method==="POST"&&transactionVoid){
+    await access.authorize(principal,"billing.manage",{});
+    return ok(await service.voidTransaction(context,id<"payment_transaction">(transactionVoid[1]!),{
+      expectedVersion:integer(body.expectedVersion,1),
+      reason:requiredString(body.reason),
+      voidedByUserId:principal.userId,
+    }));
+  }
+
+  notFound();
+}
+
+function ok(data:unknown):BillingDispatchResult{return{status:200,body:{data}};}
+function created(data:unknown):BillingDispatchResult{return{status:201,body:{data}};}
+function objectBody(value:unknown):Record<string,unknown>{
+  if(value===undefined)return{};
+  if(!value||typeof value!=="object"||Array.isArray(value))invalid("Billing request body must be an object");
+  return value as Record<string,unknown>;
+}
+function requiredString(value:unknown):string{
+  if(typeof value!=="string"||!value.trim())invalid("Required billing string is missing");return value.trim();
+}
+function nullableString(value:unknown):string|null{
+  if(value===undefined||value===null)return null;return requiredString(value);
+}
+function integer(value:unknown,min:number):number{
+  if(!Number.isSafeInteger(value)||Number(value)<min)invalid("Billing integer is invalid");return Number(value);
+}
+function boolean(value:unknown):boolean{
+  if(typeof value!=="boolean")invalid("Billing boolean is invalid");return value;
+}
+function id<T extends string>(value:string):CanonicalId<T>{return parseCanonicalId<T>(value);}
+function badge(value:unknown):ProductPlanBadge{
+  if(value!=="ENTRY"&&value!=="HERO"&&value!=="STANDARD")invalid("Product Plan badge is invalid");return value;
+}
+function transactionKind(value:unknown):PaymentTransactionKind{
+  if(value!=="PAYMENT"&&value!=="REFUND")invalid("Payment transaction kind is invalid");return value;
+}
+function paymentMethod(value:unknown):PaymentMethod{
+  if(value!=="CASH"&&value!=="BANK_TRANSFER"&&value!=="CARD"&&value!=="OTHER")invalid("Payment method is invalid");return value;
+}
+function invalid(message:string):never{
+  throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});
+}
+function notFound():never{
+  throw new DomainError({code:ErrorCode.NotFound,message:"Billing BO operation was not found",category:"not_found",httpStatus:404});
+}

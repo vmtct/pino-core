@@ -2437,6 +2437,52 @@
       "domain": "PLATFORM",
       "featureKind": "FOUNDATION",
       "scopeNote": "Governed AI-originated create-only Change Sets. Proposal callers never receive Founder apply authority; v1 targets Terms and TermWeeks through code-owned adapters."
+    },
+    {
+      "featureId": "recurring-learning-product-plan-billing",
+      "title": "Recurring Learning Product Plan & Billing",
+      "specPath": "docs/features/approved/recurring-learning-product-plan-billing.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/recurring-learning-product-plan-billing.md",
+        "docs/features/approved/recurring-learning-commercial-spine.md",
+        "docs/features/approved/recurring-learning-commercial-ops.md",
+        "docs/platform-foundations.md"
+      ],
+      "readinessStatus": "LOCAL_INTEGRATED",
+      "handoffPath": "docs/features/approved/recurring-learning-product-plan-billing-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "recurring-learning-commercial-spine",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "recurring-learning-commercial-ops",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "bo-operational-read-plane",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PLT-BILLING",
+      "domain": "PLATFORM",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeParentFeatureId": "recurring-learning-commercial-spine",
+      "scopeNote": "Owns path-independent Product Plans, Bill/Bill Item/Payment accounting and atomic sale snapshots into Subscription; delivery placement, Attendance and Service Unit consumption remain with existing canonical owners."
     }
   ]
 }
