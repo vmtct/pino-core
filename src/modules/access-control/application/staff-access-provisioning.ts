@@ -4,7 +4,7 @@ import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
-import type { AccessPrincipal, AccessScopeType } from "../domain/types";
+import type { AccessPrincipal, AccessScopeType, StaffMemberAccessProof } from "../domain/types";
 import { AccessRepository } from "../infrastructure/d1/access-repository";
 
 export interface StaffAccessAssignmentInput {
@@ -29,7 +29,7 @@ export async function prepareExistingStaffAccessLinking(
   db: D1Database,
   context: RequestContext,
   principal: AccessPrincipal,
-  input: { staffMemberId: CanonicalId<"staff_member">; email: string; assignments: StaffAccessAssignmentInput[] },
+  input: { staffMemberProof: StaffMemberAccessProof; email: string; assignments: StaffAccessAssignmentInput[] },
   assignmentIds: CanonicalId<"access_role_assignment">[],
   at: string,
 ): Promise<{ userId: CanonicalId<"access_user">; assignmentIds: CanonicalId<"access_role_assignment">[]; normalizedEmail: string; statements: D1PreparedStatement[] }> {
@@ -42,13 +42,12 @@ export async function prepareExistingStaffAccessLinking(
   )`).bind(normalizedEmail, normalizedEmail).all<{ user_id: string }>();
   if (users.results.length !== 1) fail(ErrorCode.WorkforceStaffAccessEmailConflict, users.results.length === 0 ? "Existing Access user was not found for this email" : "Access email resolves to multiple users", 409, "conflict");
   const userId = users.results[0]!.user_id as CanonicalId<"access_user">;
+  const staffMemberId = input.staffMemberProof.staffMemberId;
+  if (!input.staffMemberProof.active) fail(ErrorCode.WorkforceStaffAccessLinkConflict, "StaffMember must be active before Access can be linked", 409, "conflict");
   const user = await db.prepare(`SELECT staff_member_id,status FROM access_users WHERE id=?`).bind(userId).first<{ staff_member_id: string | null; status: string }>();
   if (!user || user.status !== "active") fail(ErrorCode.WorkforceStaffAccessLinkConflict, "Existing Access user is not active", 409, "conflict");
-  if (user.staff_member_id && user.staff_member_id !== input.staffMemberId) fail(ErrorCode.WorkforceStaffAccessLinkConflict, "Access user is already linked to another StaffMember", 409, "conflict");
-  const staff = await db.prepare(`SELECT status FROM workforce_staff_members WHERE id=?`).bind(input.staffMemberId).first<{ status: string }>();
-  if (!staff) fail(ErrorCode.WorkforceStaffMemberNotFound, "StaffMember not found", 404, "not_found");
-  if (staff.status !== "active") fail(ErrorCode.WorkforceStaffAccessLinkConflict, "StaffMember must be active before Access can be linked", 409, "conflict");
-  const other = await db.prepare(`SELECT id FROM access_users WHERE staff_member_id=? AND id<>? LIMIT 1`).bind(input.staffMemberId, userId).first<{ id: string }>();
+  if (user.staff_member_id && user.staff_member_id !== staffMemberId) fail(ErrorCode.WorkforceStaffAccessLinkConflict, "Access user is already linked to another StaffMember", 409, "conflict");
+  const other = await db.prepare(`SELECT id FROM access_users WHERE staff_member_id=? AND id<>? LIMIT 1`).bind(staffMemberId, userId).first<{ id: string }>();
   if (other) fail(ErrorCode.WorkforceStaffAccessLinkConflict, "StaffMember is already linked to another Access User", 409, "conflict");
 
   const repository = new AccessRepository(db);
@@ -70,15 +69,15 @@ export async function prepareExistingStaffAccessLinking(
   }
   const audit = new AuditRepository(db);
   const statements: D1PreparedStatement[] = [
-    db.prepare(`UPDATE access_users SET staff_member_id=?,updated_at=? WHERE id=? AND (staff_member_id IS NULL OR staff_member_id=?)`).bind(input.staffMemberId, at, userId, input.staffMemberId),
-    audit.prepareAppend(createAuditEvent(context, "ACCESS_USER_STAFF_MEMBER_LINKED", "access_user", userId, { staffMemberId: input.staffMemberId, staffMemberActive: true, source: "STAFF_REGISTRATION_REVIEW" }, { type: "user", id: principal.userId }, at)),
+    db.prepare(`UPDATE access_users SET staff_member_id=?,updated_at=? WHERE id=? AND (staff_member_id IS NULL OR staff_member_id=?)`).bind(staffMemberId, at, userId, staffMemberId),
+    audit.prepareAppend(createAuditEvent(context, "ACCESS_USER_STAFF_MEMBER_LINKED", "access_user", userId, { staffMemberId, staffMemberActive: true, source: "STAFF_REGISTRATION_REVIEW" }, { type: "user", id: principal.userId }, at)),
   ];
   normalizedAssignments.forEach((assignment, index) => {
     const assignmentId = assignmentIds[index]!;
     statements.push(
       db.prepare(`INSERT INTO access_role_assignments(id,user_id,role_id,scope_type,scope_id,effective_from,effective_until,status,created_at,created_by_user_id,removed_at,removed_by_user_id)
         VALUES(?,(SELECT id FROM access_users WHERE id=? AND staff_member_id=?),(SELECT id FROM access_roles WHERE id=? AND status='active' AND role_key<>'founder'),?,?,?,?,'active',?,?,NULL,NULL)`)
-        .bind(assignmentId, userId, input.staffMemberId, assignment.roleId, assignment.scopeType, assignment.scopeId, assignment.effectiveFrom, assignment.effectiveUntil, at, principal.userId),
+        .bind(assignmentId, userId, staffMemberId, assignment.roleId, assignment.scopeType, assignment.scopeId, assignment.effectiveFrom, assignment.effectiveUntil, at, principal.userId),
       audit.prepareAppend(createAuditEvent(context, "ACCESS_ROLE_ASSIGNED", "access_role_assignment", assignmentId, { userId, roleId: assignment.roleId, scopeType: assignment.scopeType, scopeId: assignment.scopeId }, { type: "user", id: principal.userId }, at)),
     );
   });

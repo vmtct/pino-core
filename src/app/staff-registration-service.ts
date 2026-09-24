@@ -10,6 +10,7 @@ import {
 import type { AccessPrincipal } from "../modules/access-control/domain/types";
 import { prepareNewStaffPasswordCredential, prepareStaffPasswordMaterial, type PreparedStaffPasswordMaterial } from "../modules/access-control/application/staff-password-service";
 import { prepareActiveStaffMemberCommitGuard, prepareStaffRecordCreation } from "../modules/workforce/application/staff-record-creation";
+import { WorkforceStaffMemberAccessProofProvider } from "../modules/workforce/application/staff-member-access-proof-provider";
 import { createAuditEvent } from "../platform/audit/audit-factory";
 import { AuditRepository } from "../platform/audit/audit-repository";
 import { DomainError } from "../platform/errors/domain-error";
@@ -274,19 +275,22 @@ export class StaffRegistrationService {
     let staffMemberId: CanonicalId<"staff_member">;
     let userId: CanonicalId<"access_user">;
     let accessStatements: D1PreparedStatement[];
-    let setupStatements: D1PreparedStatement[] = [];
+    let setupStatements: D1PreparedStatement[];
     let postAccessStatements: D1PreparedStatement[] = [];
     let authenticationMethod: StaffRegistrationApprovalResult["authenticationMethod"];
     let accessState: StaffRegistrationApprovalResult["accessState"];
 
     if (input.existingStaffMemberId) {
       staffMemberId = input.existingStaffMemberId;
+      const staffMemberProof = await new WorkforceStaffMemberAccessProofProvider(this.db).getProof(staffMemberId);
+      if (!staffMemberProof) fail(ErrorCode.WorkforceStaffMemberNotFound, "StaffMember not found", 404, "not_found");
       const linked = await prepareExistingStaffAccessLinking(this.db, context, principal, {
-        staffMemberId,
+        staffMemberProof,
         email: request.email,
         assignments: input.assignments,
       }, assignmentIds, at);
       userId = linked.userId;
+      setupStatements = [prepareActiveStaffMemberCommitGuard(this.db, staffMemberId)];
       accessStatements = linked.statements;
       authenticationMethod = "EXISTING_ACCESS";
       accessState = "LINKED_EXISTING_ACCESS";
