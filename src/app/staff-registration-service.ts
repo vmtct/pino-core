@@ -263,7 +263,12 @@ export class StaffRegistrationService {
       method: "POST",
       path: `workforce/staff-registration-requests/${requestId}/approve`,
       idempotencyKey: input.idempotencyKey,
-      body: { actorUserId: principal.userId, registrationRequestId: requestId, assignments: input.assignments, existingStaffMemberId: input.existingStaffMemberId ?? null },
+      body: {
+        actorUserId: principal.userId,
+        registrationRequestId: requestId,
+        assignments: input.assignments,
+        ...(input.existingStaffMemberId ? { existingStaffMemberId: input.existingStaffMemberId } : {}),
+      },
     });
     const replay = await this.findReceipt(evidence.idempotencyKeyHash);
     if (replay) return this.replayApproval(replay, evidence.requestFingerprint, principal.userId, requestId);

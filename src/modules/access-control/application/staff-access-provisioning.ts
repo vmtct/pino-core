@@ -101,8 +101,12 @@ export async function prepareStaffAccessProvisioning(
   if (ids.assignmentIds.length !== input.assignments.length) fail(ErrorCode.Internal, "Canonical assignment allocation is incomplete", 500, "internal");
   const normalizedEmail = normalizeStaffAccessEmail(input.email);
   const repository = new AccessRepository(db);
-  const existingCredential = await db.prepare(`SELECT user_id FROM access_staff_password_credentials WHERE login_identifier=? LIMIT 1`).bind(normalizedEmail).first<{ user_id: string }>();
-  if (existingCredential) fail(ErrorCode.WorkforceStaffAccessEmailConflict, "Access email already exists", 409, "conflict");
+  const existingIdentity = await db.prepare(`SELECT user_id FROM (
+    SELECT user_id FROM access_staff_password_credentials WHERE login_identifier=?
+    UNION
+    SELECT user_id FROM access_user_external_identities WHERE normalized_email=?
+  ) LIMIT 1`).bind(normalizedEmail, normalizedEmail).first<{ user_id: string }>();
+  if (existingIdentity) fail(ErrorCode.WorkforceStaffAccessEmailConflict, "Access email already exists", 409, "conflict");
   const linked = await db.prepare(`SELECT id FROM access_users WHERE staff_member_id=? LIMIT 1`).bind(input.staffMemberId).first<{ id: string }>();
   if (linked) fail(ErrorCode.WorkforceStaffAccessLinkConflict, "StaffMember is already linked to an Access User", 409, "conflict");
 

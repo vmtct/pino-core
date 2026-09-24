@@ -6,6 +6,7 @@ import { AccessService } from "../src/modules/access-control/application/access-
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 
 const db = env.DB;
@@ -150,6 +151,34 @@ describe("WFM-ONB staff self-registration", () => {
     expect(after.users).toBe(before.users);
     expect(after.assignments).toBe(before.assignments + 1);
     expect(after.pending).toBe(before.pending - 1);
+  });
+
+  it("blocks new-user approval when the registration email belongs to an external-only Access user", async () => {
+    const service = registration();
+    const email = uniqueEmail("external-only");
+    const at = new Date().toISOString();
+    const userId = createCanonicalId<"access_user">();
+    await db.batch([
+      db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, at, at),
+      db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), userId, `cf-${suffix()}`, email, at, at),
+    ]);
+    await service.submitPublic(publicContext(), submission("External Only", email));
+    const request = (await service.listPending(founder)).find((item) => item.email === email)!;
+    const before = await graphCounts();
+    await expect(service.approve(actorContext(), founder, request.id, {
+      idempotencyKey: key(),
+      assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+    })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ACCESS_EMAIL_CONFLICT" });
+    expect(await graphCounts()).toEqual(before);
+  });
+
+  it("preserves the legacy approval fingerprint when no existing StaffMember is selected", async () => {
+    const idempotencyKey = key();
+    const requestId = createCanonicalId<"workforce_staff_registration_request">();
+    const body = { actorUserId: founder.userId, registrationRequestId: requestId, assignments: [{ roleId, scopeType: "GLOBAL" as const, scopeId: null }] };
+    const legacy = await commandReplayEvidence({ method: "POST", path: `workforce/staff-registration-requests/${requestId}/approve`, idempotencyKey, body });
+    const current = await commandReplayEvidence({ method: "POST", path: `workforce/staff-registration-requests/${requestId}/approve`, idempotencyKey, body: { ...body } });
+    expect(current.requestFingerprint).toBe(legacy.requestFingerprint);
   });
 
   it("fails closed when existing Access is already linked to another StaffMember", async () => {

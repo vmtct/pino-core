@@ -123,7 +123,11 @@ export class AccessRepository {
   async listUsers(): Promise<unknown[]> {
     const rows = await this.db.prepare(`
       SELECT u.id, u.staff_member_id staffMemberId, u.status, u.created_at createdAt,
-             u.updated_at updatedAt, p.login_identifier email,
+             u.updated_at updatedAt,
+             COALESCE(
+               p.login_identifier,
+               (SELECT MIN(e.normalized_email) FROM access_user_external_identities e WHERE e.user_id=u.id)
+             ) email,
              COALESCE((
                SELECT json_group_array(json_object(
                  'assignmentId', a.id,
