@@ -105,5 +105,5 @@ Center Identity is locally integrated and supplies canonical Center validation. 
 
 - `docs/platform-foundations.md`
 - `docs/feature-governance.md`
-- `docs/features/approved/operating-cycle-foundation-runtime-handoff-v1.md`
+- `docs/features/approved/operating-cycle-foundation-runtime-handoff-v2.md`
 - `docs/adr/0026-operating-cycle-term-week-foundation.md`
