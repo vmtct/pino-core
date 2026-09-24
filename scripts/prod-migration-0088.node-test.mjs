@@ -8,17 +8,18 @@ import {
 } from './prod-migration-0088.mjs';
 
 const files=fs.readdirSync(new URL('../migrations/',import.meta.url));
-const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89);
+const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90);
 
 test('canonical 0088 file and isolated set are exact',()=>{
   assert.deepEqual(validateCanonicalTargetSet(files),[TARGET_FILENAME]);
   assert.deepEqual(validateIsolatedTargetSet([TARGET_FILENAME]),[TARGET_FILENAME]);
   assert.throws(()=>validateIsolatedTargetSet([TARGET_FILENAME,'0087_pinoria_unified_presence.sql']),/Isolated 0088 set drift/);
 });
-test('production ledger accepts exact 0087 baseline and exact 0088/0089 completion',()=>{
+test('production ledger accepts exact 0087 baseline and exact 0088/0089/0090 completion',()=>{
   assert.deepEqual(classifyProductionLedger(e87,files),{state:'READY',head:'0087'});
   assert.deepEqual(classifyProductionLedger(e88,files),{state:'ALREADY_COMPLETE',head:'0088'});
   assert.deepEqual(classifyProductionLedger(e89,files),{state:'ALREADY_COMPLETE',head:'0089'});
+  assert.deepEqual(classifyProductionLedger(e90,files),{state:'ALREADY_COMPLETE',head:'0090'});
   assert.deepEqual(verifyPostflight(e88,files),{state:'PASS',head:'0088'});
   assert.throws(()=>classifyProductionLedger(e87.slice(0,-1),files),/not exact canonical/);
 });
