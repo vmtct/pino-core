@@ -152,6 +152,58 @@ describe("WFM-ONB staff self-registration", () => {
     expect(after.pending).toBe(before.pending - 1);
   });
 
+  it("fails closed when existing Access is already linked to another StaffMember", async () => {
+    const service = registration();
+    const email = uniqueEmail("linked-access-conflict");
+    const at = new Date().toISOString();
+    const selectedStaff = createCanonicalId<"staff_member">();
+    const otherStaff = createCanonicalId<"staff_member">();
+    const userId = createCanonicalId<"access_user">();
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(selectedStaff, "Selected Staff", "selected-"+email, at, at),
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(otherStaff, "Other Staff", "other-"+email, at, at),
+      db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, otherStaff, at, at),
+      db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), userId, `cf-${suffix()}`, email, at, at),
+    ]);
+    await service.submitPublic(publicContext(), submission("Conflict Existing Access", email));
+    const request = (await service.listPending(founder)).find((item) => item.email === email)!;
+    const before = await graphCounts();
+    await expect(service.approve(actorContext(), founder, request.id, {
+      idempotencyKey: key(),
+      assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      existingStaffMemberId: selectedStaff,
+    })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ACCESS_LINK_CONFLICT" });
+    expect(await graphCounts()).toEqual(before);
+    const pending = (await service.listPending(founder)).find((item) => item.id === request.id);
+    expect(pending).toBeTruthy();
+  });
+
+  it("fails closed when selected StaffMember is already linked to another Access user", async () => {
+    const service = registration();
+    const email = uniqueEmail("staff-link-conflict");
+    const at = new Date().toISOString();
+    const selectedStaff = createCanonicalId<"staff_member">();
+    const registrationUser = createCanonicalId<"access_user">();
+    const otherUser = createCanonicalId<"access_user">();
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(selectedStaff, "Selected Staff", "selected-"+email, at, at),
+      db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(registrationUser, at, at),
+      db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(otherUser, selectedStaff, at, at),
+      db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), registrationUser, `cf-${suffix()}`, email, at, at),
+    ]);
+    await service.submitPublic(publicContext(), submission("Conflict Existing Staff", email));
+    const request = (await service.listPending(founder)).find((item) => item.email === email)!;
+    const before = await graphCounts();
+    await expect(service.approve(actorContext(), founder, request.id, {
+      idempotencyKey: key(),
+      assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      existingStaffMemberId: selectedStaff,
+    })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ACCESS_LINK_CONFLICT" });
+    expect(await graphCounts()).toEqual(before);
+    const pending = (await service.listPending(founder)).find((item) => item.id === request.id);
+    expect(pending).toBeTruthy();
+  });
+
   it("rejects a request without creating canonical Staff or Access state", async () => {
     const service = registration();
     const email = uniqueEmail("reject");
