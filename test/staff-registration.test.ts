@@ -5,6 +5,7 @@ import { StaffRegistrationService } from "../src/app/staff-registration-service"
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 
 const db = env.DB;
@@ -122,6 +123,35 @@ describe("WFM-ONB staff self-registration", () => {
     expect(replay).toMatchObject({ status: "APPROVED", userId: approved.userId, staffMemberId: approved.staffMemberId });
     expect(await graphCounts()).toEqual(after);
   });
+  it("explicitly links an existing Access user to an existing StaffMember during approval", async () => {
+    const service = registration();
+    const email = uniqueEmail("existing-link");
+    const at = new Date().toISOString();
+    const staffMemberId = createCanonicalId<"staff_member">();
+    const userId = createCanonicalId<"access_user">();
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(staffMemberId, "Existing Staff", "placeholder-"+email, at, at),
+      db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, at, at),
+      db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',?,?,?,?)`).bind(createCanonicalId<"access_external_identity">(), userId, `cf-${suffix()}`, email, at, at),
+    ]);
+    await service.submitPublic(publicContext(), submission("Existing Access Staff", email));
+    const request = (await service.listPending(founder)).find((item) => item.email === email)!;
+    const before = await graphCounts();
+    const approved = await service.approve(actorContext(), founder, request.id, {
+      idempotencyKey: key(),
+      assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      existingStaffMemberId: staffMemberId,
+    });
+    expect(approved).toMatchObject({ status: "APPROVED", staffMemberId, userId, accessState: "LINKED_EXISTING_ACCESS", authenticationMethod: "EXISTING_ACCESS" });
+    const linked = await db.prepare(`SELECT staff_member_id FROM access_users WHERE id=?`).bind(userId).first<{ staff_member_id: string | null }>();
+    expect(linked?.staff_member_id).toBe(staffMemberId);
+    const after = await graphCounts();
+    expect(after.staff).toBe(before.staff);
+    expect(after.users).toBe(before.users);
+    expect(after.assignments).toBe(before.assignments + 1);
+    expect(after.pending).toBe(before.pending - 1);
+  });
+
   it("rejects a request without creating canonical Staff or Access state", async () => {
     const service = registration();
     const email = uniqueEmail("reject");
