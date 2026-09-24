@@ -18,7 +18,7 @@ type WorkforceContext = {
 
 type CheckInState = {
   data:
-    | { kind: "ELIGIBLE_ASSIGNMENT"; assignment: { id: string } }
+    | { kind: "ELIGIBLE_ASSIGNMENT"; assignment: { id: string; workDate: string } }
     | { kind: "NO_ELIGIBLE_ASSIGNMENT" | "REQUESTED" | "APPROVED" | "DECLINED" | "CANCELLED" };
 };
 
@@ -69,6 +69,13 @@ test("staff login -> briefing -> UI check-in -> API timekeeping/presence verific
   const context = await contextResponse.json() as WorkforceContext;
   const center = context.data.centers.find(item => item.key === CENTER_KEY);
   expect(center, "deterministic Staff Check-In Center must exist").toBeTruthy();
+  expect(context.data.centers, "fixture actor must expose exactly one Center to the UI").toHaveLength(1);
+  expect(context.data.centers[0]?.id).toBe(center!.id);
+
+  const profileResponse = await api.get("/api/workforce/profile", { headers: coreHeaders });
+  if (profileResponse.status() !== 200) {
+    throw new Error(`profile bootstrap failed: HTTP ${profileResponse.status()} ${await profileResponse.text()}`);
+  }
 
   const currentUrl = `/api/workforce/timekeeping/current?centerId=${encodeURIComponent(center!.id)}`;
   const beforeResponse = await api.get(currentUrl, { headers: coreHeaders });
@@ -86,8 +93,39 @@ test("staff login -> briefing -> UI check-in -> API timekeeping/presence verific
   const assignmentId = assignmentState.data.kind === "ELIGIBLE_ASSIGNMENT"
     ? assignmentState.data.assignment.id
     : "";
+  const workDate = assignmentState.data.kind === "ELIGIBLE_ASSIGNMENT"
+    ? assignmentState.data.assignment.workDate
+    : "";
   expect(assignmentId).toMatch(/^[0-9a-f-]{36}$/);
+  expect(workDate).toMatch(/^\d{4}-\d{2}-\d{2}$/);
 
+  const scheduleResponse = await api.get(
+    `/api/workforce/schedule?centerId=${encodeURIComponent(center!.id)}&startDate=${workDate}&endDate=${workDate}`,
+    { headers: coreHeaders },
+  );
+  if (scheduleResponse.status() !== 200) {
+    throw new Error(`schedule bootstrap failed: HTTP ${scheduleResponse.status()} ${await scheduleResponse.text()}`);
+  }
+  const schedule = await scheduleResponse.json() as { data: Array<{ id: string; status: string }> };
+  expect(schedule.data.some(item => item.id === assignmentId && item.status === "ACTIVE"), "schedule must expose exact eligible assignment").toBe(true);
+
+  const dutyResponse = await api.get(
+    `/api/workforce/duty/board?centerId=${encodeURIComponent(center!.id)}&workDate=${workDate}&action=CHECK_IN`,
+    { headers: coreHeaders },
+  );
+  if (dutyResponse.status() !== 200) {
+    throw new Error(`duty board bootstrap failed: HTTP ${dutyResponse.status()} ${await dutyResponse.text()}`);
+  }
+  const duty = await dutyResponse.json() as { data: { centerId: string; workDate: string } };
+  expect(duty.data.centerId).toBe(center!.id);
+  expect(duty.data.workDate).toBe(workDate);
+
+  const uiApiFailures: string[] = [];
+  page.on("response", response => {
+    if (response.url().includes("/api/workforce/") && response.status() >= 400) {
+      uiApiFailures.push(`${response.status()} ${new URL(response.url()).pathname}${new URL(response.url()).search}`);
+    }
+  });
   await page.goto("/check-in");
   await expect(page.getByText("CA HÔM NAY")).toBeVisible();
 
@@ -98,7 +136,14 @@ test("staff login -> briefing -> UI check-in -> API timekeeping/presence verific
     await expect(page.getByText("✓ Đã đọc")).toBeVisible();
   }
 
-  await expect(page.getByText("Sẵn sàng vào ca")).toBeVisible();
+  try {
+    await expect(page.getByText("Sẵn sàng vào ca")).toBeVisible();
+  } catch (cause) {
+    const bodyText = await page.locator("body").innerText().catch(() => "<body unavailable>");
+    console.log(`WFM_UI_API_FAILURES=${JSON.stringify(uiApiFailures)}`);
+    console.log(`WFM_UI_BODY=${JSON.stringify(bodyText)}`);
+    throw cause;
+  }
 
   let sessionId = "";
   let checkInMutationAttempted = false;
