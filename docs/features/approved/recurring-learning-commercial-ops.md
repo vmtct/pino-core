@@ -30,6 +30,21 @@ This is an experience slice over the implemented `PLT-COMMERCIAL` foundation. It
 6. Create a normal renewal successor from an existing Subscription. Early renewal does not supersede the predecessor or double entitlement.
 7. Cancel Subscription or end Enrollment only through existing governed commands with explicit intent, reason and current version.
 
+## Founder update — Product Plan derived registration placement
+
+This update supersedes the V1 manual `weeklyCommitment` / `purchasedUnits` input for **new manager registrations**. Those values are now authoritative snapshots derived from the selected Product Plan in Core Billing.
+
+For a new registration, BO must:
+
+1. Select Student, active Path, payer Parent, Product Plan and contractual start date.
+2. Derive the required recurring placement count from `ProductPlan.cadence`; the operator cannot type or override cadence or purchased units.
+3. Render exactly `cadence` placement slots before confirmation. Every slot selects one pre-created `ACTIVE` Running Class for the same Path, and the same Running Class cannot fill two slots for the same Subscription.
+4. Create the Bill + Subscription through canonical Billing sale authority, then immediately run canonical Enrollment `bulk-preflight` and `bulk-place` for the exact Subscription commitment. BO reports registration complete only after the bulk placement succeeds.
+5. Preserve replay identity across the composed sale/placement attempt. If sale succeeds but authoritative placement loses a capacity/policy race, the Subscription remains truthful and visibly pending placement; BO retries placement against that same Subscription and never creates a second sale.
+6. Never create a Running Class from the registration flow. Running Class inventory is managed separately by Delivery operations.
+
+This is workflow composition, not a transfer of authority: Product Plan economics remain PLT-BILLING/Core authority; Running Class eligibility/capacity and Enrollment commitment remain PLT-DELIVERY/Core authority.
+
 ## Non-goals
 
 Payment/invoice/refund/discount/price calculation; package catalog semantics; time-only extension; cross-Path carry; automatic schedule transfer; BO attendance/manual unit consumption; embedding writes in Student 360; new Core schema, permission, policy or commercial invariant.
@@ -94,6 +109,8 @@ Preserve Core structured errors and Team request-ID propagation. Failed commands
 - Student 360 remains read-only and deep-links to `/bo/subscriptions?studentId=<id>`.
 - Create+activate, normal renewal, cancel, place Enrollment and end Enrollment call only existing canonical facades and refresh lifecycle after success.
 - Placement options are active Running Classes matching the Subscription Path; Core still performs all authoritative validation.
+- New Product Plan registrations render exactly `ProductPlan.cadence` distinct Running Class slots; BO does not accept free-form cadence/units for that flow.
+- Registration completion requires canonical `bulk-preflight` + `bulk-place`; a post-sale placement failure is surfaced as pending placement and must not create a duplicate sale.
 - No client-side Service Unit decrement exists; TOS Attendance settlement is reflected after refresh.
 - Focused helper/presentation/host-boundary tests, typecheck and production build pass.
 - A bounded cross-runtime staging golden journey proves BO create/place -> Core lifecycle -> TOS Attendance settlement -> reduced balance before any LIVE claim.
