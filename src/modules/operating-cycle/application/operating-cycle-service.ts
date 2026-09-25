@@ -40,6 +40,15 @@ export interface CreateTermWeekInput {
   rhythmKey: string;
 }
 
+export interface UpdateTermWeekInput {
+  code: string;
+  ordinal: number;
+  startDate: string;
+  endDate: string;
+  rhythmKey: string;
+  expectedUpdatedAt: string;
+}
+
 export class OperatingCycleService {
   constructor(
     private readonly cycles: OperatingCycleRepository,
@@ -101,6 +110,52 @@ export class OperatingCycleService {
     return (await this.cycles.replayCreatedTermWeek("operating_cycle.term_week.create", input)) ?? termWeek;
   }
 
+  async getTermWeek(termWeekId: TermWeekId, centerId: CenterId): Promise<TermWeek | null> {
+    const week = await this.cycles.findTermWeekById(termWeekId);
+    if (!week) return null;
+    const term = await this.cycles.findTermById(week.termId);
+    return term?.centerId === centerId ? week : null;
+  }
+
+  async updateTermWeekWithAudit(context: RequestContext, termWeekId: TermWeekId, centerId: CenterId, input: UpdateTermWeekInput & OperatingCycleReplayEvidence): Promise<TermWeek> {
+    const replay = await this.cycles.replayUpdatedTermWeek("operating_cycle.term_week.update", input);
+    if (replay) {
+      const term = await this.requireTerm(replay.termId);
+      if (term.centerId !== centerId) notFound(ErrorCode.TermWeekNotFound, "TermWeek was not found in this Center");
+      return replay;
+    }
+    const current = await this.requireTermWeekInCenter(termWeekId, centerId);
+    if (current.updatedAt !== input.expectedUpdatedAt) staleTermWeek();
+    const updated = await this.prepareExistingTermWeek(current, input);
+    const event = createAuditEvent(context, "OPERATING_CYCLE_TERM_WEEK_UPDATED", "term_week", current.id, {
+      termId: current.termId,
+      before: { code: current.code, ordinal: current.ordinal, startDate: current.startDate, endDate: current.endDate, rhythmKey: current.rhythmKey, updatedAt: current.updatedAt },
+      after: { code: updated.code, ordinal: updated.ordinal, startDate: updated.startDate, endDate: updated.endDate, rhythmKey: updated.rhythmKey, updatedAt: updated.updatedAt },
+    }, undefined, updated.updatedAt);
+    await this.cycles.updateTermWeekWithAuditAndReceipt(updated, input.expectedUpdatedAt, event, input);
+    return (await this.cycles.replayUpdatedTermWeek("operating_cycle.term_week.update", input)) ?? updated;
+  }
+
+  async deleteTermWeekWithAudit(context: RequestContext, termWeekId: TermWeekId, input: { centerId: CenterId; expectedUpdatedAt: string } & OperatingCycleReplayEvidence): Promise<{ termWeekId: TermWeekId; centerId: CenterId; deleted: true }> {
+    const replay = await this.cycles.replayDeletedTermWeek("operating_cycle.term_week.delete", input);
+    if (replay) return replay;
+    const current = await this.getTermWeek(termWeekId, input.centerId);
+    if (!current) notFound(ErrorCode.TermWeekNotFound, "TermWeek was not found in this Center");
+    if (current.updatedAt !== input.expectedUpdatedAt) staleTermWeek();
+    const at = this.clock().toISOString();
+    const event = createAuditEvent(context, "OPERATING_CYCLE_TERM_WEEK_DELETED", "term_week", current.id, {
+      termId: current.termId,
+      code: current.code,
+      ordinal: current.ordinal,
+      startDate: current.startDate,
+      endDate: current.endDate,
+      rhythmKey: current.rhythmKey,
+      updatedAt: current.updatedAt,
+    }, undefined, at);
+    await this.cycles.deleteTermWeekWithAuditAndReceipt(current.id, input.centerId, input.expectedUpdatedAt, event, input);
+    return (await this.cycles.replayDeletedTermWeek("operating_cycle.term_week.delete", input)) ?? { termWeekId, centerId: input.centerId, deleted: true };
+  }
+
   async listTermWeeks(termId: TermId): Promise<TermWeek[]> {
     await this.requireTerm(termId);
     return this.cycles.listTermWeeks(termId);
@@ -143,6 +198,29 @@ export class OperatingCycleService {
     };
   }
 
+  private async prepareExistingTermWeek(current: TermWeek, input: UpdateTermWeekInput): Promise<TermWeek> {
+    validateOrdinal(input.ordinal);
+    validateDateRange(input.startDate, input.endDate);
+    const term = await this.requireTerm(current.termId);
+    if (input.startDate < term.startDate || input.endDate > term.endDate) {
+      throw new DomainError({
+        code: ErrorCode.TermWeekOutsideTerm,
+        message: "TermWeek dates must lie within its Term",
+        category: "conflict",
+        httpStatus: 409,
+      });
+    }
+    return {
+      ...current,
+      code: validateText(input.code, "code", 96),
+      ordinal: input.ordinal,
+      startDate: input.startDate,
+      endDate: input.endDate,
+      rhythmKey: parseRhythmKey(input.rhythmKey),
+      updatedAt: nextTimestamp(current.updatedAt, this.clock()),
+    };
+  }
+
   private async prepareTermWeek(input: CreateTermWeekInput): Promise<TermWeek> {
     validateOrdinal(input.ordinal);
     validateDateRange(input.startDate, input.endDate);
@@ -169,6 +247,19 @@ export class OperatingCycleService {
     };
   }
 
+  private async requireTermWeek(termWeekId: TermWeekId): Promise<TermWeek> {
+    const week = await this.cycles.findTermWeekById(termWeekId);
+    if (!week) notFound(ErrorCode.TermWeekNotFound, "TermWeek was not found");
+    return week;
+  }
+
+  private async requireTermWeekInCenter(termWeekId: TermWeekId, centerId: CenterId): Promise<TermWeek> {
+    const week = await this.requireTermWeek(termWeekId);
+    const term = await this.requireTerm(week.termId);
+    if (term.centerId !== centerId) notFound(ErrorCode.TermWeekNotFound, "TermWeek was not found in this Center");
+    return week;
+  }
+
   private async requireTerm(termId: TermId): Promise<Term> {
     const term = await this.cycles.findTermById(termId);
     if (!term) notFound(ErrorCode.TermNotFound, "Term was not found");
@@ -178,4 +269,19 @@ export class OperatingCycleService {
 
 function notFound(code: typeof ErrorCode.CenterNotFound | typeof ErrorCode.TermNotFound | typeof ErrorCode.TermWeekNotFound, message: string): never {
   throw new DomainError({ code, message, category: "not_found", httpStatus: 404 });
+}
+
+function staleTermWeek(): never {
+  throw new DomainError({
+    code: ErrorCode.Conflict,
+    message: "TermWeek changed since it was loaded; refresh before retrying",
+    category: "conflict",
+    httpStatus: 409,
+  });
+}
+
+function nextTimestamp(previous: string, now: Date): string {
+  const candidate = now.toISOString();
+  if (candidate > previous) return candidate;
+  return new Date(new Date(previous).valueOf() + 1).toISOString();
 }

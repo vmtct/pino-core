@@ -55,9 +55,30 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const audit=await db.prepare(`SELECT actor_type,actor_id,action,subject_type,subject_id,payload_json FROM audit_events WHERE subject_id=? AND action='OPERATING_CYCLE_TERM_WEEK_CREATED'`).bind(createdId).first<{actor_type:string;actor_id:string;action:string;subject_type:string;subject_id:string;payload_json:string}>();
     expect(audit).toMatchObject({actor_type:"user",actor_id:operator.userId,action:"OPERATING_CYCLE_TERM_WEEK_CREATED",subject_type:"term_week",subject_id:createdId});
     expect(JSON.parse(audit!.payload_json)).toMatchObject({termId,code:"W01",ordinal:1,rhythmKey:"BUILD"});
+
+    const createdWeek=data<{id:string;updatedAt:string}>(created);
+    const updateBody={centerId:centerA,expectedUpdatedAt:createdWeek.updatedAt,code:"W01-EDIT",ordinal:1,startDate:"2026-09-01",endDate:"2026-09-07",rhythmKey:"OPENING"};
+    const updateRequest:BoAccessRequest={method:"POST",path:`delivery/term-weeks/${createdId}/update`,idempotencyKey:"term-week-update-one",body:updateBody};
+    const updated=await call(operator,updateRequest),updatedReplay=await call(operator,updateRequest);
+    expect(updated).toMatchObject({status:200,body:{data:{id:createdId,code:"W01-EDIT",rhythmKey:"OPENING"}}});
+    expect(updatedReplay.body).toEqual(updated.body);
+    const updatedWeek=data<{updatedAt:string}>(updated);
+    expect((await call(operator,{...updateRequest,idempotencyKey:"term-week-update-stale",body:{...updateBody,code:"STALE"}})).status).toBe(409);
+    expect((await db.prepare(`SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='OPERATING_CYCLE_TERM_WEEK_UPDATED'`).bind(createdId).first<{count:number}>())?.count).toBe(1);
+
+    const disposable=await call(operator,{method:"POST",path:"delivery/term-weeks",idempotencyKey:"term-week-disposable",body:{centerId:centerA,termId,code:"W02",ordinal:2,startDate:"2026-09-08",endDate:"2026-09-14",rhythmKey:"BUILD"}});
+    const disposableWeek=data<{id:string;updatedAt:string}>(disposable);
+    const deleteRequest:BoAccessRequest={method:"POST",path:`delivery/term-weeks/${disposableWeek.id}/delete`,idempotencyKey:"term-week-delete-one",body:{centerId:centerA,expectedUpdatedAt:disposableWeek.updatedAt}};
+    const deleted=await call(operator,deleteRequest),deletedReplay=await call(operator,deleteRequest);
+    expect(deleted).toMatchObject({status:200,body:{data:{termWeekId:disposableWeek.id,deleted:true}}});
+    expect(deletedReplay.body).toEqual(deleted.body);
+    expect(await db.prepare(`SELECT id FROM term_weeks WHERE id=?`).bind(disposableWeek.id).first()).toBeNull();
+    expect((await db.prepare(`SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='OPERATING_CYCLE_TERM_WEEK_DELETED'`).bind(disposableWeek.id).first<{count:number}>())?.count).toBe(1);
+
     const denied=await user("term-week-denied",["team.bo.access","operating_cycle.manage"],"CENTER",centerB);
-    expect((await call(denied,{method:"POST",path:"delivery/term-weeks",idempotencyKey:"term-week-denied",body:{centerId:centerA,termId,code:"W02",ordinal:2,startDate:"2026-09-08",endDate:"2026-09-14",rhythmKey:"BUILD"}})).status).toBe(403);
-    expect((await call(operator,{method:"POST",path:"delivery/term-weeks",idempotencyKey:"term-week-outside",body:{centerId:centerA,termId,code:"OUT",ordinal:2,startDate:"2026-11-29",endDate:"2026-12-05",rhythmKey:"BUILD"}})).status).toBe(409);
+    expect((await call(denied,{method:"POST",path:"delivery/term-weeks",idempotencyKey:"term-week-denied",body:{centerId:centerA,termId,code:"W03",ordinal:3,startDate:"2026-09-15",endDate:"2026-09-21",rhythmKey:"BUILD"}})).status).toBe(403);
+    expect((await call(denied,{method:"POST",path:`delivery/term-weeks/${createdId}/update`,idempotencyKey:"term-week-update-denied",body:{centerId:centerA,expectedUpdatedAt:updatedWeek.updatedAt,code:"DENIED",ordinal:1,startDate:"2026-09-01",endDate:"2026-09-07",rhythmKey:"BUILD"}})).status).toBe(403);
+    expect((await call(operator,{method:"POST",path:"delivery/term-weeks",idempotencyKey:"term-week-outside",body:{centerId:centerA,termId,code:"OUT",ordinal:3,startDate:"2026-11-29",endDate:"2026-12-05",rhythmKey:"BUILD"}})).status).toBe(409);
   });
 
   it("authorizes both current and proposed scope on structural moves",async()=>{const spaceId=await seedSpace(centerA,"scope-move"),operator=await user("scope-move",["team.bo.access","delivery.schedule.manage"],"CENTER",centerA);expect((await call(operator,{method:"PATCH",path:`delivery/learning-spaces/${spaceId}`,body:{centerId:centerB,code:"scope-move",displayName:"Scope Move",optimalConcurrentCapacity:5,expectedVersion:1}})).status).toBe(403);});
