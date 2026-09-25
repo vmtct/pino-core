@@ -5,6 +5,7 @@ import {PathProgramService} from "../src/modules/catalog/application/path-progra
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {SubscriptionService} from "../src/modules/membership/application/subscription-service";
+import {LearnerLifecycleReadService} from "../src/modules/membership/application/learner-lifecycle-read-service";
 import {ErrorCode} from "../src/platform/errors/error-codes";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
@@ -13,6 +14,7 @@ const clock=()=>new Date("2026-09-23T05:00:00.000Z");
 const context=()=>createRequestContext("development");
 const billing=new BillingService(db,clock);
 const subscriptions=new SubscriptionService(db,clock);
+const lifecycleReads=new LearnerLifecycleReadService(db);
 const students=new StudentProfileService(db,clock);
 const paths=new PathProgramService(db,clock);
 
@@ -81,6 +83,10 @@ describe("PLT-BILLING atomic sale",()=>{
       .rejects.toThrow(/CONTRACT_START_IMMUTABLE/);
     expect(await subscriptions.historicalBalance(sale.subscriptionId)).toBe(24);
     expect(await countWhere("bill_items","subscription_id",sale.subscriptionId)).toBe(1);
+    const lifecycle=await lifecycleReads.lifecycle(studentId);
+    expect(lifecycle.subscriptions.find((entry)=>entry.subscription.id===sale.subscriptionId)?.subscription).toMatchObject({
+      productPlanId:plan.id,termWeeks:12,contractualStartsOn:"2026-10-01",contractualEndsOn:"2026-12-24",weeklyCommitment:2,
+    });
   });
 
   it("does not reprice historical sale snapshots after Product Plan changes",async()=>{
