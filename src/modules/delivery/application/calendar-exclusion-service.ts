@@ -177,7 +177,7 @@ export class CalendarExclusionService {
       );
     }
 
-    statements.push(receipt(this.db, input, id, impact, cancellationReason, reconciliationGuardAuditIds, at));
+    statements.push(receipt(this.db, input, id, value, impact, cancellationReason, reconciliationGuardAuditIds, at));
     try {
       await new D1AtomicWriter(this.db).commit(statements);
     } catch (error) {
@@ -364,6 +364,7 @@ function receipt(
   db: D1Database,
   input: CalendarExclusionReplayEvidence,
   id: CalendarExclusionId,
+  value: ReturnType<typeof normalize>,
   impact: CalendarExclusionImpact,
   cancellationReason: string,
   reconciliationGuardAuditIds: CanonicalId<"audit_event">[],
@@ -373,13 +374,16 @@ function receipt(
   const guardSql = reconciliationGuardAuditIds.length
     ? ` AND (SELECT count(*) FROM audit_events WHERE id IN (${reconciliationGuardAuditIds.map(() => "?").join(",")}))=?`
     : "";
+  const scope = scopePredicate(value.scope);
   return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
     SELECT ?,?,?,?,?,CASE WHEN
       (SELECT count(*) FROM sessions WHERE status='CANCELLED' AND cancellation_reason=?)=?${guardSql}
+      AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.center_id=? AND s.local_date>=? AND s.local_date<? AND s.status='SCHEDULED' AND s.scheduled_starts_at>? ${scope.sql})
     THEN ? ELSE NULL END,?`).bind(
       createCanonicalId<"command_receipt">(),PUBLISH_SCOPE,input.idempotencyKeyHash,input.requestFingerprint,id,
       cancellationReason,impact.sessionsToCancel,
       ...(reconciliationGuardAuditIds.length ? [...reconciliationGuardAuditIds, reconciliationGuardAuditIds.length] : []),
+      value.centerId,value.startsOnLocalDate,value.endsBeforeLocalDate,at,...scope.values,
       resultJson,at,
     );
 }
