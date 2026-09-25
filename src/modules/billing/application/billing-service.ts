@@ -93,13 +93,14 @@ export class BillingService {
     if(current.version!==input.expectedVersion)stale();
     const price=money(input.listPriceMinor,"listPriceMinor"),badge=productPlanBadge(input.badge),at=this.clock().toISOString();
     try {
-      await new D1AtomicWriter(this.db).commit([
+      const results=await new D1AtomicWriter(this.db).commit([
         this.db.prepare("UPDATE product_plans SET list_price_minor=?,enabled=?,badge=?,updated_at=?,version=version+1 WHERE id=? AND version=?")
           .bind(price,input.enabled?1:0,badge,at,id,input.expectedVersion),
-        audit(this.db,context,"billing.product_plan_updated","product_plan",id,{
+        conditionalAudit(this.db,context,"billing.product_plan_updated","product_plan",id,{
           cadence:current.cadence,termWeeks:current.termWeeks,listPriceMinor:price,enabled:input.enabled,badge
         },at),
       ]);
+      if(Number(results[0]?.meta.changes??0)!==1)stale();
     } catch(error){mapBillingError(error);}
     return this.requireProductPlan(id);
   }
@@ -208,11 +209,12 @@ export class BillingService {
     if(current.status!=="CONFIRMED"||current.version!==input.expectedVersion)stale();
     const reason=requiredText(input.reason,"reason",500),at=this.clock().toISOString();
     try {
-      await new D1AtomicWriter(this.db).commit([
+      const results=await new D1AtomicWriter(this.db).commit([
         this.db.prepare("UPDATE payment_transactions SET status='VOID',voided_by_user_id=?,voided_at=?,void_reason=?,updated_at=?,version=version+1 WHERE id=? AND status='CONFIRMED' AND version=?")
           .bind(input.voidedByUserId,at,reason,at,id,input.expectedVersion),
-        audit(this.db,context,"billing.transaction_voided","payment_transaction",id,{billId:current.billId,reason},at),
+        conditionalAudit(this.db,context,"billing.transaction_voided","payment_transaction",id,{billId:current.billId,reason},at),
       ]);
+      if(Number(results[0]?.meta.changes??0)!==1)stale();
     } catch(error){mapBillingError(error);}
     return this.requireTransaction(id);
   }
@@ -223,11 +225,12 @@ export class BillingService {
     if(summary.transactions.some(item=>item.status==="CONFIRMED"))financial("Bill with confirmed financial transactions cannot be voided");
     const reason=requiredText(input.reason,"reason",500),at=this.clock().toISOString();
     try {
-      await new D1AtomicWriter(this.db).commit([
+      const results=await new D1AtomicWriter(this.db).commit([
         this.db.prepare("UPDATE bills SET voided_by_user_id=?,voided_at=?,void_reason=?,updated_at=?,version=version+1 WHERE id=? AND voided_at IS NULL AND version=?")
           .bind(input.voidedByUserId,at,reason,at,id,input.expectedVersion),
-        audit(this.db,context,"billing.bill_voided","bill",id,{reason},at),
+        conditionalAudit(this.db,context,"billing.bill_voided","bill",id,{reason},at),
       ]);
+      if(Number(results[0]?.meta.changes??0)!==1)stale();
     } catch(error){mapBillingError(error);}
     return this.billSummary(id);
   }
@@ -309,6 +312,11 @@ function mapTransaction(row:TransactionRow):PaymentTransaction {
 
 function audit(db:D1Database,context:RequestContext,action:string,type:string,id:CanonicalId,payload:Record<string,unknown>,at:string) {
   return new AuditRepository(db).prepareAppend(createAuditEvent(context,action,type,id,payload,undefined,at));
+}
+function conditionalAudit(db:D1Database,context:RequestContext,action:string,type:string,id:CanonicalId,payload:Record<string,unknown>,at:string) {
+  const event=createAuditEvent(context,action,type,id,payload,undefined,at);
+  return db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1")
+    .bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion);
 }
 function receipt(db:D1Database,scope:string,key:string,fingerprint:string,subjectId:CanonicalId,result:Record<string,unknown>,at:string) {
   return db.prepare("INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)")

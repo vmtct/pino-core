@@ -59,6 +59,16 @@ describe("PLT-BILLING Product Plan matrix",()=>{
     expect(updated).toMatchObject({listPriceMinor:10100000,enabled:false,cadence:3,termWeeks:24,version:plan.version+1});
     await expect(db.prepare("UPDATE product_plans SET cadence=4 WHERE id=?").bind(plan.id).run()).rejects.toThrow(/IDENTITY_IMMUTABLE/);
   });
+
+  it("rejects a concurrent Product Plan CAS loser without a false success audit",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===3&&p.termWeeks===48)!;
+    const before=await auditCount("billing.product_plan_updated",plan.id);
+    const guarded=billingWithPreCommitMutation(()=>db.prepare("UPDATE product_plans SET version=version+1 WHERE id=? AND version=?").bind(plan.id,plan.version).run());
+    await expect(guarded.updateProductPlan(context(),plan.id,{
+      listPriceMinor:plan.listPriceMinor+1000,enabled:plan.enabled,badge:plan.badge,expectedVersion:plan.version,actorUserId:actorId,
+    })).rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
+    expect(await auditCount("billing.product_plan_updated",plan.id)).toBe(before);
+  });
 });
 
 describe("PLT-BILLING atomic sale",()=>{
@@ -203,6 +213,26 @@ describe("PLT-BILLING payments, refunds and voids",()=>{
     expect(summary.bill.voidedAt!==null&&summary.transactions.some(item=>item.status==="CONFIRMED")).toBe(false);
   });
 
+  it("rejects concurrent void CAS losers without false success audits",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===48)!;
+    const transactionSale=await billing.createSale(context(),saleInput("void-transaction-cas-loser",plan.id,0,0));
+    const payment=await billing.recordTransaction(context(),transactionSale.bill.bill.id,transactionInput("void-transaction-cas-loser-payment","PAYMENT",1000000));
+    const transactionAuditBefore=await auditCount("billing.transaction_voided",payment.id);
+    const transactionGuarded=billingWithPreCommitMutation(()=>db.prepare("UPDATE payment_transactions SET status='VOID',voided_by_user_id=?,voided_at=?,void_reason=?,updated_at=?,version=version+1 WHERE id=? AND status='CONFIRMED' AND version=?")
+      .bind(actorId,clock().toISOString(),"Concurrent winner",clock().toISOString(),payment.id,payment.version).run());
+    await expect(transactionGuarded.voidTransaction(context(),payment.id,{expectedVersion:payment.version,reason:"Losing void",voidedByUserId:actorId}))
+      .rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
+    expect(await auditCount("billing.transaction_voided",payment.id)).toBe(transactionAuditBefore);
+
+    const billSale=await billing.createSale(context(),saleInput("void-bill-cas-loser",plan.id,0,0));
+    const billAuditBefore=await auditCount("billing.bill_voided",billSale.bill.bill.id);
+    const billGuarded=billingWithPreCommitMutation(()=>db.prepare("UPDATE bills SET voided_by_user_id=?,voided_at=?,void_reason=?,updated_at=?,version=version+1 WHERE id=? AND voided_at IS NULL AND version=?")
+      .bind(actorId,clock().toISOString(),"Concurrent winner",clock().toISOString(),billSale.bill.bill.id,billSale.bill.bill.version).run());
+    await expect(billGuarded.voidBill(context(),billSale.bill.bill.id,{expectedVersion:billSale.bill.bill.version,reason:"Losing void",voidedByUserId:actorId}))
+      .rejects.toMatchObject({code:ErrorCode.BillingStaleVersion});
+    expect(await auditCount("billing.bill_voided",billSale.bill.bill.id)).toBe(billAuditBefore);
+  });
+
   it("voids only unpaid Bills and preserves history",async()=>{
     const plan=(await billing.listProductPlans()).find(p=>p.cadence===4&&p.termWeeks===12)!;
     const sale=await billing.createSale(context(),saleInput("void-bill",plan.id,0,0));
@@ -251,6 +281,10 @@ function billingWithPreCommitMutation(mutate:()=>Promise<unknown>){
     },
   } as unknown as D1Database;
   return new BillingService(intercepted,clock);
+}
+async function auditCount(action:string,subjectId:string){
+  const row=await db.prepare("SELECT count(*) count FROM audit_events WHERE action=? AND subject_id=?").bind(action,subjectId).first<{count:number}>();
+  return Number(row?.count??0);
 }
 async function countWhere(table:string,column:string,value:string){
   const row=await db.prepare(`SELECT count(*) count FROM ${table} WHERE ${column}=?`).bind(value).first<{count:number}>();
