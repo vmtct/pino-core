@@ -52,7 +52,7 @@ export async function dispatchStaffOnboardingTransport(
     const body = object(request.body);
     if (registrationReviewMatch[2] === "approve") {
       if (body.pin !== undefined) invalid("Manager-supplied Staff PIN is not accepted");
-      return { status: 201, body: { data: await registration.approve(context, principal, requestId, { idempotencyKey, assignments: assignments(body.assignments) }) } };
+      return { status: 201, body: { data: await registration.approve(context, principal, requestId, { idempotencyKey, assignments: assignments(body.assignments), ...(body.existingStaffMemberId === undefined ? {} : { existingStaffMemberId: parseCanonicalId<"staff_member">(string(body.existingStaffMemberId)) }) }) } };
     }
     const reason = string(body.reason).trim();
     if (!reason) invalid("A rejection reason is required");

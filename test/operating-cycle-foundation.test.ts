@@ -94,10 +94,14 @@ describe("Operating Cycle foundation", () => {
     };
     const ambiguousRepository: OperatingCycleRepository = {
       insertTerm: () => Promise.resolve(),
+      insertTermWithAuditAndReceipt: () => Promise.resolve(),
       findTermById: () => Promise.resolve(term),
       listTermsForCenter: () => Promise.resolve([term]),
       insertTermWeek: () => Promise.resolve(),
       insertTermWeekWithAudit: () => Promise.resolve(),
+      insertTermWeekWithAuditAndReceipt: () => Promise.resolve(),
+      replayCreatedTerm: () => Promise.resolve(null),
+      replayCreatedTermWeek: () => Promise.resolve(null),
       listTermWeeks: () => Promise.resolve([week]),
       findTermWeeksForDate: () => Promise.resolve([week, { ...week, id: createCanonicalId<"term-week">() }]),
       findTermWeekContext: () => Promise.resolve({ id: week.id, centerId, startDate: week.startDate, endDate: week.endDate }),
