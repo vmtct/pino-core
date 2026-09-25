@@ -2,6 +2,7 @@ import type { RequestContext } from "./request-context";
 import { AccessService } from "../modules/access-control/application/access-service";
 import {
   normalizeStaffAccessEmail,
+  prepareExistingStaffAccessLinking,
   prepareStaffAccessProvisioning,
   staffAccessScopeResource,
   type StaffAccessAssignmentInput,
@@ -9,6 +10,7 @@ import {
 import type { AccessPrincipal } from "../modules/access-control/domain/types";
 import { prepareNewStaffPasswordCredential, prepareStaffPasswordMaterial, type PreparedStaffPasswordMaterial } from "../modules/access-control/application/staff-password-service";
 import { prepareActiveStaffMemberCommitGuard, prepareStaffRecordCreation } from "../modules/workforce/application/staff-record-creation";
+import { WorkforceStaffMemberAccessProofProvider } from "../modules/workforce/application/staff-member-access-proof-provider";
 import { createAuditEvent } from "../platform/audit/audit-factory";
 import { AuditRepository } from "../platform/audit/audit-repository";
 import { DomainError } from "../platform/errors/domain-error";
@@ -69,8 +71,8 @@ export interface StaffRegistrationApprovalResult {
   staffMemberId: CanonicalId<"staff_member">;
   userId: CanonicalId<"access_user">;
   assignmentIds: CanonicalId<"access_role_assignment">[];
-  accessState: "PROVISIONED_PASSWORD_READY";
-  authenticationMethod: "LOCAL_PASSWORD";
+  accessState: "PROVISIONED_PASSWORD_READY" | "LINKED_EXISTING_ACCESS";
+  authenticationMethod: "LOCAL_PASSWORD" | "EXISTING_ACCESS";
 }
 
 export interface StaffRegistrationRejectionResult {
@@ -245,7 +247,7 @@ export class StaffRegistrationService {
     context: RequestContext,
     principal: AccessPrincipal,
     requestId: CanonicalId<"workforce_staff_registration_request">,
-    input: { idempotencyKey: string; assignments: StaffAccessAssignmentInput[] },
+    input: { idempotencyKey: string; assignments: StaffAccessAssignmentInput[]; existingStaffMemberId?: CanonicalId<"staff_member"> },
   ): Promise<StaffRegistrationApprovalResult> {
     if (!Array.isArray(input.assignments) || input.assignments.length === 0) {
       fail(ErrorCode.WorkforceStaffAccessRoleRequired, "At least one explicit role is required", 400, "validation");
@@ -261,52 +263,91 @@ export class StaffRegistrationService {
       method: "POST",
       path: `workforce/staff-registration-requests/${requestId}/approve`,
       idempotencyKey: input.idempotencyKey,
-      body: { actorUserId: principal.userId, registrationRequestId: requestId, assignments: input.assignments },
+      body: {
+        actorUserId: principal.userId,
+        registrationRequestId: requestId,
+        assignments: input.assignments,
+        ...(input.existingStaffMemberId ? { existingStaffMemberId: input.existingStaffMemberId } : {}),
+      },
     });
     const replay = await this.findReceipt(evidence.idempotencyKeyHash);
     if (replay) return this.replayApproval(replay, evidence.requestFingerprint, principal.userId, requestId);
 
     const request = await this.pending(requestId);
-    const passwordMaterial = await this.pendingPasswordMaterial(requestId, request.email);
     const at = new Date().toISOString();
-    const staffMemberId = createCanonicalId<"staff_member">();
-    const userId = createCanonicalId<"access_user">();
     const assignmentIds = input.assignments.map(() => createCanonicalId<"access_role_assignment">());
-    const staff = prepareStaffRecordCreation(this.db, context, principal, {
-      displayLabel: request.displayLabel,
-      email: request.email,
-      ...(request.mobile ? { mobile: request.mobile } : {}),
-    }, staffMemberId, at);
-    const access = await prepareStaffAccessProvisioning(this.db, context, principal, {
-      staffMemberId,
-      email: request.email,
-      assignments: input.assignments,
-    }, { userId, assignmentIds }, at);
-    const credential = prepareNewStaffPasswordCredential(this.db, userId, passwordMaterial, at);
+    const linkingExisting = Boolean(input.existingStaffMemberId);
+    let staffMemberId: CanonicalId<"staff_member">;
+    let userId: CanonicalId<"access_user">;
+    let accessStatements: D1PreparedStatement[];
+    let setupStatements: D1PreparedStatement[];
+    let postAccessStatements: D1PreparedStatement[] = [];
+    let authenticationMethod: StaffRegistrationApprovalResult["authenticationMethod"];
+    let accessState: StaffRegistrationApprovalResult["accessState"];
+
+    if (input.existingStaffMemberId) {
+      staffMemberId = input.existingStaffMemberId;
+      const staffMemberProof = await new WorkforceStaffMemberAccessProofProvider(this.db).getProof(staffMemberId);
+      if (!staffMemberProof) fail(ErrorCode.WorkforceStaffMemberNotFound, "StaffMember not found", 404, "not_found");
+      const linked = await prepareExistingStaffAccessLinking(this.db, context, principal, {
+        staffMemberProof,
+        email: request.email,
+        assignments: input.assignments,
+      }, assignmentIds, at);
+      userId = linked.userId;
+      setupStatements = [prepareActiveStaffMemberCommitGuard(this.db, staffMemberId)];
+      accessStatements = linked.statements;
+      authenticationMethod = "EXISTING_ACCESS";
+      accessState = "LINKED_EXISTING_ACCESS";
+    } else {
+      const passwordMaterial = await this.pendingPasswordMaterial(requestId, request.email);
+      staffMemberId = createCanonicalId<"staff_member">();
+      userId = createCanonicalId<"access_user">();
+      const staff = prepareStaffRecordCreation(this.db, context, principal, {
+        displayLabel: request.displayLabel,
+        email: request.email,
+        ...(request.mobile ? { mobile: request.mobile } : {}),
+      }, staffMemberId, at);
+      const access = await prepareStaffAccessProvisioning(this.db, context, principal, {
+        staffMemberId,
+        email: request.email,
+        assignments: input.assignments,
+      }, { userId, assignmentIds }, at);
+      const credential = prepareNewStaffPasswordCredential(this.db, userId, passwordMaterial, at);
+      setupStatements = [
+        ...staff.statements,
+        prepareActiveStaffMemberCommitGuard(this.db, staffMemberId),
+      ];
+      accessStatements = access.statements;
+      postAccessStatements = [
+        credential,
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(
+          context,
+          "ACCESS_STAFF_PASSWORD_PROVISIONED",
+          "access_user",
+          userId,
+          { authenticationMethod: "LOCAL_PASSWORD", credentialVersion: 1 },
+          { type: "user", id: principal.userId },
+          at,
+        )),
+      ];
+      authenticationMethod = "LOCAL_PASSWORD";
+      accessState = "PROVISIONED_PASSWORD_READY";
+    }
     const result: StaffRegistrationApprovalResult = {
       registrationRequestId: requestId,
       status: "APPROVED",
       staffMemberId,
       userId,
       assignmentIds,
-      accessState: "PROVISIONED_PASSWORD_READY",
-      authenticationMethod: "LOCAL_PASSWORD",
+      accessState,
+      authenticationMethod,
     };
 
     const statements: D1PreparedStatement[] = [
-      ...staff.statements,
-      prepareActiveStaffMemberCommitGuard(this.db, staffMemberId),
-      ...access.statements,
-      credential,
-      new AuditRepository(this.db).prepareAppend(createAuditEvent(
-        context,
-        "ACCESS_STAFF_PASSWORD_PROVISIONED",
-        "access_user",
-        userId,
-        { authenticationMethod: "LOCAL_PASSWORD", credentialVersion: 1 },
-        { type: "user", id: principal.userId },
-        at,
-      )),
+      ...setupStatements,
+      ...accessStatements,
+      ...postAccessStatements,
       this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),
       this.db.prepare(`UPDATE workforce_staff_registration_requests SET
         status='APPROVED',pending_email_key=NULL,reviewed_at=?,reviewed_by_user_id=?,
@@ -318,7 +359,7 @@ export class StaffRegistrationService {
         "WORKFORCE_STAFF_REGISTRATION_APPROVED",
         "workforce_staff_registration_request",
         requestId,
-        { staffMemberId, userId, assignmentIds },
+        { staffMemberId, userId, assignmentIds, linkingExisting },
         { type: "user", id: principal.userId },
         at,
       )),
@@ -327,7 +368,7 @@ export class StaffRegistrationService {
         "WORKFORCE_STAFF_ONBOARDED",
         "staff_member",
         staffMemberId,
-        { commandType: "APPROVE_STAFF_REGISTRATION_WITH_ACCESS", registrationRequestId: requestId, userId, assignmentIds },
+        { commandType: linkingExisting ? "APPROVE_STAFF_REGISTRATION_LINK_EXISTING_ACCESS" : "APPROVE_STAFF_REGISTRATION_WITH_ACCESS", registrationRequestId: requestId, userId, assignmentIds },
         { type: "user", id: principal.userId },
         at,
       )),
@@ -434,9 +475,13 @@ export class StaffRegistrationService {
     this.validateReceipt(receipt, "APPROVE", fingerprint, actorUserId, requestId);
     const result = JSON.parse(receipt.result_json) as StaffRegistrationApprovalResult;
     if (result.status !== "APPROVED" || result.registrationRequestId !== requestId || !result.userId || !result.staffMemberId) receiptIntegrity();
-    if (result.authenticationMethod != "LOCAL_PASSWORD") receiptIntegrity();
-    const credential = await this.db.prepare(`SELECT 1 present FROM access_staff_password_credentials WHERE user_id=? LIMIT 1`).bind(result.userId).first<{ present: number }>();
-    if (!credential) receiptIntegrity();
+    if (result.authenticationMethod === "LOCAL_PASSWORD") {
+      const credential = await this.db.prepare(`SELECT 1 present FROM access_staff_password_credentials WHERE user_id=? LIMIT 1`).bind(result.userId).first<{ present: number }>();
+      if (!credential) receiptIntegrity();
+    } else if (result.authenticationMethod === "EXISTING_ACCESS") {
+      const linked = await this.db.prepare(`SELECT 1 present FROM access_users WHERE id=? AND staff_member_id=? LIMIT 1`).bind(result.userId, result.staffMemberId).first<{ present: number }>();
+      if (!linked) receiptIntegrity();
+    } else receiptIntegrity();
     return result;
   }
 
