@@ -33,6 +33,7 @@ A featured Wearable banner spotlights the lore owner of one signature wearable s
 - When more than one featured banner is active for a family, TOS must present the canonical choices explicitly; selection changes the target banner only and cannot fork or reset family pity/guarantee.
 - Published Wish rules are immutable snapshots. Economy changes require a new rule version and never rewrite historical draws.
 - A reveal animation follows an already-resolved Core result. TOS/TV must not add roulette-stop, pick-a-card, or other client controls that imply the learner can alter the resolved outcome.
+- The first canonical transition of one Attendance record to `PRESENT` earns exactly one Energy Seed. The Attendance ID is the earning reference, so replay or later `ABSENT -> PRESENT` restoration cannot mint a second Seed. A later correction to `ABSENT` does not claw back an already-earned Seed.
 
 ## Canonical model and existing runtime
 
@@ -48,7 +49,7 @@ Core Wish owns:
 - Wish draws, history, resonance/wardrobe effects produced by the draw engine;
 - TV reveal records and canonical presentation payloads.
 
-The current runtime is materialized by Wish migrations `0046`, `0047`, `0048`, `0049`, `0050`, `0055`, and release-phase migration `0058`, plus the `src/modules/wish` application/domain/infrastructure modules. Migration numbers are implementation ordering, not feature identity.
+The current runtime is materialized by Wish migrations `0046`, `0047`, `0048`, `0049`, `0050`, `0055`, and release-phase migration `0058`, plus the `src/modules/wish` application/domain/infrastructure modules. Migration numbers are implementation ordering, not feature identity. Attendance remains canonical in Participation; Wish only consumes the resulting canonical Attendance identity as an idempotent earning reference.
 
 ## Lifecycles
 
@@ -109,7 +110,7 @@ Founder rule, catalog, banner, release-phase lifecycle, and phase assignment mut
 
 ### F6. Policy, Configuration, and Decision Ownership
 
-`INVARIANT`: earned-only Energy Seeds for Wish v1; family-scoped pity/guarantee; exactly two `LIMITED_WARDROBE` featured slots; release role is metadata only; no pity reset on rotation; Core-resolved outcome before TV playback; immutable published snapshots.
+`INVARIANT`: earned-only Energy Seeds for Wish v1; one Seed per Attendance record that first reaches canonical `PRESENT`, with no replay remint and no retroactive claw-back; family-scoped pity/guarantee; exactly two `LIMITED_WARDROBE` featured slots; release role is metadata only; no pity reset on rotation; Core-resolved outcome before TV playback; immutable published snapshots.
 
 `POLICY`: Wish economy probabilities, pity thresholds/curve, featured rate, Perfect Memory rate, and rarity Echo values are Founder-configurable, versioned Wish-domain policy. The Wish domain owns validation, snapshot/hash semantics, and runtime interpretation; this spec does not migrate them into a generic Policy Center interpreter.
 
@@ -155,6 +156,7 @@ This inherits the already-approved BO Pinoria slot and existing TOS `/pinoria` A
 - A `LIMITED_WARDROBE` phase cannot publish with an unsupported rule, same-family overlap, or capacity other than two.
 - Published phase assignment supports slots 1 and 2 only, inherits exact phase family/window/rule, and rejects duplicate/out-of-range slots or stale/non-DRAFT banners.
 - Both active banners in one phase project the same phase key/rule state and a learner reads the same family pity/guarantee from either banner.
+- A canonical `PRESENT` Attendance earns exactly one Energy Seed atomically with settlement/correction; `ABSENT` earns none, replay cannot remint, and later correction to `ABSENT` does not claw back the Seed.
 - A draw through TOS consumes earned Energy Seed exactly once; exact replay returns the same draw and does not double-spend or advance pity twice.
 - Existing TOS `/pinoria` Activity UI can choose either ACTIVE featured banner from the same release phase through the same generic Activity execute route; selecting slot 2 resolves slot 2 while shared pity/guarantee remains one family state.
 - Retiring/replacing one featured banner does not reset learner family pity.
@@ -176,7 +178,7 @@ This inherits the already-approved BO Pinoria slot and existing TOS `/pinoria` A
 
 ## Technical Readiness
 
-Core Wish runtime, release phase 0058, Founder contracts, family-scoped persistence, TOS permissions, generic Activity execution, TV reveal projection, and Team `/bo/pinoria-wish` plus `/api/founder/**` private binding already exist. Staging evidence has proven a two-slot `LIMITED_WARDROBE` phase, shared pity before/after a live Team TOS draw, exact replay idempotency, non-mutating TV/reveal semantics, and the Release Phase BO manager serving from Team staging. The remaining authorized gap is explicit slot-1/slot-2 choice inside the existing TOS generic Activity surface, as described by runtime handoff v2.
+Core Wish runtime, release phase 0058, Founder contracts, family-scoped persistence, TOS permissions, generic Activity execution, TV reveal projection, and Team `/bo/pinoria-wish` plus `/api/founder/**` private binding already exist. Runtime handoff v2 closed explicit slot-1/slot-2 choice inside the existing TOS generic Activity surface. The next bounded E2E gap is wiring the already-canonical earned Energy Seed ledger to canonical `PRESENT` Attendance, as described by runtime handoff v3.
 
 ## Related
 
