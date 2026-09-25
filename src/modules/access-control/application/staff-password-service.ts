@@ -210,7 +210,18 @@ export class StaffPasswordService {
         WHERE id=? AND version=? AND revoked_at IS NULL AND expires_at>?`)
         .bind(at, row.id, row.version, at),
     ]);
-    if (Number(touched[0]?.meta.changes ?? 0) !== 1) sessionInvalid();
+        if (Number(touched[0]?.meta.changes ?? 0) !== 1) {
+      const current = await this.db.prepare(`SELECT
+        s.id,s.user_id,s.expires_at,s.revoked_at,s.version,
+        c.login_identifier,u.status user_status,u.staff_member_id
+        FROM access_staff_sessions s
+        JOIN access_staff_password_credentials c ON c.user_id=s.user_id
+        JOIN access_users u ON u.id=s.user_id
+        WHERE s.id=? AND s.token_hash=? AND s.authentication_method='PASSWORD'`)
+        .bind(row.id, tokenHash).first<SessionRow>();
+      if (!current || current.revoked_at || current.expires_at <= at || current.user_status !== "active") sessionInvalid();
+      return toPrincipal(current);
+    }
     return toPrincipal(row);
   }
 

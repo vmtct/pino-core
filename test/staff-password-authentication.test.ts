@@ -59,7 +59,19 @@ describe("staff local password authentication", () => {
     });
   });
 
-  it("lets an active Cloudflare-bound Staff establish local password before cutover", async () => {
+    it("allows concurrent valid session resolves without false invalidation", async () => {
+    const seeded = await seedUser("parallel.session@pino.invalid", "parallel-session-password");
+    const service = new StaffPasswordService(db, pepper, () => new Date(at));
+    const login = await service.login(context, {
+      loginIdentifier: "parallel.session@pino.invalid",
+      password: "parallel-session-password",
+    });
+
+    const principals = await Promise.all(Array.from({ length: 12 }, () => service.resolve(login.token)));
+    expect(principals).toHaveLength(12);
+    expect(principals.every((principal) => principal.userId === seeded.userId)).toBe(true);
+  });
+it("lets an active Cloudflare-bound Staff establish local password before cutover", async () => {
     const email = "transition.staff@pino.invalid";
     const staffMemberId = createCanonicalId<"staff_member">();
     const userId = createCanonicalId<"access_user">();
