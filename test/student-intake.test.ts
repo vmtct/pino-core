@@ -119,6 +119,42 @@ describe("BO Student Intake", () => {
     expect(Number((await db.prepare(`SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NULL`).bind(created.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(1);
   });
 
+  it("does not let a concurrent same-key replay authorize stale Parent retirement", async () => {
+    const created = await intake({
+      idempotencyKeyHash: "9a".repeat(32),
+      requestFingerprint: "9b".repeat(32),
+      displayName: "Concurrent Replay Student",
+      contactType: "EMAIL",
+      contactValue: "concurrent-replay@example.com",
+    });
+    const command = {
+      idempotencyKeyHash: "9c".repeat(32),
+      requestFingerprint: "9d".repeat(32),
+      studentProfileId: created.studentProfileId,
+      expectedStudentVersion: 1,
+      reason: "Concurrent neutralization",
+    };
+    const at = clock().toISOString();
+    const originalBatch = db.batch.bind(db);
+    const batchSpy = vi.spyOn(db, "batch").mockImplementationOnce(async (statements) => {
+      await db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
+        VALUES(?,1,?,?,1,0,'ACTIVE',?,NULL,?,NULL,0,NULL,?)`)
+        .bind(created.parentUserId, "c".repeat(43), "d".repeat(22), at, at, at).run();
+      const raced = await new StudentIntakeService(db, clock).voidIntake(context(), command);
+      expect(raced.parentDisposition).toBe("PRESERVED_SHARED");
+      return originalBatch(statements);
+    });
+
+    const result = await new StudentIntakeService(db, clock).voidIntake(context(), command);
+    batchSpy.mockRestore();
+
+    expect(result).toMatchObject({ studentStatus: "ARCHIVED", guardianStatus: "ENDED", parentDisposition: "PRESERVED_SHARED", retiredContactCount: 0 });
+    expect(await db.prepare(`SELECT status,version FROM parent_users WHERE id=?`).bind(created.parentUserId).first()).toMatchObject({ status: "ACTIVE", version: 1 });
+    expect(Number((await db.prepare(`SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NULL`).bind(created.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(1);
+    expect(Number((await db.prepare(`SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='identity.student_intake_voided'`).bind(created.studentProfileId).first<{count:number}>())?.count ?? 0)).toBe(1);
+    expect(Number((await db.prepare(`SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='identity.parent_user_updated'`).bind(created.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(0);
+  });
+
   it("preserves a newly-created Parent when contact ownership is no longer exact", async () => {
     const created = await intake({
       idempotencyKeyHash: "95".repeat(32),

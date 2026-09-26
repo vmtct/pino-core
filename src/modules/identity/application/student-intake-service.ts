@@ -197,11 +197,16 @@ export class StudentIntakeService {
         intake.parentUserId, intake.createdContactIdentifierId,
       ] : []),
     ];
+    const receiptId = createCanonicalId<"command_receipt">();
     const guardSql = "INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE " + guardPredicates.join(" AND ");
-    const guard = this.db.prepare(guardSql).bind(createCanonicalId<"command_receipt">(), scope, input.idempotencyKeyHash, input.requestFingerprint, input.studentProfileId, JSON.stringify(result), at, ...guardArgs);
+    const guard = this.db.prepare(guardSql).bind(receiptId, scope, input.idempotencyKeyHash, input.requestFingerprint, input.studentProfileId, JSON.stringify(result), at, ...guardArgs);
 
-    const receiptExists = "EXISTS(SELECT 1 FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=? AND request_fingerprint=?)";
-    const receiptArgs = [scope, input.idempotencyKeyHash, input.requestFingerprint];
+    // Every mutation in this batch must be authorized by the receipt row created by
+    // this exact batch. A concurrent same-key replay may create a different receipt;
+    // matching only scope/key/fingerprint would let that foreign receipt authorize
+    // stale Parent/contact mutations after our guard predicates stopped matching.
+    const receiptExists = "EXISTS(SELECT 1 FROM command_receipts WHERE id=? AND command_scope=? AND idempotency_key_hash=? AND request_fingerprint=?)";
+    const receiptArgs = [receiptId, scope, input.idempotencyKeyHash, input.requestFingerprint];
     const statements: D1PreparedStatement[] = [
       guard,
       this.db.prepare("UPDATE guardian_relationships SET status='ENDED',effective_until_exclusive=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND " + receiptExists).bind(guardianUntil, at, intake.guardianRelationshipId, guardian.version, ...receiptArgs),
