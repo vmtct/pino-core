@@ -183,6 +183,7 @@ describe("JCS-03 Subscription / Enrollment neutralization",()=>{
     const sale=await billing.createSale(context(),saleInput("jcs03-neutralize",plan.id,0,0));
     await billing.recordTransaction(context(),sale.bill.bill.id,transactionInput("jcs03-payment","PAYMENT",500000));
     const preCapacity=await enrollments.resolveRunningClassRecurringCapacity(classA.id,"2026-10-01");
+    const preCapacityB=await enrollments.resolveRunningClassRecurringCapacity(classB.id,"2026-10-01");
     const placementCommand={
       subscriptions:[{subscriptionId:sale.subscriptionId,expectedPathProgramId:pathId,expectedWeeklyCommitment:2,placements:[
         {runningClassId:classA.id,effectiveFromLocalDate:"2026-10-01"},
@@ -213,7 +214,11 @@ describe("JCS-03 Subscription / Enrollment neutralization",()=>{
     expect(neutralized.releasedEnrollmentCount).toBe(2);
     expect(neutralized.enrollments).toHaveLength(2);
     expect(neutralized.enrollments.every(item=>item.effectiveUntilExclusiveLocalDate==="2026-10-02")).toBe(true);
+    const endedRows=await db.prepare("SELECT count(*) count FROM enrollments WHERE subscription_id=? AND ended_at IS NOT NULL").bind(sale.subscriptionId).first<{count:number}>();
+    expect(Number(endedRows?.count??0)).toBe(2);
+    expect(await enrollments.resolvePlacementState(sale.subscriptionId,"2026-10-01")).toMatchObject({subscriptionLifecycle:"CANCELLED",placementState:"PENDING_PLACEMENT",effectiveEnrollmentCount:0});
     expect((await enrollments.resolveRunningClassRecurringCapacity(classA.id,"2026-10-01")).runningClass?.occupancyBefore).toBe(preCapacity.runningClass!.occupancyBefore);
+    expect((await enrollments.resolveRunningClassRecurringCapacity(classB.id,"2026-10-01")).runningClass?.occupancyBefore).toBe(preCapacityB.runningClass!.occupancyBefore);
     await expect(neutralizations.neutralize(context(),sale.subscriptionId,neutralizeInput)).resolves.toMatchObject({releasedEnrollmentCount:2});
 
     const billAfter=await billing.billSummary(sale.bill.bill.id,"2026-10-01");
