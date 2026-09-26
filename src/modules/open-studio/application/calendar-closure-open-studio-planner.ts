@@ -41,7 +41,7 @@ export class CalendarClosureOpenStudioPlanner {
     const state = snapshot(claims, listings);
     if (state.consumedOpenStudio) protectedTruth();
     const statements: D1PreparedStatement[] = [];
-    const mutationAuditIds: CanonicalId<"audit_event">[] = [];
+    let mutationAuditCount = 0;
     for (const claim of claims.filter((row) => row.status === "RESERVED")) {
       const id = parseCanonicalId<"open_studio_pass_claim">(claim.id);
       const event = createAuditEvent(context,"open_studio.pass_released","open_studio_pass_claim",id,{sessionId:input.sessionId,reason:input.reason,calendarExclusionId:input.calendarExclusionId},undefined,input.at);
@@ -49,7 +49,7 @@ export class CalendarClosureOpenStudioPlanner {
         this.db.prepare(`UPDATE open_studio_pass_claims SET status='RELEASED',released_at=?,released_actor_type='ACCESS_USER',released_actor_id=?,release_reason=? WHERE id=? AND status='RESERVED'`).bind(input.at,input.actorUserId,input.reason,id),
         conditionalOpenStudioAudit(this.db,event,`EXISTS(SELECT 1 FROM open_studio_pass_claims WHERE id=? AND status='RELEASED' AND released_actor_id=? AND release_reason=?)`,[id,input.actorUserId,input.reason]),
       );
-      mutationAuditIds.push(event.id);
+      mutationAuditCount++;
     }
     for (const listing of listings) {
       const id = parseCanonicalId<"open_studio_listing">(listing.id);
@@ -58,10 +58,10 @@ export class CalendarClosureOpenStudioPlanner {
         this.db.prepare(`UPDATE open_studio_listings SET status='CANCELLED',cancelled_at=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status IN ('DRAFT','PUBLISHED')`).bind(input.at,input.at,id,listing.version),
         conditionalOpenStudioAudit(this.db,event,`EXISTS(SELECT 1 FROM open_studio_listings WHERE id=? AND status='CANCELLED' AND version=?)`,[id,listing.version+1]),
       );
-      mutationAuditIds.push(event.id);
+      mutationAuditCount++;
     }
     const guard = createAuditEvent(context,"open_studio.calendar_closure_reconciled","session",input.sessionId,{reason:input.reason,calendarExclusionId:input.calendarExclusionId,claimsReleased:state.openStudioClaimsToRelease,listingsCancelled:state.openStudioListingsToCancel},undefined,input.at);
-    statements.push(guardedSummary(this.db,guard,input.sessionId,mutationAuditIds));
+    statements.push(guardedSummary(this.db,guard,input.sessionId,mutationAuditCount));
     return {...state,statements,guardAuditId:guard.id};
   }
 
@@ -83,15 +83,17 @@ function conditionalOpenStudioAudit(db:D1Database,event:AuditEvent,predicate:str
   return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,...args);
 }
 
-function guardedSummary(db: D1Database,event: AuditEvent,sessionId: SessionId,mutationAuditIds:CanonicalId<"audit_event">[]): D1PreparedStatement {
-  const auditGuard=mutationAuditIds.length?` AND (SELECT count(*) FROM audit_events WHERE id IN (${mutationAuditIds.map(()=>"?").join(",")}))=?`:"";
+function guardedSummary(db: D1Database,event: AuditEvent,sessionId: SessionId,mutationAuditCount:number): D1PreparedStatement {
   return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
     SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE
       NOT EXISTS(SELECT 1 FROM open_studio_pass_claims c JOIN open_studio_listings l ON l.id=c.open_studio_listing_id WHERE l.session_id=? AND c.status IN ('RESERVED','CONSUMED'))
-      AND NOT EXISTS(SELECT 1 FROM open_studio_listings WHERE session_id=? AND status IN ('DRAFT','PUBLISHED'))${auditGuard}`).bind(
+      AND NOT EXISTS(SELECT 1 FROM open_studio_listings WHERE session_id=? AND status IN ('DRAFT','PUBLISHED'))
+      AND (SELECT count(*) FROM audit_events WHERE request_id=? AND (
+        (action='open_studio.pass_released' AND subject_type='open_studio_pass_claim' AND subject_id IN (SELECT c.id FROM open_studio_pass_claims c JOIN open_studio_listings l ON l.id=c.open_studio_listing_id WHERE l.session_id=? AND c.status='RELEASED'))
+        OR (action='open_studio.listing_cancelled' AND subject_type='open_studio_listing' AND subject_id IN (SELECT id FROM open_studio_listings WHERE session_id=? AND status='CANCELLED'))
+      ))=?`).bind(
     event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,
-    sessionId,sessionId,
-    ...(mutationAuditIds.length?[...mutationAuditIds,mutationAuditIds.length]:[]),
+    sessionId,sessionId,event.requestId,sessionId,sessionId,mutationAuditCount,
   );
 }
 function tooMany(): never { throw new DomainError({code:ErrorCode.OpenStudioClaimSettlementConflict,message:"Calendar closure Open Studio reconciliation exceeds the bounded limit",category:"conflict",httpStatus:409}); }

@@ -69,6 +69,18 @@ describe("A2 typed materialization Policy",()=>{
 describe("Calendar closure E2E reconciliation",()=>{
   it("previews and atomically publishes a future HOUSE closure, cancelling materialized Session without resurrecting it on archive",async()=>{const f=await fixture("closure-e2e"),made=await sessions.materializeRecurring(context(),materializeInput(f,"2030-09-04","0","f"));if(!made.session)throw new Error("missing session");const svc=new CalendarExclusionService(db,()=>new Date("2029-12-01T00:00:00.000Z")),scope={type:"HOUSE" as const,pathProgramId:null,runningClassId:null},preview=await svc.preview({centerId:f.centerId,scope,startsOnLocalDate:"2030-09-04",endsBeforeLocalDate:"2030-09-05"},"2029-12-01T00:00:00.000Z");expect(preview).toMatchObject({affectedRunningClasses:1,futureScheduledSessions:1,sessionsToCancel:1,sessionsWithParticipation:0});const first=await svc.publish(context(),{centerId:f.centerId,scope,startsOnLocalDate:"2030-09-04",endsBeforeLocalDate:"2030-09-05",reason:"PUBLIC_HOLIDAY",createdByUserId:f.userId,idempotencyKeyHash:"c".repeat(64),requestFingerprint:"d".repeat(64)});expect(first.impact).toMatchObject({futureScheduledSessions:1,sessionsToCancel:1});const cancelled=await sessions.get(made.session.id);expect(cancelled?.status).toBe("CANCELLED");expect(cancelled?.cancellationReason).toContain("CALENDAR_EXCLUSION:"+first.exclusion.id+":PUBLIC_HOLIDAY");expect((await svc.list({centerId:f.centerId,status:"ACTIVE"})).map(x=>x.id)).toContain(first.exclusion.id);const replay=await svc.publish(context(),{centerId:f.centerId,scope,startsOnLocalDate:"2030-09-04",endsBeforeLocalDate:"2030-09-05",reason:"PUBLIC_HOLIDAY",createdByUserId:f.userId,idempotencyKeyHash:"c".repeat(64),requestFingerprint:"d".repeat(64)});expect(replay.exclusion.id).toBe(first.exclusion.id);await svc.archive(context(),first.exclusion.id,{expectedVersion:1,archivedByUserId:f.userId,archiveReason:"Calendar corrected"});expect(await sessions.get(made.session.id)).toMatchObject({status:"CANCELLED"});expect((await db.prepare("SELECT count(*) count FROM calendar_exclusions WHERE center_id=?").bind(f.centerId).first<{count:number}>())?.count).toBe(1);});
 
+  it("publishes a 44-Session HOUSE closure without exceeding bounded D1 guard parameters",async()=>{
+    const f=await fixture("closure-44-sessions"),at="2030-01-01T00:00:00.000Z",scope={type:"HOUSE" as const,pathProgramId:null,runningClassId:null};
+    const dates=Array.from({length:44},(_,index)=>{const date=new Date("2031-01-01T00:00:00.000Z");date.setUTCDate(date.getUTCDate()+index);return date.toISOString().slice(0,10);});
+    for(const date of dates)await standalone(f,date);
+    const end=new Date(dates.at(-1)!+"T00:00:00.000Z");end.setUTCDate(end.getUTCDate()+1);
+    const svc=new CalendarExclusionService(db,()=>new Date(at));
+    const result=await svc.publish(context(),{centerId:f.centerId,scope,startsOnLocalDate:dates[0]!,endsBeforeLocalDate:end.toISOString().slice(0,10),reason:"HOUSE_CLOSURE",createdByUserId:f.userId,idempotencyKeyHash:"7".repeat(64),requestFingerprint:"8".repeat(64)});
+    expect(result.impact).toMatchObject({futureScheduledSessions:44,sessionsToCancel:44});
+    const cancelled=await db.prepare("SELECT count(*) count FROM sessions WHERE center_id=? AND status='CANCELLED' AND cancellation_reason LIKE 'CALENDAR_EXCLUSION:%'").bind(f.centerId).first<{count:number}>();
+    expect(Number(cancelled?.count)).toBe(44);
+  },15000);
+
   it("rolls back a closure when a matching Session materializes after preflight, then converges on retry",async()=>{
     const f=await fixture("closure-materialization-race"),at="2029-12-01T00:00:00.000Z",scope={type:"HOUSE" as const,pathProgramId:null,runningClassId:null};
     let racedSessionId:SessionId|null=null;

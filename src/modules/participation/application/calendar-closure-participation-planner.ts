@@ -51,7 +51,7 @@ export class CalendarClosureParticipationPlanner {
     ]);
     const hasParticipation = Boolean(participation);
     const statements: D1PreparedStatement[] = [];
-    const mutationAuditIds: CanonicalId<"audit_event">[] = [];
+    let mutationAuditCount = 0;
     for (const row of registrations) {
       const id = parseCanonicalId<"registration">(row.id);
       const event = participationAudit(context, "participation.registration_cancelled", "registration", id, {
@@ -63,7 +63,7 @@ export class CalendarClosureParticipationPlanner {
         this.db.prepare(`UPDATE registrations SET status='CANCELLED',cancelled_at=?,cancelled_by_user_id=?,cancellation_reason=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status IN ('SUBMITTED','CONFIRMED')`).bind(input.at, input.actorUserId, input.reason, input.at, id, row.version),
         conditionalAudit(this.db, event, "registrations", id, row.version + 1),
       );
-      mutationAuditIds.push(event.id);
+      mutationAuditCount++;
     }
     for (const row of bookings) {
       const id = parseCanonicalId<"booking">(row.id);
@@ -76,7 +76,7 @@ export class CalendarClosureParticipationPlanner {
         this.db.prepare(`UPDATE bookings SET status='CANCELLED',cancelled_at=?,cancelled_by_user_id=?,cancellation_reason=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status IN ('REQUESTED','CONFIRMED')`).bind(input.at, input.actorUserId, input.reason, input.at, id, row.version),
         conditionalAudit(this.db, event, "bookings", id, row.version + 1),
       );
-      mutationAuditIds.push(event.id);
+      mutationAuditCount++;
     }
     const guard = participationAudit(context, "participation.calendar_closure_reconciled", "session", input.sessionId, {
       reason: input.reason,
@@ -84,7 +84,7 @@ export class CalendarClosureParticipationPlanner {
       registrationsCancelled: registrations.length,
       bookingsCancelled: bookings.length,
     }, input.at);
-    statements.push(guardedSummary(this.db, guard, input.sessionId, mutationAuditIds));
+    statements.push(guardedSummary(this.db, guard, input.sessionId, mutationAuditCount));
     return {
       hasParticipation,
       registrationsToCancel: registrations.length,
@@ -107,16 +107,18 @@ export class CalendarClosureParticipationPlanner {
   }
 }
 
-function guardedSummary(db: D1Database, event: AuditEvent, sessionId: SessionId, mutationAuditIds: CanonicalId<"audit_event">[]): D1PreparedStatement {
-  const auditGuard = mutationAuditIds.length ? ` AND (SELECT count(*) FROM audit_events WHERE id IN (${mutationAuditIds.map(() => "?").join(",")}))=?` : "";
+function guardedSummary(db: D1Database, event: AuditEvent, sessionId: SessionId, mutationAuditCount: number): D1PreparedStatement {
   return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
     SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE
       NOT EXISTS(SELECT 1 FROM session_participations WHERE session_id=?)
       AND NOT EXISTS(SELECT 1 FROM registrations WHERE session_id=? AND status IN ('SUBMITTED','CONFIRMED'))
-      AND NOT EXISTS(SELECT 1 FROM bookings WHERE session_id=? AND status IN ('REQUESTED','CONFIRMED'))${auditGuard}`).bind(
+      AND NOT EXISTS(SELECT 1 FROM bookings WHERE session_id=? AND status IN ('REQUESTED','CONFIRMED'))
+      AND (SELECT count(*) FROM audit_events WHERE request_id=? AND (
+        (action='participation.registration_cancelled' AND subject_type='registration' AND subject_id IN (SELECT id FROM registrations WHERE session_id=? AND status='CANCELLED'))
+        OR (action='participation.booking_cancelled' AND subject_type='booking' AND subject_id IN (SELECT id FROM bookings WHERE session_id=? AND status='CANCELLED'))
+      ))=?`).bind(
     event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,
-    sessionId,sessionId,sessionId,
-    ...(mutationAuditIds.length ? [...mutationAuditIds, mutationAuditIds.length] : []),
+    sessionId,sessionId,sessionId,event.requestId,sessionId,sessionId,mutationAuditCount,
   );
 }
 
