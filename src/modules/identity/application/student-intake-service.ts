@@ -6,7 +6,7 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import { normalizeParentContact, parentDisplayName, type ParentContactIdentifierType } from "../domain/parent-user";
 import { studentDisplayName, validateBirthProfile, type StudentBirthPrecision } from "../domain/student-profile";
-import { canonicalEffectiveInstant, identityAudit, mapIdentityError } from "./identity-support";
+import { canonicalEffectiveInstant, conditionalIdentityAudit, identityAudit, mapIdentityError } from "./identity-support";
 
 export interface StudentIntakeReplay { idempotencyKeyHash: string; requestFingerprint: string }
 export interface CreateStudentIntakeInput extends StudentIntakeReplay {
@@ -25,11 +25,29 @@ export interface StudentIntakeResult {
   studentProfileId: CanonicalId<"student_profile">;
   parentUserId: CanonicalId<"parent_user">;
   guardianRelationshipId: CanonicalId<"guardian_relationship">;
+  createdContactIdentifierId: CanonicalId<"parent_contact_identifier"> | null;
   parentReused: boolean;
+}
+export interface VoidStudentIntakeInput extends StudentIntakeReplay {
+  studentProfileId: CanonicalId<"student_profile">;
+  expectedStudentVersion: number;
+  reason: string;
+}
+export interface VoidStudentIntakeResult {
+  studentProfileId: CanonicalId<"student_profile">;
+  studentStatus: "ARCHIVED";
+  guardianRelationshipId: CanonicalId<"guardian_relationship">;
+  guardianStatus: "ENDED";
+  parentUserId: CanonicalId<"parent_user">;
+  parentDisposition: "REUSED_UNCHANGED" | "PRESERVED_SHARED" | "ARCHIVED";
+  retiredContactCount: number;
 }
 
 interface ParentRow { id: string; status: string }
 interface ReceiptRow { request_fingerprint: string; result_json: string }
+interface StudentStateRow { status: string; version: number }
+interface GuardianStateRow { student_id: string; parent_user_id: string; status: string; effective_from: string; version: number }
+interface ParentStateRow { status: string; version: number }
 
 export class StudentIntakeService {
   constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date()) {}
@@ -60,9 +78,10 @@ export class StudentIntakeService {
     const studentProfileId = createCanonicalId<"student_profile">();
     const guardianRelationshipId = createCanonicalId<"guardian_relationship">();
     const statements: D1PreparedStatement[] = [];
+    const createdContactIdentifierId = existingParent ? null : createCanonicalId<"parent_contact_identifier">();
 
     if (!existingParent) {
-      const contactId = createCanonicalId<"parent_contact_identifier">();
+      const contactId = createdContactIdentifierId!;
       statements.push(
         this.db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(parentUserId, guardianDisplayName, at, at),
         this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,1,NULL,?,NULL)`).bind(contactId, parentUserId, input.contactType, normalizedContact, at),
@@ -76,7 +95,7 @@ export class StudentIntakeService {
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.student_created", "student_profile", studentProfileId, { birthPrecision: birth.birthPrecision, sourceRegistrationId: null, source: "BO_STUDENT_INTAKE" }, at)),
       this.db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,(SELECT p.id FROM parent_users p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL LIMIT 1),?,1,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(guardianRelationshipId, studentProfileId, parentUserId, input.contactType, normalizedContact, input.relationshipType, effectiveFrom, at, at),
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.guardian_relationship_created", "guardian_relationship", guardianRelationshipId, { studentId: studentProfileId, parentUserId, relationshipType: input.relationshipType, isPrimaryGuardian: true, effectiveFrom, sourceRegistrationId: null }, at)),
-      receipt(this.db, scope, input, studentProfileId, { studentProfileId, parentUserId, guardianRelationshipId, parentReused: Boolean(existingParent) }, at),
+      receipt(this.db, scope, input, studentProfileId, { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, parentReused: Boolean(existingParent) }, at),
     );
 
     try {
@@ -86,7 +105,187 @@ export class StudentIntakeService {
       if (raced) return raced;
       mapStudentIntakeError(error);
     }
-    return { studentProfileId, parentUserId, guardianRelationshipId, parentReused: Boolean(existingParent) };
+    return { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, parentReused: Boolean(existingParent) };
+  }
+
+
+  async voidIntake(context: RequestContext, input: VoidStudentIntakeInput): Promise<VoidStudentIntakeResult> {
+    const scope = "identity.student_intake.void";
+    const replayed = await this.replayVoid(scope, input);
+    if (replayed) return replayed;
+    if (!Number.isSafeInteger(input.expectedStudentVersion) || input.expectedStudentVersion < 1 || !input.reason.trim()) {
+      throw new DomainError({ code: ErrorCode.InvalidInput, message: "Student intake void input is invalid", category: "validation", httpStatus: 400 });
+    }
+
+    const intake = await this.createdIntake(input.studentProfileId);
+    if (!intake) intakeVoidConflict("Student was not created by BO Student Intake");
+    const student = await this.db.prepare("SELECT status,version FROM student_profiles WHERE id=?").bind(input.studentProfileId).first<StudentStateRow>();
+    if (!student || student.status !== "ACTIVE" || student.version !== input.expectedStudentVersion) intakeVoidConflict("Student intake is no longer voidable");
+
+    const guardian = await this.db.prepare("SELECT student_id,parent_user_id,status,effective_from,version FROM guardian_relationships WHERE id=?").bind(intake.guardianRelationshipId).first<GuardianStateRow>();
+    if (!guardian || guardian.student_id !== input.studentProfileId || guardian.parent_user_id !== intake.parentUserId || guardian.status !== "ACTIVE") intakeVoidConflict("Student intake Guardian relationship is no longer voidable");
+
+    const parent = await this.db.prepare("SELECT status,version FROM parent_users WHERE id=?").bind(intake.parentUserId).first<ParentStateRow>();
+    if (!parent || parent.status !== "ACTIVE") intakeVoidConflict("Student intake Parent is no longer active");
+
+    const at = this.clock().toISOString();
+    const [activeSubscriptions, openVisits, activeManualGrants, otherActiveGuardians, activeParentDependencies, totalParentContacts, createdContactActive] = await Promise.all([
+      this.count("SELECT count(*) count FROM subscriptions WHERE student_profile_id=? AND lifecycle IN ('DRAFT','ACTIVE')", input.studentProfileId),
+      this.count("SELECT count(*) count FROM student_visits WHERE student_profile_id=? AND checked_out_at IS NULL", input.studentProfileId),
+      this.count("SELECT count(*) count FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=? AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=g.student_profile_id AND r.variant_id=g.variant_id)", input.studentProfileId),
+      this.count("SELECT count(*) count FROM guardian_relationships WHERE parent_user_id=? AND status='ACTIVE' AND id<>?", intake.parentUserId, intake.guardianRelationshipId),
+      this.activeParentDependencies(intake.parentUserId, at),
+      this.count("SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=?", intake.parentUserId),
+      intake.createdContactIdentifierId
+        ? this.count("SELECT count(*) count FROM parent_contact_identifiers WHERE id=? AND parent_user_id=? AND retired_at IS NULL", intake.createdContactIdentifierId, intake.parentUserId)
+        : Promise.resolve(0),
+    ]);
+    if (activeSubscriptions || openVisits || activeManualGrants) intakeVoidConflict("Student intake has active operational dependencies");
+
+    const archiveParent = !intake.parentReused
+      && intake.createdContactIdentifierId !== null
+      && otherActiveGuardians === 0
+      && activeParentDependencies === 0
+      && totalParentContacts === 1
+      && createdContactActive === 1;
+    const contacts = archiveParent ? [{ id: intake.createdContactIdentifierId! }] : [];
+    const parentDisposition: VoidStudentIntakeResult["parentDisposition"] = intake.parentReused
+      ? "REUSED_UNCHANGED"
+      : archiveParent ? "ARCHIVED" : "PRESERVED_SHARED";
+    const result: VoidStudentIntakeResult = {
+      studentProfileId: input.studentProfileId,
+      studentStatus: "ARCHIVED",
+      guardianRelationshipId: intake.guardianRelationshipId,
+      guardianStatus: "ENDED",
+      parentUserId: intake.parentUserId,
+      parentDisposition,
+      retiredContactCount: contacts.length,
+    };
+
+    const guardianUntil = new Date(Math.max(Date.parse(at), Date.parse(guardian.effective_from) + 1)).toISOString();
+    const guardPredicates = [
+      "EXISTS(SELECT 1 FROM student_profiles WHERE id=? AND status='ACTIVE' AND version=?)",
+      "EXISTS(SELECT 1 FROM guardian_relationships WHERE id=? AND student_id=? AND parent_user_id=? AND status='ACTIVE' AND version=?)",
+      "NOT EXISTS(SELECT 1 FROM subscriptions WHERE student_profile_id=? AND lifecycle IN ('DRAFT','ACTIVE'))",
+      "NOT EXISTS(SELECT 1 FROM student_visits WHERE student_profile_id=? AND checked_out_at IS NULL)",
+      "NOT EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=? AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=g.student_profile_id AND r.variant_id=g.variant_id))",
+      ...(archiveParent ? [
+        "EXISTS(SELECT 1 FROM parent_users WHERE id=? AND status='ACTIVE' AND version=?)",
+        "NOT EXISTS(SELECT 1 FROM guardian_relationships WHERE parent_user_id=? AND status='ACTIVE' AND id<>?)",
+        "NOT EXISTS(SELECT 1 FROM parent_auth_challenges WHERE parent_user_id=? AND consumed_at IS NULL AND cancelled_at IS NULL AND expires_at>?)",
+        "NOT EXISTS(SELECT 1 FROM parent_auth_sessions WHERE parent_user_id=? AND revoked_at IS NULL AND expires_at>?)",
+        "NOT EXISTS(SELECT 1 FROM parent_pin_credentials WHERE parent_user_id=? AND status='ACTIVE' AND (expires_at IS NULL OR expires_at>?))",
+        "NOT EXISTS(SELECT 1 FROM parent_pin_change_sessions WHERE parent_user_id=? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at>?)",
+        "NOT EXISTS(SELECT 1 FROM piner_handoffs WHERE parent_user_id=? AND redeemed_at IS NULL AND expires_at>?)",
+        "EXISTS(SELECT 1 FROM parent_contact_identifiers WHERE id=? AND parent_user_id=? AND retired_at IS NULL)",
+        "NOT EXISTS(SELECT 1 FROM parent_contact_identifiers WHERE parent_user_id=? AND id<>?)",
+      ] : []),
+    ];
+    const guardArgs: unknown[] = [
+      input.studentProfileId, input.expectedStudentVersion,
+      intake.guardianRelationshipId, input.studentProfileId, intake.parentUserId, guardian.version,
+      input.studentProfileId, input.studentProfileId, input.studentProfileId,
+      ...(archiveParent ? [
+        intake.parentUserId, parent.version,
+        intake.parentUserId, intake.guardianRelationshipId,
+        intake.parentUserId, at,
+        intake.parentUserId, at,
+        intake.parentUserId, at,
+        intake.parentUserId, at,
+        intake.parentUserId, at,
+        intake.createdContactIdentifierId, intake.parentUserId,
+        intake.parentUserId, intake.createdContactIdentifierId,
+      ] : []),
+    ];
+    const receiptId = createCanonicalId<"command_receipt">();
+    const guardSql = "INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE " + guardPredicates.join(" AND ");
+    const guard = this.db.prepare(guardSql).bind(receiptId, scope, input.idempotencyKeyHash, input.requestFingerprint, input.studentProfileId, JSON.stringify(result), at, ...guardArgs);
+
+    // Every mutation in this batch must be authorized by the receipt row created by
+    // this exact batch. A concurrent same-key replay may create a different receipt;
+    // matching only scope/key/fingerprint would let that foreign receipt authorize
+    // stale Parent/contact mutations after our guard predicates stopped matching.
+    const receiptExists = "EXISTS(SELECT 1 FROM command_receipts WHERE id=? AND command_scope=? AND idempotency_key_hash=? AND request_fingerprint=?)";
+    const receiptArgs = [receiptId, scope, input.idempotencyKeyHash, input.requestFingerprint];
+    const statements: D1PreparedStatement[] = [
+      guard,
+      this.db.prepare("UPDATE guardian_relationships SET status='ENDED',effective_until_exclusive=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND " + receiptExists).bind(guardianUntil, at, intake.guardianRelationshipId, guardian.version, ...receiptArgs),
+      this.db.prepare("UPDATE student_profiles SET status='ARCHIVED',updated_at=?,version=version+1 WHERE id=? AND version=? AND " + receiptExists).bind(at, input.studentProfileId, input.expectedStudentVersion, ...receiptArgs),
+    ];
+    if (archiveParent) {
+      statements.push(
+        this.db.prepare("UPDATE parent_contact_identifiers SET retired_at=?,is_primary=0 WHERE id=? AND parent_user_id=? AND retired_at IS NULL AND " + receiptExists).bind(at, intake.createdContactIdentifierId, intake.parentUserId, ...receiptArgs),
+        this.db.prepare("UPDATE parent_users SET status='ARCHIVED',updated_at=?,version=version+1 WHERE id=? AND version=? AND " + receiptExists).bind(at, intake.parentUserId, parent.version, ...receiptArgs),
+      );
+    }
+
+    const studentAudit = identityAudit(context, "identity.student_updated", "student_profile", input.studentProfileId, { changedFields: ["status"], beforeStatus: "ACTIVE", afterStatus: "ARCHIVED", reason: input.reason.trim() }, at);
+    const guardianAudit = identityAudit(context, "identity.guardian_relationship_ended", "guardian_relationship", intake.guardianRelationshipId, { studentId: input.studentProfileId, parentUserId: intake.parentUserId, effectiveUntilExclusive: guardianUntil, reason: input.reason.trim() }, at);
+    const aggregateAudit = identityAudit(context, "identity.student_intake_voided", "student_profile", input.studentProfileId, { reason: input.reason.trim(), guardianRelationshipId: intake.guardianRelationshipId, parentUserId: intake.parentUserId, parentDisposition, retiredContactCount: contacts.length }, at);
+    statements.push(
+      conditionalIdentityAudit(this.db, studentAudit, receiptExists, receiptArgs),
+      conditionalIdentityAudit(this.db, guardianAudit, receiptExists, receiptArgs),
+      conditionalIdentityAudit(this.db, aggregateAudit, receiptExists, receiptArgs),
+    );
+    if (archiveParent) {
+      for (const contact of contacts) {
+        const contactAudit = identityAudit(context, "identity.parent_contact_identifier_retired", "parent_contact_identifier", parseCanonicalId<"parent_contact_identifier">(contact.id), { parentUserId: intake.parentUserId, reason: input.reason.trim() }, at);
+        statements.push(conditionalIdentityAudit(this.db, contactAudit, receiptExists, receiptArgs));
+      }
+      const parentAudit = identityAudit(context, "identity.parent_user_updated", "parent_user", intake.parentUserId, { beforeStatus: "ACTIVE", afterStatus: "ARCHIVED", reason: input.reason.trim() }, at);
+      statements.push(conditionalIdentityAudit(this.db, parentAudit, receiptExists, receiptArgs));
+    }
+
+    try {
+      await new D1AtomicWriter(this.db).commit(statements);
+    } catch (error) {
+      const raced = await this.replayVoid(scope, input);
+      if (raced) return raced;
+      mapStudentIntakeError(error);
+    }
+    const committed = await this.replayVoid(scope, input);
+    if (!committed) intakeVoidConflict("Student intake changed while void was being committed");
+    return committed;
+  }
+
+  private async createdIntake(studentProfileId: CanonicalId<"student_profile">): Promise<StudentIntakeResult | null> {
+    const row = await this.db.prepare("SELECT result_json FROM command_receipts WHERE command_scope='identity.student_intake.create' AND subject_id=? ORDER BY completed_at DESC LIMIT 1").bind(studentProfileId).first<{ result_json: string }>();
+    if (!row) return null;
+    const value = JSON.parse(row.result_json) as Record<string, unknown>;
+    if (String(value.studentProfileId) !== studentProfileId) return null;
+    return {
+      studentProfileId,
+      parentUserId: parseCanonicalId<"parent_user">(String(value.parentUserId)),
+      guardianRelationshipId: parseCanonicalId<"guardian_relationship">(String(value.guardianRelationshipId)),
+      createdContactIdentifierId: typeof value.createdContactIdentifierId === "string" ? parseCanonicalId<"parent_contact_identifier">(value.createdContactIdentifierId) : null,
+      parentReused: value.parentReused === true,
+    };
+  }
+
+  private async replayVoid(scope: string, input: VoidStudentIntakeInput): Promise<VoidStudentIntakeResult | null> {
+    const row = await this.db.prepare("SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=? LIMIT 1").bind(scope, input.idempotencyKeyHash).first<ReceiptRow>();
+    if (!row) return null;
+    if (row.request_fingerprint !== input.requestFingerprint) {
+      throw new DomainError({ code: ErrorCode.Conflict, message: "Idempotency key was reused with different Student intake void input", category: "conflict", httpStatus: 409 });
+    }
+    return JSON.parse(row.result_json) as VoidStudentIntakeResult;
+  }
+
+  private async activeParentDependencies(parentUserId: CanonicalId<"parent_user">, at: string): Promise<number> {
+    const row = await this.db.prepare(`SELECT
+      (EXISTS(SELECT 1 FROM parent_auth_challenges WHERE parent_user_id=? AND consumed_at IS NULL AND cancelled_at IS NULL AND expires_at>?)) +
+      (EXISTS(SELECT 1 FROM parent_auth_sessions WHERE parent_user_id=? AND revoked_at IS NULL AND expires_at>?)) +
+      (EXISTS(SELECT 1 FROM parent_pin_credentials WHERE parent_user_id=? AND status='ACTIVE' AND (expires_at IS NULL OR expires_at>?))) +
+      (EXISTS(SELECT 1 FROM parent_pin_change_sessions WHERE parent_user_id=? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at>?)) +
+      (EXISTS(SELECT 1 FROM piner_handoffs WHERE parent_user_id=? AND redeemed_at IS NULL AND expires_at>?)) count`)
+      .bind(parentUserId, at, parentUserId, at, parentUserId, at, parentUserId, at, parentUserId, at)
+      .first<{ count: number }>();
+    return Number(row?.count ?? 0);
+  }
+
+  private async count(sql: string, ...args: unknown[]): Promise<number> {
+    const row = await this.db.prepare(sql).bind(...args).first<{ count: number }>();
+    return Number(row?.count ?? 0);
   }
 
   private async replay(scope: string, input: StudentIntakeReplay): Promise<StudentIntakeResult | null> {
@@ -100,9 +299,14 @@ export class StudentIntakeService {
       studentProfileId: parseCanonicalId<"student_profile">(String(value.studentProfileId)),
       parentUserId: parseCanonicalId<"parent_user">(String(value.parentUserId)),
       guardianRelationshipId: parseCanonicalId<"guardian_relationship">(String(value.guardianRelationshipId)),
+      createdContactIdentifierId: typeof value.createdContactIdentifierId === "string" ? parseCanonicalId<"parent_contact_identifier">(value.createdContactIdentifierId) : null,
       parentReused: value.parentReused === true,
     };
   }
+}
+
+function intakeVoidConflict(message: string): never {
+  throw new DomainError({ code: ErrorCode.Conflict, message, category: "conflict", httpStatus: 409 });
 }
 
 function mapStudentIntakeError(error: unknown): never {

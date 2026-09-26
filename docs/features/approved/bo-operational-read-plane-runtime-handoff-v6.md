@@ -14,6 +14,8 @@ supplement: docs/features/approved/bo-operational-read-plane-school-student-inta
 
 # BO School Student Intake F5 Runtime Handoff v6
 
+> Superseded for lifecycle neutralization by bo-operational-read-plane-runtime-handoff-v7.md. v6 remains the historical create-only F5 handoff.
+
 ## Purpose
 
 Authorize only the BO adapter and canonical Identity command needed for Student Intake. Identity remains authoritative for Student, Parent contact, Guardian relationship, transaction, audit and replay semantics.
