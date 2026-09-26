@@ -13,7 +13,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
 ];
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>90)throw new Error(`Unsupported canonical ledger head: ${head}`);
+  if(!Number.isInteger(head)||head<1||head>91)throw new Error(`Unsupported canonical ledger head: ${head}`);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const n=Number(name.slice(0,4)); if(n<1||n>head)continue;
@@ -30,6 +30,7 @@ export function canonicalLedgerPrefix(files,head){
   if(head>=88&&out[87]?.name!==TARGET_FILENAME)throw new Error(`Canonical 0088 migration drift: expected ${TARGET_FILENAME}, got ${out[87]?.name??'missing'}.`);
   if(head>=89&&out[88]?.name!=='0089_tc_production_synthetic_registry.sql')throw new Error('Canonical 0089 migration drift.');
   if(head>=90&&out[89]?.name!=='0090_membership_contractual_end.sql')throw new Error('Canonical 0090 migration drift.');
+  if(head>=91&&out[90]?.name!=='0091_product_plan_billing.sql')throw new Error('Canonical 0091 migration drift.');
   return out;
 }
 export function validateCanonicalTargetSet(files){
@@ -60,7 +61,8 @@ function mismatch(applied,expected){
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90);
+  const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91);
+  if(!mismatch(applied,e91))return{state:'ALREADY_COMPLETE',head:'0091'};
   if(!mismatch(applied,e90))return{state:'ALREADY_COMPLETE',head:'0090'};
   if(!mismatch(applied,e89))return{state:'ALREADY_COMPLETE',head:'0089'};
   if(!mismatch(applied,e88))return{state:'ALREADY_COMPLETE',head:'0088'};

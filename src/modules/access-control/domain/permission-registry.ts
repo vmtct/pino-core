@@ -93,6 +93,8 @@ export const PERMISSION_REGISTRY = [
   permission("student.profile.manage", "student", "Manage student identity", "Create canonical Student identity with Parent contact and Guardian relationship from the private BO intake surface.", "mutation", "BO", GLOBAL_ONLY),
   permission("membership.subscription.view", "membership", "View subscriptions", "View subscription, service-unit, pause, grace, and specialty entitlement state.", "read", "BO", ALL_SCOPES),
   permission("membership.subscription.manage", "membership", "Manage subscriptions", "Manage subscription commercial state, service units, pauses, grace, and specialty entitlements.", "mutation", "BO", ALL_SCOPES),
+  permission("billing.view", "billing", "View billing", "View Product Plan pricing, Bills, Bill Items, payment state, and payment/refund history.", "read", "BO", ALL_SCOPES),
+  permission("billing.manage", "billing", "Manage billing", "Configure Product Plans, create commercial sales, record or void payments/refunds, and void unpaid Bills.", "mutation", "BO", ALL_SCOPES),
   permission("student.content_preview.manage", "student", "Manage content preview", "Assign, replace, convert, or expire a Student's targeted member-content preview.", "mutation", "BOTH", ALL_SCOPES),
   permission("catalog.learning.view", "catalog", "View learning catalog", "View shared Learning Syllabus catalog metadata and version history within canonical curriculum-owner scope.", "read", "BO", LEARNING_CATALOG_SCOPES),
   permission("catalog.learning.manage", "catalog", "Manage learning catalog", "Manage Path, Specialty, Syllabus, and Piano learning catalog within canonical scope.", "mutation", "BO", CATALOG_SCOPES),

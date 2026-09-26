@@ -10,7 +10,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
 ];
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>90)throw new Error('Unsupported canonical ledger head: '+head);
+  if(!Number.isInteger(head)||head<1||head>91)throw new Error('Unsupported canonical ledger head: '+head);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const n=Number(name.slice(0,4)); if(n<1||n>head)continue;
@@ -24,7 +24,8 @@ export function canonicalLedgerPrefix(files,head){
     out.push({id:n,name});
   }
   if(out[88]?.name!==BASELINE_FILENAME)throw new Error('Canonical 0089 migration drift.');
-  if(head===90&&out[89]?.name!==TARGET_FILENAME)throw new Error('Canonical 0090 migration drift.');
+  if(head>=90&&out[89]?.name!==TARGET_FILENAME)throw new Error('Canonical 0090 migration drift.');
+  if(head>=91&&out[90]?.name!=='0091_product_plan_billing.sql')throw new Error('Canonical 0091 migration drift.');
   return out;
 }
 export function validateCanonicalTargetSet(files){
@@ -55,7 +56,8 @@ function mismatch(applied,expected){
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90);
+  const e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91);
+  if(!mismatch(applied,e91))return{state:'ALREADY_COMPLETE',head:'0091'};
   if(!mismatch(applied,e90))return{state:'ALREADY_COMPLETE',head:'0090'};
   if(!mismatch(applied,e89))return{state:'READY',head:'0089'};
   throw new Error('Production migration ledger is not exact canonical 0001-0089 baseline or exact 0001-0090 completion.');

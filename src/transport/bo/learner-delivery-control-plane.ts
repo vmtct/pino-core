@@ -39,6 +39,7 @@ import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
 import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id";
 import type {BoAccessRequest} from "./bo-transport";
+import {dispatchBillingTransport} from "./billing-transport";
 import {dispatchLearnerLifecycleTransport} from "./learner-lifecycle-transport";
 import {dispatchDayOfLearningTransport} from "../tos/day-of-learning-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
@@ -50,6 +51,7 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
   const policyRegistry=createPolicyDefinitionRegistry(),centers=new CenterService(new D1CenterRepository(db)),paths=new PathProgramService(db),specialties=new SpecialtyCatalogService(db),syllabi=new SyllabusService(db),piano=new PianoCatalogService(db),spaces=new LearningSpaceService(db),classes=new RunningClassService(db),blocks=new RunningClassBlockService(db),exclusions=new CalendarExclusionService(db),sessions=new SessionService(db),sessionSyllabi=new SessionSharedSyllabusBindingService(db),policies=new PolicyResolver(db),policyService=new PolicyService(db,access,policyRegistry),policyQueries=new PolicyQueryService(db),openStudioQueries=new OpenStudioAdminQueryService(db),openStudioOperations=new OpenStudioOperationsReadService(db),centerAuthority=new OpenStudioCenterAuthorityService(db),openStudioCatalog=new OpenStudioCatalogReader(db),openStudioSessions=new OpenStudioSessionReader(db),listingService=new OpenStudioListingService(db,openStudioCatalog,openStudioSessions),passService=new OpenStudioPassService(db,centerAuthority,new OpenStudioCenterReader(db),new OpenStudioMembershipReader(db),policies);
   const cycles=new OperatingCycleService(new D1OperatingCycleRepository(db),centers);
   const dayOf=await dispatchDayOfLearningTransport(env,context,access,principal,request,"BO");if(dayOf)return dayOf;
+  const billing=await dispatchBillingTransport(env,context,access,principal,request);if(billing)return billing;
   const learnerLifecycle=await dispatchLearnerLifecycleTransport(env,context,access,principal,request);if(learnerLifecycle)return learnerLifecycle;
 
   const parentPinMatch=/^identity\/parents\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);
