@@ -32,6 +32,7 @@ describe("BO Student Intake", () => {
   it("atomically creates Student, Parent contact, primary Guardian and receipt", async () => {
     const result = await intake();
     expect(result.parentReused).toBe(false);
+    expect(result.createdContactIdentifierId).not.toBeNull();
     const student = await db.prepare(`SELECT display_name,birth_precision,status FROM student_profiles WHERE id=?`).bind(result.studentProfileId).first();
     expect(student).toMatchObject({ display_name: "Student Intake One", birth_precision: "FULL_DATE", status: "ACTIVE" });
     const parent = await db.prepare(`SELECT display_name,status FROM parent_users WHERE id=?`).bind(result.parentUserId).first();
@@ -48,7 +49,9 @@ describe("BO Student Intake", () => {
     const first = await intake({ idempotencyKeyHash: "c".repeat(64), requestFingerprint: "d".repeat(64), contactValue: "parent.reuse@example.com", contactType: "EMAIL" });
     const second = await intake({ idempotencyKeyHash: "e".repeat(64), requestFingerprint: "f".repeat(64), displayName: "Student Intake Two", contactValue: "PARENT.REUSE@example.com", contactType: "EMAIL" });
     expect(first.parentReused).toBe(false);
+    expect(first.createdContactIdentifierId).not.toBeNull();
     expect(second.parentReused).toBe(true);
+    expect(second.createdContactIdentifierId).toBeNull();
     expect(second.parentUserId).toBe(first.parentUserId);
     expect(second.studentProfileId).not.toBe(first.studentProfileId);
     expect(second.guardianRelationshipId).not.toBe(first.guardianRelationshipId);
@@ -114,6 +117,32 @@ describe("BO Student Intake", () => {
     expect(result).toMatchObject({ studentStatus: "ARCHIVED", guardianStatus: "ENDED", parentDisposition: "PRESERVED_SHARED", retiredContactCount: 0 });
     expect(await db.prepare(`SELECT status,version FROM parent_users WHERE id=?`).bind(created.parentUserId).first()).toMatchObject({ status: "ACTIVE", version: 1 });
     expect(Number((await db.prepare(`SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NULL`).bind(created.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(1);
+  });
+
+  it("preserves a newly-created Parent when contact ownership is no longer exact", async () => {
+    const created = await intake({
+      idempotencyKeyHash: "95".repeat(32),
+      requestFingerprint: "96".repeat(32),
+      displayName: "Contact Expanded Parent Student",
+      contactType: "EMAIL",
+      contactValue: "contact-expanded@example.com",
+    });
+    const extraContactId = createCanonicalId<"parent_contact_identifier">();
+    await db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at)
+      VALUES(?,?, 'PHONE','+84909999999',0,NULL,?,NULL)`)
+      .bind(extraContactId, created.parentUserId, clock().toISOString()).run();
+
+    const result = await service.voidIntake(context(), {
+      idempotencyKeyHash: "97".repeat(32),
+      requestFingerprint: "98".repeat(32),
+      studentProfileId: created.studentProfileId,
+      expectedStudentVersion: 1,
+      reason: "Retire learner without guessing Parent contact ownership",
+    });
+
+    expect(result).toMatchObject({ studentStatus: "ARCHIVED", guardianStatus: "ENDED", parentDisposition: "PRESERVED_SHARED", retiredContactCount: 0 });
+    expect(await db.prepare(`SELECT status,version FROM parent_users WHERE id=?`).bind(created.parentUserId).first()).toMatchObject({ status: "ACTIVE", version: 1 });
+    expect(Number((await db.prepare(`SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NULL`).bind(created.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(2);
   });
 
   it("voids a Student that reused a Parent without mutating the shared Parent identity", async () => {

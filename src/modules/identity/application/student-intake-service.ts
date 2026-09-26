@@ -25,6 +25,7 @@ export interface StudentIntakeResult {
   studentProfileId: CanonicalId<"student_profile">;
   parentUserId: CanonicalId<"parent_user">;
   guardianRelationshipId: CanonicalId<"guardian_relationship">;
+  createdContactIdentifierId: CanonicalId<"parent_contact_identifier"> | null;
   parentReused: boolean;
 }
 export interface VoidStudentIntakeInput extends StudentIntakeReplay {
@@ -47,7 +48,6 @@ interface ReceiptRow { request_fingerprint: string; result_json: string }
 interface StudentStateRow { status: string; version: number }
 interface GuardianStateRow { student_id: string; parent_user_id: string; status: string; effective_from: string; version: number }
 interface ParentStateRow { status: string; version: number }
-interface ContactStateRow { id: string }
 
 export class StudentIntakeService {
   constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date()) {}
@@ -78,9 +78,10 @@ export class StudentIntakeService {
     const studentProfileId = createCanonicalId<"student_profile">();
     const guardianRelationshipId = createCanonicalId<"guardian_relationship">();
     const statements: D1PreparedStatement[] = [];
+    const createdContactIdentifierId = existingParent ? null : createCanonicalId<"parent_contact_identifier">();
 
     if (!existingParent) {
-      const contactId = createCanonicalId<"parent_contact_identifier">();
+      const contactId = createdContactIdentifierId!;
       statements.push(
         this.db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(parentUserId, guardianDisplayName, at, at),
         this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,1,NULL,?,NULL)`).bind(contactId, parentUserId, input.contactType, normalizedContact, at),
@@ -94,7 +95,7 @@ export class StudentIntakeService {
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.student_created", "student_profile", studentProfileId, { birthPrecision: birth.birthPrecision, sourceRegistrationId: null, source: "BO_STUDENT_INTAKE" }, at)),
       this.db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,(SELECT p.id FROM parent_users p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL LIMIT 1),?,1,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(guardianRelationshipId, studentProfileId, parentUserId, input.contactType, normalizedContact, input.relationshipType, effectiveFrom, at, at),
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.guardian_relationship_created", "guardian_relationship", guardianRelationshipId, { studentId: studentProfileId, parentUserId, relationshipType: input.relationshipType, isPrimaryGuardian: true, effectiveFrom, sourceRegistrationId: null }, at)),
-      receipt(this.db, scope, input, studentProfileId, { studentProfileId, parentUserId, guardianRelationshipId, parentReused: Boolean(existingParent) }, at),
+      receipt(this.db, scope, input, studentProfileId, { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, parentReused: Boolean(existingParent) }, at),
     );
 
     try {
@@ -104,7 +105,7 @@ export class StudentIntakeService {
       if (raced) return raced;
       mapStudentIntakeError(error);
     }
-    return { studentProfileId, parentUserId, guardianRelationshipId, parentReused: Boolean(existingParent) };
+    return { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, parentReused: Boolean(existingParent) };
   }
 
 
@@ -128,19 +129,26 @@ export class StudentIntakeService {
     if (!parent || parent.status !== "ACTIVE") intakeVoidConflict("Student intake Parent is no longer active");
 
     const at = this.clock().toISOString();
-    const [activeSubscriptions, openVisits, activeManualGrants, otherActiveGuardians, activeParentDependencies] = await Promise.all([
+    const [activeSubscriptions, openVisits, activeManualGrants, otherActiveGuardians, activeParentDependencies, totalParentContacts, createdContactActive] = await Promise.all([
       this.count("SELECT count(*) count FROM subscriptions WHERE student_profile_id=? AND lifecycle IN ('DRAFT','ACTIVE')", input.studentProfileId),
       this.count("SELECT count(*) count FROM student_visits WHERE student_profile_id=? AND checked_out_at IS NULL", input.studentProfileId),
       this.count("SELECT count(*) count FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=? AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=g.student_profile_id AND r.variant_id=g.variant_id)", input.studentProfileId),
       this.count("SELECT count(*) count FROM guardian_relationships WHERE parent_user_id=? AND status='ACTIVE' AND id<>?", intake.parentUserId, intake.guardianRelationshipId),
       this.activeParentDependencies(intake.parentUserId, at),
+      this.count("SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=?", intake.parentUserId),
+      intake.createdContactIdentifierId
+        ? this.count("SELECT count(*) count FROM parent_contact_identifiers WHERE id=? AND parent_user_id=? AND retired_at IS NULL", intake.createdContactIdentifierId, intake.parentUserId)
+        : Promise.resolve(0),
     ]);
     if (activeSubscriptions || openVisits || activeManualGrants) intakeVoidConflict("Student intake has active operational dependencies");
 
-    const archiveParent = !intake.parentReused && otherActiveGuardians === 0 && activeParentDependencies === 0;
-    const contacts = archiveParent
-      ? (await this.db.prepare("SELECT id FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NULL ORDER BY id").bind(intake.parentUserId).all<ContactStateRow>()).results
-      : [];
+    const archiveParent = !intake.parentReused
+      && intake.createdContactIdentifierId !== null
+      && otherActiveGuardians === 0
+      && activeParentDependencies === 0
+      && totalParentContacts === 1
+      && createdContactActive === 1;
+    const contacts = archiveParent ? [{ id: intake.createdContactIdentifierId! }] : [];
     const parentDisposition: VoidStudentIntakeResult["parentDisposition"] = intake.parentReused
       ? "REUSED_UNCHANGED"
       : archiveParent ? "ARCHIVED" : "PRESERVED_SHARED";
@@ -169,6 +177,8 @@ export class StudentIntakeService {
         "NOT EXISTS(SELECT 1 FROM parent_pin_credentials WHERE parent_user_id=? AND status='ACTIVE' AND (expires_at IS NULL OR expires_at>?))",
         "NOT EXISTS(SELECT 1 FROM parent_pin_change_sessions WHERE parent_user_id=? AND consumed_at IS NULL AND revoked_at IS NULL AND expires_at>?)",
         "NOT EXISTS(SELECT 1 FROM piner_handoffs WHERE parent_user_id=? AND redeemed_at IS NULL AND expires_at>?)",
+        "EXISTS(SELECT 1 FROM parent_contact_identifiers WHERE id=? AND parent_user_id=? AND retired_at IS NULL)",
+        "NOT EXISTS(SELECT 1 FROM parent_contact_identifiers WHERE parent_user_id=? AND id<>?)",
       ] : []),
     ];
     const guardArgs: unknown[] = [
@@ -183,6 +193,8 @@ export class StudentIntakeService {
         intake.parentUserId, at,
         intake.parentUserId, at,
         intake.parentUserId, at,
+        intake.createdContactIdentifierId, intake.parentUserId,
+        intake.parentUserId, intake.createdContactIdentifierId,
       ] : []),
     ];
     const guardSql = "INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE " + guardPredicates.join(" AND ");
@@ -197,7 +209,7 @@ export class StudentIntakeService {
     ];
     if (archiveParent) {
       statements.push(
-        this.db.prepare("UPDATE parent_contact_identifiers SET retired_at=?,is_primary=0 WHERE parent_user_id=? AND retired_at IS NULL AND " + receiptExists).bind(at, intake.parentUserId, ...receiptArgs),
+        this.db.prepare("UPDATE parent_contact_identifiers SET retired_at=?,is_primary=0 WHERE id=? AND parent_user_id=? AND retired_at IS NULL AND " + receiptExists).bind(at, intake.createdContactIdentifierId, intake.parentUserId, ...receiptArgs),
         this.db.prepare("UPDATE parent_users SET status='ARCHIVED',updated_at=?,version=version+1 WHERE id=? AND version=? AND " + receiptExists).bind(at, intake.parentUserId, parent.version, ...receiptArgs),
       );
     }
@@ -240,6 +252,7 @@ export class StudentIntakeService {
       studentProfileId,
       parentUserId: parseCanonicalId<"parent_user">(String(value.parentUserId)),
       guardianRelationshipId: parseCanonicalId<"guardian_relationship">(String(value.guardianRelationshipId)),
+      createdContactIdentifierId: typeof value.createdContactIdentifierId === "string" ? parseCanonicalId<"parent_contact_identifier">(value.createdContactIdentifierId) : null,
       parentReused: value.parentReused === true,
     };
   }
@@ -281,6 +294,7 @@ export class StudentIntakeService {
       studentProfileId: parseCanonicalId<"student_profile">(String(value.studentProfileId)),
       parentUserId: parseCanonicalId<"parent_user">(String(value.parentUserId)),
       guardianRelationshipId: parseCanonicalId<"guardian_relationship">(String(value.guardianRelationshipId)),
+      createdContactIdentifierId: typeof value.createdContactIdentifierId === "string" ? parseCanonicalId<"parent_contact_identifier">(value.createdContactIdentifierId) : null,
       parentReused: value.parentReused === true,
     };
   }
