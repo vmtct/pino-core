@@ -197,6 +197,7 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
       if (replayed) return;
       if (hasCause(cause, "UNIQUE constraint failed: command_receipts")) replayConflict();
       if (hasCause(cause, "TERM_WEEK_OUTSIDE_TERM")) conflict(ErrorCode.TermWeekOutsideTerm, "TermWeek dates must lie within its Term", cause);
+      if (hasCause(cause, "TERM_WEEK_WORKFORCE_CONTAINMENT")) conflict(ErrorCode.TermWeekConflict, "TermWeek dates cannot exclude existing Workforce availability or assignments", cause);
       if (hasCause(cause, "TERM_WEEK_OVERLAP")) conflict(ErrorCode.TermWeekOverlap, "TermWeeks in one Term must not overlap", cause);
       if (hasCause(cause, "UNIQUE constraint failed")) conflict(ErrorCode.TermWeekConflict, "TermWeek ordinal or code already exists in this Term", cause);
       persistenceUnavailable(cause);
