@@ -1,5 +1,6 @@
 import type { RequestContext } from "../../../app/request-context";
 import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
@@ -44,7 +45,7 @@ export interface WorkforceWeeklyPlanningProjection {
   assignments: StaffShiftAssignment[];
 }
 
-export interface WorkforceAssignmentReplay {
+export interface WorkforceCommandReplay {
   idempotencyKeyHash: string;
   requestFingerprint: string;
 }
@@ -62,6 +63,99 @@ export class WorkforceShiftOperationsService {
     private readonly staff: ActiveStaffProvider,
     private readonly clock: () => Date = () => new Date(),
   ) {}
+
+  async createShiftTemplateCommand(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    input: { centerId: CenterId; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string } & WorkforceCommandReplay,
+  ): Promise<ShiftTemplate> {
+    await this.requireBo(principal, "workforce.shift_template.manage", input.centerId);
+    validateReplay(input);
+    const prior = await this.replayShiftTemplate("workforce.shift_template.create", input);
+    if (prior) return prior;
+    const start = localTime(input.startLocalTime, "startLocalTime");
+    const end = localTime(input.endLocalTime, "endLocalTime");
+    if (end <= start) invalid("ShiftTemplate must end after it starts; overnight shifts are not supported");
+    const at = this.now();
+    const template: ShiftTemplate = {
+      id: createCanonicalId<"shift_template">(this.clock().valueOf()),
+      centerId: input.centerId,
+      code: text(input.code, "code", 64),
+      displayLabel: text(input.displayLabel, "displayLabel", 160),
+      startLocalTime: start,
+      endLocalTime: end,
+      status: "ACTIVE",
+      createdAt: at,
+      updatedAt: at,
+    };
+    const event = createAuditEvent(context, "WORKFORCE_SHIFT_TEMPLATE_CREATED", "shift_template", template.id, {
+      centerId: template.centerId,
+      code: template.code,
+      displayLabel: template.displayLabel,
+      startLocalTime: template.startLocalTime,
+      endLocalTime: template.endLocalTime,
+      status: template.status,
+    }, { type: "user", id: principal.userId }, at);
+    try {
+      await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,?,?,?,'ACTIVE',?,?)`)
+          .bind(template.id, template.centerId, template.code, template.displayLabel, template.startLocalTime, template.endLocalTime, at, at),
+        new AuditRepository(this.db).prepareAppend(event),
+        templateReceipt(this.db, "workforce.shift_template.create", input, template, at),
+      ]);
+    } catch (cause) {
+      const raced = await this.replayShiftTemplate("workforce.shift_template.create", input);
+      if (raced) return raced;
+      if (String(cause).includes("UNIQUE constraint failed: command_receipts")) idempotencyConflict();
+      persistenceConflict(cause, "ShiftTemplate code already exists in this Center");
+    }
+    return template;
+  }
+
+  async setShiftTemplateStatusCommand(
+    context: RequestContext,
+    principal: AccessPrincipal,
+    centerId: CenterId,
+    id: ShiftTemplateId,
+    status: "ACTIVE" | "INACTIVE",
+    replay: WorkforceCommandReplay,
+  ): Promise<ShiftTemplate> {
+    await this.requireBo(principal, "workforce.shift_template.manage", centerId);
+    validateReplay(replay);
+    const scope = "workforce.shift_template.status";
+    const prior = await this.replayShiftTemplate(scope, replay);
+    if (prior) return prior;
+    const current = await this.findShiftTemplate(centerId, id);
+    if (!current) notFound("ShiftTemplate was not found");
+    if (current.status === status) conflict("ShiftTemplate already has that status");
+    const at = this.now();
+    const next: ShiftTemplate = { ...current, status, updatedAt: at };
+    const event = createAuditEvent(context, "WORKFORCE_SHIFT_TEMPLATE_STATUS_CHANGED", "shift_template", id, {
+      centerId,
+      previousStatus: current.status,
+      status,
+    }, { type: "user", id: principal.userId }, at);
+    let results: D1Result[];
+    try {
+      results = await new D1AtomicWriter(this.db).commit([
+        this.db.prepare(`UPDATE workforce_shift_templates SET status=?,updated_at=? WHERE id=? AND center_id=? AND status<>?`)
+          .bind(status, at, id, centerId, status),
+        conditionalTemplateReceipt(this.db, scope, replay, next, at),
+        prepareConditionalAudit(this.db, event, `changes()=1`, []),
+      ]);
+    } catch (cause) {
+      const raced = await this.replayShiftTemplate(scope, replay);
+      if (raced) return raced;
+      if (String(cause).includes("UNIQUE constraint failed: command_receipts")) idempotencyConflict();
+      throw cause;
+    }
+    if (Number(results[0]?.meta.changes ?? 0) !== 1) {
+      const raced = await this.replayShiftTemplate(scope, replay);
+      if (raced) return raced;
+      conflict("ShiftTemplate status changed concurrently");
+    }
+    return next;
+  }
 
   async createShiftTemplate(principal: AccessPrincipal, input: { centerId: CenterId; code: string; displayLabel: string; startLocalTime: string; endLocalTime: string }): Promise<ShiftTemplate> {
     await this.requireBo(principal, "workforce.shift_template.manage", input.centerId);
@@ -197,7 +291,7 @@ export class WorkforceShiftOperationsService {
     };
   }
 
-  async createAssignment(context: RequestContext, principal: AccessPrincipal, input: { staffMemberId: CanonicalId<"staff_member">; centerId: CenterId; workDate: string; shiftTemplateId: ShiftTemplateId; termWeekId?: TermWeekId | null; replacesAssignmentId?: ShiftAssignmentId | null } & WorkforceAssignmentReplay): Promise<StaffShiftAssignment> {
+  async createAssignment(context: RequestContext, principal: AccessPrincipal, input: { staffMemberId: CanonicalId<"staff_member">; centerId: CenterId; workDate: string; shiftTemplateId: ShiftTemplateId; termWeekId?: TermWeekId | null; replacesAssignmentId?: ShiftAssignmentId | null } & WorkforceCommandReplay): Promise<StaffShiftAssignment> {
     await this.requireBo(principal, "workforce.assignment.assign", input.centerId);
     validateReplay(input);
     const prior = await this.replayAssignment("workforce.assignment.create", input);
@@ -227,7 +321,7 @@ export class WorkforceShiftOperationsService {
     return (await this.findAssignment(id))!;
   }
 
-  async cancelAssignment(context: RequestContext, principal: AccessPrincipal, assignmentId: ShiftAssignmentId, reason: string, replay: WorkforceAssignmentReplay): Promise<StaffShiftAssignment> {
+  async cancelAssignment(context: RequestContext, principal: AccessPrincipal, assignmentId: ShiftAssignmentId, reason: string, replay: WorkforceCommandReplay): Promise<StaffShiftAssignment> {
     validateReplay(replay);
     const current = await this.findAssignment(assignmentId);
     if (!current) notFound("Assignment was not found");
@@ -274,7 +368,20 @@ export class WorkforceShiftOperationsService {
   private async requireOwnSubmission(id: AvailabilitySubmissionId, staffId: CanonicalId<"staff_member">) { const row = await this.db.prepare(`SELECT * FROM workforce_availability_submissions WHERE id=? AND staff_member_id=?`).bind(id, staffId).first<SubmissionRow>(); if (!row) notFound("Availability submission was not found"); return row; }
   private async withItems(row: SubmissionRow): Promise<AvailabilitySubmission> { const result = await this.db.prepare(`SELECT work_date,shift_template_id FROM workforce_availability_items WHERE submission_id=? ORDER BY work_date,shift_template_id`).bind(row.id).all<{ work_date: string; shift_template_id: string }>(); return { id: parseCanonicalId<"availability_submission">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), termWeekId: parseCanonicalId<"term-week">(row.term_week_id), status: row.status, version: row.version, submittedAt: row.submitted_at, createdAt: row.created_at, updatedAt: row.updated_at, items: result.results.map((item) => ({ workDate: item.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(item.shift_template_id) })) }; }
   private async findAssignment(id: ShiftAssignmentId): Promise<StaffShiftAssignment | null> { const row = await this.db.prepare(`SELECT * FROM workforce_shift_assignments WHERE id=?`).bind(id).first<AssignmentRow>(); return row ? mapAssignment(row) : null; }
-  private async replayAssignment(scope: string, replay: WorkforceAssignmentReplay): Promise<StaffShiftAssignment | null> {
+  private async findShiftTemplate(centerId: CenterId, id: ShiftTemplateId): Promise<ShiftTemplate | null> {
+    const row = await this.db.prepare(`SELECT * FROM workforce_shift_templates WHERE id=? AND center_id=?`).bind(id, centerId).first<TemplateRow>();
+    return row ? mapTemplate(row) : null;
+  }
+  private async replayShiftTemplate(scope: string, replay: WorkforceCommandReplay): Promise<ShiftTemplate | null> {
+    const row = await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope, replay.idempotencyKeyHash).first<{ request_fingerprint: string; result_json: string }>();
+    if (!row) return null;
+    if (row.request_fingerprint !== replay.requestFingerprint) idempotencyConflict();
+    const parsed = JSON.parse(row.result_json) as { template?: ShiftTemplate };
+    const template = parsed.template;
+    if (!template || typeof template.id !== "string" || typeof template.centerId !== "string") idempotencyConflict();
+    return { ...template, id: parseCanonicalId<"shift_template">(template.id), centerId: parseCanonicalId<"center">(template.centerId) };
+  }
+  private async replayAssignment(scope: string, replay: WorkforceCommandReplay): Promise<StaffShiftAssignment | null> {
     const row = await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope, replay.idempotencyKeyHash).first<{ request_fingerprint: string; result_json: string }>();
     if (!row) return null;
     if (row.request_fingerprint !== replay.requestFingerprint) idempotencyConflict();
@@ -295,14 +402,16 @@ function validateRange(start: string, end: string): void { validateIsoDate(start
 function localTime(value: string, field: string): string { if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value)) invalid(`${field} must use HH:mm`); return value; }
 function text(value: string, field: string, max: number): string { const result = value.trim(); if (!result || result.length > max) invalid(`${field} must contain 1-${max} characters`); return result; }
 function prepareConditionalAudit(db: D1Database, event: ReturnType<typeof createAuditEvent>, predicate: string, args: unknown[]): D1PreparedStatement { return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,...args); }
-function assignmentReceipt(db: D1Database, scope: string, replay: WorkforceAssignmentReplay, subjectId: ShiftAssignmentId, result: unknown, at: string): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,subjectId,JSON.stringify(result),at); }
-function conditionalAssignmentReceipt(db: D1Database, scope: string, replay: WorkforceAssignmentReplay, subjectId: ShiftAssignmentId, result: unknown, at: string, mutationId: CanonicalId<"workforce_mutation">): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND status='CANCELLED' AND cancellation_mutation_id=?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,subjectId,JSON.stringify(result),at,subjectId,mutationId); }
-function validateReplay(input: WorkforceAssignmentReplay): void { if (!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.requestFingerprint)) invalid("Workforce assignment replay evidence is invalid"); }
+function templateReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, template: ShiftTemplate, at: string): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,template.id,JSON.stringify({ template }),at); }
+function conditionalTemplateReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, template: ShiftTemplate, at: string): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,template.id,JSON.stringify({ template }),at); }
+function assignmentReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, subjectId: ShiftAssignmentId, result: unknown, at: string): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,subjectId,JSON.stringify(result),at); }
+function conditionalAssignmentReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, subjectId: ShiftAssignmentId, result: unknown, at: string, mutationId: CanonicalId<"workforce_mutation">): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND status='CANCELLED' AND cancellation_mutation_id=?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,subjectId,JSON.stringify(result),at,subjectId,mutationId); }
+function validateReplay(input: WorkforceCommandReplay): void { if (!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.requestFingerprint)) invalid("Workforce command replay evidence is invalid"); }
 function mapWriteError(cause: unknown): never { const message = String(cause); if (message.includes("WORKFORCE_ASSIGNMENT_OVERLAP") || message.includes("idx_workforce_shift_assignments_active_exact")) conflict("StaffMember already has an overlapping active assignment"); if (message.includes("WORKFORCE_TERM_WEEK_CONTEXT_INVALID")) conflict("workDate and Center must match the optional TermWeek"); if (message.includes("WORKFORCE_SHIFT_TEMPLATE_CENTER_MISMATCH")) conflict("ShiftTemplate must be active and belong to the assignment Center"); if (message.includes("WORKFORCE_ASSIGNMENT_REPLACEMENT_INVALID")) conflict("Replacement must reference a cancelled assignment for the same StaffMember, Center, and date"); if (message.includes("WORKFORCE_AVAILABILITY_ITEM_CONTEXT_INVALID")) conflict("Availability item must use an active same-Center ShiftTemplate and a date inside the TermWeek"); throw cause; }
 function persistenceConflict(cause: unknown, message: string): never { if (String(cause).includes("UNIQUE constraint failed")) conflict(message); throw cause; }
 function invalid(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceShiftInvalidInput, message, category: "validation", httpStatus: 400 }); }
 function conflict(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceShiftConflict, message, category: "conflict", httpStatus: 409 }); }
-function idempotencyConflict(): never { conflict("Idempotency key was reused with a different Workforce assignment command"); }
+function idempotencyConflict(): never { conflict("Idempotency key was reused with a different Workforce command"); }
 function stale(): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityStaleVersion, message: "Availability draft was changed by another request", category: "conflict", httpStatus: 409 }); }
 function immutable(): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityImmutable, message: "Submitted availability is immutable to staff", category: "conflict", httpStatus: 409 }); }
 function policyDenied(reason?: string): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityPolicyDenied, message: "Availability edit or submit is outside the approved policy window", category: "forbidden", httpStatus: 403, ...(reason ? { details: { reason } } : {}) }); }
