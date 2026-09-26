@@ -187,12 +187,17 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const historical=await db.prepare("SELECT learning_space_id learningSpaceId,running_class_id runningClassId FROM sessions WHERE id=?").bind(sessionId).first<{learningSpaceId:string;runningClassId:string}>();
     expect(historical).toEqual({learningSpaceId:space.id,runningClassId:runningClass.id});
 
+    const guardSpace=data<{id:string}>(await call(operator,{method:"POST",path:"delivery/learning-spaces",body:{centerId:centerA,code:"jcs05-guard-room",displayName:"JCS05 Guard Room",optimalConcurrentCapacity:4}}));
+    const guardClass=data<{id:string}>(await call(operator,{method:"POST",path:"delivery/running-classes",body:{centerId:centerA,pathProgramId:pathId,learningSpaceId:guardSpace.id,operationalName:"JCS05 Guard Class",weekdayIso:4,windowStartsLocal:"18:00",windowEndsLocal:"19:00",deliveryTopology:"FLEXIBLE_STUDIO",defaultParticipationMinutes:60,optimalConcurrentCapacity:4}}));
+    await db.prepare("UPDATE learning_spaces SET status='INACTIVE' WHERE id=?").bind(guardSpace.id).run();
     const snapshot=data<{terms:Array<{id:string}>;learningSpaces:Array<{id:string;status:string}>;activeLearningSpaces:Array<{id:string}>;runningClasses:Array<{id:string;status:string}>;activeRunningClasses:Array<{id:string}>}>(await call(operator,{method:"GET",path:"delivery/bootstrap-state"}));
     expect(snapshot.terms.some(item=>item.id===term.id)).toBe(false);
     expect(snapshot.learningSpaces).toEqual(expect.arrayContaining([expect.objectContaining({id:space.id,status:"INACTIVE"})]));
     expect(snapshot.runningClasses).toEqual(expect.arrayContaining([expect.objectContaining({id:runningClass.id,status:"ARCHIVED"})]));
     expect(snapshot.activeLearningSpaces.some(item=>item.id===space.id)).toBe(false);
     expect(snapshot.activeRunningClasses.some(item=>item.id===runningClass.id)).toBe(false);
+    expect(snapshot.runningClasses).toEqual(expect.arrayContaining([expect.objectContaining({id:guardClass.id,status:"ACTIVE"})]));
+    expect(snapshot.activeRunningClasses.some(item=>item.id===guardClass.id)).toBe(false);
   });
 
   it("keeps F1B2B and F1C operations explicitly unavailable",async()=>{const operator=await user("deferred",["team.bo.access","bo.operations.view"]);for(const path of ["attendance","visits","first-attendance/promote","open-studio/settlement","open-studio/public-acquisition","member-content/library"])expect((await call(operator,{method:"POST",path})).status).toBe(503);});

@@ -58,7 +58,7 @@ export async function dispatchDeliveryBootstrapRead(
         learningSpaces: spaces.results,
         activeLearningSpaces: spaces.results.filter((row) => row.status === "ACTIVE"),
         runningClasses: classes.results,
-        activeRunningClasses: classes.results.filter((row) => row.status === "ACTIVE"),
+        activeRunningClasses: classes.results.filter((row) => row.status === "ACTIVE" && spaces.results.some((space) => space.id === row.learningSpaceId && space.status === "ACTIVE")),
         runningClassBlocks: blocks.results,
         terms: terms.results,
         termWeeks: weeks.results,
