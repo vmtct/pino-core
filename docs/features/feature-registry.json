@@ -19,7 +19,9 @@
         "docs/features/approved/bo-operational-read-plane-school-student-companion-lifecycle-f4b.md",
         "docs/features/approved/bo-operational-read-plane-runtime-handoff-v5.md",
         "docs/features/approved/bo-operational-read-plane-school-student-intake-f5.md",
-        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v6.md"
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v6.md",
+        "docs/features/approved/bo-operational-read-plane-student-intake-neutralization-jcs01.md",
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v7.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -30,7 +32,7 @@
         "docs/features/approved/bo-operational-read-plane-school-students-f2-foundation-review.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v6.md",
+      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v7.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -57,7 +59,7 @@
       "featureCode": "PLT-BO",
       "domain": "PLATFORM",
       "featureKind": "FOUNDATION",
-      "scopeNote": "F0 owns the canonical operational read plane. F1 owns BO shell/IA presentation composition. Founder-approved F2 adds SCHOOL and materializes Students. F3 composes bounded canonical Pinoria readiness into selected Student detail. F4a adds only bounded Companion Feed by delegating to existing Pinoria command, permission, OPEN Visit, idempotency and audit authority. F4b reserves future Student Companion lifecycle actions as APPROVED_NOT_IMPLEMENTATION_READY: Hatch and canonical Ritual may be surfaced only after owner-contract reconcile; Evolve is not a second mutation under the current Pinoria model; Retire requires a separately approved Pinoria contract. Manual Fruit/Sigil correction remains out of scope. F5 adds Founder-approved bounded Student Intake: PLT-BO composes the BO surface while Core Identity owns POST student-intakes, exact active contact Parent reuse, atomic replay/audit semantics, and GLOBAL student.profile.manage authorization; it does not create Membership, Subscription, Enrollment, Attendance, Visit, reward or credential state. F5 adds only BO Student intake: new Student plus contact-matched ACTIVE Parent reuse/new Parent and one primary Guardian under BO-only GLOBAL student.profile.manage; no House Membership, commercial, fuzzy merge, automatic role grant, or schema expansion."
+      "scopeNote": "F0 owns the canonical operational read plane. F1 owns BO shell/IA presentation composition. Founder-approved F2 adds SCHOOL and materializes Students. F3 composes bounded canonical Pinoria readiness into selected Student detail. F4a adds only bounded Companion Feed by delegating to existing Pinoria command, permission, OPEN Visit, idempotency and audit authority. F4b reserves future Student Companion lifecycle actions as APPROVED_NOT_IMPLEMENTATION_READY: Hatch and canonical Ritual may be surfaced only after owner-contract reconcile; Evolve is not a second mutation under the current Pinoria model; Retire requires a separately approved Pinoria contract. Manual Fruit/Sigil correction remains out of scope. F5 adds Founder-approved bounded Student Intake: PLT-BO composes the BO surface while Core Identity owns POST student-intakes, exact active contact Parent reuse, atomic replay/audit semantics, and GLOBAL student.profile.manage authorization; it does not create Membership, Subscription, Enrollment, Attendance, Visit, reward or credential state. F5 adds only BO Student intake: new Student plus contact-matched ACTIVE Parent reuse/new Parent and one primary Guardian under BO-only GLOBAL student.profile.manage; no House Membership, commercial, fuzzy merge, automatic role grant, or schema expansion. JCS-01 adds only provenance-bound neutralization of that exact BO intake: archive its Student, end its intake Guardian, conditionally retire only the exact intake-created Parent/contact when dependency guards prove safety, preserve reused/shared/dependent Parents, and expose Clean Verify through the normal BO lifecycle; this is not generic identity CRUD."
     },
     {
       "featureId": "afterwork-experience",

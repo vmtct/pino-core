@@ -137,3 +137,7 @@ Stop if implementation requires new identity tables, fuzzy matching, Parent/Stud
 ## Acceptance
 
 F5 is complete when approved authority and runtime handoff are registry-bound, Core exact-head CI is green, independent review has no unresolved P0/P1, Team consumes only the private command, and staging proves the bounded BO journey without widening authority.
+
+## JCS-01 lifecycle amendment — 2026-09-26
+
+The original F5 non-goal against Student/Parent edits and Guardian ending remains true for arbitrary identity administration. It is superseded only for the exact, provenance-bound Student Intake neutralization authorized by bo-operational-read-plane-student-intake-neutralization-jcs01.md: archive the Student created by identity.student_intake.create, end that exact intake Guardian, and retire only the exact intake-created Parent/contact when no surviving relationship or dependency exists. Reused/shared/dependent Parents are preserved. This is not generic edit/delete authority.
