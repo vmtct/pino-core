@@ -17,6 +17,11 @@ export interface OperatingCycleRepository {
   insertTermWeekWithAuditAndReceipt(termWeek: TermWeek, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   replayCreatedTerm(scope: string, replay: OperatingCycleReplayEvidence): Promise<Term | null>;
   replayCreatedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<TermWeek | null>;
+  replayUpdatedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<TermWeek | null>;
+  replayDeletedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<{ termWeekId: TermWeekId; centerId: CenterId; deleted: true } | null>;
+  findTermWeekById(termWeekId: TermWeekId): Promise<TermWeek | null>;
+  updateTermWeekWithAuditAndReceipt(termWeek: TermWeek, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
+  deleteTermWeekWithAuditAndReceipt(termWeekId: TermWeekId, centerId: CenterId, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   listTermWeeks(termId: TermId): Promise<TermWeek[]>;
   findTermWeeksForDate(termId: TermId, centerId: CenterId, date: string): Promise<TermWeek[]>;
   findTermWeekContext(termWeekId: TermWeekId): Promise<TermWeekContext | null>;

@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0092_subscription_enrollment_neutralization.sql");
+assert.equal(migrationNames.at(-1), "0093_term_week_workforce_containment_guard.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -34,7 +34,52 @@ verifyPopulatedC0Upgrade();
 verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
-console.log("Verified fresh 0001..0092 including Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+verifyTermWeekWorkforceContainmentGuard();
+console.log("Verified fresh 0001..0093 including TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+
+
+function verifyTermWeekWorkforceContainmentGuard() {
+  const baseMigrations = migrationNames.filter((name) => name <= "0013_workforce_shift_operations.sql");
+
+  const seed = (kind: "availability" | "assignment") => {
+    const db = new DatabaseSync(":memory:");
+    for (const name of baseMigrations) db.exec(requiredMigration(name));
+    db.exec(requiredMigration("0093_term_week_workforce_containment_guard.sql"));
+    const at = "2026-09-26T00:00:00.000Z";
+    const center = "00000000-0000-7000-8000-000000009301";
+    const term = "00000000-0000-7000-8000-000000009302";
+    const week = "00000000-0000-7000-8000-000000009303";
+    const staff = "00000000-0000-7000-8000-000000009304";
+    const user = "00000000-0000-7000-8000-000000009305";
+    const template = "00000000-0000-7000-8000-000000009306";
+    db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'Guard Center','Asia/Ho_Chi_Minh','active',?,?)").run(center,"guard-"+kind,at,at);
+    db.prepare("INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at) VALUES(?,?,'T','Guard Term','2026-09-01','2026-09-30',?,?)").run(term,center,at,at);
+    db.prepare("INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at) VALUES(?,?,'W1',1,'2026-09-01','2026-09-07','standard',?,?)").run(week,term,at,at);
+    db.prepare("INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,'Guard Staff','active',?,?)").run(staff,at,at);
+    db.prepare("INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)").run(user,staff,at,at);
+    db.prepare("INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,'S1','Guard Shift','09:00','10:00','ACTIVE',?,?)").run(template,center,at,at);
+    if (kind === "availability") {
+      const submission = "00000000-0000-7000-8000-000000009307";
+      db.prepare("INSERT INTO workforce_availability_submissions(id,staff_member_id,center_id,term_week_id,status,version,last_mutation_id,submitted_at,created_at,updated_at) VALUES(?,?,?,?,'DRAFT',1,?,NULL,?,?)").run(submission,staff,center,week,"00000000-0000-7000-8000-000000009308",at,at);
+      db.prepare("INSERT INTO workforce_availability_items(submission_id,work_date,shift_template_id,created_at) VALUES(?,'2026-09-01',?,?)").run(submission,template,at);
+    } else {
+      db.prepare("INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,?,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)")
+        .run("00000000-0000-7000-8000-000000009309",staff,center,"2026-09-01",template,week,user,at,at,at);
+    }
+    return { db, week };
+  };
+
+  for (const kind of ["availability", "assignment"] as const) {
+    const { db, week } = seed(kind);
+    assert.throws(
+      () => db.prepare("UPDATE term_weeks SET start_date='2026-09-02',updated_at='2026-09-26T01:00:00.000Z' WHERE id=?").run(week),
+      /TERM_WEEK_WORKFORCE_CONTAINMENT/,
+      kind+" must remain contained by its TermWeek after date correction",
+    );
+    assert.equal((db.prepare("SELECT start_date FROM term_weeks WHERE id=?").get(week) as { start_date: string }).start_date,"2026-09-01");
+    db.close();
+  }
+}
 
 function verifyPinoriaSelfIdentityUpgrade() {
   const db = new DatabaseSync(":memory:");

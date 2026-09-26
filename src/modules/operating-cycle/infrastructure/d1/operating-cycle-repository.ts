@@ -159,6 +159,71 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
     return row ? mapTermWeek(row) : null;
   }
 
+  async replayUpdatedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<TermWeek | null> {
+    const result = await replayResult<{ termWeek: TermWeek }>(this.executor, scope, replay);
+    return result?.termWeek ?? null;
+  }
+
+  async replayDeletedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<{ termWeekId: TermWeekId; centerId: CenterId; deleted: true } | null> {
+    return replayResult<{ termWeekId: TermWeekId; centerId: CenterId; deleted: true }>(this.executor, scope, replay);
+  }
+
+  async findTermWeekById(termWeekId: TermWeekId): Promise<TermWeek | null> {
+    try {
+      const row = await this.executor.prepare("SELECT * FROM term_weeks WHERE id = ?").bind(termWeekId).first<TermWeekRow>();
+      return row ? mapTermWeek(row) : null;
+    } catch (cause) {
+      persistenceUnavailable(cause);
+    }
+  }
+
+  async updateTermWeekWithAuditAndReceipt(termWeek: TermWeek, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void> {
+    const update = this.executor.prepare(`
+      UPDATE term_weeks
+      SET code = ?, ordinal = ?, start_date = ?, end_date = ?, rhythm_key = ?, updated_at = ?
+      WHERE id = ? AND updated_at = ?
+    `).bind(termWeek.code, termWeek.ordinal, termWeek.startDate, termWeek.endDate, termWeek.rhythmKey, termWeek.updatedAt, termWeek.id, expectedUpdatedAt);
+    try {
+      await new D1AtomicWriter(this.executor).commit([
+        update,
+        conditionalAudit(this.executor, event),
+        receiptAfterAudit(this.executor, "operating_cycle.term_week.update", replay, termWeek.id, { termWeek }, termWeek.updatedAt, event.id),
+      ]);
+      const replayed = await this.replayUpdatedTermWeek("operating_cycle.term_week.update", replay);
+      if (!replayed) staleMutation();
+    } catch (cause) {
+      if (cause instanceof DomainError) throw cause;
+      const replayed = await this.replayUpdatedTermWeek("operating_cycle.term_week.update", replay);
+      if (replayed) return;
+      if (hasCause(cause, "UNIQUE constraint failed: command_receipts")) replayConflict();
+      if (hasCause(cause, "TERM_WEEK_OUTSIDE_TERM")) conflict(ErrorCode.TermWeekOutsideTerm, "TermWeek dates must lie within its Term", cause);
+      if (hasCause(cause, "TERM_WEEK_WORKFORCE_CONTAINMENT")) conflict(ErrorCode.TermWeekConflict, "TermWeek dates cannot exclude existing Workforce availability or assignments", cause);
+      if (hasCause(cause, "TERM_WEEK_OVERLAP")) conflict(ErrorCode.TermWeekOverlap, "TermWeeks in one Term must not overlap", cause);
+      if (hasCause(cause, "UNIQUE constraint failed")) conflict(ErrorCode.TermWeekConflict, "TermWeek ordinal or code already exists in this Term", cause);
+      persistenceUnavailable(cause);
+    }
+  }
+
+  async deleteTermWeekWithAuditAndReceipt(termWeekId: TermWeekId, centerId: CenterId, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void> {
+    const deletion = this.executor.prepare("DELETE FROM term_weeks WHERE id = ? AND updated_at = ?").bind(termWeekId, expectedUpdatedAt);
+    try {
+      await new D1AtomicWriter(this.executor).commit([
+        deletion,
+        conditionalAudit(this.executor, event),
+        receiptAfterAudit(this.executor, "operating_cycle.term_week.delete", replay, termWeekId, { termWeekId, centerId, deleted: true }, event.occurredAt, event.id),
+      ]);
+      const replayed = await this.replayDeletedTermWeek("operating_cycle.term_week.delete", replay);
+      if (!replayed) staleMutation();
+    } catch (cause) {
+      if (cause instanceof DomainError) throw cause;
+      const replayed = await this.replayDeletedTermWeek("operating_cycle.term_week.delete", replay);
+      if (replayed) return;
+      if (hasCause(cause, "UNIQUE constraint failed: command_receipts")) replayConflict();
+      if (hasCause(cause, "FOREIGN KEY constraint failed")) conflict(ErrorCode.TermWeekConflict, "TermWeek is already referenced by operational data and cannot be deleted", cause);
+      persistenceUnavailable(cause);
+    }
+  }
+
   async listTermWeeks(termId: TermId): Promise<TermWeek[]> {
     try {
       const rows = await this.executor.prepare(`
@@ -243,6 +308,49 @@ async function replaySubject(db: D1Database, scope: string, replay: OperatingCyc
   if (!row) return null;
   if (row.request_fingerprint !== replay.requestFingerprint) replayConflict();
   return row.subject_id;
+}
+
+async function replayResult<T>(db: D1Database, scope: string, replay: OperatingCycleReplayEvidence): Promise<T | null> {
+  const row = await db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`)
+    .bind(scope, replay.idempotencyKeyHash).first<{ request_fingerprint: string; result_json: string }>();
+  if (!row) return null;
+  if (row.request_fingerprint !== replay.requestFingerprint) replayConflict();
+  try {
+    return JSON.parse(row.result_json) as T;
+  } catch (cause) {
+    persistenceUnavailable(cause);
+  }
+}
+
+function conditionalAudit(db: D1Database, event: AuditEvent): D1PreparedStatement {
+  return db.prepare(`
+    INSERT INTO audit_events (
+      id, occurred_at, request_id, actor_type, actor_id, action,
+      subject_type, subject_id, outcome, environment, payload_json, schema_version
+    )
+    SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+    WHERE changes() = 1
+  `).bind(
+    event.id, event.occurredAt, event.requestId, event.actorType, event.actorId, event.action,
+    event.subjectType, event.subjectId, event.outcome, event.environment, JSON.stringify(event.payload), event.schemaVersion,
+  );
+}
+
+function receiptAfterAudit(db: D1Database, scope: string, replay: OperatingCycleReplayEvidence, subjectId: string, result: unknown, at: string, auditEventId: string): D1PreparedStatement {
+  return db.prepare(`
+    INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
+    SELECT ?,?,?,?,?,?,?
+    WHERE EXISTS (SELECT 1 FROM audit_events WHERE id=?)
+  `).bind(createCanonicalId<"command_receipt">(), scope, replay.idempotencyKeyHash, replay.requestFingerprint, subjectId, JSON.stringify(result), at, auditEventId);
+}
+
+function staleMutation(): never {
+  throw new DomainError({
+    code: ErrorCode.Conflict,
+    message: "TermWeek changed since it was loaded; refresh before retrying",
+    category: "conflict",
+    httpStatus: 409,
+  });
 }
 
 function replayConflict(): never {
