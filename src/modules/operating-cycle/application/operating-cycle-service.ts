@@ -82,6 +82,21 @@ export class OperatingCycleService {
     return term?.centerId === centerId ? term : null;
   }
 
+  async neutralizeTermWithAudit(context: RequestContext, termId: TermId, input: { centerId: CenterId; expectedUpdatedAt: string } & OperatingCycleReplayEvidence): Promise<{ termId: TermId; centerId: CenterId; deleted: true }> {
+    const replay = await this.cycles.replayDeletedTerm("operating_cycle.term.neutralize", input);
+    if (replay) return replay;
+    const current = await this.getTerm(termId, input.centerId);
+    if (!current) notFound(ErrorCode.TermNotFound, "Term was not found in this Center");
+    if (current.updatedAt !== input.expectedUpdatedAt) staleTerm();
+    const at = this.clock().toISOString();
+    const event = createAuditEvent(context, "OPERATING_CYCLE_TERM_NEUTRALIZED", "term", current.id, {
+      centerId: current.centerId, code: current.code, displayName: current.displayName,
+      startDate: current.startDate, endDate: current.endDate, updatedAt: current.updatedAt,
+    }, undefined, at);
+    await this.cycles.deleteTermWithAuditAndReceipt(current.id, input.centerId, input.expectedUpdatedAt, event, input);
+    return (await this.cycles.replayDeletedTerm("operating_cycle.term.neutralize", input)) ?? { termId, centerId: input.centerId, deleted: true };
+  }
+
   async listTermsForCenter(centerId: CenterId): Promise<Term[]> {
     const center = await this.centers.getCenter(centerId);
     if (!center) notFound(ErrorCode.CenterNotFound, "Center was not found");
@@ -269,6 +284,10 @@ export class OperatingCycleService {
 
 function notFound(code: typeof ErrorCode.CenterNotFound | typeof ErrorCode.TermNotFound | typeof ErrorCode.TermWeekNotFound, message: string): never {
   throw new DomainError({ code, message, category: "not_found", httpStatus: 404 });
+}
+
+function staleTerm(): never {
+  throw new DomainError({ code: ErrorCode.Conflict, message: "Term changed since it was loaded; refresh before retrying", category: "conflict", httpStatus: 409 });
 }
 
 function staleTermWeek(): never {

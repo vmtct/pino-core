@@ -75,6 +75,25 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
     }
   }
 
+  async deleteTermWithAuditAndReceipt(termId: TermId, centerId: CenterId, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void> {
+    const deletion = this.executor.prepare("DELETE FROM terms WHERE id = ? AND center_id = ? AND updated_at = ?").bind(termId, centerId, expectedUpdatedAt);
+    try {
+      await new D1AtomicWriter(this.executor).commit([
+        deletion,
+        conditionalAudit(this.executor, event),
+        receiptAfterAudit(this.executor, "operating_cycle.term.neutralize", replay, termId, { termId, centerId, deleted: true }, event.occurredAt, event.id),
+      ]);
+      if (!(await this.replayDeletedTerm("operating_cycle.term.neutralize", replay))) staleTermMutation();
+    } catch (cause) {
+      if (cause instanceof DomainError) throw cause;
+      const replayed = await this.replayDeletedTerm("operating_cycle.term.neutralize", replay);
+      if (replayed) return;
+      if (hasCause(cause, "UNIQUE constraint failed: command_receipts")) replayConflict();
+      if (hasCause(cause, "FOREIGN KEY constraint failed")) conflict(ErrorCode.TermConflict, "Term still has TermWeek or operational references and cannot be neutralized", cause);
+      persistenceUnavailable(cause);
+    }
+  }
+
   async listTermsForCenter(centerId: CenterId): Promise<Term[]> {
     try {
       const rows = await this.executor.prepare(`
@@ -150,6 +169,10 @@ export class D1OperatingCycleRepository implements OperatingCycleRepository {
   async replayCreatedTerm(scope: string, replay: OperatingCycleReplayEvidence): Promise<Term | null> {
     const subjectId = await replaySubject(this.executor, scope, replay);
     return subjectId ? this.findTermById(parseCanonicalId<"term">(subjectId)) : null;
+  }
+
+  async replayDeletedTerm(scope: string, replay: OperatingCycleReplayEvidence): Promise<{ termId: TermId; centerId: CenterId; deleted: true } | null> {
+    return replayResult<{ termId: TermId; centerId: CenterId; deleted: true }>(this.executor, scope, replay);
   }
 
   async replayCreatedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<TermWeek | null> {
@@ -342,6 +365,10 @@ function receiptAfterAudit(db: D1Database, scope: string, replay: OperatingCycle
     SELECT ?,?,?,?,?,?,?
     WHERE EXISTS (SELECT 1 FROM audit_events WHERE id=?)
   `).bind(createCanonicalId<"command_receipt">(), scope, replay.idempotencyKeyHash, replay.requestFingerprint, subjectId, JSON.stringify(result), at, auditEventId);
+}
+
+function staleTermMutation(): never {
+  throw new DomainError({ code: ErrorCode.Conflict, message: "Term changed since it was loaded; refresh before retrying", category: "conflict", httpStatus: 409 });
 }
 
 function staleMutation(): never {
