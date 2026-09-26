@@ -1,17 +1,19 @@
 import { env } from "cloudflare:test";
 import { describe,expect,it } from "vitest";
-import { createRequestContext } from "../src/app/request-context";
+import { createFounderRequestContext, createRequestContext } from "../src/app/request-context";
 import { BookingService } from "../src/modules/participation/application/booking-service";
 import { ExpectedRosterService } from "../src/modules/participation/application/expected-roster-service";
 import { ParticipationSettlementService } from "../src/modules/participation/application/participation-settlement-service";
+import { FounderEnergySeedCorrectionService, type EnergySeedCorrectionResult } from "../src/modules/wish/application/founder-energy-seed-correction-service";
 import { SubscriptionService } from "../src/modules/membership/application/subscription-service";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import type { SettlementInput } from "../src/modules/participation/domain/settlement";
+import { executeFounderRequest } from "../src/transport/founder/founder-transport";
 
-const db=env.DB,ctx=()=>createRequestContext("development"),clock=()=>new Date("2026-08-23T09:00:00.000Z"),rawSettlements=new ParticipationSettlementService(db,clock),settlements={settle:async(context:ReturnType<typeof ctx>,input:SettlementInput)=>{if(input.attendanceStatus==="ABSENT")return rawSettlements.settle(context,input);const authority=await diaryAuthority(input.sessionId);return rawSettlements.settleWithDiary(context,{...input,attendanceStatus:"PRESENT",diary:{syllabusId:authority.syllabusId,learningOwnerStaffId:authority.staffId}});},correctAttendance:rawSettlements.correctAttendance.bind(rawSettlements),correctAttendanceOutcome:rawSettlements.correctAttendanceOutcome.bind(rawSettlements),settleOutstandingRenewalGrace:rawSettlements.settleOutstandingRenewalGrace.bind(rawSettlements)},bookings=new BookingService(db,clock),roster=new ExpectedRosterService(db),subscriptions=new SubscriptionService(db,clock);let sequence=1;
+const db=env.DB,ctx=()=>createRequestContext("development"),founderCtx=()=>createFounderRequestContext("development",{actorType:"founder",subject:"jcs06-founder",email:"founder@pino.invalid"}),clock=()=>new Date("2026-08-23T09:00:00.000Z"),rawSettlements=new ParticipationSettlementService(db,clock),settlements={settle:async(context:ReturnType<typeof ctx>,input:SettlementInput)=>{if(input.attendanceStatus==="ABSENT")return rawSettlements.settle(context,input);const authority=await diaryAuthority(input.sessionId);return rawSettlements.settleWithDiary(context,{...input,attendanceStatus:"PRESENT",diary:{syllabusId:authority.syllabusId,learningOwnerStaffId:authority.staffId}});},correctAttendance:rawSettlements.correctAttendance.bind(rawSettlements),correctAttendanceOutcome:rawSettlements.correctAttendanceOutcome.bind(rawSettlements),settleOutstandingRenewalGrace:rawSettlements.settleOutstandingRenewalGrace.bind(rawSettlements)},bookings=new BookingService(db,clock),roster=new ExpectedRosterService(db),subscriptions=new SubscriptionService(db,clock);let sequence=1;
 
 describe("PNR-WISH attendance Energy Seed bridge",()=>{
-  it("grants exactly one Seed the first time Attendance becomes PRESENT and never claws it back",async()=>{
+  it("JCS06-TC01 grants exactly one Seed the first time Attendance becomes PRESENT and never claws it back",async()=>{
     const present=await fixture("wish-seed-present",2),command={...replay(),studentProfileId:present.studentId,sessionId:present.sessionId,basis:"RECURRING" as const,attendanceStatus:"PRESENT" as const,recordedAt:present.recordedAt,recordedByUserId:present.userId,subscriptionId:present.subscriptionId,enrollmentId:present.enrollmentId},first=await settlements.settle(ctx(),command),again=await settlements.settle(ctx(),command);
     expect(again.attendance.id).toBe(first.attendance.id);expect(await energySeeds(present.studentId)).toBe(1);expect(await attendanceSeedGrants(first.attendance.id)).toBe(1);
     const absentCorrection=await settlements.correctAttendanceOutcome(ctx(),first.attendance.id,{...replay(),expectedAttendanceVersion:1,status:"ABSENT",expectedDiaryVersion:1,correctedByUserId:present.userId,reason:"Correct learner outcome"});
@@ -25,6 +27,48 @@ describe("PNR-WISH attendance Energy Seed bridge",()=>{
     expect(await energySeeds(absent.studentId)).toBe(0);
     const authority=await diaryAuthority(absent.sessionId),corrected=await settlements.correctAttendanceOutcome(ctx(),first.attendance.id,{...replay(),expectedAttendanceVersion:1,status:"PRESENT",diary:{syllabusId:authority.syllabusId,learningOwnerStaffId:authority.staffId},correctedByUserId:absent.userId,reason:"Attendance evidence received"});
     expect(corrected.attendance.status).toBe("PRESENT");expect(await energySeeds(absent.studentId)).toBe(1);expect(await attendanceSeedGrants(first.attendance.id)).toBe(1);
+  });
+
+
+  it("JCS06-TC02/03/04 appends one audited Founder correction, preserves Attendance, and replays without double debit",async()=>{
+    const f=await fixture("jcs06-correction",2),settled=await settlements.settle(ctx(),{...replay(),studentProfileId:f.studentId,sessionId:f.sessionId,basis:"RECURRING",attendanceStatus:"PRESENT",recordedAt:f.recordedAt,recordedByUserId:f.userId,subscriptionId:f.subscriptionId,enrollmentId:f.enrollmentId});
+    expect(await energySeeds(f.studentId)).toBe(1);
+    const earn=await db.prepare(`SELECT id FROM pinoria_resource_ledger WHERE student_profile_id=? AND resource_type='ENERGY_SEED' AND reason='ATTENDANCE' AND reference_type='ATTENDANCE' AND reference_id=?`).bind(f.studentId,settled.attendance.id).first<{id:string}>();
+    expect(earn?.id).toBeTruthy();
+    const service=new FounderEnergySeedCorrectionService(db,clock),command={...replay(),studentProfileId:f.studentId,earnLedgerId:earn!.id as CanonicalId<"pinoria_resource_ledger">,correctionReason:"Production Golden Journey cleanup"};
+    await expect(service.correctAttendanceEarn(ctx(),command)).rejects.toMatchObject({code:"IDENTITY_UNAUTHORIZED"});
+    const actor={actorType:"founder" as const,subject:"jcs06-founder",email:"founder@pino.invalid"};
+    const learners=await executeFounderRequest(env,{method:"GET",path:"pinoria/wish/resources/energy-seeds/learners"},actor);
+    expect(learners.status).toBe(200);expect((learners.body as {data:{learners:Array<{studentProfileId:string}>}}).data.learners).toContainEqual(expect.objectContaining({studentProfileId:f.studentId}));
+    const routeCommand={method:"POST",path:`pinoria/wish/resources/energy-seeds/learners/${f.studentId}/corrections`,idempotencyKey:"jcs06-route-replay",body:{earnLedgerId:earn!.id,correctionReason:"Production Golden Journey cleanup"}};
+    const firstResponse=await executeFounderRequest(env,routeCommand,actor),replayResponse=await executeFounderRequest(env,routeCommand,actor);
+    expect(firstResponse.status).toBe(200);expect(replayResponse.status).toBe(200);
+    const first=(firstResponse.body as {data:EnergySeedCorrectionResult}).data,replayed=(replayResponse.body as {data:EnergySeedCorrectionResult}).data;
+    expect(replayed).toEqual(first);expect(first.delta).toBe(-1);expect(first.energySeedBalanceAfter).toBe(0);expect(await energySeeds(f.studentId)).toBe(0);
+    const secondKey=await service.correctAttendanceEarn(founderCtx(),{...replay(),studentProfileId:f.studentId,earnLedgerId:earn!.id as CanonicalId<"pinoria_resource_ledger">,correctionReason:"Production Golden Journey cleanup"});
+    expect(secondKey.correctionEventId).toBe(first.correctionEventId);expect(await energySeeds(f.studentId)).toBe(0);
+    const history=await service.history(f.studentId),attendance=await db.prepare(`SELECT status,version FROM attendance_records WHERE id=?`).bind(settled.attendance.id).first<{status:string;version:number}>();
+    expect(attendance).toEqual({status:"PRESENT",version:1});
+    expect(history.energySeedBalance).toBe(0);
+    expect(history.events).toEqual(expect.arrayContaining([
+      expect.objectContaining({id:earn!.id,eventType:"LEDGER",delta:1,reason:"ATTENDANCE",referenceId:settled.attendance.id,correctionEligible:false,correctionEventId:first.correctionEventId}),
+      expect.objectContaining({id:first.correctionEventId,eventType:"FOUNDER_CORRECTION",delta:-1,reason:"FOUNDER_CORRECTION",referenceId:earn!.id,correctionReason:"Production Golden Journey cleanup"}),
+    ]));
+    const corrections=await db.prepare(`SELECT id FROM audit_events WHERE action='PINORIA_ENERGY_SEED_FOUNDER_CORRECTED' AND subject_type='pinoria_resource_ledger' AND subject_id=?`).bind(earn!.id).all<{id:string}>();
+    expect(corrections.results.map(row=>row.id)).toEqual([first.correctionEventId]);
+    await expect(db.prepare(`DELETE FROM audit_events WHERE id=?`).bind(first.correctionEventId).run()).rejects.toThrow(/append-only/i);
+  });
+
+  it("JCS06 safety refuses correction when the earned Seed is no longer available",async()=>{
+    const f=await fixture("jcs06-insufficient-balance",2),settled=await settlements.settle(ctx(),{...replay(),studentProfileId:f.studentId,sessionId:f.sessionId,basis:"RECURRING",attendanceStatus:"PRESENT",recordedAt:f.recordedAt,recordedByUserId:f.userId,subscriptionId:f.subscriptionId,enrollmentId:f.enrollmentId});
+    const earn=await db.prepare("SELECT id FROM pinoria_resource_ledger WHERE student_profile_id=? AND resource_type='ENERGY_SEED' AND reason='ATTENDANCE' AND reference_type='ATTENDANCE' AND reference_id=?").bind(f.studentId,settled.attendance.id).first<{id:string}>();
+    expect(earn?.id).toBeTruthy();
+    await db.prepare("UPDATE pinoria_resource_wallets SET balance=0,version=version+1 WHERE student_profile_id=? AND resource_type='ENERGY_SEED'").bind(f.studentId).run();
+    const service=new FounderEnergySeedCorrectionService(db,clock);
+    await expect(service.correctAttendanceEarn(founderCtx(),{...replay(),studentProfileId:f.studentId,earnLedgerId:earn!.id as CanonicalId<"pinoria_resource_ledger">,correctionReason:"Golden Journey cleanup"})).rejects.toMatchObject({code:"PINORIA_WISH_STATE_CONFLICT"});
+    expect(await energySeeds(f.studentId)).toBe(0);
+    const corrections=await db.prepare("SELECT count(*) count FROM audit_events WHERE action='PINORIA_ENERGY_SEED_FOUNDER_CORRECTED' AND subject_id=?").bind(earn!.id).first<{count:number}>();
+    expect(Number(corrections?.count??0)).toBe(0);
   });
 });
 

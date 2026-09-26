@@ -4,6 +4,7 @@ import { FounderWishBannerService, type WishBannerPoolDraftItem } from "../../mo
 import { FounderWishReleasePhaseService, type WishReleaseRole } from "../../modules/wish/application/founder-wish-release-phase-service";
 import { FounderWishCatalogService, type WishWearableProjectionInput } from "../../modules/wish/application/founder-wish-catalog-service";
 import { FounderWishRuleService } from "../../modules/wish/application/founder-wish-rule-service";
+import { FounderEnergySeedCorrectionService } from "../../modules/wish/application/founder-energy-seed-correction-service";
 import { FounderPinoriaActivityService, type PinoriaActivityDraftInput } from "../../modules/pinoria/application/founder-pinoria-activity-service";
 import { FounderPinoriaCompanionService, type CompanionSpeciesInput } from "../../modules/pinoria/application/founder-pinoria-companion-service";
 import { FounderPinoriaWardCatalogService } from "../../modules/pinoria/application/founder-pinoria-ward-catalog-service";
@@ -33,7 +34,7 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
     if(method==="POST"&&aiChangeSet?.[2]==="approve")return ok(await aiData.approveAndApply(aiChangeSet[1]!,requiredString(body.expectedPlanHash),parseCanonicalId<"access_user">(actor.subject)),context.requestId);
     if(method==="POST"&&aiChangeSet?.[2]==="reject")return ok(await aiData.reject(aiChangeSet[1]!,requiredString(body.reason),parseCanonicalId<"access_user">(actor.subject)),context.requestId);
     if(method==="POST"&&aiChangeSet?.[2]==="reconcile")return ok(await aiData.reconcile(aiChangeSet[1]!,parseCanonicalId<"access_user">(actor.subject)),context.requestId);
-    const wish=new FounderWishBannerService(env.DB),releasePhases=new FounderWishReleasePhaseService(env.DB),catalog=new FounderWishCatalogService(env.DB),wardCatalog=new FounderPinoriaWardCatalogService(env.DB),rules=new FounderWishRuleService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB),mirror=new FounderMirrorProjectionService(env.DB),studentPinoria=new StudentPinoriaReadService(env.DB);
+    const wish=new FounderWishBannerService(env.DB),releasePhases=new FounderWishReleasePhaseService(env.DB),catalog=new FounderWishCatalogService(env.DB),wardCatalog=new FounderPinoriaWardCatalogService(env.DB),rules=new FounderWishRuleService(env.DB),resources=new FounderEnergySeedCorrectionService(env.DB),activities=new FounderPinoriaActivityService(env.DB),companions=new FounderPinoriaCompanionService(env.DB),mirror=new FounderMirrorProjectionService(env.DB),studentPinoria=new StudentPinoriaReadService(env.DB);
     if(method==="POST"&&path==="web-cms/manifests/sync"){
       exactKeys(body,["site"]);
       const site=webCmsSite(requiredString(body.site)),source=await readWebCmsSourceManifest(site),service=new WebCmsService(env.DB),state=await service.manifestState(site);
@@ -71,6 +72,15 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
     const wardVariant=/^pinoria\/ward\/catalog\/variants(?:\/([0-9a-f-]{36}))?$/.exec(path);
     if(method==="POST"&&wardVariant&&!wardVariant[1])return created(await wardCatalog.createVariant(context,wardVariantDraftInput(body)),context.requestId);
     if(method==="PATCH"&&wardVariant?.[1])return ok(await wardCatalog.updateVariant(context,parseCanonicalId<"pinoria_wearable_variant">(wardVariant[1]),requiredInteger(body.expectedVersion),wardVariantEditInput(body)),context.requestId);
+    if(method==="GET"&&path==="pinoria/wish/resources/energy-seeds/learners")return ok(await resources.listLearners(),context.requestId);
+    const energySeedResource=/^pinoria\/wish\/resources\/energy-seeds\/learners\/([0-9a-f-]{36})(?:\/(corrections))?$/.exec(path);
+    if(method==="GET"&&energySeedResource&&!energySeedResource[2])return ok(await resources.history(parseCanonicalId<"student_profile">(energySeedResource[1]!)),context.requestId);
+    if(method==="POST"&&energySeedResource?.[2]==="corrections"){
+      exactKeys(body,["earnLedgerId","correctionReason"]);
+      const studentProfileId=parseCanonicalId<"student_profile">(energySeedResource[1]!),commandBody={earnLedgerId:parseCanonicalId<"pinoria_resource_ledger">(requiredString(body.earnLedgerId)),correctionReason:requiredString(body.correctionReason)};
+      const replay=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body:commandBody});
+      return ok(await resources.correctAttendanceEarn(context,{...replay,studentProfileId,...commandBody}),context.requestId);
+    }
     if(method==="GET"&&path==="pinoria/wish/catalog")return ok(await catalog.catalog(),context.requestId);
     const wishWearableProjection=/^pinoria\/wish\/catalog\/wearables\/([0-9a-f-]{36})\/projection$/.exec(path);
     if(method==="PATCH"&&wishWearableProjection){
