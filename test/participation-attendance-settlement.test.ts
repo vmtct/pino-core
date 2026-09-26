@@ -59,6 +59,29 @@ describe("PNR-WISH attendance Energy Seed bridge",()=>{
     await expect(db.prepare(`DELETE FROM audit_events WHERE id=?`).bind(first.correctionEventId).run()).rejects.toThrow(/append-only/i);
   });
 
+  it("JCS06-TC04 converges distinct-key concurrent corrections without double debit",async()=>{
+    const f=await fixture("jcs06-concurrent-correction",2),settled=await settlements.settle(ctx(),{...replay(),studentProfileId:f.studentId,sessionId:f.sessionId,basis:"RECURRING",attendanceStatus:"PRESENT",recordedAt:f.recordedAt,recordedByUserId:f.userId,subscriptionId:f.subscriptionId,enrollmentId:f.enrollmentId});
+    const earn=await db.prepare("SELECT id FROM pinoria_resource_ledger WHERE student_profile_id=? AND resource_type='ENERGY_SEED' AND reason='ATTENDANCE' AND reference_type='ATTENDANCE' AND reference_id=?").bind(f.studentId,settled.attendance.id).first<{id:string}>();
+    expect(earn?.id).toBeTruthy();
+    let injected=false,winnerEventId:string|undefined;
+    const racingDb={
+      prepare:db.prepare.bind(db),
+      batch:async(statements:D1PreparedStatement[])=>{
+        if(!injected){
+          injected=true;
+          const winner=await new FounderEnergySeedCorrectionService(db,clock).correctAttendanceEarn(founderCtx(),{...replay(),studentProfileId:f.studentId,earnLedgerId:earn!.id as CanonicalId<"pinoria_resource_ledger">,correctionReason:"Production Golden Journey cleanup"});
+          winnerEventId=winner.correctionEventId;
+        }
+        return db.batch(statements);
+      },
+    } as unknown as D1Database;
+    const raced=await new FounderEnergySeedCorrectionService(racingDb,clock).correctAttendanceEarn(founderCtx(),{...replay(),studentProfileId:f.studentId,earnLedgerId:earn!.id as CanonicalId<"pinoria_resource_ledger">,correctionReason:"Production Golden Journey cleanup"});
+    expect(raced.correctionEventId).toBe(winnerEventId);
+    expect(await energySeeds(f.studentId)).toBe(0);
+    const corrections=await db.prepare("SELECT count(*) count FROM audit_events WHERE action='PINORIA_ENERGY_SEED_FOUNDER_CORRECTED' AND subject_id=?").bind(earn!.id).first<{count:number}>();
+    expect(Number(corrections?.count??0)).toBe(1);
+  });
+
   it("JCS06 safety refuses correction when the earned Seed is no longer available",async()=>{
     const f=await fixture("jcs06-insufficient-balance",2),settled=await settlements.settle(ctx(),{...replay(),studentProfileId:f.studentId,sessionId:f.sessionId,basis:"RECURRING",attendanceStatus:"PRESENT",recordedAt:f.recordedAt,recordedByUserId:f.userId,subscriptionId:f.subscriptionId,enrollmentId:f.enrollmentId});
     const earn=await db.prepare("SELECT id FROM pinoria_resource_ledger WHERE student_profile_id=? AND resource_type='ENERGY_SEED' AND reason='ATTENDANCE' AND reference_type='ATTENDANCE' AND reference_id=?").bind(f.studentId,settled.attendance.id).first<{id:string}>();
