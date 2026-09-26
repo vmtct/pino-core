@@ -219,6 +219,10 @@ describe("JCS-03 Subscription / Enrollment neutralization",()=>{
     expect(await enrollments.resolvePlacementState(sale.subscriptionId,"2026-10-01")).toMatchObject({subscriptionLifecycle:"CANCELLED",placementState:"PENDING_PLACEMENT",effectiveEnrollmentCount:0});
     expect((await enrollments.resolveRunningClassRecurringCapacity(classA.id,"2026-10-01")).runningClass?.occupancyBefore).toBe(preCapacity.runningClass!.occupancyBefore);
     expect((await enrollments.resolveRunningClassRecurringCapacity(classB.id,"2026-10-01")).runningClass?.occupancyBefore).toBe(preCapacityB.runningClass!.occupancyBefore);
+    const staleEnrollmentId=createCanonicalId<"enrollment">(),staleContinuity=createCanonicalId<"seat_continuity">();
+    await expect(db.prepare(`INSERT INTO enrollments(id,subscription_id,running_class_id,effective_from_local_date,effective_until_exclusive_local_date,planned_entry_local_time,planned_duration_minutes,predecessor_enrollment_id,seat_continuity_key,transition_kind,created_at,updated_at,version)
+      SELECT ?,subscription_id,running_class_id,effective_from_local_date,effective_until_exclusive_local_date,planned_entry_local_time,planned_duration_minutes,NULL,?,NULL,created_at,updated_at,1 FROM enrollments WHERE id=?`)
+      .bind(staleEnrollmentId,staleContinuity,neutralized.enrollments[0]!.id).run()).rejects.toThrow("MEMBERSHIP_SUBSCRIPTION_INVALID_STATE");
     await expect(neutralizations.neutralize(context(),sale.subscriptionId,neutralizeInput)).resolves.toMatchObject({releasedEnrollmentCount:2});
 
     const billAfter=await billing.billSummary(sale.bill.bill.id,"2026-10-01");

@@ -24,3 +24,13 @@ WHEN NEW.status IN ('INACTIVE','ARCHIVED') AND OLD.status='ACTIVE' AND EXISTS (
     AND (e.effective_until_exclusive_local_date IS NULL OR e.effective_until_exclusive_local_date>date('now'))
 )
 BEGIN SELECT RAISE(ABORT,'DELIVERY_CAPACITY_CHANGE_CONFLICT'); END;
+
+-- Close the precheck/commit race: a stale placement command may have resolved an
+-- ACTIVE/DRAFT Subscription before neutralization, but it must not insert after
+-- the Subscription lifecycle has become terminal.
+CREATE TRIGGER enrollment_subscription_lifecycle_insert_guard BEFORE INSERT ON enrollments
+WHEN NOT EXISTS (
+  SELECT 1 FROM subscriptions s
+  WHERE s.id=NEW.subscription_id AND s.lifecycle IN ('ACTIVE','DRAFT')
+)
+BEGIN SELECT RAISE(ABORT,'MEMBERSHIP_SUBSCRIPTION_INVALID_STATE'); END;
