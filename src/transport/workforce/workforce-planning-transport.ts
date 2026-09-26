@@ -71,6 +71,30 @@ async function executePlanningWithPrincipal(
       };
     }
 
+    if (path === "shift-templates" && method === "GET") {
+      const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+      return { status: 200, body: { data: await shifts.listShiftTemplates(principal, centerId) }, requestId: context.requestId };
+    }
+
+    if (path === "shift-templates" && method === "POST") {
+      const template = await shifts.createShiftTemplate(principal, {
+        centerId: parseCanonicalId<"center">(stringField(input.centerId)),
+        code: stringField(input.code),
+        displayLabel: stringField(input.displayLabel),
+        startLocalTime: stringField(input.startLocalTime),
+        endLocalTime: stringField(input.endLocalTime),
+      });
+      return { status: 201, body: { data: template }, requestId: context.requestId };
+    }
+
+    const templateStatusMatch = path.match(/^shift-templates\/([0-9a-f-]{36})\/status$/);
+    if (templateStatusMatch && method === "POST") {
+      const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+      const templateId = parseCanonicalId<"shift_template">(templateStatusMatch[1]!);
+      await shifts.setShiftTemplateStatus(principal, centerId, templateId, shiftTemplateStatus(input.status));
+      return { status: 200, body: { data: await shifts.getShiftTemplate(principal, centerId, templateId) }, requestId: context.requestId };
+    }
+
     if (path === "check-in-exceptions/centers" && method === "GET") return { status: 200, body: { data: await checkInExceptions.listManagerCenters(principal) }, requestId: context.requestId };
 
     if (path === "check-in-exceptions" && method === "GET") {
@@ -189,6 +213,7 @@ function objectBody(value: unknown): Record<string, unknown> {
 
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
 function optionalStringField(value: unknown): string | null { if (value == null) return null; if (typeof value !== "string") invalid("Optional string must be a string"); return value.trim() || null; }
+function shiftTemplateStatus(value: unknown): "ACTIVE" | "INACTIVE" { if (value !== "ACTIVE" && value !== "INACTIVE") invalid("Invalid ShiftTemplate status"); return value; }
 function exceptionStatus(value: unknown): "REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED" { if(value!=="REQUESTED"&&value!=="APPROVED"&&value!=="DECLINED"&&value!=="CANCELLED") invalid("Invalid exception status"); return value; }
 
 function stringField(value: unknown): string {

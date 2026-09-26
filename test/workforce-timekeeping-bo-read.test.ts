@@ -17,6 +17,8 @@ let scoped: AccessPrincipal;
 let centerId: CanonicalId<"center">;
 let otherCenterId: CanonicalId<"center">;
 let staffId: CanonicalId<"staff_member">;
+let historicalAssignmentId: CanonicalId<"shift_assignment">;
+let historicalTemplateId: CanonicalId<"shift_template">;
 let closedId: CanonicalId<"timekeeping_session">;
 let openId: CanonicalId<"timekeeping_session">;
 
@@ -38,9 +40,11 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'wfm-time-bo-other','Other Timekeeping Center','Asia/Ho_Chi_Minh','active',?,?)`).bind(otherCenterId, at, at).run();
 
     staffId = await insertStaff("Manager Read Staff");
-    const assignmentId = await insertAssignment(staffId, centerId, "2026-09-06", "08:00", "12:00");
-    closedId = await insertSession(staffId, centerId, assignmentId, "2026-09-06", "2026-09-06T01:00:00.000Z", "2026-09-06T04:30:00.000Z");
-    openId = await insertSession(staffId, centerId, assignmentId, "2026-09-06", "2026-09-06T05:00:00.000Z", null);
+    const historical = await insertAssignment(staffId, centerId, "2026-09-06", "08:00", "12:00");
+    historicalAssignmentId = historical.assignmentId;
+    historicalTemplateId = historical.templateId;
+    closedId = await insertSession(staffId, centerId, historicalAssignmentId, "2026-09-06", "2026-09-06T01:00:00.000Z", "2026-09-06T04:30:00.000Z");
+    openId = await insertSession(staffId, centerId, historicalAssignmentId, "2026-09-06", "2026-09-06T05:00:00.000Z", null);
 
     const userId = createCanonicalId<"access_user">();
     await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, at, at).run();
@@ -114,6 +118,25 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     expect(denied.body).toMatchObject({ error: { code: "ACCESS_SURFACE_DENIED" } });
   });
 
+  it("JCS02-TC04 keeps historical Assignment/Timekeeping readable after ShiftTemplate inactivation", async () => {
+    const at = "2026-09-06T06:00:00.000Z";
+    await db.prepare("UPDATE workforce_shift_templates SET status='INACTIVE',updated_at=? WHERE id=?").bind(at, historicalTemplateId).run();
+
+    const response = await executeBoAccessAsPrincipal(env, {
+      method: "GET",
+      path: "workforce/timekeeping",
+      body: { centerId, workDate: "2026-09-06" },
+    }, founder);
+    expect(response.status).toBe(200);
+    const page = (response.body as { data: ManagerTimekeepingPage }).data;
+    const historicalRows = page.data.filter((row) => row.assignmentId === historicalAssignmentId);
+    expect(historicalRows).toHaveLength(2);
+    expect(historicalRows.every((row) => row.assignment?.status === "ACTIVE")).toBe(true);
+    expect(historicalRows.every((row) => row.assignment?.shift?.displayLabel === "BO Shift")).toBe(true);
+    expect(historicalRows.some((row) => row.status === "OPEN")).toBe(true);
+    expect(historicalRows.some((row) => row.status === "CLOSED")).toBe(true);
+  });
+
   it("fails closed on invalid range/status and performs no attendance mutation", async () => {
     const before = await sessionSnapshot();
     for (const request of [
@@ -139,7 +162,7 @@ async function insertAssignment(memberId:CanonicalId<"staff_member">,assignmentC
   const templateId=createCanonicalId<"shift_template">(),assignmentId=createCanonicalId<"shift_assignment">(),at="2026-09-06T00:00:00.000Z";
   await db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'BO Shift',?,?,'ACTIVE',?,?)`).bind(templateId,assignmentCenterId,`BO-${templateId.slice(-8)}`,start,end,at,at).run();
   await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(assignmentId,memberId,assignmentCenterId,workDate,templateId,founder.userId,at,at,at).run();
-  return assignmentId;
+  return { assignmentId, templateId };
 }
 async function insertSession(memberId:CanonicalId<"staff_member">,sessionCenterId:CanonicalId<"center">,assignmentId:CanonicalId<"shift_assignment">|null,workDate:string,checkInAt:string,checkOutAt:string|null){
   const id=createCanonicalId<"timekeeping_session">();

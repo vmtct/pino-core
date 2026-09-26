@@ -19,6 +19,8 @@ let scopedPrincipal: AccessPrincipal;
 let centerId: CanonicalId<"center">;
 let termWeekId: CanonicalId<"term-week">;
 let templateId: CanonicalId<"shift_template">;
+let lifecycleTemplateId: CanonicalId<"shift_template">;
+let lifecycleAssignmentId: CanonicalId<"shift_assignment">;
 let availableStaffId: CanonicalId<"staff_member">;
 let draftStaffId: CanonicalId<"staff_member">;
 
@@ -41,7 +43,7 @@ describe("private Workforce weekly planning transport", () => {
     const scopedRoleId = await access.createRole(context, founderPrincipal, {
       roleKey: `weekly-center-manager-${scopedUserId.slice(-8)}`,
       displayName: "Weekly Center Manager",
-      permissionKeys: ["team.bo.access", "workforce.plan.view", "workforce.assignment.assign"],
+      permissionKeys: ["team.bo.access", "workforce.plan.view", "workforce.assignment.assign", "workforce.shift_template.manage"],
     });
     await access.assignRole(context, founderPrincipal, { userId: scopedUserId, roleId: scopedRoleId, scopeType: "CENTER", scopeId: centerId });
     scopedPrincipal = { userId: scopedUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${scopedUserId}`, email: scopedEmail };
@@ -101,6 +103,92 @@ describe("private Workforce weekly planning transport", () => {
     expect(data.availability.some((item) => item.staffMemberId === draftStaffId)).toBe(false);
     expect(data.staff.some((item) => item.id === availableStaffId)).toBe(true);
     expect(data.staff.every((item) => Object.keys(item).sort().join(",") === "displayLabel,id")).toBe(true);
+  });
+
+  it("JCS02-TC01 creates a discoverable ACTIVE ShiftTemplate through the BO transport", async () => {
+    const created = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST",
+      path: "shift-templates",
+      body: {
+        centerId,
+        code: `JCS02-${createCanonicalId().slice(-8)}`,
+        displayLabel: "JCS02 Evening",
+        startLocalTime: "16:30",
+        endLocalTime: "20:30",
+      },
+    }, scopedPrincipal);
+    expect(created.status).toBe(201);
+    const template = (created.body as { data: { id: CanonicalId<"shift_template">; status: string } }).data;
+    lifecycleTemplateId = template.id;
+    expect(template.status).toBe("ACTIVE");
+
+    const listed = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET",
+      path: "shift-templates",
+      body: { centerId },
+    }, scopedPrincipal);
+    expect(listed.status).toBe(200);
+    expect((listed.body as { data: Array<{ id: string; status: string }> }).data).toContainEqual(
+      expect.objectContaining({ id: lifecycleTemplateId, status: "ACTIVE" }),
+    );
+
+    const planning = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET",
+      path: "weekly",
+      body: { centerId, termWeekId },
+    }, scopedPrincipal);
+    expect((planning.body as { data: { templates: Array<{ id: string }> } }).data.templates.some((item) => item.id === lifecycleTemplateId)).toBe(true);
+  });
+
+  it("JCS02-TC03 cancels the assignment then excludes an INACTIVE template from new planning", async () => {
+    const created = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST",
+      path: "assignment",
+      idempotencyKey: `jcs02-assignment-${createCanonicalId()}`,
+      body: {
+        staffMemberId: draftStaffId,
+        centerId,
+        workDate: "2026-10-10",
+        shiftTemplateId: lifecycleTemplateId,
+        termWeekId,
+      },
+    }, scopedPrincipal);
+    expect(created.status).toBe(201);
+    lifecycleAssignmentId = (created.body as { data: { id: CanonicalId<"shift_assignment"> } }).data.id;
+
+    const cancelled = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST",
+      path: "assignment/cancel",
+      idempotencyKey: `jcs02-cancel-${createCanonicalId()}`,
+      body: { assignmentId: lifecycleAssignmentId, reason: "JCS02 cleanup" },
+    }, scopedPrincipal);
+    expect(cancelled.body).toMatchObject({ data: { id: lifecycleAssignmentId, status: "CANCELLED" } });
+
+    const inactive = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST",
+      path: `shift-templates/${lifecycleTemplateId}/status`,
+      body: { centerId, status: "INACTIVE" },
+    }, scopedPrincipal);
+    expect(inactive.status).toBe(200);
+    expect(inactive.body).toMatchObject({ data: { id: lifecycleTemplateId, status: "INACTIVE" } });
+
+    const planning = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET",
+      path: "weekly",
+      body: { centerId, termWeekId },
+    }, scopedPrincipal);
+    const projection = (planning.body as { data: { templates: Array<{ id: string }>; assignments: Array<{ id: string; status: string }> } }).data;
+    expect(projection.templates.some((item) => item.id === lifecycleTemplateId)).toBe(false);
+    expect(projection.assignments).toContainEqual(expect.objectContaining({ id: lifecycleAssignmentId, status: "CANCELLED" }));
+
+    const listed = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "GET",
+      path: "shift-templates",
+      body: { centerId },
+    }, scopedPrincipal);
+    expect((listed.body as { data: Array<{ id: string; status: string }> }).data).toContainEqual(
+      expect.objectContaining({ id: lifecycleTemplateId, status: "INACTIVE" }),
+    );
   });
 
   it("creates and cancels canonical assignments through the private BO contract", async () => {
