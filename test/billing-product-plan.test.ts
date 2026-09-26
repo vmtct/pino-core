@@ -2,7 +2,11 @@ import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
+import {LearningSpaceService} from "../src/modules/delivery/application/learning-space-service";
+import {RunningClassService} from "../src/modules/delivery/application/running-class-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
+import {EnrollmentService} from "../src/modules/membership/application/enrollment-service";
+import {SubscriptionNeutralizationService} from "../src/modules/membership/application/subscription-neutralization-service";
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {SubscriptionService} from "../src/modules/membership/application/subscription-service";
 import {LearnerLifecycleReadService} from "../src/modules/membership/application/learner-lifecycle-read-service";
@@ -14,6 +18,10 @@ const clock=()=>new Date("2026-09-23T05:00:00.000Z");
 const context=()=>createRequestContext("development");
 const billing=new BillingService(db,clock);
 const subscriptions=new SubscriptionService(db,clock);
+const enrollments=new EnrollmentService(db,clock);
+const neutralizations=new SubscriptionNeutralizationService(db,clock);
+const spaces=new LearningSpaceService(db,clock);
+const runningClasses=new RunningClassService(db,clock);
 const lifecycleReads=new LearnerLifecycleReadService(db);
 const students=new StudentProfileService(db,clock);
 const paths=new PathProgramService(db,clock);
@@ -154,6 +162,70 @@ describe("PLT-BILLING atomic sale",()=>{
     const input={...saleInput("stale-guardian-commit",plan.id,0,0),payerParentUserId:payer,studentProfileId:learner};
     await expect(guarded.createSale(context(),input)).rejects.toMatchObject({code:ErrorCode.BillingPayerStudentMismatch});
     expect(await countWhere("bills","campaign_reference",input.campaignReference)).toBe(0);
+  });
+});
+
+describe("JCS-03 Subscription / Enrollment neutralization",()=>{
+  it("JCS03-TC01..04 closes sale + exact-N placement without rewriting commercial history",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12)!;
+    const centerId=createCanonicalId<"center">(),at=clock().toISOString();
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(centerId,"jcs03-"+centerId.slice(-8),"JCS03 Center",at,at).run();
+    const space=await spaces.create(context(),{centerId,code:"jcs03-"+createCanonicalId().slice(-8),displayName:"JCS03 Room",optimalConcurrentCapacity:3,hardConcurrentCapacity:4});
+    const classA=await runningClasses.create(context(),{centerId,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"JCS03 A",weekdayIso:4,windowStartsLocal:"09:00",windowEndsLocal:"11:00",deliveryTopology:"FIXED_COHORT",defaultParticipationMinutes:null,optimalConcurrentCapacity:2,hardConcurrentCapacity:3,status:"ACTIVE"});
+    const classB=await runningClasses.create(context(),{centerId,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"JCS03 B",weekdayIso:4,windowStartsLocal:"14:00",windowEndsLocal:"16:00",deliveryTopology:"FIXED_COHORT",defaultParticipationMinutes:null,optimalConcurrentCapacity:2,hardConcurrentCapacity:3,status:"ACTIVE"});
+    const stream=createCanonicalId<"policy_stream">(),version=createCanonicalId<"policy_version">(),mutation=createCanonicalId<"policy_publish_mutation">();
+    await db.batch([
+      db.prepare("INSERT INTO policy_streams(id,domain,policy_key,target_type,target_id,revision,created_at,created_by_user_id) VALUES(?,'delivery','future_reservation.v1','CENTER',?,1,?,?)").bind(stream,centerId,at,actorId),
+      db.prepare("INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,publish_mutation_id) VALUES(?,?,1,'PUBLISHED',?,NULL,?, ?,?,'JCS03 policy',?)").bind(version,stream,at,JSON.stringify({maxDaysAhead:365}),actorId,at,mutation),
+    ]);
+
+    const sale=await billing.createSale(context(),saleInput("jcs03-neutralize",plan.id,0,0));
+    await billing.recordTransaction(context(),sale.bill.bill.id,transactionInput("jcs03-payment","PAYMENT",500000));
+    const preCapacity=await enrollments.resolveRunningClassRecurringCapacity(classA.id,"2026-10-01");
+    const placementCommand={
+      subscriptions:[{subscriptionId:sale.subscriptionId,expectedPathProgramId:pathId,expectedWeeklyCommitment:2,placements:[
+        {runningClassId:classA.id,effectiveFromLocalDate:"2026-10-01"},
+        {runningClassId:classB.id,effectiveFromLocalDate:"2026-10-01"},
+      ]}],
+      pendingSubscriptions:[],
+      commandEffectiveLocalDate:"2026-09-23",
+      policyEffectiveAt:at,
+      createdByUserId:actorId,
+      idempotencyKeyHash:hash("jcs03-placement-key"),
+      requestFingerprint:hash("jcs03-placement-fingerprint"),
+    };
+    expect(await enrollments.preflightBulk(placementCommand)).toMatchObject({placedSubscriptions:1,enrollments:2,missing:2,reused:0});
+    await enrollments.placeBulk(context(),placementCommand);
+    expect(await enrollments.resolvePlacementState(sale.subscriptionId,"2026-10-01")).toMatchObject({placementState:"PLACED",effectiveEnrollmentCount:2});
+    expect((await enrollments.resolveRunningClassRecurringCapacity(classA.id,"2026-10-01")).runningClass?.occupancyBefore).toBe(preCapacity.runningClass!.occupancyBefore+1);
+
+    const billBefore=await billing.billSummary(sale.bill.bill.id,"2026-10-01");
+    const historyBefore={
+      billId:billBefore.bill.id,netAmountMinor:billBefore.netAmountMinor,collectedAmountMinor:billBefore.collectedAmountMinor,
+      itemIds:billBefore.items.map(item=>item.id),transactionIds:billBefore.transactions.map(item=>item.id),
+      productPlanId:(await subscriptions.get(sale.subscriptionId))!.productPlanId,
+      historicalBalance:await subscriptions.historicalBalance(sale.subscriptionId),
+    };
+    const neutralizeInput={expectedVersion:(await subscriptions.get(sale.subscriptionId))!.version,releaseLocalDate:"2026-10-01",reason:"Journey cleanup",cancelledByUserId:actorId,idempotencyKeyHash:hash("jcs03-neutralize-key"),requestFingerprint:hash("jcs03-neutralize-fingerprint")};
+    const neutralized=await neutralizations.neutralize(context(),sale.subscriptionId,neutralizeInput);
+    expect(neutralized.subscription.lifecycle).toBe("CANCELLED");
+    expect(neutralized.releasedEnrollmentCount).toBe(2);
+    expect(neutralized.enrollments).toHaveLength(2);
+    expect(neutralized.enrollments.every(item=>item.effectiveUntilExclusiveLocalDate==="2026-10-02")).toBe(true);
+    expect((await enrollments.resolveRunningClassRecurringCapacity(classA.id,"2026-10-01")).runningClass?.occupancyBefore).toBe(preCapacity.runningClass!.occupancyBefore);
+    await expect(neutralizations.neutralize(context(),sale.subscriptionId,neutralizeInput)).resolves.toMatchObject({releasedEnrollmentCount:2});
+
+    const billAfter=await billing.billSummary(sale.bill.bill.id,"2026-10-01");
+    expect({
+      billId:billAfter.bill.id,netAmountMinor:billAfter.netAmountMinor,collectedAmountMinor:billAfter.collectedAmountMinor,
+      itemIds:billAfter.items.map(item=>item.id),transactionIds:billAfter.transactions.map(item=>item.id),
+      productPlanId:(await subscriptions.get(sale.subscriptionId))!.productPlanId,
+      historicalBalance:await subscriptions.historicalBalance(sale.subscriptionId),
+    }).toEqual(historyBefore);
+    expect(await auditCount("membership.subscription_cancelled",sale.subscriptionId)).toBe(1);
+    const endedAudits=await db.prepare("SELECT count(*) count FROM audit_events WHERE action='membership.enrollment_ended' AND json_extract(payload_json,'$.subscriptionId')=?").bind(sale.subscriptionId).first<{count:number}>();
+    expect(Number(endedAudits?.count??0)).toBe(2);
   });
 });
 describe("PLT-BILLING payments, refunds and voids",()=>{
