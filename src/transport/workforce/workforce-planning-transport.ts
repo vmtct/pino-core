@@ -95,6 +95,18 @@ async function executePlanningWithPrincipal(
       return { status: 200, body: { data: template }, requestId: context.requestId };
     }
 
+    const availabilityVoid = path.match(/^availability\/([0-9a-f-]{36})\/void$/);
+    if (availabilityVoid && method === "POST") {
+      const submission = await shifts.voidAvailabilitySubmission(
+        context,
+        principal,
+        parseCanonicalId<"availability_submission">(availabilityVoid[1]!),
+        stringField(input.reason),
+        await replayEvidence(request, input),
+      );
+      return { status: 200, body: { data: submission }, requestId: context.requestId };
+    }
+
     if (path === "weekly" && method === "GET") {
       return {
         status: 200,
@@ -204,8 +216,14 @@ async function planningBootstrap(env: Env, access: AccessService, principal: Acc
       if (error instanceof DomainError && error.httpStatus === 403) canManageShiftTemplates = false;
       else throw error;
     }
+    let canEditPlanning = true;
+    try { await access.authorize(principal, "workforce.plan.edit", resource); }
+    catch (error) {
+      if (error instanceof DomainError && error.httpStatus === 403) canEditPlanning = false;
+      else throw error;
+    }
     visibleCenters.push({
-      id: center.id, key: center.key, displayName: center.displayName, timeZone: center.timeZone, status: center.status, canManageShiftTemplates,
+      id: center.id, key: center.key, displayName: center.displayName, timeZone: center.timeZone, status: center.status, canManageShiftTemplates, canEditPlanning,
     });
     for (const term of await cycles.listTermsForCenter(center.id)) {
       terms.push(term);

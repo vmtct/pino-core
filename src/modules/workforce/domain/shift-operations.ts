@@ -28,9 +28,12 @@ export interface AvailabilitySubmission {
   staffMemberId: CanonicalId<"staff_member">;
   centerId: CenterId;
   termWeekId: TermWeekId;
-  status: "DRAFT" | "SUBMITTED";
+  status: "DRAFT" | "SUBMITTED" | "VOIDED";
   version: number;
   submittedAt: string | null;
+  voidedAt: string | null;
+  voidedByUserId: CanonicalId<"access_user"> | null;
+  voidReason: string | null;
   createdAt: string;
   updatedAt: string;
   items: AvailabilityItem[];
