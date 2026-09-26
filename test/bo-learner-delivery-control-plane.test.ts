@@ -158,6 +158,43 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
       expect(lifecycle.guardians).toHaveLength(1);expect(lifecycle.guardians[0]!.parent.id).toBe(current.id);expect(lifecycle.guardians[0]!.parent.contacts.map(contact=>contact.value)).toContain("current@example.com");
     }finally{vi.useRealTimers();}
   });
+  it("JCS05 neutralizes disposable delivery config while preserving referenced Session truth",async()=>{
+    const operator=await user("jcs05",["team.bo.access","operating_cycle.manage","delivery.schedule.manage","bo.operations.view"]);
+    const termCreated=await call(operator,{method:"POST",path:"delivery/terms",idempotencyKey:"jcs05-term",body:{centerId:centerA,code:"JCS05-T",displayName:"JCS05 Term",startDate:"2027-01-01",endDate:"2027-01-31"}});
+    const term=data<{id:string;updatedAt:string}>(termCreated);
+    const weekCreated=await call(operator,{method:"POST",path:"delivery/term-weeks",idempotencyKey:"jcs05-week",body:{centerId:centerA,termId:term.id,code:"W01",ordinal:1,startDate:"2027-01-01",endDate:"2027-01-07",rhythmKey:"BUILD"}});
+    const week=data<{id:string;updatedAt:string}>(weekCreated);
+    expect((await call(operator,{method:"POST",path:"delivery/term-weeks/"+week.id+"/delete",idempotencyKey:"jcs05-week-delete",body:{centerId:centerA,expectedUpdatedAt:week.updatedAt}})).status).toBe(200);
+    expect((await call(operator,{method:"POST",path:"delivery/terms/"+term.id+"/neutralize",idempotencyKey:"jcs05-term-neutralize",body:{centerId:centerA,expectedUpdatedAt:term.updatedAt}})).status).toBe(200);
+
+    const pathId=await seedPath("jcs05-path");
+    const spaceCreated=await call(operator,{method:"POST",path:"delivery/learning-spaces",body:{centerId:centerA,code:"jcs05-room",displayName:"JCS05 Room",optimalConcurrentCapacity:4}});
+    expect(spaceCreated.status).toBe(201);
+    const space=data<{id:string;version:number}>(spaceCreated);
+    const classCreated=await call(operator,{method:"POST",path:"delivery/running-classes",body:{centerId:centerA,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"JCS05 Class",weekdayIso:2,windowStartsLocal:"18:00",windowEndsLocal:"19:00",deliveryTopology:"FLEXIBLE_STUDIO",defaultParticipationMinutes:60,optimalConcurrentCapacity:4}});
+    expect(classCreated).toMatchObject({status:201});
+    const runningClass=data<{id:string;version:number}>(classCreated);
+    const sessionId=createCanonicalId<"session">();
+    await db.prepare("INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,'2027-01-05','2027-01-05T18:00','2027-01-05T19:00','2027-01-05T11:00:00.000Z','2027-01-05T12:00:00.000Z','Asia/Ho_Chi_Minh','FLEXIBLE_STUDIO',1,'JCS05_TEST_V1','[]',4,NULL,4,NULL,'SCHEDULED',1,?,?,?)").bind(sessionId,centerA,pathId,space.id,runningClass.id,operator.userId,at,at).run();
+    expect((await call(operator,{method:"POST",path:"delivery/learning-spaces/"+space.id+"/lifecycle",body:{status:"ARCHIVED",expectedVersion:space.version}})).status).toBe(409);
+    const archived=await call(operator,{method:"POST",path:"delivery/running-classes/"+runningClass.id+"/lifecycle",body:{status:"ARCHIVED",expectedVersion:runningClass.version}});
+    expect(archived).toMatchObject({status:200,body:{data:{id:runningClass.id,status:"ARCHIVED",version:runningClass.version+1}}});
+    const inactive=await call(operator,{method:"POST",path:"delivery/learning-spaces/"+space.id+"/lifecycle",body:{status:"INACTIVE",expectedVersion:space.version}});
+    expect(inactive).toMatchObject({status:200,body:{data:{id:space.id,status:"INACTIVE",version:space.version+1}}});
+
+    const rejectedNewClass=await call(operator,{method:"POST",path:"delivery/running-classes",body:{centerId:centerA,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"Must fail",weekdayIso:3,windowStartsLocal:"18:00",windowEndsLocal:"19:00",deliveryTopology:"FLEXIBLE_STUDIO",defaultParticipationMinutes:60,optimalConcurrentCapacity:4}});
+    expect(rejectedNewClass.status).toBe(409);
+    const historical=await db.prepare("SELECT learning_space_id learningSpaceId,running_class_id runningClassId FROM sessions WHERE id=?").bind(sessionId).first<{learningSpaceId:string;runningClassId:string}>();
+    expect(historical).toEqual({learningSpaceId:space.id,runningClassId:runningClass.id});
+
+    const snapshot=data<{terms:Array<{id:string}>;learningSpaces:Array<{id:string;status:string}>;activeLearningSpaces:Array<{id:string}>;runningClasses:Array<{id:string;status:string}>;activeRunningClasses:Array<{id:string}>}>(await call(operator,{method:"GET",path:"delivery/bootstrap-state"}));
+    expect(snapshot.terms.some(item=>item.id===term.id)).toBe(false);
+    expect(snapshot.learningSpaces).toEqual(expect.arrayContaining([expect.objectContaining({id:space.id,status:"INACTIVE"})]));
+    expect(snapshot.runningClasses).toEqual(expect.arrayContaining([expect.objectContaining({id:runningClass.id,status:"ARCHIVED"})]));
+    expect(snapshot.activeLearningSpaces.some(item=>item.id===space.id)).toBe(false);
+    expect(snapshot.activeRunningClasses.some(item=>item.id===runningClass.id)).toBe(false);
+  });
+
   it("keeps F1B2B and F1C operations explicitly unavailable",async()=>{const operator=await user("deferred",["team.bo.access","bo.operations.view"]);for(const path of ["attendance","visits","first-attendance/promote","open-studio/settlement","open-studio/public-acquisition","member-content/library"])expect((await call(operator,{method:"POST",path})).status).toBe(503);});
 });
 

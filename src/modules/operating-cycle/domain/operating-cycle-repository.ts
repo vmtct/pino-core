@@ -12,10 +12,12 @@ export interface OperatingCycleRepository {
   insertTermWithAuditAndReceipt(term: Term, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   findTermById(termId: TermId): Promise<Term | null>;
   listTermsForCenter(centerId: CenterId): Promise<Term[]>;
+  deleteTermWithAuditAndReceipt(termId: TermId, centerId: CenterId, expectedUpdatedAt: string, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   insertTermWeek(termWeek: TermWeek): Promise<void>;
   insertTermWeekWithAudit(termWeek: TermWeek, event: AuditEvent): Promise<void>;
   insertTermWeekWithAuditAndReceipt(termWeek: TermWeek, event: AuditEvent, replay: OperatingCycleReplayEvidence): Promise<void>;
   replayCreatedTerm(scope: string, replay: OperatingCycleReplayEvidence): Promise<Term | null>;
+  replayDeletedTerm(scope: string, replay: OperatingCycleReplayEvidence): Promise<{ termId: TermId; centerId: CenterId; deleted: true } | null>;
   replayCreatedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<TermWeek | null>;
   replayUpdatedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<TermWeek | null>;
   replayDeletedTermWeek(scope: string, replay: OperatingCycleReplayEvidence): Promise<{ termWeekId: TermWeekId; centerId: CenterId; deleted: true } | null>;
