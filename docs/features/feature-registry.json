@@ -1196,7 +1196,8 @@
       "specPath": "docs/features/approved/delivery-occurrence-capacity.md",
       "supplementalPaths": [
         "docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md",
-        "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md"
+        "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md",
+        "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v2.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -1210,7 +1211,7 @@
         "docs/platform-foundations.md"
       ],
       "readinessStatus": "READY_FOR_IMPLEMENTATION",
-      "handoffPath": "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v2.md",
+      "handoffPath": "docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v3.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {

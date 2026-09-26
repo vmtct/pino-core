@@ -270,7 +270,7 @@ Current learner/delivery rows may be erased in the later approved rebase. Center
 
 ## Technical readiness
 
-`READY_FOR_IMPLEMENTATION` for the bounded F2 House shared-Syllabus binding continuation in `delivery-occurrence-capacity-runtime-handoff-v2.md`. The v1 runtime remains locally integrated and preserved; F2 adds only dated `HOUSE_PATH` Session -> exact published shared SyllabusVersion binding required by the separately governed PINO House syllabus-content consumers. It does not reopen v1 occurrence/capacity semantics or authorize TOS content projection, local authoring, Media ingestion, discovery-mode Session changes, staging, or production.
+`READY_FOR_IMPLEMENTATION` for the bounded Calendar Closure E2E continuation in `delivery-occurrence-capacity-runtime-handoff-v3.md`; the v3 handoff preserves the completed v2 House shared-Syllabus binding authority. The v1 runtime remains locally integrated and preserved; F2 adds only dated `HOUSE_PATH` Session -> exact published shared SyllabusVersion binding required by the separately governed PINO House syllabus-content consumers. It does not reopen v1 occurrence/capacity semantics or authorize TOS content projection, local authoring, Media ingestion, discovery-mode Session changes, staging, or production.
 
 ## Technical materialization amendments
 
@@ -285,6 +285,7 @@ Current learner/delivery rows may be erased in the later approved rebase. Center
 
 ## Related implementation authority
 
-- `docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v2.md` ? active bounded F2 continuation
-- `docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md` ? completed predecessor
+- `docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v3.md` — active bounded Calendar Closure E2E continuation
+- `docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v2.md` — preserved House shared-Syllabus binding predecessor
+- `docs/features/approved/delivery-occurrence-capacity-runtime-handoff-v1.md` — completed predecessor
 - `docs/features/approved/learner-delivery-greenfield-technical-readiness-plan-v1.md`
