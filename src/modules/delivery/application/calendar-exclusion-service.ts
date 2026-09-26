@@ -224,11 +224,12 @@ export class CalendarExclusionService {
     try {
       await new D1AtomicWriter(this.db).commit([
         this.db.prepare(`UPDATE calendar_exclusions SET status='ARCHIVED',version=version+1,archived_by_user_id=?,archived_at=?,archive_reason=? WHERE id=? AND version=? AND status='ACTIVE'`).bind(input.archivedByUserId, at, reason, id, input.expectedVersion),
-        conditionalDeliveryAudit(this.db, event, `EXISTS(SELECT 1 FROM calendar_exclusions WHERE id=? AND version=? AND status='ARCHIVED')`, [id, input.expectedVersion + 1]),
+        conditionalDeliveryAudit(this.db, event, `changes()=1 AND EXISTS(SELECT 1 FROM calendar_exclusions WHERE id=? AND version=? AND status='ARCHIVED')`, [id, input.expectedVersion + 1]),
       ]);
     } catch (error) { mapDeliveryError(error); }
     const archived = await this.get(id);
-    if (!archived || archived.version !== input.expectedVersion + 1) deliveryStale("Calendar Exclusion");
+    const ownAudit = await this.db.prepare(`SELECT id FROM audit_events WHERE id=?`).bind(event.id).first<{ id: string }>();
+    if (!archived || archived.version !== input.expectedVersion + 1 || !ownAudit) deliveryStale("Calendar Exclusion");
     return archived;
   }
 
