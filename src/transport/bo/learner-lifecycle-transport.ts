@@ -46,6 +46,8 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
 
   const lifecycleReads=new LearnerLifecycleReadService(db);
   if(method==="POST"&&path==="student-intakes"){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body);return created(await new StudentIntakeService(db).create(context,{...replay,displayName:string(body.displayName),birthYear:nullableInteger(body.birthYear,1900),birthMonth:nullableIntegerRange(body.birthMonth,1,12),birthDay:nullableIntegerRange(body.birthDay,1,31),birthPrecision:studentBirthPrecision(body.birthPrecision),guardianDisplayName:body.guardianDisplayName===undefined?null:nullableString(body.guardianDisplayName),contactType:contactType(body.contactType),contactValue:string(body.contactValue),relationshipType:guardianRelationshipType(body.relationshipType),effectiveFrom:string(body.effectiveFrom)}));}
+  const intakeVoid=/^student-intakes\/([0-9a-f-]{36})\/void$/.exec(path);
+  if(method==="POST"&&intakeVoid){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body);return ok(await new StudentIntakeService(db).voidIntake(context,{...replay,studentProfileId:id<"student_profile">(intakeVoid[1]!),expectedStudentVersion:integer(body.expectedStudentVersion,1),reason:string(body.reason)}));}
   const openStudioDirectory=path==="open-studio/learners";
   if(method==="GET"&&(path==="learners"||openStudioDirectory)){
     if(openStudioDirectory)await authorize(access,principal,"open_studio.manage",{});
