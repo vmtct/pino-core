@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { StudentIntakeService } from "../src/modules/identity/application/student-intake-service";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
 
 const db = env.DB;
 const clock = () => new Date("2026-09-22T12:30:00.000Z");
@@ -57,6 +58,103 @@ describe("BO Student Intake", () => {
     const replay = await intake({ idempotencyKeyHash: "1".repeat(64), requestFingerprint: "2".repeat(64), contactValue: "replay@example.com", contactType: "EMAIL" });
     expect(replay).toEqual(first);
     await expect(intake({ idempotencyKeyHash: "1".repeat(64), requestFingerprint: "3".repeat(64), displayName: "Changed", contactValue: "replay@example.com", contactType: "EMAIL" })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+  });
+
+
+  it("voids a fresh intake into immutable identity history and replays exactly once", async () => {
+    const created = await intake({
+      idempotencyKeyHash: "b".repeat(64),
+      requestFingerprint: "c".repeat(64),
+      displayName: "Void Fresh Student",
+      contactType: "EMAIL",
+      contactValue: "void-fresh@example.com",
+    });
+    const command = {
+      idempotencyKeyHash: "d".repeat(64),
+      requestFingerprint: "e".repeat(64),
+      studentProfileId: created.studentProfileId,
+      expectedStudentVersion: 1,
+      reason: "Erroneous intake",
+    };
+    const first = await service.voidIntake(context(), command);
+    const replay = await service.voidIntake(context(), command);
+    expect(replay).toEqual(first);
+    expect(first).toMatchObject({ studentStatus: "ARCHIVED", guardianStatus: "ENDED", parentDisposition: "ARCHIVED", retiredContactCount: 1 });
+
+    expect(await db.prepare(`SELECT status,version FROM student_profiles WHERE id=?`).bind(created.studentProfileId).first()).toMatchObject({ status: "ARCHIVED", version: 2 });
+    expect(await db.prepare(`SELECT status,effective_until_exclusive,version FROM guardian_relationships WHERE id=?`).bind(created.guardianRelationshipId).first()).toMatchObject({ status: "ENDED", version: 2 });
+    expect(await db.prepare(`SELECT status,version FROM parent_users WHERE id=?`).bind(created.parentUserId).first()).toMatchObject({ status: "ARCHIVED", version: 2 });
+    expect(Number((await db.prepare(`SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NOT NULL`).bind(created.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(1);
+    expect(Number((await db.prepare(`SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='identity.student_intake_voided'`).bind(created.studentProfileId).first<{count:number}>())?.count ?? 0)).toBe(1);
+  });
+
+  it("voids a Student that reused a Parent without mutating the shared Parent identity", async () => {
+    const original = await intake({
+      idempotencyKeyHash: "f".repeat(64),
+      requestFingerprint: "0".repeat(64),
+      displayName: "Shared Parent Original",
+      contactType: "EMAIL",
+      contactValue: "void-shared@example.com",
+    });
+    const reused = await intake({
+      idempotencyKeyHash: "a1".repeat(32),
+      requestFingerprint: "b1".repeat(32),
+      displayName: "Shared Parent Void",
+      contactType: "EMAIL",
+      contactValue: "VOID-SHARED@example.com",
+    });
+    expect(reused.parentReused).toBe(true);
+    const result = await service.voidIntake(context(), {
+      idempotencyKeyHash: "c1".repeat(32),
+      requestFingerprint: "d1".repeat(32),
+      studentProfileId: reused.studentProfileId,
+      expectedStudentVersion: 1,
+      reason: "Duplicate intake",
+    });
+    expect(result.parentDisposition).toBe("REUSED_UNCHANGED");
+    expect(await db.prepare(`SELECT status,version FROM parent_users WHERE id=?`).bind(original.parentUserId).first()).toMatchObject({ status: "ACTIVE", version: 1 });
+    expect(Number((await db.prepare(`SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NULL`).bind(original.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(1);
+    expect(await db.prepare(`SELECT status FROM guardian_relationships WHERE id=?`).bind(original.guardianRelationshipId).first()).toMatchObject({ status: "ACTIVE" });
+  });
+
+  it("fails closed when the intake Student has an active commercial dependency", async () => {
+    const created = await intake({
+      idempotencyKeyHash: "e1".repeat(32),
+      requestFingerprint: "f1".repeat(32),
+      displayName: "Void Blocked Student",
+      contactType: "EMAIL",
+      contactValue: "void-blocked@example.com",
+    });
+    const pathId = createCanonicalId<"path_program">();
+    const subscriptionId = createCanonicalId<"subscription">();
+    const at = clock().toISOString();
+    await db.batch([
+      db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)`).bind(pathId, `void-${pathId.slice(-6)}`, "Void Guard Path", at, at),
+      db.prepare(`INSERT INTO subscriptions(id,student_profile_id,path_program_id,lifecycle,service_starts_on,weekly_session_commitment,created_at,updated_at,version) VALUES(?,?,?,'DRAFT','2026-09-22',1,?,?,1)`).bind(subscriptionId, created.studentProfileId, pathId, at, at),
+    ]);
+    await expect(service.voidIntake(context(), {
+      idempotencyKeyHash: "22".repeat(32),
+      requestFingerprint: "33".repeat(32),
+      studentProfileId: created.studentProfileId,
+      expectedStudentVersion: 1,
+      reason: "Should be blocked",
+    })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    expect(await db.prepare(`SELECT status,version FROM student_profiles WHERE id=?`).bind(created.studentProfileId).first()).toMatchObject({ status: "ACTIVE", version: 1 });
+    expect(await db.prepare(`SELECT status,version FROM guardian_relationships WHERE id=?`).bind(created.guardianRelationshipId).first()).toMatchObject({ status: "ACTIVE", version: 1 });
+  });
+
+  it("rejects void for a Student that did not originate from BO Student Intake", async () => {
+    const studentId = createCanonicalId<"student_profile">();
+    const at = clock().toISOString();
+    await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_precision,status,created_at,updated_at,version) VALUES(?,'Non Intake','UNKNOWN','ACTIVE',?,?,1)`).bind(studentId, at, at).run();
+    await expect(service.voidIntake(context(), {
+      idempotencyKeyHash: "44".repeat(32),
+      requestFingerprint: "55".repeat(32),
+      studentProfileId: studentId,
+      expectedStudentVersion: 1,
+      reason: "Not an intake",
+    })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    expect(await db.prepare(`SELECT status,version FROM student_profiles WHERE id=?`).bind(studentId).first()).toMatchObject({ status: "ACTIVE", version: 1 });
   });
 
   it("fails closed if a reused Parent loses the active contact before the atomic batch", async () => {
