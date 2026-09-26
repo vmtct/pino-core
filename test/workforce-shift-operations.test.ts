@@ -148,6 +148,35 @@ describe("Workforce shift operations", () => {
     await db.prepare(`UPDATE workforce_staff_members SET status='active' WHERE id=?`).bind(staffId).run();
   });
 
+  it("JCS04 voids submitted availability without reopening Staff history and removes it from active planning", async () => {
+    granted.add("workforce.plan.edit");
+    const submitted = await service.getOwnAvailability(principal, weekId);
+    expect(submitted?.status).toBe("SUBMITTED");
+    const replay = assignmentReplay();
+    const voided = await service.voidAvailabilitySubmission(createRequestContext("development"), principal, submitted!.id, "Synthetic journey cleanup", replay);
+    expect(voided).toMatchObject({ id: submitted!.id, status: "VOIDED", voidReason: "Synthetic journey cleanup", voidedByUserId: userId });
+    const retry = await service.voidAvailabilitySubmission(createRequestContext("development"), principal, submitted!.id, "Synthetic journey cleanup", replay);
+    expect(retry.status).toBe("VOIDED");
+
+    const projection = await service.getWeeklyPlanningProjection(principal, { centerId, termWeekId: weekId });
+    expect(projection.availability.some((item) => item.id === submitted!.id)).toBe(false);
+    expect(projection.availabilityHistory).toEqual(expect.arrayContaining([expect.objectContaining({ id: submitted!.id, status: "VOIDED", voidReason: "Synthetic journey cleanup" })]));
+
+    const own = await service.getOwnAvailability(principal, weekId);
+    expect(own?.status).toBe("VOIDED");
+    await expect(service.replaceOwnAvailabilityItems(principal, submitted!.id, submitted!.version, [])).rejects.toMatchObject({ code: "WORKFORCE_AVAILABILITY_IMMUTABLE" });
+    expect((await service.getOrCreateOwnAvailabilityDraft(principal, weekId)).status).toBe("VOIDED");
+    const stored = await db.prepare(`SELECT status FROM workforce_availability_submissions WHERE id=?`).bind(submitted!.id).first<{ status: string }>();
+    expect(stored?.status).toBe("SUBMITTED");
+    const auditCount = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_VOIDED' AND subject_id=?`).bind(submitted!.id).first<{ count: number }>();
+    expect(auditCount?.count).toBe(1);
+    const receiptCount = await db.prepare(`SELECT count(*) count FROM command_receipts WHERE command_scope='workforce.availability.void' AND subject_id=?`).bind(submitted!.id).first<{ count: number }>();
+    expect(receiptCount?.count).toBe(1);
+
+    granted.delete("workforce.plan.edit");
+    await expect(service.voidAvailabilitySubmission(createRequestContext("development"), principal, submitted!.id, "Unauthorized retry", assignmentReplay())).rejects.toMatchObject({ code: "ACCESS_PERMISSION_DENIED" });
+  });
+
   it("derives self target from principal and prevents another staff submission read", async () => {
     const otherUserId = createCanonicalId<"access_user">();
     const at = "2026-08-21T00:00:00.000Z";

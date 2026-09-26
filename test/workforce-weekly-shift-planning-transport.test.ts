@@ -20,6 +20,7 @@ let centerId: CanonicalId<"center">;
 let termWeekId: CanonicalId<"term-week">;
 let templateId: CanonicalId<"shift_template">;
 let availableStaffId: CanonicalId<"staff_member">;
+let availableSubmissionId: CanonicalId<"availability_submission">;
 let draftStaffId: CanonicalId<"staff_member">;
 
 describe("private Workforce weekly planning transport", () => {
@@ -77,7 +78,7 @@ describe("private Workforce weekly planning transport", () => {
       ) VALUES(?,?,?,'Evening','17:30','21:00','ACTIVE',?,?)
     `).bind(templateId, centerId, `EV-${templateId.slice(-8)}`, at, at).run();
 
-    await insertAvailability(availableStaffId, "SUBMITTED", "2026-10-06");
+    availableSubmissionId = await insertAvailability(availableStaffId, "SUBMITTED", "2026-10-06");
     await insertAvailability(draftStaffId, "DRAFT", "2026-10-07");
   });
 
@@ -107,13 +108,39 @@ describe("private Workforce weekly planning transport", () => {
     const response = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "bootstrap" }, scopedPrincipal);
     expect(response.status).toBe(200);
     const data = (response.body as { data: {
-      centers: Array<{ id: string; canManageShiftTemplates: boolean }>;
+      centers: Array<{ id: string; canManageShiftTemplates: boolean; canEditPlanning: boolean }>;
       terms: Array<{ id: string; centerId: string }>;
       termWeeks: Array<{ id: string; termId: string }>;
     } }).data;
-    expect(data.centers).toEqual([expect.objectContaining({ id: centerId, canManageShiftTemplates: false })]);
+    expect(data.centers).toEqual([expect.objectContaining({ id: centerId, canManageShiftTemplates: false, canEditPlanning: false })]);
     expect(data.terms.some((item) => item.centerId === centerId)).toBe(true);
     expect(data.termWeeks.some((item) => item.id === termWeekId)).toBe(true);
+  });
+
+  it("JCS04 exposes audited operator void and excludes voided availability from active planning", async () => {
+    const request = {
+      method: "POST",
+      path: `availability/${availableSubmissionId}/void`,
+      idempotencyKey: "jcs04-availability-void",
+      body: { reason: "Synthetic journey cleanup" },
+    };
+    const first = await executeWorkforcePlanningAsPrincipal(env, request, principal);
+    expect(first.status).toBe(200);
+    expect(first.body).toMatchObject({ data: { id: availableSubmissionId, status: "VOIDED", voidReason: "Synthetic journey cleanup" } });
+    const retry = await executeWorkforcePlanningAsPrincipal(env, request, principal);
+    expect(retry.status).toBe(200);
+
+    const projection = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    expect(projection.status).toBe(200);
+    const data = (projection.body as { data: { availability: Array<{ id: string }>; availabilityHistory: Array<{ id: string; status: string; voidReason: string | null }> } }).data;
+    expect(data.availability.some((item) => item.id === availableSubmissionId)).toBe(false);
+    expect(data.availabilityHistory).toEqual(expect.arrayContaining([expect.objectContaining({ id: availableSubmissionId, status: "VOIDED", voidReason: "Synthetic journey cleanup" })]));
+
+    const denied = await executeWorkforcePlanningAsPrincipal(env, { ...request, idempotencyKey: "jcs04-denied" }, scopedPrincipal);
+    expect(denied.status).toBe(403);
+    expect(denied.body).toMatchObject({ error: { code: "ACCESS_PERMISSION_DENIED" } });
+    const audit = await db.prepare(`SELECT actor_id,count(*) count FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_VOIDED' AND subject_id=? GROUP BY actor_id`).bind(availableSubmissionId).first<{ actor_id: string; count: number }>();
+    expect(audit).toEqual({ actor_id: principal.userId, count: 1 });
   });
 
   it("governs ShiftTemplate create/list/status with permission, idempotency, and audit", async () => {
@@ -330,7 +357,7 @@ async function insertAvailability(
   staffMemberId: CanonicalId<"staff_member">,
   status: "DRAFT" | "SUBMITTED",
   workDate: string,
-): Promise<void> {
+): Promise<CanonicalId<"availability_submission">> {
   const id = createCanonicalId<"availability_submission">();
   const at = "2026-08-30T00:00:00.000Z";
   await db.prepare(`
@@ -358,4 +385,5 @@ async function insertAvailability(
       WHERE id=? AND status='DRAFT' AND version=1
     `).bind(createCanonicalId<"workforce_mutation">(), at, at, id).run();
   }
+  return id;
 }
