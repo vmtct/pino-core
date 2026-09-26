@@ -53,12 +53,14 @@ export class SubscriptionNeutralizationService{
     const rows=(await this.db.prepare(`SELECT id,effective_from_local_date,effective_until_exclusive_local_date,ended_at,version,running_class_id FROM enrollments WHERE subscription_id=? ORDER BY effective_from_local_date,running_class_id,id`).bind(id).all<EnrollmentRow>()).results;
     const candidates=rows.filter(row=>row.ended_at===null&&canShorten(row,releaseLocalDate));
     const endedEnrollmentIds=candidates.map(row=>parseCanonicalId<"enrollment">(row.id));
+    const candidateIdentitySet=endedEnrollmentIds.slice().sort().join("|");
     const nextVersion=input.expectedVersion+1;
     const exactCancel=`EXISTS(SELECT 1 FROM subscriptions s WHERE s.id=? AND s.lifecycle='CANCELLED' AND s.version=? AND s.cancelled_at=? AND s.cancelled_by_user_id=?)`;
+    const exactCandidateSet=`COALESCE((SELECT group_concat(candidate_id,'|') FROM (SELECT e.id candidate_id FROM enrollments e WHERE e.subscription_id=? AND e.ended_at IS NULL AND (e.effective_until_exclusive_local_date IS NULL OR (CASE WHEN ?>e.effective_from_local_date THEN ? ELSE date(e.effective_from_local_date,'+1 day') END)<e.effective_until_exclusive_local_date) ORDER BY e.id)),'')=?`;
 
     const statements:D1PreparedStatement[]=[
-      this.db.prepare(`UPDATE subscriptions SET lifecycle='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND lifecycle IN ('ACTIVE','DRAFT')`)
-        .bind(input.cancelledByUserId,at,reason,at,id,input.expectedVersion),
+      this.db.prepare(`UPDATE subscriptions SET lifecycle='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND lifecycle IN ('ACTIVE','DRAFT') AND ${exactCandidateSet}`)
+        .bind(input.cancelledByUserId,at,reason,at,id,input.expectedVersion,id,releaseLocalDate,releaseLocalDate,candidateIdentitySet),
       this.db.prepare(`UPDATE enrollments SET effective_until_exclusive_local_date=CASE WHEN ?>effective_from_local_date THEN ? ELSE date(effective_from_local_date,'+1 day') END,ended_at=?,ended_by_user_id=?,end_reason=?,updated_at=?,version=version+1 WHERE subscription_id=? AND ended_at IS NULL AND (effective_until_exclusive_local_date IS NULL OR (CASE WHEN ?>effective_from_local_date THEN ? ELSE date(effective_from_local_date,'+1 day') END)<effective_until_exclusive_local_date) AND ${exactCancel}`)
         .bind(releaseLocalDate,releaseLocalDate,at,input.cancelledByUserId,reason,at,id,releaseLocalDate,releaseLocalDate,id,nextVersion,at,input.cancelledByUserId),
       conditionalAudit(this.db,context,"membership.subscription_cancelled","subscription",id,{reason,releaseLocalDate,neutralized:true},at,exactCancel,[id,nextVersion,at,input.cancelledByUserId]),
