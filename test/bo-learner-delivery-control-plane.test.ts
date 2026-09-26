@@ -75,6 +75,16 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     expect(await db.prepare(`SELECT id FROM term_weeks WHERE id=?`).bind(disposableWeek.id).first()).toBeNull();
     expect((await db.prepare(`SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='OPERATING_CYCLE_TERM_WEEK_DELETED'`).bind(disposableWeek.id).first<{count:number}>())?.count).toBe(1);
 
+    const referenced=await call(operator,{method:"POST",path:"delivery/term-weeks",idempotencyKey:"term-week-referenced",body:{centerId:centerA,termId,code:"W02-REF",ordinal:2,startDate:"2026-09-08",endDate:"2026-09-14",rhythmKey:"BUILD"}});
+    const referencedWeek=data<{id:string;updatedAt:string}>(referenced);
+    const staffId=createCanonicalId<"staff_member">(),submissionId=createCanonicalId<"availability_submission">(),mutationId=createCanonicalId<"mutation">();
+    await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(staffId,"Referenced Week Staff",at,at).run();
+    await db.prepare(`INSERT INTO workforce_availability_submissions(id,staff_member_id,center_id,term_week_id,status,version,last_mutation_id,submitted_at,created_at,updated_at) VALUES(?,?,?,?,'DRAFT',1,?,NULL,?,?)`).bind(submissionId,staffId,centerA,referencedWeek.id,mutationId,at,at).run();
+    const referencedDelete=await call(operator,{method:"POST",path:`delivery/term-weeks/${referencedWeek.id}/delete`,idempotencyKey:"term-week-delete-referenced",body:{centerId:centerA,expectedUpdatedAt:referencedWeek.updatedAt}});
+    expect(referencedDelete.status).toBe(409);
+    expect(await db.prepare(`SELECT id FROM term_weeks WHERE id=?`).bind(referencedWeek.id).first()).toMatchObject({id:referencedWeek.id});
+    expect((await db.prepare(`SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='OPERATING_CYCLE_TERM_WEEK_DELETED'`).bind(referencedWeek.id).first<{count:number}>())?.count).toBe(0);
+
     const denied=await user("term-week-denied",["team.bo.access","operating_cycle.manage"],"CENTER",centerB);
     expect((await call(denied,{method:"POST",path:"delivery/term-weeks",idempotencyKey:"term-week-denied",body:{centerId:centerA,termId,code:"W03",ordinal:3,startDate:"2026-09-15",endDate:"2026-09-21",rhythmKey:"BUILD"}})).status).toBe(403);
     expect((await call(denied,{method:"POST",path:`delivery/term-weeks/${createdId}/update`,idempotencyKey:"term-week-update-denied",body:{centerId:centerA,expectedUpdatedAt:updatedWeek.updatedAt,code:"DENIED",ordinal:1,startDate:"2026-09-01",endDate:"2026-09-07",rhythmKey:"BUILD"}})).status).toBe(403);

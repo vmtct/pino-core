@@ -27,7 +27,7 @@ Provide neutral shared temporal context for PINO operations and learning. A PINO
 - A caller can resolve a date to exactly one TermWeek within an explicit Term and Center context.
 - `rhythm_key` records a descriptive contextual key only.
 
-The original V1 foundation had no public HTTP transport or Team UI. The Founder-approved BO management amendment (2026-09-23) adds private BO creation for Terms and TermWeeks only; update, delete, import, and public transport remain out of scope.
+The original V1 foundation had no public HTTP transport or Team UI. The Founder-approved BO management amendment (2026-09-23) adds private BO creation for Terms and TermWeeks. The Founder-approved TermWeek CRUD amendment adds guarded update/delete for existing TermWeeks only; Term update, TermWeek re-parenting, import, public transport, and automatic cadence/rhythm remain out of scope.
 
 ## Domain Rules
 
@@ -49,19 +49,19 @@ The original V1 foundation had no public HTTP transport or Team UI. The Founder-
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
-The original V1 contracts remain internal. The Founder-approved BO management amendment adds private BO creation guarded by the BO-only, Center-scoped `operating_cycle.manage` permission. Server authorization is mandatory and each privileged create emits actor-bound atomic audit evidence. There is no TOS exposure or navigation change.
+The original V1 contracts remain internal. Founder-approved BO amendments add private BO create plus guarded TermWeek update/delete, all protected by the BO-only, Center-scoped `operating_cycle.manage` permission. Server authorization is mandatory and each privileged mutation emits actor-bound atomic audit evidence. There is no TOS or public mutation exposure.
 
 ### F3. Lifecycle and Time
 
-No lifecycle `status` is introduced because draft/active/closed transitions, actors, and correction semantics are not yet approved. Records are non-deletable through v1 contracts. Dates are canonical local calendar dates interpreted in the referenced Center's timezone by future occurrence-producing consumers; created/updated timestamps are UTC instants. V1 records `updated_at` for schema consistency but exposes no update command.
+No lifecycle `status` is introduced. Dates are canonical local calendar dates interpreted in the referenced Center's timezone by occurrence-producing consumers; created/updated timestamps are UTC instants. TermWeek correction may update code, ordinal, dates, and rhythm while preserving canonical identity and parent Term. It requires exact `expectedUpdatedAt`; delete is permitted only for an unreferenced TermWeek and never cascades into operational data.
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
-Database constraints protect canonical ID form, date order, positive ordinal, Center-scoped Term code uniqueness, and per-Term week code/ordinal uniqueness. D1 triggers protect parent containment and fail-closed non-overlap inside the write boundary, including concurrent attempts. Native/internal create remains non-idempotent; BO Term and TermWeek creation requires `Idempotency-Key`, request fingerprinting, command-receipt replay, and atomic state + audit + receipt persistence.
+Database constraints protect canonical ID form, date order, positive ordinal, Center-scoped Term code uniqueness, and per-Term week code/ordinal uniqueness. D1 triggers protect parent containment and fail-closed non-overlap inside the write boundary, including concurrent attempts. Native/internal create remains non-idempotent; protected BO create/update/delete commands require `Idempotency-Key`, request fingerprinting, command-receipt replay, and atomic state + audit + receipt persistence. TermWeek update/delete additionally require the exact projected `expectedUpdatedAt` token so stale corrections fail closed.
 
 ### F5. Audit and Change Provenance
 
-Native V1 creation remains a trusted internal/admin foundation contract. BO Term and TermWeek creation uses actor-bound atomic audit semantics in the same write boundary as state and replay receipt. Corrections, lifecycle transitions, and deletion remain unapproved.
+Native V1 creation remains a trusted internal/admin foundation contract. BO Term and TermWeek creation and guarded TermWeek update/delete use actor-bound atomic audit semantics in the same write boundary as state and replay receipt. Update records bounded before/after fields; delete records the removed canonical snapshot. Term lifecycle transitions and Term mutation remain unapproved.
 
 ### F6. Policy, Configuration, and Decision Ownership
 
@@ -75,7 +75,7 @@ The typical 12-week PINO cadence and selection/meaning of rhythm keys are produc
 
 #### `OPERATIONAL_DECISION`
 
-Creating a particular Term and its TermWeeks, including codes, dates, ordinals, and rhythm labels, is an operational decision made through the authorized BO workflow. The UI must not infer seven-day cadence, ISO week identity, or rhythm.
+Creating a particular Term and its TermWeeks, including codes, dates, ordinals, and rhythm labels, is an operational decision made through the authorized BO workflow. Correcting those mutable TermWeek fields or deleting an unreferenced mistaken TermWeek is also an explicit operational decision. The UI must not infer seven-day cadence, ISO week identity, or rhythm.
 
 #### `DEPLOYMENT_CONFIG`
 
@@ -83,19 +83,20 @@ D1 binding/environment selection remains deployment configuration and never dete
 
 ### F7. Errors, Observability, and Operational Failure
 
-Stable errors cover invalid input, missing Term/TermWeek, duplicate conflicts, outside-parent dates, overlap, ambiguity, and persistence unavailability. Raw D1 messages are mapped at the adapter boundary. The existing Worker request correlation/logging applies when a future transport calls these contracts; no sensitive or legacy payload is introduced.
+Stable errors cover invalid input, missing Term/TermWeek, duplicate conflicts, outside-parent dates, overlap, ambiguity, stale optimistic tokens, referenced-delete restrictions, idempotency conflicts, authorization denial, and persistence unavailability. Raw D1 messages are mapped at the adapter boundary. The existing Worker request correlation/logging applies when a future transport calls these contracts; no sensitive or legacy payload is introduced.
 
 ## Acceptance Criteria
 
 - Fresh migrations create `terms` and `term_weeks` with the stated invariants and no 12-week cap.
 - Native contracts create/get/list Terms, create/list ordered TermWeeks, and resolve dates fail-closed.
 - Center scope, UUIDv7 identity, duplicate, containment, overlap, adjacency, 13th-week, rhythm, and ambiguous/none resolution cases are tested.
-- No Workforce implementation, public transport, Notion dependency, correction/delete flow, or production data seed is included.
-- Private BO Term/TermWeek create transport is Center-scoped, replay-safe, actor-audited, and does not infer cadence or rhythm.
+- No Workforce implementation, public transport, Notion dependency, Term mutation/re-parenting, cascading deletion, or production data seed is included.
+- Private BO Term/TermWeek create plus TermWeek update/delete transport is Center-scoped, replay-safe, actor-audited, optimistic-concurrency guarded, and does not infer cadence or rhythm.
+- Referenced TermWeeks cannot be deleted; update preserves the existing Term parent and canonical identity.
 
 ## Non-goals
 
-ShiftTemplate, availability, assignments, timekeeping, scheduling compilation, CoverageDemand, Learning/Pinoria/campaign behavior, generic rules DSL, calendar/ISO-week replacement, TOS UI, Operating Cycle correction/delete/import, and production data seeding.
+ShiftTemplate, availability, assignments, timekeeping, scheduling compilation, CoverageDemand, Learning/Pinoria/campaign behavior, generic rules DSL, calendar/ISO-week replacement, TOS/public writes, Term update, TermWeek re-parenting, cascading delete, Operating Cycle import, and production data seeding.
 
 ## Technical Readiness
 
@@ -105,5 +106,5 @@ Center Identity is locally integrated and supplies canonical Center validation. 
 
 - `docs/platform-foundations.md`
 - `docs/feature-governance.md`
-- `docs/features/approved/operating-cycle-foundation-runtime-handoff-v2.md`
+- `docs/features/approved/operating-cycle-foundation-runtime-handoff-v3.md`
 - `docs/adr/0026-operating-cycle-term-week-foundation.md`
