@@ -6,6 +6,7 @@ import { StaffPasswordService } from "../../modules/access-control/application/s
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
+import type { Term, TermWeek } from "../../modules/operating-cycle/domain/operating-cycle";
 import { D1OperatingCycleRepository } from "../../modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { PolicyResolver } from "../../modules/policy-center/application/policy-resolver";
 import { PolicyCenterAvailabilityGate } from "../../modules/workforce/application/policy-center-adapters";
@@ -57,6 +58,42 @@ async function executePlanningWithPrincipal(
     const method = request.method.toUpperCase();
     const path = request.path.replace(/^\/+|\/+$/g, "");
     const input = objectBody(request.body);
+
+    if (path === "bootstrap" && method === "GET") {
+      return { status: 200, body: { data: await planningBootstrap(env, access, principal) }, requestId: context.requestId };
+    }
+
+    if (path === "shift-templates" && method === "GET") {
+      const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+      return { status: 200, body: { data: await shifts.listShiftTemplates(principal, centerId) }, requestId: context.requestId };
+    }
+
+    if (path === "shift-templates" && method === "POST") {
+      const replay = await replayEvidence(request, input);
+      const template = await shifts.createShiftTemplateCommand(context, principal, {
+        ...replay,
+        centerId: parseCanonicalId<"center">(stringField(input.centerId)),
+        code: stringField(input.code),
+        displayLabel: stringField(input.displayLabel),
+        startLocalTime: stringField(input.startLocalTime),
+        endLocalTime: stringField(input.endLocalTime),
+      });
+      return { status: 201, body: { data: template }, requestId: context.requestId };
+    }
+
+    const templateStatus = path.match(/^shift-templates\/([0-9a-f-]{36})\/status$/);
+    if (templateStatus && method === "POST") {
+      const replay = await replayEvidence(request, input);
+      const template = await shifts.setShiftTemplateStatusCommand(
+        context,
+        principal,
+        parseCanonicalId<"center">(stringField(input.centerId)),
+        parseCanonicalId<"shift_template">(templateStatus[1]!),
+        shiftTemplateStatus(input.status),
+        replay,
+      );
+      return { status: 200, body: { data: template }, requestId: context.requestId };
+    }
 
     if (path === "weekly" && method === "GET") {
       return {
@@ -146,6 +183,38 @@ async function executePlanningWithPrincipal(
   }
 }
 
+async function planningBootstrap(env: Env, access: AccessService, principal: AccessPrincipal) {
+  const centers = new CenterService(new D1CenterRepository(env.DB));
+  const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+  const visibleCenters: Array<Record<string, unknown>> = [];
+  const terms: Term[] = [];
+  const termWeeks: TermWeek[] = [];
+  for (const center of await centers.listActiveCenters()) {
+    const resource = { centerId: center.id };
+    try {
+      await access.authorizeSurface(principal, "BO", resource);
+      await access.authorize(principal, "workforce.plan.view", resource);
+    } catch (error) {
+      if (error instanceof DomainError && error.httpStatus === 403) continue;
+      throw error;
+    }
+    let canManageShiftTemplates = true;
+    try { await access.authorize(principal, "workforce.shift_template.manage", resource); }
+    catch (error) {
+      if (error instanceof DomainError && error.httpStatus === 403) canManageShiftTemplates = false;
+      else throw error;
+    }
+    visibleCenters.push({
+      id: center.id, key: center.key, displayName: center.displayName, timeZone: center.timeZone, status: center.status, canManageShiftTemplates,
+    });
+    for (const term of await cycles.listTermsForCenter(center.id)) {
+      terms.push(term);
+      termWeeks.push(...await cycles.listTermWeeks(term.id));
+    }
+  }
+  return { centers: visibleCenters, terms, termWeeks };
+}
+
 function exceptionService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
   return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers));
@@ -190,6 +259,7 @@ function objectBody(value: unknown): Record<string, unknown> {
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
 function optionalStringField(value: unknown): string | null { if (value == null) return null; if (typeof value !== "string") invalid("Optional string must be a string"); return value.trim() || null; }
 function exceptionStatus(value: unknown): "REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED" { if(value!=="REQUESTED"&&value!=="APPROVED"&&value!=="DECLINED"&&value!=="CANCELLED") invalid("Invalid exception status"); return value; }
+function shiftTemplateStatus(value: unknown): "ACTIVE"|"INACTIVE" { if(value!=="ACTIVE"&&value!=="INACTIVE") invalid("Invalid ShiftTemplate status"); return value; }
 
 function stringField(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) invalid("Required string is missing");
