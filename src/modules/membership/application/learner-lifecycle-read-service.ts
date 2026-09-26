@@ -50,7 +50,8 @@ export class LearnerLifecycleReadService {
     const beforeStudentId = input.beforeStudentId ?? null;
     const rows = (await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version
       FROM student_profiles
-      WHERE (?='' OR lower(display_name) LIKE '%'||?||'%')
+      WHERE status='ACTIVE'
+        AND (?='' OR lower(display_name) LIKE '%'||?||'%')
         AND (? IS NULL OR id < ?)
       ORDER BY id DESC LIMIT ?`)
       .bind(query, query, beforeStudentId, beforeStudentId, limit).all<StudentRow>()).results;

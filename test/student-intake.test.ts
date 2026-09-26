@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { StudentIntakeService } from "../src/modules/identity/application/student-intake-service";
+import { LearnerLifecycleReadService } from "../src/modules/membership/application/learner-lifecycle-read-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 
 const db = env.DB;
@@ -86,6 +87,33 @@ describe("BO Student Intake", () => {
     expect(await db.prepare(`SELECT status,version FROM parent_users WHERE id=?`).bind(created.parentUserId).first()).toMatchObject({ status: "ARCHIVED", version: 2 });
     expect(Number((await db.prepare(`SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NOT NULL`).bind(created.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(1);
     expect(Number((await db.prepare(`SELECT count(*) count FROM audit_events WHERE subject_id=? AND action='identity.student_intake_voided'`).bind(created.studentProfileId).first<{count:number}>())?.count ?? 0)).toBe(1);
+    expect((await new LearnerLifecycleReadService(db).directory({ query: "void fresh" })).some((row) => row.id === created.studentProfileId)).toBe(false);
+  });
+
+  it("preserves an intake-created Parent when it has a surviving authentication dependency", async () => {
+    const created = await intake({
+      idempotencyKeyHash: "91".repeat(32),
+      requestFingerprint: "92".repeat(32),
+      displayName: "Dependent Parent Student",
+      contactType: "EMAIL",
+      contactValue: "dependent-parent@example.com",
+    });
+    const at = clock().toISOString();
+    await db.prepare(`INSERT INTO parent_pin_credentials(parent_user_id,credential_version,pin_hash,pin_salt,pepper_version,must_change,status,issued_at,expires_at,changed_at,temporary_authenticated_at,failed_attempt_count,locked_until,updated_at)
+      VALUES(?,1,?,?,1,0,'ACTIVE',?,NULL,?,NULL,0,NULL,?)`)
+      .bind(created.parentUserId, "a".repeat(43), "b".repeat(22), at, at, at).run();
+
+    const result = await service.voidIntake(context(), {
+      idempotencyKeyHash: "93".repeat(32),
+      requestFingerprint: "94".repeat(32),
+      studentProfileId: created.studentProfileId,
+      expectedStudentVersion: 1,
+      reason: "Retire learner while preserving dependent Parent",
+    });
+
+    expect(result).toMatchObject({ studentStatus: "ARCHIVED", guardianStatus: "ENDED", parentDisposition: "PRESERVED_SHARED", retiredContactCount: 0 });
+    expect(await db.prepare(`SELECT status,version FROM parent_users WHERE id=?`).bind(created.parentUserId).first()).toMatchObject({ status: "ACTIVE", version: 1 });
+    expect(Number((await db.prepare(`SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NULL`).bind(created.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(1);
   });
 
   it("voids a Student that reused a Parent without mutating the shared Parent identity", async () => {
