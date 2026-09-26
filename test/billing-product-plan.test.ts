@@ -2,7 +2,11 @@ import {env} from "cloudflare:test";
 import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
+import {LearningSpaceService} from "../src/modules/delivery/application/learning-space-service";
+import {RunningClassService} from "../src/modules/delivery/application/running-class-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
+import {EnrollmentService} from "../src/modules/membership/application/enrollment-service";
+import {SubscriptionNeutralizationService} from "../src/modules/membership/application/subscription-neutralization-service";
 import {BillingService} from "../src/modules/billing/application/billing-service";
 import {SubscriptionService} from "../src/modules/membership/application/subscription-service";
 import {LearnerLifecycleReadService} from "../src/modules/membership/application/learner-lifecycle-read-service";
@@ -14,6 +18,10 @@ const clock=()=>new Date("2026-09-23T05:00:00.000Z");
 const context=()=>createRequestContext("development");
 const billing=new BillingService(db,clock);
 const subscriptions=new SubscriptionService(db,clock);
+const enrollments=new EnrollmentService(db,clock);
+const neutralizations=new SubscriptionNeutralizationService(db,clock);
+const spaces=new LearningSpaceService(db,clock);
+const runningClasses=new RunningClassService(db,clock);
 const lifecycleReads=new LearnerLifecycleReadService(db);
 const students=new StudentProfileService(db,clock);
 const paths=new PathProgramService(db,clock);
@@ -156,6 +164,145 @@ describe("PLT-BILLING atomic sale",()=>{
     expect(await countWhere("bills","campaign_reference",input.campaignReference)).toBe(0);
   });
 });
+
+describe("JCS-03 Subscription / Enrollment neutralization",()=>{
+  it("JCS03-TC01..04 closes sale + exact-N placement without rewriting commercial history",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12)!;
+    const centerId=createCanonicalId<"center">(),at=clock().toISOString();
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(centerId,"jcs03-"+centerId.slice(-8),"JCS03 Center",at,at).run();
+    const space=await spaces.create(context(),{centerId,code:"jcs03-"+createCanonicalId().slice(-8),displayName:"JCS03 Room",optimalConcurrentCapacity:3,hardConcurrentCapacity:4});
+    const classA=await runningClasses.create(context(),{centerId,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"JCS03 A",weekdayIso:4,windowStartsLocal:"09:00",windowEndsLocal:"11:00",deliveryTopology:"FIXED_COHORT",defaultParticipationMinutes:null,optimalConcurrentCapacity:2,hardConcurrentCapacity:3,status:"ACTIVE"});
+    const classB=await runningClasses.create(context(),{centerId,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"JCS03 B",weekdayIso:4,windowStartsLocal:"14:00",windowEndsLocal:"16:00",deliveryTopology:"FIXED_COHORT",defaultParticipationMinutes:null,optimalConcurrentCapacity:2,hardConcurrentCapacity:3,status:"ACTIVE"});
+    const stream=createCanonicalId<"policy_stream">(),version=createCanonicalId<"policy_version">(),mutation=createCanonicalId<"policy_publish_mutation">();
+    await db.batch([
+      db.prepare("INSERT INTO policy_streams(id,domain,policy_key,target_type,target_id,revision,created_at,created_by_user_id) VALUES(?,'delivery','future_reservation.v1','CENTER',?,1,?,?)").bind(stream,centerId,at,actorId),
+      db.prepare("INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,publish_mutation_id) VALUES(?,?,1,'PUBLISHED',?,NULL,?, ?,?,'JCS03 policy',?)").bind(version,stream,at,JSON.stringify({maxDaysAhead:365}),actorId,at,mutation),
+    ]);
+
+    const sale=await billing.createSale(context(),saleInput("jcs03-neutralize",plan.id,0,0));
+    await billing.recordTransaction(context(),sale.bill.bill.id,transactionInput("jcs03-payment","PAYMENT",500000));
+    const preCapacity=await enrollments.resolveRunningClassRecurringCapacity(classA.id,"2026-10-01");
+    const preCapacityB=await enrollments.resolveRunningClassRecurringCapacity(classB.id,"2026-10-01");
+    const placementCommand={
+      subscriptions:[{subscriptionId:sale.subscriptionId,expectedPathProgramId:pathId,expectedWeeklyCommitment:2,placements:[
+        {runningClassId:classA.id,effectiveFromLocalDate:"2026-10-01"},
+        {runningClassId:classB.id,effectiveFromLocalDate:"2026-10-01"},
+      ]}],
+      pendingSubscriptions:[],
+      commandEffectiveLocalDate:"2026-09-23",
+      policyEffectiveAt:at,
+      createdByUserId:actorId,
+      idempotencyKeyHash:hash("jcs03-placement-key"),
+      requestFingerprint:hash("jcs03-placement-fingerprint"),
+    };
+    expect(await enrollments.preflightBulk(placementCommand)).toMatchObject({placedSubscriptions:1,enrollments:2,missing:2,reused:0});
+    await enrollments.placeBulk(context(),placementCommand);
+    expect(await enrollments.resolvePlacementState(sale.subscriptionId,"2026-10-01")).toMatchObject({placementState:"PLACED",effectiveEnrollmentCount:2});
+    expect((await enrollments.resolveRunningClassRecurringCapacity(classA.id,"2026-10-01")).runningClass?.occupancyBefore).toBe(preCapacity.runningClass!.occupancyBefore+1);
+
+    const sessionId=createCanonicalId<"session">();
+    await db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,primary_syllabus_id,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,replacement_for_session_id,status,version,created_by_user_id,created_at,updated_at)
+      VALUES(?,?,?,?,?,'2026-10-01','2026-10-01T09:00','2026-10-01T11:00','2026-10-01T02:00:00.000Z','2026-10-01T04:00:00.000Z','Asia/Ho_Chi_Minh','FIXED_COHORT',NULL,1,'jcs03-test','[]',2,3,3,4,NULL,'SCHEDULED',1,?,?,?)`)
+      .bind(sessionId,centerId,pathId,space.id,classA.id,actorId,at,at).run();
+    expect(await datedDemandCount(sessionId)).toBe(1);
+
+    const billBefore=await billing.billSummary(sale.bill.bill.id,"2026-10-01");
+    const historyBefore={
+      billId:billBefore.bill.id,netAmountMinor:billBefore.netAmountMinor,collectedAmountMinor:billBefore.collectedAmountMinor,
+      itemIds:billBefore.items.map(item=>item.id),transactionIds:billBefore.transactions.map(item=>item.id),
+      productPlanId:(await subscriptions.get(sale.subscriptionId))!.productPlanId,
+      historicalBalance:await subscriptions.historicalBalance(sale.subscriptionId),
+    };
+    const neutralizeInput={expectedVersion:(await subscriptions.get(sale.subscriptionId))!.version,releaseLocalDate:"2026-10-01",reason:"Journey cleanup",cancelledByUserId:actorId,idempotencyKeyHash:hash("jcs03-neutralize-key"),requestFingerprint:hash("jcs03-neutralize-fingerprint")};
+    const neutralized=await neutralizations.neutralize(context(),sale.subscriptionId,neutralizeInput);
+    expect(neutralized.subscription.lifecycle).toBe("CANCELLED");
+    expect(neutralized.releasedEnrollmentCount).toBe(2);
+    expect(neutralized.enrollments).toHaveLength(2);
+    expect(neutralized.enrollments.every(item=>item.effectiveUntilExclusiveLocalDate==="2026-10-02")).toBe(true);
+    const endedRows=await db.prepare("SELECT count(*) count FROM enrollments WHERE subscription_id=? AND ended_at IS NOT NULL").bind(sale.subscriptionId).first<{count:number}>();
+    expect(Number(endedRows?.count??0)).toBe(2);
+    expect(await enrollments.resolvePlacementState(sale.subscriptionId,"2026-10-01")).toMatchObject({subscriptionLifecycle:"CANCELLED",placementState:"PENDING_PLACEMENT",effectiveEnrollmentCount:0});
+    expect((await enrollments.resolveRunningClassRecurringCapacity(classA.id,"2026-10-01")).runningClass?.occupancyBefore).toBe(preCapacity.runningClass!.occupancyBefore);
+    expect((await enrollments.resolveRunningClassRecurringCapacity(classB.id,"2026-10-01")).runningClass?.occupancyBefore).toBe(preCapacityB.runningClass!.occupancyBefore);
+    expect(await datedDemandCount(sessionId)).toBe(0);
+    const staleEnrollmentId=createCanonicalId<"enrollment">(),staleContinuity=createCanonicalId<"seat_continuity">();
+    await expect(db.prepare(`INSERT INTO enrollments(id,subscription_id,running_class_id,effective_from_local_date,effective_until_exclusive_local_date,planned_entry_local_time,planned_duration_minutes,predecessor_enrollment_id,seat_continuity_key,transition_kind,created_at,updated_at,version)
+      SELECT ?,subscription_id,running_class_id,effective_from_local_date,effective_until_exclusive_local_date,planned_entry_local_time,planned_duration_minutes,NULL,?,NULL,created_at,updated_at,1 FROM enrollments WHERE id=?`)
+      .bind(staleEnrollmentId,staleContinuity,neutralized.enrollments[0]!.id).run()).rejects.toThrow("MEMBERSHIP_SUBSCRIPTION_INVALID_STATE");
+    await expect(neutralizations.neutralize(context(),sale.subscriptionId,neutralizeInput)).resolves.toMatchObject({releasedEnrollmentCount:2});
+
+    const billAfter=await billing.billSummary(sale.bill.bill.id,"2026-10-01");
+    expect({
+      billId:billAfter.bill.id,netAmountMinor:billAfter.netAmountMinor,collectedAmountMinor:billAfter.collectedAmountMinor,
+      itemIds:billAfter.items.map(item=>item.id),transactionIds:billAfter.transactions.map(item=>item.id),
+      productPlanId:(await subscriptions.get(sale.subscriptionId))!.productPlanId,
+      historicalBalance:await subscriptions.historicalBalance(sale.subscriptionId),
+    }).toEqual(historyBefore);
+    expect(await auditCount("membership.subscription_cancelled",sale.subscriptionId)).toBe(1);
+    const endedAudits=await db.prepare("SELECT count(*) count FROM audit_events WHERE action='membership.enrollment_ended' AND json_extract(payload_json,'$.subscriptionId')=?").bind(sale.subscriptionId).first<{count:number}>();
+    expect(Number(endedAudits?.count??0)).toBe(2);
+  });
+  it("keeps DRAFT placement capacity-bearing until the commercial lifecycle becomes terminal",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===1&&p.termWeeks===12)!;
+    const at=clock().toISOString(),centerId=createCanonicalId<"center">();
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(centerId,"jcs03-draft-"+centerId.slice(-6),"JCS03 Draft Center",at,at).run();
+    const space=await spaces.create(context(),{centerId,code:"jcs03-draft-"+createCanonicalId().slice(-6),displayName:"JCS03 Draft Room",optimalConcurrentCapacity:1,hardConcurrentCapacity:1});
+    const running=await runningClasses.create(context(),{centerId,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"JCS03 Draft Capacity",weekdayIso:5,windowStartsLocal:"09:00",windowEndsLocal:"10:00",deliveryTopology:"FIXED_COHORT",defaultParticipationMinutes:null,optimalConcurrentCapacity:1,hardConcurrentCapacity:1,status:"ACTIVE"});
+    const stream=createCanonicalId<"policy_stream">(),version=createCanonicalId<"policy_version">(),mutation=createCanonicalId<"policy_publish_mutation">();
+    await db.batch([
+      db.prepare("INSERT INTO policy_streams(id,domain,policy_key,target_type,target_id,revision,created_at,created_by_user_id) VALUES(?,'delivery','future_reservation.v1','CENTER',?,1,?,?)").bind(stream,centerId,at,actorId),
+      db.prepare("INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,publish_mutation_id) VALUES(?,?,1,'PUBLISHED',?,NULL,?, ?,?,'JCS03 draft policy',?)").bind(version,stream,at,JSON.stringify({maxDaysAhead:365}),actorId,at,mutation),
+    ]);
+    const predecessorA=await billing.createSale(context(),saleInput("jcs03-draft-a",plan.id,0,0));
+    const predecessorB=await billing.createSale(context(),saleInput("jcs03-draft-b",plan.id,0,0));
+    const renewalInput=(predecessorSubscriptionId:CanonicalId<"subscription">,seed:string)=>({
+      predecessorSubscriptionId,serviceStartsOn:"2026-10-02",contractualEndsOn:"2026-12-25",weeklyCommitment:1,purchasedUnits:12,
+      commercialReference:"jcs03:"+seed,createdByUserId:actorId,idempotencyKeyHash:hash(seed+"-key"),requestFingerprint:hash(seed+"-fingerprint"),
+    });
+    const draftA=await subscriptions.createRenewal(context(),renewalInput(predecessorA.subscriptionId,"draft-a"));
+    const draftB=await subscriptions.createRenewal(context(),renewalInput(predecessorB.subscriptionId,"draft-b"));
+    const place=(subscriptionId:CanonicalId<"subscription">,seed:string)=>enrollments.place(context(),{
+      subscriptionId,runningClassId:running.id,effectiveFromLocalDate:"2026-10-02",commandEffectiveLocalDate:"2026-09-23",policyEffectiveAt:at,
+      createdByUserId:actorId,idempotencyKeyHash:hash(seed+"-key"),requestFingerprint:hash(seed+"-fingerprint"),
+    });
+    await place(draftA.id,"draft-place-a");
+    expect(await enrollments.resolvePlacementState(draftA.id,"2026-10-02")).toMatchObject({subscriptionLifecycle:"DRAFT",placementState:"PLACED",effectiveEnrollmentCount:1});
+    await expect(place(draftB.id,"draft-place-b")).rejects.toMatchObject({code:ErrorCode.DeliveryHardCapacityBlocked});
+  });
+
+  it("fails closed when the neutralization candidate set changes before atomic commit",async()=>{
+    const plan=(await billing.listProductPlans()).find(p=>p.cadence===2&&p.termWeeks===12)!;
+    const at=clock().toISOString(),centerId=createCanonicalId<"center">();
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(centerId,"jcs03-race-"+centerId.slice(-6),"JCS03 Race Center",at,at).run();
+    const space=await spaces.create(context(),{centerId,code:"jcs03-race-"+createCanonicalId().slice(-6),displayName:"JCS03 Race Room",optimalConcurrentCapacity:2,hardConcurrentCapacity:2});
+    const classA=await runningClasses.create(context(),{centerId,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"JCS03 Race A",weekdayIso:4,windowStartsLocal:"09:00",windowEndsLocal:"10:00",deliveryTopology:"FIXED_COHORT",defaultParticipationMinutes:null,optimalConcurrentCapacity:1,hardConcurrentCapacity:1,status:"ACTIVE"});
+    const classB=await runningClasses.create(context(),{centerId,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"JCS03 Race B",weekdayIso:4,windowStartsLocal:"11:00",windowEndsLocal:"12:00",deliveryTopology:"FIXED_COHORT",defaultParticipationMinutes:null,optimalConcurrentCapacity:1,hardConcurrentCapacity:1,status:"ACTIVE"});
+    const stream=createCanonicalId<"policy_stream">(),version=createCanonicalId<"policy_version">(),mutation=createCanonicalId<"policy_publish_mutation">();
+    await db.batch([
+      db.prepare("INSERT INTO policy_streams(id,domain,policy_key,target_type,target_id,revision,created_at,created_by_user_id) VALUES(?,'delivery','future_reservation.v1','CENTER',?,1,?,?)").bind(stream,centerId,at,actorId),
+      db.prepare("INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,publish_mutation_id) VALUES(?,?,1,'PUBLISHED',?,NULL,?, ?,?,'JCS03 race policy',?)").bind(version,stream,at,JSON.stringify({maxDaysAhead:365}),actorId,at,mutation),
+    ]);
+    const sale=await billing.createSale(context(),saleInput("jcs03-neutralize-race",plan.id,0,0));
+    const place=(runningClassId:CanonicalId<"running_class">,seed:string)=>enrollments.place(context(),{
+      subscriptionId:sale.subscriptionId,runningClassId,effectiveFromLocalDate:"2026-10-01",commandEffectiveLocalDate:"2026-09-23",policyEffectiveAt:at,
+      createdByUserId:actorId,idempotencyKeyHash:hash(seed+"-key"),requestFingerprint:hash(seed+"-fingerprint"),
+    });
+    await place(classA.id,"race-place-a");
+    const expectedVersion=(await subscriptions.get(sale.subscriptionId))!.version;
+    const guarded=neutralizationWithPreCommitMutation(()=>place(classB.id,"race-place-b"));
+    const command={expectedVersion,releaseLocalDate:"2026-10-01",reason:"Race fence",cancelledByUserId:actorId,idempotencyKeyHash:hash("race-neutralize-key"),requestFingerprint:hash("race-neutralize-fingerprint")};
+    await expect(guarded.neutralize(context(),sale.subscriptionId,command)).rejects.toMatchObject({code:ErrorCode.MembershipSubscriptionInvalidState});
+    expect((await subscriptions.get(sale.subscriptionId))!.lifecycle).toBe("ACTIVE");
+    expect(await auditCount("membership.subscription_cancelled",sale.subscriptionId)).toBe(0);
+    const completed=await neutralizations.neutralize(context(),sale.subscriptionId,command);
+    expect(completed.releasedEnrollmentCount).toBe(2);
+    const endedAudits=await db.prepare("SELECT count(*) count FROM audit_events WHERE action='membership.enrollment_ended' AND json_extract(payload_json,'$.subscriptionId')=?").bind(sale.subscriptionId).first<{count:number}>();
+    expect(Number(endedAudits?.count??0)).toBe(2);
+  });
+});
 describe("PLT-BILLING payments, refunds and voids",()=>{
   it("derives partial/paid state and reopens after refund without negative transaction amounts",async()=>{
     const plan=(await billing.listProductPlans()).find(p=>p.cadence===1&&p.termWeeks===24)!;
@@ -287,6 +434,21 @@ function billingWithPreCommitMutation(mutate:()=>Promise<unknown>){
     },
   } as unknown as D1Database;
   return new BillingService(intercepted,clock);
+}
+function neutralizationWithPreCommitMutation(mutate:()=>Promise<unknown>){
+  let pending=true;
+  const intercepted={
+    prepare:db.prepare.bind(db),
+    batch:async(statements:D1PreparedStatement[])=>{
+      if(pending){pending=false;await mutate();}
+      return db.batch(statements);
+    },
+  } as unknown as D1Database;
+  return new SubscriptionNeutralizationService(intercepted,clock);
+}
+async function datedDemandCount(sessionId:string){
+  const row=await db.prepare("SELECT count(*) count FROM dated_physical_demands WHERE session_id=? AND demand_type='ENROLLMENT'").bind(sessionId).first<{count:number}>();
+  return Number(row?.count??0);
 }
 async function auditCount(action:string,subjectId:string){
   const row=await db.prepare("SELECT count(*) count FROM audit_events WHERE action=? AND subject_id=?").bind(action,subjectId).first<{count:number}>();
