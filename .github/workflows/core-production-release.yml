@@ -1,4 +1,5 @@
 name: Core Production Release
+# PINO_RC_PREDECESSOR_INVENTORY_EVIDENCE: read-only diagnostic path; predecessor fence remains fail-closed.
 # RC remediation: exact-SHA retry predecessor fence remains fail-closed for unrelated versions.
 # Metadata gate uses the canonical PR project registry (PRJ-PLT for Production / Core).
 run-name: "${{ github.event.issue.user.login == 'vmtct' && format('Core production release #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Core production release #{0} @ {1}', github.event.issue.number, github.sha) }}"
