@@ -42,6 +42,7 @@ test('H2 F06 LIVE_DURABLE revocation is monotonic through git history latch',()=
   assert.match(reset,/assert-no-live-durable-latch\.sh/); assert.ok((localAuth.match(/assert-no-live-durable-latch\.sh/g)||[]).length>=2);
 });
 
+// RC bounded release-control regression coverage for predecessor provenance.
 test('H2 F07 already-serving predecessor requires independently proven prior release',()=>{
   assert.match(release,/Already-serving Core predecessor marker is not a valid 40-hex Core SHA/);
   assert.match(release,/commits\/\$prior_sha\/pulls/);
