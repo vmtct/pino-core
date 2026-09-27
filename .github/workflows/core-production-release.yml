@@ -652,49 +652,76 @@ jobs:
           [ -n "$predecessor_record" ] || fail "Current Core version predecessor is not present in the exact pre-upload version inventory."
           predecessor_message="$(jq -r '.annotations["workers/message"] // empty' <<<"$predecessor_record")"
           if [ "$predecessor" != "$PRODUCTION_SECRET_FINAL_VERSION_ID" ]; then
-            if [ "$predecessor_message" != "Core production ${CORE_SHA}" ]; then
-              fail "Current Core version predecessor is neither the exact bootstrap final version nor the already-released exact Core SHA."
-            fi
-            [[ "$predecessor_message" =~ ^Core[[:space:]]production[[:space:]]([0-9a-f]{40})$ ]] \
-              || fail "Already-serving Core predecessor marker is not a valid 40-hex Core SHA."
-            prior_sha="$BASH_REMATCH"
-            prior_sha="$(sed -E 's/^Core[[:space:]]production[[:space:]]//' <<<"$predecessor_message")"
-            [ "$prior_sha" != "$CORE_SHA" ] || fail "Already-serving predecessor must be a prior Core SHA, not the current candidate."
+            [[ "$predecessor" =~ ^[0-9a-f]{40}$ ]] \
+              || fail "Current Core predecessor marker is not a valid 40-hex Core SHA."
+            [ "$predecessor" != "$CORE_SHA" ] \
+              || fail "Current Core predecessor unexpectedly equals the candidate SHA before upload."
 
-            prior_prs="$(gh api "/repos/$repo/commits/$prior_sha/pulls")" || fail "Cannot independently resolve merged-main provenance for the already-serving predecessor."
-            jq -e --arg sha "$prior_sha" '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' <<<"$prior_prs" >/dev/null \
-              || fail "Already-serving predecessor is not independently proven as a merged main candidate."
+            predecessor_prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${repo}/commits/${predecessor}/pulls")" \
+              || fail "Cannot resolve merged-main provenance for the governed Core predecessor."
+            jq -e --arg sha "$predecessor" \
+              '[.[] | select(.merged_at != null and .base.ref == "main" and .merge_commit_sha == $sha)] | length >= 1' \
+              <<<"$predecessor_prs" >/dev/null \
+              || fail "Governed Core predecessor is not proven as a merged commit into main."
 
-            prior_ci="$(gh api "/repos/$repo/actions/workflows/ci.yml/runs?head_sha=$prior_sha&branch=main&per_page=50")" || fail "Cannot independently resolve main CI for the already-serving predecessor."
-            prior_latest_ci="$(jq -c --arg sha "$prior_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$prior_ci")"
-            jq -e '.status=="completed" and .conclusion=="success"' <<<"$prior_latest_ci" >/dev/null || fail "Already-serving predecessor lacks terminal successful main CI."
+            predecessor_ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${predecessor}&branch=main&per_page=20")" \
+              || fail "Cannot read main CI for the governed Core predecessor."
+            latest_predecessor_ci="$(jq -c --arg sha "$predecessor" \
+              '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' \
+              <<<"$predecessor_ci")"
+            jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_predecessor_ci" >/dev/null \
+              || fail "Governed Core predecessor does not have terminal successful main CI."
 
-            prior_release_issues="$(gh api --paginate "/repos/$repo/issues?state=all&per_page=100" --jq '.[] | select(.title=="[GPT] Core production release")')" || fail "Cannot enumerate governed Core production release receipts."
-            prior_issue_numbers="$(jq -r --arg sha "$prior_sha" -s '[.[] | select(.user.login=="vmtct" and ((.body // "") | test("(^|\\\\n)CORE_SHA:[[:space:]]*" + $sha + "[[:space:]]*(\\\\n|$)")))] | .[].number' <<<"$prior_release_issues")"
-            [ -n "$prior_issue_numbers" ] || fail "No governed Core production release authorization is bound to the exact predecessor SHA."
+            release_issue_ids="$(gh api --paginate "/repos/${repo}/issues?state=all&per_page=100" \
+              --jq '.[] | select(.title=="[GPT] Core production release" and .user.login=="vmtct") | .number')" \
+              || fail "Cannot enumerate governed Core production release authorizations."
+            predecessor_release_issue=""
+            for release_issue in $release_issue_ids; do
+              [ "$release_issue" != "$ISSUE_NUMBER" ] || continue
+              release_issue_json="$(gh api "/repos/${repo}/issues/$release_issue")" \
+                || fail "Cannot resolve prior Core production release authorization #$release_issue."
+              release_body="$(jq -r '.body // ""' <<<"$release_issue_json")"
+              [ "$(grep -Ec "^CORE_SHA:[[:space:]]*${predecessor}[[:space:]]*$" <<<"$release_body")" -eq 1 ] || continue
+              predecessor_release_issue="$release_issue"
+              break
+            done
+            [ -n "$predecessor_release_issue" ] \
+              || fail "No prior governed Core production release authorization is bound to the exact predecessor SHA."
 
-            prior_release_found=0
-            prior_release_workflow_id="$(gh api "/repos/$repo/actions/workflows/core-production-release.yml" --jq '.id')" || fail "Cannot resolve canonical Core production release workflow."
-            while IFS= read -r prior_issue; do
-              [ -n "$prior_issue" ] || continue
-              prior_comments="$(gh api --paginate "/repos/$repo/issues/$prior_issue/comments?per_page=100" --jq '.[]')" || fail "Cannot read governed release receipt comments."
-              while IFS= read -r pass_body; do
-                [ -n "$pass_body" ] || continue
-                pass_sha="$(sed -nE 's/^- Core source:[[:space:]]*([0-9a-f]{40})[[:space:]]*$/\1/p' <<<"$pass_body" | head -1)"
-                [ "$pass_sha" = "$prior_sha" ] || continue
-                pass_run="$(sed -nE 's/^- Workflow run:[[:space:]]*([1-9][0-9]*)[[:space:]]*$/\1/p' <<<"$pass_body" | head -1)"
-                pass_version="$(sed -nE 's/^- Worker version:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' <<<"$pass_body" | head -1)"
-                pass_deployment="$(sed -nE 's/^- Deployment ID:[[:space:]]*([^[:space:]]+)[[:space:]]*$/\1/p' <<<"$pass_body" | head -1)"
-                pass_traffic="$(sed -nE 's/^- Traffic:[[:space:]]*(.+)[[:space:]]*$/\1/p' <<<"$pass_body" | head -1)"
-                [ -n "$pass_run" ] && [ -n "$pass_version" ] && [ -n "$pass_deployment" ] && [ "$pass_traffic" = "100%" ] || continue
-                pass_run_json="$(gh api "/repos/$repo/actions/runs/$pass_run")" || fail "Cannot independently resolve governed predecessor release run."
-                jq -e --arg sha "$prior_sha" --argjson wid "$prior_release_workflow_id" '.head_sha==$sha and .status=="completed" and .conclusion=="success" and .workflow_id==$wid' <<<"$pass_run_json" >/dev/null || continue
-                prior_release_found=1
-                break
-              done < <(jq -r 'select(.user.login=="github-actions[bot]") | .body // empty' <<<"$prior_comments")
-              [ "$prior_release_found" -eq 1 ] && break
-            done <<<"$prior_issue_numbers"
-            [ "$prior_release_found" -eq 1 ] || fail "Already-serving predecessor lacks an independently proven successful governed Core Production release receipt."
+            predecessor_release_comments="$(gh api --paginate "/repos/${repo}/issues/$predecessor_release_issue/comments?per_page=100" --jq '.[]' | jq -s '.')"
+            predecessor_pass_matches="$(jq -c --arg sha "$predecessor" \
+              '[.[] | select(.user.login=="github-actions[bot]") | .body // "" |
+                select(contains("CORE_PRODUCTION_RELEASE: **PASS**") and
+                  contains("Core source: "+$sha) and
+                  contains("Traffic: 100%") and
+                  contains("Worker version: ") and
+                  contains("Deployment ID: "))]' \
+              <<<"$predecessor_release_comments")"
+            [ "$(jq 'length' <<<"$predecessor_pass_matches")" -eq 1 ] \
+              || fail "Prior governed Core production release has no unique exact-SHA PASS receipt."
+            predecessor_pass_body="$(jq -r '.[0]' <<<"$predecessor_pass_matches")"
+            predecessor_run_id="$(sed -nE 's/^\\- Workflow run:[[:space:]]*([1-9][0-9]*)$/\\1/p' <<<"$predecessor_pass_body" | head -1)"
+            predecessor_deployment_id="$(sed -nE 's/^\\- Deployment ID:[[:space:]]*(.+)$/\\1/p' <<<"$predecessor_pass_body" | head -1)"
+            predecessor_worker_version="$(sed -nE 's/^\\- Worker version:[[:space:]]*(.+)$/\\1/p' <<<"$predecessor_pass_body" | head -1)"
+            [ -n "$predecessor_run_id" ] && [ -n "$predecessor_deployment_id" ] && [ -n "$predecessor_worker_version" ] \
+              || fail "Prior governed Core production PASS receipt lacks immutable deployment identity."
+            [ "$predecessor_run_id" -lt "$GITHUB_RUN_ID" ] \
+              || fail "Prior governed Core production release receipt is not older than this release run."
+
+            predecessor_release_run="$(gh api "/repos/${repo}/actions/runs/$predecessor_run_id")" \
+              || fail "Cannot resolve prior governed Core production release run."
+            predecessor_release_workflow="$(gh api "/repos/${repo}/actions/workflows/core-production-release.yml")" \
+              || fail "Cannot resolve canonical Core production release workflow."
+            predecessor_release_workflow_id="$(jq -r '.id' <<<"$predecessor_release_workflow")"
+            jq -e --arg sha "$predecessor" --argjson wid "$predecessor_release_workflow_id" \
+              '.repository.full_name=="vmtct/pino-core" and .event=="issues" and .head_sha==$sha and .status=="completed" and .conclusion=="success" and .actor.login=="vmtct" and .workflow_id==$wid' \
+              <<<"$predecessor_release_run" >/dev/null \
+              || fail "Prior Core production PASS receipt is not backed by a successful canonical release run for the exact predecessor SHA."
+            [ "$predecessor_release_issue" -lt "$ISSUE_NUMBER" ] \
+              || fail "Prior governed Core production release authorization is not older than the current release authorization."
+
+            [ "$predecessor_message" = "Core production $predecessor" ] \
+              || fail "Current Core predecessor marker is not the exact governed predecessor SHA."
           fi
           pre_version_ids="$(jq -r '.[].id // empty' <<<"$pre_versions_json" | sort -u)"
           pre_version_count="$(printf '%s\n' "$pre_version_ids" | sed '/^$/d' | wc -l)"

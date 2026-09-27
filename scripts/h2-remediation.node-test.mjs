@@ -29,9 +29,24 @@ test('H2 F03 cross-repo fence covers mutation and recovery',()=>{
   const resetWatchRecovery=preGaWatch.indexOf('/time_travel/restore');
   assert.ok(resetWatchFence>0 && resetWatchFence<resetWatchRecovery);
 });
-test('H2 F04 release pins exact bootstrap predecessor lineage',()=>{
-  assert.match(bootstrap,/Final version ID: \$\{final_version_id\}/); assert.match(release,/PRODUCTION_SECRET_FINAL_VERSION_ID=\$bootstrap_final_version/);
-  assert.match(release,/predecessor.*PRODUCTION_SECRET_FINAL_VERSION_ID/s); assert.match(release,/out-of-band writer during candidate upload/); assert.match(release,/unique latest version after upload/);
+test('H2 F04 release pins governed bootstrap or exact prior-release predecessor lineage',()=>{
+  assert.match(bootstrap,/Final version ID: \$\{final_version_id\}/);
+  assert.match(release,/PRODUCTION_SECRET_FINAL_VERSION_ID=\$bootstrap_final_version/);
+  assert.match(release,/predecessor.*PRODUCTION_SECRET_FINAL_VERSION_ID/s);
+  assert.match(release,/predecessor.*\^\[0-9a-f\]\{40\}\$/s);
+  assert.match(release,/merged-main provenance/);
+  assert.match(release,/terminal successful main CI/);
+  assert.match(release,/CORE_PRODUCTION_RELEASE: \*\*PASS\*\*/);
+  assert.match(release,/canonical Core production release workflow/);
+  assert.match(release,/Traffic: 100%/);
+  assert.match(release,/out-of-band writer during candidate upload/);
+  assert.match(release,/unique latest version after upload/);
+});
+test('H2 F04 negative predecessor cases remain fail-closed',()=>{
+  assert.match(release,/predecessor.*not.*valid 40-hex Core SHA/s);
+  assert.match(release,/predecessor.*!=.*\$CORE_SHA/s);
+  assert.match(release,/No prior governed Core production release authorization/);
+  assert.match(release,/not backed by a successful canonical release run/);
 });
 test('H2 F05 latest effective same-SHA authority supersedes stale success',()=>{
   for(const text of [release,bootstrap,reset,r('.github/workflows/open-studio-core-staging-deploy.yml'),r('.github/workflows/pre-ga-staging-reset-rehearsal.yml')]) assert.doesNotMatch(text,/sort_by\(\.created_at \/\/ \.run_started_at \/\/ \.updated_at/);
@@ -44,20 +59,21 @@ test('H2 F06 LIVE_DURABLE revocation is monotonic through git history latch',()=
 
 // RC bounded release-control regression coverage for predecessor provenance.
 test('H2 F07 already-serving predecessor requires independently proven prior release',()=>{
-  assert.match(release,/Already-serving Core predecessor marker is not a valid 40-hex Core SHA/);
-  assert.match(release,/commits\/\$prior_sha\/pulls/);
+  assert.match(release,/Current Core predecessor marker is not a valid 40-hex Core SHA/);
+  assert.match(release,/commits\/\$\{predecessor\}\/pulls/);
   assert.match(release,/merged_at != null and \.base\.ref == "main" and \.merge_commit_sha == \$sha/);
-  assert.match(release,/actions\/workflows\/ci\.yml\/runs\?head_sha=\$prior_sha/);
+  assert.match(release,/actions\/workflows\/ci\.yml\/runs\?head_sha=\$\{predecessor\}/);
   assert.match(release,/status=="completed" and \.conclusion=="success"/);
-  assert.match(release,/CORE_SHA:\[\[:space:\]\]\*" \+ \$sha/);
   assert.match(release,/Core production release/);
-  assert.match(release,/Traffic:[^\n]+/);
-  assert.match(release,/prior_release_found/);
+  assert.match(release,/Traffic: 100%/);
+  assert.match(release,/Prior governed Core production release has no unique exact-SHA PASS receipt/);
+  assert.match(release,/canonical release run/);
 });
 test('H2 F08 unrelated predecessor markers remain fail-closed',()=>{
   assert.match(release,/if \[ "\$predecessor" != "\$PRODUCTION_SECRET_FINAL_VERSION_ID" \]/);
-  assert.match(release,/if \[ "\$predecessor_message" != "Core production \$\{CORE_SHA\}" \]/);
-  assert.match(release,/fail "Current Core version predecessor is neither the exact bootstrap final version nor the already-released exact Core SHA\."/);
-  assert.match(release,/\(\[0-9a-f\]\{40\}\)\$/);
-  assert.match(release,/\[ "\$prior_sha" != "\$CORE_SHA" \]/);
+  assert.match(release,/predecessor_message.*Core production \$predecessor/);
+  assert.match(release,/predecessor.*!=.*\$CORE_SHA/s);
+  assert.match(release,/No prior governed Core production release authorization/);
+  assert.match(release,/not backed by a successful canonical release run/);
+  assert.match(release,/\^\[0-9a-f\]\{40\}\$/);
 });
