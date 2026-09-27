@@ -179,6 +179,25 @@ describe("Access Control security regressions", () => {
     expect(after).toBe(before);
   });
 
+  it("migrates the exact legacy student.profile.manage metadata to the JCS-01 registry definition", async () => {
+    const canonical = await db.prepare(`SELECT display_label,description FROM access_permissions WHERE permission_key='student.profile.manage'`).first<{ display_label: string; description: string }>();
+    await db.prepare(`UPDATE access_permissions SET display_label=?,description=? WHERE permission_key='student.profile.manage'`).bind(
+      "Manage student identity",
+      "Create canonical Student identity with Parent contact and Guardian relationship from the private BO intake surface.",
+    ).run();
+
+    await expect(ensurePermissionRegistry(db, context())).resolves.toBeUndefined();
+
+    const reconciled = await db.prepare(`SELECT display_label,description FROM access_permissions WHERE permission_key='student.profile.manage'`).first<{ display_label: string; description: string }>();
+    expect(reconciled).toEqual(canonical);
+    const audit = await db.prepare(`SELECT payload_json FROM audit_events WHERE action='ACCESS_PERMISSION_REGISTRY_CHANGED' ORDER BY occurred_at DESC LIMIT 1`).first<{ payload_json: string }>();
+    expect(JSON.parse(audit!.payload_json)).toMatchObject({
+      permissionKey: "student.profile.manage",
+      field: "displayLabel+description",
+      mode: "approved-metadata-transition",
+    });
+  });
+
   it("fails closed when persisted permission metadata drifts from the canonical registry", async () => {
     const original = await db.prepare(`SELECT display_label FROM access_permissions WHERE permission_key='team.bo.access'`).first<{ display_label: string }>();
     await db.prepare(`UPDATE access_permissions SET display_label='DRIFTED' WHERE permission_key='team.bo.access'`).run();
