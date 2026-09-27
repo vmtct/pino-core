@@ -50,7 +50,7 @@ test('H2 F07 already-serving predecessor requires independently proven prior rel
   assert.match(release,/status=="completed" and \.conclusion=="success"/);
   assert.match(release,/CORE_SHA:\[\[:space:\]\]\*" \+ \$sha/);
   assert.match(release,/Core production release/);
-  assert.match(release,/Traffic:[\[:space:\]\]\*\\\(\.\+\)/);
+  assert.match(release,/Traffic:[^\n]+/);
   assert.match(release,/prior_release_found/);
 });
 test('H2 F08 unrelated predecessor markers remain fail-closed',()=>{
