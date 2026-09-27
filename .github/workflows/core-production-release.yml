@@ -1,4 +1,5 @@
 name: Core Production Release
+# PINO_RC_PREDECESSOR_INVENTORY_EVIDENCE: read-only diagnostic path; predecessor fence remains fail-closed.
 # RC remediation: exact-SHA retry predecessor fence remains fail-closed for unrelated versions.
 # Metadata gate uses the canonical PR project registry (PRJ-PLT for Production / Core).
 run-name: "${{ github.event.issue.user.login == 'vmtct' && format('Core production release #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Core production release #{0} @ {1}', github.event.issue.number, github.sha) }}"
@@ -653,7 +654,18 @@ jobs:
           predecessor_message="$(jq -r '.annotations["workers/message"] // empty' <<<"$predecessor_record")"
           if [ "$predecessor" != "$PRODUCTION_SECRET_FINAL_VERSION_ID" ]; then
             [[ "$predecessor" =~ ^[0-9a-f]{40}$ ]] \
-              || fail "Current Core predecessor marker is not a valid 40-hex Core SHA."
+              || {
+                inventory_evidence="$(jq -c --arg active "$old_version" --arg predecessor "$predecessor" --arg count "$pre_version_count" '
+                  {
+                    activeServingVersionId:$active,
+                    latestInventoryVersionId:$predecessor,
+                    inventoryCount:($count|tonumber),
+                    latestInventoryRecord:([.[] | select(.id==$predecessor)] | .[0] // null)
+                  }' <<<"$pre_versions_json")"
+                gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_RELEASE: **PREDECESSOR_INVENTORY_EVIDENCE**\\n\\nWorkflow run: $GITHUB_RUN_ID\\nSource SHA: $CORE_SHA\\n$inventory_evidence\\n\\nRead-only reconciliation evidence only; predecessor fence remains enforced and no Production mutation was attempted." \
+                  || true
+                fail "Current Core predecessor marker is not a valid 40-hex Core SHA."
+              }
             [ "$predecessor" != "$CORE_SHA" ] \
               || fail "Current Core predecessor unexpectedly equals the candidate SHA before upload."
 
