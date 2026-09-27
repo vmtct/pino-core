@@ -57,6 +57,6 @@ test('H2 F08 unrelated predecessor markers remain fail-closed',()=>{
   assert.match(release,/if \[ "\$predecessor" != "\$PRODUCTION_SECRET_FINAL_VERSION_ID" \]/);
   assert.match(release,/if \[ "\$predecessor_message" != "Core production \$\{CORE_SHA\}" \]/);
   assert.match(release,/fail "Current Core version predecessor is neither the exact bootstrap final version nor the already-released exact Core SHA\."/);
-  assert.match(release,/\^\[0-9a-f\]\{40\}\$/);
+  assert.match(release,/\(\[0-9a-f\]\{40\}\)\$/);
   assert.match(release,/\[ "\$prior_sha" != "\$CORE_SHA" \]/);
 });
