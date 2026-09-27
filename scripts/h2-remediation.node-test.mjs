@@ -29,9 +29,24 @@ test('H2 F03 cross-repo fence covers mutation and recovery',()=>{
   const resetWatchRecovery=preGaWatch.indexOf('/time_travel/restore');
   assert.ok(resetWatchFence>0 && resetWatchFence<resetWatchRecovery);
 });
-test('H2 F04 release pins exact bootstrap predecessor lineage',()=>{
-  assert.match(bootstrap,/Final version ID: \$\{final_version_id\}/); assert.match(release,/PRODUCTION_SECRET_FINAL_VERSION_ID=\$bootstrap_final_version/);
-  assert.match(release,/predecessor.*PRODUCTION_SECRET_FINAL_VERSION_ID/s); assert.match(release,/out-of-band writer during candidate upload/); assert.match(release,/unique latest version after upload/);
+test('H2 F04 release pins governed bootstrap or exact prior-release predecessor lineage',()=>{
+  assert.match(bootstrap,/Final version ID: \$\{final_version_id\}/);
+  assert.match(release,/PRODUCTION_SECRET_FINAL_VERSION_ID=\$bootstrap_final_version/);
+  assert.match(release,/predecessor.*PRODUCTION_SECRET_FINAL_VERSION_ID/s);
+  assert.match(release,/predecessor.*\^\[0-9a-f\]\{40\}\$/s);
+  assert.match(release,/merged-main provenance/);
+  assert.match(release,/terminal successful main CI/);
+  assert.match(release,/CORE_PRODUCTION_RELEASE: \*\*PASS\*\*/);
+  assert.match(release,/canonical Core production release workflow/);
+  assert.match(release,/Traffic: 100%/);
+  assert.match(release,/out-of-band writer during candidate upload/);
+  assert.match(release,/unique latest version after upload/);
+});
+test('H2 F04 negative predecessor cases remain fail-closed',()=>{
+  assert.match(release,/predecessor.*not.*valid 40-hex Core SHA/s);
+  assert.match(release,/predecessor.*!=.*\$CORE_SHA/s);
+  assert.match(release,/No prior governed Core production release authorization/);
+  assert.match(release,/not backed by a successful canonical release run/);
 });
 test('H2 F05 latest effective same-SHA authority supersedes stale success',()=>{
   for(const text of [release,bootstrap,reset,r('.github/workflows/open-studio-core-staging-deploy.yml'),r('.github/workflows/pre-ga-staging-reset-rehearsal.yml')]) assert.doesNotMatch(text,/sort_by\(\.created_at \/\/ \.run_started_at \/\/ \.updated_at/);
