@@ -34,6 +34,7 @@ A featured Wearable banner spotlights the lore owner of one signature wearable s
 - Published Wish rules are immutable snapshots. Economy changes require a new rule version and never rewrite historical draws.
 - A reveal animation follows an already-resolved Core result. TOS/TV must not add roulette-stop, pick-a-card, or other client controls that imply the learner can alter the resolved outcome.
 - The first canonical transition of one Attendance record to `PRESENT` earns exactly one Energy Seed. The Attendance ID is the earning reference, so replay or later `ABSENT -> PRESENT` restoration cannot mint a second Seed. A later correction to `ABSENT` does not claw back an already-earned Seed.
+- Founder may neutralize one exact Attendance-earned Seed event only through the audited correction contract: Core derives the debit from the immutable earn row, appends correction provenance, never rewrites Attendance or the original resource ledger, and makes replay converge on the same correction.
 
 ## Canonical model and existing runtime
 
@@ -106,11 +107,11 @@ Core D1 constraints/triggers and application services are the correctness bounda
 
 ### F5. Audit and Change Provenance
 
-Founder rule, catalog, banner, release-phase lifecycle, and phase assignment mutations use Core domain history/audit contracts. Release phase create/edit/publish/retire and banner phase assignment emit their registered audit actions; lifecycle records remain historical evidence. TOS draw provenance is preserved by the canonical draw/idempotency records. Team OS creates no canonical audit database and must not log secrets or unnecessary child data.
+Founder rule, catalog, banner, release-phase lifecycle, phase assignment, and bounded Attendance-earn correction mutations use Core domain history/audit contracts. Release phase create/edit/publish/retire and banner phase assignment emit their registered audit actions; lifecycle records remain historical evidence. Founder Energy Seed correction appends an immutable audit event keyed to the original Attendance earn ledger row while preserving that row and Attendance unchanged. TOS draw provenance is preserved by the canonical draw/idempotency records. Team OS creates no canonical audit database and must not log secrets or unnecessary child data.
 
 ### F6. Policy, Configuration, and Decision Ownership
 
-`INVARIANT`: earned-only Energy Seeds for Wish v1; one Seed per Attendance record that first reaches canonical `PRESENT`, with no replay remint and no retroactive claw-back; family-scoped pity/guarantee; exactly two `LIMITED_WARDROBE` featured slots; release role is metadata only; no pity reset on rotation; Core-resolved outcome before TV playback; immutable published snapshots.
+`INVARIANT`: earned-only Energy Seeds for Wish v1; one Seed per Attendance record that first reaches canonical `PRESENT`, with no replay remint and no retroactive claw-back; Founder correction may neutralize only one exact Attendance earn with append-only provenance, no Attendance/ledger rewrite, no double debit, and no negative balance; family-scoped pity/guarantee; exactly two `LIMITED_WARDROBE` featured slots; release role is metadata only; no pity reset on rotation; Core-resolved outcome before TV playback; immutable published snapshots.
 
 `POLICY`: Wish economy probabilities, pity thresholds/curve, featured rate, Perfect Memory rate, and rarity Echo values are Founder-configurable, versioned Wish-domain policy. The Wish domain owns validation, snapshot/hash semantics, and runtime interpretation; this spec does not migrate them into a generic Policy Center interpreter.
 
@@ -157,6 +158,7 @@ This inherits the already-approved BO Pinoria slot and existing TOS `/pinoria` A
 - Published phase assignment supports slots 1 and 2 only, inherits exact phase family/window/rule, and rejects duplicate/out-of-range slots or stale/non-DRAFT banners.
 - Both active banners in one phase project the same phase key/rule state and a learner reads the same family pity/guarantee from either banner.
 - A canonical `PRESENT` Attendance earns exactly one Energy Seed atomically with settlement/correction; `ABSENT` earns none, replay cannot remint, and later correction to `ABSENT` does not claw back the Seed.
+- Founder-private BO can neutralize one exact Attendance earn by its immutable ledger identity; the wallet debit, append-only correction audit, and replay receipt commit atomically, history retains both events, Attendance remains unchanged, and insufficient balance fails closed.
 - A draw through TOS consumes earned Energy Seed exactly once; exact replay returns the same draw and does not double-spend or advance pity twice.
 - Existing TOS `/pinoria` Activity UI can choose either ACTIVE featured banner from the same release phase through the same generic Activity execute route; selecting slot 2 resolves slot 2 while shared pity/guarantee remains one family state.
 - Retiring/replacing one featured banner does not reset learner family pity.
@@ -167,6 +169,7 @@ This inherits the already-approved BO Pinoria slot and existing TOS `/pinoria` A
 ## Non-goals
 
 - Direct purchase or monetization of Energy Seeds.
+- Arbitrary/manual Energy Seed grants, generic balance editing, or correction of non-Attendance economy events.
 - Manager/general staff delegation of Founder Wish configuration.
 - A new BO permission key or Access administration slice.
 - Companion banner/evolution design, new banner families, or new pity families.
@@ -178,7 +181,7 @@ This inherits the already-approved BO Pinoria slot and existing TOS `/pinoria` A
 
 ## Technical Readiness
 
-Core Wish runtime, release phase 0058, Founder contracts, family-scoped persistence, TOS permissions, generic Activity execution, TV reveal projection, and Team `/bo/pinoria-wish` plus `/api/founder/**` private binding already exist. Runtime handoff v2 closed explicit slot-1/slot-2 choice inside the existing TOS generic Activity surface. The next bounded E2E gap is wiring the already-canonical earned Energy Seed ledger to canonical `PRESENT` Attendance, as described by runtime handoff v3.
+Core Wish runtime, release phase 0058, Founder contracts, family-scoped persistence, TOS permissions, generic Activity execution, TV reveal projection, and Team `/bo/pinoria-wish` plus `/api/founder/**` private binding already exist. Runtime handoff v3 closes canonical `PRESENT` Attendance → Energy Seed earning. Runtime handoff v4 defines the bounded audited Founder correction needed to neutralize a Golden-Journey-created Attendance earn without rewriting business truth.
 
 ## Related
 
