@@ -50,6 +50,8 @@ export async function ensurePermissionRegistry(db: D1Database, context: RequestC
     if (matches(row, definition)) continue;
     if (isApprovedMetadataTransition(row, definition)) {
       await applyApprovedMetadataTransition(db, context, row, definition, revision);
+      row.display_label = definition.displayLabel;
+      row.description = definition.description;
       row.surface_applicability = definition.surfaceApplicability;
       continue;
     }
