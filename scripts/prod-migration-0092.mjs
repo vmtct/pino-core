@@ -34,6 +34,7 @@ export function canonicalLedgerPrefix(files,head){
   }
   if(out[90]?.name!==BASELINE_FILENAME)throw new Error('Canonical 0091 migration drift.');
   if(head>=92&&out[91]?.name!==TARGET_FILENAME)throw new Error('Canonical 0092 migration drift.');
+  if(head>=93&&out[92]?.name!=='0093_term_week_workforce_containment_guard.sql')throw new Error('Canonical 0093 migration drift.');
   return out;
 }
 export function validateCanonicalTargetSet(files){
@@ -64,7 +65,8 @@ function mismatch(applied,expected){
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const baseline=canonicalLedgerPrefix(files,91),complete=canonicalLedgerPrefix(files,92);
+  const baseline=canonicalLedgerPrefix(files,91),complete=canonicalLedgerPrefix(files,92),later=canonicalLedgerPrefix(files,93);
+  if(!mismatch(applied,later))return{state:'ALREADY_COMPLETE',head:'0093'};
   if(!mismatch(applied,complete))return{state:'ALREADY_COMPLETE',head:'0092'};
   if(!mismatch(applied,baseline))return{state:'READY',head:'0091'};
   throw new Error('Production migration ledger is not exact canonical 0001-0091 baseline or exact 0001-0092 completion.');

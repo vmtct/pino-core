@@ -15,7 +15,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
 ];
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>91)throw new Error('Unsupported canonical ledger head: '+head);
+  if(!Number.isInteger(head)||head<1||head>93)throw new Error('Unsupported canonical ledger head: '+head);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const n=Number(name.slice(0,4)); if(n<1||n>head)continue;
@@ -29,7 +29,9 @@ export function canonicalLedgerPrefix(files,head){
     out.push({id:n,name});
   }
   if(out[89]?.name!==BASELINE_FILENAME)throw new Error('Canonical 0090 migration drift.');
-  if(head===91&&out[90]?.name!==TARGET_FILENAME)throw new Error('Canonical 0091 migration drift.');
+  if(head>=91&&out[90]?.name!==TARGET_FILENAME)throw new Error('Canonical 0091 migration drift.');
+  if(head>=92&&out[91]?.name!=='0092_subscription_enrollment_neutralization.sql')throw new Error('Canonical 0092 migration drift.');
+  if(head>=93&&out[92]?.name!=='0093_term_week_workforce_containment_guard.sql')throw new Error('Canonical 0093 migration drift.');
   return out;
 }
 export function validateCanonicalTargetSet(files){
@@ -60,7 +62,9 @@ function mismatch(applied,expected){
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91);
+  const e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93);
+  if(!mismatch(applied,e93))return{state:'ALREADY_COMPLETE',head:'0093'};
+  if(!mismatch(applied,e92))return{state:'ALREADY_COMPLETE',head:'0092'};
   if(!mismatch(applied,e91))return{state:'ALREADY_COMPLETE',head:'0091'};
   if(!mismatch(applied,e90))return{state:'READY',head:'0090'};
   throw new Error('Production migration ledger is not exact canonical 0001-0090 baseline or exact 0001-0091 completion.');
