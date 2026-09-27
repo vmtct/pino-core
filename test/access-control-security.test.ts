@@ -198,6 +198,17 @@ describe("Access Control security regressions", () => {
     });
   });
 
+  it("rejects a partial student.profile.manage metadata drift instead of widening the approved transition", async () => {
+    const canonical = await db.prepare(`SELECT display_label,description FROM access_permissions WHERE permission_key='student.profile.manage'`).first<{ display_label: string; description: string }>();
+    await db.prepare(`UPDATE access_permissions SET display_label=? WHERE permission_key='student.profile.manage'`).bind("Manage student identity").run();
+    try {
+      await expect(ensurePermissionRegistry(db, context())).rejects.toMatchObject({ code: "ACCESS_BOOTSTRAP_CONFLICT" });
+    } finally {
+      await db.prepare(`UPDATE access_permissions SET display_label=?,description=? WHERE permission_key='student.profile.manage'`).bind(canonical!.display_label, canonical!.description).run();
+    }
+    await expect(ensurePermissionRegistry(db, context())).resolves.toBeUndefined();
+  });
+
   it("fails closed when persisted permission metadata drifts from the canonical registry", async () => {
     const original = await db.prepare(`SELECT display_label FROM access_permissions WHERE permission_key='team.bo.access'`).first<{ display_label: string }>();
     await db.prepare(`UPDATE access_permissions SET display_label='DRIFTED' WHERE permission_key='team.bo.access'`).run();
