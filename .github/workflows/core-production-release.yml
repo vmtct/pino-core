@@ -1,4 +1,6 @@
 name: Core Production Release
+# RC remediation: exact-SHA retry predecessor fence remains fail-closed for unrelated versions.
+# Metadata gate uses the canonical PR project registry (PRJ-PLT for Production / Core).
 run-name: "${{ github.event.issue.user.login == 'vmtct' && format('Core production release #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Core production release #{0} @ {1}', github.event.issue.number, github.sha) }}"
 
 on:
@@ -646,8 +648,13 @@ jobs:
           pre_versions_json="$(npx wrangler versions list --env production --json)" \
             || fail "Cannot capture exact Core version inventory before upload."
           predecessor="$(jq -r 'sort_by(.number) | last | .id // empty' <<<"$pre_versions_json")"
-          [ "$predecessor" = "$PRODUCTION_SECRET_FINAL_VERSION_ID" ] \
-            || fail "Current Core version predecessor is not the exact bootstrap final version."
+          predecessor_record="$(jq -c --arg id "$predecessor" '.[] | select(.id == $id)' <<<"$pre_versions_json")"
+          [ -n "$predecessor_record" ] || fail "Current Core version predecessor is not present in the exact pre-upload version inventory."
+          predecessor_message="$(jq -r '.annotations["workers/message"] // empty' <<<"$predecessor_record")"
+          if [ "$predecessor" != "$PRODUCTION_SECRET_FINAL_VERSION_ID" ]; then
+            [ "$predecessor_message" = "Core production ${CORE_SHA}" ] \
+              || fail "Current Core version predecessor is neither the exact bootstrap final version nor the already-released exact Core SHA."
+          fi
           pre_version_ids="$(jq -r '.[].id // empty' <<<"$pre_versions_json" | sort -u)"
           pre_version_count="$(printf '%s\n' "$pre_version_ids" | sed '/^$/d' | wc -l)"
 
