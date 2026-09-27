@@ -50,6 +50,8 @@ export async function ensurePermissionRegistry(db: D1Database, context: RequestC
     if (matches(row, definition)) continue;
     if (isApprovedMetadataTransition(row, definition)) {
       await applyApprovedMetadataTransition(db, context, row, definition, revision);
+      row.display_label = definition.displayLabel;
+      row.description = definition.description;
       row.surface_applicability = definition.surfaceApplicability;
       continue;
     }
@@ -210,22 +212,33 @@ function prepareRegistryAudit(
 }
 
 const LEGACY_WARDROBE_VIEW_DESCRIPTION = "View learner-owned wearable variants and the current five-slot Pinoria loadout within Center scope.";
+const LEGACY_STUDENT_PROFILE_MANAGE_LABEL = "Manage student identity";
+const LEGACY_STUDENT_PROFILE_MANAGE_DESCRIPTION = "Create canonical Student identity with Parent contact and Guardian relationship from the private BO intake surface.";
+const STUDENT_INTAKE_MANAGE_LABEL = "Manage student intake identity";
+const STUDENT_INTAKE_MANAGE_DESCRIPTION = "Create a canonical BO Student Intake and neutralize that exact intake lifecycle by archiving its Student, ending its intake Guardian, and conditionally retiring only the exact intake-created Parent contact when dependency guards prove it safe.";
 
 function isApprovedMetadataTransition(row: PermissionRow, definition: (typeof PERMISSION_REGISTRY)[number]): boolean {
-  const common = row.domain === definition.domain
-    && row.display_label === definition.displayLabel
+  const stable = row.domain === definition.domain
     && row.access_kind === definition.accessKind
     && row.allowed_scopes_json === JSON.stringify(definition.allowedScopes)
     && row.contextual_policy === definition.contextualPolicy;
   const feedSurface = row.permission_key === "pinoria.companion.feed"
+    && row.display_label === definition.displayLabel
     && row.surface_applicability === "TOS"
     && definition.surfaceApplicability === "BOTH"
     && row.description === definition.description;
   const wardrobeDescription = row.permission_key === "pinoria.wardrobe.view"
+    && row.display_label === definition.displayLabel
     && row.description === LEGACY_WARDROBE_VIEW_DESCRIPTION
     && definition.description === "View learner-owned wearable variants and the current eight-slot Pinoria loadout within Center scope."
     && row.surface_applicability === definition.surfaceApplicability;
-  return common && (feedSurface || wardrobeDescription);
+  const studentIntakeMetadata = row.permission_key === "student.profile.manage"
+    && row.display_label === LEGACY_STUDENT_PROFILE_MANAGE_LABEL
+    && row.description === LEGACY_STUDENT_PROFILE_MANAGE_DESCRIPTION
+    && definition.displayLabel === STUDENT_INTAKE_MANAGE_LABEL
+    && definition.description === STUDENT_INTAKE_MANAGE_DESCRIPTION
+    && row.surface_applicability === definition.surfaceApplicability;
+  return stable && (feedSurface || wardrobeDescription || studentIntakeMetadata);
 }
 
 async function applyApprovedMetadataTransition(
@@ -238,9 +251,16 @@ async function applyApprovedMetadataTransition(
   const at = new Date().toISOString();
   const wardrobeDescription = row.permission_key === "pinoria.wardrobe.view"
     && row.description === LEGACY_WARDROBE_VIEW_DESCRIPTION;
-  const field = wardrobeDescription ? "description" : "surfaceApplicability";
-  const from = wardrobeDescription ? row.description : row.surface_applicability;
-  const to = wardrobeDescription ? definition.description : definition.surfaceApplicability;
+  const studentIntakeMetadata = row.permission_key === "student.profile.manage"
+    && row.display_label === LEGACY_STUDENT_PROFILE_MANAGE_LABEL
+    && row.description === LEGACY_STUDENT_PROFILE_MANAGE_DESCRIPTION;
+  const field = studentIntakeMetadata ? "displayLabel+description" : wardrobeDescription ? "description" : "surfaceApplicability";
+  const from = studentIntakeMetadata
+    ? { displayLabel: row.display_label, description: row.description }
+    : wardrobeDescription ? row.description : row.surface_applicability;
+  const to = studentIntakeMetadata
+    ? { displayLabel: definition.displayLabel, description: definition.description }
+    : wardrobeDescription ? definition.description : definition.surfaceApplicability;
   const event = createAuditEvent(
     context,
     "ACCESS_PERMISSION_REGISTRY_CHANGED",
@@ -250,13 +270,17 @@ async function applyApprovedMetadataTransition(
     { type: "system", id: null },
     at,
   );
-  const transition = wardrobeDescription
-    ? db.prepare(`UPDATE access_permissions SET description=?,updated_at=? WHERE permission_key=? AND description=? AND domain=? AND display_label=? AND access_kind=? AND surface_applicability=? AND allowed_scopes_json=? AND contextual_policy IS ?`).bind(
-      definition.description, at, row.permission_key, row.description, row.domain, row.display_label, row.access_kind, row.surface_applicability, row.allowed_scopes_json, row.contextual_policy,
+  const transition = studentIntakeMetadata
+    ? db.prepare(`UPDATE access_permissions SET display_label=?,description=?,updated_at=? WHERE permission_key=? AND display_label=? AND description=? AND domain=? AND access_kind=? AND surface_applicability=? AND allowed_scopes_json=? AND contextual_policy IS ?`).bind(
+      definition.displayLabel, definition.description, at, row.permission_key, row.display_label, row.description, row.domain, row.access_kind, row.surface_applicability, row.allowed_scopes_json, row.contextual_policy,
     )
-    : db.prepare(`UPDATE access_permissions SET surface_applicability=?,updated_at=? WHERE permission_key=? AND surface_applicability=? AND domain=? AND display_label=? AND description=? AND access_kind=? AND allowed_scopes_json=? AND contextual_policy IS ?`).bind(
-      definition.surfaceApplicability, at, row.permission_key, row.surface_applicability, row.domain, row.display_label, row.description, row.access_kind, row.allowed_scopes_json, row.contextual_policy,
-    );
+    : wardrobeDescription
+      ? db.prepare(`UPDATE access_permissions SET description=?,updated_at=? WHERE permission_key=? AND description=? AND domain=? AND display_label=? AND access_kind=? AND surface_applicability=? AND allowed_scopes_json=? AND contextual_policy IS ?`).bind(
+        definition.description, at, row.permission_key, row.description, row.domain, row.display_label, row.access_kind, row.surface_applicability, row.allowed_scopes_json, row.contextual_policy,
+      )
+      : db.prepare(`UPDATE access_permissions SET surface_applicability=?,updated_at=? WHERE permission_key=? AND surface_applicability=? AND domain=? AND display_label=? AND description=? AND access_kind=? AND allowed_scopes_json=? AND contextual_policy IS ?`).bind(
+        definition.surfaceApplicability, at, row.permission_key, row.surface_applicability, row.domain, row.display_label, row.description, row.access_kind, row.allowed_scopes_json, row.contextual_policy,
+      );
   const results = await new D1AtomicWriter(db).commit([
     transition,
     db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE changes()=1`).bind(
