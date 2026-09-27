@@ -41,3 +41,23 @@ test('H2 F06 LIVE_DURABLE revocation is monotonic through git history latch',()=
   assert.match(latch,/commits\?sha=main&path=\$\{marker_path\}/); assert.match(latch,/--paginate --slurp/); assert.match(latchFlow,/DECLARE_LIVE_DURABLE/); assert.match(latchFlow,/live-durable-latch\.json/);
   assert.match(reset,/assert-no-live-durable-latch\.sh/); assert.ok((localAuth.match(/assert-no-live-durable-latch\.sh/g)||[]).length>=2);
 });
+
+// RC bounded release-control regression coverage for predecessor provenance.
+test('H2 F07 already-serving predecessor requires independently proven prior release',()=>{
+  assert.match(release,/Already-serving Core predecessor marker is not a valid 40-hex Core SHA/);
+  assert.match(release,/commits\/\$prior_sha\/pulls/);
+  assert.match(release,/merged_at != null and \.base\.ref == "main" and \.merge_commit_sha == \$sha/);
+  assert.match(release,/actions\/workflows\/ci\.yml\/runs\?head_sha=\$prior_sha/);
+  assert.match(release,/status=="completed" and \.conclusion=="success"/);
+  assert.match(release,/CORE_SHA:\[\[:space:\]\]\*" \+ \$sha/);
+  assert.match(release,/Core production release/);
+  assert.match(release,/Traffic:[^\n]+/);
+  assert.match(release,/prior_release_found/);
+});
+test('H2 F08 unrelated predecessor markers remain fail-closed',()=>{
+  assert.match(release,/if \[ "\$predecessor" != "\$PRODUCTION_SECRET_FINAL_VERSION_ID" \]/);
+  assert.match(release,/if \[ "\$predecessor_message" != "Core production \$\{CORE_SHA\}" \]/);
+  assert.match(release,/fail "Current Core version predecessor is neither the exact bootstrap final version nor the already-released exact Core SHA\."/);
+  assert.match(release,/\(\[0-9a-f\]\{40\}\)\$/);
+  assert.match(release,/\[ "\$prior_sha" != "\$CORE_SHA" \]/);
+});
