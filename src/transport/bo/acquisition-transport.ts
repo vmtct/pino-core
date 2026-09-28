@@ -1,4 +1,5 @@
 import type { RequestContext } from "../../app/request-context";
+import { PancakeCustomerJourneyBridge } from "../../app/pancake-customer-journey-bridge";
 import { AcquisitionLeadService } from "../../modules/acquisition/application/acquisition-lead-service";
 import type { AcquisitionIntentStatus } from "../../modules/acquisition/domain/acquisition";
 import type { AccessService } from "../../modules/access-control/application/access-service";
@@ -25,18 +26,19 @@ export async function dispatchAcquisitionTransport(
   await access.authorize(principal, "acquisition.lead.manage", {});
   const body = objectBody(request.body);
   const service = new AcquisitionLeadService(env.DB);
+  const journey = new PancakeCustomerJourneyBridge(env.DB);
 
   if (method === "GET" && path === "acquisition/intents") {
     const status = body.status === undefined ? undefined : intentStatus(body.status);
     const limit = body.limit === undefined ? 50 : integer(body.limit, 1);
-    return ok(await service.listIntents(status, limit));
+    return ok(await journey.decorateIntents(await service.listIntents(status, limit)));
   }
 
   const intentMatch = /^acquisition\/intents\/([0-9a-f-]{36})(?:\/(contacted|verify-contact|close))?$/.exec(path);
   if (intentMatch) {
     const intentId = id<"acquisition_intent">(intentMatch[1]!);
     const action = intentMatch[2];
-    if (method === "GET" && !action) return ok(await service.getIntent(intentId));
+    if (method === "GET" && !action) return ok(await journey.decorateIntent(await service.getIntent(intentId)));
     if (method === "POST" && action) {
       const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
       const expectedVersion = integer(body.expectedVersion, 1);
