@@ -39,7 +39,7 @@ interface ControlRow {
   center_id: string; term_week_id: string;
   availability_override: "FORCE_OPEN" | "FORCE_LOCKED" | null; availability_override_until: string | null;
   planning_override: "FORCE_OPEN" | "FORCE_LOCKED" | null; planning_override_until: string | null;
-  version: number; updated_at: string; updated_by_user_id: string;
+  version: number; updated_at: string; updated_by_user_id: string; last_mutation_id: string;
 }
 
 export class WorkforceWeekControlService {
@@ -131,6 +131,7 @@ export class WorkforceWeekControlService {
     const expected = input.expectedVersion;
     if ((current?.version ?? 0) !== expected) stale();
     const nextVersion = expected + 1;
+    const mutationId = createCanonicalId<"workforce_mutation">();
     const availabilityOverride = kind === "AVAILABILITY" ? override : current?.availability_override ?? null;
     const availabilityUntil = kind === "AVAILABILITY" ? until : current?.availability_override_until ?? null;
     const planningOverride = kind === "PLANNING" ? override : current?.planning_override ?? null;
@@ -145,28 +146,28 @@ export class WorkforceWeekControlService {
     const upsert = this.db.prepare(`
       INSERT INTO workforce_week_controls(
         center_id,term_week_id,availability_override,availability_override_until,planning_override,planning_override_until,
-        version,updated_at,updated_by_user_id
-      ) VALUES(?,?,?,?,?,?,1,?,?)
+        version,updated_at,updated_by_user_id,last_mutation_id
+      ) VALUES(?,?,?,?,?,?,1,?,?,?)
       ON CONFLICT(center_id,term_week_id) DO UPDATE SET
         availability_override=excluded.availability_override,
         availability_override_until=excluded.availability_override_until,
         planning_override=excluded.planning_override,
         planning_override_until=excluded.planning_override_until,
-        version=workforce_week_controls.version+1,updated_at=excluded.updated_at,updated_by_user_id=excluded.updated_by_user_id
+        version=workforce_week_controls.version+1,updated_at=excluded.updated_at,updated_by_user_id=excluded.updated_by_user_id,last_mutation_id=excluded.last_mutation_id
       WHERE workforce_week_controls.version=?
-    `).bind(input.centerId,input.termWeekId,availabilityOverride,availabilityUntil,planningOverride,planningUntil,now,principal.userId,expected);
+    `).bind(input.centerId,input.termWeekId,availabilityOverride,availabilityUntil,planningOverride,planningUntil,now,principal.userId,mutationId,expected);
     const audit = this.db.prepare(`
       INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
       SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
-        SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?
+        SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=? AND last_mutation_id=?
       )
-    `).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,input.centerId,input.termWeekId,nextVersion);
+    `).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,input.centerId,input.termWeekId,nextVersion,mutationId);
     const receipt = this.db.prepare(`
       INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
       SELECT ?,?,?,?,?,?,? WHERE EXISTS(
-        SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?
+        SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=? AND last_mutation_id=?
       )
-    `).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,event.id,JSON.stringify({centerId:input.centerId,termWeekId:input.termWeekId,version:nextVersion}),now,input.centerId,input.termWeekId,nextVersion);
+    `).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,event.id,JSON.stringify({centerId:input.centerId,termWeekId:input.termWeekId,version:nextVersion}),now,input.centerId,input.termWeekId,nextVersion,mutationId);
     try {
       const results = await new D1AtomicWriter(this.db).commit([upsert,audit,receipt]);
       if (Number(results[0]?.meta.changes ?? 0) !== 1 || Number(results[2]?.meta.changes ?? 0) !== 1) stale();

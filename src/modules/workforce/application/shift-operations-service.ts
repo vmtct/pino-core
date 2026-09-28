@@ -226,8 +226,9 @@ export class WorkforceShiftOperationsService {
     const staffId = requireStaff(principal);
     const submission = await this.requireOwnSubmission(submissionId, staffId);
     const centerId = parseCanonicalId<"center">(submission.center_id);
+    const termWeekId = parseCanonicalId<"term-week">(submission.term_week_id);
     await this.requireSelf(principal, staffId, centerId, "workforce.availability.submit");
-    await this.requirePolicy("EDIT", centerId, staffId, parseCanonicalId<"term-week">(submission.term_week_id));
+    const window = await this.requirePolicy("EDIT", centerId, staffId, termWeekId);
     if (await this.findAvailabilityVoid(submissionId)) immutable();
     if (submission.status !== "DRAFT" && submission.status !== "SUBMITTED") immutable();
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) invalid("expectedVersion must be a positive integer");
@@ -235,8 +236,9 @@ export class WorkforceShiftOperationsService {
     const at = this.now();
     const nextVersion = expectedVersion + 1;
     const mutationId = createCanonicalId<"workforce_mutation">();
+    const fence = window ? weekControlGuard(centerId, termWeekId, window) : { sql: "1=1", args: [] };
     const statements: D1PreparedStatement[] = [
-      this.db.prepare(`UPDATE workforce_availability_submissions SET version=?,last_mutation_id=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=?`).bind(nextVersion, mutationId, at, submissionId, staffId, expectedVersion),
+      this.db.prepare(`UPDATE workforce_availability_submissions SET version=?,last_mutation_id=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=? AND NOT EXISTS(SELECT 1 FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_VOIDED' AND subject_type='availability_submission' AND subject_id=? AND outcome='succeeded') AND ${fence.sql}`).bind(nextVersion, mutationId, at, submissionId, staffId, expectedVersion, submissionId, ...fence.args),
       this.db.prepare(`DELETE FROM workforce_availability_items WHERE submission_id=? AND EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND last_mutation_id=?)`).bind(submissionId, submissionId, mutationId),
       ...normalized.map((item) => this.db.prepare(`INSERT INTO workforce_availability_items(submission_id,work_date,shift_template_id,created_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND last_mutation_id=?)`).bind(submissionId, item.workDate, item.shiftTemplateId, at, submissionId, mutationId)),
     ];
@@ -251,16 +253,18 @@ export class WorkforceShiftOperationsService {
     const staffId = requireStaff(principal);
     const submission = await this.requireOwnSubmission(submissionId, staffId);
     const centerId = parseCanonicalId<"center">(submission.center_id);
+    const termWeekId = parseCanonicalId<"term-week">(submission.term_week_id);
     await this.requireSelf(principal, staffId, centerId, "workforce.availability.submit");
-    await this.requirePolicy("SUBMIT", centerId, staffId, parseCanonicalId<"term-week">(submission.term_week_id));
+    const window = await this.requirePolicy("SUBMIT", centerId, staffId, termWeekId);
     if (await this.findAvailabilityVoid(submissionId)) immutable();
     if (submission.status !== "DRAFT" && submission.status !== "SUBMITTED") immutable();
     const at = this.now();
     const nextVersion = expectedVersion + 1;
     const mutationId = createCanonicalId<"workforce_mutation">();
     const event = createAuditEvent(context, "WORKFORCE_AVAILABILITY_SUBMITTED", "availability_submission", submissionId, { termWeekId: submission.term_week_id, version: nextVersion }, { type: "user", id: principal.userId }, at);
+    const fence = window ? weekControlGuard(centerId, termWeekId, window) : { sql: "1=1", args: [] };
     const results = await new D1AtomicWriter(this.db).commit([
-      this.db.prepare(`UPDATE workforce_availability_submissions SET status='SUBMITTED',version=?,last_mutation_id=?,submitted_at=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=?`).bind(nextVersion, mutationId, at, at, submissionId, staffId, expectedVersion),
+      this.db.prepare(`UPDATE workforce_availability_submissions SET status='SUBMITTED',version=?,last_mutation_id=?,submitted_at=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=? AND NOT EXISTS(SELECT 1 FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_VOIDED' AND subject_type='availability_submission' AND subject_id=? AND outcome='succeeded') AND ${fence.sql}`).bind(nextVersion, mutationId, at, at, submissionId, staffId, expectedVersion, submissionId, ...fence.args),
       prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND status='SUBMITTED' AND last_mutation_id=?)`, [submissionId, mutationId]),
     ]);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) stale();
@@ -349,10 +353,12 @@ export class WorkforceShiftOperationsService {
     if (prior) return prior;
     validateIsoDate(input.workDate, "workDate");
     const governedWeekId = await this.resolvePlanningWeek(input.centerId, input.workDate, input.termWeekId ?? null);
+    let planningWindow: WorkforceWindowDecision | null = null;
     if (this.weekControl && governedWeekId) {
-      const decision = await this.weekControl.planning(input.centerId, governedWeekId, this.now());
-      if (decision.state !== "OPEN") planningLocked(decision.reason);
+      planningWindow = await this.weekControl.planning(input.centerId, governedWeekId, this.now());
+      if (planningWindow.state !== "OPEN") planningLocked(planningWindow.reason);
     }
+    const fence = planningWindow && governedWeekId ? weekControlGuard(input.centerId, governedWeekId, planningWindow) : undefined;
     const staffProof = await this.staff.getAccessProof(input.staffMemberId);
     if (!staffProof.active) {
       throw new DomainError({
@@ -365,10 +371,17 @@ export class WorkforceShiftOperationsService {
     const at = this.now();
     const id = createCanonicalId<"shift_assignment">(this.clock().valueOf());
     try {
-      await new D1AtomicWriter(this.db).commit([
-        ...prepareCanonicalAssignmentCreate(this.db, context, principal, id, { ...input, ...(governedWeekId ? { termWeekId: governedWeekId } : {}) }, at),
+      const results = await new D1AtomicWriter(this.db).commit([
+        ...prepareCanonicalAssignmentCreate(this.db, context, principal, id, { ...input, ...(governedWeekId ? { termWeekId: governedWeekId } : {}) }, at, fence),
         assignmentReceipt(this.db, "workforce.assignment.create", input, id, { assignmentId: id }, at),
       ]);
+      if (Number(results[0]?.meta.changes ?? 0) !== 1) {
+        if (this.weekControl && governedWeekId) {
+          const latest = await this.weekControl.planning(input.centerId, governedWeekId, this.now());
+          if (latest.state !== "OPEN") planningLocked(latest.reason);
+        }
+        conflict("Workforce planning changed while the assignment was being created");
+      }
     } catch (cause) {
       const raced = await this.replayAssignment("workforce.assignment.create", input);
       if (raced) return raced;
@@ -383,10 +396,12 @@ export class WorkforceShiftOperationsService {
     if (!current) notFound("Assignment was not found");
     await this.requireBo(principal, "workforce.assignment.assign", current.centerId);
     const governedWeekId = await this.resolvePlanningWeek(current.centerId, current.workDate, current.termWeekId);
+    let planningWindow: WorkforceWindowDecision | null = null;
     if (this.weekControl && governedWeekId) {
-      const decision = await this.weekControl.planning(current.centerId, governedWeekId, this.now());
-      if (decision.state !== "OPEN") planningLocked(decision.reason);
+      planningWindow = await this.weekControl.planning(current.centerId, governedWeekId, this.now());
+      if (planningWindow.state !== "OPEN") planningLocked(planningWindow.reason);
     }
+    const fence = planningWindow && governedWeekId ? weekControlGuard(current.centerId, governedWeekId, planningWindow) : { sql: "1=1", args: [] };
     const prior = await this.replayAssignment("workforce.assignment.cancel", replay);
     if (prior) return prior;
     const normalizedReason = text(reason, "cancellationReason", 240);
@@ -394,13 +409,17 @@ export class WorkforceShiftOperationsService {
     const mutationId = createCanonicalId<"workforce_mutation">();
     const event = createAuditEvent(context, "WORKFORCE_SHIFT_ASSIGNMENT_CANCELLED", "shift_assignment", assignmentId, { reason: normalizedReason }, { type: "user", id: principal.userId }, at);
     const results = await new D1AtomicWriter(this.db).commit([
-      this.db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,cancellation_mutation_id=?,updated_at=? WHERE id=? AND status='ACTIVE'`).bind(principal.userId, at, normalizedReason, mutationId, at, assignmentId),
+      this.db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,cancellation_mutation_id=?,updated_at=? WHERE id=? AND status='ACTIVE' AND ${fence.sql}`).bind(principal.userId, at, normalizedReason, mutationId, at, assignmentId, ...fence.args),
       prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND status='CANCELLED' AND cancellation_mutation_id=?)`, [assignmentId, mutationId]),
       conditionalAssignmentReceipt(this.db, "workforce.assignment.cancel", replay, assignmentId, { assignmentId }, at, mutationId),
     ]);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) {
       const raced = await this.replayAssignment("workforce.assignment.cancel", replay);
       if (raced) return raced;
+      if (this.weekControl && governedWeekId) {
+        const latest = await this.weekControl.planning(current.centerId, governedWeekId, this.now());
+        if (latest.state !== "OPEN") planningLocked(latest.reason);
+      }
       conflict("Assignment is already cancelled");
     }
     return (await this.findAssignment(assignmentId))!;
@@ -423,14 +442,15 @@ export class WorkforceShiftOperationsService {
 
   private async requireBo(principal: AccessPrincipal, permission: string, centerId: CenterId): Promise<void> { const resource = { centerId }; await this.authorizer.authorizeSurface(principal, "BO", resource); await this.authorizer.authorize(principal, permission, resource); }
   private async requireSelf(principal: AccessPrincipal, staffId: CanonicalId<"staff_member">, centerId: CenterId, permission: string): Promise<void> { const proof = await this.staff.getAccessProof(staffId); const resource = { centerId, targetStaffMemberId: staffId }; await this.authorizer.authorizeSurface(principal, "TOS", resource, proof); await this.authorizer.authorize(principal, permission, resource); }
-  private async requirePolicy(action: "EDIT" | "SUBMIT", centerId: CenterId, staffMemberId: CanonicalId<"staff_member">, termWeekId: TermWeekId): Promise<void> {
+  private async requirePolicy(action: "EDIT" | "SUBMIT", centerId: CenterId, staffMemberId: CanonicalId<"staff_member">, termWeekId: TermWeekId): Promise<WorkforceWindowDecision | null> {
     if (this.weekControl) {
       const decision = await this.weekControl.availability(centerId, termWeekId, this.now());
       if (decision.state !== "OPEN") policyDenied(decision.reason);
-      return;
+      return decision;
     }
     const decision = await this.policy.decide({ action, centerId, staffMemberId, termWeekId, now: this.now() });
     if (!decision.allowed) policyDenied(decision.reason);
+    return null;
   }
   private async resolvePlanningWeek(centerId: CenterId, workDate: string, explicit: TermWeekId | null): Promise<TermWeekId | null> {
     if (explicit) {
@@ -513,8 +533,15 @@ function prepareConditionalAudit(db: D1Database, event: ReturnType<typeof create
 function templateReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, template: ShiftTemplate, at: string): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,template.id,JSON.stringify({ template }),at); }
 function conditionalTemplateReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, template: ShiftTemplate, at: string): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE changes()=1`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,template.id,JSON.stringify({ template }),at); }
 function conditionalAvailabilityVoidReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, subjectId: AvailabilitySubmissionId, at: string, auditEventId: CanonicalId<"audit_event">): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM audit_events WHERE id=? AND action='WORKFORCE_AVAILABILITY_VOIDED' AND subject_id=?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,subjectId,JSON.stringify({ submissionId: subjectId }),at,auditEventId,subjectId); }
-function assignmentReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, subjectId: ShiftAssignmentId, result: unknown, at: string): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,subjectId,JSON.stringify(result),at); }
+function assignmentReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, subjectId: ShiftAssignmentId, result: unknown, at: string): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,subjectId,JSON.stringify(result),at,subjectId); }
 function conditionalAssignmentReceipt(db: D1Database, scope: string, replay: WorkforceCommandReplay, subjectId: ShiftAssignmentId, result: unknown, at: string, mutationId: CanonicalId<"workforce_mutation">): D1PreparedStatement { return db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND status='CANCELLED' AND cancellation_mutation_id=?)`).bind(createCanonicalId(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,subjectId,JSON.stringify(result),at,subjectId,mutationId); }
+function weekControlGuard(centerId: CenterId, termWeekId: TermWeekId, decision: WorkforceWindowDecision): { sql: string; args: unknown[] } {
+  const version = decision.controlVersion;
+  return {
+    sql: "((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))",
+    args: [version, centerId, termWeekId, centerId, termWeekId, version],
+  };
+}
 function validateReplay(input: WorkforceCommandReplay): void { if (!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash) || !/^[0-9a-f]{64}$/.test(input.requestFingerprint)) invalid("Workforce command replay evidence is invalid"); }
 function mapWriteError(cause: unknown): never { const message = String(cause); if (message.includes("WORKFORCE_ASSIGNMENT_OVERLAP") || message.includes("idx_workforce_shift_assignments_active_exact")) conflict("StaffMember already has an overlapping active assignment"); if (message.includes("WORKFORCE_TERM_WEEK_CONTEXT_INVALID")) conflict("workDate and Center must match the optional TermWeek"); if (message.includes("WORKFORCE_SHIFT_TEMPLATE_CENTER_MISMATCH")) conflict("ShiftTemplate must be active and belong to the assignment Center"); if (message.includes("WORKFORCE_ASSIGNMENT_REPLACEMENT_INVALID")) conflict("Replacement must reference a cancelled assignment for the same StaffMember, Center, and date"); if (message.includes("WORKFORCE_AVAILABILITY_ITEM_CONTEXT_INVALID")) conflict("Availability item must use an active same-Center ShiftTemplate and a date inside the TermWeek"); throw cause; }
 function persistenceConflict(cause: unknown, message: string): never { if (String(cause).includes("UNIQUE constraint failed")) conflict(message); throw cause; }

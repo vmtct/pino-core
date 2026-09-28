@@ -282,7 +282,7 @@ async function planningBootstrap(env: Env, access: AccessService, principal: Acc
 
 function exceptionService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
-  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers));
+  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), () => new Date(), new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)));
 }
 
 function shiftService(env: Env, access: AccessService) {

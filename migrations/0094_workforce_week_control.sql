@@ -11,6 +11,7 @@ CREATE TABLE workforce_week_controls (
   version INTEGER NOT NULL DEFAULT 1 CHECK (version > 0),
   updated_at TEXT NOT NULL,
   updated_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
+  last_mutation_id TEXT NOT NULL,
   PRIMARY KEY(center_id, term_week_id),
   CHECK ((availability_override='FORCE_OPEN' AND availability_override_until IS NOT NULL) OR availability_override<>'FORCE_OPEN' OR availability_override IS NULL),
   CHECK ((planning_override='FORCE_OPEN' AND planning_override_until IS NOT NULL) OR planning_override<>'FORCE_OPEN' OR planning_override IS NULL)

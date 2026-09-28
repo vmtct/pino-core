@@ -27,3 +27,6 @@ Self-service derives StaffMember from canonical principal and uses existing self
 
 Future `workforce-scheduling` composes with this model and writes canonical assignments instead of owning another assignment table. Timekeeping may later reference assignments but cannot redefine them. Policy Center can later implement cutoff decisions without changing the Workforce command contract. Overnight shifts, post-submit corrections, idempotent external commands, and broader UI integration require follow-up approval.
 
+## Amendment: governed weekly windows — 2026-09-28
+
+The Founder-approved Week Control extension supersedes the original v1 prohibition on post-submit Staff correction. SUBMITTED may be amended/resubmitted while the canonical Availability Window is OPEN; VOIDED is terminal. Availability and assignment mutations must bind the exact observed Week Control version at their D1 write boundary so concurrent lock/publish/void cannot be bypassed. Policy resolution is CENTER override then GLOBAL default, fail-closed when unavailable.

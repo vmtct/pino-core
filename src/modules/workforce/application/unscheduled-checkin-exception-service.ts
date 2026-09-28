@@ -7,11 +7,13 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
 import type { CenterId } from "../../center/domain/center";
+import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 import { validateCenterTimeZone } from "../../center/domain/center";
 import type { StaffShiftAssignment } from "../domain/shift-operations";
 import type { CenterTimeContextProvider } from "../domain/timekeeping";
 import type { UnscheduledCheckInReplay, UnscheduledCheckInRequest, UnscheduledCheckInRequestId, UnscheduledCheckInSelfState } from "../domain/unscheduled-checkin-exception";
 import type { ActiveStaffProvider, WorkforceShiftAuthorizer } from "./shift-operations-service";
+import { WorkforceWeekControlService, type WorkforceWindowDecision } from "./workforce-week-control-service";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
 
 interface RequestRow { id:string;staff_member_id:string;center_id:string;work_date:string;reason:string;status:"REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED";requested_at:string;requested_by_user_id:string;approved_at:string|null;approved_by_user_id:string|null;declined_at:string|null;declined_by_user_id:string|null;decline_reason:string|null;generated_assignment_id:string|null;version:number;last_mutation_id:string;created_at:string;updated_at:string }
@@ -21,7 +23,14 @@ interface ReplayRow { request_fingerprint:string;result_json:string }
 export interface UnscheduledCheckInQueueItem extends UnscheduledCheckInRequest { staffDisplayLabel:string;centerDisplayName:string }
 
 export class WorkforceUnscheduledCheckInExceptionService {
-  constructor(private readonly db:D1Database,private readonly authorizer:WorkforceShiftAuthorizer,private readonly staff:ActiveStaffProvider,private readonly centerTime:CenterTimeContextProvider,private readonly clock:()=>Date=()=>new Date()) {}
+  constructor(
+    private readonly db:D1Database,
+    private readonly authorizer:WorkforceShiftAuthorizer,
+    private readonly staff:ActiveStaffProvider,
+    private readonly centerTime:CenterTimeContextProvider,
+    private readonly clock:()=>Date=()=>new Date(),
+    private readonly weekControl?:WorkforceWeekControlService,
+  ) {}
 
   async getSelfState(principal:AccessPrincipal,centerId:CenterId):Promise<UnscheduledCheckInSelfState>{
     const staffMemberId=requireStaff(principal);
@@ -98,14 +107,21 @@ export class WorkforceUnscheduledCheckInExceptionService {
     const instant=this.clock(),at=instant.toISOString(),moment=await this.resolveCenterMoment(current.centerId,instant);
     if(moment.workDate!==current.workDate)stale();
     if(await this.findEligibleAssignment(current.staffMemberId,current.centerId,current.workDate))eligibleAssignmentExists();
+    const termWeekId=await this.resolvePlanningWeek(current.centerId,current.workDate);
+    let planningWindow:WorkforceWindowDecision|null=null;
+    if(this.weekControl&&termWeekId){
+      planningWindow=await this.weekControl.planning(current.centerId,termWeekId,at);
+      if(planningWindow.state!=="OPEN")planningLocked(planningWindow.reason);
+    }
+    const weekFence=planningWindow&&termWeekId?weekControlGuard(current.centerId,termWeekId,planningWindow):{sql:"1=1",args:[]};
     const template=await this.resolveTemplate(current.centerId,moment.localTime);
     const assignmentId=createCanonicalId<"shift_assignment">(instant.valueOf()+1);
     const mutationId=createCanonicalId<"workforce_mutation">(),nextVersion=current.version+1;
     const approvalEvent=createAuditEvent(context,"WORKFORCE_UNSCHEDULED_CHECKIN_APPROVED","unscheduled_checkin_request",current.id,{staffMemberId:current.staffMemberId,centerId:current.centerId,workDate:current.workDate,generatedAssignmentId:assignmentId},{type:"user",id:principal.userId},at);
     try{
       await new D1AtomicWriter(this.db).commit([
-        this.db.prepare(`UPDATE workforce_unscheduled_checkin_requests SET status='APPROVED',approved_at=?,approved_by_user_id=?,generated_assignment_id=?,version=?,last_mutation_id=?,updated_at=? WHERE id=? AND status='REQUESTED' AND version=? AND EXISTS(SELECT 1 FROM workforce_staff_members s WHERE s.id=workforce_unscheduled_checkin_requests.staff_member_id AND s.status='active') AND EXISTS(SELECT 1 FROM centers c WHERE c.id=workforce_unscheduled_checkin_requests.center_id AND c.status='active') AND NOT EXISTS(SELECT 1 FROM workforce_shift_assignments a WHERE a.staff_member_id=workforce_unscheduled_checkin_requests.staff_member_id AND a.center_id=workforce_unscheduled_checkin_requests.center_id AND a.work_date=workforce_unscheduled_checkin_requests.work_date AND a.status='ACTIVE')`).bind(at,principal.userId,assignmentId,nextVersion,mutationId,at,current.id,current.version),
-        ...prepareCanonicalAssignmentCreate(this.db,context,principal,assignmentId,{staffMemberId:current.staffMemberId,centerId:current.centerId,workDate:current.workDate,shiftTemplateId:parseCanonicalId<"shift_template">(template.id),termWeekId:null,replacesAssignmentId:null,sourceKind:"UNSCHEDULED_CHECKIN_EXCEPTION",sourceId:current.id},at),
+        this.db.prepare(`UPDATE workforce_unscheduled_checkin_requests SET status='APPROVED',approved_at=?,approved_by_user_id=?,generated_assignment_id=?,version=?,last_mutation_id=?,updated_at=? WHERE id=? AND status='REQUESTED' AND version=? AND EXISTS(SELECT 1 FROM workforce_staff_members s WHERE s.id=workforce_unscheduled_checkin_requests.staff_member_id AND s.status='active') AND EXISTS(SELECT 1 FROM centers c WHERE c.id=workforce_unscheduled_checkin_requests.center_id AND c.status='active') AND NOT EXISTS(SELECT 1 FROM workforce_shift_assignments a WHERE a.staff_member_id=workforce_unscheduled_checkin_requests.staff_member_id AND a.center_id=workforce_unscheduled_checkin_requests.center_id AND a.work_date=workforce_unscheduled_checkin_requests.work_date AND a.status='ACTIVE') AND ${weekFence.sql}`).bind(at,principal.userId,assignmentId,nextVersion,mutationId,at,current.id,current.version,...weekFence.args),
+        ...prepareCanonicalAssignmentCreate(this.db,context,principal,assignmentId,{staffMemberId:current.staffMemberId,centerId:current.centerId,workDate:current.workDate,shiftTemplateId:parseCanonicalId<"shift_template">(template.id),termWeekId,replacesAssignmentId:null,sourceKind:"UNSCHEDULED_CHECKIN_EXCEPTION",sourceId:current.id},at,{sql:`EXISTS(SELECT 1 FROM workforce_unscheduled_checkin_requests WHERE id=? AND status='APPROVED' AND last_mutation_id=?) AND ${weekFence.sql}`,args:[current.id,mutationId,...weekFence.args]}),
         conditionalAudit(this.db,approvalEvent,current.id,mutationId),
         conditionalReceipt(this.db,"workforce.unscheduled_checkin.approve",input.replay,current.id,{requestId:current.id},at,current.id,mutationId),
       ]);
@@ -185,6 +201,12 @@ export class WorkforceUnscheduledCheckInExceptionService {
     if(expected?.centerId&&request.centerId!==expected.centerId)idempotencyConflict();
     return request;
   }
+  private async resolvePlanningWeek(centerId:CenterId,workDate:string):Promise<TermWeekId|null>{
+    const rows=await this.db.prepare(`SELECT w.id FROM term_weeks w JOIN terms t ON t.id=w.term_id WHERE t.center_id=? AND ? BETWEEN w.start_date AND w.end_date ORDER BY w.start_date,w.id LIMIT 2`).bind(centerId,workDate).all<{id:string}>();
+    if(rows.results.length>1)planningConflict("Work date resolves to more than one TermWeek");
+    return rows.results[0]?parseCanonicalId<"term-week">(rows.results[0].id):null;
+  }
+
   private async resolveTemplate(centerId:CenterId,localTime:string):Promise<TemplateRow>{
     const rows=await this.db.prepare(`SELECT id,start_local_time,end_local_time FROM workforce_shift_templates WHERE center_id=? AND status='ACTIVE' AND start_local_time<=? AND end_local_time>? ORDER BY start_local_time,end_local_time,id`).bind(centerId,localTime,localTime).all<TemplateRow>();
     if(rows.results.length!==1)templateUnavailable();
@@ -203,6 +225,17 @@ function mapRequest(row:RequestRow):UnscheduledCheckInRequest{
 }
 function mapAssignment(row:AssignmentRow):StaffShiftAssignment{
   return {id:parseCanonicalId<"shift_assignment">(row.id),staffMemberId:parseCanonicalId<"staff_member">(row.staff_member_id),centerId:parseCanonicalId<"center">(row.center_id),workDate:row.work_date,shiftTemplateId:parseCanonicalId<"shift_template">(row.shift_template_id),termWeekId:row.term_week_id?parseCanonicalId<"term-week">(row.term_week_id):null,status:row.status,assignedByUserId:parseCanonicalId<"access_user">(row.assigned_by_user_id),assignedAt:row.assigned_at,cancelledByUserId:row.cancelled_by_user_id?parseCanonicalId<"access_user">(row.cancelled_by_user_id):null,cancelledAt:row.cancelled_at,cancellationReason:row.cancellation_reason,replacesAssignmentId:row.replaces_assignment_id?parseCanonicalId<"shift_assignment">(row.replaces_assignment_id):null,sourceKind:row.source_kind==="UNSCHEDULED_CHECKIN_EXCEPTION"?"UNSCHEDULED_CHECKIN_EXCEPTION":null,sourceId:row.source_id,createdAt:row.created_at,updatedAt:row.updated_at};
+}
+
+function weekControlGuard(centerId:CenterId,termWeekId:TermWeekId,decision:WorkforceWindowDecision):{sql:string;args:unknown[]}{
+  const version=decision.controlVersion;
+  return {sql:"((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))",args:[version,centerId,termWeekId,centerId,termWeekId,version]};
+}
+function planningLocked(reason?:string):never{
+  throw new DomainError({code:ErrorCode.WorkforceShiftConflict,message:"Workforce planning is locked for this TermWeek",category:"conflict",httpStatus:409,...(reason?{details:{reason}}:{})});
+}
+function planningConflict(message:string):never{
+  throw new DomainError({code:ErrorCode.WorkforceShiftConflict,message,category:"conflict",httpStatus:409});
 }
 
 function requireStaff(principal:AccessPrincipal):CanonicalId<"staff_member">{
