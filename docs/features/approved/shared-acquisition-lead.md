@@ -97,3 +97,9 @@ Full CRM scoring, automated messaging/Zalo API, marketing automation, pipeline f
 
 ## Technical readiness
 `LOCAL_INTEGRATED` for the bounded F0 Core persistence/application/public+staff transport. Local full verification is green; exact-head CI and independent PRE-MAIN audit remain merge gates. Website cutover stays a later integration packet.
+
+## Pancake-first external identity extension
+
+The legacy anonymous F0 public intake remains phone-keyed for compatibility until a separately reviewed cutover. For omnichannel acquisition through Pancake, PLT-LEAD also owns an additive external identity layer whose canonical key is `(provider, provider page/account, provider customer, channel)`. Phone and email attached to that external identity are lookup/enrichment media only: they are normalized and searchable but MUST NOT collapse two distinct provider identities.
+
+One external identity may bind to at most one Acquisition Lead. One Lead may bind multiple external identities/channels. This extension does not store conversation identity, deep links, webhook delivery state, Parent/Guardian/Student identity, or automatic conversion; those require separate reviewed slices. Pancake remains the conversation system of record while PAP/PINO owns Lead lifecycle and later journey conversion.

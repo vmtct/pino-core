@@ -110,3 +110,7 @@ A fresh reviewer must verify exact candidate/main context, public enumeration sa
 
 ## Handoff readiness
 F0 is done when fresh migration, Core module, anonymous create-only transport, authorized staff read/mutations, audit/receipt/error contracts and required tests are green with no web production cutover.
+
+## Additive Pancake external identity foundation
+
+A later additive PLT-LEAD slice introduces Pancake external identity persistence without changing F0 anonymous phone intake. The canonical provider key is provider/page/customer/channel; PHONE and EMAIL are non-unique media for lookup/enrichment. The foundation may bind one external identity to one Lead and may bind multiple external identities to the same Lead. It deliberately excludes conversation/deep-link persistence, inbound webhook ingestion, CRM follow-up expansion, and Parent/Student/Subscription conversion.
