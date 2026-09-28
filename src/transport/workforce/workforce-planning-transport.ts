@@ -13,6 +13,8 @@ import { PolicyCenterAvailabilityGate } from "../../modules/workforce/applicatio
 import { CenterTimeContextAdapter } from "../../modules/workforce/application/center-time-context-adapter";
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
+import { WorkforceOperationalShiftPlanningService } from "../../modules/workforce/application/operational-shift-planning-service";
+import type { OperationalRolePlan } from "../../modules/workforce/domain/shift-role-assignment";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -54,6 +56,7 @@ async function executePlanningWithPrincipal(
     const access = new AccessService(env.DB);
     const principal = await resolve(access);
     const shifts = shiftService(env, access);
+    const operational = operationalShiftService(env, access);
     const checkInExceptions = exceptionService(env, access);
     const method = request.method.toUpperCase();
     const path = request.path.replace(/^\/+|\/+$/g, "");
@@ -108,14 +111,18 @@ async function executePlanningWithPrincipal(
     }
 
     if (path === "weekly" && method === "GET") {
+      const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+      const base = await shifts.getWeeklyPlanningProjection(principal, {
+        centerId,
+        termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
+      });
+      const [roleAssignments, sessions] = await Promise.all([
+        operational.listRoles(centerId, base.startDate, base.endDate),
+        operational.listTeachingSessions(principal, centerId, base.startDate, base.endDate),
+      ]);
       return {
         status: 200,
-        body: {
-          data: await shifts.getWeeklyPlanningProjection(principal, {
-            centerId: parseCanonicalId<"center">(stringField(input.centerId)),
-            termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
-          }),
-        },
+        body: { data: { ...base, roleAssignments, sessions } },
         requestId: context.requestId,
       };
     }
@@ -133,6 +140,25 @@ async function executePlanningWithPrincipal(
     if (exceptionApprove && method === "POST") return { status: 200, body: { data: await checkInExceptions.approve(context, principal, { requestId: parseCanonicalId<"unscheduled_checkin_request">(exceptionApprove[1]!), expectedVersion: integerField(input.expectedVersion), replay: await replayEvidence(request, input) }) }, requestId: context.requestId };
     const exceptionDecline = path.match(/^check-in-exceptions\/([0-9a-f-]{36})\/decline$/);
     if (exceptionDecline && method === "POST") return { status: 200, body: { data: await checkInExceptions.decline(context, principal, { requestId: parseCanonicalId<"unscheduled_checkin_request">(exceptionDecline[1]!), expectedVersion: integerField(input.expectedVersion), reason: optionalStringField(input.reason), replay: await replayEvidence(request, input) }) }, requestId: context.requestId };
+
+    if (path === "operational-assignment" && method === "POST") {
+      const replay = await replayEvidence(request, input);
+      const result = await operational.plan(context, principal, {
+        ...replay,
+        staffMemberId: parseCanonicalId<"staff_member">(stringField(input.staffMemberId)),
+        centerId: parseCanonicalId<"center">(stringField(input.centerId)),
+        workDate: stringField(input.workDate),
+        shiftTemplateId: parseCanonicalId<"shift_template">(stringField(input.shiftTemplateId)),
+        ...(input.termWeekId === undefined || input.termWeekId === null
+          ? {}
+          : { termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)) }),
+        ...(input.replacesAssignmentId === undefined || input.replacesAssignmentId === null
+          ? {}
+          : { replacesAssignmentId: parseCanonicalId<"shift_assignment">(stringField(input.replacesAssignmentId)) }),
+        roles: operationalRoles(input.roles),
+      });
+      return { status: 201, body: { data: result }, requestId: context.requestId };
+    }
 
     if (path === "assignment" && method === "POST") {
       const replay = await replayEvidence(request, input);
@@ -250,6 +276,12 @@ function shiftService(env: Env, access: AccessService) {
   );
 }
 
+function operationalShiftService(env: Env, access: AccessService) {
+  const centers = new CenterService(new D1CenterRepository(env.DB));
+  const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+  return new WorkforceOperationalShiftPlanningService(env.DB, access, cycles, activeStaff(env.DB));
+}
+
 function activeStaff(db: D1Database) {
   const provider = new WorkforceStaffMemberAccessProofProvider(db);
   return {
@@ -276,6 +308,25 @@ function objectBody(value: unknown): Record<string, unknown> {
 
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
 function optionalStringField(value: unknown): string | null { if (value == null) return null; if (typeof value !== "string") invalid("Optional string must be a string"); return value.trim() || null; }
+function operationalRoles(value: unknown): OperationalRolePlan[] {
+  if (!Array.isArray(value)) invalid("roles must be an array");
+  return value.map((raw) => {
+    const item = objectBody(raw);
+    if (item.roleType === "FRONT_DESK") return { roleType: "FRONT_DESK" };
+    if (item.roleType !== "TEACHER") invalid("Invalid operational role");
+    const makeLearningOwner = item.makeLearningOwner === true;
+    return {
+      roleType: "TEACHER",
+      sessionId: parseCanonicalId<"session">(stringField(item.sessionId)),
+      makeLearningOwner,
+      ...(item.expectedLearningOwnerVersion === undefined || item.expectedLearningOwnerVersion === null
+        ? {}
+        : { expectedLearningOwnerVersion: integerField(item.expectedLearningOwnerVersion) }),
+      learningOwnerHandoffReason: optionalStringField(item.learningOwnerHandoffReason),
+    };
+  });
+}
+
 function exceptionStatus(value: unknown): "REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED" { if(value!=="REQUESTED"&&value!=="APPROVED"&&value!=="DECLINED"&&value!=="CANCELLED") invalid("Invalid exception status"); return value; }
 function shiftTemplateStatus(value: unknown): "ACTIVE"|"INACTIVE" { if(value!=="ACTIVE"&&value!=="INACTIVE") invalid("Invalid ShiftTemplate status"); return value; }
 
