@@ -131,7 +131,8 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const first=data<{parentUserId:CanonicalId<"parent_user">}>(created);
     const search=await call(operator,{method:"GET",path:"identity/parents",body:{query:"picker.parent@example.com",limit:10}});
     expect(search.status).toBe(200);
-    expect(data<Array<{parent:{id:string;displayName:string|null}}>>(search)).toEqual(expect.arrayContaining([expect.objectContaining({parent:expect.objectContaining({id:first.parentUserId,displayName:"Picker Parent"})})]));
+    const parents=data<Array<{parent:{id:string;displayName:string|null}}>>(search);
+    expect(parents.some((item)=>item.parent.id===first.parentUserId&&item.parent.displayName==="Picker Parent")).toBe(true);
     const linked=await call(operator,{method:"POST",path:"student-intakes",idempotencyKey:"student-picker-sibling-create",body:{displayName:"Picker Sibling",birthYear:2020,birthMonth:7,birthDay:13,birthPrecision:"FULL_DATE",existingParentUserId:first.parentUserId,relationshipType:"PARENT",effectiveFrom:"2026-08-23T00:00:00.000Z"}});
     expect(linked.status).toBe(201);
     expect(data<{parentUserId:string;parentReused:boolean}>(linked)).toMatchObject({parentUserId:first.parentUserId,parentReused:true});
