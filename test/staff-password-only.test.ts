@@ -208,4 +208,96 @@ describe("PLT-ACCESS Staff password-only contract", () => {
 
     await expect(service.resolve(legacyToken)).rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_SESSION_INVALID" });
   });
+
+  it("fails closed when the reset-required session is revoked before password-change commit", async () => {
+    const founder = await founderPrincipal();
+    const target = await seedPasswordUser("pwo-change-race@pino.invalid", "original-change-race-password");
+    const reset = await new StaffPasswordAdminService(db, pepper, targetGuard, undefined, () => new Date(now))
+      .reset(context(), founder, target.userId, "pwo-change-race-reset");
+    const normal = new StaffPasswordService(db, pepper, () => new Date(now));
+    const temporary = await normal.login(context(), { loginIdentifier: target.email, password: reset.temporaryPassword! });
+
+    let injected = false;
+    const raceWriter = {
+      commit: async (statements: D1PreparedStatement[]) => {
+        if (!injected) {
+          injected = true;
+          await db.prepare(`UPDATE access_staff_sessions
+            SET revoked_at=?,revocation_reason='Concurrent logout',version=version+1
+            WHERE user_id=? AND revoked_at IS NULL`).bind(now, target.userId).run();
+        }
+        return db.batch(statements);
+      },
+    };
+    const racing = new StaffPasswordService(db, pepper, () => new Date(now), raceWriter);
+    await expect(racing.changePassword(context(), temporary.token, "should-not-survive-concurrent-revoke"))
+      .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_SESSION_INVALID" });
+
+    const credential = await db.prepare(`SELECT version,password_change_required FROM access_staff_password_credentials WHERE user_id=?`)
+      .bind(target.userId).first<{ version: number; password_change_required: number }>();
+    expect(credential).toEqual({ version: reset.credentialVersion, password_change_required: 1 });
+    const active = await db.prepare(`SELECT count(*) count FROM access_staff_sessions WHERE user_id=? AND revoked_at IS NULL`)
+      .bind(target.userId).first<{ count: number }>();
+    expect(Number(active?.count ?? 0)).toBe(0);
+  });
+
+  it("rechecks Founder and active User linkage inside the reset commit", async () => {
+    const founder = await founderPrincipal();
+    const access = new AccessService(db);
+    const founderRole = await db.prepare(`SELECT id FROM access_roles WHERE role_key='founder' LIMIT 1`)
+      .first<{ id: string }>();
+    expect(founderRole?.id).toBeTruthy();
+    const operator = await operatorWithPermissions(founder, "pwo-race-operator@pino.invalid", ["team.bo.access", "access.staff_password.reset"]);
+
+    const founderRace = await seedPasswordUser("pwo-founder-race@pino.invalid", "founder-race-password");
+    const founderBefore = await db.prepare(`SELECT version,password_hash FROM access_staff_password_credentials WHERE user_id=?`)
+      .bind(founderRace.userId).first<{ version: number; password_hash: string }>();
+    let founderInjected = false;
+    const founderRaceWriter = {
+      commit: async (statements: D1PreparedStatement[]) => {
+        if (!founderInjected) {
+          founderInjected = true;
+          await access.assignRole(context(), founder, {
+            userId: founderRace.userId,
+            roleId: founderRole!.id as never,
+            scopeType: "GLOBAL",
+            scopeId: null,
+            effectiveFrom: now,
+          });
+        }
+        return db.batch(statements);
+      },
+    };
+    const commitClock = () => new Date("2026-09-29T06:30:00.000Z");
+    await expect(new StaffPasswordAdminService(db, pepper, targetGuard, founderRaceWriter, commitClock)
+      .reset(context(), operator, founderRace.userId, "pwo-founder-race-reset"))
+      .rejects.toMatchObject({ code: "ACCESS_PROTECTED_FOUNDER" });
+    expect(await db.prepare(`SELECT version,password_hash FROM access_staff_password_credentials WHERE user_id=?`)
+      .bind(founderRace.userId).first()).toEqual(founderBefore);
+
+    for (const mutation of ["suspend", "unlink"] as const) {
+      const target = await seedPasswordUser(`pwo-${mutation}-race@pino.invalid`, `${mutation}-race-password`);
+      const before = await db.prepare(`SELECT version,password_hash FROM access_staff_password_credentials WHERE user_id=?`)
+        .bind(target.userId).first<{ version: number; password_hash: string }>();
+      let injected = false;
+      const writer = {
+        commit: async (statements: D1PreparedStatement[]) => {
+          if (!injected) {
+            injected = true;
+            if (mutation === "suspend") {
+              await db.prepare(`UPDATE access_users SET status='suspended',updated_at=? WHERE id=?`).bind(now, target.userId).run();
+            } else {
+              await db.prepare(`UPDATE access_users SET staff_member_id=NULL,updated_at=? WHERE id=?`).bind(now, target.userId).run();
+            }
+          }
+          return db.batch(statements);
+        },
+      };
+      await expect(new StaffPasswordAdminService(db, pepper, targetGuard, writer, () => new Date(now))
+        .reset(context(), operator, target.userId, `pwo-${mutation}-race-reset`))
+        .rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+      expect(await db.prepare(`SELECT version,password_hash FROM access_staff_password_credentials WHERE user_id=?`)
+        .bind(target.userId).first()).toEqual(before);
+    }
+  });
 });

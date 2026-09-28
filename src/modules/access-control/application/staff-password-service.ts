@@ -102,6 +102,10 @@ export async function prepareStaffPasswordResetCredential(
   at: string,
   expectedVersion: number,
   expectedHash: string,
+  guard: {
+    staffMemberId: CanonicalId<"staff_member">;
+    protectFounder: boolean;
+  },
 ): Promise<{ temporaryPassword: string; credentialVersion: number; loginIdentifierHash: string; statements: D1PreparedStatement[] }> {
   const temporaryPassword = generateTemporaryStaffPassword();
   const material = await prepareStaffPasswordMaterial(loginIdentifier, temporaryPassword, pepper);
@@ -114,8 +118,27 @@ export async function prepareStaffPasswordResetCredential(
       db.prepare(`UPDATE access_staff_password_credentials
         SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,
             failed_attempt_count=0,locked_until=NULL,password_change_required=1,updated_at=?,version=?
-        WHERE user_id=? AND version=? AND password_hash=?`)
-        .bind(material.passwordHash, material.passwordSalt, material.kdf, material.iterations, at, credentialVersion, userId, expectedVersion, expectedHash),
+        WHERE user_id=? AND version=? AND password_hash=?
+          AND EXISTS (
+            SELECT 1 FROM access_users u
+            WHERE u.id=? AND u.status='active' AND u.staff_member_id=?
+          )
+          AND (
+            ?=0 OR NOT EXISTS (
+              SELECT 1
+              FROM access_role_assignments a
+              JOIN access_roles r ON r.id=a.role_id
+              WHERE a.user_id=? AND a.status='active' AND r.status='active' AND r.role_key='founder'
+                AND a.scope_type='GLOBAL' AND a.scope_id IS NULL
+                AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)
+            )
+          )`)
+        .bind(
+          material.passwordHash, material.passwordSalt, material.kdf, material.iterations,
+          at, credentialVersion, userId, expectedVersion, expectedHash,
+          userId, guard.staffMemberId,
+          guard.protectFounder ? 1 : 0, userId, at, at,
+        ),
       prepareCredentialGuard(db, userId, credentialVersion, material.passwordHash),
       db.prepare(`UPDATE access_staff_sessions
         SET revoked_at=?,revocation_reason='Administrative password reset',version=version+1
@@ -322,8 +345,21 @@ export class StaffPasswordService {
         this.db.prepare(`UPDATE access_staff_password_credentials
           SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,
               failed_attempt_count=0,locked_until=NULL,password_change_required=0,updated_at=?,version=?
-          WHERE user_id=? AND version=? AND password_hash=? AND password_change_required=1`)
-          .bind(material.passwordHash,material.passwordSalt,material.kdf,material.iterations,at,nextVersion,row.user_id,row.credential_version,row.password_hash),
+          WHERE user_id=? AND version=? AND password_hash=? AND password_change_required=1
+            AND EXISTS (
+              SELECT 1 FROM access_users u
+              WHERE u.id=? AND u.status='active' AND u.staff_member_id IS NOT NULL
+            )
+            AND EXISTS (
+              SELECT 1 FROM access_staff_sessions s
+              WHERE s.id=? AND s.user_id=? AND s.token_hash=? AND s.authentication_method='PASSWORD'
+                AND s.version=? AND s.revoked_at IS NULL AND s.expires_at>?
+            )`)
+          .bind(
+            material.passwordHash,material.passwordSalt,material.kdf,material.iterations,
+            at,nextVersion,row.user_id,row.credential_version,row.password_hash,
+            row.user_id,row.id,row.user_id,tokenHash,row.session_version,at,
+          ),
         prepareCredentialGuard(this.db,row.user_id,nextVersion,material.passwordHash),
         this.db.prepare(`UPDATE access_staff_sessions
           SET revoked_at=?,revocation_reason='Password changed after reset',version=version+1
