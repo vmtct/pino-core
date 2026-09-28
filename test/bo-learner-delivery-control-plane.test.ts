@@ -126,7 +126,7 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
 
   it("searches active Parents and accepts explicit existing Parent selection",async()=>{
     const operator=await user("student-intake-picker",["team.bo.access","student.profile.manage"]);
-    const created=await call(operator,{method:"POST",path:"student-intakes",idempotencyKey:"student-picker-parent-create",body:{displayName:"Picker Original",birthYear:2018,birthMonth:6,birthDay:12,birthPrecision:"FULL_DATE",guardianDisplayName:"Picker Parent",contactType:"EMAIL",contactValue:"picker.parent@example.com",relationshipType:"PARENT",effectiveFrom:"2026-08-23T00:00:00.000Z"}});
+    const created=await call(operator,{method:"POST",path:"student-intakes",idempotencyKey:"student-picker-parent-create",body:{displayName:"Picker Original",birthYear:2018,birthMonth:6,birthDay:12,birthPrecision:"FULL_DATE",existingParentUserId:null,guardianDisplayName:"Picker Parent",contactType:"EMAIL",contactValue:"picker.parent@example.com",relationshipType:"PARENT",effectiveFrom:"2026-08-23T00:00:00.000Z"}});
     expect(created.status).toBe(201);
     const first=data<{parentUserId:CanonicalId<"parent_user">}>(created);
     const search=await call(operator,{method:"GET",path:"identity/parents",body:{query:"picker.parent@example.com",limit:10}});
