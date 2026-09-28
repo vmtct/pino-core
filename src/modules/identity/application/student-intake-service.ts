@@ -15,11 +15,12 @@ export interface CreateStudentIntakeInput extends StudentIntakeReplay {
   birthMonth: number | null;
   birthDay: number | null;
   birthPrecision: StudentBirthPrecision;
-  guardianDisplayName?: string | null;
-  contactType: ParentContactIdentifierType;
-  contactValue: string;
   relationshipType: "PARENT" | "GUARDIAN" | "OTHER";
   effectiveFrom: string;
+  existingParentUserId?: CanonicalId<"parent_user"> | null;
+  guardianDisplayName?: string | null;
+  contactType?: ParentContactIdentifierType;
+  contactValue?: string;
 }
 export interface StudentIntakeResult {
   studentProfileId: CanonicalId<"student_profile">;
@@ -59,19 +60,33 @@ export class StudentIntakeService {
 
     const birth = validateBirthProfile(input, this.clock().getUTCFullYear());
     const displayName = studentDisplayName(input.displayName);
-    const guardianDisplayName = parentDisplayName(input.guardianDisplayName);
-    const normalizedContact = normalizeParentContact(input.contactType, input.contactValue);
     const effectiveFrom = canonicalEffectiveInstant(input.effectiveFrom, "effectiveFrom");
     const at = this.clock().toISOString();
+    const selectedParentId = input.existingParentUserId ?? null;
+    if (selectedParentId && (input.guardianDisplayName !== undefined || input.contactType !== undefined || input.contactValue !== undefined)) {
+      throw new DomainError({ code: ErrorCode.InvalidInput, message: "Existing Parent selection cannot include new Parent fields", category: "validation", httpStatus: 400 });
+    }
+    if (!selectedParentId && (!input.contactType || typeof input.contactValue !== "string")) {
+      throw new DomainError({ code: ErrorCode.InvalidInput, message: "New Parent contact is required", category: "validation", httpStatus: 400 });
+    }
+    const contactType = selectedParentId ? null : input.contactType!;
+    const contactValue = selectedParentId ? null : input.contactValue!;
+    const guardianDisplayName = selectedParentId ? null : parentDisplayName(input.guardianDisplayName);
+    const normalizedContact = selectedParentId ? null : normalizeParentContact(contactType!, contactValue!);
 
-    const existingParent = await this.db.prepare(`
-      SELECT p.id,p.status FROM parent_users p
-      JOIN parent_contact_identifiers c ON c.parent_user_id=p.id
-      WHERE c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL
-      LIMIT 1
-    `).bind(input.contactType, normalizedContact).first<ParentRow>();
+    const existingParent = selectedParentId
+      ? await this.db.prepare(`SELECT id,status FROM parent_users WHERE id=? LIMIT 1`).bind(selectedParentId).first<ParentRow>()
+      : await this.db.prepare(`
+          SELECT p.id,p.status FROM parent_users p
+          JOIN parent_contact_identifiers c ON c.parent_user_id=p.id
+          WHERE c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL
+          LIMIT 1
+        `).bind(contactType, normalizedContact).first<ParentRow>();
+    if (selectedParentId && !existingParent) {
+      throw new DomainError({ code: ErrorCode.NotFound, message: "Selected Parent was not found", category: "not_found", httpStatus: 404 });
+    }
     if (existingParent && existingParent.status !== "ACTIVE") {
-      throw new DomainError({ code: ErrorCode.Conflict, message: "Parent contact belongs to an inactive Parent", category: "conflict", httpStatus: 409 });
+      throw new DomainError({ code: ErrorCode.Conflict, message: selectedParentId ? "Selected Parent is inactive" : "Parent contact belongs to an inactive Parent", category: "conflict", httpStatus: 409 });
     }
 
     const parentUserId = existingParent ? parseCanonicalId<"parent_user">(existingParent.id) : createCanonicalId<"parent_user">();
@@ -84,17 +99,22 @@ export class StudentIntakeService {
       const contactId = createdContactIdentifierId!;
       statements.push(
         this.db.prepare(`INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(parentUserId, guardianDisplayName, at, at),
-        this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,1,NULL,?,NULL)`).bind(contactId, parentUserId, input.contactType, normalizedContact, at),
+        this.db.prepare(`INSERT INTO parent_contact_identifiers(id,parent_user_id,identifier_type,normalized_value,is_primary,verified_at,created_at,retired_at) VALUES(?,?,?,?,1,NULL,?,NULL)`).bind(contactId, parentUserId, contactType, normalizedContact, at),
         new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_user_created", "parent_user", parentUserId, {}, at)),
-        new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_contact_identifier_added", "parent_contact_identifier", contactId, { parentUserId, identifierType: input.contactType, isPrimary: true }, at)),
+        new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.parent_contact_identifier_added", "parent_contact_identifier", contactId, { parentUserId, identifierType: contactType, isPrimary: true }, at)),
       );
     }
+
+    const parentReferenceSql = selectedParentId
+      ? `(SELECT id FROM parent_users WHERE id=? AND status='ACTIVE' LIMIT 1)`
+      : `(SELECT p.id FROM parent_users p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL LIMIT 1)`;
+    const parentReferenceArgs = selectedParentId ? [parentUserId] : [parentUserId, contactType, normalizedContact];
 
     statements.push(
       this.db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,'ACTIVE',NULL,?,?,1)`).bind(studentProfileId, displayName, birth.birthYear, birth.birthMonth, birth.birthDay, birth.birthPrecision, at, at),
       new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.student_created", "student_profile", studentProfileId, { birthPrecision: birth.birthPrecision, sourceRegistrationId: null, source: "BO_STUDENT_INTAKE" }, at)),
-      this.db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,(SELECT p.id FROM parent_users p JOIN parent_contact_identifiers c ON c.parent_user_id=p.id WHERE p.id=? AND p.status='ACTIVE' AND c.identifier_type=? AND c.normalized_value=? AND c.retired_at IS NULL LIMIT 1),?,1,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(guardianRelationshipId, studentProfileId, parentUserId, input.contactType, normalizedContact, input.relationshipType, effectiveFrom, at, at),
-      new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.guardian_relationship_created", "guardian_relationship", guardianRelationshipId, { studentId: studentProfileId, parentUserId, relationshipType: input.relationshipType, isPrimaryGuardian: true, effectiveFrom, sourceRegistrationId: null }, at)),
+      this.db.prepare(`INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,effective_until_exclusive,source_registration_id,created_at,updated_at,version) VALUES(?,?,${parentReferenceSql},?,1,'ACTIVE',?,NULL,NULL,?,?,1)`).bind(guardianRelationshipId, studentProfileId, ...parentReferenceArgs, input.relationshipType, effectiveFrom, at, at),
+      new AuditRepository(this.db).prepareAppend(identityAudit(context, "identity.guardian_relationship_created", "guardian_relationship", guardianRelationshipId, { studentId: studentProfileId, parentUserId, relationshipType: input.relationshipType, isPrimaryGuardian: true, effectiveFrom, sourceRegistrationId: null, parentSelection: selectedParentId ? "EXPLICIT_EXISTING" : "CONTACT_RESOLUTION" }, at)),
       receipt(this.db, scope, input, studentProfileId, { studentProfileId, parentUserId, guardianRelationshipId, createdContactIdentifierId, parentReused: Boolean(existingParent) }, at),
     );
 
