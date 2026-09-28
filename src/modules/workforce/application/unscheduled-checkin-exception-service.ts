@@ -13,7 +13,7 @@ import type { StaffShiftAssignment } from "../domain/shift-operations";
 import type { CenterTimeContextProvider } from "../domain/timekeeping";
 import type { UnscheduledCheckInReplay, UnscheduledCheckInRequest, UnscheduledCheckInRequestId, UnscheduledCheckInSelfState } from "../domain/unscheduled-checkin-exception";
 import type { ActiveStaffProvider, WorkforceShiftAuthorizer } from "./shift-operations-service";
-import { WorkforceWeekControlService, type WorkforceWindowDecision } from "./workforce-week-control-service";
+import type { WorkforceWeekControlService, WorkforceWindowDecision } from "./workforce-week-control-service";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
 
 interface RequestRow { id:string;staff_member_id:string;center_id:string;work_date:string;reason:string;status:"REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED";requested_at:string;requested_by_user_id:string;approved_at:string|null;approved_by_user_id:string|null;declined_at:string|null;declined_by_user_id:string|null;decline_reason:string|null;generated_assignment_id:string|null;version:number;last_mutation_id:string;created_at:string;updated_at:string }
