@@ -8,6 +8,7 @@ import { normalizeAcquisitionPhone } from "../domain/acquisition";
 
 export type AcquisitionExternalIdentityId = CanonicalId<"acquisition_external_identity">;
 export type AcquisitionExternalMediumKind = "PHONE" | "EMAIL";
+export type PancakeConversationProjection = { conversationId: string; webUrl: string | null; firstSeenAt: string; lastSeenAt: string };
 
 export interface ResolvePancakeExternalIdentityInput {
   pageId: string;
@@ -24,6 +25,7 @@ export interface PancakeExternalIdentityProjection {
   customerId: string;
   channel: string;
   media: Array<{ kind: AcquisitionExternalMediumKind; normalizedValue: string; firstSeenAt: string; lastSeenAt: string }>;
+  conversations: PancakeConversationProjection[];
   leadId: CanonicalId<"acquisition_lead"> | null;
   createdAt: string;
   lastSeenAt: string;
@@ -39,6 +41,8 @@ interface ExternalIdentityRow {
   last_seen_at: string;
   lead_id: string | null;
 }
+
+interface ExternalConversationRow { provider_conversation_id: string; web_url: string | null; first_seen_at: string; last_seen_at: string; }
 
 interface ExternalMediumRow {
   kind: AcquisitionExternalMediumKind;
@@ -96,6 +100,37 @@ export class PancakeExternalIdentityService {
     return Promise.all(rows.map((row) => this.get(parseCanonicalId<"acquisition_external_identity">(row.id))));
   }
 
+  async bindConversation(context: RequestContext, identityId: AcquisitionExternalIdentityId, input: { conversationId: string; webUrl?: string | null }): Promise<PancakeExternalIdentityProjection> {
+    const conversationId = boundedProviderConversationId(input.conversationId);
+    const webUrl = optionalPancakeWebUrl(input.webUrl);
+    const identity = await this.db.prepare("SELECT id FROM acquisition_external_identities WHERE id=?").bind(identityId).first<{ id: string }>();
+    if (!identity) externalIdentityNotFound();
+    const prior = await this.db.prepare("SELECT id,web_url FROM acquisition_external_identity_conversations WHERE external_identity_id=? AND provider_conversation_id=?")
+      .bind(identityId, conversationId).first<{ id: string; web_url: string | null }>();
+    const at = this.clock().toISOString();
+    if (!prior) {
+      const id = createCanonicalId<"acquisition_external_identity_conversation">(Date.parse(at));
+      const audit = createAuditEvent(context, "ACQUISITION_EXTERNAL_CONVERSATION_LINKED", "acquisition_external_identity", identityId, { conversationId, hasWebUrl: webUrl !== null }, undefined, at);
+      await new D1AtomicWriter(this.db).commit([
+        this.db.prepare("INSERT OR IGNORE INTO acquisition_external_identity_conversations(id,external_identity_id,provider_conversation_id,web_url,binding_event_id,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?)")
+          .bind(id, identityId, conversationId, webUrl, audit.id, at, at),
+        this.conditionalConversationAudit(audit, identityId, conversationId),
+      ]);
+    }
+    await this.db.prepare("UPDATE acquisition_external_identity_conversations SET last_seen_at=?,web_url=COALESCE(?,web_url) WHERE external_identity_id=? AND provider_conversation_id=?")
+      .bind(at, webUrl, identityId, conversationId).run();
+    return this.get(identityId);
+  }
+
+  private conditionalConversationAudit(event: ReturnType<typeof createAuditEvent>, identityId: AcquisitionExternalIdentityId, conversationId: string) {
+    return this.db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
+        SELECT 1 FROM acquisition_external_identity_conversations
+        WHERE external_identity_id=? AND provider_conversation_id=? AND binding_event_id=?
+      )`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,
+        event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,identityId,conversationId,event.id);
+  }
+
   async bindLead(context: RequestContext, identityId: AcquisitionExternalIdentityId, leadId: CanonicalId<"acquisition_lead">): Promise<PancakeExternalIdentityProjection> {
     const identity = await this.db.prepare("SELECT id FROM acquisition_external_identities WHERE id=?").bind(identityId).first<{ id: string }>();
     if (!identity) externalIdentityNotFound();
@@ -143,6 +178,9 @@ export class PancakeExternalIdentityService {
     const media = (await this.db.prepare(`SELECT kind,normalized_value,first_seen_at,last_seen_at
       FROM acquisition_external_identity_media WHERE external_identity_id=? ORDER BY kind,normalized_value`)
       .bind(row.id).all<ExternalMediumRow>()).results;
+    const conversations = (await this.db.prepare(`SELECT provider_conversation_id,web_url,first_seen_at,last_seen_at
+      FROM acquisition_external_identity_conversations WHERE external_identity_id=? ORDER BY last_seen_at DESC,id`)
+      .bind(row.id).all<ExternalConversationRow>()).results;
     return {
       id: parseCanonicalId<"acquisition_external_identity">(row.id),
       provider: row.provider,
@@ -150,6 +188,7 @@ export class PancakeExternalIdentityService {
       customerId: row.provider_customer_id,
       channel: row.channel,
       media: media.map((item) => ({ kind: item.kind, normalizedValue: item.normalized_value, firstSeenAt: item.first_seen_at, lastSeenAt: item.last_seen_at })),
+      conversations: conversations.map((item) => ({ conversationId: item.provider_conversation_id, webUrl: item.web_url, firstSeenAt: item.first_seen_at, lastSeenAt: item.last_seen_at })),
       leadId: row.lead_id ? parseCanonicalId<"acquisition_lead">(row.lead_id) : null,
       createdAt: row.created_at,
       lastSeenAt: row.last_seen_at,
@@ -159,6 +198,23 @@ export class PancakeExternalIdentityService {
 
 const IDENTITY_SELECT = `SELECT e.id,e.provider,e.provider_page_id,e.provider_customer_id,e.channel,e.created_at,e.last_seen_at,l.lead_id
   FROM acquisition_external_identities e LEFT JOIN acquisition_external_identity_leads l ON l.external_identity_id=e.id`;
+
+function boundedProviderConversationId(value: string): string {
+  const normalized = typeof value === "string" ? value.trim() : "";
+  if (!normalized || normalized.length > 200 || [...normalized].some((char) => { const code = char.charCodeAt(0); return code < 32 || code === 127; })) invalid("Pancake conversationId is invalid");
+  return normalized;
+}
+function optionalPancakeWebUrl(value: string | null | undefined): string | null {
+  if (value === undefined || value === null || !value.trim()) return null;
+  const raw = value.trim();
+  if (raw.length > 2048) invalid("Pancake conversation webUrl is invalid");
+  let parsed: URL;
+  try { parsed = new URL(raw); } catch { invalid("Pancake conversation webUrl is invalid"); }
+  const host = parsed.hostname.toLowerCase();
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || !(host === "pancake.vn" || host.endsWith(".pancake.vn") || host === "pages.fm" || host.endsWith(".pages.fm"))) invalid("Pancake conversation webUrl is invalid");
+  for (const key of parsed.searchParams.keys()) if (["access_token","page_access_token","token","auth","authorization"].includes(key.toLowerCase())) invalid("Pancake conversation webUrl must not contain credentials");
+  return parsed.toString();
+}
 
 function boundedProviderId(value: string, label: string): string {
   const normalized = typeof value === "string" ? value.trim() : "";

@@ -114,3 +114,17 @@ F0 is done when fresh migration, Core module, anonymous create-only transport, a
 ## Additive Pancake external identity foundation
 
 A later additive PLT-LEAD slice introduces Pancake external identity persistence without changing F0 anonymous phone intake. The canonical provider key is provider/page/customer/channel; PHONE and EMAIL are non-unique media for lookup/enrichment. The foundation may bind one external identity to one Lead and may bind multiple external identities to the same Lead. The first successful binding is immutable, race-safe, and writes one PII-minimized audit event; exact retries add no duplicate audit. It deliberately excludes conversation/deep-link persistence, inbound webhook ingestion, CRM follow-up expansion, and Parent/Student/Subscription conversion.
+
+
+
+## Additive implementation packet — Pancake conversation binding + deep link
+
+Authorized as a bounded successor to the Pancake external-identity foundation:
+1. add immutable external-identity conversation locators with optional vendor-provided HTTPS Pancake/pages.fm `webUrl`;
+2. never construct Pancake UI routes inside Core and never persist access/page tokens in links;
+3. add explicit append-only external-identity→Parent binding through application orchestration, validating an active Parent before commit;
+4. project conversations to BO Lead detail and to Student lifecycle only below Guardian→Parent;
+5. keep Team consumers backward-compatible when the new projection field is absent;
+6. retain webhook ingestion, conversation payload/content, CRM follow-up, and automatic conversion as non-goals.
+
+The packet is stacked on the reviewed Pancake external-identity candidate until that predecessor reaches main. It requires exact-head CI, one independent INDIE round, final Slice Test Contract receipt, and normal handoff gate before RC ownership.
