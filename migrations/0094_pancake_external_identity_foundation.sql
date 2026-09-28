@@ -30,6 +30,7 @@ CREATE INDEX idx_acquisition_external_identity_media_lookup
 CREATE TABLE acquisition_external_identity_leads (
   external_identity_id TEXT PRIMARY KEY NOT NULL REFERENCES acquisition_external_identities(id) ON DELETE RESTRICT,
   lead_id TEXT NOT NULL REFERENCES acquisition_leads(id) ON DELETE RESTRICT,
+  binding_event_id TEXT NOT NULL UNIQUE CHECK (length(binding_event_id)=36 AND lower(binding_event_id)=binding_event_id AND substr(binding_event_id,15,1)='7'),
   bound_at TEXT NOT NULL
 );
 

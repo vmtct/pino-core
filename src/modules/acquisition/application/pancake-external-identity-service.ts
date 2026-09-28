@@ -1,3 +1,5 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
@@ -94,7 +96,7 @@ export class PancakeExternalIdentityService {
     return Promise.all(rows.map((row) => this.get(parseCanonicalId<"acquisition_external_identity">(row.id))));
   }
 
-  async bindLead(identityId: AcquisitionExternalIdentityId, leadId: CanonicalId<"acquisition_lead">): Promise<PancakeExternalIdentityProjection> {
+  async bindLead(context: RequestContext, identityId: AcquisitionExternalIdentityId, leadId: CanonicalId<"acquisition_lead">): Promise<PancakeExternalIdentityProjection> {
     const identity = await this.db.prepare("SELECT id FROM acquisition_external_identities WHERE id=?").bind(identityId).first<{ id: string }>();
     if (!identity) externalIdentityNotFound();
     const lead = await this.db.prepare("SELECT id FROM acquisition_leads WHERE id=?").bind(leadId).first<{ id: string }>();
@@ -104,13 +106,29 @@ export class PancakeExternalIdentityService {
     if (existing && existing.lead_id !== leadId) externalIdentityConflict();
     if (!existing) {
       const at = this.clock().toISOString();
-      await this.db.prepare("INSERT OR IGNORE INTO acquisition_external_identity_leads(external_identity_id,lead_id,bound_at) VALUES(?,?,?)")
-        .bind(identityId, leadId, at).run();
+      const audit = createAuditEvent(context, "ACQUISITION_EXTERNAL_IDENTITY_LINKED", "acquisition_external_identity", identityId, { leadId }, undefined, at);
+      const statements = [
+        this.db.prepare("INSERT OR IGNORE INTO acquisition_external_identity_leads(external_identity_id,lead_id,binding_event_id,bound_at) VALUES(?,?,?,?)")
+          .bind(identityId, leadId, audit.id, at),
+        this.conditionalBindingAudit(audit, identityId, leadId),
+      ];
+      await new D1AtomicWriter(this.db).commit(statements);
       const committed = await this.db.prepare("SELECT lead_id FROM acquisition_external_identity_leads WHERE external_identity_id=?")
         .bind(identityId).first<{ lead_id: string }>();
       if (!committed || committed.lead_id !== leadId) externalIdentityConflict();
     }
     return this.get(identityId);
+  }
+
+  private conditionalBindingAudit(event: ReturnType<typeof createAuditEvent>, identityId: AcquisitionExternalIdentityId, leadId: CanonicalId<"acquisition_lead">) {
+    return this.db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
+        SELECT 1 FROM acquisition_external_identity_leads
+        WHERE external_identity_id=? AND lead_id=? AND binding_event_id=?
+      )`).bind(
+        event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,
+        event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,identityId,leadId,event.id,
+      );
   }
 
   private async getByKey(pageId: string, customerId: string, channel: string): Promise<PancakeExternalIdentityProjection> {

@@ -50,10 +50,19 @@ describe("PLT-LEAD Pancake-first external identity foundation", () => {
     const firstLead = await createLead();
     const secondLead = await createLead();
 
-    expect((await service.bindLead(identity.id, firstLead)).leadId).toBe(firstLead);
-    expect((await service.bindLead(identity.id, firstLead)).leadId).toBe(firstLead);
-    await expect(service.bindLead(identity.id, secondLead)).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    const context = createRequestContext("development");
+    const [left, right] = await Promise.all([
+      service.bindLead(context, identity.id, firstLead),
+      service.bindLead(context, identity.id, firstLead),
+    ]);
+    expect(left.leadId).toBe(firstLead);
+    expect(right.leadId).toBe(firstLead);
+    await expect(service.bindLead(context, identity.id, secondLead)).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
     expect(await countWhere("acquisition_external_identity_leads", "external_identity_id", identity.id)).toBe(1);
+    const audits = (await db.prepare("SELECT payload_json FROM audit_events WHERE action='ACQUISITION_EXTERNAL_IDENTITY_LINKED' AND subject_id=?").bind(identity.id).all<{ payload_json: string }>()).results;
+    expect(audits).toHaveLength(1);
+    expect(JSON.parse(audits[0]!.payload_json)).toEqual({ leadId: firstLead });
+    expect(audits[0]!.payload_json).not.toContain("page-bind");
   });
 
   it("allows one Lead to carry multiple Pancake identities across channels", async () => {
@@ -62,8 +71,9 @@ describe("PLT-LEAD Pancake-first external identity foundation", () => {
     const zalo = await service.resolve({ pageId: "page-house", customerId: `z-${crypto.randomUUID()}`, channel: "ZALO" });
     const facebook = await service.resolve({ pageId: "page-house", customerId: `fb-${crypto.randomUUID()}`, channel: "FACEBOOK" });
 
-    await service.bindLead(zalo.id, leadId);
-    await service.bindLead(facebook.id, leadId);
+    const context = createRequestContext("development");
+    await service.bindLead(context, zalo.id, leadId);
+    await service.bindLead(context, facebook.id, leadId);
     expect((await service.get(zalo.id)).leadId).toBe(leadId);
     expect((await service.get(facebook.id)).leadId).toBe(leadId);
     expect(await countWhere("acquisition_external_identity_leads", "lead_id", leadId)).toBe(2);
