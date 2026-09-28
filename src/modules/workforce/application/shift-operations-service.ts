@@ -375,8 +375,8 @@ export class WorkforceShiftOperationsService {
       .bind(assignmentId).all<ShiftRoleCancelRow>()).results;
     for (const role of activeRoles) {
       if (role.role_type !== "TEACHER") continue;
-      const owner = await this.db.prepare(`SELECT staff_member_id FROM session_learning_owners WHERE session_id=?`).bind(role.target_id).first<{ staff_member_id:string }>();
-      if (owner?.staff_member_id === current.staffMemberId) {
+      const owner = await this.db.prepare(`SELECT o.staff_member_id,s.status session_status FROM session_learning_owners o JOIN sessions s ON s.id=o.session_id WHERE o.session_id=?`).bind(role.target_id).first<{ staff_member_id:string; session_status:string }>();
+      if (owner?.staff_member_id === current.staffMemberId && owner.session_status !== "CANCELLED") {
         conflict("Hand off the Session Learning Owner before cancelling this ShiftAssignment");
       }
     }

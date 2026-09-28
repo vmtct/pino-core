@@ -92,8 +92,10 @@ BEGIN
     SELECT 1
     FROM workforce_shift_assignments a
     JOIN session_learning_owners o ON o.session_id=OLD.target_id
+    JOIN sessions s ON s.id=OLD.target_id
     WHERE a.id=OLD.shift_assignment_id
       AND o.staff_member_id=a.staff_member_id
+      AND s.status<>'CANCELLED'
   );
 END;
 
@@ -106,10 +108,12 @@ BEGIN
     SELECT 1
     FROM workforce_shift_role_assignments r
     JOIN session_learning_owners o ON o.session_id=r.target_id
+    JOIN sessions s ON s.id=r.target_id
     WHERE r.shift_assignment_id=OLD.id
       AND r.status='ACTIVE'
       AND r.role_type='TEACHER'
       AND o.staff_member_id=OLD.staff_member_id
+      AND s.status<>'CANCELLED'
   );
 END;
 
@@ -124,6 +128,11 @@ BEGIN
     WHERE NOT EXISTS (
       SELECT 1
       FROM session_learning_owners o
+      JOIN command_receipts r
+        ON r.command_scope='participation.session_learning_owner.assign'
+       AND r.subject_id=o.session_id
+       AND r.idempotency_key_hash=json_extract(assertion.value,'$.commandIdempotencyKeyHash')
+       AND r.request_fingerprint=json_extract(assertion.value,'$.requestFingerprint')
       WHERE o.session_id=json_extract(assertion.value,'$.sessionId')
         AND o.staff_member_id=json_extract(assertion.value,'$.staffMemberId')
         AND o.version=json_extract(assertion.value,'$.version')

@@ -9,6 +9,7 @@ import { ensureInitialCenter } from "../src/modules/center/application/bootstrap
 import { CenterService } from "../src/modules/center/application/center-service";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { OperatingCycleService } from "../src/modules/operating-cycle/application/operating-cycle-service";
+import { SessionService } from "../src/modules/delivery/application/session-service";
 import { SessionLearningOwnerService } from "../src/modules/participation/application/session-learning-owner-service";
 import { D1OperatingCycleRepository } from "../src/modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -17,6 +18,8 @@ import { executeWorkforcePlanningAsPrincipal } from "../src/transport/workforce/
 const db = env.DB;
 let principal: AccessPrincipal;
 let scopedPrincipal: AccessPrincipal;
+let pathOwnerPrincipal: AccessPrincipal;
+let runningClassOwnerPrincipal: AccessPrincipal;
 let centerId: CanonicalId<"center">;
 let termWeekId: CanonicalId<"term-week">;
 let templateId: CanonicalId<"shift_template">;
@@ -25,6 +28,7 @@ let availableSubmissionId: CanonicalId<"availability_submission">;
 let draftStaffId: CanonicalId<"staff_member">;
 let teachingSessionId: CanonicalId<"session">;
 let teachingPathId: CanonicalId<"path_program">;
+let teachingRunningClassId: CanonicalId<"running_class">;
 
 describe("private Workforce weekly planning transport", () => {
   beforeAll(async () => {
@@ -85,15 +89,35 @@ describe("private Workforce weekly planning transport", () => {
     await insertAvailability(draftStaffId, "DRAFT", "2026-10-07");
 
     const spaceId = createCanonicalId<"learning_space">();
-    const runningClassId = createCanonicalId<"running_class">();
+    teachingRunningClassId = createCanonicalId<"running_class">();
     teachingPathId = createCanonicalId<"path_program">();
     teachingSessionId = createCanonicalId<"session">();
     await db.batch([
       db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)`).bind(teachingPathId, `wsra-${teachingPathId.slice(-6)}`, "WSRA Piano", at, at),
       db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,'WSRA Room',6,8,'ACTIVE',1,?,?)`).bind(spaceId, centerId, `room-${spaceId.slice(-6)}`, at, at),
-      db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,2,'18:00','19:30','FIXED_COHORT',90,6,8,'ACTIVE',1,?,?)`).bind(runningClassId, centerId, teachingPathId, spaceId, "Piano Cổ điển A", at, at),
-      db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,'2026-10-06','2026-10-06T18:00','2026-10-06T19:30','2026-10-06T11:00:00.000Z','2026-10-06T12:30:00.000Z','Asia/Ho_Chi_Minh','FIXED_COHORT',1,'WSRA_TEST_V1','[]',6,8,6,8,'SCHEDULED',1,?,?,?)`).bind(teachingSessionId, centerId, teachingPathId, spaceId, runningClassId, principal.userId, at, at),
+      db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,2,'18:00','19:30','FIXED_COHORT',90,6,8,'ACTIVE',1,?,?)`).bind(teachingRunningClassId, centerId, teachingPathId, spaceId, "Piano Cổ điển A", at, at),
+      db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,'2026-10-06','2026-10-06T18:00','2026-10-06T19:30','2026-10-06T11:00:00.000Z','2026-10-06T12:30:00.000Z','Asia/Ho_Chi_Minh','FIXED_COHORT',1,'WSRA_TEST_V1','[]',6,8,6,8,'SCHEDULED',1,?,?,?)`).bind(teachingSessionId, centerId, teachingPathId, spaceId, teachingRunningClassId, principal.userId, at, at),
     ]);
+
+    const createScopedOwnerPrincipal = async (label:string, scopeType:"PATH"|"RUNNING_CLASS", scopeId:CanonicalId) => {
+      const userId=createCanonicalId<"access_user">();
+      await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId,at,at).run();
+      const managerRole=await access.createRole(context, founderPrincipal, {
+        roleKey:`wsra-manager-${label}-${userId.slice(-6)}`,
+        displayName:`WSRA ${label} manager`,
+        permissionKeys:["team.bo.access","workforce.plan.view","workforce.assignment.assign"],
+      });
+      const ownerRole=await access.createRole(context, founderPrincipal, {
+        roleKey:`wsra-owner-${label}-${userId.slice(-6)}`,
+        displayName:`WSRA ${label} owner`,
+        permissionKeys:["session.learning_owner.manage"],
+      });
+      await access.assignRole(context, founderPrincipal, {userId,roleId:managerRole,scopeType:"CENTER",scopeId:centerId});
+      await access.assignRole(context, founderPrincipal, {userId,roleId:ownerRole,scopeType,scopeId});
+      return {userId,staffMemberId:null,externalProvider:"local_password" as const,externalSubject:`local-password:${userId}`,email:`wsra-${label}-${userId.slice(-6)}@pino.invalid`};
+    };
+    pathOwnerPrincipal=await createScopedOwnerPrincipal("path","PATH",teachingPathId);
+    runningClassOwnerPrincipal=await createScopedOwnerPrincipal("rc","RUNNING_CLASS",teachingRunningClassId);
   });
 
   it("returns the bounded weekly projection and excludes DRAFT availability/PII", async () => {
@@ -129,6 +153,22 @@ describe("private Workforce weekly planning transport", () => {
     expect(data.centers).toEqual([expect.objectContaining({ id: centerId, canManageShiftTemplates: false, canEditPlanning: false })]);
     expect(data.terms.some((item) => item.centerId === centerId)).toBe(true);
     expect(data.termWeeks.some((item) => item.id === termWeekId)).toBe(true);
+  });
+
+  it("resolves Learning Owner permission from canonical PATH and RUNNING_CLASS Session context", async () => {
+    for (const actor of [pathOwnerPrincipal, runningClassOwnerPrincipal]) {
+      const response = await executeWorkforcePlanningAsPrincipal(env, {
+        method: "GET",
+        path: "weekly",
+        body: { centerId, termWeekId },
+      }, actor);
+      expect(response.status).toBe(200);
+      const data = (response.body as { data: { sessions: Array<{ id:string; canAssignLearningOwner:boolean }> } }).data;
+      expect(data.sessions.find((session) => session.id === teachingSessionId)).toMatchObject({
+        id: teachingSessionId,
+        canAssignLearningOwner: true,
+      });
+    }
   });
 
   it("JCS04 exposes audited operator void and excludes voided availability from active planning", async () => {
@@ -376,6 +416,71 @@ describe("private Workforce weekly planning transport", () => {
     expect(Number(afterAssignment?.count ?? 0)).toBe(0);
     expect(Number(afterRoles?.count ?? 0)).toBe(0);
     expect(owner).toEqual(expect.objectContaining({ staffMemberId: draftStaffId, version: 2 }));
+  });
+
+  it("binds the operational plan owner assertion to the exact owner command receipt", async () => {
+    const owner = await new SessionLearningOwnerService(db).get(teachingSessionId);
+    expect(owner).toMatchObject({ staffMemberId: draftStaffId, version: 2 });
+    const planKey="c".repeat(64), planFingerprint="d".repeat(64);
+    const resultJson=JSON.stringify({
+      assignmentId:createCanonicalId<"shift_assignment">(),
+      ownerAssertions:[{
+        sessionId:teachingSessionId,
+        staffMemberId:draftStaffId,
+        version:2,
+        commandIdempotencyKeyHash:"e".repeat(64),
+        requestFingerprint:"f".repeat(64),
+      }],
+    });
+    await expect(db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`)
+      .bind(createCanonicalId<"command_receipt">(),"workforce.operational_shift.plan",planKey,planFingerprint,createCanonicalId<"shift_assignment">(),resultJson,"2026-10-06T12:30:00.000Z").run())
+      .rejects.toThrow(/WORKFORCE_SHIFT_OWNER_RECONCILIATION_FAILED/);
+  });
+
+  it("keeps cancelled Session ownership visible and allows governed shift cleanup", async () => {
+    const planned = await executeWorkforcePlanningAsPrincipal(env, {
+      method:"POST",
+      path:"operational-assignment",
+      idempotencyKey:`wsra-cancelled-session-${createCanonicalId()}`,
+      body:{
+        staffMemberId:draftStaffId,
+        centerId,
+        workDate:"2026-10-06",
+        shiftTemplateId:templateId,
+        termWeekId,
+        roles:[{
+          roleType:"TEACHER",
+          sessionId:teachingSessionId,
+          makeLearningOwner:true,
+          expectedLearningOwnerVersion:2,
+        }],
+      },
+    }, principal);
+    expect(planned.status).toBe(201);
+    const assignmentId=(planned.body as {data:{assignment:{id:CanonicalId<"shift_assignment">}}}).data.assignment.id;
+
+    const sessions=new SessionService(db);
+    const cancelledSession=await sessions.cancel(createRequestContext("development"),teachingSessionId,{
+      expectedVersion:1,
+      cancelledByUserId:principal.userId,
+      reason:"WSRA cancelled Session cleanup proof",
+    });
+    expect(cancelledSession.status).toBe("CANCELLED");
+
+    const weekly=await executeWorkforcePlanningAsPrincipal(env,{method:"GET",path:"weekly",body:{centerId,termWeekId}},principal);
+    expect(weekly.status).toBe(200);
+    const projected=(weekly.body as {data:{sessions:Array<{id:string;status:string;learningOwner:{staffMemberId:string}|null}>}}).data.sessions.find((session)=>session.id===teachingSessionId);
+    expect(projected).toMatchObject({id:teachingSessionId,status:"CANCELLED",learningOwner:{staffMemberId:draftStaffId}});
+
+    const cancelledShift=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",
+      path:"assignment/cancel",
+      idempotencyKey:`wsra-cancel-after-session-${createCanonicalId()}`,
+      body:{assignmentId,reason:"Cancelled Session releases Teacher responsibility"},
+    },principal);
+    expect(cancelledShift.status).toBe(200);
+    const activeRoles=await db.prepare(`SELECT count(*) count FROM workforce_shift_role_assignments WHERE shift_assignment_id=? AND status='ACTIVE'`).bind(assignmentId).first<{count:number}>();
+    expect(Number(activeRoles?.count??0)).toBe(0);
   });
 
   it("requires Idempotency-Key for every assignment mutation", async () => {

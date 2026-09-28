@@ -73,7 +73,7 @@ export class WorkforceOperationalShiftPlanningService {
     const rows = await this.db.prepare(`SELECT s.id,s.center_id,s.path_program_id,s.running_class_id,rc.operational_name,
       s.local_date,s.scheduled_starts_local,s.scheduled_ends_local,s.status
       FROM sessions s LEFT JOIN running_classes rc ON rc.id=s.running_class_id
-      WHERE s.center_id=? AND s.local_date BETWEEN ? AND ? AND s.status<>'CANCELLED'
+      WHERE s.center_id=? AND s.local_date BETWEEN ? AND ?
       ORDER BY s.local_date,s.scheduled_starts_local,s.id`).bind(centerId,startDate,endDate).all<SessionRow>();
     return Promise.all(rows.results.map(async row => ({
       id:parseCanonicalId<"session">(row.id),
@@ -85,7 +85,7 @@ export class WorkforceOperationalShiftPlanningService {
       scheduledEndsLocal:row.scheduled_ends_local,
       status:row.status,
       learningOwner:await this.owners.get(parseCanonicalId<"session">(row.id)),
-      canAssignLearningOwner:await this.canAssignLearningOwner(principal,centerId,row.path_program_id),
+      canAssignLearningOwner:row.status!=="CANCELLED"&&await this.canAssignLearningOwner(principal,row),
     })));
   }
 
@@ -116,24 +116,32 @@ export class WorkforceOperationalShiftPlanningService {
     const assignmentId=createCanonicalId<"shift_assignment">(this.clock().valueOf());
     const at=this.clock().toISOString();
     const roleRecords=roles.map((role,index)=>roleRecord(assignmentId,input,role,principal.userId,at,index));
-    const ownerPreparations=[];
+    const ownerPreparations:Array<{
+      owner:SessionLearningOwner;
+      statements:D1PreparedStatement[];
+      commandIdempotencyKeyHash:string;
+      requestFingerprint:string;
+    }>=[];
     for(const role of roles){
       if(role.roleType!=="TEACHER"||!role.makeLearningOwner)continue;
+      const commandIdempotencyKeyHash=await sha256(`${input.idempotencyKeyHash}:owner:${role.sessionId}`);
+      const requestFingerprint=await sha256(JSON.stringify({
+        assignmentId,sessionId:role.sessionId,staffMemberId:input.staffMemberId,
+        expectedVersion:role.expectedLearningOwnerVersion??null,reason:role.learningOwnerHandoffReason??null,
+      }));
       const preparation=await this.owners.prepareAssign(context,role.sessionId,{
         staffMemberId:input.staffMemberId,
         actorUserId:principal.userId,
         ...(role.expectedLearningOwnerVersion===undefined?{}:{expectedVersion:role.expectedLearningOwnerVersion}),
         reason:role.learningOwnerHandoffReason??null,
-        idempotencyKeyHash:await sha256(`${input.idempotencyKeyHash}:owner:${role.sessionId}`),
-        requestFingerprint:await sha256(JSON.stringify({
-          assignmentId,sessionId:role.sessionId,staffMemberId:input.staffMemberId,
-          expectedVersion:role.expectedLearningOwnerVersion??null,reason:role.learningOwnerHandoffReason??null,
-        })),
+        idempotencyKeyHash:commandIdempotencyKeyHash,
+        requestFingerprint,
       });
-      ownerPreparations.push(preparation);
+      ownerPreparations.push({...preparation,commandIdempotencyKeyHash,requestFingerprint});
     }
-    const ownerAssertions=ownerPreparations.map(({owner})=>({
+    const ownerAssertions=ownerPreparations.map(({owner,commandIdempotencyKeyHash,requestFingerprint})=>({
       sessionId:owner.sessionId,staffMemberId:owner.staffMemberId,version:owner.version,
+      commandIdempotencyKeyHash,requestFingerprint,
     }));
     const statements=[
       ...prepareCanonicalAssignmentCreate(this.db,context,principal,assignmentId,input,at),
@@ -183,7 +191,7 @@ export class WorkforceOperationalShiftPlanningService {
       const start=row.scheduled_starts_local.slice(11,16),end=row.scheduled_ends_local.slice(11,16);
       if(start<template.start_local_time||end>template.end_local_time)conflict("Teacher Session must be fully contained by the selected ShiftTemplate");
       if(role.makeLearningOwner){
-        await this.authorizer.authorize(principal,"session.learning_owner.manage",{centerId:input.centerId,pathProgramId:parseCanonicalId<"path_program">(row.path_program_id)} as AccessResourceContext);
+        await this.authorizer.authorize(principal,"session.learning_owner.manage",sessionAccessResource(row));
       }
       result.set(role.sessionId,row);
     }
@@ -215,9 +223,9 @@ export class WorkforceOperationalShiftPlanningService {
     const owners=await Promise.all(roles.flatMap(role=>role.roleType==="TEACHER"&&role.makeLearningOwner?[this.owners.get(role.sessionId)]:[]));
     return owners.filter((owner):owner is SessionLearningOwner=>owner!==null);
   }
-  private async canAssignLearningOwner(principal:AccessPrincipal,centerId:CenterId,pathProgramId:string):Promise<boolean>{
+  private async canAssignLearningOwner(principal:AccessPrincipal,row:SessionRow):Promise<boolean>{
     try{
-      await this.authorizer.authorize(principal,"session.learning_owner.manage",{centerId,pathProgramId:parseCanonicalId<"path_program">(pathProgramId)} as AccessResourceContext);
+      await this.authorizer.authorize(principal,"session.learning_owner.manage",sessionAccessResource(row));
       return true;
     }catch(error){
       if(error instanceof DomainError&&error.httpStatus===403)return false;
@@ -225,6 +233,14 @@ export class WorkforceOperationalShiftPlanningService {
     }
   }
   private async requireBo(principal:AccessPrincipal,permission:string,centerId:CenterId){const resource={centerId};await this.authorizer.authorizeSurface(principal,"BO",resource);await this.authorizer.authorize(principal,permission,resource);}
+}
+
+function sessionAccessResource(row:SessionRow):AccessResourceContext{
+  return{
+    centerId:parseCanonicalId<"center">(row.center_id),
+    pathId:parseCanonicalId<"path_program">(row.path_program_id),
+    ...(row.running_class_id?{runningClassId:parseCanonicalId<"running_class">(row.running_class_id)}:{}),
+  };
 }
 
 function normalizeRoles(input:OperationalRolePlan[]):OperationalRolePlan[]{
