@@ -57,11 +57,47 @@ describe("BO Student Intake", () => {
     expect(second.guardianRelationshipId).not.toBe(first.guardianRelationshipId);
   });
 
+  it("explicitly links a new Student to a selected existing Parent without requiring contact re-entry", async () => {
+    const first = await intake({ idempotencyKeyHash: "e7".repeat(32), requestFingerprint: "e8".repeat(32), contactType: "EMAIL", contactValue: "selected.parent@example.com" });
+    const linked = await service.create(context(), {
+      idempotencyKeyHash: "e9".repeat(32),
+      requestFingerprint: "ea".repeat(32),
+      displayName: "Sibling Via Picker",
+      birthYear: 2020,
+      birthMonth: 3,
+      birthDay: 7,
+      birthPrecision: "FULL_DATE",
+      existingParentUserId: first.parentUserId,
+      relationshipType: "PARENT",
+      effectiveFrom: "2026-09-22T12:30:00.000Z",
+    });
+    expect(linked).toMatchObject({ parentUserId: first.parentUserId, parentReused: true, createdContactIdentifierId: null });
+    expect(await db.prepare(`SELECT parent_user_id,status FROM guardian_relationships WHERE id=?`).bind(linked.guardianRelationshipId).first()).toMatchObject({ parent_user_id: first.parentUserId, status: "ACTIVE" });
+    expect(Number((await db.prepare(`SELECT count(*) count FROM parent_contact_identifiers WHERE parent_user_id=? AND retired_at IS NULL`).bind(first.parentUserId).first<{count:number}>())?.count ?? 0)).toBe(1);
+  });
+
+  it("fails closed when an explicitly selected Parent is inactive", async () => {
+    const first = await intake({ idempotencyKeyHash: "eb".repeat(32), requestFingerprint: "ec".repeat(32), contactType: "EMAIL", contactValue: "inactive.selected@example.com" });
+    await db.prepare(`UPDATE parent_users SET status='ARCHIVED',updated_at=?,version=version+1 WHERE id=?`).bind(clock().toISOString(), first.parentUserId).run();
+    await expect(service.create(context(), {
+      idempotencyKeyHash: "ed".repeat(32),
+      requestFingerprint: "ee".repeat(32),
+      displayName: "Blocked Sibling",
+      birthYear: 2020,
+      birthMonth: 4,
+      birthDay: 8,
+      birthPrecision: "FULL_DATE",
+      existingParentUserId: first.parentUserId,
+      relationshipType: "PARENT",
+      effectiveFrom: "2026-09-22T12:30:00.000Z",
+    })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+  });
+
   it("replays the same idempotency request and rejects changed material input", async () => {
-    const first = await intake({ idempotencyKeyHash: "1".repeat(64), requestFingerprint: "2".repeat(64), contactValue: "replay@example.com", contactType: "EMAIL" });
-    const replay = await intake({ idempotencyKeyHash: "1".repeat(64), requestFingerprint: "2".repeat(64), contactValue: "replay@example.com", contactType: "EMAIL" });
+    const first = await intake({ idempotencyKeyHash: "f1".repeat(32), requestFingerprint: "f2".repeat(32), contactValue: "replay@example.com", contactType: "EMAIL" });
+    const replay = await intake({ idempotencyKeyHash: "f1".repeat(32), requestFingerprint: "f2".repeat(32), contactValue: "replay@example.com", contactType: "EMAIL" });
     expect(replay).toEqual(first);
-    await expect(intake({ idempotencyKeyHash: "1".repeat(64), requestFingerprint: "3".repeat(64), displayName: "Changed", contactValue: "replay@example.com", contactType: "EMAIL" })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
+    await expect(intake({ idempotencyKeyHash: "f1".repeat(32), requestFingerprint: "f3".repeat(32), displayName: "Changed", contactValue: "replay@example.com", contactType: "EMAIL" })).rejects.toMatchObject({ code: "PLATFORM_CONFLICT" });
   });
 
 
