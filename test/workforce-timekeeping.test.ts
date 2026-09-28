@@ -98,6 +98,24 @@ describe("Workforce timekeeping", () => {
     });
   });
 
+  it("fails atomically when the last teaching Session is cancelled after eligibility resolution", async () => {
+    await db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason='test cleanup',cancellation_mutation_id=?,updated_at=? WHERE staff_member_id=? AND work_date='2026-08-22' AND status='ACTIVE'`).bind(userId,now.toISOString(),createCanonicalId<"workforce_mutation">(),now.toISOString(),staffId).run();
+    const { assignmentId, sessionId } = await insertTeachingTimeAssignment();
+    let cancelled = false;
+    const racingPolicy: TimekeepingPolicyGate = { decide: async (input) => {
+      policyCalls.push(input);
+      if (!cancelled) {
+        cancelled = true;
+        await new SessionService(db).cancel(context(), sessionId, { expectedVersion: 1, cancelledByUserId: userId, reason: "Cancelled during check-in" });
+      }
+      return { allowed: true };
+    } };
+    const racing = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, racingPolicy, () => now, new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters));
+    await expect(racing.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CONFLICT" });
+    const persisted = await db.prepare(`SELECT COUNT(*) count FROM workforce_timekeeping_sessions WHERE assignment_id=?`).bind(assignmentId).first<{ count:number }>();
+    expect(persisted?.count).toBe(0);
+  });
+
   it("converges legacy no-key check-in/out retries by canonical session state", async () => {
     const assignmentId = await activeAssignment();
     const firstIn = await service.checkInSelf(context(), principal, centerId, assignmentId, undefined, true);

@@ -105,12 +105,13 @@ export class WorkforceTimekeepingService {
     const presence = await this.presence?.planCheckIn(context, { sessionId: id, staffMemberId: staffId, centerId, occurredAt: now, committedAt: now }) ?? [];
     const receipt = replay ? [timekeepingReceipt(this.db, "workforce.timekeeping.check-in", replay, id, now)] : [];
     try {
-      await new D1AtomicWriter(this.db).commit([
-        this.db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)`).bind(id, staffId, centerId, assignment.id, workDate, now, now, now),
+      const results = await new D1AtomicWriter(this.db).commit([
+        prepareCheckInInsert(this.db, { id, staffId, centerId, assignmentId: assignment.id, workDate, now, timeBasis: assignment.timeBasis }),
         new AuditRepository(this.db).prepareAppend(event),
         ...presence,
         ...receipt,
       ]);
+      if (Number(results[0]?.meta.changes ?? 0) !== 1) conflict("Shift has no active teaching window; Manager reconciliation is required");
     } catch (cause) {
       if (replay) { const raced = await this.replaySession("workforce.timekeeping.check-in", replay, staffId); if (raced) return raced; }
       mapWriteError(cause);
@@ -248,6 +249,11 @@ export class WorkforceTimekeepingService {
 
 function mapSession(row: SessionRow): TimekeepingSession { return { id: parseCanonicalId<"timekeeping_session">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), assignmentId: row.assignment_id ? parseCanonicalId<"shift_assignment">(row.assignment_id) : null, workDate: row.work_date, status: row.status, checkInAt: row.check_in_at, checkOutAt: row.check_out_at, createdAt: row.created_at, updatedAt: row.updated_at }; }
 function mapAssignment(row: AssignmentRow): StaffShiftAssignment { return { id: parseCanonicalId<"shift_assignment">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), workDate: row.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(row.shift_template_id), timeBasis: row.time_basis ?? "SHIFT_TEMPLATE", termWeekId: row.term_week_id ? parseCanonicalId<"term-week">(row.term_week_id) : null, status: row.status, assignedByUserId: parseCanonicalId<"access_user">(row.assigned_by_user_id), assignedAt: row.assigned_at, cancelledByUserId: row.cancelled_by_user_id ? parseCanonicalId<"access_user">(row.cancelled_by_user_id) : null, cancelledAt: row.cancelled_at, cancellationReason: row.cancellation_reason, replacesAssignmentId: row.replaces_assignment_id ? parseCanonicalId<"shift_assignment">(row.replaces_assignment_id) : null, createdAt: row.created_at, updatedAt: row.updated_at }; }
+function prepareCheckInInsert(db: D1Database, input: { id: TimekeepingSessionId; staffId: CanonicalId<"staff_member">; centerId: CenterId; assignmentId: ShiftAssignmentId; workDate: string; now: string; timeBasis: "SHIFT_TEMPLATE" | "TEACHING_SESSIONS" }): D1PreparedStatement {
+  if (input.timeBasis === "SHIFT_TEMPLATE") return db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,?,?,'OPEN',?,NULL,NULL,?,?)`).bind(input.id,input.staffId,input.centerId,input.assignmentId,input.workDate,input.now,input.now,input.now);
+  return db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) SELECT ?,?,?,?,?,'OPEN',?,NULL,NULL,?,? WHERE EXISTS (SELECT 1 FROM workforce_shift_role_assignments r JOIN sessions s ON s.id=r.target_id WHERE r.shift_assignment_id=? AND r.role_type='TEACHER' AND r.target_type='SESSION' AND r.status='ACTIVE' AND s.status='SCHEDULED')`).bind(input.id,input.staffId,input.centerId,input.assignmentId,input.workDate,input.now,input.now,input.now,input.assignmentId);
+}
+
 function prepareConditionalAudit(db: D1Database, event: ReturnType<typeof createAuditEvent>, predicate: string, args: unknown[]): D1PreparedStatement { return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,...args); }
 function requireStaff(principal: AccessPrincipal): CanonicalId<"staff_member"> { if (!principal.staffMemberId) forbidden("An active linked StaffMember is required"); return principal.staffMemberId; }
 function mapWriteError(cause: unknown): never { const message = String(cause); if (message.includes("idx_workforce_timekeeping_one_open") || message.includes("UNIQUE constraint failed: workforce_timekeeping_sessions.staff_member_id")) conflict("StaffMember already has an open TimekeepingSession"); if (message.includes("WORKFORCE_TIMEKEEPING_ASSIGNMENT_INVALID")) assignmentInvalid(); throw cause; }
