@@ -64,6 +64,7 @@ async function executeBoWithPrincipal(
       if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
       else await access.authorizeSurfaceEntry(principal, "BO");
 
+      const entitlement = await access.getEntitlementProjection(principal, {});
       return {
         status: 200,
         body: {
@@ -73,6 +74,7 @@ async function executeBoWithPrincipal(
             staffMemberId: principal.staffMemberId,
             surface: "BO",
             entitled: true,
+            permissionKeys: entitlement.permissionKeys,
           },
         },
         requestId: context.requestId,
