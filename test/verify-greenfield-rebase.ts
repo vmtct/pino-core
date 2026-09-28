@@ -35,11 +35,7 @@ verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
 verifyTermWeekWorkforceContainmentGuard();
-<<<<<<< HEAD
-console.log("Verified fresh 0001..0095 including Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
-=======
-console.log("Verified fresh 0001..0096 including Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
->>>>>>> a7a079c9 (feat(workforce): use teaching sessions as work time basis)
+console.log("Verified fresh 0001..0096 including Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
 
 
 function verifyTermWeekWorkforceContainmentGuard() {

@@ -506,6 +506,19 @@ describe("private Workforce weekly planning transport", () => {
     const assignmentId=(planned.body as {data:{assignment:{id:CanonicalId<"shift_assignment">}}}).data.assignment.id;
 
     const sessions=new SessionService(db);
+    const survivingSession=await sessions.createStandalone(createRequestContext("development"),{
+      centerId,
+      pathProgramId:teachingPathId,
+      localDate:"2026-10-06",
+      windowStartsLocal:"19:45",
+      windowEndsLocal:"20:30",
+      createdByUserId:principal.userId,
+    });
+    const roleAt="2026-10-06T12:15:00.000Z";
+    await db.prepare(`INSERT INTO workforce_shift_role_assignments(id,shift_assignment_id,role_type,target_type,target_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at)
+      VALUES(?,?,'TEACHER','SESSION',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`)
+      .bind(createCanonicalId<"shift_role_assignment">(),teachingTimeAssignmentId,survivingSession.id,principal.userId,roleAt,roleAt,roleAt).run();
+
     const cancelledSession=await sessions.cancel(createRequestContext("development"),teachingSessionId,{
       expectedVersion:1,
       cancelledByUserId:principal.userId,
@@ -524,7 +537,12 @@ describe("private Workforce weekly planning transport", () => {
     expect(weeklyData.assignments.find((item)=>item.id===teachingTimeAssignmentId)?.effectiveWork).toEqual({
       assignmentId:teachingTimeAssignmentId,
       timeBasis:"TEACHING_SESSIONS",
-      windows:[],
+      windows:[{
+        startsLocal:"2026-10-06T19:45",
+        endsLocal:"2026-10-06T20:30",
+        sourceType:"SESSION",
+        sourceIds:[survivingSession.id],
+      }],
       reconciliationRequired:true,
     });
 

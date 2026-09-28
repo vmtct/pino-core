@@ -9,7 +9,7 @@ import { CenterTimeContextAdapter } from "../src/modules/workforce/application/c
 import { CenterNetworkCenterAdapter } from "../src/modules/workforce/application/center-network-center-adapter";
 import type { WorkforceShiftAuthorizer } from "../src/modules/workforce/application/shift-operations-service";
 import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
-import { WorkforceTimekeepingService, type TimekeepingPolicyGate } from "../src/modules/workforce/application/timekeeping-service";
+import { WorkforceTimekeepingService, type TimekeepingPolicyGate, type TimekeepingPresenceBridge } from "../src/modules/workforce/application/timekeeping-service";
 import { CenterNetworkPresenceService } from "../src/modules/workforce/application/center-network-presence-service";
 import { SessionService } from "../src/modules/delivery/application/session-service";
 import { D1CenterNetworkAnchorRepository } from "../src/modules/workforce/infrastructure/d1/center-network-anchor-repository";
@@ -94,13 +94,21 @@ describe("Workforce timekeeping", () => {
     });
     await expect(service.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toMatchObject({
       code: "WORKFORCE_TIMEKEEPING_CONFLICT",
-      message: "Shift has no active teaching window; Manager reconciliation is required",
+      message: "Shift has unresolved teaching Session changes; Manager reconciliation is required",
     });
   });
 
   it("fails atomically when the last teaching Session is cancelled after eligibility resolution", async () => {
     await db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason='test cleanup',cancellation_mutation_id=?,updated_at=? WHERE staff_member_id=? AND work_date='2026-08-22' AND status='ACTIVE'`).bind(userId,now.toISOString(),createCanonicalId<"workforce_mutation">(),now.toISOString(),staffId).run();
     const { assignmentId, sessionId } = await insertTeachingTimeAssignment();
+    await db.prepare(`CREATE TABLE IF NOT EXISTS wftb_presence_probe(id TEXT PRIMARY KEY)`).run();
+    await db.prepare(`DELETE FROM wftb_presence_probe`).run();
+    const beforeAudit = await db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE action='WORKFORCE_TIMEKEEPING_CHECKED_IN'`).first<{count:number}>();
+    const replay = { idempotencyKeyHash:"a".repeat(64), requestFingerprint:"b".repeat(64) };
+    const presence:TimekeepingPresenceBridge = {
+      planCheckIn: () => Promise.resolve([db.prepare(`INSERT INTO wftb_presence_probe(id) VALUES(?)`).bind(createCanonicalId())]),
+      planCheckOut: () => Promise.resolve([]),
+    };
     let cancelled = false;
     const racingPolicy: TimekeepingPolicyGate = { decide: async (input) => {
       policyCalls.push(input);
@@ -110,10 +118,18 @@ describe("Workforce timekeeping", () => {
       }
       return { allowed: true };
     } };
-    const racing = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, racingPolicy, () => now, new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters));
-    await expect(racing.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CONFLICT" });
-    const persisted = await db.prepare(`SELECT COUNT(*) count FROM workforce_timekeeping_sessions WHERE assignment_id=?`).bind(assignmentId).first<{ count:number }>();
+    const racing = new WorkforceTimekeepingService(db, authorizer, new StaffMemberService(db), centerTime, racingPolicy, () => now, new CenterNetworkPresenceService(new D1CenterNetworkAnchorRepository(db), centerNetworkCenters), presence);
+    await expect(racing.checkInSelf(context(), principal, centerId, assignmentId, replay)).rejects.toMatchObject({ code: "WORKFORCE_TIMEKEEPING_CONFLICT" });
+    const [persisted,afterAudit,receipt,probe] = await Promise.all([
+      db.prepare(`SELECT COUNT(*) count FROM workforce_timekeeping_sessions WHERE assignment_id=?`).bind(assignmentId).first<{count:number}>(),
+      db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE action='WORKFORCE_TIMEKEEPING_CHECKED_IN'`).first<{count:number}>(),
+      db.prepare(`SELECT COUNT(*) count FROM command_receipts WHERE command_scope='workforce.timekeeping.check-in' AND idempotency_key_hash=?`).bind(replay.idempotencyKeyHash).first<{count:number}>(),
+      db.prepare(`SELECT COUNT(*) count FROM wftb_presence_probe`).first<{count:number}>(),
+    ]);
     expect(persisted?.count).toBe(0);
+    expect(afterAudit?.count).toBe(beforeAudit?.count);
+    expect(receipt?.count).toBe(0);
+    expect(probe?.count).toBe(0);
   });
 
   it("converges legacy no-key check-in/out retries by canonical session state", async () => {

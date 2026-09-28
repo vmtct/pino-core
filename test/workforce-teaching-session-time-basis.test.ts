@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coalesceTeachingWindows, teachingSessionTimeBasisAllowed } from "../src/modules/workforce/application/effective-work-window-service";
+import { coalesceTeachingWindows, projectTeachingSessionWindows, teachingSessionTimeBasisAllowed } from "../src/modules/workforce/application/effective-work-window-service";
 
 describe("Workforce Teaching Session time basis", () => {
   it("WFTB-002 allows class time only for Teacher-only responsibility", () => {
@@ -21,3 +21,13 @@ describe("Workforce Teaching Session time basis", () => {
     ]);
   });
 });
+
+  it("WFTB-007 preserves surviving windows but requires reconciliation after partial cancellation", () => {
+    expect(projectTeachingSessionWindows([
+      {id:"session-a",scheduled_starts_local:"2026-10-06T18:00",scheduled_ends_local:"2026-10-06T19:00",status:"CANCELLED"},
+      {id:"session-b",scheduled_starts_local:"2026-10-06T20:00",scheduled_ends_local:"2026-10-06T21:00",status:"SCHEDULED"},
+    ])).toEqual({
+      windows:[{startsLocal:"2026-10-06T20:00",endsLocal:"2026-10-06T21:00",sourceType:"SESSION",sourceIds:["session-b"]}],
+      reconciliationRequired:true,
+    });
+  });

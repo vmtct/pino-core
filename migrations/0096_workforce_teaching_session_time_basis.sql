@@ -53,3 +53,35 @@ BEGIN
       AND r.role_type='FRONT_DESK'
   );
 END;
+
+CREATE TRIGGER workforce_teaching_timekeeping_requires_reconciled_sessions
+BEFORE INSERT ON workforce_timekeeping_sessions
+WHEN NEW.assignment_id IS NOT NULL
+  AND EXISTS (
+    SELECT 1 FROM workforce_shift_assignments a
+    WHERE a.id=NEW.assignment_id AND a.time_basis='TEACHING_SESSIONS'
+  )
+BEGIN
+  SELECT RAISE(ABORT,'WORKFORCE_TEACHING_TIMEKEEPING_RECONCILIATION_REQUIRED')
+  WHERE NOT EXISTS (
+    SELECT 1
+    FROM workforce_shift_role_assignments r
+    JOIN sessions s ON s.id=r.target_id
+    WHERE r.shift_assignment_id=NEW.assignment_id
+      AND r.status='ACTIVE'
+      AND r.role_type='TEACHER'
+      AND r.target_type='SESSION'
+      AND s.status='SCHEDULED'
+  );
+  SELECT RAISE(ABORT,'WORKFORCE_TEACHING_TIMEKEEPING_RECONCILIATION_REQUIRED')
+  WHERE EXISTS (
+    SELECT 1
+    FROM workforce_shift_role_assignments r
+    JOIN sessions s ON s.id=r.target_id
+    WHERE r.shift_assignment_id=NEW.assignment_id
+      AND r.status='ACTIVE'
+      AND r.role_type='TEACHER'
+      AND r.target_type='SESSION'
+      AND s.status='CANCELLED'
+  );
+END;

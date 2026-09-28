@@ -18,7 +18,7 @@ interface AssignmentTimingRow {
   id:string; work_date:string; shift_template_id:string; time_basis:ShiftTimeBasis;
   start_local_time:string; end_local_time:string;
 }
-interface SessionTimingRow { id:string; scheduled_starts_local:string; scheduled_ends_local:string }
+interface SessionTimingRow { id:string; scheduled_starts_local:string; scheduled_ends_local:string; status:string }
 
 export class WorkforceEffectiveWorkWindowService {
   constructor(private readonly db:D1Database) {}
@@ -35,13 +35,29 @@ export class WorkforceEffectiveWorkWindowService {
         sourceType:"SHIFT_TEMPLATE",sourceIds:[assignment.shift_template_id],
       }],reconciliationRequired:false};
     }
-    const sessions=(await this.db.prepare(`SELECT s.id,s.scheduled_starts_local,s.scheduled_ends_local
+    const sessions=(await this.db.prepare(`SELECT s.id,s.scheduled_starts_local,s.scheduled_ends_local,s.status
       FROM workforce_shift_role_assignments r JOIN sessions s ON s.id=r.target_id
-      WHERE r.shift_assignment_id=? AND r.status='ACTIVE' AND r.role_type='TEACHER' AND s.status<>'CANCELLED'
+      WHERE r.shift_assignment_id=? AND r.status='ACTIVE' AND r.role_type='TEACHER'
       ORDER BY s.scheduled_starts_local,s.scheduled_ends_local,s.id`).bind(assignmentId).all<SessionTimingRow>()).results;
-    const windows=coalesceTeachingWindows(sessions.map(s=>({startsLocal:s.scheduled_starts_local,endsLocal:s.scheduled_ends_local,sourceType:"SESSION" as const,sourceIds:[s.id]})));
-    return{assignmentId,timeBasis:assignment.time_basis,windows,reconciliationRequired:windows.length===0};
+    const projection=projectTeachingSessionWindows(sessions);
+    return{assignmentId,timeBasis:assignment.time_basis,...projection};
   }
+}
+
+export function projectTeachingSessionWindows(
+  sessions: ReadonlyArray<{ id:string; scheduled_starts_local:string; scheduled_ends_local:string; status:string }>,
+): Pick<EffectiveWorkProjection,"windows"|"reconciliationRequired"> {
+  const activeSessions=sessions.filter((session)=>session.status!=="CANCELLED");
+  const windows=coalesceTeachingWindows(activeSessions.map((session)=>({
+    startsLocal:session.scheduled_starts_local,
+    endsLocal:session.scheduled_ends_local,
+    sourceType:"SESSION" as const,
+    sourceIds:[session.id],
+  })));
+  return{
+    windows,
+    reconciliationRequired:windows.length===0||sessions.some((session)=>session.status==="CANCELLED"),
+  };
 }
 
 export function coalesceTeachingWindows(input:EffectiveWorkWindow[]):EffectiveWorkWindow[]{
