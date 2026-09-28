@@ -22,6 +22,7 @@ export const PERMISSION_REGISTRY = [
 
   permission("access.user.view", "access", "View users", "View canonical access users and their assignments.", "read", "BO", ALL_SCOPES),
   permission("access.user.manage", "access", "Manage users", "Activate or suspend canonical access users.", "mutation", "BO", GLOBAL_ONLY),
+  permission("access.staff_password.reset", "access", "Reset Staff password", "Rotate a Staff local password to a Core-generated temporary password and require password change.", "mutation", "BO", GLOBAL_ONLY),
   permission("access.role.view", "access", "View roles", "View access roles and permission membership.", "read", "BO", ALL_SCOPES),
   permission("access.role.create", "access", "Create roles", "Create configurable custom roles.", "mutation", "BO", ALL_SCOPES),
   permission("access.role.edit", "access", "Edit roles", "Edit configurable custom roles and permission membership.", "mutation", "BO", ALL_SCOPES),

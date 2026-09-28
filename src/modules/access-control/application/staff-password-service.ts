@@ -38,6 +38,7 @@ interface CredentialRow {
   failed_attempt_count: number;
   locked_until: string | null;
   version: number;
+  password_change_required: number;
   user_status: string;
   staff_member_id: string | null;
 }
@@ -48,6 +49,7 @@ interface SessionRow {
   revoked_at: string | null;
   version: number;
   login_identifier: string;
+  password_change_required: number;
   user_status: string;
   staff_member_id: string | null;
 }
@@ -87,6 +89,41 @@ export function prepareNewStaffPasswordCredential(
     material.kdf, material.iterations, at, at,
   );
 }
+
+export function generateTemporaryStaffPassword(): string {
+  return `Pino-${base64url(crypto.getRandomValues(new Uint8Array(18)))}`;
+}
+
+export async function prepareStaffPasswordResetCredential(
+  db: D1Database,
+  userId: CanonicalId<"access_user">,
+  loginIdentifier: string,
+  pepper: string,
+  at: string,
+  expectedVersion: number,
+  expectedHash: string,
+): Promise<{ temporaryPassword: string; credentialVersion: number; loginIdentifierHash: string; statements: D1PreparedStatement[] }> {
+  const temporaryPassword = generateTemporaryStaffPassword();
+  const material = await prepareStaffPasswordMaterial(loginIdentifier, temporaryPassword, pepper);
+  const credentialVersion = expectedVersion + 1;
+  return {
+    temporaryPassword,
+    credentialVersion,
+    loginIdentifierHash: await sha256(material.loginIdentifier),
+    statements: [
+      db.prepare(`UPDATE access_staff_password_credentials
+        SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,
+            failed_attempt_count=0,locked_until=NULL,password_change_required=1,updated_at=?,version=?
+        WHERE user_id=? AND version=? AND password_hash=?`)
+        .bind(material.passwordHash, material.passwordSalt, material.kdf, material.iterations, at, credentialVersion, userId, expectedVersion, expectedHash),
+      prepareCredentialGuard(db, userId, credentialVersion, material.passwordHash),
+      db.prepare(`UPDATE access_staff_sessions
+        SET revoked_at=?,revocation_reason='Administrative password reset',version=version+1
+        WHERE user_id=? AND revoked_at IS NULL`).bind(at, userId),
+    ],
+  };
+}
+
 export class StaffPasswordService {
   constructor(
     private readonly db: D1Database,
@@ -142,7 +179,7 @@ export class StaffPasswordService {
   async login(
     context: RequestContext,
     input: { loginIdentifier: string; password: string },
-  ): Promise<{ token: string; expiresAt: string; principal: AccessPrincipal }> {
+  ): Promise<{ token: string; expiresAt: string; principal: AccessPrincipal; passwordChangeRequired: boolean }> {
     const loginIdentifier = safeLoginIdentifier(input.loginIdentifier);
     const password = safePassword(input.password);
     const at = this.clock().toISOString();
@@ -187,7 +224,7 @@ export class StaffPasswordService {
       if (credentialGuardRejected(cause)) invalidCredentials();
       throw cause;
     }
-    return { token, expiresAt, principal };
+    return { token, expiresAt, principal, passwordChangeRequired: row.password_change_required === 1 };
   }
 
   async resolve(token: string): Promise<AccessPrincipal> {
@@ -196,13 +233,14 @@ export class StaffPasswordService {
     const at = this.clock().toISOString();
     const row = await this.db.prepare(`SELECT
       s.id,s.user_id,s.expires_at,s.revoked_at,s.version,
-      c.login_identifier,u.status user_status,u.staff_member_id
+      c.login_identifier,c.password_change_required,u.status user_status,u.staff_member_id
       FROM access_staff_sessions s
       JOIN access_staff_password_credentials c ON c.user_id=s.user_id
       JOIN access_users u ON u.id=s.user_id
       WHERE s.token_hash=? AND s.authentication_method='PASSWORD'`)
       .bind(tokenHash).first<SessionRow>();
     if (!row || row.revoked_at || row.expires_at <= at || row.user_status !== "active") sessionInvalid();
+    if (row.password_change_required === 1) passwordChangeRequired();
 
     const touched = await this.writer.commit([
       this.db.prepare(`UPDATE access_staff_sessions
@@ -213,16 +251,97 @@ export class StaffPasswordService {
         if (Number(touched[0]?.meta.changes ?? 0) !== 1) {
       const current = await this.db.prepare(`SELECT
         s.id,s.user_id,s.expires_at,s.revoked_at,s.version,
-        c.login_identifier,u.status user_status,u.staff_member_id
+        c.login_identifier,c.password_change_required,u.status user_status,u.staff_member_id
         FROM access_staff_sessions s
         JOIN access_staff_password_credentials c ON c.user_id=s.user_id
         JOIN access_users u ON u.id=s.user_id
         WHERE s.id=? AND s.token_hash=? AND s.authentication_method='PASSWORD'`)
         .bind(row.id, tokenHash).first<SessionRow>();
       if (!current || current.revoked_at || current.expires_at <= at || current.user_status !== "active") sessionInvalid();
+      if (current.password_change_required === 1) passwordChangeRequired();
       return toPrincipal(current);
     }
     return toPrincipal(row);
+  }
+
+  async status(token: string): Promise<{ principal: AccessPrincipal; passwordChangeRequired: boolean }> {
+    if (!token) sessionInvalid();
+    const tokenHash = await sha256(token);
+    const at = this.clock().toISOString();
+    const row = await this.db.prepare(`SELECT
+      s.id,s.user_id,s.expires_at,s.revoked_at,s.version,
+      c.login_identifier,c.password_change_required,u.status user_status,u.staff_member_id
+      FROM access_staff_sessions s
+      JOIN access_staff_password_credentials c ON c.user_id=s.user_id
+      JOIN access_users u ON u.id=s.user_id
+      WHERE s.token_hash=? AND s.authentication_method='PASSWORD'`)
+      .bind(tokenHash).first<SessionRow>();
+    if (!row || row.revoked_at || row.expires_at <= at || row.user_status !== "active") sessionInvalid();
+    return { principal: toPrincipal(row), passwordChangeRequired: row.password_change_required === 1 };
+  }
+
+  async changePassword(
+    context: RequestContext,
+    token: string,
+    newPassword: string,
+  ): Promise<{ token: string; expiresAt: string; principal: AccessPrincipal; passwordChangeRequired: false }> {
+    if (!token) sessionInvalid();
+    const tokenHash = await sha256(token);
+    const at = this.clock().toISOString();
+    const row = await this.db.prepare(`SELECT
+      s.id,s.user_id,s.expires_at,s.revoked_at,s.version session_version,
+      c.login_identifier,c.password_change_required,c.version credential_version,
+      c.password_hash,c.password_salt,c.kdf,c.iterations,c.pepper_version,
+      u.status user_status,u.staff_member_id
+      FROM access_staff_sessions s
+      JOIN access_staff_password_credentials c ON c.user_id=s.user_id
+      JOIN access_users u ON u.id=s.user_id
+      WHERE s.token_hash=? AND s.authentication_method='PASSWORD'`)
+      .bind(tokenHash).first<{
+        id:string; user_id:string; expires_at:string; revoked_at:string|null; session_version:number;
+        login_identifier:string; password_change_required:number; credential_version:number;
+        password_hash:string; password_salt:string; kdf:string; iterations:number; pepper_version:number;
+        user_status:string; staff_member_id:string|null;
+      }>();
+    if (!row || row.revoked_at || row.expires_at <= at || row.user_status !== "active") sessionInvalid();
+    if (row.password_change_required !== 1) passwordChangeNotRequired();
+    if (row.kdf !== "PBKDF2_SHA256" || row.iterations !== ITERATIONS || row.pepper_version !== 1) configurationUnavailable();
+
+    const normalizedPassword = validPassword(newPassword);
+    const candidate = await derivePassword(normalizedPassword, this.pepper, fromBase64url(row.password_salt), ITERATIONS);
+    if (constantTime(candidate, fromBase64url(row.password_hash))) invalidNewPassword();
+    const material = await prepareStaffPasswordMaterial(row.login_identifier, normalizedPassword, this.pepper);
+    const nextVersion = row.credential_version + 1;
+    const nextToken = base64url(crypto.getRandomValues(new Uint8Array(32)));
+    const nextTokenHash = await sha256(nextToken);
+    const sessionId = createCanonicalId<"staff_session">();
+    const expiresAt = new Date(Date.parse(at) + SESSION_MS).toISOString();
+    const principal = toPrincipal(row);
+    try {
+      await this.writer.commit([
+        this.db.prepare(`UPDATE access_staff_password_credentials
+          SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,
+              failed_attempt_count=0,locked_until=NULL,password_change_required=0,updated_at=?,version=?
+          WHERE user_id=? AND version=? AND password_hash=? AND password_change_required=1`)
+          .bind(material.passwordHash,material.passwordSalt,material.kdf,material.iterations,at,nextVersion,row.user_id,row.credential_version,row.password_hash),
+        prepareCredentialGuard(this.db,row.user_id,nextVersion,material.passwordHash),
+        this.db.prepare(`UPDATE access_staff_sessions
+          SET revoked_at=?,revocation_reason='Password changed after reset',version=version+1
+          WHERE user_id=? AND revoked_at IS NULL`).bind(at,row.user_id),
+        this.db.prepare(`INSERT INTO access_staff_sessions(
+          id,user_id,token_hash,authentication_method,issued_at,expires_at,last_used_at,
+          revoked_at,revocation_reason,created_at,version
+        ) VALUES(?,?,?,'PASSWORD',?,?,?,NULL,NULL,?,1)`).bind(sessionId,row.user_id,nextTokenHash,at,expiresAt,at,at),
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(
+          context,"ACCESS_STAFF_PASSWORD_CHANGED","access_user",parseCanonicalId<"access_user">(row.user_id),
+          { credentialVersion: nextVersion, sessionId },{ type:"user",id:parseCanonicalId<"access_user">(row.user_id) },at,
+        )),
+      ]);
+    } catch (cause) {
+      if (credentialGuardRejected(cause)) sessionInvalid();
+      throw cause;
+    }
+    return { token: nextToken, expiresAt, principal, passwordChangeRequired: false };
   }
 
   async verifyCurrentPassword(
@@ -429,6 +548,15 @@ function locked(): never {
 }
 function sessionInvalid(): never {
   throw new DomainError({ code: ErrorCode.AccessStaffPasswordSessionInvalid, message: "Staff session is invalid or expired", category: "unauthorized", httpStatus: 401 });
+}
+function passwordChangeRequired(): never {
+  throw new DomainError({ code: ErrorCode.AccessStaffPasswordChangeRequired, message: "Password change is required before Staff access", category: "forbidden", httpStatus: 403 });
+}
+function passwordChangeNotRequired(): never {
+  throw new DomainError({ code: ErrorCode.Conflict, message: "Password change is not required for this session", category: "conflict", httpStatus: 409 });
+}
+function invalidNewPassword(): never {
+  throw new DomainError({ code: ErrorCode.InvalidInput, message: "New password must differ from the temporary password", category: "validation", httpStatus: 400 });
 }
 function transitionDenied(): never {
   throw new DomainError({ code: ErrorCode.AccessSurfaceDenied, message: "Only an active Staff identity can establish a transition password", category: "forbidden", httpStatus: 403 });
