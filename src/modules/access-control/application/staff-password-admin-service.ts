@@ -84,7 +84,8 @@ export class StaffPasswordAdminService {
     const staffMemberId = parseCanonicalId<"staff_member">(target.staffMemberId);
     try { await this.targetGuard.assertActive(staffMemberId); } catch { invalidTarget(); }
 
-    if (await this.isFounder(userId) && !(await this.isFounder(principal.userId))) {
+    const actorIsFounder = await this.isFounder(principal.userId);
+    if (await this.isFounder(userId) && !actorIsFounder) {
       protectedTarget("Founder password reset requires Founder authority");
     }
 
@@ -97,6 +98,10 @@ export class StaffPasswordAdminService {
       at,
       target.credentialVersion,
       target.passwordHash,
+      {
+        staffMemberId,
+        protectFounder: !actorIsFounder,
+      },
     );
     const stored: StaffPasswordResetResult = {
       userId,
@@ -143,6 +148,9 @@ export class StaffPasswordAdminService {
       if (raced) return this.replay(raced, evidence.requestFingerprint, userId);
       const message = String(cause).toLowerCase();
       if (message.includes("pepper_version") || message.includes("active staff member")) {
+        if (!actorIsFounder && await this.isFounder(userId)) {
+          protectedTarget("Founder password reset requires Founder authority");
+        }
         conflict("Password reset target changed during the request");
       }
       throw cause;
