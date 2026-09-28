@@ -14,6 +14,7 @@ import { CenterTimeContextAdapter } from "../../modules/workforce/application/ce
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
 import { WorkforceOperationalShiftPlanningService } from "../../modules/workforce/application/operational-shift-planning-service";
+import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/application/effective-work-window-service";
 import type { OperationalRolePlan } from "../../modules/workforce/domain/shift-role-assignment";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -116,13 +117,17 @@ async function executePlanningWithPrincipal(
         centerId,
         termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
       });
-      const [roleAssignments, sessions] = await Promise.all([
+      const [roleAssignments, sessions, assignments] = await Promise.all([
         operational.listRoles(centerId, base.startDate, base.endDate),
         operational.listTeachingSessions(principal, centerId, base.startDate, base.endDate),
+        Promise.all(base.assignments.map(async assignment => ({
+          ...assignment,
+          effectiveWork: await new WorkforceEffectiveWorkWindowService(env.DB).resolve(assignment.id),
+        }))),
       ]);
       return {
         status: 200,
-        body: { data: { ...base, roleAssignments, sessions } },
+        body: { data: { ...base, assignments, roleAssignments, sessions } },
         requestId: context.requestId,
       };
     }
@@ -149,6 +154,7 @@ async function executePlanningWithPrincipal(
         centerId: parseCanonicalId<"center">(stringField(input.centerId)),
         workDate: stringField(input.workDate),
         shiftTemplateId: parseCanonicalId<"shift_template">(stringField(input.shiftTemplateId)),
+        timeBasis: shiftTimeBasis(input.timeBasis),
         ...(input.termWeekId === undefined || input.termWeekId === null
           ? {}
           : { termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)) }),
@@ -329,6 +335,11 @@ function operationalRoles(value: unknown): OperationalRolePlan[] {
 
 function exceptionStatus(value: unknown): "REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED" { if(value!=="REQUESTED"&&value!=="APPROVED"&&value!=="DECLINED"&&value!=="CANCELLED") invalid("Invalid exception status"); return value; }
 function shiftTemplateStatus(value: unknown): "ACTIVE"|"INACTIVE" { if(value!=="ACTIVE"&&value!=="INACTIVE") invalid("Invalid ShiftTemplate status"); return value; }
+function shiftTimeBasis(value: unknown): "SHIFT_TEMPLATE"|"TEACHING_SESSIONS" {
+  if (value === undefined || value === null) return "SHIFT_TEMPLATE";
+  if (value !== "SHIFT_TEMPLATE" && value !== "TEACHING_SESSIONS") invalid("Invalid Shift time basis");
+  return value;
+}
 
 function stringField(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) invalid("Required string is missing");

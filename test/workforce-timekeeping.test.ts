@@ -11,6 +11,7 @@ import type { WorkforceShiftAuthorizer } from "../src/modules/workforce/applicat
 import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
 import { WorkforceTimekeepingService, type TimekeepingPolicyGate } from "../src/modules/workforce/application/timekeeping-service";
 import { CenterNetworkPresenceService } from "../src/modules/workforce/application/center-network-presence-service";
+import { SessionService } from "../src/modules/delivery/application/session-service";
 import { D1CenterNetworkAnchorRepository } from "../src/modules/workforce/infrastructure/d1/center-network-anchor-repository";
 import type { ShiftAssignmentId } from "../src/modules/workforce/domain/shift-operations";
 import type { CenterTimeContextProvider } from "../src/modules/workforce/domain/timekeeping";
@@ -69,6 +70,32 @@ describe("Workforce timekeeping", () => {
     expect(session).toMatchObject({ staffMemberId: staffId, centerId, assignmentId, status: "OPEN", checkInAt: "2026-08-21T18:30:00.000Z", workDate: "2026-08-22" });
     expect(policyCalls[0]).toMatchObject({ action: "CHECK_IN", userId, staffMemberId: staffId, centerId, workDate: "2026-08-22", currentSession: null, assignment: { id: assignmentId } });
     await closeCurrent();
+  });
+
+  it("uses exact teaching Session windows as Timekeeping expected-work context and blocks empty teaching schedules", async () => {
+    const { assignmentId, sessionId } = await insertTeachingTimeAssignment();
+    await service.checkInSelf(context(), principal, centerId, assignmentId);
+    expect(policyCalls[0]?.effectiveWork).toMatchObject({
+      assignmentId,
+      timeBasis: "TEACHING_SESSIONS",
+      reconciliationRequired: false,
+      windows: [{
+        startsLocal: "2026-08-22T18:00",
+        endsLocal: "2026-08-22T19:30",
+        sourceType: "SESSION",
+        sourceIds: [sessionId],
+      }],
+    });
+    await closeCurrent();
+    await new SessionService(db).cancel(context(), sessionId, {
+      expectedVersion: 1,
+      cancelledByUserId: userId,
+      reason: "Teaching schedule cancelled",
+    });
+    await expect(service.checkInSelf(context(), principal, centerId, assignmentId)).rejects.toMatchObject({
+      code: "WORKFORCE_TIMEKEEPING_CONFLICT",
+      message: "Shift has no active teaching window; Manager reconciliation is required",
+    });
   });
 
   it("converges legacy no-key check-in/out retries by canonical session state", async () => {
@@ -268,4 +295,19 @@ async function insertAssignment(memberId: CanonicalId<"staff_member">, assignmen
   if (status === "CANCELLED") { const token = createCanonicalId<"workforce_mutation">(); await db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason='Cancelled',cancellation_mutation_id=?,updated_at=? WHERE id=?`).bind(userId, at, token, at, id).run(); }
   return id;
 }
+async function insertTeachingTimeAssignment(): Promise<{ assignmentId: ShiftAssignmentId; sessionId: CanonicalId<"session"> }> {
+  const at="2026-08-21T00:00:00.000Z";
+  const pathId=createCanonicalId<"path_program">(), spaceId=createCanonicalId<"learning_space">(), runningClassId=createCanonicalId<"running_class">(), sessionId=createCanonicalId<"session">(), templateId=createCanonicalId<"shift_template">(), assignmentId=createCanonicalId<"shift_assignment">(), roleId=createCanonicalId<"shift_role_assignment">();
+  await db.batch([
+    db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)`).bind(pathId,`wftb-${pathId.slice(-6)}`,"WFTB Piano",at,at),
+    db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,'WFTB Room',6,8,'ACTIVE',1,?,?)`).bind(spaceId,centerId,`wftb-${spaceId.slice(-6)}`,at,at),
+    db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,6,'18:00','19:30','FIXED_COHORT',90,6,8,'ACTIVE',1,?,?)`).bind(runningClassId,centerId,pathId,spaceId,"WFTB Class",at,at),
+    db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,'2026-08-22','2026-08-22T18:00','2026-08-22T19:30','2026-08-22T11:00:00.000Z','2026-08-22T12:30:00.000Z','Asia/Ho_Chi_Minh','FIXED_COHORT',1,'WFTB_TEST_V1','[]',6,8,6,8,'SCHEDULED',1,?,?,?)`).bind(sessionId,centerId,pathId,spaceId,runningClassId,userId,at,at),
+    db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'WFTB Shift','17:30','21:00','ACTIVE',?,?)`).bind(templateId,centerId,`WFTB-${templateId.slice(-6)}`,at,at),
+    db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,time_basis,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,'TEACHING_SESSIONS',NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(assignmentId,staffId,centerId,"2026-08-22",templateId,userId,at,at,at),
+    db.prepare(`INSERT INTO workforce_shift_role_assignments(id,shift_assignment_id,role_type,target_type,target_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHER','SESSION',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(roleId,assignmentId,sessionId,userId,at,at,at),
+  ]);
+  return {assignmentId,sessionId};
+}
+
 function forbidden(code = "ACCESS_PERMISSION_DENIED") { return Object.assign(new Error("denied"), { code }); }

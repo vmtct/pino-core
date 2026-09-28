@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0095_workforce_shift_role_assignment.sql");
+assert.equal(migrationNames.at(-1), "0096_workforce_teaching_session_time_basis.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -35,7 +35,11 @@ verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
 verifyTermWeekWorkforceContainmentGuard();
+<<<<<<< HEAD
 console.log("Verified fresh 0001..0095 including Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+=======
+console.log("Verified fresh 0001..0096 including Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+>>>>>>> a7a079c9 (feat(workforce): use teaching sessions as work time basis)
 
 
 function verifyTermWeekWorkforceContainmentGuard() {

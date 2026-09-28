@@ -10,6 +10,7 @@ import type { CenterId } from "../../center/domain/center";
 import { validateCenterTimeZone } from "../../center/domain/center";
 import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { ActiveStaffProvider, WorkforceShiftAuthorizer } from "./shift-operations-service";
+import { WorkforceEffectiveWorkWindowService, type EffectiveWorkProjection } from "./effective-work-window-service";
 import type { ShiftAssignmentId, StaffShiftAssignment } from "../domain/shift-operations";
 import type { CenterTimeContextProvider, TimekeepingSession, TimekeepingSessionId } from "../domain/timekeeping";
 import { CenterNetworkPresenceError, type CenterNetworkPresenceService } from "./center-network-presence-service";
@@ -24,6 +25,7 @@ export interface TimekeepingPolicyGate {
     workDate: string;
     currentSession: TimekeepingSession | null;
     assignment: StaffShiftAssignment | null;
+    effectiveWork?: EffectiveWorkProjection | null;
     evidence?: Readonly<Record<string, unknown>>;
   }): Promise<{ allowed: boolean; reason?: string }>;
 }
@@ -57,7 +59,7 @@ export interface TimekeepingPresenceBridge {
 }
 
 interface SessionRow { id: string; staff_member_id: string; center_id: string; assignment_id: string | null; work_date: string; status: "OPEN" | "CLOSED"; check_in_at: string; check_out_at: string | null; close_mutation_id: string | null; created_at: string; updated_at: string }
-interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
+interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; time_basis: "SHIFT_TEMPLATE" | "TEACHING_SESSIONS"; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
 
 export class WorkforceTimekeepingService {
   constructor(
@@ -94,8 +96,10 @@ export class WorkforceTimekeepingService {
     const now = instant.toISOString();
     const workDate = await this.resolveWorkDate(centerId, instant);
     const assignment = await this.requireEligibleAssignment(assignmentId, staffId, centerId, workDate);
+    const effectiveWork = await new WorkforceEffectiveWorkWindowService(this.db).resolve(assignment.id);
+    if (effectiveWork.reconciliationRequired) conflict("Shift has no active teaching window; Manager reconciliation is required");
     const evidence = await this.resolvePolicyEvidence(context, centerId, "CHECK_IN", now);
-    await this.requirePolicy({ action: "CHECK_IN", userId: principal.userId, staffMemberId: staffId, centerId, now, workDate, currentSession: null, assignment, ...(evidence ? { evidence } : {}) });
+    await this.requirePolicy({ action: "CHECK_IN", userId: principal.userId, staffMemberId: staffId, centerId, now, workDate, currentSession: null, assignment, effectiveWork, ...(evidence ? { evidence } : {}) });
     const id = createCanonicalId<"timekeeping_session">(instant.valueOf());
     const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_IN", "timekeeping_session", id, { staffMemberId: staffId, centerId, assignmentId: assignment.id, workDate, checkInAt: now }, { type: "user", id: principal.userId }, now);
     const presence = await this.presence?.planCheckIn(context, { sessionId: id, staffMemberId: staffId, centerId, occurredAt: now, committedAt: now }) ?? [];
@@ -138,8 +142,9 @@ export class WorkforceTimekeepingService {
     const now = this.clock().toISOString();
     if (now <= current.checkInAt) invalid("check-out instant must be strictly after check-in instant");
     const assignment = current.assignmentId ? await this.findAssignment(current.assignmentId) : null;
+    const effectiveWork = assignment ? await new WorkforceEffectiveWorkWindowService(this.db).resolve(assignment.id) : null;
     const evidence = await this.resolvePolicyEvidence(context, current.centerId, "CHECK_OUT", now);
-    await this.requirePolicy({ action: "CHECK_OUT", userId: principal.userId, staffMemberId: staffId, centerId: current.centerId, now, workDate: current.workDate, currentSession: current, assignment, ...(evidence ? { evidence } : {}) });
+    await this.requirePolicy({ action: "CHECK_OUT", userId: principal.userId, staffMemberId: staffId, centerId: current.centerId, now, workDate: current.workDate, currentSession: current, assignment, effectiveWork, ...(evidence ? { evidence } : {}) });
     const mutationId = createCanonicalId<"workforce_mutation">();
     const event = createAuditEvent(context, "WORKFORCE_TIMEKEEPING_CHECKED_OUT", "timekeeping_session", current.id, { staffMemberId: staffId, centerId: current.centerId, assignmentId: current.assignmentId, workDate: current.workDate, checkInAt: current.checkInAt, checkOutAt: now }, { type: "user", id: principal.userId }, now);
     const presence = await this.presence?.planCheckOut(context, { sessionId: current.id, staffMemberId: staffId, centerId: current.centerId, occurredAt: now, committedAt: now, closeMutationId: mutationId }) ?? [];
@@ -242,7 +247,7 @@ export class WorkforceTimekeepingService {
 }
 
 function mapSession(row: SessionRow): TimekeepingSession { return { id: parseCanonicalId<"timekeeping_session">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), assignmentId: row.assignment_id ? parseCanonicalId<"shift_assignment">(row.assignment_id) : null, workDate: row.work_date, status: row.status, checkInAt: row.check_in_at, checkOutAt: row.check_out_at, createdAt: row.created_at, updatedAt: row.updated_at }; }
-function mapAssignment(row: AssignmentRow): StaffShiftAssignment { return { id: parseCanonicalId<"shift_assignment">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), workDate: row.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(row.shift_template_id), termWeekId: row.term_week_id ? parseCanonicalId<"term-week">(row.term_week_id) : null, status: row.status, assignedByUserId: parseCanonicalId<"access_user">(row.assigned_by_user_id), assignedAt: row.assigned_at, cancelledByUserId: row.cancelled_by_user_id ? parseCanonicalId<"access_user">(row.cancelled_by_user_id) : null, cancelledAt: row.cancelled_at, cancellationReason: row.cancellation_reason, replacesAssignmentId: row.replaces_assignment_id ? parseCanonicalId<"shift_assignment">(row.replaces_assignment_id) : null, createdAt: row.created_at, updatedAt: row.updated_at }; }
+function mapAssignment(row: AssignmentRow): StaffShiftAssignment { return { id: parseCanonicalId<"shift_assignment">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), workDate: row.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(row.shift_template_id), timeBasis: row.time_basis ?? "SHIFT_TEMPLATE", termWeekId: row.term_week_id ? parseCanonicalId<"term-week">(row.term_week_id) : null, status: row.status, assignedByUserId: parseCanonicalId<"access_user">(row.assigned_by_user_id), assignedAt: row.assigned_at, cancelledByUserId: row.cancelled_by_user_id ? parseCanonicalId<"access_user">(row.cancelled_by_user_id) : null, cancelledAt: row.cancelled_at, cancellationReason: row.cancellation_reason, replacesAssignmentId: row.replaces_assignment_id ? parseCanonicalId<"shift_assignment">(row.replaces_assignment_id) : null, createdAt: row.created_at, updatedAt: row.updated_at }; }
 function prepareConditionalAudit(db: D1Database, event: ReturnType<typeof createAuditEvent>, predicate: string, args: unknown[]): D1PreparedStatement { return db.prepare(`INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE ${predicate}`).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,...args); }
 function requireStaff(principal: AccessPrincipal): CanonicalId<"staff_member"> { if (!principal.staffMemberId) forbidden("An active linked StaffMember is required"); return principal.staffMemberId; }
 function mapWriteError(cause: unknown): never { const message = String(cause); if (message.includes("idx_workforce_timekeeping_one_open") || message.includes("UNIQUE constraint failed: workforce_timekeeping_sessions.staff_member_id")) conflict("StaffMember already has an open TimekeepingSession"); if (message.includes("WORKFORCE_TIMEKEEPING_ASSIGNMENT_INVALID")) assignmentInvalid(); throw cause; }

@@ -26,6 +26,8 @@ let templateId: CanonicalId<"shift_template">;
 let availableStaffId: CanonicalId<"staff_member">;
 let availableSubmissionId: CanonicalId<"availability_submission">;
 let draftStaffId: CanonicalId<"staff_member">;
+let timeBasisStaffId: CanonicalId<"staff_member">;
+let teachingTimeAssignmentId: CanonicalId<"shift_assignment">;
 let teachingSessionId: CanonicalId<"session">;
 let teachingPathId: CanonicalId<"path_program">;
 let teachingRunningClassId: CanonicalId<"running_class">;
@@ -75,6 +77,7 @@ describe("private Workforce weekly planning transport", () => {
 
     availableStaffId = await insertStaff("Available Staff", "active");
     draftStaffId = await insertStaff("Draft Staff", "active");
+    timeBasisStaffId = await insertStaff("Teaching Time Staff", "active");
     await insertStaff("Inactive Staff", "inactive");
 
     templateId = createCanonicalId<"shift_template">();
@@ -306,6 +309,49 @@ describe("private Workforce weekly planning transport", () => {
     });
   });
 
+  it("plans Teacher-only time from exact Session windows and reprojects reschedules", async () => {
+    const planned = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST",
+      path: "operational-assignment",
+      idempotencyKey: `wftb-plan-${createCanonicalId()}`,
+      body: {
+        staffMemberId: timeBasisStaffId,
+        centerId,
+        workDate: "2026-10-06",
+        shiftTemplateId: templateId,
+        timeBasis: "TEACHING_SESSIONS",
+        termWeekId,
+        roles: [{ roleType: "TEACHER", sessionId: teachingSessionId, makeLearningOwner: false }],
+      },
+    }, principal);
+    expect(planned.status).toBe(201);
+    const assignment = (planned.body as { data: { assignment: { id: CanonicalId<"shift_assignment">; timeBasis: string } } }).data.assignment;
+    teachingTimeAssignmentId = assignment.id;
+    expect(assignment.timeBasis).toBe("TEACHING_SESSIONS");
+
+    const weekly = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    const projected = (weekly.body as { data: { assignments: Array<{ id:string; timeBasis:string; effectiveWork:{ windows:Array<{startsLocal:string;endsLocal:string}>; reconciliationRequired:boolean } }> } }).data.assignments.find((item)=>item.id===assignment.id);
+    expect(projected).toMatchObject({
+      timeBasis: "TEACHING_SESSIONS",
+      effectiveWork: {
+        windows: [{ startsLocal: "2026-10-06T18:00", endsLocal: "2026-10-06T19:30" }],
+        reconciliationRequired: false,
+      },
+    });
+
+    await expect(db.prepare(`UPDATE sessions SET scheduled_starts_local='2026-10-06T18:15',scheduled_ends_local='2026-10-06T19:45' WHERE id=?`).bind(teachingSessionId).run())
+      .rejects.toThrow(/SESSION_IDENTITY_IMMUTABLE/);
+    const unchanged = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
+    const unchangedAssignment = (unchanged.body as { data: { assignments: Array<{ id:string; effectiveWork:{ windows:Array<{startsLocal:string;endsLocal:string}> } }> } }).data.assignments.find((item)=>item.id===assignment.id);
+    expect(unchangedAssignment?.effectiveWork.windows).toEqual([{ startsLocal:"2026-10-06T18:00", endsLocal:"2026-10-06T19:30", sourceType:"SESSION", sourceIds:[teachingSessionId] }]);
+
+    const invalid = await executeWorkforcePlanningAsPrincipal(env, {
+      method:"POST", path:"operational-assignment", idempotencyKey:`wftb-fd-invalid-${createCanonicalId()}`,
+      body:{ staffMemberId:draftStaffId,centerId,workDate:"2026-10-06",shiftTemplateId:templateId,timeBasis:"TEACHING_SESSIONS",termWeekId,roles:[{roleType:"FRONT_DESK"},{roleType:"TEACHER",sessionId:teachingSessionId,makeLearningOwner:false}] },
+    }, principal);
+    expect(invalid.status).toBe(400);
+  });
+
   it("plans Front Desk + exact-Session Teacher responsibility and reuses canonical Learning Owner", async () => {
     const idempotencyKey = `wsra-plan-${createCanonicalId()}`;
     const request = {
@@ -469,8 +515,18 @@ describe("private Workforce weekly planning transport", () => {
 
     const weekly=await executeWorkforcePlanningAsPrincipal(env,{method:"GET",path:"weekly",body:{centerId,termWeekId}},principal);
     expect(weekly.status).toBe(200);
-    const projected=(weekly.body as {data:{sessions:Array<{id:string;status:string;learningOwner:{staffMemberId:string}|null}>}}).data.sessions.find((session)=>session.id===teachingSessionId);
+    const weeklyData=(weekly.body as {data:{
+      sessions:Array<{id:string;status:string;learningOwner:{staffMemberId:string}|null}>;
+      assignments:Array<{id:string;effectiveWork:{windows:unknown[];reconciliationRequired:boolean}}>
+    }}).data;
+    const projected=weeklyData.sessions.find((session)=>session.id===teachingSessionId);
     expect(projected).toMatchObject({id:teachingSessionId,status:"CANCELLED",learningOwner:{staffMemberId:draftStaffId}});
+    expect(weeklyData.assignments.find((item)=>item.id===teachingTimeAssignmentId)?.effectiveWork).toEqual({
+      assignmentId:teachingTimeAssignmentId,
+      timeBasis:"TEACHING_SESSIONS",
+      windows:[],
+      reconciliationRequired:true,
+    });
 
     const cancelledShift=await executeWorkforcePlanningAsPrincipal(env,{
       method:"POST",
