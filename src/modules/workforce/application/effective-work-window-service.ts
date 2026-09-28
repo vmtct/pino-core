@@ -1,4 +1,3 @@
-import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import type { ShiftAssignmentId, ShiftTimeBasis } from "../domain/shift-operations";
 
 export interface EffectiveWorkWindow {
