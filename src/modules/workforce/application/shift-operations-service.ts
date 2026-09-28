@@ -10,6 +10,7 @@ import type { CenterId } from "../../center/domain/center";
 import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
+import type { WorkforceWeekControlService, WorkforceWindowDecision } from "./workforce-week-control-service";
 import type {
   AvailabilityItem, AvailabilitySubmission, AvailabilitySubmissionId, ShiftAssignmentId,
   ShiftTemplate, ShiftTemplateId, StaffShiftAssignment, TermWeekContextProvider,
@@ -44,6 +45,7 @@ export interface WorkforceWeeklyPlanningProjection {
   availability: AvailabilitySubmission[];
   availabilityHistory: AvailabilitySubmission[];
   assignments: StaffShiftAssignment[];
+  windows?: { availability: WorkforceWindowDecision; planning: WorkforceWindowDecision };
 }
 
 export interface WorkforceCommandReplay {
@@ -63,6 +65,7 @@ export class WorkforceShiftOperationsService {
     private readonly policy: AvailabilityPolicyGate,
     private readonly staff: ActiveStaffProvider,
     private readonly clock: () => Date = () => new Date(),
+    private readonly weekControl?: WorkforceWeekControlService,
   ) {}
 
   async createShiftTemplateCommand(
@@ -225,14 +228,15 @@ export class WorkforceShiftOperationsService {
     const centerId = parseCanonicalId<"center">(submission.center_id);
     await this.requireSelf(principal, staffId, centerId, "workforce.availability.submit");
     await this.requirePolicy("EDIT", centerId, staffId, parseCanonicalId<"term-week">(submission.term_week_id));
-    if (submission.status !== "DRAFT") immutable();
+    if (await this.findAvailabilityVoid(submissionId)) immutable();
+    if (submission.status !== "DRAFT" && submission.status !== "SUBMITTED") immutable();
     if (!Number.isSafeInteger(expectedVersion) || expectedVersion < 1) invalid("expectedVersion must be a positive integer");
     const normalized = uniqueItems(items);
     const at = this.now();
     const nextVersion = expectedVersion + 1;
     const mutationId = createCanonicalId<"workforce_mutation">();
     const statements: D1PreparedStatement[] = [
-      this.db.prepare(`UPDATE workforce_availability_submissions SET version=?,last_mutation_id=?,updated_at=? WHERE id=? AND staff_member_id=? AND status='DRAFT' AND version=?`).bind(nextVersion, mutationId, at, submissionId, staffId, expectedVersion),
+      this.db.prepare(`UPDATE workforce_availability_submissions SET version=?,last_mutation_id=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=?`).bind(nextVersion, mutationId, at, submissionId, staffId, expectedVersion),
       this.db.prepare(`DELETE FROM workforce_availability_items WHERE submission_id=? AND EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND last_mutation_id=?)`).bind(submissionId, submissionId, mutationId),
       ...normalized.map((item) => this.db.prepare(`INSERT INTO workforce_availability_items(submission_id,work_date,shift_template_id,created_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND last_mutation_id=?)`).bind(submissionId, item.workDate, item.shiftTemplateId, at, submissionId, mutationId)),
     ];
@@ -249,13 +253,14 @@ export class WorkforceShiftOperationsService {
     const centerId = parseCanonicalId<"center">(submission.center_id);
     await this.requireSelf(principal, staffId, centerId, "workforce.availability.submit");
     await this.requirePolicy("SUBMIT", centerId, staffId, parseCanonicalId<"term-week">(submission.term_week_id));
-    if (submission.status !== "DRAFT") immutable();
+    if (await this.findAvailabilityVoid(submissionId)) immutable();
+    if (submission.status !== "DRAFT" && submission.status !== "SUBMITTED") immutable();
     const at = this.now();
     const nextVersion = expectedVersion + 1;
     const mutationId = createCanonicalId<"workforce_mutation">();
     const event = createAuditEvent(context, "WORKFORCE_AVAILABILITY_SUBMITTED", "availability_submission", submissionId, { termWeekId: submission.term_week_id, version: nextVersion }, { type: "user", id: principal.userId }, at);
     const results = await new D1AtomicWriter(this.db).commit([
-      this.db.prepare(`UPDATE workforce_availability_submissions SET status='SUBMITTED',version=?,last_mutation_id=?,submitted_at=?,updated_at=? WHERE id=? AND staff_member_id=? AND status='DRAFT' AND version=?`).bind(nextVersion, mutationId, at, at, submissionId, staffId, expectedVersion),
+      this.db.prepare(`UPDATE workforce_availability_submissions SET status='SUBMITTED',version=?,last_mutation_id=?,submitted_at=?,updated_at=? WHERE id=? AND staff_member_id=? AND status IN ('DRAFT','SUBMITTED') AND version=?`).bind(nextVersion, mutationId, at, at, submissionId, staffId, expectedVersion),
       prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_availability_submissions WHERE id=? AND status='SUBMITTED' AND last_mutation_id=?)`, [submissionId, mutationId]),
     ]);
     if (Number(results[0]?.meta.changes ?? 0) !== 1) stale();
@@ -330,6 +335,10 @@ export class WorkforceShiftOperationsService {
       availability: await Promise.all(submissionRows.results.map((row) => this.withItems(row))),
       availabilityHistory: await Promise.all(historyRows.results.map((row) => this.withItems(row))),
       assignments: assignmentRows.results.map(mapAssignment),
+      ...(this.weekControl ? { windows: {
+        availability: await this.weekControl.availability(input.centerId, input.termWeekId, this.now()),
+        planning: await this.weekControl.planning(input.centerId, input.termWeekId, this.now()),
+      } } : {}),
     };
   }
 
@@ -338,6 +347,12 @@ export class WorkforceShiftOperationsService {
     validateReplay(input);
     const prior = await this.replayAssignment("workforce.assignment.create", input);
     if (prior) return prior;
+    validateIsoDate(input.workDate, "workDate");
+    const governedWeekId = await this.resolvePlanningWeek(input.centerId, input.workDate, input.termWeekId ?? null);
+    if (this.weekControl && governedWeekId) {
+      const decision = await this.weekControl.planning(input.centerId, governedWeekId, this.now());
+      if (decision.state !== "OPEN") planningLocked(decision.reason);
+    }
     const staffProof = await this.staff.getAccessProof(input.staffMemberId);
     if (!staffProof.active) {
       throw new DomainError({
@@ -347,12 +362,11 @@ export class WorkforceShiftOperationsService {
         httpStatus: 403,
       });
     }
-    validateIsoDate(input.workDate, "workDate");
     const at = this.now();
     const id = createCanonicalId<"shift_assignment">(this.clock().valueOf());
     try {
       await new D1AtomicWriter(this.db).commit([
-        ...prepareCanonicalAssignmentCreate(this.db, context, principal, id, input, at),
+        ...prepareCanonicalAssignmentCreate(this.db, context, principal, id, { ...input, ...(governedWeekId ? { termWeekId: governedWeekId } : {}) }, at),
         assignmentReceipt(this.db, "workforce.assignment.create", input, id, { assignmentId: id }, at),
       ]);
     } catch (cause) {
@@ -368,6 +382,11 @@ export class WorkforceShiftOperationsService {
     const current = await this.findAssignment(assignmentId);
     if (!current) notFound("Assignment was not found");
     await this.requireBo(principal, "workforce.assignment.assign", current.centerId);
+    const governedWeekId = await this.resolvePlanningWeek(current.centerId, current.workDate, current.termWeekId);
+    if (this.weekControl && governedWeekId) {
+      const decision = await this.weekControl.planning(current.centerId, governedWeekId, this.now());
+      if (decision.state !== "OPEN") planningLocked(decision.reason);
+    }
     const prior = await this.replayAssignment("workforce.assignment.cancel", replay);
     if (prior) return prior;
     const normalizedReason = text(reason, "cancellationReason", 240);
@@ -404,7 +423,25 @@ export class WorkforceShiftOperationsService {
 
   private async requireBo(principal: AccessPrincipal, permission: string, centerId: CenterId): Promise<void> { const resource = { centerId }; await this.authorizer.authorizeSurface(principal, "BO", resource); await this.authorizer.authorize(principal, permission, resource); }
   private async requireSelf(principal: AccessPrincipal, staffId: CanonicalId<"staff_member">, centerId: CenterId, permission: string): Promise<void> { const proof = await this.staff.getAccessProof(staffId); const resource = { centerId, targetStaffMemberId: staffId }; await this.authorizer.authorizeSurface(principal, "TOS", resource, proof); await this.authorizer.authorize(principal, permission, resource); }
-  private async requirePolicy(action: "EDIT" | "SUBMIT", centerId: CenterId, staffMemberId: CanonicalId<"staff_member">, termWeekId: TermWeekId): Promise<void> { const decision = await this.policy.decide({ action, centerId, staffMemberId, termWeekId, now: this.now() }); if (!decision.allowed) policyDenied(decision.reason); }
+  private async requirePolicy(action: "EDIT" | "SUBMIT", centerId: CenterId, staffMemberId: CanonicalId<"staff_member">, termWeekId: TermWeekId): Promise<void> {
+    if (this.weekControl) {
+      const decision = await this.weekControl.availability(centerId, termWeekId, this.now());
+      if (decision.state !== "OPEN") policyDenied(decision.reason);
+      return;
+    }
+    const decision = await this.policy.decide({ action, centerId, staffMemberId, termWeekId, now: this.now() });
+    if (!decision.allowed) policyDenied(decision.reason);
+  }
+  private async resolvePlanningWeek(centerId: CenterId, workDate: string, explicit: TermWeekId | null): Promise<TermWeekId | null> {
+    if (explicit) {
+      const week = await this.requireWeek(explicit);
+      if (week.centerId !== centerId || workDate < week.startDate || workDate > week.endDate) conflict("workDate and Center must match the TermWeek");
+      return explicit;
+    }
+    const rows = await this.db.prepare(`SELECT w.id FROM term_weeks w JOIN terms t ON t.id=w.term_id WHERE t.center_id=? AND ? BETWEEN w.start_date AND w.end_date ORDER BY w.start_date,w.id LIMIT 2`).bind(centerId,workDate).all<{id:string}>();
+    if (rows.results.length > 1) conflict("Work date resolves to more than one TermWeek");
+    return rows.results[0] ? parseCanonicalId<"term-week">(rows.results[0].id) : null;
+  }
   private async requireWeek(id: TermWeekId) { const week = await this.termWeeks.getTermWeekContext(id); if (!week) notFound("TermWeek was not found"); return week; }
   private async findSubmission(staffId: CanonicalId<"staff_member">, weekId: TermWeekId) { return this.db.prepare(`SELECT * FROM workforce_availability_submissions WHERE staff_member_id=? AND term_week_id=?`).bind(staffId, weekId).first<SubmissionRow>(); }
   private async findSubmissionById(id: AvailabilitySubmissionId) { return this.db.prepare(`SELECT * FROM workforce_availability_submissions WHERE id=?`).bind(id).first<SubmissionRow>(); }
@@ -485,7 +522,8 @@ function invalid(message: string): never { throw new DomainError({ code: ErrorCo
 function conflict(message: string): never { throw new DomainError({ code: ErrorCode.WorkforceShiftConflict, message, category: "conflict", httpStatus: 409 }); }
 function idempotencyConflict(): never { conflict("Idempotency key was reused with a different Workforce command"); }
 function stale(): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityStaleVersion, message: "Availability draft was changed by another request", category: "conflict", httpStatus: 409 }); }
-function immutable(): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityImmutable, message: "Submitted availability is immutable to staff", category: "conflict", httpStatus: 409 }); }
+function immutable(): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityImmutable, message: "Availability is not editable in its current lifecycle state", category: "conflict", httpStatus: 409 }); }
+function planningLocked(reason?: string): never { throw new DomainError({ code: ErrorCode.WorkforceShiftConflict, message: "Workforce planning is locked for this TermWeek", category: "conflict", httpStatus: 409, ...(reason ? { details: { reason } } : {}) }); }
 function policyDenied(reason?: string): never { throw new DomainError({ code: ErrorCode.WorkforceAvailabilityPolicyDenied, message: "Availability edit or submit is outside the approved policy window", category: "forbidden", httpStatus: 403, ...(reason ? { details: { reason } } : {}) }); }
 function forbidden(message: string): never { throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message, category: "forbidden", httpStatus: 403 }); }
 function notFound(message: string): never { throw new DomainError({ code: ErrorCode.NotFound, message, category: "not_found", httpStatus: 404 }); }
