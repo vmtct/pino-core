@@ -8,7 +8,7 @@ import {
   prepareStaffPasswordMaterial,
   StaffPasswordService,
 } from "../src/modules/access-control/application/staff-password-service";
-import { prepareNewStaffPinCredential, StaffPinService } from "../src/modules/access-control/application/staff-pin-service";
+import { prepareNewStaffPinCredential } from "../src/modules/access-control/application/staff-pin-service";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 
@@ -21,11 +21,19 @@ let founder: AccessPrincipal;
 
 beforeAll(async () => {
   const context = createRequestContext("development");
-  await ensureFounderLocalPasswordBootstrap(db, context, founderEmail, founderPassword, passwordPepper);
-  founder = (await new StaffPasswordService(db, passwordPepper).login(context, {
-    loginIdentifier: founderEmail,
-    password: founderPassword,
-  })).principal;
+  await ensureFounderLocalPasswordBootstrap(
+    db,
+    context,
+    founderEmail,
+    founderPassword,
+    passwordPepper,
+  );
+  founder = (
+    await new StaffPasswordService(db, passwordPepper).login(context, {
+      loginIdentifier: founderEmail,
+      password: founderPassword,
+    })
+  ).principal;
 });
 
 describe("greenfield Workforce Staff Onboarding", () => {
@@ -37,7 +45,12 @@ describe("greenfield Workforce Staff Onboarding", () => {
       staff: { displayLabel: "Record Only", department: "Music" },
     });
     const after = await counts();
-    expect(result).toMatchObject({ commandType: "ONBOARD_STAFF_RECORD_ONLY", accessState: "NOT_PROVISIONED", assignmentIds: [] });
+
+    expect(result).toMatchObject({
+      commandType: "ONBOARD_STAFF_RECORD_ONLY",
+      accessState: "NOT_PROVISIONED",
+      assignmentIds: [],
+    });
     expect(after.staff).toBe(before.staff + 1);
     expect(after.users).toBe(before.users);
     expect(after.passwordCredentials).toBe(before.passwordCredentials);
@@ -50,8 +63,15 @@ describe("greenfield Workforce Staff Onboarding", () => {
       idempotencyKey: key(),
       staff: { displayLabel: "Legacy Access", department: "Art" },
       email: uniqueEmail("legacy-onboard"),
-      assignments: [{ roleId: createCanonicalId<"access_role">(), scopeType: "GLOBAL", scopeId: null }],
+      assignments: [
+        {
+          roleId: createCanonicalId<"access_role">(),
+          scopeType: "GLOBAL",
+          scopeId: null,
+        },
+      ],
     } as unknown as StaffOnboardingCommand;
+
     await expect(service().execute(createRequestContext("development"), founder, command))
       .rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
     expect(await counts()).toEqual(before);
@@ -60,82 +80,138 @@ describe("greenfield Workforce Staff Onboarding", () => {
   it("retires later direct Access provisioning without mutation", async () => {
     const targetStaff = createCanonicalId<"staff_member">();
     const at = new Date().toISOString();
-    await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at)
-      VALUES(?,'Existing Staff','active',?,?)`).bind(targetStaff, at, at).run();
+    await db.prepare(`INSERT INTO workforce_staff_members(
+      id,display_label,status,created_at,updated_at
+    ) VALUES(?,'Existing Staff','active',?,?)`).bind(targetStaff, at, at).run();
     const before = await counts();
     const command = {
       commandType: "PROVISION_ACCESS_FOR_STAFF",
       idempotencyKey: key(),
       staffMemberId: targetStaff,
       email: uniqueEmail("legacy-provision"),
-      assignments: [{ roleId: createCanonicalId<"access_role">(), scopeType: "GLOBAL", scopeId: null }],
+      assignments: [
+        {
+          roleId: createCanonicalId<"access_role">(),
+          scopeType: "GLOBAL",
+          scopeId: null,
+        },
+      ],
     } as unknown as StaffOnboardingCommand;
+
     await expect(service().execute(createRequestContext("development"), founder, command))
       .rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
     expect(await counts()).toEqual(before);
   });
 
-  it("resets only a password-backed Staff PIN and revokes its old shared-device session", async () => {
+  it("retires Staff PIN reset without credential mutation", async () => {
     const target = await seedPasswordBackedStaff("reset");
-    const pins = new StaffPinService(db, pinPepper);
-    const oldSession = await pins.login(createRequestContext("development"), { loginIdentifier: target.email, pin: "135790" });
-    const command: StaffOnboardingCommand = { commandType: "RESET_STAFF_PIN", idempotencyKey: key(), userId: target.userId };
-    const first = await service().execute(createRequestContext("development"), founder, command);
-    expect(first).toMatchObject({ commandType: "RESET_STAFF_PIN", userId: target.userId, accessState: "PIN_RESET_REQUIRED", staffPinState: "ROTATION_REQUIRED" });
-    expect(first.initialPin).toMatch(/^\d{6}$/);
-    await expect(pins.resolve(oldSession.token)).rejects.toMatchObject({ code: "ACCESS_STAFF_PIN_SESSION_INVALID" });
+    const before = await pinCredential(target.userId);
+    const command = {
+      commandType: "RESET_STAFF_PIN",
+      idempotencyKey: key(),
+      userId: target.userId,
+    } as unknown as StaffOnboardingCommand;
 
-    const replay = await service().execute(createRequestContext("development"), founder, command);
-    expect(replay).not.toHaveProperty("initialPin");
-    expect(replay.staffPinState).toBe("ROTATION_REQUIRED");
-  });
-
-  it("protects the effective Founder from Staff PIN reset", async () => {
-    const command: StaffOnboardingCommand = { commandType: "RESET_STAFF_PIN", idempotencyKey: key(), userId: founder.userId };
     await expect(service().execute(createRequestContext("development"), founder, command))
-      .rejects.toMatchObject({ code: "ACCESS_PROTECTED_FOUNDER" });
+      .rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
+    expect(await pinCredential(target.userId)).toEqual(before);
   });
 
-  it("rejects PIN reset for a Staff user without local password authority", async () => {
+  it("retires Founder-target Staff PIN reset before target-specific mutation", async () => {
+    const command = {
+      commandType: "RESET_STAFF_PIN",
+      idempotencyKey: key(),
+      userId: founder.userId,
+    } as unknown as StaffOnboardingCommand;
+
+    await expect(service().execute(createRequestContext("development"), founder, command))
+      .rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
+  });
+
+  it("retires PIN reset even for a Staff user without local password authority", async () => {
     const userId = createCanonicalId<"access_user">();
     const staffMemberId = createCanonicalId<"staff_member">();
     const at = new Date().toISOString();
     await db.batch([
-      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,'No Password','active',?,?)`).bind(staffMemberId, at, at),
-      db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
+      db.prepare(`INSERT INTO workforce_staff_members(
+        id,display_label,status,created_at,updated_at
+      ) VALUES(?,'No Password','active',?,?)`).bind(staffMemberId, at, at),
+      db.prepare(`INSERT INTO access_users(
+        id,staff_member_id,status,created_at,updated_at
+      ) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
     ]);
-    await expect(service().execute(createRequestContext("development"), founder, {
-      commandType: "RESET_STAFF_PIN", idempotencyKey: key(), userId,
-    })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
+
+    const command = {
+      commandType: "RESET_STAFF_PIN",
+      idempotencyKey: key(),
+      userId,
+    } as unknown as StaffOnboardingCommand;
+    await expect(service().execute(createRequestContext("development"), founder, command))
+      .rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
   });
 });
 
-function service() { return new StaffOnboardingService(db, undefined, pinPepper); }
-function key() { return `greenfield-onboarding-${crypto.randomUUID()}`; }
-function uniqueEmail(prefix: string) { return `${prefix}-${crypto.randomUUID()}@pino.invalid`; }
+function service() {
+  return new StaffOnboardingService(db);
+}
+
+function key() {
+  return `greenfield-onboarding-${crypto.randomUUID()}`;
+}
+
+function uniqueEmail(prefix: string) {
+  return `${prefix}-${crypto.randomUUID()}@pino.invalid`;
+}
 
 async function seedPasswordBackedStaff(prefix: string) {
   const userId = createCanonicalId<"access_user">();
   const staffMemberId = createCanonicalId<"staff_member">();
   const email = uniqueEmail(prefix);
   const at = new Date().toISOString();
-  const material = await prepareStaffPasswordMaterial(email, "Password-Backed-Staff-2026!", passwordPepper);
-  const pin = await prepareNewStaffPinCredential(db, userId, email, "135790", pinPepper, at, "ACTIVE");
+  const material = await prepareStaffPasswordMaterial(
+    email,
+    "Password-Backed-Staff-2026!",
+    passwordPepper,
+  );
+  const pin = await prepareNewStaffPinCredential(
+    db,
+    userId,
+    email,
+    "135790",
+    pinPepper,
+    at,
+    "ACTIVE",
+  );
   await db.batch([
-    db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`)
-      .bind(staffMemberId, prefix, email, at, at),
-    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`)
-      .bind(userId, staffMemberId, at, at),
+    db.prepare(`INSERT INTO workforce_staff_members(
+      id,display_label,status,email,created_at,updated_at
+    ) VALUES(?,?,'active',?,?,?)`).bind(staffMemberId, prefix, email, at, at),
+    db.prepare(`INSERT INTO access_users(
+      id,staff_member_id,status,created_at,updated_at
+    ) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
     prepareNewStaffPasswordCredential(db, userId, material, at),
     pin.statement,
   ]);
   return { userId, staffMemberId, email };
 }
 
+async function pinCredential(userId: string) {
+  return db.prepare(`SELECT
+    pin_hash,pin_salt,credential_state,version,updated_at
+    FROM access_staff_pin_credentials WHERE user_id=?`)
+    .bind(userId)
+    .first();
+}
+
 async function counts() {
   const row = await db.prepare(`SELECT
     (SELECT count(*) FROM workforce_staff_members) staff,
     (SELECT count(*) FROM access_users) users,
-    (SELECT count(*) FROM access_staff_password_credentials) passwordCredentials`).first<{ staff: number; users: number; passwordCredentials: number }>();
-  return { staff: Number(row!.staff), users: Number(row!.users), passwordCredentials: Number(row!.passwordCredentials) };
+    (SELECT count(*) FROM access_staff_password_credentials) passwordCredentials`)
+    .first<{ staff: number; users: number; passwordCredentials: number }>();
+  return {
+    staff: Number(row!.staff),
+    users: Number(row!.users),
+    passwordCredentials: Number(row!.passwordCredentials),
+  };
 }
