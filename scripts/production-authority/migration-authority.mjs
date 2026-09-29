@@ -34,7 +34,9 @@ export function deriveMigrationClosurePaths({workflow}){
 export function proveLineageCompatibility({repoRoot,proofSha,candidate,workflow}){
   if(!SHA.test(proofSha)||!SHA.test(candidate))return{isAncestor:false,closureUnchanged:false,closurePaths:[],changedPaths:[]};
   const ancestor=spawnSync('git',['-C',repoRoot,'merge-base','--is-ancestor',proofSha,candidate],{encoding:'utf8'});
-  if(ancestor.status!==0)return{isAncestor:false,closureUnchanged:false,closurePaths:[],changedPaths:[]};
+  if(ancestor.error||ancestor.status==null)fail('Cannot establish migration authority ancestry: git merge-base did not complete.');
+  if(ancestor.status===1)return{isAncestor:false,closureUnchanged:false,closurePaths:[],changedPaths:[]};
+  if(ancestor.status!==0)fail('Cannot establish migration authority ancestry: '+String(ancestor.stderr||ancestor.stdout||'git merge-base failed').trim());
   const closurePaths=deriveMigrationClosurePaths({repoRoot,candidate,workflow});
   const changedPaths=[];
   for(const path of closurePaths){

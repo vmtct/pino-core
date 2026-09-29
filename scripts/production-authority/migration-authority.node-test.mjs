@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
-import {proveLineageCompatibility,selectLatestCanonicalRun,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
+import {buildLineageMap,proveLineageCompatibility,selectLatestCanonicalRun,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
 const candidate='a'.repeat(40), displayPrefix='Core production migrations 0081-0085 #', workflow='core-production-migrations-0081-0085.yml';
 const goodRun=(id=101,created='2026-09-19T01:00:00Z')=>({id,event:'issues',head_sha:candidate,actor:{login:'vmtct'},display_title:displayPrefix+id+' @ '+candidate,created_at:created,status:'completed',conclusion:'success'});
 const base={repo:'vmtct/pino-core',candidate,workflow,displayPrefix,workflowMetadata:{id:77,state:'active'},runs:{workflow_runs:[goodRun()]},effectiveRuns:{runIds:[101]},run:{id:101,repository:{full_name:'vmtct/pino-core'},event:'issues',head_sha:candidate,status:'completed',conclusion:'success',actor:{login:'vmtct'},triggering_actor:{login:'vmtct'},workflow_id:77,run_attempt:1},jobs:{jobs:[{id:501,name:'migrate',status:'completed',conclusion:'success'}]}};
@@ -13,6 +13,7 @@ test('newer canonical queued or cancelled submission does not supersede older ef
 test('newer successful but ineffective run does not supersede older effective successful authority',()=>{const newer=goodRun(102,'2026-09-19T02:00:00Z');const result=verifyMigrationAuthoritySnapshot({...base,runs:{workflow_runs:[goodRun(),newer]},effectiveRuns:{runIds:[101]}});assert.equal(result.status,'PASS');assert.equal(result.runId,101);});
 test('newer effective run supersedes older authority',()=>{const newer=goodRun(102,'2026-09-19T02:00:00Z');assert.throws(()=>verifyMigrationAuthoritySnapshot({...base,runs:{workflow_runs:[goodRun(),newer]},effectiveRuns:{runIds:[101,102]}}),/identity is not trusted/i);});
 test('in-progress newer effective run blocks release authority',()=>{const running={...goodRun(102,'2026-09-19T02:00:00Z'),status:'in_progress',conclusion:null};assert.throws(()=>verifyMigrationAuthoritySnapshot({...base,runs:{workflow_runs:[goodRun(),running]},effectiveRuns:{runIds:[101,102]}}),/not terminal success/i);});
+test('unresolved ancestry on newer effective evidence holds instead of falling back to older success',()=>{const fixture=makeLineageRepo();try{const prefix='Core production migration 0089 #';const older={id:201,event:'issues',head_sha:fixture.proofSha,actor:{login:'vmtct'},display_title:prefix+'201 @ '+fixture.proofSha,created_at:'2026-09-29T01:00:00Z',status:'completed',conclusion:'success'};const missingSha='f'.repeat(40);const newer={id:202,event:'issues',head_sha:missingSha,actor:{login:'vmtct'},display_title:prefix+'202 @ '+missingSha,created_at:'2026-09-29T02:00:00Z',status:'completed',conclusion:'failure'};assert.throws(()=>buildLineageMap({repoRoot:fixture.dir,candidate:fixture.candidate,workflow:'core-production-migration-0089.yml',runs:[older,newer],effectiveRunIds:[201,202]}),/Cannot establish migration authority ancestry/i);}finally{fs.rmSync(fixture.dir,{recursive:true,force:true});}});
 test('release and all migration workflows share one production concurrency group',()=>{const release=fs.readFileSync(new URL('../../.github/workflows/core-production-release.yml',import.meta.url),'utf8');const migrationA=fs.readFileSync(new URL('../../.github/workflows/core-production-migrations-0081-0085.yml',import.meta.url),'utf8');const migrationB=fs.readFileSync(new URL('../../.github/workflows/core-production-migrations-0086-0087.yml',import.meta.url),'utf8');const migrationC=fs.readFileSync(new URL('../../.github/workflows/core-production-migration-0088.yml',import.meta.url),'utf8');const migrationD=fs.readFileSync(new URL('../../.github/workflows/core-production-migration-0089.yml',import.meta.url),'utf8');const migrationE=fs.readFileSync(new URL('../../.github/workflows/core-production-migration-0090.yml',import.meta.url),'utf8');const migrationF=fs.readFileSync(new URL('../../.github/workflows/core-production-migration-0091.yml',import.meta.url),'utf8');const migrationG=fs.readFileSync(new URL('../../.github/workflows/core-production-migration-0092.yml',import.meta.url),'utf8');const migrationH=fs.readFileSync(new URL('../../.github/workflows/core-production-migration-0093.yml',import.meta.url),'utf8');const migrationI=fs.readFileSync(new URL('../../.github/workflows/core-production-migration-0094.yml',import.meta.url),'utf8');for(const source of [release,migrationA,migrationB,migrationC,migrationD,migrationE,migrationF,migrationG,migrationH,migrationI])assert.match(source,/group: pino-core-production\n\s+cancel-in-progress: false/);});
 
 function g(cwd,...args){return execFileSync('git',args,{cwd,encoding:'utf8'}).trim();}
@@ -49,7 +50,7 @@ test('app-only descendant reuses migration closure but migration drift blocks',(
   }finally{fs.rmSync(fixture.dir,{recursive:true,force:true});}
 });
 
-test('ancestor successful authority verifies as lineage reuse and non-ancestor fails closed',()=>{
+test('ancestor successful authority verifies as lineage reuse; proven non-ancestor is false and unresolved ancestry holds',()=>{
   const fixture=makeLineageRepo();
   try{
     const lineage=proveLineageCompatibility({repoRoot:fixture.dir,proofSha:fixture.proofSha,candidate:fixture.candidate,workflow:'core-production-migration-0089.yml'});
@@ -58,8 +59,14 @@ test('ancestor successful authority verifies as lineage reuse and non-ancestor f
     const result=verifyMigrationAuthoritySnapshot({repo:'vmtct/pino-core',candidate:fixture.candidate,workflow:'core-production-migration-0089.yml',displayPrefix:prefix,workflowMetadata:{id:88,state:'active'},runs:{workflow_runs:[run]},effectiveRuns:{runIds:[runId]},lineageMap:{[fixture.proofSha]:lineage},run:{...run,repository:{full_name:'vmtct/pino-core'},triggering_actor:{login:'vmtct'},workflow_id:88,run_attempt:1},jobs:{jobs:[{id:9,name:'migrate',status:'completed',conclusion:'success'}]}});
     assert.equal(result.authorityKind,'MIGRATION_EXECUTION_LINEAGE_REUSE');
     assert.equal(result.proofSha,fixture.proofSha); assert.equal(result.candidateSha,fixture.candidate);
-    const noAncestor=proveLineageCompatibility({repoRoot:fixture.dir,proofSha:'f'.repeat(40),candidate:fixture.candidate,workflow:'core-production-migration-0089.yml'});
+    g(fixture.dir,'checkout','-qb','sibling',fixture.proofSha);
+    fs.mkdirSync(path.join(fixture.dir,'src'),{recursive:true});
+    fs.writeFileSync(path.join(fixture.dir,'src/sibling.js'),'export const sibling=1;\n');
+    g(fixture.dir,'add','.'); g(fixture.dir,'commit','-qm','sibling');
+    const siblingSha=g(fixture.dir,'rev-parse','HEAD');
+    const noAncestor=proveLineageCompatibility({repoRoot:fixture.dir,proofSha:siblingSha,candidate:fixture.candidate,workflow:'core-production-migration-0089.yml'});
     assert.equal(noAncestor.isAncestor,false); assert.equal(noAncestor.closureUnchanged,false);
+    assert.throws(()=>proveLineageCompatibility({repoRoot:fixture.dir,proofSha:'f'.repeat(40),candidate:fixture.candidate,workflow:'core-production-migration-0089.yml'}),/Cannot establish migration authority ancestry/i);
   }finally{fs.rmSync(fixture.dir,{recursive:true,force:true});}
 });
 
