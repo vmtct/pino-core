@@ -10,7 +10,7 @@ export type AcquisitionExternalIdentityId = CanonicalId<"acquisition_external_id
 export type AcquisitionExternalMediumKind = "PHONE" | "EMAIL";
 
 export interface ResolvePancakeExternalIdentityInput {
-  pageId: string;
+  providerPageId: string;
   customerId: string;
   channel: string;
   phone?: string | null;
@@ -20,7 +20,7 @@ export interface ResolvePancakeExternalIdentityInput {
 export interface PancakeExternalIdentityProjection {
   id: AcquisitionExternalIdentityId;
   provider: "PANCAKE";
-  pageId: string;
+  providerPageId: string;
   customerId: string;
   channel: string;
   media: Array<{ kind: AcquisitionExternalMediumKind; normalizedValue: string; firstSeenAt: string; lastSeenAt: string }>;
@@ -51,7 +51,7 @@ export class PancakeExternalIdentityService {
   constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date()) {}
 
   async resolve(input: ResolvePancakeExternalIdentityInput): Promise<PancakeExternalIdentityProjection> {
-    const pageId = boundedProviderId(input.pageId, "pageId");
+    const pageId = boundedProviderId(input.providerPageId, "providerPageId");
     const customerId = boundedProviderId(input.customerId, "customerId");
     const channel = normalizedChannel(input.channel);
     const phone = optionalPhone(input.phone);
@@ -146,7 +146,7 @@ export class PancakeExternalIdentityService {
     return {
       id: parseCanonicalId<"acquisition_external_identity">(row.id),
       provider: row.provider,
-      pageId: row.provider_page_id,
+      providerPageId: row.provider_page_id,
       customerId: row.provider_customer_id,
       channel: row.channel,
       media: media.map((item) => ({ kind: item.kind, normalizedValue: item.normalized_value, firstSeenAt: item.first_seen_at, lastSeenAt: item.last_seen_at })),

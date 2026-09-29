@@ -114,3 +114,13 @@ F0 is done when fresh migration, Core module, anonymous create-only transport, a
 ## Additive Pancake external identity foundation
 
 A later additive PLT-LEAD slice introduces Pancake external identity persistence without changing F0 anonymous phone intake. The canonical provider key is provider/page/customer/channel; PHONE and EMAIL are non-unique media for lookup/enrichment. The foundation may bind one external identity to one Lead and may bind multiple external identities to the same Lead. The first successful binding is immutable, race-safe, and writes one PII-minimized audit event; exact retries add no duplicate audit. It deliberately excludes conversation/deep-link persistence, inbound webhook ingestion, CRM follow-up expansion, and Parent/Student/Subscription conversion.
+
+## Pancake Channel + Conversation extension
+
+A later additive PLT-LEAD slice builds on the external-identity foundation with a bounded Pancake Channel registry and Conversation projection. The stable provider page ID is named `providerPageId` in application contracts and remains identity material; it is not a Pancake route locator or username.
+
+`PancakeChannel` is keyed by stable `providerPageId`, carries the normalized channel kind, operator-facing display name, enabled state, discovery provenance, timestamps and version. A singleton setting controls whether trusted observations may auto-materialize previously unknown channels. Settings and channel configuration commands are versioned, idempotent and audited.
+
+`PancakeConversation` binds one opaque `providerConversationId` to one external identity within a Channel and may retain the exact validated Pancake `providerDeepLink`. The URL path segment is routing metadata only and may rotate independently of `providerPageId`; the link must stay on `https://pancake.vn` and carry exactly one Pancake routing reference (`customer_id` as observed on current webhooks, or `c_id`; when `c_id` is present it must equal the stored opaque conversation reference). A later valid deep link may refresh routing without changing external identity, Lead binding, Channel identity, or Conversation identity.
+
+Pancake remains the message/conversation system of record. PINO stores no message body/history in this extension. BO Lead detail may expose bounded conversation metadata and a safe “Chat trên Pancake” action. Public Pancake webhook ingestion, automatic Lead creation from inbound traffic, Parent/Guardian/Student conversion, and message synchronization remain separate slices.

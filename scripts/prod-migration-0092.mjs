@@ -19,7 +19,7 @@ export const EXPECTED_SQL_FRAGMENTS={
 };
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>94)throw new Error('Unsupported canonical ledger head: '+head);
+  if(!Number.isInteger(head)||head<1||head>95)throw new Error('Unsupported canonical ledger head: '+head);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const migrationNumber=Number(name.slice(0,4)); if(migrationNumber<1||migrationNumber>head)continue;
@@ -35,6 +35,8 @@ export function canonicalLedgerPrefix(files,head){
   if(out[90]?.name!==BASELINE_FILENAME)throw new Error('Canonical 0091 migration drift.');
   if(head>=92&&out[91]?.name!==TARGET_FILENAME)throw new Error('Canonical 0092 migration drift.');
   if(head>=93&&out[92]?.name!=='0093_term_week_workforce_containment_guard.sql')throw new Error('Canonical 0093 migration drift.');
+  if(head>=94&&out[93]?.name!=='0094_pancake_external_identity_foundation.sql')throw new Error('Canonical 0094 migration drift.');
+  if(head>=95&&out[94]?.name!=='0095_pancake_conversation_deep_link.sql')throw new Error('Canonical 0095 migration drift.');
   return out;
 }
 export function validateCanonicalTargetSet(files){
@@ -65,7 +67,8 @@ function mismatch(applied,expected){
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const baseline=canonicalLedgerPrefix(files,91),complete=canonicalLedgerPrefix(files,92),later=canonicalLedgerPrefix(files,93),latest=canonicalLedgerPrefix(files,94);
+  const baseline=canonicalLedgerPrefix(files,91),complete=canonicalLedgerPrefix(files,92),later=canonicalLedgerPrefix(files,93),latest=canonicalLedgerPrefix(files,94),newest=canonicalLedgerPrefix(files,95);
+  if(!mismatch(applied,newest))return{state:'ALREADY_COMPLETE',head:'0095'};
   if(!mismatch(applied,latest))return{state:'ALREADY_COMPLETE',head:'0094'};
   if(!mismatch(applied,later))return{state:'ALREADY_COMPLETE',head:'0093'};
   if(!mismatch(applied,complete))return{state:'ALREADY_COMPLETE',head:'0092'};

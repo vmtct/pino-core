@@ -1,5 +1,6 @@
 import type { RequestContext } from "../../app/request-context";
 import { AcquisitionLeadService } from "../../modules/acquisition/application/acquisition-lead-service";
+import { PancakeConversationService } from "../../modules/acquisition/application/pancake-conversation-service";
 import type { AcquisitionIntentStatus } from "../../modules/acquisition/domain/acquisition";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
@@ -25,6 +26,7 @@ export async function dispatchAcquisitionTransport(
   await access.authorize(principal, "acquisition.lead.manage", {});
   const body = objectBody(request.body);
   const service = new AcquisitionLeadService(env.DB);
+  const pancake = new PancakeConversationService(env.DB);
 
   if (method === "GET" && path === "acquisition/intents") {
     const status = body.status === undefined ? undefined : intentStatus(body.status);
@@ -32,11 +34,35 @@ export async function dispatchAcquisitionTransport(
     return ok(await service.listIntents(status, limit));
   }
 
+  if (method === "GET" && path === "acquisition/pancake/settings") return ok(await pancake.getSettings());
+  if (method === "GET" && path === "acquisition/pancake/channels") return ok(await pancake.listChannels());
+  if (method === "POST" && path === "acquisition/pancake/settings") {
+    const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+    return ok(await pancake.updateSettings(context, {
+      ...replay,
+      autoDiscoverChannels: boolean(body.autoDiscoverChannels, "autoDiscoverChannels"),
+      expectedVersion: integer(body.expectedVersion, 1),
+    }));
+  }
+  const channelMatch = /^acquisition\/pancake\/channels\/([0-9a-f-]{36})\/configure$/.exec(path);
+  if (method === "POST" && channelMatch) {
+    const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+    return ok(await pancake.configureChannel(context, id<"acquisition_pancake_channel">(channelMatch[1]!), {
+      ...replay,
+      displayName: requiredString(body.displayName),
+      enabled: boolean(body.enabled, "enabled"),
+      expectedVersion: integer(body.expectedVersion, 1),
+    }));
+  }
+
   const intentMatch = /^acquisition\/intents\/([0-9a-f-]{36})(?:\/(contacted|verify-contact|close))?$/.exec(path);
   if (intentMatch) {
     const intentId = id<"acquisition_intent">(intentMatch[1]!);
     const action = intentMatch[2];
-    if (method === "GET" && !action) return ok(await service.getIntent(intentId));
+    if (method === "GET" && !action) {
+      const intent = await service.getIntent(intentId);
+      return ok({ ...intent, pancakeConversations: await pancake.listForLead(intent.leadId) });
+    }
     if (method === "POST" && action) {
       const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
       const expectedVersion = integer(body.expectedVersion, 1);
@@ -69,6 +95,10 @@ function requiredString(value: unknown): string {
 function integer(value: unknown, min: number): number {
   if (!Number.isSafeInteger(value) || Number(value) < min) invalid("Acquisition integer is invalid");
   return Number(value);
+}
+function boolean(value: unknown, label: string): boolean {
+  if (typeof value !== "boolean") invalid(`Acquisition ${label} must be boolean`);
+  return value;
 }
 function id<T extends string>(value: string): CanonicalId<T> { return parseCanonicalId<T>(value); }
 function intentStatus(value: unknown): AcquisitionIntentStatus {

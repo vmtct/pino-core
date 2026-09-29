@@ -126,6 +126,24 @@ describe("PLT-LEAD BO manual follow-up lifecycle", () => {
     expect(row?.closed_at).toBeTruthy();
   });
 
+  it("projects bound Pancake conversations on BO Lead intent detail", async () => {
+    const created = await submit(phone(), "PINO_HOUSE", "PINO_HOUSE_WEB", "GENERAL_INQUIRY", `pancake-detail-${crypto.randomUUID()}`);
+    const page = "628595210334614";
+    const externalIdentity = await new (await import("../src/modules/acquisition/application/pancake-external-identity-service")).PancakeExternalIdentityService(db)
+      .resolve({ providerPageId: page, customerId: `customer-${crypto.randomUUID()}`, channel: "FACEBOOK" });
+    await new (await import("../src/modules/acquisition/application/pancake-external-identity-service")).PancakeExternalIdentityService(db)
+      .bindLead(createRequestContext("development"), externalIdentity.id, created.data.leadId as never);
+    const link = "https://pancake.vn/pino.house?c_id=628595210334614_27383526351329484";
+    await new (await import("../src/modules/acquisition/application/pancake-conversation-service")).PancakeConversationService(db)
+      .observeConversation(createRequestContext("development"), { externalIdentityId: externalIdentity.id, providerPageId: page, providerConversationId: "628595210334614_27383526351329484", providerDeepLink: link, displayName: "PINO Facebook" });
+
+    const detail = await bo("GET", `acquisition/intents/${created.data.intentId}`);
+    expect(data(detail)).toMatchObject({
+      leadId: created.data.leadId,
+      pancakeConversations: [expect.objectContaining({ refId: "628595210334614_27383526351329484", providerDeepLink: link, channelDisplayName: "PINO Facebook", usable: true })],
+    });
+  });
+
   it("blocks Lead archive while an active Intent exists and rejects stale lifecycle commands", async () => {
     const created = await submit(phone(), "PINO_HOUSE", "PINO_HOUSE_WEB", "OPEN_STUDIO", `guard-${crypto.randomUUID()}`);
     const blocked = await bo("POST", `acquisition/leads/${created.data.leadId}/archive`, { expectedVersion: 1, reason: "Too early" });
