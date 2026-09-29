@@ -38,17 +38,53 @@ describe("private BO entitlement transport", () => {
         userId: user.userId,
         email: user.email,
         staffMemberId: null,
+        displayName: null,
+        staffProfile: null,
         surface: "BO",
         entitled: true,
       },
     });
     expect(Object.keys((response.body as { data: object }).data).sort()).toEqual([
+      "displayName",
       "email",
       "entitled",
       "staffMemberId",
+      "staffProfile",
       "surface",
       "userId",
     ]);
+  });
+
+  it("projects only bounded operational self identity for a linked BO user", async () => {
+    const user = await provisionUser("bo-context-linked-self", "active", ["team.bo.access"]);
+    const staffMemberId = createCanonicalId<"staff_member">();
+    const at = new Date().toISOString();
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,legal_address,department,role_label,employment_type,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?,?,?,?)`)
+        .bind(staffMemberId, "Văn Minh Trị", "private-profile@pino.invalid", "0900000000", "Private address", "Operations", "Manager", "FULL_TIME", at, at),
+      db.prepare(`UPDATE access_users SET staff_member_id=?,updated_at=? WHERE id=?`).bind(staffMemberId, at, user.userId),
+    ]);
+    const principal = { ...user.principal, staffMemberId };
+
+    const response = await executeBoAccessAsPrincipal(env, request, principal);
+
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ data: {
+      userId: user.userId,
+      staffMemberId,
+      displayName: "Văn Minh Trị",
+      staffProfile: {
+        displayName: "Văn Minh Trị",
+        status: "active",
+        department: "Operations",
+        roleLabel: "Manager",
+        employmentType: "FULL_TIME",
+      },
+    } });
+    const payload = JSON.stringify(response.body);
+    expect(payload).not.toContain("private-profile@pino.invalid");
+    expect(payload).not.toContain("0900000000");
+    expect(payload).not.toContain("Private address");
   });
 
   it("denies a canonical User without team.bo.access", async () => {

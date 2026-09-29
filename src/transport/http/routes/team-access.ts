@@ -35,9 +35,9 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
   if (request.method === "GET" && (path === "" || path === "context")) {
     const projection = await service.getEntitlementProjection(principal, resource, staffMemberProof);
     const staffProfile = principal.staffMemberId
-      ? await env.DB.prepare(`SELECT display_label displayName,status,department,role_label roleLabel,employment_type employmentType,email profileEmail,mobile,legal_address legalAddress FROM workforce_staff_members WHERE id=?`)
+      ? await env.DB.prepare(`SELECT display_label displayName,status,department,role_label roleLabel,employment_type employmentType FROM workforce_staff_members WHERE id=?`)
           .bind(principal.staffMemberId)
-          .first<{ displayName: string; status: string; department: string | null; roleLabel: string | null; employmentType: string | null; profileEmail: string | null; mobile: string | null; legalAddress: string | null }>()
+          .first<{ displayName: string; status: string; department: string | null; roleLabel: string | null; employmentType: string | null }>()
       : null;
     return json({ data: {
       userId: principal.userId,
