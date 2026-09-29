@@ -3,10 +3,10 @@ import { WorkerEntrypoint } from "cloudflare:workers";
 import { executeFounderRequest, type FounderRequest, type FounderResponse } from "./transport/founder/founder-transport";
 import { asPublicAnonymousRequestContext, createRequestContext } from "./app/request-context";
 import { StaffRegistrationService, type StaffRegistrationIntakeState, type StaffRegistrationSubmissionInput } from "./app/staff-registration-service";
-import {executeWorkforceRequest,executeWorkforceStaffPinRequest,executeWorkforcePasswordRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
+import {executeWorkforceRequest,executeWorkforceStaffPinRequest,executeWorkforcePasswordRequest,executeWorkforceSupportRequest, type WorkforceRequest, type WorkforceResponse, type WorkforceTransportContext } from "./transport/workforce/workforce-transport";
 import {executeWorkforcePlanningRequest,executeWorkforcePlanningPasswordRequest, type WorkforcePlanningRequest, type WorkforcePlanningResponse } from "./transport/workforce/workforce-planning-transport";
 import {executeBoAccessRequest,executeBoAccessPasswordSession, type BoAccessRequest, type BoAccessResponse } from "./transport/bo/bo-transport";
-import {executeTosLearningRequest,executeTosLearningStaffPinRequest,executeTosLearningPasswordRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
+import {executeTosLearningRequest,executeTosLearningStaffPinRequest,executeTosLearningPasswordRequest,executeTosLearningSupportRequest,type TosLearningRequest,type TosLearningResponse} from "./transport/tos/tos-transport";
 import {getStaffPinStatus,rotateStaffPin,configureStaffPinWithPassword,getStaffPinStatusWithPassword,loginStaffPin,logoutStaffPin,rotateStaffPinWithPassword,type StaffPinResponse} from "./transport/tos/staff-pin-transport";
 import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-service";
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
@@ -22,6 +22,7 @@ import type { FamilyProgramSummaryProjection } from "./modules/family-program-su
 import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequest, type PinerHandoffRedeemRequest } from "./transport/integrations/piner-handoff-transport";
 import type { PinerHandoffIssuance, PinerHandoffRedemption } from "./modules/identity/domain/piner-handoff";
 import { StaffPasswordService } from "./modules/access-control/application/staff-password-service";
+import { SupportSessionService } from "./modules/access-control/application/support-session-service";
 import { AccessService } from "./modules/access-control/application/access-service";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "./modules/access-control/domain/types";
 import { ensureFounderLocalPasswordBootstrap, recoverFounderLocalPasswordIfRequested } from "./modules/access-control/application/bootstrap";
@@ -99,6 +100,7 @@ export class WorkforceControlPlane extends WorkerEntrypoint<Env> {
   async execute(request: WorkforceRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforceResponse> { assertExpectedCoreVersion(this.env, transport); return executeWorkforceRequest(this.env, request, identity, transport); }
   async executeWithStaffPin(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforceStaffPinRequest(this.env,request,token,transport);}
   async executeWithStaffPassword(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforcePasswordRequest(this.env,request,token,transport);}
+  async executeWithSupportSession(request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{assertExpectedCoreVersion(this.env,transport);return executeWorkforceSupportRequest(this.env,request,token,transport);}
   async executePlanning(request: WorkforcePlanningRequest, identity: VerifiedAccessIdentity, transport: WorkforceTransportContext = {}): Promise<WorkforcePlanningResponse> {
     assertExpectedCoreVersion(this.env, transport);
     return executeWorkforcePlanningRequest(this.env, request, identity);
@@ -139,6 +141,7 @@ export class TosLearningControlPlane extends WorkerEntrypoint<Env>{
   async execute(request:TosLearningRequest,identity:VerifiedAccessIdentity):Promise<TosLearningResponse>{return executeTosLearningRequest(this.env,request,identity);}
   async executeWithStaffPin(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningStaffPinRequest(this.env,request,token);}
   async executeWithStaffPassword(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningPasswordRequest(this.env,request,token);}
+  async executeWithSupportSession(request:TosLearningRequest,token:string):Promise<TosLearningResponse>{return executeTosLearningSupportRequest(this.env,request,token);}
 }
 
 export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
@@ -160,6 +163,17 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
   }
   async status(token:string){const principal=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").resolve(token);return {userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email};}
   async logout(token:string){await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").revoke(token);return {revoked:true};}
+  async supportStatus(token:string){
+    const support=await new SupportSessionService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").resolve(token);
+    return {
+      sessionId:support.sessionId,mode:support.mode,reason:support.reason,expiresAt:support.expiresAt,
+      actorUserId:support.actor.userId,actorEmail:support.actor.email,
+      subjectUserId:support.subject.userId,subjectStaffMemberId:support.subject.staffMemberId,subjectEmail:support.subject.email,
+    };
+  }
+  async supportLogout(token:string){
+    return new SupportSessionService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").revoke(createRequestContext(this.env.APP_ENV),token);
+  }
 }
 
 export class StaffPinControlPlane extends WorkerEntrypoint<Env>{

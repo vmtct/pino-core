@@ -3,6 +3,7 @@ import { AccessService } from "../../modules/access-control/application/access-s
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
+import { assertSupportMethodAllowed, SupportSessionService, supportRequestContext } from "../../modules/access-control/application/support-session-service";
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
@@ -51,12 +52,19 @@ export async function executeWorkforcePasswordRequest(env:Env,request:WorkforceR
   return executeWorkforceWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token),transport);
 }
 
-async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>,transport:WorkforceTransportContext):Promise<WorkforceResponse>{
-  const context = createRequestContext(env.APP_ENV);
+export async function executeWorkforceSupportRequest(env:Env,request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
+  return executeWorkforceWithPrincipal(env,request,null,transport,token);
+}
+
+async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,transport:WorkforceTransportContext,supportToken?:string):Promise<WorkforceResponse>{
+  let context = createRequestContext(env.APP_ENV);
   try {
     await preflightAccessRuntime(env.DB, context);
     const access = new AccessService(env.DB);
-    const principal = await resolve(access);
+    const support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(supportToken):null;
+    const principal=support?await access.validatePrincipal(support.subject):resolve?await resolve(access):null;
+    if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
+    if(support){assertSupportMethodAllowed(support.mode,request.method);context=supportRequestContext(context,support);}
     const proof = principal.staffMemberId ? await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId) : null;
     await access.authorizeSurface(principal, "TOS", principal.staffMemberId ? { targetStaffMemberId: principal.staffMemberId } : {}, proof);
     const body = await dispatch(env, context, access, principal, request, transport);

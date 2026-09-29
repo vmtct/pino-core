@@ -1,0 +1,164 @@
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { AccessService } from "../src/modules/access-control/application/access-service";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { SupportSessionService } from "../src/modules/access-control/application/support-session-service";
+import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { executeWorkforceSupportRequest } from "../src/transport/workforce/workforce-transport";
+
+const db = env.DB;
+const supportEnv = { ...env, STAFF_PASSWORD_PEPPER: "support-session-test-secret-at-least-thirty-two-characters" } as Env;
+let access: AccessService;
+let founder: AccessPrincipal;
+
+beforeAll(async () => {
+  access = new AccessService(db);
+  const bootstrap = await ensureFounderBootstrap(db, createRequestContext("development"), "support-founder@pino.invalid");
+  founder = await access.validatePrincipal({
+    userId: bootstrap.founderUserId,
+    staffMemberId: null,
+    externalProvider: "local_password",
+    externalSubject: `local-password:${bootstrap.founderUserId}`,
+    email: bootstrap.normalizedEmail,
+  });
+});
+
+describe("governed Staff support impersonation", () => {
+  it("issues a 15-minute VIEW session for active Staff and blocks mutations at Core", async () => {
+    const target = await seedStaff("support-view@pino.invalid");
+    await grant(target.principal, ["staff.profile.view_self", "staff.profile.update_self"]);
+
+    const context = actorContext(founder);
+    const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").issue(context, founder, {
+      subjectUserId: target.userId,
+      mode: "VIEW",
+      reason: "Investigate profile rendering",
+    });
+
+    expect(issued.subject).toMatchObject({
+      userId: target.userId,
+      staffMemberId: target.staffMemberId,
+      externalProvider: "support",
+      email: target.email,
+    });
+    const ttlMs = Date.parse(issued.expiresAt) - Date.now();
+    expect(ttlMs).toBeGreaterThan(14 * 60 * 1000);
+    expect(ttlMs).toBeLessThanOrEqual(15 * 60 * 1000);
+
+    const read = await executeWorkforceSupportRequest(supportEnv, { method: "GET", path: "profile" }, issued.token);
+    expect(read.status).toBe(200);
+    expect(read.body).toMatchObject({ data: { id: target.staffMemberId, email: target.email } });
+
+    const write = await executeWorkforceSupportRequest(supportEnv, {
+      method: "PATCH",
+      path: "profile",
+      body: { mobile: "0900000000" },
+    }, issued.token);
+    expect(write).toMatchObject({
+      status: 403,
+      body: { error: { code: "ACCESS_SUPPORT_SESSION_READ_ONLY" } },
+    });
+    expect(await db.prepare(`SELECT mobile FROM workforce_staff_members WHERE id=?`).bind(target.staffMemberId).first<{ mobile: string | null }>()).toMatchObject({ mobile: null });
+  });
+
+  it("ACT uses target Staff permissions, attributes audit to the debugger, and rejects privileged targets", async () => {
+    const target = await seedStaff("support-act@pino.invalid");
+    await grant(target.principal, ["staff.profile.view_self", "staff.profile.update_self"]);
+
+    const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").issue(actorContext(founder), founder, {
+      subjectUserId: target.userId,
+      mode: "ACT",
+      reason: "Reproduce self-service profile update",
+    });
+
+    const write = await executeWorkforceSupportRequest(supportEnv, {
+      method: "PATCH",
+      path: "profile",
+      body: { mobile: "0912345678" },
+    }, issued.token);
+    expect(write.status).toBe(200);
+    expect(await db.prepare(`SELECT mobile FROM workforce_staff_members WHERE id=?`).bind(target.staffMemberId).first<{ mobile: string | null }>()).toMatchObject({ mobile: "0912345678" });
+
+    const audit = await db.prepare(`SELECT actor_id,payload_json FROM audit_events WHERE action='WORKFORCE_STAFF_SELF_PROFILE_UPDATED' AND subject_id=? ORDER BY occurred_at DESC LIMIT 1`)
+      .bind(target.staffMemberId).first<{ actor_id: string | null; payload_json: string }>();
+    expect(audit?.actor_id).toBe(founder.userId);
+    expect(JSON.parse(audit!.payload_json)).toMatchObject({
+      supportSessionId: issued.sessionId,
+      supportMode: "ACT",
+      supportSubjectUserId: target.userId,
+      supportSubjectStaffMemberId: target.staffMemberId,
+    });
+
+    const privileged = await seedStaff("support-manager-target@pino.invalid");
+    await grant(privileged.principal, ["team.bo.access"]);
+    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").issue(actorContext(founder), founder, {
+      subjectUserId: privileged.userId,
+      mode: "VIEW",
+      reason: "Should not impersonate BO identities",
+    })).rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_DENIED" });
+
+    await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").revoke(actorContext(founder), issued.token, "Done debugging");
+    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").resolve(issued.token)).rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
+  });
+
+  it("expires independently of browser cookies", async () => {
+    const target = await seedStaff("support-expiry@pino.invalid");
+    await grant(target.principal, ["staff.profile.view_self"]);
+    const t0 = new Date("2030-01-01T00:00:00.000Z");
+    const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters", () => t0).issue(actorContext(founder), founder, {
+      subjectUserId: target.userId,
+      mode: "VIEW",
+      reason: "Expiry contract",
+    });
+    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters", () => new Date("2030-01-01T00:16:00.000Z")).resolve(issued.token))
+      .rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
+  });
+});
+
+async function seedStaff(email: string) {
+  const staffMemberId = createCanonicalId<"staff_member">();
+  const userId = createCanonicalId<"access_user">();
+  const identityId = createCanonicalId();
+  const at = new Date().toISOString();
+  await db.batch([
+    db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,created_at,updated_at) VALUES(?,?,'active',?,?,?)`).bind(staffMemberId, email, email, at, at),
+    db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
+    db.prepare(`INSERT INTO access_user_external_identities(id,user_id,provider,provider_subject,normalized_email,created_at,bound_at) VALUES(?,?,'cloudflare_access',NULL,?,?,NULL)`).bind(identityId, userId, email, at),
+  ]);
+  const principal = await access.validatePrincipal({
+    userId,
+    staffMemberId,
+    externalProvider: "local_password",
+    externalSubject: `local-password:${userId}`,
+    email,
+  });
+  return { userId, staffMemberId, principal, email };
+}
+
+async function grant(principal: AccessPrincipal, permissionKeys: string[]) {
+  const role = await access.createRole(createRequestContext("development"), founder, {
+    roleKey: `support-test-${principal.userId.slice(-8)}-${crypto.randomUUID().slice(0, 6)}`,
+    displayName: "Support test role",
+    permissionKeys,
+  });
+  await access.assignRole(createRequestContext("development"), founder, {
+    userId: principal.userId,
+    roleId: role,
+    scopeType: "GLOBAL",
+    scopeId: null,
+  });
+}
+
+function actorContext(principal: AccessPrincipal) {
+  return {
+    ...createRequestContext("development"),
+    actor: {
+      actorType: "user" as const,
+      actorId: principal.userId,
+      subject: principal.externalSubject,
+      email: principal.email,
+    },
+  };
+}

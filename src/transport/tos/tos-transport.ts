@@ -23,6 +23,7 @@ import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
 import {StaffPasswordService} from "../../modules/access-control/application/staff-password-service";
+import {assertSupportMethodAllowed,SupportSessionService,supportRequestContext} from "../../modules/access-control/application/support-session-service";
 
 export type TosLearningRequest=DayOfLearningRequest;
 export interface TosLearningResponse{status:number;body:unknown;requestId:string}
@@ -39,15 +40,21 @@ export async function executeTosLearningStaffPinRequest(env:Env,request:TosLearn
 export async function executeTosLearningPasswordRequest(env:Env,request:TosLearningRequest,token:string):Promise<TosLearningResponse>{
   return executeWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token));
 }
+export async function executeTosLearningSupportRequest(env:Env,request:TosLearningRequest,token:string):Promise<TosLearningResponse>{
+  return executeWithPrincipal(env,request,null,token);
+}
 
-async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>):Promise<TosLearningResponse>{
-  const context=createRequestContext(env.APP_ENV);
+async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,supportToken?:string):Promise<TosLearningResponse>{
+  let context=createRequestContext(env.APP_ENV);
   try{
     await preflightAccessRuntime(env.DB,context);
-    const access=new AccessService(env.DB),principal=await resolve(access);
+    const access=new AccessService(env.DB),support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(supportToken):null;
+    const principal=support?await access.validatePrincipal(support.subject):resolve?await resolve(access):null;
+    if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
+    if(support){assertSupportMethodAllowed(support.mode,request.method);context=supportRequestContext(context,support);}
     const proof=principal.staffMemberId?await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId):null;
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
-    const operatorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
     const path=request.path.replace(/^\/+|\/+$/g,"");
     if(request.method.toUpperCase()==="GET"&&path==="arrival-desk"){
       const body=objectBody(request.body),centerId=parseCanonicalId<"center">(requiredString(body.centerId));
