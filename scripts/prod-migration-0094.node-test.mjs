@@ -34,6 +34,8 @@ test('workflow verifies reviewed 0094 schema and invariant',()=>{
   assert.match(workflow,/external\-identity\-invariant/);
   assert.match(workflow,/PRAGMA foreign_key_check/);
   assert.match(workflow,/assert-live-issue-authority/);
+  assert.match(workflow,/prod-migration-0093\.mjs postflight-schema/);
+  assert.match(workflow,/prod-migration-0093\.mjs workforce-containment-invariant/);
 });
 test('0094 external identity invariant requires zero orphans',()=>{
   assert.deepEqual(verifyExternalIdentityInvariant([{results:[{orphan_count:0}]}]),{state:'PASS',orphanCount:0});
