@@ -83,6 +83,7 @@ async function executeBoWithPrincipal(
 
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
     if(path==="access/support-sessions"&&request.method.toUpperCase()==="POST"){
+      await access.authorizeSurfaceEntry(principal,"BO");
       const input=request.body&&typeof request.body==="object"&&!Array.isArray(request.body)?request.body as Record<string,unknown>:{};
       const mode=input.mode==="VIEW"||input.mode==="ACT"?input.mode:"";
       const reason=typeof input.reason==="string"?input.reason:"";

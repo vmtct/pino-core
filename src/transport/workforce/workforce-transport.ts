@@ -3,7 +3,7 @@ import { AccessService } from "../../modules/access-control/application/access-s
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
-import { assertSupportMethodAllowed, SupportSessionService, supportRequestContext } from "../../modules/access-control/application/support-session-service";
+import { assertSupportRequestAllowed, SupportSessionService, supportRequestContext } from "../../modules/access-control/application/support-session-service";
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
@@ -64,7 +64,10 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
     const support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(env.DB)).resolve(supportToken):null;
     const principal=support?await access.validatePrincipal(support.subject):resolve?await resolve(access):null;
     if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
-    if(support){assertSupportMethodAllowed(support.mode,request.method);context=supportRequestContext(context,support);}
+    if(support){
+      assertSupportRequestAllowed(support.mode,request.method,request.path,"WORKFORCE");
+      context=supportRequestContext(context,support);
+    }
     const proof = principal.staffMemberId ? await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId) : null;
     await access.authorizeSurface(principal, "TOS", principal.staffMemberId ? { targetStaffMemberId: principal.staffMemberId } : {}, proof);
     const body = await dispatch(env, context, access, principal, request, transport);

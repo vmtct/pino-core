@@ -51,6 +51,7 @@ export const ErrorCode = {
   AccessSupportSessionInvalid: "ACCESS_SUPPORT_SESSION_INVALID",
   AccessSupportSessionDenied: "ACCESS_SUPPORT_SESSION_DENIED",
   AccessSupportSessionReadOnly: "ACCESS_SUPPORT_SESSION_READ_ONLY",
+  AccessSupportSessionActionNotAllowed: "ACCESS_SUPPORT_SESSION_ACTION_NOT_ALLOWED",
   CatalogSpecialtyInvalidPrerequisite: "CATALOG_SPECIALTY_INVALID_PREREQUISITE",
   CatalogSpecialtyPrerequisiteCycle: "CATALOG_SPECIALTY_PREREQUISITE_CYCLE",
   CatalogPathMismatch: "CATALOG_PATH_MISMATCH",

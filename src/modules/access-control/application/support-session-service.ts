@@ -65,12 +65,45 @@ export function supportRequestContext(context: RequestContext, support: SupportS
   };
 }
 
-export function assertSupportMethodAllowed(mode: SupportSessionMode, method: string): void {
-  const normalized = method.toUpperCase();
-  if (mode === "VIEW" && normalized !== "GET" && normalized !== "HEAD") {
+export type SupportRuntimeSurface = "WORKFORCE" | "TOS_LEARNING";
+
+const ACT_WORKFORCE_MUTATIONS = new Set([
+  "PATCH profile",
+  "POST duty/briefing/acknowledge",
+  "POST duty/checkout-exceptions",
+  "POST check-in-exceptions",
+  "POST timekeeping/check-in",
+  "POST timekeeping/check-out",
+]);
+
+export function assertSupportRequestAllowed(
+  mode: SupportSessionMode,
+  method: string,
+  path: string,
+  surface: SupportRuntimeSurface,
+): void {
+  const normalizedMethod = method.toUpperCase();
+  const normalizedPath = path.replace(/^\/+|\/+$/g, "");
+  if (normalizedMethod === "GET" || normalizedMethod === "HEAD") return;
+  if (mode === "VIEW") {
     throw new DomainError({
       code: ErrorCode.AccessSupportSessionReadOnly,
       message: "View-as support sessions cannot perform mutations",
+      category: "forbidden",
+      httpStatus: 403,
+    });
+  }
+  const workforceTrainingMutation =
+    surface === "WORKFORCE"
+    && normalizedMethod === "POST"
+    && /^training\/assignments\/[0-9a-f-]{36}\/(lessons\/complete|assessment)$/.test(normalizedPath);
+  if (
+    surface !== "WORKFORCE"
+    || (!ACT_WORKFORCE_MUTATIONS.has(`${normalizedMethod} ${normalizedPath}`) && !workforceTrainingMutation)
+  ) {
+    throw new DomainError({
+      code: ErrorCode.AccessSupportSessionActionNotAllowed,
+      message: "Act-as support sessions are limited to audited Workforce self-service mutations",
       category: "forbidden",
       httpStatus: 403,
     });
@@ -126,11 +159,74 @@ export class SupportSessionService {
 
   async resolve(token: string): Promise<SupportSessionResolution> {
     this.assertConfigured();
+    const bound = await this.boundToken(token, true);
+    if (await this.endAuditExists(bound.sessionId, bound.subjectUserId)) invalid();
+
+    const actor = await this.principal(bound.actorUserId, "actor", bound.sessionId);
+    const subject = await this.principal(bound.subjectUserId, "subject", bound.sessionId);
+    await new AccessService(this.db).authorize(actor, "access.support.impersonate", {});
+    await this.assertTargetEligible(subject, this.clock().toISOString());
+
+    return {
+      sessionId: bound.sessionId,
+      mode: bound.payload.mode,
+      reason: bound.payload.reason,
+      expiresAt: bound.payload.expiresAt,
+      actor,
+      subject,
+    };
+  }
+
+  async revoke(context: RequestContext, token: string, reason = "Support session exited"): Promise<{ revoked: true }> {
+    if (!token) return { revoked: true };
+    this.assertConfigured();
+    let bound: Awaited<ReturnType<SupportSessionService["boundToken"]>>;
+    try {
+      bound = await this.boundToken(token, false);
+    } catch (error) {
+      if (error instanceof DomainError && error.code === ErrorCode.AccessSupportSessionInvalid) return { revoked: true };
+      throw error;
+    }
+    if (await this.endAuditExists(bound.sessionId, bound.subjectUserId)) return { revoked: true };
+
+    const at = this.clock().toISOString();
+    const normalizedReason = reason.trim().slice(0, 240) || "Support session exited";
+    await this.db.batch([new AuditRepository(this.db).prepareAppend(createAuditEvent(
+      {
+        ...context,
+        actor: {
+          actorType: "user",
+          actorId: bound.actorUserId,
+          subject: `support-actor:${bound.actorUserId}`,
+        },
+      },
+      "ACCESS_SUPPORT_SESSION_ENDED",
+      "access_user",
+      bound.subjectUserId,
+      { supportSessionId: bound.sessionId, mode: bound.payload.mode, reason: normalizedReason },
+      { type: "user", id: bound.actorUserId },
+      at,
+    ))]);
+    return { revoked: true };
+  }
+
+  private async boundToken(token: string, requireUnexpired: boolean): Promise<{
+    payload: SupportTokenPayload;
+    sessionId: CanonicalId<"support_session">;
+    actorUserId: CanonicalId<"access_user">;
+    subjectUserId: CanonicalId<"access_user">;
+  }> {
     const payload = await this.verify(token);
     const now = this.clock().getTime();
     const issued = Date.parse(payload.issuedAt);
     const expires = Date.parse(payload.expiresAt);
-    if (!Number.isFinite(issued) || !Number.isFinite(expires) || expires - issued !== SUPPORT_SESSION_MS || now < issued - 60_000 || now >= expires) invalid();
+    if (
+      !Number.isFinite(issued)
+      || !Number.isFinite(expires)
+      || expires - issued !== SUPPORT_SESSION_MS
+      || now < issued - 60_000
+      || (requireUnexpired && now >= expires)
+    ) invalid();
 
     const sessionId = parseCanonicalId<"support_session">(payload.sid);
     const actorUserId = parseCanonicalId<"access_user">(payload.actorUserId);
@@ -144,33 +240,7 @@ export class SupportSessionService {
       || startPayload.reason !== payload.reason
       || startPayload.expiresAt !== payload.expiresAt
     ) invalid();
-    if (await this.endAuditExists(sessionId, subjectUserId)) invalid();
-
-    const actor = await this.principal(actorUserId, "actor", sessionId);
-    const subject = await this.principal(subjectUserId, "subject", sessionId);
-    await new AccessService(this.db).authorize(actor, "access.support.impersonate", {});
-    await this.assertTargetEligible(subject, this.clock().toISOString());
-
-    return { sessionId, mode: payload.mode, reason: payload.reason, expiresAt: payload.expiresAt, actor, subject };
-  }
-
-  async revoke(context: RequestContext, token: string, reason = "Support session exited"): Promise<{ revoked: true }> {
-    if (!token) return { revoked: true };
-    let support: SupportSessionResolution;
-    try { support = await this.resolve(token); }
-    catch { return { revoked: true }; }
-    const at = this.clock().toISOString();
-    const normalizedReason = reason.trim().slice(0, 240) || "Support session exited";
-    await this.db.batch([new AuditRepository(this.db).prepareAppend(createAuditEvent(
-      { ...context, actor: { actorType: "user", actorId: support.actor.userId, subject: support.actor.externalSubject, email: support.actor.email } },
-      "ACCESS_SUPPORT_SESSION_ENDED",
-      "access_user",
-      support.subject.userId,
-      { supportSessionId: support.sessionId, mode: support.mode, reason: normalizedReason },
-      { type: "user", id: support.actor.userId },
-      at,
-    ))]);
-    return { revoked: true };
+    return { payload, sessionId, actorUserId, subjectUserId };
   }
 
   private async assertTargetEligible(subject: AccessPrincipal, at: string): Promise<void> {

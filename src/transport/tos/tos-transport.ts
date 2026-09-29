@@ -23,7 +23,7 @@ import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
 import {StaffPasswordService} from "../../modules/access-control/application/staff-password-service";
-import {assertSupportMethodAllowed,SupportSessionService,supportRequestContext} from "../../modules/access-control/application/support-session-service";
+import {assertSupportRequestAllowed,SupportSessionService,supportRequestContext} from "../../modules/access-control/application/support-session-service";
 
 export type TosLearningRequest=DayOfLearningRequest;
 export interface TosLearningResponse{status:number;body:unknown;requestId:string}
@@ -51,7 +51,10 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const access=new AccessService(env.DB),support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(env.DB)).resolve(supportToken):null;
     const principal=support?await access.validatePrincipal(support.subject):resolve?await resolve(access):null;
     if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
-    if(support){assertSupportMethodAllowed(support.mode,request.method);context=supportRequestContext(context,support);}
+    if(support){
+      assertSupportRequestAllowed(support.mode,request.method,request.path,"TOS_LEARNING");
+      context=supportRequestContext(context,support);
+    }
     const proof=principal.staffMemberId?await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId):null;
     await access.authorizeSurface(principal,"TOS",principal.staffMemberId?{targetStaffMemberId:principal.staffMemberId}:{},proof);
     const operatorContext=support?context:{...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};

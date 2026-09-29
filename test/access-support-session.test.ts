@@ -3,11 +3,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
-import { SupportSessionService } from "../src/modules/access-control/application/support-session-service";
+import { assertSupportRequestAllowed, SupportSessionService } from "../src/modules/access-control/application/support-session-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../src/modules/workforce/application/staff-member-access-proof-provider";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { executeWorkforceSupportRequest } from "../src/transport/workforce/workforce-transport";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 
 const db = env.DB;
 const supportEnv = { ...env, STAFF_PASSWORD_PEPPER: "support-session-test-secret-at-least-thirty-two-characters" } as Env;
@@ -97,6 +98,11 @@ describe("governed Staff support impersonation", () => {
       supportSubjectStaffMemberId: target.staffMemberId,
     });
 
+    expect(() => assertSupportRequestAllowed("ACT", "POST", "availability/draft", "WORKFORCE"))
+      .toThrow(expect.objectContaining({ code: "ACCESS_SUPPORT_SESSION_ACTION_NOT_ALLOWED" }));
+    expect(() => assertSupportRequestAllowed("ACT", "POST", "pinoria/companions/feed", "TOS_LEARNING"))
+      .toThrow(expect.objectContaining({ code: "ACCESS_SUPPORT_SESSION_ACTION_NOT_ALLOWED" }));
+
     const privileged = await seedStaff("support-manager-target@pino.invalid");
     await grant(privileged.principal, ["team.bo.access"]);
     await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).issue(actorContext(founder), founder, {
@@ -105,8 +111,45 @@ describe("governed Staff support impersonation", () => {
       reason: "Should not impersonate BO identities",
     })).rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_DENIED" });
 
-    await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).revoke(actorContext(founder), issued.token, "Done debugging");
-    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).resolve(issued.token)).rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
+    const supportService = new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db));
+    await supportService.revoke(actorContext(founder), issued.token, "Done debugging");
+    await expect(supportService.resolve(issued.token)).rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
+  });
+
+  it("revokes durably even after the debugger loses support authority", async () => {
+    const debuggerUser = await seedStaff("support-revoke-debugger@pino.invalid");
+    const target = await seedStaff("support-revoke-target@pino.invalid");
+    const grantResult = await grant(debuggerUser.principal, ["team.bo.access", "access.support.impersonate"]);
+    const supportService = new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db));
+    const issued = await supportService.issue(actorContext(debuggerUser.principal), debuggerUser.principal, {
+      subjectUserId: target.userId,
+      mode: "VIEW",
+      reason: "Revocation after authority loss",
+    });
+
+    await access.removeRoleAssignment(actorContext(founder), founder, grantResult.assignmentId);
+    await supportService.revoke(actorContext(debuggerUser.principal), issued.token, "Authority removed");
+    const ended = await db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE action='ACCESS_SUPPORT_SESSION_ENDED' AND json_extract(payload_json,'$.supportSessionId')=?`)
+      .bind(issued.sessionId).first<{ count: number }>();
+    expect(Number(ended?.count ?? 0)).toBe(1);
+    await expect(supportService.resolve(issued.token)).rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
+  });
+
+  it("requires current BO entitlement in addition to support capability before issuance", async () => {
+    const debuggerUser = await seedStaff("support-debugger-no-bo@pino.invalid");
+    const target = await seedStaff("support-bo-target@pino.invalid");
+    await grant(debuggerUser.principal, ["access.support.impersonate"]);
+
+    const response = await executeBoAccessAsPrincipal(env, {
+      method: "POST",
+      path: "access/support-sessions",
+      body: { subjectUserId: target.userId, mode: "VIEW", reason: "Direct issue should fail" },
+    }, debuggerUser.principal);
+
+    expect(response).toMatchObject({
+      status: 403,
+      body: { error: { code: "ACCESS_SURFACE_DENIED" } },
+    });
   });
 
   it("expires independently of browser cookies", async () => {
@@ -149,12 +192,13 @@ async function grant(principal: AccessPrincipal, permissionKeys: string[]) {
     displayName: "Support test role",
     permissionKeys,
   });
-  await access.assignRole(createRequestContext("development"), founder, {
+  const assignmentId = await access.assignRole(createRequestContext("development"), founder, {
     userId: principal.userId,
     roleId: role,
     scopeType: "GLOBAL",
     scopeId: null,
   });
+  return { roleId: role, assignmentId };
 }
 
 function actorContext(principal: AccessPrincipal) {
