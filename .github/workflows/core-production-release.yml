@@ -408,7 +408,8 @@ jobs:
           migration_0094_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0094_authority")"
           gh api "/repos/${repo}/actions/workflows/core-production-migration-0095.yml" > "$RUNNER_TEMP/production-migration-0095-workflow.json" \
             || fail_request "Cannot resolve canonical production migration 0095 workflow."
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0095.yml/runs?event=issues&head_sha=${core_sha}&per_page=100" > "$RUNNER_TEMP/production-migration-0095-runs.json" \
+          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0095.yml/runs?event=issues&per_page=100" \
+            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0095-runs.json" \
             || fail_request "Cannot enumerate production migration 0095 attempts."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0095-effective-runs.json"
           while IFS= read -r candidate_run_id; do
@@ -425,7 +426,7 @@ jobs:
             --workflow-file "$RUNNER_TEMP/production-migration-0095-workflow.json" \
             --runs-file "$RUNNER_TEMP/production-migration-0095-runs.json" \
             --effective-runs-file "$RUNNER_TEMP/production-migration-0095-effective-runs.json")" \
-            || fail_request "Production migration 0095 authority is not selectable for this exact candidate."
+            || fail_request "Production migration 0095 authority is not selectable for this candidate lineage."
           migration_0095_workflow_id="$(jq -r '.workflowId' <<<"$migration_0095_selection")"
           migration_0095_run_id="$(jq -r '.runId' <<<"$migration_0095_selection")"
           gh api "/repos/${repo}/actions/runs/${migration_0095_run_id}" > "$RUNNER_TEMP/production-migration-0095-run.json" \
@@ -442,7 +443,7 @@ jobs:
             --effective-runs-file "$RUNNER_TEMP/production-migration-0095-effective-runs.json" \
             --run-file "$RUNNER_TEMP/production-migration-0095-run.json" \
             --jobs-file "$RUNNER_TEMP/production-migration-0095-jobs.json")" \
-            || fail_request "Production migration 0095 authority is not proven for this exact candidate."
+            || fail_request "Production migration 0095 authority is not proven for this candidate lineage."
           migration_0095_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0095_authority")"
 
           short_sha="${core_sha:0:12}"
@@ -1173,7 +1174,8 @@ jobs:
             || fail "Production migration 0094 authority changed before traffic promotion."
           gh api "/repos/${repo}/actions/workflows/core-production-migration-0095.yml" > "$RUNNER_TEMP/production-migration-0095-workflow-predeploy.json" \
             || fail "Cannot re-read canonical production migration 0095 workflow before traffic promotion."
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0095.yml/runs?event=issues&head_sha=${CORE_SHA}&per_page=100" > "$RUNNER_TEMP/production-migration-0095-runs-predeploy.json" \
+          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0095.yml/runs?event=issues&per_page=100" \
+            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0095-runs-predeploy.json" \
             || fail "Cannot re-enumerate production migration 0095 attempts before traffic promotion."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0095-effective-runs-predeploy.json"
           while IFS= read -r candidate_run_id; do
