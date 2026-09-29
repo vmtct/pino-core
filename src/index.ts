@@ -21,6 +21,7 @@ import type { FamilyProgramSummaryProjection } from "./modules/family-program-su
 import { issueToppiParentHandoff, redeemPinerHandoff, type PinerHandoffIssueRequest, type PinerHandoffRedeemRequest } from "./transport/integrations/piner-handoff-transport";
 import type { PinerHandoffIssuance, PinerHandoffRedemption } from "./modules/identity/domain/piner-handoff";
 import { StaffPasswordService } from "./modules/access-control/application/staff-password-service";
+import { StaffPasswordRecoveryService } from "./modules/access-control/application/staff-password-recovery-service";
 import { AccessService } from "./modules/access-control/application/access-service";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "./modules/access-control/domain/types";
 import { ensureFounderLocalPasswordBootstrap, recoverFounderLocalPasswordIfRequested } from "./modules/access-control/application/bootstrap";
@@ -157,6 +158,9 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
   }
   async status(token:string){const status=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").status(token);return {userId:status.principal.userId,staffMemberId:status.principal.staffMemberId,email:status.principal.email,passwordChangeRequired:status.passwordChangeRequired};}
   async changePassword(token:string,input:{password:string}){const result=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").changePassword(createRequestContext(this.env.APP_ENV),token,input.password);return {token:result.token,expiresAt:result.expiresAt,userId:result.principal.userId,staffMemberId:result.principal.staffMemberId,email:result.principal.email,passwordChangeRequired:false};}
+  async requestPasswordReset(input:{email:string}){return new StaffPasswordRecoveryService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").request(createRequestContext(this.env.APP_ENV),input.email);}
+  async cancelPasswordReset(input:{token:string}){return new StaffPasswordRecoveryService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").cancelDelivery(createRequestContext(this.env.APP_ENV),input.token);}
+  async resetPassword(input:{token:string;password:string}){return new StaffPasswordRecoveryService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").reset(createRequestContext(this.env.APP_ENV),input.token,input.password);}
   async logout(token:string){await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").revoke(token);return {revoked:true};}
 }
 
