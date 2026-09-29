@@ -273,7 +273,7 @@ function isPayload(value: unknown): value is SupportTokenPayload {
 
 function parseAuditPayload(value: string): Record<string, unknown> {
   try {
-    const parsed = JSON.parse(value);
+    const parsed: unknown = JSON.parse(value);
     return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
   } catch { return {}; }
 }
@@ -310,5 +310,5 @@ function base64url(bytes: Uint8Array): string {
 function base64urlDecode(value: string): ArrayBuffer {
   const padded = value.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - value.length % 4) % 4);
   const binary = atob(padded);
-  return Uint8Array.from(binary, (char) => char.charCodeAt(0)).buffer as ArrayBuffer;
+  return Uint8Array.from(binary, (char) => char.charCodeAt(0)).buffer;
 }
