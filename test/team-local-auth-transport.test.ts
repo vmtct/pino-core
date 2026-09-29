@@ -37,15 +37,17 @@ function parseLogin(value: unknown): { data: { token: string; userId: string } }
   return { data: { token, userId } };
 }
 
-function parseAccess(value: unknown): { data: { userId: string; surface: string; displayName: string | null } } {
+function parseAccess(value: unknown): { data: { userId: string; surface: string; displayName: string | null; staffProfile: { displayName: string } | null } } {
   if (!value || typeof value !== "object" || !("data" in value)) throw new Error("Invalid Team access payload");
   const data = (value).data;
   if (!data || typeof data !== "object" || !("userId" in data) || !("surface" in data)) throw new Error("Invalid Team access data");
   const userId = (data as { userId: unknown }).userId;
   const surface = (data as { surface: unknown }).surface;
   const displayName = (data as { displayName?: unknown }).displayName ?? null;
+  const staffProfile = (data as { staffProfile?: unknown }).staffProfile ?? null;
   if (typeof userId !== "string" || typeof surface !== "string" || (displayName !== null && typeof displayName !== "string")) throw new Error("Invalid Team access fields");
-  return { data: { userId, surface, displayName } };
+  if (staffProfile !== null && (typeof staffProfile !== "object" || typeof (staffProfile as { displayName?: unknown }).displayName !== "string")) throw new Error("Invalid Team self profile");
+  return { data: { userId, surface, displayName, staffProfile: staffProfile as { displayName: string } | null } };
 }
 
 describe("Team local authentication transport", () => {
@@ -80,7 +82,12 @@ describe("Team local authentication transport", () => {
     }, context);
     expect(accessResponse.status).toBe(200);
     const access = parseAccess(await accessResponse.json());
-    expect(access.data).toMatchObject({ userId: bootstrap.founderUserId, surface: "BO", displayName: "Văn Minh Trị" });
+    expect(access.data).toMatchObject({
+      userId: bootstrap.founderUserId,
+      surface: "BO",
+      displayName: "Văn Minh Trị",
+      staffProfile: { displayName: "Văn Minh Trị", status: "active" },
+    });
   });
 
   it("exposes session introspection and revokes on logout", async () => {
