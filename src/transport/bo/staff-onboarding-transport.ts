@@ -3,6 +3,7 @@ import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/s
 import { StaffPinoriaReadService } from "../../app/staff-pinoria-read-service";
 import { StaffPinoriaIdentityCommandService } from "../../app/staff-pinoria-identity-command-service";
 import { StaffRegistrationService } from "../../app/staff-registration-service";
+import type { StaffPinoriaIdentityChoice } from "../../app/staff-pinoria-identity-provisioning";
 import { StaffPrivateDataService } from "../../app/staff-private-data-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
@@ -55,7 +56,7 @@ export async function dispatchStaffOnboardingTransport(
     const body = object(request.body);
     if (registrationReviewMatch[2] === "approve") {
       if (body.pin !== undefined) invalid("Manager-supplied Staff PIN is not accepted");
-      return { status: 201, body: { data: await registration.approve(context, principal, requestId, { idempotencyKey, assignments: assignments(body.assignments), ...(body.existingStaffMemberId === undefined ? {} : { existingStaffMemberId: parseCanonicalId<"staff_member">(string(body.existingStaffMemberId)) }) }) } };
+      return { status: 201, body: { data: await registration.approve(context, principal, requestId, { idempotencyKey, assignments: assignments(body.assignments), pinoriaIdentity: registrationPinoriaIdentity(body.pinoriaIdentity), ...(body.existingStaffMemberId === undefined ? {} : { existingStaffMemberId: parseCanonicalId<"staff_member">(string(body.existingStaffMemberId)) }) }) } };
     }
     const reason = string(body.reason).trim();
     if (!reason) invalid("A rejection reason is required");
@@ -163,6 +164,19 @@ export async function dispatchStaffOnboardingTransport(
   const command: StaffOnboardingCommand = { commandType, idempotencyKey, staff: staffInput(body.staff) };
   const result = await new StaffOnboardingService(env.DB, undefined, env.STAFF_PIN_PEPPER).execute(context, principal, command);
   return { status: 201, body: { data: result } };
+}
+
+function registrationPinoriaIdentity(value: unknown): StaffPinoriaIdentityChoice {
+  const source = object(value);
+  const mode = string(source.mode);
+  if (mode === "CREATE_STAFF_ONLY_PERSON") {
+    if (source.studentProfileId !== undefined) invalid("CREATE_STAFF_ONLY_PERSON does not accept studentProfileId");
+    return { mode };
+  }
+  if (mode === "LINK_EXISTING_STUDENT") {
+    return { mode, studentProfileId: parseCanonicalId<"student_profile">(string(source.studentProfileId)) };
+  }
+  invalid("Pinoria identity mode is invalid");
 }
 
 function staffInput(value: unknown): { displayLabel: string } & StaffProfileInput {
