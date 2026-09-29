@@ -34,10 +34,20 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
   const path = url.pathname.replace(/^\/v1\/team\/access\/?/, "");
   if (request.method === "GET" && (path === "" || path === "context")) {
     const projection = await service.getEntitlementProjection(principal, resource, staffMemberProof);
-    const staffIdentity = principal.staffMemberId
-      ? await env.DB.prepare(`SELECT display_label displayName FROM workforce_staff_members WHERE id=?`).bind(principal.staffMemberId).first<{ displayName: string }>()
+    const staffProfile = principal.staffMemberId
+      ? await env.DB.prepare(`SELECT display_label displayName,status,department,role_label roleLabel,employment_type employmentType,email profileEmail,mobile,legal_address legalAddress FROM workforce_staff_members WHERE id=?`)
+          .bind(principal.staffMemberId)
+          .first<{ displayName: string; status: string; department: string | null; roleLabel: string | null; employmentType: string | null; profileEmail: string | null; mobile: string | null; legalAddress: string | null }>()
       : null;
-    return json({ data: { userId: principal.userId, staffMemberId: principal.staffMemberId, displayName: staffIdentity?.displayName ?? null, email: principal.email, surface, entitlement: projection } });
+    return json({ data: {
+      userId: principal.userId,
+      staffMemberId: principal.staffMemberId,
+      displayName: staffProfile?.displayName ?? null,
+      email: principal.email,
+      surface,
+      entitlement: projection,
+      staffProfile: staffProfile ?? null,
+    } });
   }
 
   if (surface !== "BO") forbidden("Access administration is available only in BO");
