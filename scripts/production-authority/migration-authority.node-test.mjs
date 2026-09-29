@@ -75,4 +75,6 @@ test('release workflow scans lineage and fetches full git history',()=>{
   assert.ok((s.match(/actions\/workflows\/core-production-migration[^'"]*runs\?event=issues&per_page=100/g)??[]).length>=16);
   assert.doesNotMatch(s,/runs\?event=issues&head_sha=\$\{(?:core_sha|CORE_SHA)\}/);
   assert.ok((s.match(/fetch-depth: 0/g)??[]).length>=2);
+  assert.ok((s.match(/gh api --paginate --slurp \"\/repos\/\$\{repo\}\/actions\/workflows\/core-production-migration/g)??[]).length>=16);
+  assert.equal((s.match(/workflow_runs:\[\.\[\]\?\.workflow_runs\[\]\?\]/g)??[]).length,16);
 });
