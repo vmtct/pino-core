@@ -240,8 +240,11 @@ export class SupportSessionService {
     let payload: unknown;
     try { payload = JSON.parse(new TextDecoder().decode(base64urlDecode(encoded))); }
     catch { invalid(); }
+    let signatureBytes: ArrayBuffer;
+    try { signatureBytes = base64urlDecode(signature); }
+    catch { invalid(); }
     const key = await supportKey(this.secret, ["verify"]);
-    const valid = await crypto.subtle.verify("HMAC", key, base64urlDecode(signature), new TextEncoder().encode(`${TOKEN_CONTEXT}.${encoded}`));
+    const valid = await crypto.subtle.verify("HMAC", key, signatureBytes, new TextEncoder().encode(`${TOKEN_CONTEXT}.${encoded}`));
     if (!valid || !isPayload(payload)) invalid();
     return payload;
   }

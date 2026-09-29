@@ -61,6 +61,10 @@ describe("governed Staff support impersonation", () => {
       body: { error: { code: "ACCESS_SUPPORT_SESSION_READ_ONLY" } },
     });
     expect(await db.prepare(`SELECT mobile FROM workforce_staff_members WHERE id=?`).bind(target.staffMemberId).first<{ mobile: string | null }>()).toMatchObject({ mobile: null });
+
+    const [payload] = issued.token.split(".");
+    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").resolve(`${payload}.***`))
+      .rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
   });
 
   it("ACT uses target Staff permissions, attributes audit to the debugger, and rejects privileged targets", async () => {
