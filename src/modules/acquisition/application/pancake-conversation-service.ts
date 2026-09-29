@@ -136,7 +136,11 @@ export class PancakeConversationService {
       statements.push(
         this.db.prepare(`INSERT OR IGNORE INTO acquisition_pancake_channels
           (id,provider_page_id,channel,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version)
-          VALUES(?,?,?,?,1,'PANCAKE_EVENT',?,?,?,1)`).bind(channelCandidate, providerPageId, identity.channel, displayName, at, at, at),
+          SELECT ?,?,?,?,1,'PANCAKE_EVENT',?,?,?,1
+          WHERE EXISTS(
+            SELECT 1 FROM acquisition_pancake_settings
+            WHERE id='DEFAULT' AND auto_discover_channels=1
+          )`).bind(channelCandidate, providerPageId, identity.channel, displayName, at, at, at),
         conditionalAudit(this.db, channelAudit, "EXISTS(SELECT 1 FROM acquisition_pancake_channels WHERE id=?)", [channelCandidate]),
       );
     }
@@ -154,7 +158,14 @@ export class PancakeConversationService {
     await new D1AtomicWriter(this.db).commit(statements);
 
     const row = await this.conversationByKey(providerPageId, refId);
-    if (!row) throw new Error("Pancake conversation was not materialized");
+    if (!row) {
+      const channelAfterCommit = await this.db.prepare("SELECT id FROM acquisition_pancake_channels WHERE provider_page_id=?")
+        .bind(providerPageId).first<{ id: string }>();
+      if (!existingChannel && !channelAfterCommit) {
+        return { state: "UNCONFIGURED_CHANNEL", providerPageId, channel: identity.channel };
+      }
+      throw new Error("Pancake conversation was not materialized");
+    }
     if (row.external_identity_id !== input.externalIdentityId) conflict("Pancake conversation is already bound to another external identity");
     return { state: "BOUND", channel: await this.getChannel(parseCanonicalId<"acquisition_pancake_channel">(row.channel_id)), conversation: conversationProjection(row) };
   }
@@ -202,9 +213,11 @@ function pancakeDeepLink(value: string | null | undefined, refId: string): strin
   let routeSegment: string;
   try { routeSegment = decodeURIComponent(url.pathname.replace(/^\/+|\/+$/g, "")); } catch { invalid("Pancake conversation link path is invalid"); }
   if (!routeSegment || routeSegment.includes("/") || routeSegment.length > 160) invalid("Pancake conversation route is invalid");
-  const customerRefs = url.searchParams.getAll("customer_id").filter(Boolean);
-  const conversationRefs = url.searchParams.getAll("c_id").filter(Boolean);
+  const customerRefs = url.searchParams.getAll("customer_id");
+  const conversationRefs = url.searchParams.getAll("c_id");
   if (customerRefs.length + conversationRefs.length !== 1) invalid("Pancake conversation link must carry exactly one routing reference");
+  const routingRef = customerRefs[0] ?? conversationRefs[0];
+  if (!routingRef) invalid("Pancake conversation link routing reference is empty");
   if (conversationRefs.length === 1 && conversationRefs[0] !== refId) invalid("Pancake conversation link c_id does not match conversation refID");
   return raw;
 }

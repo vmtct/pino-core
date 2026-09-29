@@ -66,6 +66,9 @@ describe("PLT-LEAD Pancake Channel Registry + Conversation Deep Link", () => {
       "https://pancake.vn/?customer_id=x",
       "https://pancake.vn/pino.house?customer_id=x#fragment",
       "https://pancake.vn/pino.house?customer_id=x&c_id=" + base.providerConversationId,
+      "https://pancake.vn/pino.house?customer_id=&customer_id=valid",
+      "https://pancake.vn/pino.house?customer_id=valid&c_id=",
+      "https://pancake.vn/pino.house?c_id=&c_id=" + base.providerConversationId,
       "https://pancake.vn/pino.house?c_id=wrong-ref",
     ];
     for (const providerDeepLink of bad) {
@@ -85,6 +88,39 @@ describe("PLT-LEAD Pancake Channel Registry + Conversation Deep Link", () => {
       expect(result.state).toBe("BOUND");
       if (result.state === "BOUND") expect(result.conversation.refId).toBe(sample.refId);
     }
+  });
+
+  it("fails closed if auto-discovery flips OFF after the optimistic read but before the atomic batch", async () => {
+    const service = conversations();
+    const initial = await service.getSettings();
+    if (!initial.autoDiscoverChannels) {
+      await service.updateSettings(context(), { ...replay(), autoDiscoverChannels: true, expectedVersion: initial.version });
+    }
+    const readSettings = service.getSettings.bind(service);
+    let offVersion: number | null = null;
+    service.getSettings = async () => {
+      const observed = await readSettings();
+      const off = await service.updateSettings(context(), { ...replay(), autoDiscoverChannels: false, expectedVersion: observed.version });
+      offVersion = off.version;
+      return observed;
+    };
+
+    const page = `race-${crypto.randomUUID()}`;
+    const refId = `race-ref-${crypto.randomUUID()}`;
+    const identity = await external().resolve({ providerPageId: page, customerId: `customer-${crypto.randomUUID()}`, channel: "FACEBOOK" });
+    const result = await service.observeConversation(context(), {
+      externalIdentityId: identity.id,
+      providerPageId: page,
+      providerConversationId: refId,
+      providerDeepLink: customerLink(page),
+    });
+
+    expect(result).toEqual({ state: "UNCONFIGURED_CHANNEL", providerPageId: page, channel: "FACEBOOK" });
+    expect(await countWhere("acquisition_pancake_channels", "provider_page_id", page)).toBe(0);
+    expect(await countWhere("acquisition_pancake_conversations", "provider_conversation_id", refId)).toBe(0);
+    expect(offVersion).not.toBeNull();
+    service.getSettings = readSettings;
+    await service.updateSettings(context(), { ...replay(), autoDiscoverChannels: true, expectedVersion: offVersion! });
   });
 
   it("does not materialize an unknown Channel while auto-discovery is disabled", async () => {
