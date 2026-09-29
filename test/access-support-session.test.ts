@@ -4,6 +4,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { SupportSessionService } from "../src/modules/access-control/application/support-session-service";
+import { WorkforceStaffMemberAccessProofProvider } from "../src/modules/workforce/application/staff-member-access-proof-provider";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 import { executeWorkforceSupportRequest } from "../src/transport/workforce/workforce-transport";
@@ -31,7 +32,7 @@ describe("governed Staff support impersonation", () => {
     await grant(target.principal, ["staff.profile.view_self", "staff.profile.update_self"]);
 
     const context = actorContext(founder);
-    const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").issue(context, founder, {
+    const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).issue(context, founder, {
       subjectUserId: target.userId,
       mode: "VIEW",
       reason: "Investigate profile rendering",
@@ -63,7 +64,7 @@ describe("governed Staff support impersonation", () => {
     expect(await db.prepare(`SELECT mobile FROM workforce_staff_members WHERE id=?`).bind(target.staffMemberId).first<{ mobile: string | null }>()).toMatchObject({ mobile: null });
 
     const [payload] = issued.token.split(".");
-    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").resolve(`${payload}.***`))
+    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).resolve(`${payload}.***`))
       .rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
   });
 
@@ -71,7 +72,7 @@ describe("governed Staff support impersonation", () => {
     const target = await seedStaff("support-act@pino.invalid");
     await grant(target.principal, ["staff.profile.view_self", "staff.profile.update_self"]);
 
-    const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").issue(actorContext(founder), founder, {
+    const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).issue(actorContext(founder), founder, {
       subjectUserId: target.userId,
       mode: "ACT",
       reason: "Reproduce self-service profile update",
@@ -97,26 +98,26 @@ describe("governed Staff support impersonation", () => {
 
     const privileged = await seedStaff("support-manager-target@pino.invalid");
     await grant(privileged.principal, ["team.bo.access"]);
-    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").issue(actorContext(founder), founder, {
+    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).issue(actorContext(founder), founder, {
       subjectUserId: privileged.userId,
       mode: "VIEW",
       reason: "Should not impersonate BO identities",
     })).rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_DENIED" });
 
-    await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").revoke(actorContext(founder), issued.token, "Done debugging");
-    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters").resolve(issued.token)).rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
+    await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).revoke(actorContext(founder), issued.token, "Done debugging");
+    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).resolve(issued.token)).rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
   });
 
   it("expires independently of browser cookies", async () => {
     const target = await seedStaff("support-expiry@pino.invalid");
     await grant(target.principal, ["staff.profile.view_self"]);
     const t0 = new Date("2030-01-01T00:00:00.000Z");
-    const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters", () => t0).issue(actorContext(founder), founder, {
+    const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db), () => t0).issue(actorContext(founder), founder, {
       subjectUserId: target.userId,
       mode: "VIEW",
       reason: "Expiry contract",
     });
-    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters", () => new Date("2030-01-01T00:16:00.000Z")).resolve(issued.token))
+    await expect(new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db), () => new Date("2030-01-01T00:16:00.000Z")).resolve(issued.token))
       .rejects.toMatchObject({ code: "ACCESS_SUPPORT_SESSION_INVALID" });
   });
 });

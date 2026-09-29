@@ -61,7 +61,7 @@ async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,re
   try {
     await preflightAccessRuntime(env.DB, context);
     const access = new AccessService(env.DB);
-    const support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(supportToken):null;
+    const support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(env.DB)).resolve(supportToken):null;
     const principal=support?await access.validatePrincipal(support.subject):resolve?await resolve(access):null;
     if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
     if(support){assertSupportMethodAllowed(support.mode,request.method);context=supportRequestContext(context,support);}

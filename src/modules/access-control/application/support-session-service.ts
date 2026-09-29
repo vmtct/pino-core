@@ -6,12 +6,16 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { AccessService } from "./access-service";
 import { AccessRepository } from "../infrastructure/d1/access-repository";
-import type { AccessPrincipal } from "../domain/types";
+import type { AccessPrincipal, StaffMemberAccessProof } from "../domain/types";
 
 const SUPPORT_SESSION_MS = 15 * 60 * 1000;
 const TOKEN_VERSION = 1;
 const TOKEN_CONTEXT = "pino-support-session-v1";
 export type SupportSessionMode = "VIEW" | "ACT";
+
+export interface SupportStaffProofProvider {
+  getProof(id: CanonicalId<"staff_member">): Promise<StaffMemberAccessProof | null>;
+}
 
 interface SupportTokenPayload {
   v: 1;
@@ -77,6 +81,7 @@ export class SupportSessionService {
   constructor(
     private readonly db: D1Database,
     private readonly secret: string,
+    private readonly staffProofProvider: SupportStaffProofProvider,
     private readonly clock: () => Date = () => new Date(),
   ) {}
 
@@ -170,9 +175,10 @@ export class SupportSessionService {
 
   private async assertTargetEligible(subject: AccessPrincipal, at: string): Promise<void> {
     if (!subject.staffMemberId) denied("Support impersonation is Staff-only");
-    const staff = await this.db.prepare(`SELECT status FROM workforce_staff_members WHERE id=?`)
-      .bind(subject.staffMemberId).first<{ status: string }>();
-    if (!staff || staff.status !== "active") denied("Only active Staff can be impersonated");
+    const staffProof = await this.staffProofProvider.getProof(subject.staffMemberId);
+    if (!staffProof || staffProof.staffMemberId !== subject.staffMemberId || !staffProof.active) {
+      denied("Only active Staff can be impersonated");
+    }
     const grants = await new AccessRepository(this.db).listEffectiveGrants(subject.userId, at);
     if (grants.some((grant) => grant.permissionKey === "team.bo.access" || grant.permissionKey === "access.support.impersonate")) {
       denied("Manager, Founder, and support-capable identities cannot be impersonated");
@@ -189,16 +195,13 @@ export class SupportSessionService {
       COALESCE(
         p.login_identifier,
         (SELECT MIN(e.normalized_email) FROM access_user_external_identities e WHERE e.user_id=u.id),
-        ws.email,
         (SELECT normalized_email FROM access_bootstrap_state b WHERE b.founder_user_id=u.id LIMIT 1)
-      ) email,
-      ws.status staff_status
+      ) email
       FROM access_users u
       LEFT JOIN access_staff_password_credentials p ON p.user_id=u.id
-      LEFT JOIN workforce_staff_members ws ON ws.id=u.staff_member_id
-      WHERE u.id=?`).bind(userId).first<{ id: string; staff_member_id: string | null; status: string; email: string | null; staff_status: string | null }>();
+      WHERE u.id=?`).bind(userId).first<{ id: string; staff_member_id: string | null; status: string; email: string | null }>();
     if (!row || row.status !== "active" || !row.email) invalid();
-    if (kind === "subject" && (!row.staff_member_id || row.staff_status !== "active")) invalid();
+    if (kind === "subject" && !row.staff_member_id) invalid();
     return {
       userId: parseCanonicalId<"access_user">(row.id),
       staffMemberId: row.staff_member_id ? parseCanonicalId<"staff_member">(row.staff_member_id) : null,

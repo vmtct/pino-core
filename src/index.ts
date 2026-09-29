@@ -30,6 +30,7 @@ import { PinoriaPlsLedgerService } from "./modules/pinoria/application/pinoria-p
 import { executeCenterNetworkHeartbeat, type CenterNetworkHeartbeatRequest, type CenterNetworkHeartbeatResponse } from "./transport/workforce/center-network-presence-transport";
 import { executeWorkforceTrainingRequest, executeWorkforceTrainingPasswordRequest, type WorkforceTrainingRequest, type WorkforceTrainingResponse } from "./transport/workforce/workforce-training-transport";
 import { StaffMemberService } from "./modules/workforce/application/staff-member-service";
+import { WorkforceStaffMemberAccessProofProvider } from "./modules/workforce/application/staff-member-access-proof-provider";
 import { AiDataChangeSetService, type AiDataProposalInput } from "./modules/ai-data/application/ai-data-change-set-service";
 
 export default {
@@ -164,7 +165,7 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
   async status(token:string){const principal=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").resolve(token);return {userId:principal.userId,staffMemberId:principal.staffMemberId,email:principal.email};}
   async logout(token:string){await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").revoke(token);return {revoked:true};}
   async supportStatus(token:string){
-    const support=await new SupportSessionService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").resolve(token);
+    const support=await new SupportSessionService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(this.env.DB)).resolve(token);
     return {
       sessionId:support.sessionId,mode:support.mode,reason:support.reason,expiresAt:support.expiresAt,
       actorUserId:support.actor.userId,actorEmail:support.actor.email,
@@ -172,7 +173,7 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
     };
   }
   async supportLogout(token:string){
-    return new SupportSessionService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").revoke(createRequestContext(this.env.APP_ENV),token);
+    return new SupportSessionService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(this.env.DB)).revoke(createRequestContext(this.env.APP_ENV),token);
   }
 }
 

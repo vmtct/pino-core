@@ -48,7 +48,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
   let context=createRequestContext(env.APP_ENV);
   try{
     await preflightAccessRuntime(env.DB,context);
-    const access=new AccessService(env.DB),support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(supportToken):null;
+    const access=new AccessService(env.DB),support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(env.DB)).resolve(supportToken):null;
     const principal=support?await access.validatePrincipal(support.subject):resolve?await resolve(access):null;
     if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
     if(support){assertSupportMethodAllowed(support.mode,request.method);context=supportRequestContext(context,support);}

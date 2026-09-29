@@ -4,6 +4,7 @@ import { preflightAccessRuntime } from "../../modules/access-control/application
 import type { AccessPrincipal, AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { SupportSessionService } from "../../modules/access-control/application/support-session-service";
+import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -87,7 +88,7 @@ async function executeBoWithPrincipal(
       const reason=typeof input.reason==="string"?input.reason:"";
       const subjectUserId=typeof input.subjectUserId==="string"?parseCanonicalId<"access_user">(input.subjectUserId):null;
       if(!subjectUserId||!mode)throw new DomainError({code:ErrorCode.InvalidInput,message:"subjectUserId and mode are required",category:"validation",httpStatus:400});
-      const support=await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"").issue(actorContext,principal,{subjectUserId,mode,reason});
+      const support=await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(env.DB)).issue(actorContext,principal,{subjectUserId,mode,reason});
       return{status:201,body:{data:{
         token:support.token,
         sessionId:support.sessionId,
