@@ -29,7 +29,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
 ];
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>93)throw new Error(`Unsupported canonical ledger head: ${head}`);
+  if(!Number.isInteger(head)||head<1||head>94)throw new Error(`Unsupported canonical ledger head: ${head}`);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const n=Number(name.slice(0,4)); if(n<1||n>head)continue;
@@ -57,7 +57,8 @@ export function normalizeRows(payload){const containers=Array.isArray(payload)?p
 export function normalizeLedgerRows(payload){return normalizeRows(payload).map(row=>{const id=Number(row?.id),name=row?.name;if(!Number.isInteger(id)||id<1||typeof name!=='string'||!name)throw new Error('Production migration ledger contains an invalid id/name row.');return{id,name};});}
 function mismatch(applied,expected){if(applied.length!==expected.length)return `row count ${applied.length}, expected ${expected.length}`;for(let i=0;i<expected.length;i+=1){if(applied[i].id!==expected[i].id||applied[i].name!==expected[i].name)return `row ${i+1} is ${applied[i].id}:${applied[i].name}, expected ${expected[i].id}:${expected[i].name}`;}return null;}
 export function classifyProductionLedger(applied,files){
-  const e85=canonicalLedgerPrefix(files,85),e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93);
+  const e85=canonicalLedgerPrefix(files,85),e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93),e94=canonicalLedgerPrefix(files,94);
+  if(!mismatch(applied,e94))return{state:'ALREADY_COMPLETE_0094',head:'0094'};
   if(!mismatch(applied,e93))return{state:'ALREADY_COMPLETE_0093',head:'0093'};
   if(!mismatch(applied,e92))return{state:'ALREADY_COMPLETE_0092',head:'0092'};
   if(!mismatch(applied,e91))return{state:'ALREADY_COMPLETE_0091',head:'0091'};
