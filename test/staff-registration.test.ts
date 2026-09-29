@@ -295,7 +295,7 @@ describe("WFM-ONB staff self-registration", () => {
     await service.reject(actorContext(), founder, request.id, { idempotencyKey: key(), reason: "Duplicate candidate" });
     const before = await graphCounts();
     await expect(service.approve(actorContext(), founder, request.id, {
-      idempotencyKey: key(), assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }], pinoriaIdentity: staffOnlyIdentity(),
+      idempotencyKey: key(), assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
       pinoriaIdentity: staffOnlyIdentity(),
     })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
     expect(await graphCounts()).toEqual(before);
