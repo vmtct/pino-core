@@ -17,6 +17,11 @@ export interface StaffPasswordResetDelivery {
   expiresAt: string;
 }
 
+export interface StaffPasswordRecoveryTargetGuard {
+  assertActive(staffMemberId: CanonicalId<"staff_member">): Promise<void>;
+  prepareCommitGuard(staffMemberId: CanonicalId<"staff_member">): D1PreparedStatement;
+}
+
 interface RecoveryCredentialRow {
   user_id: string;
   login_identifier: string;
@@ -28,7 +33,6 @@ interface RecoveryCredentialRow {
   version: number;
   user_status: string;
   staff_member_id: string | null;
-  staff_status: string;
 }
 interface ActiveChallengeRow {
   id: string;
@@ -41,6 +45,7 @@ export class StaffPasswordRecoveryService {
   constructor(
     private readonly db: D1Database,
     private readonly pepper: string,
+    private readonly targetGuard: StaffPasswordRecoveryTargetGuard,
     private readonly clock: () => Date = () => new Date(),
     private readonly writer: AtomicWriter = new D1AtomicWriter(db),
   ) {
@@ -56,6 +61,9 @@ export class StaffPasswordRecoveryService {
     const at = this.clock().toISOString();
     const row = await this.recoveryCredential(loginIdentifier);
     if (!eligible(row)) return { delivery: null };
+    const staffMemberId = parseCanonicalId<"staff_member">(row.staff_member_id);
+    try { await this.targetGuard.assertActive(staffMemberId); }
+    catch { return { delivery: null }; }
 
     const active = await this.db.prepare(`SELECT id,issued_at,expires_at,version
       FROM access_staff_password_reset_challenges
@@ -82,7 +90,8 @@ export class StaffPasswordRecoveryService {
         challengeId, row.user_id, tokenHash, row.version, at, expiresAt,
       ),
       credentialGuard(this.db, row.user_id, row.version, row.password_hash),
-      eligibilityGuard(this.db, row.user_id, row.staff_member_id!),
+      accessEligibilityGuard(this.db, row.user_id, row.staff_member_id),
+      this.targetGuard.prepareCommitGuard(staffMemberId),
       new AuditRepository(this.db).prepareAppend(createAuditEvent(
         context,
         "ACCESS_STAFF_PASSWORD_RESET_REQUESTED",
@@ -151,24 +160,27 @@ export class StaffPasswordRecoveryService {
     const row = await this.db.prepare(`SELECT
         r.id challenge_id,r.user_id,r.credential_version,r.expires_at,r.consumed_at,r.revoked_at,r.version challenge_version,
         c.login_identifier,c.password_hash,c.password_salt,c.kdf,c.iterations,c.pepper_version,c.version credential_current_version,
-        u.status user_status,u.staff_member_id,s.status staff_status
+        u.status user_status,u.staff_member_id
       FROM access_staff_password_reset_challenges r
       JOIN access_staff_password_credentials c ON c.user_id=r.user_id
       JOIN access_users u ON u.id=r.user_id
-      JOIN workforce_staff_members s ON s.id=u.staff_member_id
       WHERE r.token_hash=?`).bind(tokenHash).first<{
         challenge_id:string; user_id:string; credential_version:number; expires_at:string;
         consumed_at:string|null; revoked_at:string|null; challenge_version:number;
         login_identifier:string; password_hash:string; password_salt:string; kdf:string; iterations:number;
         pepper_version:number; credential_current_version:number;
-        user_status:string; staff_member_id:string|null; staff_status:string;
+        user_status:string; staff_member_id:string|null;
       }>();
     if (!row || row.consumed_at || row.revoked_at || row.expires_at <= at
-      || row.user_status !== "active" || row.staff_status !== "active" || !row.staff_member_id
+      || row.user_status !== "active" || !row.staff_member_id
       || row.credential_version !== row.credential_current_version
       || row.kdf !== "PBKDF2_SHA256" || row.iterations !== ITERATIONS || row.pepper_version !== 1) {
       resetTokenInvalid();
     }
+
+    const staffMemberId = parseCanonicalId<"staff_member">(row.staff_member_id);
+    try { await this.targetGuard.assertActive(staffMemberId); }
+    catch { resetTokenInvalid(); }
 
     const normalizedPassword = validPassword(newPassword);
     if (await matchesPassword(normalizedPassword, this.pepper, row.password_salt, row.password_hash)) {
@@ -183,7 +195,8 @@ export class StaffPasswordRecoveryService {
           this.db, row.user_id, row.challenge_id, tokenHash, row.challenge_version,
           row.credential_version, at,
         ),
-        eligibilityGuard(this.db, row.user_id, row.staff_member_id),
+        accessEligibilityGuard(this.db, row.user_id, row.staff_member_id),
+        this.targetGuard.prepareCommitGuard(staffMemberId),
         this.db.prepare(`UPDATE access_staff_password_credentials
           SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,
               failed_attempt_count=0,locked_until=NULL,password_change_required=0,updated_at=?,version=?
@@ -220,16 +233,15 @@ export class StaffPasswordRecoveryService {
 
   private recoveryCredential(loginIdentifier: string) {
     return this.db.prepare(`SELECT c.user_id,c.login_identifier,c.password_hash,c.password_salt,c.kdf,c.iterations,
-      c.pepper_version,c.version,u.status user_status,u.staff_member_id,s.status staff_status
+      c.pepper_version,c.version,u.status user_status,u.staff_member_id
       FROM access_staff_password_credentials c
       JOIN access_users u ON u.id=c.user_id
-      JOIN workforce_staff_members s ON s.id=u.staff_member_id
       WHERE c.login_identifier=?`).bind(loginIdentifier).first<RecoveryCredentialRow>();
   }
 }
 
-function eligible(row: RecoveryCredentialRow | null): row is RecoveryCredentialRow {
-  return !!row && row.user_status === "active" && row.staff_status === "active" && !!row.staff_member_id;
+function eligible(row: RecoveryCredentialRow | null): row is RecoveryCredentialRow & { staff_member_id: string } {
+  return !!row && row.user_status === "active" && !!row.staff_member_id;
 }
 
 function credentialGuard(
@@ -245,17 +257,15 @@ function credentialGuard(
     )`).bind(userId, userId, version, expectedHash);
 }
 
-function eligibilityGuard(
+function accessEligibilityGuard(
   db: D1Database,
   userId: string,
   staffMemberId: string,
 ): D1PreparedStatement {
   return db.prepare(`UPDATE access_staff_password_credentials SET pepper_version=2
     WHERE user_id=? AND NOT EXISTS (
-      SELECT 1
-      FROM access_users u
-      JOIN workforce_staff_members s ON s.id=u.staff_member_id
-      WHERE u.id=? AND u.status='active' AND u.staff_member_id=? AND s.status='active'
+      SELECT 1 FROM access_users u
+      WHERE u.id=? AND u.status='active' AND u.staff_member_id=?
     )`).bind(userId, userId, staffMemberId);
 }
 
@@ -369,6 +379,7 @@ function isRecoveryRace(cause: unknown): boolean {
   const message = String(cause).toLowerCase();
   return message.includes("unique constraint")
     || message.includes("pepper_version")
+    || message.includes("check constraint failed: status")
     || message.includes("access_staff_password_reset_immutable");
 }
 

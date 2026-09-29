@@ -8,11 +8,16 @@ import {
   StaffPasswordService,
 } from "../src/modules/access-control/application/staff-password-service";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { prepareActiveStaffMemberCommitGuard, requireActiveStaffMember } from "../src/modules/workforce/application/staff-record-creation";
 
 const db = env.DB;
 const pepper = "forgot-password-test-pepper-that-is-at-least-thirty-two-characters";
 const now = "2026-09-29T02:30:00.000Z";
 const context = () => createRequestContext("development");
+const targetGuard = {
+  assertActive: (staffMemberId: Parameters<typeof requireActiveStaffMember>[1]) => requireActiveStaffMember(db, staffMemberId),
+  prepareCommitGuard: (staffMemberId: Parameters<typeof prepareActiveStaffMemberCommitGuard>[1]) => prepareActiveStaffMemberCommitGuard(db, staffMemberId),
+};
 
 async function seedPasswordUser(
   email: string,
@@ -43,7 +48,7 @@ async function seedPasswordUser(
 describe("PLT-ACCESS Staff forgot-password recovery", () => {
   it("issues only for active linked Staff and persists only token hash", async () => {
     const target = await seedPasswordUser("sfp-issued@pino.invalid", "sfp-original-password");
-    const recovery = new StaffPasswordRecoveryService(db, pepper, () => new Date(now));
+    const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
     const issued = await recovery.request(context(), target.email.toUpperCase());
     expect(issued.delivery?.email).toBe(target.email);
     expect(issued.delivery?.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
@@ -65,7 +70,7 @@ describe("PLT-ACCESS Staff forgot-password recovery", () => {
     expect(audit?.payload_json).not.toContain(target.email);
   });
   it("silently no-ops for unknown, inactive, suspended, unlinked, and cooldown requests", async () => {
-    const recovery = new StaffPasswordRecoveryService(db, pepper, () => new Date(now));
+    const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
     await expect(recovery.request(context(), "missing@pino.invalid")).resolves.toEqual({ delivery: null });
 
     const inactive = await seedPasswordUser("sfp-inactive@pino.invalid", "inactive-password", { staffStatus: "inactive" });
@@ -94,7 +99,7 @@ describe("PLT-ACCESS Staff forgot-password recovery", () => {
         .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
     }
 
-    const recovery = new StaffPasswordRecoveryService(db, pepper, () => new Date(now));
+    const recovery = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
     const issued = await recovery.request(context(), target.email);
     expect(issued.delivery?.token).toBeTruthy();
     const token = issued.delivery!.token;
@@ -120,9 +125,9 @@ describe("PLT-ACCESS Staff forgot-password recovery", () => {
   });
   it("rejects expired, cancelled, stale-credential, and same-password challenges without credential rotation", async () => {
     const expiredTarget = await seedPasswordUser("sfp-expired@pino.invalid", "expired-original-password");
-    const issuer = new StaffPasswordRecoveryService(db, pepper, () => new Date(now));
+    const issuer = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date(now));
     const expired = await issuer.request(context(), expiredTarget.email);
-    const future = new StaffPasswordRecoveryService(db, pepper, () => new Date("2026-09-29T03:00:01.000Z"));
+    const future = new StaffPasswordRecoveryService(db, pepper, targetGuard, () => new Date("2026-09-29T03:00:01.000Z"));
     await expect(future.reset(context(), expired.delivery!.token, "expired-new-password"))
       .rejects.toMatchObject({ code: "ACCESS_STAFF_PASSWORD_INVALID_CREDENTIALS" });
 
