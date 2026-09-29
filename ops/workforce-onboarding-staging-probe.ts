@@ -128,7 +128,7 @@ async function ensureManager(
   assert(submitted.status==="PENDING","STAGING_MANAGER_REGISTRATION_SUBMIT_FAILED");
   const pending=(await bootstrapRegistration.listPending(founder)).find((request)=>request.email===MANAGER_EMAIL);
   assert(pending,"STAGING_MANAGER_PENDING_NOT_FOUND");
-  const approval=await bootstrapRegistration.approve(context,founder,pending.id,{idempotencyKey:`staging-manager-${FIXTURE_KEY}`,assignments:[{roleId:managerRoleId,scopeType:"GLOBAL",scopeId:null}]});
+  const approval=await bootstrapRegistration.approve(context,founder,pending.id,{idempotencyKey:`staging-manager-${FIXTURE_KEY}`,assignments:[{roleId:managerRoleId,scopeType:"GLOBAL",scopeId:null}],pinoriaIdentity:{mode:"CREATE_STAFF_ONLY_PERSON"}});
   assert(approval.authenticationMethod==="LOCAL_PASSWORD"&&approval.accessState==="PROVISIONED_PASSWORD_READY","STAGING_MANAGER_AUTH_STATE_INVALID");
   return approval.userId;
 }
