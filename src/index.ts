@@ -30,6 +30,7 @@ import { executeCenterNetworkHeartbeat, type CenterNetworkHeartbeatRequest, type
 import { executeWorkforceTrainingRequest, executeWorkforceTrainingPasswordRequest, type WorkforceTrainingRequest, type WorkforceTrainingResponse } from "./transport/workforce/workforce-training-transport";
 import { StaffMemberService } from "./modules/workforce/application/staff-member-service";
 import { AiDataChangeSetService, type AiDataProposalInput } from "./modules/ai-data/application/ai-data-change-set-service";
+import { DisplayPlatformService } from "./modules/display/application/display-platform-service";
 
 export default {
   async fetch(request, env): Promise<Response> {
@@ -170,6 +171,45 @@ export class StaffPinControlPlane extends WorkerEntrypoint<Env>{
   async configureWithStaffPassword(token:string,input:{pin:string}):Promise<StaffPinResponse>{return configureStaffPinWithPassword(this.env,token,input);}
   async rotateWithStaffPassword(token:string,input:{currentPin:string;pin:string}):Promise<StaffPinResponse>{return rotateStaffPinWithPassword(this.env,token,input);}
   async logout(token:string):Promise<StaffPinResponse>{return logoutStaffPin(this.env,token);}
+}
+
+export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
+  async context(token:string,displayId:string){return this.guard(async()=>({data:await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId)}));}
+  async snapshot(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    const centerId=this.pinoriaCenter(ctx);
+    const [presence,house]=await Promise.all([
+      new PinoriaPresenceService(this.env.DB).snapshot(centerId),
+      new PinoriaHouseService(this.env.DB).snapshot(centerId),
+    ]);
+    return{data:{presence,house}};
+  });}
+  async events(token:string,displayId:string,after:number,limit?:number){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return{data:await new PinoriaPresenceService(this.env.DB).events(this.pinoriaCenter(ctx),after,limit)};
+  });}
+  async claimPresentation(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return{data:await new PinoriaTvPresentationService(this.env.DB).claim(this.pinoriaCenter(ctx))};
+  });}
+  async completePresentation(token:string,displayId:string,presentationId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return{data:await new PinoriaTvPresentationService(this.env.DB).complete(this.pinoriaCenter(ctx),presentationId)};
+  });}
+  private pinoriaCenter(ctx:Awaited<ReturnType<DisplayPlatformService["runtimeContext"]>>){
+    if(ctx.display.runtimeType!=="PINORIA_HOUSE"||ctx.display.scopeType!=="CENTER"||!ctx.display.scopeId){
+      throw new DomainError({code:ErrorCode.InvalidInput,message:"TV runtime is not a Center Pinoria House",category:"validation",httpStatus:400});
+    }
+    return parseCanonicalId<"center">(ctx.display.scopeId);
+  }
+  private async guard(fn:()=>Promise<unknown>){
+    const context=createRequestContext(this.env.APP_ENV);
+    try{return{status:200,body:await fn(),requestId:context.requestId};}
+    catch(error){
+      const failure=error instanceof DomainError?error:new DomainError({code:ErrorCode.Internal,message:"TV runtime operation failed",category:"internal",httpStatus:500,cause:error});
+      return{status:failure.httpStatus,body:{error:{code:failure.code,message:failure.message,requestId:context.requestId}},requestId:context.requestId};
+    }
+  }
 }
 
 export class PinoriaTvControlPlane extends WorkerEntrypoint<Env>{

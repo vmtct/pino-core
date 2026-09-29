@@ -23,6 +23,7 @@ import {commandReplayEvidence} from "../command-replay-evidence";
 import type {AccessPrincipal,VerifiedAccessIdentity} from "../../modules/access-control/domain/types";
 import {staffPinService} from "./staff-pin-transport";
 import {StaffPasswordService} from "../../modules/access-control/application/staff-password-service";
+import {DisplayPlatformService} from "../../modules/display/application/display-platform-service";
 
 export type TosLearningRequest=DayOfLearningRequest;
 export interface TosLearningResponse{status:number;body:unknown;requestId:string}
@@ -54,7 +55,17 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
       await access.authorize(principal,"student.arrival.manage",{centerId});
       return{status:200,body:{data:await new ArrivalDeskService(env.DB).project(centerId,requiredString(body.localDate))},requestId:context.requestId};
     }
-    const pinoria=new PinoriaHouseService(env.DB),body=request.body===undefined?{}:objectBody(request.body),method=request.method.toUpperCase();
+    const body=request.body===undefined?{}:objectBody(request.body),method=request.method.toUpperCase();
+    const displays=new DisplayPlatformService(env.DB);
+    if(method==="GET"&&path==="tv/displays"){
+      return{status:200,body:{data:await displays.listAuthorized(access,principal,"tv.launch")},requestId:context.requestId};
+    }
+    const tvLaunch=/^tv\/displays\/([0-9a-f-]{36})\/launch$/.exec(path);
+    if(method==="POST"&&tvLaunch){
+      const deviceId=body.deviceId===undefined||body.deviceId===null?null:parseCanonicalId<"display_device">(requiredString(body.deviceId));
+      return{status:201,body:{data:await displays.launch(access,principal,parseCanonicalId<"display_definition">(tvLaunch[1]!),deviceId)},requestId:context.requestId};
+    }
+    const pinoria=new PinoriaHouseService(env.DB);
     const wishQuery=new PinoriaWishQueryService(env.DB);
     const activities=new PinoriaActivityRuntimeService(env.DB);
     const readinessEvidence=new PinoriaLearningEvidenceProvider(env.DB);
