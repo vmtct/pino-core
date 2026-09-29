@@ -1,39 +1,99 @@
 import fs from 'node:fs';
+import {spawnSync} from 'node:child_process';
 
 function fail(message){const e=new Error(message);e.code='MIGRATION_AUTHORITY_HOLD';throw e;}
+const SHA=/^[0-9a-f]{40}$/;
 
-export function selectLatestCanonicalRun(runs,{candidate,displayPrefix,effectiveRunIds=[]}){
+function git(repoRoot,args,{allowFailure=false}={}){
+  const cp=spawnSync('git',['-C',repoRoot,...args],{encoding:'utf8'});
+  if(cp.status!==0){
+    if(allowFailure)return null;
+    fail('Git lineage proof failed: '+String(cp.stderr||cp.stdout||args.join(' ')).trim());
+  }
+  return String(cp.stdout||'').trim();
+}
+function blob(repoRoot,sha,path){
+  const out=git(repoRoot,['rev-parse',sha+':'+path],{allowFailure:true});
+  return out&&/^[0-9a-f]{40,64}$/.test(out)?out:null;
+}
+const MIGRATION_CLOSURES={
+  'core-production-migrations-0081-0085.yml':['.github/workflows/core-production-migrations-0081-0085.yml','wrangler.jsonc','scripts/prod-migration-wave-0081-0085.mjs','migrations/0081_delivery_house_shared_syllabus_binding.sql','migrations/0082_workforce_unscheduled_checkin_exception.sql','migrations/0083_workforce_timekeeping_corrections.sql','migrations/0084_pinoria_ward_learner_f2.sql','migrations/0085_pinoria_ward_session_f3.sql'],
+  'core-production-migrations-0086-0087.yml':['.github/workflows/core-production-migrations-0086-0087.yml','wrangler.jsonc','scripts/prod-migration-wave-0086-0087.mjs','migrations/0086_pinoria_self_identity.sql','migrations/0087_pinoria_unified_presence.sql'],
+  'core-production-migration-0088.yml':['.github/workflows/core-production-migration-0088.yml','wrangler.jsonc','scripts/prod-migration-0088.mjs','migrations/0088_ai_data_change_sets.sql'],
+  'core-production-migration-0089.yml':['.github/workflows/core-production-migration-0089.yml','wrangler.jsonc','scripts/prod-migration-0089.mjs','migrations/0089_tc_production_synthetic_registry.sql'],
+  'core-production-migration-0090.yml':['.github/workflows/core-production-migration-0090.yml','wrangler.jsonc','scripts/prod-migration-0090.mjs','migrations/0090_membership_contractual_end.sql'],
+  'core-production-migration-0091.yml':['.github/workflows/core-production-migration-0091.yml','wrangler.jsonc','scripts/prod-migration-0091.mjs','migrations/0091_product_plan_billing.sql'],
+  'core-production-migration-0092.yml':['.github/workflows/core-production-migration-0092.yml','wrangler.jsonc','scripts/prod-migration-0092.mjs','migrations/0092_subscription_enrollment_neutralization.sql'],
+  'core-production-migration-0094.yml':['.github/workflows/core-production-migration-0094.yml','wrangler.jsonc','scripts/prod-migration-0094.mjs','scripts/prod-migration-0093.mjs','migrations/0094_pancake_external_identity_foundation.sql','migrations/0093_term_week_workforce_containment_guard.sql'],
+};
+export function deriveMigrationClosurePaths({workflow}){
+  const paths=MIGRATION_CLOSURES[workflow];
+  if(!paths)fail('Unknown canonical migration workflow closure: '+workflow+'.');
+  return [...paths];
+}
+export function proveLineageCompatibility({repoRoot,proofSha,candidate,workflow}){
+  if(!SHA.test(proofSha)||!SHA.test(candidate))return{isAncestor:false,closureUnchanged:false,closurePaths:[],changedPaths:[]};
+  const ancestor=spawnSync('git',['-C',repoRoot,'merge-base','--is-ancestor',proofSha,candidate],{encoding:'utf8'});
+  if(ancestor.status!==0)return{isAncestor:false,closureUnchanged:false,closurePaths:[],changedPaths:[]};
+  const closurePaths=deriveMigrationClosurePaths({repoRoot,candidate,workflow});
+  const changedPaths=[];
+  for(const path of closurePaths){
+    const proofBlob=blob(repoRoot,proofSha,path);
+    const candidateBlob=blob(repoRoot,candidate,path);
+    if(!proofBlob||!candidateBlob||proofBlob!==candidateBlob)changedPaths.push(path);
+  }
+  return{isAncestor:true,closureUnchanged:changedPaths.length===0,closurePaths,changedPaths};
+}
+export function buildLineageMap({repoRoot,candidate,workflow,runs,effectiveRunIds=[]}){
   const effective=new Set((effectiveRunIds??[]).map(Number));
-  const matches=(runs??[]).filter((run)=>
-    effective.has(Number(run?.id)) &&
-    run?.event==='issues' &&
-    run?.head_sha===candidate &&
-    run?.actor?.login==='vmtct' &&
-    typeof run?.display_title==='string' &&
-    run.display_title.startsWith(displayPrefix) &&
-    run.display_title.endsWith(' @ '+candidate)
-  );
+  const out={};
+  for(const run of runs??[]){
+    const runId=Number(run?.id);
+    const head=String(run?.head_sha??'');
+    if(!effective.has(runId)||!SHA.test(head)||out[head])continue;
+    out[head]=head===candidate
+      ?{isAncestor:true,closureUnchanged:true,closurePaths:deriveMigrationClosurePaths({repoRoot,candidate,workflow}),changedPaths:[]}
+      :proveLineageCompatibility({repoRoot,proofSha:head,candidate,workflow});
+  }
+  return out;
+}
+export function selectLatestCanonicalRun(runs,{candidate,displayPrefix,effectiveRunIds=[],lineageMap={}}){
+  const effective=new Set((effectiveRunIds??[]).map(Number));
+  const eligible=(runs??[]).filter((run)=>{
+    const head=String(run?.head_sha??'');
+    return effective.has(Number(run?.id)) &&
+      run?.event==='issues' &&
+      SHA.test(head) &&
+      run?.actor?.login==='vmtct' &&
+      typeof run?.display_title==='string' &&
+      run.display_title.startsWith(displayPrefix) &&
+      run.display_title.endsWith(' @ '+head);
+  });
+  const exact=eligible.filter((run)=>run?.head_sha===candidate);
+  const matches=exact.length?exact:eligible.filter((run)=>lineageMap?.[run?.head_sha]?.isAncestor===true);
   matches.sort((a,b)=>String(a?.created_at??'').localeCompare(String(b?.created_at??''))||Number(a?.id??0)-Number(b?.id??0));
   return matches.at(-1)??null;
 }
-
-export function selectMigrationAuthority({candidate,displayPrefix,workflowMetadata,runs,effectiveRuns}){
-  if(!/^[0-9a-f]{40}$/.test(candidate))fail('Candidate SHA is invalid.');
+export function selectMigrationAuthority({candidate,displayPrefix,workflowMetadata,runs,effectiveRuns,lineageMap={}}){
+  if(!SHA.test(candidate))fail('Candidate SHA is invalid.');
   if(workflowMetadata?.state!=='active')fail('Canonical production migration workflow is not active.');
   const workflowId=Number(workflowMetadata?.id);
   if(!Number.isInteger(workflowId)||workflowId<1)fail('Canonical migration workflow ID is invalid.');
-  const latest=selectLatestCanonicalRun(runs?.workflow_runs,{candidate,displayPrefix,effectiveRunIds:effectiveRuns?.runIds??[]});
-  if(!latest)fail('No exact-SHA production migration attempt exists.');
-  if(latest.status!=='completed'||latest.conclusion!=='success')fail('Newest exact-SHA production migration attempt is not terminal success.');
+  const latest=selectLatestCanonicalRun(runs?.workflow_runs,{candidate,displayPrefix,effectiveRunIds:effectiveRuns?.runIds??[],lineageMap});
+  if(!latest)fail('No effective production migration attempt exists on candidate lineage.');
+  const proofSha=String(latest.head_sha);
+  const lineage=proofSha===candidate?{closureUnchanged:true,changedPaths:[]}:(lineageMap?.[proofSha]??{});
+  if(lineage.closureUnchanged!==true)fail('Newest lineage production migration attempt has incompatible migration closure; exact candidate authority is required.');
+  if(latest.status!=='completed'||latest.conclusion!=='success')fail('Newest effective lineage production migration attempt is not terminal success.');
   const runId=Number(latest.id);
   if(!Number.isInteger(runId)||runId<1)fail('Production migration run ID is invalid.');
-  return{workflowId,runId};
+  return{workflowId,runId,proofSha,authorityKind:proofSha===candidate?'MIGRATION_EXECUTION_EXACT':'MIGRATION_EXECUTION_LINEAGE_REUSE'};
 }
-
-export function verifyMigrationAuthoritySnapshot({repo,candidate,workflow,workflowMetadata,runs,effectiveRuns,run,jobs,displayPrefix,expected=null}){
+export function verifyMigrationAuthoritySnapshot({repo,candidate,workflow,workflowMetadata,runs,effectiveRuns,run,jobs,displayPrefix,lineageMap={},expected=null}){
   if(repo!=='vmtct/pino-core')fail('Repository is not canonical vmtct/pino-core.');
-  const{workflowId,runId}=selectMigrationAuthority({candidate,displayPrefix,workflowMetadata,runs,effectiveRuns});
-  if(Number(run?.id)!==runId||run?.repository?.full_name!==repo||run?.event!=='issues'||run?.head_sha!==candidate||run?.status!=='completed'||run?.conclusion!=='success'||run?.actor?.login!=='vmtct'||run?.triggering_actor?.login!=='vmtct'||Number(run?.workflow_id)!==workflowId)fail('Production migration run identity is not trusted.');
+  const selected=selectMigrationAuthority({candidate,displayPrefix,workflowMetadata,runs,effectiveRuns,lineageMap});
+  const{workflowId,runId,proofSha,authorityKind}=selected;
+  if(Number(run?.id)!==runId||run?.repository?.full_name!==repo||run?.event!=='issues'||run?.head_sha!==proofSha||run?.status!=='completed'||run?.conclusion!=='success'||run?.actor?.login!=='vmtct'||run?.triggering_actor?.login!=='vmtct'||Number(run?.workflow_id)!==workflowId)fail('Production migration run identity is not trusted.');
   const runAttempt=Number(run?.run_attempt);
   if(!Number.isInteger(runAttempt)||runAttempt<1)fail('Production migration run attempt is invalid.');
   const migrateJobs=(jobs?.jobs??[]).filter((job)=>job?.name==='migrate');
@@ -45,7 +105,7 @@ export function verifyMigrationAuthoritySnapshot({repo,candidate,workflow,workfl
     if(workflowId!==Number(expected.workflowId))fail('Canonical migration workflow identity changed before traffic promotion.');
     if(runAttempt!==Number(expected.runAttempt))fail('Production migration run changed or reran before traffic promotion.');
   }
-  return{schemaVersion:1,authorityKind:'MIGRATION_EXECUTION',status:'PASS',candidateSha:candidate,workflow,workflowId,runId,runAttempt,migrateJobId:migrateJob?.id??null};
+  return{schemaVersion:2,authorityKind,status:'PASS',candidateSha:candidate,proofSha,workflow,workflowId,runId,runAttempt,migrateJobId:migrateJob?.id??null,runCreatedAt:run?.created_at??null};
 }
 
 const read=(file)=>JSON.parse(fs.readFileSync(file,'utf8'));
@@ -55,12 +115,17 @@ if(import.meta.url==='file://'+process.argv[1]){
   try{
     const[command,...rest]=process.argv.slice(2);const a=args(rest);
     for(const key of['candidate','display-prefix','workflow-file','runs-file','effective-runs-file'])if(!a[key])fail('Missing --'+key+'.');
-    const base={candidate:a.candidate,displayPrefix:a['display-prefix'],workflowMetadata:read(a['workflow-file']),runs:read(a['runs-file']),effectiveRuns:read(a['effective-runs-file'])};
+    const runs=read(a['runs-file']),effectiveRuns=read(a['effective-runs-file']),workflowMetadata=read(a['workflow-file']);
+    const workflow=a.workflow??String(workflowMetadata?.path??'').split('/').at(-1);
+    if(!workflow)fail('Canonical migration workflow path is unavailable.');
+    const repoRoot=a['repo-root']??process.cwd();
+    const lineageMap=buildLineageMap({repoRoot,candidate:a.candidate,workflow,runs:runs?.workflow_runs,effectiveRunIds:effectiveRuns?.runIds??[]});
+    const base={candidate:a.candidate,displayPrefix:a['display-prefix'],workflowMetadata,runs,effectiveRuns,lineageMap};
     if(command==='select')console.log(JSON.stringify(selectMigrationAuthority(base)));
     else if(command==='verify'){
-      for(const key of['repo','workflow','run-file','jobs-file'])if(!a[key])fail('Missing --'+key+'.');
+      for(const key of['repo','run-file','jobs-file'])if(!a[key])fail('Missing --'+key+'.');
       const expected=a['expected-run-id']?{runId:a['expected-run-id'],workflowId:a['expected-workflow-id'],runAttempt:a['expected-run-attempt']}:null;
-      console.log(JSON.stringify(verifyMigrationAuthoritySnapshot({...base,repo:a.repo,workflow:a.workflow,run:read(a['run-file']),jobs:read(a['jobs-file']),expected})));
+      console.log(JSON.stringify(verifyMigrationAuthoritySnapshot({...base,repo:a.repo,workflow,run:read(a['run-file']),jobs:read(a['jobs-file']),expected})));
     }else fail('Unknown command.');
   }catch(error){console.error('PRODUCTION_MIGRATION_AUTHORITY: HOLD '+(error instanceof Error?error.message:String(error)));process.exit(1);}
 }
