@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
-import {buildLineageMap,proveLineageCompatibility,selectLatestCanonicalRun,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
+import {buildLineageMap,deriveMigrationClosurePaths,proveLineageCompatibility,selectLatestCanonicalRun,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
 const candidate='a'.repeat(40), displayPrefix='Core production migrations 0081-0085 #', workflow='core-production-migrations-0081-0085.yml';
 const goodRun=(id=101,created='2026-09-19T01:00:00Z')=>({id,event:'issues',head_sha:candidate,actor:{login:'vmtct'},display_title:displayPrefix+id+' @ '+candidate,created_at:created,status:'completed',conclusion:'success'});
 const base={repo:'vmtct/pino-core',candidate,workflow,displayPrefix,workflowMetadata:{id:77,state:'active'},runs:{workflow_runs:[goodRun()]},effectiveRuns:{runIds:[101]},run:{id:101,repository:{full_name:'vmtct/pino-core'},event:'issues',head_sha:candidate,status:'completed',conclusion:'success',actor:{login:'vmtct'},triggering_actor:{login:'vmtct'},workflow_id:77,run_attempt:1},jobs:{jobs:[{id:501,name:'migrate',status:'completed',conclusion:'success'}]}};
@@ -84,4 +84,35 @@ test('release workflow scans lineage and fetches full git history',()=>{
   assert.ok((s.match(/fetch-depth: 0/g)??[]).length>=2);
   assert.ok((s.match(/gh api --paginate --slurp \"\/repos\/\$\{repo\}\/actions\/workflows\/core-production-migration/g)??[]).length>=16);
   assert.equal((s.match(/workflow_runs:\[\.\[\]\?\.workflow_runs\[\]\?\]/g)??[]).length,16);
+});
+
+test('all release migration waves prove complete workflow/config/verifier/SQL closure with no hidden local verifier imports',()=>{
+  const workflows=[
+    'core-production-migrations-0081-0085.yml',
+    'core-production-migrations-0086-0087.yml',
+    'core-production-migration-0088.yml',
+    'core-production-migration-0089.yml',
+    'core-production-migration-0090.yml',
+    'core-production-migration-0091.yml',
+    'core-production-migration-0092.yml',
+    'core-production-migration-0094.yml',
+  ];
+  for(const workflowName of workflows){
+    const closure=deriveMigrationClosurePaths({workflow:workflowName});
+    assert.ok(closure.includes('.github/workflows/'+workflowName),workflowName+' must bind its workflow');
+    assert.ok(closure.includes('wrangler.jsonc'),workflowName+' must bind production D1 config');
+    const workflowSource=fs.readFileSync(new URL('../../.github/workflows/'+workflowName,import.meta.url),'utf8');
+    const referenced=[...workflowSource.matchAll(/\b(?:migrations\/[A-Za-z0-9_./-]+\.sql|scripts\/prod-migration[A-Za-z0-9_./-]*\.mjs)\b/g)].map((m)=>m[0]);
+    assert.ok(referenced.length>=2,workflowName+' must expose migration/verifier references');
+    for(const ref of new Set(referenced))assert.ok(closure.includes(ref),workflowName+' closure misses '+ref);
+    for(const verifier of closure.filter((entry)=>entry.startsWith('scripts/prod-migration')&&entry.endsWith('.mjs'))){
+      const verifierSource=fs.readFileSync(new URL('../../'+verifier,import.meta.url),'utf8');
+      const localImports=[
+        ...verifierSource.matchAll(/\bfrom\s+['"](\.{1,2}\/[^'"]+)['"]/g),
+        ...verifierSource.matchAll(/\bimport\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g),
+        ...verifierSource.matchAll(/\brequire\s*\(\s*['"](\.{1,2}\/[^'"]+)['"]\s*\)/g),
+      ].map((m)=>m[1]);
+      assert.deepEqual(localImports,[],verifier+' gained a transitive local dependency; add recursive closure proof before reuse');
+    }
+  }
 });
