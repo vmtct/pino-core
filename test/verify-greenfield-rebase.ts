@@ -7,7 +7,6 @@ const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .sort();
 assert.equal(migrationNames.at(-1), "0098_access_staff_password_reset_challenges.sql");
 
-
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
   readFileSync(new URL(`../migrations/${name}`, import.meta.url), "utf8"),
@@ -37,8 +36,7 @@ verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
 verifyTermWeekWorkforceContainmentGuard();
 verifyStaffPasswordResetChallengeBoundary();
-console.log("Verified fresh 0001..0098 including Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
-
+console.log("Verified fresh 0001..0098 including Display Runtime Platform foundation, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
 
 
 function verifyTermWeekWorkforceContainmentGuard() {
