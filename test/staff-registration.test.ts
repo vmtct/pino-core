@@ -5,6 +5,9 @@ import { StaffRegistrationService } from "../src/app/staff-registration-service"
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
+import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
+import { PersonIdentityService } from "../src/modules/identity/application/person-identity-service";
+import { PinoriaSelfService } from "../src/modules/pinoria/application/pinoria-self-service";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
@@ -98,6 +101,7 @@ describe("WFM-ONB staff self-registration", () => {
     const approved = await service.approve(actorContext(), founder, request.id, {
       idempotencyKey,
       assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      pinoriaIdentity: staffOnlyIdentity(),
     });
     expect(approved).toMatchObject({
       status: "APPROVED",
@@ -121,12 +125,39 @@ describe("WFM-ONB staff self-registration", () => {
     const replay = await service.approve(actorContext(), founder, request.id, {
       idempotencyKey,
       assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      pinoriaIdentity: staffOnlyIdentity(),
     });
     expect(replay).not.toHaveProperty("initialPin");
     expect(replay).toMatchObject({ status: "APPROVED", userId: approved.userId, staffMemberId: approved.staffMemberId });
     expect(await staffIdentity(approved.staffMemberId)).toEqual(identity);
     expect(await graphCounts()).toEqual(after);
   });
+  it("links a newly approved Staff to an existing Student Person when explicitly selected", async () => {
+    const service = registration();
+    const student = await new StudentProfileService(db).create(actorContext(), {
+      displayName: "Staff Learner",
+      birthYear: 2016,
+      birthMonth: null,
+      birthDay: null,
+      birthPrecision: "YEAR_ONLY",
+    });
+    const studentPerson = await new PersonIdentityService(db).ensureForStudent(actorContext(), student.id);
+    const studentSelf = await new PinoriaSelfService(db).ensureForPerson(actorContext(), studentPerson.id);
+    const email = uniqueEmail("staff-learner");
+    await service.submitPublic(publicContext(), submission("Staff Learner", email));
+    const request = (await service.listPending(founder)).find((item) => item.email === email)!;
+    const approved = await service.approve(actorContext(), founder, request.id, {
+      idempotencyKey: key(),
+      assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      pinoriaIdentity: { mode: "LINK_EXISTING_STUDENT", studentProfileId: student.id },
+    });
+    expect(await staffIdentity(approved.staffMemberId)).toEqual({
+      personId: studentPerson.id,
+      pinoriaSelfId: studentSelf.id,
+      selfStatus: "ACTIVE",
+    });
+  });
+
   it("explicitly links an existing Access user to an existing StaffMember during approval", async () => {
     const service = registration();
     const email = uniqueEmail("existing-link");
@@ -144,6 +175,7 @@ describe("WFM-ONB staff self-registration", () => {
     const approved = await service.approve(actorContext(), founder, request.id, {
       idempotencyKey: key(),
       assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      pinoriaIdentity: staffOnlyIdentity(),
       existingStaffMemberId: staffMemberId,
     });
     expect(approved).toMatchObject({ status: "APPROVED", staffMemberId, userId, accessState: "LINKED_EXISTING_ACCESS", authenticationMethod: "EXISTING_ACCESS" });
@@ -172,17 +204,18 @@ describe("WFM-ONB staff self-registration", () => {
     await expect(service.approve(actorContext(), founder, request.id, {
       idempotencyKey: key(),
       assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      pinoriaIdentity: staffOnlyIdentity(),
     })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ACCESS_EMAIL_CONFLICT" });
     expect(await graphCounts()).toEqual(before);
   });
 
-  it("preserves the legacy approval fingerprint when no existing StaffMember is selected", async () => {
+  it("binds the explicit Pinoria identity choice into the approval fingerprint", async () => {
     const idempotencyKey = key();
     const requestId = createCanonicalId<"workforce_staff_registration_request">();
     const body = { actorUserId: founder.userId, registrationRequestId: requestId, assignments: [{ roleId, scopeType: "GLOBAL" as const, scopeId: null }] };
-    const legacy = await commandReplayEvidence({ method: "POST", path: `workforce/staff-registration-requests/${requestId}/approve`, idempotencyKey, body });
-    const current = await commandReplayEvidence({ method: "POST", path: `workforce/staff-registration-requests/${requestId}/approve`, idempotencyKey, body: { ...body } });
-    expect(current.requestFingerprint).toBe(legacy.requestFingerprint);
+    const staffOnly = await commandReplayEvidence({ method: "POST", path: `workforce/staff-registration-requests/${requestId}/approve`, idempotencyKey, body: { ...body, pinoriaIdentity: staffOnlyIdentity() } });
+    const learner = await commandReplayEvidence({ method: "POST", path: `workforce/staff-registration-requests/${requestId}/approve`, idempotencyKey, body: { ...body, pinoriaIdentity: { mode: "LINK_EXISTING_STUDENT", studentProfileId: createCanonicalId<"student_profile">() } } });
+    expect(learner.requestFingerprint).not.toBe(staffOnly.requestFingerprint);
   });
 
   it("fails closed when existing Access is already linked to another StaffMember", async () => {
@@ -204,6 +237,7 @@ describe("WFM-ONB staff self-registration", () => {
     await expect(service.approve(actorContext(), founder, request.id, {
       idempotencyKey: key(),
       assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      pinoriaIdentity: staffOnlyIdentity(),
       existingStaffMemberId: selectedStaff,
     })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ACCESS_LINK_CONFLICT" });
     expect(await graphCounts()).toEqual(before);
@@ -230,6 +264,7 @@ describe("WFM-ONB staff self-registration", () => {
     await expect(service.approve(actorContext(), founder, request.id, {
       idempotencyKey: key(),
       assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      pinoriaIdentity: staffOnlyIdentity(),
       existingStaffMemberId: selectedStaff,
     })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ACCESS_LINK_CONFLICT" });
     expect(await graphCounts()).toEqual(before);
@@ -260,7 +295,8 @@ describe("WFM-ONB staff self-registration", () => {
     await service.reject(actorContext(), founder, request.id, { idempotencyKey: key(), reason: "Duplicate candidate" });
     const before = await graphCounts();
     await expect(service.approve(actorContext(), founder, request.id, {
-      idempotencyKey: key(), assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }],
+      idempotencyKey: key(), assignments: [{ roleId, scopeType: "GLOBAL", scopeId: null }], pinoriaIdentity: staffOnlyIdentity(),
+      pinoriaIdentity: staffOnlyIdentity(),
     })).rejects.toMatchObject({ code: "WORKFORCE_STAFF_ONBOARDING_CONFLICT" });
     expect(await graphCounts()).toEqual(before);
   });
@@ -287,6 +323,7 @@ function actorContext(): RequestContext {
 function suffix(): string { return crypto.randomUUID().replaceAll("-", "").slice(0, 12); }
 function key(): string { return `registration-idem-${crypto.randomUUID()}`; }
 function uniqueEmail(prefix: string): string { return `${prefix}-${suffix()}@pino.invalid`; }
+function staffOnlyIdentity() { return { mode: "CREATE_STAFF_ONLY_PERSON" } as const; }
 
 async function staffIdentity(staffMemberId: CanonicalId<"staff_member">) {
   return db.prepare(`SELECT l.person_id personId,s.id pinoriaSelfId,s.status selfStatus\n    FROM person_staff_member_links l\n    JOIN pinoria_selfs s ON s.person_id=l.person_id\n    WHERE l.staff_member_id=?`).bind(staffMemberId)
