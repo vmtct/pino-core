@@ -18,6 +18,7 @@ import { ErrorCode } from "../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../platform/persistence/atomic-writer";
 import { commandReplayEvidence } from "../transport/command-replay-evidence";
+import { prepareStaffPinoriaIdentity } from "./staff-pinoria-identity-provisioning";
 import { encryptStaffRegistrationPii } from "./staff-registration-pii";
 
 export interface StaffRegistrationDocumentInput {
@@ -334,6 +335,7 @@ export class StaffRegistrationService {
       authenticationMethod = "LOCAL_PASSWORD";
       accessState = "PROVISIONED_PASSWORD_READY";
     }
+    const identity = await prepareStaffPinoriaIdentity(this.db, context, staffMemberId, at);
     const result: StaffRegistrationApprovalResult = {
       registrationRequestId: requestId,
       status: "APPROVED",
@@ -346,6 +348,7 @@ export class StaffRegistrationService {
 
     const statements: D1PreparedStatement[] = [
       ...setupStatements,
+      ...identity.statements,
       ...accessStatements,
       ...postAccessStatements,
       this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),
