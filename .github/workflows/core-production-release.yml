@@ -96,14 +96,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-runs.json" \
             || fail_request "Cannot enumerate production migration attempts."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-effective-runs.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$core_sha" \
+            --display-prefix "Core production migrations 0081-0085 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-runs.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail_request "Cannot rank canonical migration lineage attempts."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-candidate-jobs.json" \
               || fail_request "Cannot inspect production migration run jobs."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-candidate-jobs.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-effective-runs.json" > "$RUNNER_TEMP/production-migration-effective-runs.tmp"
               mv "$RUNNER_TEMP/production-migration-effective-runs.tmp" "$RUNNER_TEMP/production-migration-effective-runs.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-runs.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           migration_selection="$(node scripts/production-authority/migration-authority.mjs select \
             --candidate "$core_sha" \
             --display-prefix "Core production migrations 0081-0085 #" \
@@ -136,14 +143,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0086-0087-runs.json" \
             || fail_request "Cannot enumerate production migration 0086-0087 attempts."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$core_sha" \
+            --display-prefix "Core production migrations 0086-0087 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0086-0087-runs.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail_request "Cannot rank canonical migration lineage attempts."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0086-0087-candidate-jobs.json" \
               || fail_request "Cannot inspect production migration 0086-0087 run jobs."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0086-0087-candidate-jobs.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.json" > "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.tmp"
               mv "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0086-0087-runs.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           migration_0086_0087_selection="$(node scripts/production-authority/migration-authority.mjs select \
             --candidate "$core_sha" \
             --display-prefix "Core production migrations 0086-0087 #" \
@@ -176,14 +190,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0088-runs.json" \
             || fail_request "Cannot enumerate production migration 0088 attempts."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0088-effective-runs.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$core_sha" \
+            --display-prefix "Core production migration 0088 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0088-runs.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail_request "Cannot rank canonical migration lineage attempts."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0088-candidate-jobs.json" \
               || fail_request "Cannot inspect production migration 0088 run jobs."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0088-candidate-jobs.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0088-effective-runs.json" > "$RUNNER_TEMP/production-migration-0088-effective-runs.tmp"
               mv "$RUNNER_TEMP/production-migration-0088-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0088-effective-runs.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0088-runs.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           migration_0088_selection="$(node scripts/production-authority/migration-authority.mjs select \
             --candidate "$core_sha" \
             --display-prefix "Core production migration 0088 #" \
@@ -216,14 +237,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0089-runs.json" \
             || fail_request "Cannot enumerate production migration 0089 attempts."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0089-effective-runs.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$core_sha" \
+            --display-prefix "Core production migration 0089 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0089-runs.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail_request "Cannot rank canonical migration lineage attempts."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0089-candidate-jobs.json" \
               || fail_request "Cannot inspect production migration 0089 run jobs."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0089-candidate-jobs.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0089-effective-runs.json" > "$RUNNER_TEMP/production-migration-0089-effective-runs.tmp"
               mv "$RUNNER_TEMP/production-migration-0089-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0089-effective-runs.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0089-runs.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           migration_0089_selection="$(node scripts/production-authority/migration-authority.mjs select \
             --candidate "$core_sha" \
             --display-prefix "Core production migration 0089 #" \
@@ -256,14 +284,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0090-runs.json" \
             || fail_request "Cannot enumerate production migration 0090 attempts."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0090-effective-runs.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$core_sha" \
+            --display-prefix "Core production migration 0090 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0090-runs.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail_request "Cannot rank canonical migration lineage attempts."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0090-candidate-jobs.json" \
               || fail_request "Cannot inspect production migration 0090 run jobs."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0090-candidate-jobs.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0090-effective-runs.json" > "$RUNNER_TEMP/production-migration-0090-effective-runs.tmp"
               mv "$RUNNER_TEMP/production-migration-0090-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0090-effective-runs.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0090-runs.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           migration_0090_selection="$(node scripts/production-authority/migration-authority.mjs select \
             --candidate "$core_sha" \
             --display-prefix "Core production migration 0090 #" \
@@ -295,14 +330,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0091-runs.json" \
             || fail_request "Cannot enumerate production migration 0091 attempts."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0091-effective-runs.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$core_sha" \
+            --display-prefix "Core production migration 0091 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0091-runs.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail_request "Cannot rank canonical migration lineage attempts."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0091-candidate-jobs.json" \
               || fail_request "Cannot inspect production migration 0091 run jobs."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0091-candidate-jobs.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0091-effective-runs.json" > "$RUNNER_TEMP/production-migration-0091-effective-runs.tmp"
               mv "$RUNNER_TEMP/production-migration-0091-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0091-effective-runs.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0091-runs.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           migration_0091_selection="$(node scripts/production-authority/migration-authority.mjs select \
             --candidate "$core_sha" \
             --display-prefix "Core production migration 0091 #" \
@@ -334,14 +376,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0092-runs.json" \
             || fail_request "Cannot enumerate production migration 0092 attempts."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0092-effective-runs.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$core_sha" \
+            --display-prefix "Core production migration 0092 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0092-runs.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail_request "Cannot rank canonical migration lineage attempts."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0092-candidate-jobs.json" \
               || fail_request "Cannot inspect production migration 0092 run jobs."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0092-candidate-jobs.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0092-effective-runs.json" > "$RUNNER_TEMP/production-migration-0092-effective-runs.tmp"
               mv "$RUNNER_TEMP/production-migration-0092-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0092-effective-runs.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0092-runs.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           migration_0092_selection="$(node scripts/production-authority/migration-authority.mjs select \
             --candidate "$core_sha" \
             --display-prefix "Core production migration 0092 #" \
@@ -373,14 +422,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0094-runs.json" \
             || fail_request "Cannot enumerate production migration 0094 attempts."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0094-effective-runs.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$core_sha" \
+            --display-prefix "Core production migration 0094 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0094-runs.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail_request "Cannot rank canonical migration lineage attempts."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0094-candidate-jobs.json" \
               || fail_request "Cannot inspect production migration 0094 run jobs."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0094-candidate-jobs.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0094-effective-runs.json" > "$RUNNER_TEMP/production-migration-0094-effective-runs.tmp"
               mv "$RUNNER_TEMP/production-migration-0094-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0094-effective-runs.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0094-runs.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           migration_0094_selection="$(node scripts/production-authority/migration-authority.mjs select \
             --candidate "$core_sha" \
             --display-prefix "Core production migration 0094 #" \
@@ -876,14 +932,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-runs-predeploy.json" \
             || fail "Cannot re-enumerate production migration attempts before traffic promotion."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-effective-runs-predeploy.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$CORE_SHA" \
+            --display-prefix "Core production migrations 0081-0085 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-runs-predeploy.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail "Cannot rank canonical migration lineage attempts before traffic promotion."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-candidate-jobs-predeploy.json" \
               || fail "Cannot inspect production migration run jobs before traffic promotion."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-candidate-jobs-predeploy.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-effective-runs-predeploy.tmp"
               mv "$RUNNER_TEMP/production-migration-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-effective-runs-predeploy.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-runs-predeploy.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_RUN_ID}" > "$RUNNER_TEMP/production-migration-run-predeploy.json" \
             || fail "Cannot re-read production migration run before traffic promotion."
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-jobs-predeploy.json" \
@@ -909,14 +972,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0086-0087-runs-predeploy.json" \
             || fail "Cannot re-enumerate production migration 0086-0087 attempts before traffic promotion."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$CORE_SHA" \
+            --display-prefix "Core production migrations 0086-0087 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0086-0087-runs-predeploy.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail "Cannot rank canonical migration lineage attempts before traffic promotion."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0086-0087-candidate-jobs-predeploy.json" \
               || fail "Cannot inspect production migration 0086-0087 run jobs before traffic promotion."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0086-0087-candidate-jobs-predeploy.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.tmp"
               mv "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0086-0087-runs-predeploy.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0086_0087_RUN_ID}" > "$RUNNER_TEMP/production-migration-0086-0087-run-predeploy.json" \
             || fail "Cannot re-read production migration 0086-0087 run before traffic promotion."
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0086_0087_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0086-0087-jobs-predeploy.json" \
@@ -942,14 +1012,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0088-runs-predeploy.json" \
             || fail "Cannot re-enumerate production migration 0088 attempts before traffic promotion."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$CORE_SHA" \
+            --display-prefix "Core production migration 0088 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0088-runs-predeploy.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail "Cannot rank canonical migration lineage attempts before traffic promotion."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0088-candidate-jobs-predeploy.json" \
               || fail "Cannot inspect production migration 0088 run jobs before traffic promotion."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0088-candidate-jobs-predeploy.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.tmp"
               mv "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0088-runs-predeploy.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0088_RUN_ID}" > "$RUNNER_TEMP/production-migration-0088-run-predeploy.json" \
             || fail "Cannot re-read production migration 0088 run before traffic promotion."
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0088_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0088-jobs-predeploy.json" \
@@ -975,14 +1052,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0089-runs-predeploy.json" \
             || fail "Cannot re-enumerate production migration 0089 attempts before traffic promotion."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$CORE_SHA" \
+            --display-prefix "Core production migration 0089 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0089-runs-predeploy.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail "Cannot rank canonical migration lineage attempts before traffic promotion."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0089-candidate-jobs-predeploy.json" \
               || fail "Cannot inspect production migration 0089 run jobs before traffic promotion."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0089-candidate-jobs-predeploy.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.tmp"
               mv "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0089-runs-predeploy.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0089_RUN_ID}" > "$RUNNER_TEMP/production-migration-0089-run-predeploy.json" \
             || fail "Cannot re-read production migration 0089 run before traffic promotion."
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0089_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0089-jobs-predeploy.json" \
@@ -1008,14 +1092,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0090-runs-predeploy.json" \
             || fail "Cannot re-enumerate production migration 0090 attempts before traffic promotion."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$CORE_SHA" \
+            --display-prefix "Core production migration 0090 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0090-runs-predeploy.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail "Cannot rank canonical migration lineage attempts before traffic promotion."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0090-candidate-jobs-predeploy.json" \
               || fail "Cannot inspect production migration 0090 run jobs before traffic promotion."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0090-candidate-jobs-predeploy.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.tmp"
               mv "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0090-runs-predeploy.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0090_RUN_ID}" > "$RUNNER_TEMP/production-migration-0090-run-predeploy.json" \
             || fail "Cannot re-read production migration 0090 run before traffic promotion."
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0090_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0090-jobs-predeploy.json" \
@@ -1040,14 +1131,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0091-runs-predeploy.json" \
             || fail "Cannot re-enumerate production migration 0091 attempts before traffic promotion."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$CORE_SHA" \
+            --display-prefix "Core production migration 0091 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0091-runs-predeploy.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail "Cannot rank canonical migration lineage attempts before traffic promotion."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0091-candidate-jobs-predeploy.json" \
               || fail "Cannot inspect production migration 0091 run jobs before traffic promotion."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0091-candidate-jobs-predeploy.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.tmp"
               mv "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0091-runs-predeploy.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0091_RUN_ID}" > "$RUNNER_TEMP/production-migration-0091-run-predeploy.json" \
             || fail "Cannot re-read production migration 0091 run before traffic promotion."
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0091_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0091-jobs-predeploy.json" \
@@ -1072,14 +1170,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0092-runs-predeploy.json" \
             || fail "Cannot re-enumerate production migration 0092 attempts before traffic promotion."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$CORE_SHA" \
+            --display-prefix "Core production migration 0092 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0092-runs-predeploy.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail "Cannot rank canonical migration lineage attempts before traffic promotion."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0092-candidate-jobs-predeploy.json" \
               || fail "Cannot inspect production migration 0092 run jobs before traffic promotion."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0092-candidate-jobs-predeploy.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.tmp"
               mv "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0092-runs-predeploy.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0092_RUN_ID}" > "$RUNNER_TEMP/production-migration-0092-run-predeploy.json" \
             || fail "Cannot re-read production migration 0092 run before traffic promotion."
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0092_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0092-jobs-predeploy.json" \
@@ -1104,14 +1209,21 @@ jobs:
             | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0094-runs-predeploy.json" \
             || fail "Cannot re-enumerate production migration 0094 attempts before traffic promotion."
           printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.json"
+          migration_candidate_ids="$(node scripts/production-authority/migration-authority.mjs candidates \
+            --candidate "$CORE_SHA" \
+            --display-prefix "Core production migration 0094 #" \
+            --runs-file "$RUNNER_TEMP/production-migration-0094-runs-predeploy.json" \
+            --repo-root "$GITHUB_WORKSPACE")" \
+            || fail "Cannot rank canonical migration lineage attempts before traffic promotion."
           while IFS= read -r candidate_run_id; do
             gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0094-candidate-jobs-predeploy.json" \
               || fail "Cannot inspect production migration 0094 run jobs before traffic promotion."
             if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0094-candidate-jobs-predeploy.json" >/dev/null; then
               jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.tmp"
               mv "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.json"
+              break
             fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0094-runs-predeploy.json")
+          done < <(jq -r '.runIds[]?' <<<"$migration_candidate_ids")
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0094_RUN_ID}" > "$RUNNER_TEMP/production-migration-0094-run-predeploy.json" \
             || fail "Cannot re-read production migration 0094 run before traffic promotion."
           gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0094_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0094-jobs-predeploy.json" \

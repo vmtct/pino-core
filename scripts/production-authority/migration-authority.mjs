@@ -57,18 +57,25 @@ export function buildLineageMap({repoRoot,candidate,workflow,runs,effectiveRunId
   }
   return out;
 }
+function isCanonicalRunMetadata(run,displayPrefix){
+  const head=String(run?.head_sha??'');
+  return run?.event==='issues' && SHA.test(head) && run?.actor?.login==='vmtct' && typeof run?.display_title==='string' && run.display_title.startsWith(displayPrefix) && run.display_title.endsWith(' @ '+head);
+}
+function newestFirst(a,b){
+  return String(b?.created_at??'').localeCompare(String(a?.created_at??''))||Number(b?.id??0)-Number(a?.id??0);
+}
+export function rankCanonicalLineageRunIds(runs,{candidate,displayPrefix,repoRoot}){
+  if(!SHA.test(candidate))fail('Candidate SHA is invalid.');
+  if(!repoRoot)fail('Repository root is required for lineage ranking.');
+  const ancestors=new Set(git(repoRoot,['rev-list',candidate]).split(/\r?\n/).filter(x=>SHA.test(x)));
+  const eligible=(runs??[]).filter(run=>isCanonicalRunMetadata(run,displayPrefix)&&ancestors.has(String(run.head_sha)));
+  const exact=eligible.filter(run=>run.head_sha===candidate).sort(newestFirst);
+  const lineage=eligible.filter(run=>run.head_sha!==candidate).sort(newestFirst);
+  return [...exact,...lineage].map(run=>Number(run.id)).filter(id=>Number.isInteger(id)&&id>0);
+}
 export function selectLatestCanonicalRun(runs,{candidate,displayPrefix,effectiveRunIds=[],lineageMap={}}){
   const effective=new Set((effectiveRunIds??[]).map(Number));
-  const eligible=(runs??[]).filter((run)=>{
-    const head=String(run?.head_sha??'');
-    return effective.has(Number(run?.id)) &&
-      run?.event==='issues' &&
-      SHA.test(head) &&
-      run?.actor?.login==='vmtct' &&
-      typeof run?.display_title==='string' &&
-      run.display_title.startsWith(displayPrefix) &&
-      run.display_title.endsWith(' @ '+head);
-  });
+  const eligible=(runs??[]).filter(run=>effective.has(Number(run?.id))&&isCanonicalRunMetadata(run,displayPrefix));
   const exact=eligible.filter((run)=>run?.head_sha===candidate);
   const matches=exact.length?exact:eligible.filter((run)=>lineageMap?.[run?.head_sha]?.isAncestor===true);
   matches.sort((a,b)=>String(a?.created_at??'').localeCompare(String(b?.created_at??''))||Number(a?.id??0)-Number(b?.id??0));
@@ -114,18 +121,24 @@ function args(values){const out={};for(let i=0;i<values.length;i+=1){if(!values[
 if(import.meta.url==='file://'+process.argv[1]){
   try{
     const[command,...rest]=process.argv.slice(2);const a=args(rest);
-    for(const key of['candidate','display-prefix','workflow-file','runs-file','effective-runs-file'])if(!a[key])fail('Missing --'+key+'.');
-    const runs=read(a['runs-file']),effectiveRuns=read(a['effective-runs-file']),workflowMetadata=read(a['workflow-file']);
-    const workflow=a.workflow??String(workflowMetadata?.path??'').split('/').at(-1);
-    if(!workflow)fail('Canonical migration workflow path is unavailable.');
-    const repoRoot=a['repo-root']??process.cwd();
-    const lineageMap=buildLineageMap({repoRoot,candidate:a.candidate,workflow,runs:runs?.workflow_runs,effectiveRunIds:effectiveRuns?.runIds??[]});
-    const base={candidate:a.candidate,displayPrefix:a['display-prefix'],workflowMetadata,runs,effectiveRuns,lineageMap};
-    if(command==='select')console.log(JSON.stringify(selectMigrationAuthority(base)));
-    else if(command==='verify'){
-      for(const key of['repo','run-file','jobs-file'])if(!a[key])fail('Missing --'+key+'.');
-      const expected=a['expected-run-id']?{runId:a['expected-run-id'],workflowId:a['expected-workflow-id'],runAttempt:a['expected-run-attempt']}:null;
-      console.log(JSON.stringify(verifyMigrationAuthoritySnapshot({...base,repo:a.repo,workflow,run:read(a['run-file']),jobs:read(a['jobs-file']),expected})));
-    }else fail('Unknown command.');
+    if(command==='candidates'){
+      for(const key of['candidate','display-prefix','runs-file','repo-root'])if(!a[key])fail('Missing --'+key+'.');
+      const runs=read(a['runs-file']);
+      console.log(JSON.stringify({runIds:rankCanonicalLineageRunIds(runs?.workflow_runs,{candidate:a.candidate,displayPrefix:a['display-prefix'],repoRoot:a['repo-root']})}));
+    }else{
+      for(const key of['candidate','display-prefix','workflow-file','runs-file','effective-runs-file'])if(!a[key])fail('Missing --'+key+'.');
+      const runs=read(a['runs-file']),effectiveRuns=read(a['effective-runs-file']),workflowMetadata=read(a['workflow-file']);
+      const workflow=a.workflow??String(workflowMetadata?.path??'').split('/').at(-1);
+      if(!workflow)fail('Canonical migration workflow path is unavailable.');
+      const repoRoot=a['repo-root']??process.cwd();
+      const lineageMap=buildLineageMap({repoRoot,candidate:a.candidate,workflow,runs:runs?.workflow_runs,effectiveRunIds:effectiveRuns?.runIds??[]});
+      const base={candidate:a.candidate,displayPrefix:a['display-prefix'],workflowMetadata,runs,effectiveRuns,lineageMap};
+      if(command==='select')console.log(JSON.stringify(selectMigrationAuthority(base)));
+      else if(command==='verify'){
+        for(const key of['repo','run-file','jobs-file'])if(!a[key])fail('Missing --'+key+'.');
+        const expected=a['expected-run-id']?{runId:a['expected-run-id'],workflowId:a['expected-workflow-id'],runAttempt:a['expected-run-attempt']}:null;
+        console.log(JSON.stringify(verifyMigrationAuthoritySnapshot({...base,repo:a.repo,workflow,run:read(a['run-file']),jobs:read(a['jobs-file']),expected})));
+      }else fail('Unknown command.');
+    }
   }catch(error){console.error('PRODUCTION_MIGRATION_AUTHORITY: HOLD '+(error instanceof Error?error.message:String(error)));process.exit(1);}
 }

@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
-import {proveLineageCompatibility,selectLatestCanonicalRun,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
+import {proveLineageCompatibility,rankCanonicalLineageRunIds,selectLatestCanonicalRun,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
 const candidate='a'.repeat(40), displayPrefix='Core production migrations 0081-0085 #', workflow='core-production-migrations-0081-0085.yml';
 const goodRun=(id=101,created='2026-09-19T01:00:00Z')=>({id,event:'issues',head_sha:candidate,actor:{login:'vmtct'},display_title:displayPrefix+id+' @ '+candidate,created_at:created,status:'completed',conclusion:'success'});
 const base={repo:'vmtct/pino-core',candidate,workflow,displayPrefix,workflowMetadata:{id:77,state:'active'},runs:{workflow_runs:[goodRun()]},effectiveRuns:{runIds:[101]},run:{id:101,repository:{full_name:'vmtct/pino-core'},event:'issues',head_sha:candidate,status:'completed',conclusion:'success',actor:{login:'vmtct'},triggering_actor:{login:'vmtct'},workflow_id:77,run_attempt:1},jobs:{jobs:[{id:501,name:'migrate',status:'completed',conclusion:'success'}]}};
@@ -34,6 +34,19 @@ function makeLineageRepo(){
   const candidate=g(dir,'rev-parse','HEAD');
   return{dir,proofSha,candidate};
 }
+
+test('lineage candidate ranking prefers exact head and excludes non-ancestors',()=>{
+  const fixture=makeLineageRepo();
+  try{
+    const prefix='Core production migration 0089 #';
+    const exact={id:301,event:'issues',head_sha:fixture.candidate,actor:{login:'vmtct'},display_title:prefix+'301 @ '+fixture.candidate,created_at:'2026-09-29T01:00:00Z'};
+    const ancestor={id:302,event:'issues',head_sha:fixture.proofSha,actor:{login:'vmtct'},display_title:prefix+'302 @ '+fixture.proofSha,created_at:'2026-09-29T03:00:00Z'};
+    const nonAncestorSha='f'.repeat(40);
+    const nonAncestor={id:303,event:'issues',head_sha:nonAncestorSha,actor:{login:'vmtct'},display_title:prefix+'303 @ '+nonAncestorSha,created_at:'2026-09-29T04:00:00Z'};
+    const wrongActor={...ancestor,id:304,actor:{login:'someone-else'},display_title:prefix+'304 @ '+fixture.proofSha};
+    assert.deepEqual(rankCanonicalLineageRunIds([ancestor,nonAncestor,exact,wrongActor],{candidate:fixture.candidate,displayPrefix:prefix,repoRoot:fixture.dir}),[301,302]);
+  }finally{fs.rmSync(fixture.dir,{recursive:true,force:true});}
+});
 
 test('app-only descendant reuses migration closure but migration drift blocks',()=>{
   const fixture=makeLineageRepo();
@@ -77,4 +90,7 @@ test('release workflow scans lineage and fetches full git history',()=>{
   assert.ok((s.match(/fetch-depth: 0/g)??[]).length>=2);
   assert.ok((s.match(/gh api --paginate --slurp \"\/repos\/\$\{repo\}\/actions\/workflows\/core-production-migration/g)??[]).length>=16);
   assert.equal((s.match(/workflow_runs:\[\.\[\]\?\.workflow_runs\[\]\?\]/g)??[]).length,16);
+  assert.equal((s.match(/migration-authority\.mjs candidates/g)??[]).length,16);
+  assert.equal((s.match(/\.runIds\[\]\?/g)??[]).length,16);
+  assert.doesNotMatch(s,/done < <\(jq -r '\.workflow_runs\[\]\?\.id'/);
 });
