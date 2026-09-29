@@ -5,7 +5,7 @@ import { StaffRegistrationService } from "../src/app/staff-registration-service"
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { StaffPasswordService } from "../src/modules/access-control/application/staff-password-service";
-import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { commandReplayEvidence } from "../src/transport/command-replay-evidence";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 
@@ -115,6 +115,8 @@ describe("WFM-ONB staff self-registration", () => {
       password: "Pino-Staff-2026!",
     });
     expect(login.principal).toMatchObject({ userId: approved.userId, externalProvider: "local_password" });
+    const identity = await staffIdentity(approved.staffMemberId);
+    expect(identity).toMatchObject({ selfStatus: "ACTIVE" });
 
     const replay = await service.approve(actorContext(), founder, request.id, {
       idempotencyKey,
@@ -122,6 +124,7 @@ describe("WFM-ONB staff self-registration", () => {
     });
     expect(replay).not.toHaveProperty("initialPin");
     expect(replay).toMatchObject({ status: "APPROVED", userId: approved.userId, staffMemberId: approved.staffMemberId });
+    expect(await staffIdentity(approved.staffMemberId)).toEqual(identity);
     expect(await graphCounts()).toEqual(after);
   });
   it("explicitly links an existing Access user to an existing StaffMember during approval", async () => {
@@ -151,6 +154,7 @@ describe("WFM-ONB staff self-registration", () => {
     expect(after.users).toBe(before.users);
     expect(after.assignments).toBe(before.assignments + 1);
     expect(after.pending).toBe(before.pending - 1);
+    expect(await staffIdentity(staffMemberId)).toMatchObject({ selfStatus: "ACTIVE" });
   });
 
   it("blocks new-user approval when the registration email belongs to an external-only Access user", async () => {
@@ -283,6 +287,11 @@ function actorContext(): RequestContext {
 function suffix(): string { return crypto.randomUUID().replaceAll("-", "").slice(0, 12); }
 function key(): string { return `registration-idem-${crypto.randomUUID()}`; }
 function uniqueEmail(prefix: string): string { return `${prefix}-${suffix()}@pino.invalid`; }
+
+async function staffIdentity(staffMemberId: CanonicalId<"staff_member">) {
+  return db.prepare(`SELECT l.person_id personId,s.id pinoriaSelfId,s.status selfStatus\n    FROM person_staff_member_links l\n    JOIN pinoria_selfs s ON s.person_id=l.person_id\n    WHERE l.staff_member_id=?`).bind(staffMemberId)
+    .first<{ personId: string; pinoriaSelfId: string; selfStatus: string }>();
+}
 
 async function graphCounts() {
   const row = await db.prepare(`SELECT
