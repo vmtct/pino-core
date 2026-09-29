@@ -34,7 +34,10 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
   const path = url.pathname.replace(/^\/v1\/team\/access\/?/, "");
   if (request.method === "GET" && (path === "" || path === "context")) {
     const projection = await service.getEntitlementProjection(principal, resource, staffMemberProof);
-    return json({ data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, surface, entitlement: projection } });
+    const staffIdentity = principal.staffMemberId
+      ? await env.DB.prepare(`SELECT display_label displayName FROM workforce_staff_members WHERE id=?`).bind(principal.staffMemberId).first<{ displayName: string }>()
+      : null;
+    return json({ data: { userId: principal.userId, staffMemberId: principal.staffMemberId, displayName: staffIdentity?.displayName ?? null, email: principal.email, surface, entitlement: projection } });
   }
 
   if (surface !== "BO") forbidden("Access administration is available only in BO");
