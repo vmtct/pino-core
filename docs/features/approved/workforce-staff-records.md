@@ -18,6 +18,14 @@ PR #417 completed the bounded native Staff Records contract and passed focused/f
 
 Canonical state is now `IMPLEMENTED` / `LOCAL_INTEGRATED`. This does not authorize staging or production deployment. Audit evidence: `docs/features/audits/workforce-staff-records-pre-main-audit-2026-08-31.md`.
 
+## Founder amendment — 2026-09-28 — private Staff data read
+
+The Founder authorizes a bounded BO-only read capability for CCCD and Bank data under one new canonical permission: `staff.record.private.view`. Ordinary `staff.record.view` MUST remain an operational-profile read and MUST NOT surface full CCCD, Bank data, private document object keys, URLs, or bytes.
+
+The private projection is explicit-action only, audited without PII values, and supports only GLOBAL or CENTER scope. CENTER access requires the exact request Center plus a current direct active CENTER RoleAssignment for the target Staff's linked active Access User at that Center; shift history, timekeeping, classes, PATH/RUNNING_CLASS grants, department, labels, and UI state are not Staff-center authority. Missing or ambiguous target Center context fails closed.
+
+Approved Staff registration encrypted PII is the source for registration-time CCCD/Bank values. Existing canonical Staff government-ID fields may supply CCCD when no approved registration payload exists; Bank data without an approved secure source is null. Protected CCCD documents remain private, server-authorized, proxied with `private, no-store`, and never expose R2 object keys. No Bank editing, payroll semantics, document lifecycle expansion, role-name checks, or default Manager grant is authorized.
+
 ## Intent and behavior
 
 Provide native Staff CRUD/profile and private documents without Staff/User data migration. Fields are display label, active/inactive status, email, mobile, employment type, department, role label, DOB, gender, government ID, issue date/place, legal address, and start date. These support current staff identity/profile needs only. `App Access` and `Companion Access` are removed because authorization is canonically owned by Access Control.

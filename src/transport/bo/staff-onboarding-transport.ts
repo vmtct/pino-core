@@ -3,9 +3,10 @@ import { StaffOnboardingService, type StaffOnboardingCommand } from "../../app/s
 import { StaffPinoriaReadService } from "../../app/staff-pinoria-read-service";
 import { StaffPinoriaIdentityCommandService } from "../../app/staff-pinoria-identity-command-service";
 import { StaffRegistrationService } from "../../app/staff-registration-service";
+import { StaffPrivateDataService } from "../../app/staff-private-data-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
-import { StaffRecordsService, type StaffProfileInput } from "../../modules/workforce/application/staff-records-service";
+import { StaffRecordsService, type OperationalStaffProfile, type StaffProfileInput } from "../../modules/workforce/application/staff-records-service";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -26,6 +27,8 @@ export async function dispatchStaffOnboardingTransport(
     authorizeInternalDirectoryRead: async () => Promise.reject(new Error("BO_SUPPORT_READ_ONLY")),
   });
   const registration = new StaffRegistrationService(env.DB, env.STAFF_PASSWORD_PEPPER, undefined, env.STAFF_DOCUMENTS);
+  const piiEnv = env as Env & { STAFF_REGISTRATION_PII_KEY?: string };
+  const privateData = new StaffPrivateDataService(env.DB, access, piiEnv.STAFF_REGISTRATION_PII_KEY, env.STAFF_DOCUMENTS);
   if (path === "workforce/staff-registration-settings") {
     if (method === "GET") return { status: 200, body: { data: await registration.getIntakeSettings(principal) } };
     if (method !== "POST") invalid("Staff registration intake settings require GET or POST");
@@ -63,6 +66,21 @@ export async function dispatchStaffOnboardingTransport(
     await access.authorizeSurface(principal, "BO", {});
     if (path === "access/users") return { status: 200, body: { data: await access.listUsers(principal, {}) } };
     return { status: 200, body: { data: await staff.listAdminBroad(principal) } };
+  }
+  const privateDocumentMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private\/documents\/([0-9a-f-]{36})$/);
+  if (privateDocumentMatch) {
+    if (method !== "GET") invalid("Staff private document read requires GET");
+    const centerId = optionalCenterId(request.body);
+    await access.authorizeSurface(principal, "BO", centerId ? { centerId } : {});
+    const result = await privateData.document(context, principal, parseCanonicalId<"staff_member">(privateDocumentMatch[1]!), parseCanonicalId<"staff_private_document">(privateDocumentMatch[2]!), centerId);
+    return { status: 200, body: { data: { ...result.metadata, bytes: result.bytes } } };
+  }
+  const privateMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/private$/);
+  if (privateMatch) {
+    if (method !== "GET") invalid("Staff private data read requires GET");
+    const centerId = optionalCenterId(request.body);
+    await access.authorizeSurface(principal, "BO", centerId ? { centerId } : {});
+    return { status: 200, body: { data: await privateData.get(context, principal, parseCanonicalId<"staff_member">(privateMatch[1]!), centerId) } };
   }
   const pinoriaMatch = path.match(/^workforce\/staff-records\/([0-9a-f-]{36})\/pinoria$/);
   if (pinoriaMatch) {
@@ -172,14 +190,13 @@ function staffPatch(value: unknown): StaffProfileInput {
   return result;
 }
 
-function operationalProfile(profile: Awaited<ReturnType<StaffRecordsService["get"]>>) {
-  return {
-    id: profile.id, displayLabel: profile.displayLabel, status: profile.status,
-    email: profile.email, mobile: profile.mobile, employmentType: profile.employmentType,
-    department: profile.department, roleLabel: profile.roleLabel, dateOfBirth: profile.dateOfBirth,
-    gender: profile.gender, governmentId: profile.governmentId, governmentIdIssueDate: profile.governmentIdIssueDate,
-    governmentIdIssuePlace: profile.governmentIdIssuePlace, legalAddress: profile.legalAddress, startDate: profile.startDate,
-  };
+function operationalProfile(profile: OperationalStaffProfile) { return profile; }
+
+function optionalCenterId(value: unknown) {
+  if (value === undefined) return undefined;
+  const body = object(value);
+  if (body.centerId === undefined || body.centerId === null || body.centerId === "") return undefined;
+  return parseId<"center">(body.centerId);
 }
 
 function assignments(value: unknown) {
