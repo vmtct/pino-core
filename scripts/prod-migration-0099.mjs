@@ -1,8 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export const BASELINE_FILENAME="0094_pancake_external_identity_foundation.sql";
-export const TARGET_FILENAME="0095_pancake_conversation_deep_link.sql";
+export const BASELINE_FILENAME="0098_access_staff_password_reset_challenges.sql";
+export const TARGET_FILENAME="0099_pancake_conversation_deep_link.sql";
 export const EXPECTED_SCHEMA_OBJECTS=[
   ['table','acquisition_pancake_settings'],['table','acquisition_pancake_channels'],['table','acquisition_pancake_conversations'],
   ['index','idx_acquisition_pancake_channels_channel'],['index','idx_acquisition_pancake_conversations_identity'],
@@ -21,32 +21,26 @@ export const EXPECTED_SQL_FRAGMENTS={
   acquisition_pancake_conversations_no_delete:['acquisition_pancake_conversation_delete_forbidden']
 };
 
-export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>95)throw new Error('Unsupported canonical ledger head: '+head);
-  const byNumber=new Map();
-  for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
-    const migrationNumber=Number(name.slice(0,4)); if(migrationNumber<1||migrationNumber>head)continue;
-    if(byNumber.has(migrationNumber))throw new Error('Duplicate canonical migration number '+String(migrationNumber).padStart(4,'0')+'.');
-    byNumber.set(migrationNumber,name);
-  }
-  const out=[];
-  for(let migrationNumber=1;migrationNumber<=head;migrationNumber+=1){
-    const name=byNumber.get(migrationNumber);
-    if(!name)throw new Error('Canonical migration '+String(migrationNumber).padStart(4,'0')+' is missing.');
-    out.push({id:migrationNumber,name});
-  }
-  if(out[93]?.name!==BASELINE_FILENAME)throw new Error('Canonical 0094 migration drift.');
-  if(head>=95&&out[94]?.name!==TARGET_FILENAME)throw new Error('Canonical 0095 migration drift.');
-  return out;
+export function canonicalMigrationNames(files){
+  return files.filter(v=>/^\d{4}_.+\.sql$/.test(v)).sort();
+}
+export function canonicalLedger(files,{includeTarget=true}={}){
+  const names=canonicalMigrationNames(files);
+  const targetIndexes=names.map((name,index)=>name===TARGET_FILENAME?index:-1).filter(index=>index>=0);
+  if(targetIndexes.length!==1)throw new Error('Canonical 0099 migration drift: target count '+targetIndexes.length+'.');
+  const targetIndex=targetIndexes[0];
+  if(targetIndex!==names.length-1)throw new Error('Canonical 0099 migration must be terminal in sorted catalog.');
+  if(targetIndex<1||names[targetIndex-1]!==BASELINE_FILENAME)throw new Error('Canonical 0099 predecessor drift.');
+  const selected=includeTarget?names:names.slice(0,targetIndex);
+  return selected.map((name,index)=>({id:index+1,name}));
 }
 export function validateCanonicalTargetSet(files){
-  const selected=files.filter(name=>/^0095_.+\.sql$/.test(name)).sort();
-  if(selected.length!==1||selected[0]!==TARGET_FILENAME)throw new Error('Canonical 0095 migration drift: '+selected.join(', '));
-  canonicalLedgerPrefix(files,95); return selected;
+  canonicalLedger(files,{includeTarget:true});
+  return [TARGET_FILENAME];
 }
 export function validateIsolatedTargetSet(files){
   const sql=files.filter(name=>name.endsWith('.sql')).sort();
-  if(sql.length!==1||sql[0]!==TARGET_FILENAME)throw new Error('Isolated 0095 set drift: '+sql.join(', '));
+  if(sql.length!==1||sql[0]!==TARGET_FILENAME)throw new Error('Isolated 0099 set drift: '+sql.join(', '));
   return sql;
 }
 export function normalizeRows(payload){
@@ -63,34 +57,37 @@ export function normalizeLedgerRows(payload){
 }
 function mismatch(applied,expected){
   if(applied.length!==expected.length)return 'row count '+applied.length+', expected '+expected.length;
-  for(let index=0;index<expected.length;index+=1)if(applied[index].id!==expected[index].id||applied[index].name!==expected[index].name)return 'row '+(index+1)+' mismatch';
+  for(let index=0;index<expected.length;index+=1){
+    if(applied[index].id!==expected[index].id||applied[index].name!==expected[index].name)return 'row '+(index+1)+' mismatch';
+  }
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const baseline=canonicalLedgerPrefix(files,94),complete=canonicalLedgerPrefix(files,95);
-  if(!mismatch(applied,complete))return{state:'ALREADY_COMPLETE',head:'0095'};
-  if(!mismatch(applied,baseline))return{state:'READY',head:'0094'};
-  throw new Error('Production migration ledger is not exact canonical 0001-0094 baseline or exact 0001-0095 completion.');
+  const baseline=canonicalLedger(files,{includeTarget:false});
+  const complete=canonicalLedger(files,{includeTarget:true});
+  if(!mismatch(applied,complete))return{state:'ALREADY_COMPLETE',head:'0099'};
+  if(!mismatch(applied,baseline))return{state:'READY',head:BASELINE_FILENAME.slice(0,4)};
+  throw new Error('Production migration ledger is not exact canonical pre-0099 baseline or exact 0099 completion.');
 }
 export function verifyPostflight(applied,files){
-  const expected=canonicalLedgerPrefix(files,95),drift=mismatch(applied,expected);
-  if(drift)throw new Error('Postflight migration ledger is not exact canonical 0001-0095 ('+drift+').');
-  return{state:'PASS',head:'0095'};
+  const expected=canonicalLedger(files,{includeTarget:true}),drift=mismatch(applied,expected);
+  if(drift)throw new Error('Postflight migration ledger is not exact canonical 0099 completion ('+drift+').');
+  return{state:'PASS',head:'0099'};
 }
 export function verifySchemaObjects(payload){
   const rows=normalizeRows(payload);
   const byName=new Map(rows.filter(row=>typeof row?.type==='string'&&typeof row?.name==='string').map(row=>[row.name,row]));
   const missing=EXPECTED_SCHEMA_OBJECTS.filter(([type,name])=>byName.get(name)?.type!==type);
-  if(missing.length)throw new Error('0095 schema objects missing: '+missing.map(([type,name])=>type+':'+name).join(', '));
+  if(missing.length)throw new Error('0099 schema objects missing: '+missing.map(([type,name])=>type+':'+name).join(', '));
   for(const [name,fragments] of Object.entries(EXPECTED_SQL_FRAGMENTS)){
     const sql=String(byName.get(name)?.sql??'').toLowerCase().replace(/\s+/g,' ');
-    for(const fragment of fragments)if(!sql.includes(fragment))throw new Error('0095 schema definition drift for '+name+': missing '+fragment);
+    for(const fragment of fragments)if(!sql.includes(fragment))throw new Error('0099 schema definition drift for '+name+': missing '+fragment);
   }
   return{state:'PASS',objects:EXPECTED_SCHEMA_OBJECTS.length};
 }
 export function verifyConversationInvariant(payload){
   const row=normalizeRows(payload)[0];
-  if(!row||Number(row.orphan_count)!==0||Number(row.setting_count)!==1)throw new Error('0095 Pancake conversation invariant is violated.');
+  if(!row||Number(row.orphan_count)!==0||Number(row.setting_count)!==1)throw new Error('0099 Pancake conversation invariant is violated.');
   return{state:'PASS',orphanCount:0,settingCount:1};
 }
 export function verifyMigrationRunJobs(payload){
@@ -105,13 +102,13 @@ function files(dir='migrations'){return fs.readdirSync(path.resolve(dir));}
 if(new URL(import.meta.url).pathname===process.argv[1]){
   const[command,arg]=process.argv.slice(2);
   try{
-    if(command==='verify-files'){validateCanonicalTargetSet(files(arg??'migrations'));console.log('PROD_MIGRATION_0095_FILES: PASS');}
-    else if(command==='verify-target-files'){validateIsolatedTargetSet(files(arg??'migrations'));console.log('PROD_MIGRATION_0095_TARGET_FILES: PASS');}
+    if(command==='verify-files'){validateCanonicalTargetSet(files(arg??'migrations'));console.log('PROD_MIGRATION_0099_FILES: PASS');}
+    else if(command==='verify-target-files'){validateIsolatedTargetSet(files(arg??'migrations'));console.log('PROD_MIGRATION_0099_TARGET_FILES: PASS');}
     else if(command==='preflight-ledger')console.log(JSON.stringify(classifyProductionLedger(normalizeLedgerRows(readJson(arg)),files())));
     else if(command==='postflight-ledger')console.log(JSON.stringify(verifyPostflight(normalizeLedgerRows(readJson(arg)),files())));
     else if(command==='postflight-schema')console.log(JSON.stringify(verifySchemaObjects(readJson(arg))));
     else if(command==='conversation-invariant')console.log(JSON.stringify(verifyConversationInvariant(readJson(arg))));
     else if(command==='release-run-jobs')console.log(JSON.stringify(verifyMigrationRunJobs(readJson(arg))));
     else throw new Error('unknown command');
-  }catch(error){console.error('PROD_MIGRATION_0095_GUARD: FAIL_SAFE '+(error instanceof Error?error.message:String(error)));process.exit(1);}
+  }catch(error){console.error('PROD_MIGRATION_0099_GUARD: FAIL_SAFE '+(error instanceof Error?error.message:String(error)));process.exit(1);}
 }

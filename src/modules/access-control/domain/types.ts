@@ -11,7 +11,7 @@ export type AccessKind = "read" | "mutation";
 export interface AccessPrincipal {
   userId: CanonicalId<"access_user">;
   staffMemberId: CanonicalId<"staff_member"> | null;
-  externalProvider: "cloudflare_access" | "staff_pin" | "local_password";
+  externalProvider: "cloudflare_access" | "staff_pin" | "local_password" | "support";
   externalSubject: string;
   email: string;
 }

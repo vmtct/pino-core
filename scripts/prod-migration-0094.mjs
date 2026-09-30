@@ -16,7 +16,7 @@ export const EXPECTED_SQL_FRAGMENTS={
 "acquisition_external_identity_leads_no_delete":["acquisition_external_identity_lead_delete_forbidden"]};
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>95)throw new Error('Unsupported canonical ledger head: '+head);
+  if(!Number.isInteger(head)||head<1||head>94)throw new Error('Unsupported canonical ledger head: '+head);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const migrationNumber=Number(name.slice(0,4)); if(migrationNumber<1||migrationNumber>head)continue;
@@ -31,7 +31,6 @@ export function canonicalLedgerPrefix(files,head){
   }
   if(out[92]?.name!==BASELINE_FILENAME)throw new Error('Canonical 0093 migration drift.');
   if(head>=94&&out[93]?.name!==TARGET_FILENAME)throw new Error('Canonical 0094 migration drift.');
-  if(head>=95&&out[94]?.name!=='0095_pancake_conversation_deep_link.sql')throw new Error('Canonical 0095 migration drift.');
   return out;
 }
 export function validateCanonicalTargetSet(files){
@@ -62,8 +61,7 @@ function mismatch(applied,expected){
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const baseline=canonicalLedgerPrefix(files,93),complete=canonicalLedgerPrefix(files,94),newest=canonicalLedgerPrefix(files,95);
-  if(!mismatch(applied,newest))return{state:'ALREADY_COMPLETE',head:'0095'};
+  const baseline=canonicalLedgerPrefix(files,93),complete=canonicalLedgerPrefix(files,94);
   if(!mismatch(applied,complete))return{state:'ALREADY_COMPLETE',head:'0094'};
   if(!mismatch(applied,baseline))return{state:'READY',head:'0093'};
   throw new Error('Production migration ledger is not exact canonical 0001-0093 baseline or exact 0001-0094 completion.');

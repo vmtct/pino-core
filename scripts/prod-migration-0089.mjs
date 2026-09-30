@@ -17,7 +17,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
 ];
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>95)throw new Error('Unsupported canonical ledger head: '+head);
+  if(!Number.isInteger(head)||head<1||head>94)throw new Error('Unsupported canonical ledger head: '+head);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const n=Number(name.slice(0,4)); if(n<1||n>head)continue;
@@ -36,8 +36,6 @@ export function canonicalLedgerPrefix(files,head){
   if(head>=91&&out[90]?.name!=='0091_product_plan_billing.sql')throw new Error('Canonical 0091 migration drift.');
   if(head>=92&&out[91]?.name!=='0092_subscription_enrollment_neutralization.sql')throw new Error('Canonical 0092 migration drift.');
   if(head>=93&&out[92]?.name!=='0093_term_week_workforce_containment_guard.sql')throw new Error('Canonical 0093 migration drift.');
-  if(head>=94&&out[93]?.name!=='0094_pancake_external_identity_foundation.sql')throw new Error('Canonical 0094 migration drift.');
-  if(head>=95&&out[94]?.name!=='0095_pancake_conversation_deep_link.sql')throw new Error('Canonical 0095 migration drift.');
   return out;
 }
 export function validateCanonicalTargetSet(files){
@@ -68,8 +66,7 @@ function mismatch(applied,expected){
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93),e94=canonicalLedgerPrefix(files,94),e95=canonicalLedgerPrefix(files,95);
-  if(!mismatch(applied,e95))return{state:'ALREADY_COMPLETE',head:'0095'};
+  const e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93),e94=canonicalLedgerPrefix(files,94);
   if(!mismatch(applied,e94))return{state:'ALREADY_COMPLETE',head:'0094'};
   if(!mismatch(applied,e93))return{state:'ALREADY_COMPLETE',head:'0093'};
   if(!mismatch(applied,e92))return{state:'ALREADY_COMPLETE',head:'0092'};

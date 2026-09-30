@@ -200,7 +200,7 @@ export async function recoverFounderLocalPasswordIfRequested(
   const nextVersion = credential.version + 1;
   try {
     await new D1AtomicWriter(db).commit([
-      db.prepare(`UPDATE access_staff_password_credentials SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,failed_attempt_count=0,locked_until=NULL,updated_at=?,version=? WHERE user_id=? AND version=? AND password_hash=? AND NOT EXISTS (SELECT 1 FROM audit_events WHERE action='ACCESS_FOUNDER_PASSWORD_RECOVERED' AND json_extract(payload_json,'$.recoveryRef')=?)`)
+      db.prepare(`UPDATE access_staff_password_credentials SET password_hash=?,password_salt=?,kdf=?,iterations=?,pepper_version=1,failed_attempt_count=0,locked_until=NULL,password_change_required=0,updated_at=?,version=? WHERE user_id=? AND version=? AND password_hash=? AND NOT EXISTS (SELECT 1 FROM audit_events WHERE action='ACCESS_FOUNDER_PASSWORD_RECOVERED' AND json_extract(payload_json,'$.recoveryRef')=?)`)
         .bind(material.passwordHash, material.passwordSalt, material.kdf, material.iterations, at, nextVersion, founderUserId, credential.version, credential.password_hash, normalizedRef),
       db.prepare(`UPDATE access_staff_password_credentials SET pepper_version=2 WHERE user_id=? AND NOT EXISTS (SELECT 1 FROM access_staff_password_credentials WHERE user_id=? AND version=? AND password_hash=?)`)
         .bind(founderUserId, founderUserId, nextVersion, material.passwordHash),

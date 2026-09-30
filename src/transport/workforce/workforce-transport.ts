@@ -3,6 +3,7 @@ import { AccessService } from "../../modules/access-control/application/access-s
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
+import { assertSupportRequestAllowed, SupportSessionService, supportRequestContext } from "../../modules/access-control/application/support-session-service";
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
@@ -13,6 +14,7 @@ import { PolicyCenterAvailabilityGate, PolicyCenterTimekeepingGate } from "../..
 import { StaffRecordsService } from "../../modules/workforce/application/staff-records-service";
 import { R2PrivateStaffDocumentStorage } from "../../modules/workforce/infrastructure/r2/r2-private-staff-document-storage";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
+import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
@@ -51,12 +53,22 @@ export async function executeWorkforcePasswordRequest(env:Env,request:WorkforceR
   return executeWorkforceWithPrincipal(env,request,async()=>new StaffPasswordService(env.DB,env.STAFF_PASSWORD_PEPPER??"").resolve(token),transport);
 }
 
-async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>,transport:WorkforceTransportContext):Promise<WorkforceResponse>{
-  const context = createRequestContext(env.APP_ENV);
+export async function executeWorkforceSupportRequest(env:Env,request:WorkforceRequest,token:string,transport:WorkforceTransportContext={}):Promise<WorkforceResponse>{
+  return executeWorkforceWithPrincipal(env,request,null,transport,token);
+}
+
+async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,transport:WorkforceTransportContext,supportToken?:string):Promise<WorkforceResponse>{
+  let context = createRequestContext(env.APP_ENV);
   try {
     await preflightAccessRuntime(env.DB, context);
     const access = new AccessService(env.DB);
-    const principal = await resolve(access);
+    const support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(env.DB)).resolve(supportToken):null;
+    const principal=support?await access.validatePrincipal(support.subject):resolve?await resolve(access):null;
+    if(!principal)throw new Error("ACCESS_PRINCIPAL_RESOLVER_REQUIRED");
+    if(support){
+      assertSupportRequestAllowed(support.mode,request.method,request.path,"WORKFORCE");
+      context=supportRequestContext(context,support);
+    }
     const proof = principal.staffMemberId ? await new WorkforceStaffMemberAccessProofProvider(env.DB).getProof(principal.staffMemberId) : null;
     await access.authorizeSurface(principal, "TOS", principal.staffMemberId ? { targetStaffMemberId: principal.staffMemberId } : {}, proof);
     const body = await dispatch(env, context, access, principal, request, transport);
@@ -106,8 +118,19 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "availability" && method === "GET") return { data: await shifts.getOwnAvailability(principal, parseCanonicalId<"term-week">(stringField(input.termWeekId))) };
   if (path === "availability/draft" && method === "POST") {
     const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
-    const [submission, templates] = await Promise.all([shifts.getOrCreateOwnAvailabilityDraft(principal, termWeekId), shifts.listOwnAvailableShiftTemplates(principal, termWeekId)]);
-    return { data: { submission, templates } };
+    const submission = await shifts.getOrCreateOwnAvailabilityDraft(principal, termWeekId);
+    const [templates, window] = await Promise.all([
+      shifts.listOwnAvailableShiftTemplates(principal, termWeekId),
+      new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(submission.centerId, termWeekId),
+    ]);
+    return { data: { submission, templates, window } };
+  }
+  if (path === "availability/window" && method === "GET") {
+    const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
+    await shifts.getOwnAvailability(principal, termWeekId);
+    const week = await cyclesFor(env).getTermWeekContext(termWeekId);
+    if (!week) throw new DomainError({ code: ErrorCode.NotFound, message: "TermWeek was not found", category: "not_found", httpStatus: 404 });
+    return { data: await new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(week.centerId, termWeekId) };
   }
   if (path === "availability/items" && method === "PUT") return { data: await shifts.replaceOwnAvailabilityItems(principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion), availabilityItems(input.items)) };
   if (path === "availability/submit" && method === "POST") return { data: await shifts.submitOwnAvailability(context, principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion)) };
@@ -130,15 +153,23 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   throw new DomainError({ code: ErrorCode.NotFound, message: "Workforce operation not found", category: "not_found", httpStatus: 404 });
 }
 
+function cyclesFor(env: Env) {
+  const centers = new CenterService(new D1CenterRepository(env.DB));
+  return new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+}
+
 function shiftService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
   const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
-  return new WorkforceShiftOperationsService(env.DB, access, cycles, new PolicyCenterAvailabilityGate(new PolicyResolver(env.DB)), activeStaff(env.DB));
+  return new WorkforceShiftOperationsService(
+    env.DB, access, cycles, new PolicyCenterAvailabilityGate(new PolicyResolver(env.DB)), activeStaff(env.DB), () => new Date(),
+    new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)),
+  );
 }
 
 function unscheduledCheckInService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
-  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers));
+  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), () => new Date(), new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)));
 }
 
 function timekeepingService(env: Env, access: AccessService) {
@@ -262,7 +293,17 @@ function pickProfile(input: Record<string, unknown>): { email?: string | null; m
   return result;
 }
 function selfProfileProjection(profile: Awaited<ReturnType<StaffRecordsService["getSelfProfile"]>>) {
-  return { id: profile.id, displayLabel: profile.displayLabel, status: profile.status, email: profile.email, mobile: profile.mobile, legalAddress: profile.legalAddress };
+  return {
+    id: profile.id,
+    displayLabel: profile.displayLabel,
+    status: profile.status,
+    department: profile.department,
+    roleLabel: profile.roleLabel,
+    employmentType: profile.employmentType,
+    email: profile.email,
+    mobile: profile.mobile,
+    legalAddress: profile.legalAddress,
+  };
 }
 function availabilityItems(value: unknown): Array<{ workDate: string; shiftTemplateId: ReturnType<typeof parseCanonicalId<"shift_template">> }> {
   if (!Array.isArray(value)) invalid("items must be an array");

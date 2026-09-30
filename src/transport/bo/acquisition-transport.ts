@@ -1,7 +1,7 @@
 import type { RequestContext } from "../../app/request-context";
 import { AcquisitionLeadService } from "../../modules/acquisition/application/acquisition-lead-service";
 import { PancakeConversationService } from "../../modules/acquisition/application/pancake-conversation-service";
-import type { AcquisitionIntentStatus } from "../../modules/acquisition/domain/acquisition";
+import { childAge, intentKind, sourceBrand, type AcquisitionIntentStatus } from "../../modules/acquisition/domain/acquisition";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -28,10 +28,16 @@ export async function dispatchAcquisitionTransport(
   const service = new AcquisitionLeadService(env.DB);
   const pancake = new PancakeConversationService(env.DB);
 
-  if (method === "GET" && path === "acquisition/intents") {
-    const status = body.status === undefined ? undefined : intentStatus(body.status);
-    const limit = body.limit === undefined ? 50 : integer(body.limit, 1);
-    return ok(await service.listIntents(status, limit));
+  if (method === "POST" && path === "acquisition/intents") {
+    exactKeys(body, ["phone", "sourceBrand", "intentKind", "childAge"]);
+    const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+    return created(await service.submitManual(context, {
+      ...replay,
+      phone: requiredString(body.phone),
+      sourceBrand: sourceBrand(body.sourceBrand),
+      intentKind: intentKind(body.intentKind),
+      childAge: childAge(body.childAge),
+    }));
   }
 
   if (method === "GET" && path === "acquisition/pancake/settings") return ok(await pancake.getSettings());
@@ -53,6 +59,12 @@ export async function dispatchAcquisitionTransport(
       enabled: boolean(body.enabled, "enabled"),
       expectedVersion: integer(body.expectedVersion, 1),
     }));
+  }
+
+  if (method === "GET" && path === "acquisition/intents") {
+    const status = body.status === undefined ? undefined : intentStatus(body.status);
+    const limit = body.limit === undefined ? 50 : integer(body.limit, 1);
+    return ok(await service.listIntents(status, limit));
   }
 
   const intentMatch = /^acquisition\/intents\/([0-9a-f-]{36})(?:\/(contacted|verify-contact|close))?$/.exec(path);
@@ -83,6 +95,7 @@ export async function dispatchAcquisitionTransport(
 }
 
 function ok(data: unknown): AcquisitionDispatchResult { return { status: 200, body: { data } }; }
+function created(data: unknown): AcquisitionDispatchResult { return { status: 201, body: { data } }; }
 function objectBody(value: unknown): Record<string, unknown> {
   if (value === undefined) return {};
   if (!value || typeof value !== "object" || Array.isArray(value)) invalid("Acquisition request body must be an object");
@@ -91,6 +104,10 @@ function objectBody(value: unknown): Record<string, unknown> {
 function requiredString(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) invalid("Required acquisition string is missing");
   return value.trim();
+}
+function exactKeys(body: Record<string, unknown>, allowed: string[]): void {
+  const allow = new Set(allowed);
+  if (Object.keys(body).some((key) => !allow.has(key))) invalid("Manual acquisition contains unsupported fields");
 }
 function integer(value: unknown, min: number): number {
   if (!Number.isSafeInteger(value) || Number(value) < min) invalid("Acquisition integer is invalid");

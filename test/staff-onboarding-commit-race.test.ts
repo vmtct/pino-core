@@ -8,7 +8,6 @@ import type { AccessPrincipal } from "../src/modules/access-control/domain/types
 import type { AtomicWriter } from "../src/platform/persistence/atomic-writer";
 
 const db = env.DB;
-const TEST_STAFF_PIN_PEPPER = "test-staff-pin-pepper-that-is-at-least-thirty-two-characters";
 let access: AccessService;
 let founder: AccessPrincipal;
 
@@ -28,7 +27,7 @@ describe("Workforce Staff Onboarding greenfield command boundary", () => {
     const before = await graphCounts();
     let committed = false;
     const writer: AtomicWriter = { commit: () => { committed = true; return Promise.resolve([]); } };
-    await expect(new StaffOnboardingService(db, writer, TEST_STAFF_PIN_PEPPER).execute(context(), founder, {
+    await expect(new StaffOnboardingService(db, writer).execute(context(), founder, {
       commandType: "ONBOARD_STAFF_WITH_ACCESS",
       idempotencyKey: key(),
       staff: { displayLabel: "Retired Direct Staff" },
@@ -53,7 +52,7 @@ describe("Workforce Staff Onboarding greenfield command boundary", () => {
     const before = await graphCounts();
     let committed = false;
     const writer: AtomicWriter = { commit: () => { committed = true; return Promise.resolve([]); } };
-    await expect(new StaffOnboardingService(db, writer, TEST_STAFF_PIN_PEPPER).execute(context(), founder, {
+    await expect(new StaffOnboardingService(db, writer).execute(context(), founder, {
       commandType: "PROVISION_ACCESS_FOR_STAFF",
       idempotencyKey: key(),
       staffMemberId: staffOnly.staffMemberId,

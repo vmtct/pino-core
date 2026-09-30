@@ -10,7 +10,7 @@ import type { PolicyDefinitionRegistry, PolicyDefinitionRegistration } from "./p
 import type { PolicyAuthorizer, PolicyDefinition, PolicyStreamId, PolicyTarget, PolicyVersionId } from "../domain/policy";
 
 interface StreamRow { id: string; revision: number; latest_version: number }
-interface DraftRow { id: string; stream_id: string; version: number; stored_state: "DRAFT" | "PUBLISHED"; payload_json: string }
+interface DraftRow { id: string; stream_id: string; version: number; stored_state: "DRAFT" | "PUBLISHED"; payload_json: string; target_type: "GLOBAL" | "CENTER"; target_id: string | null }
 interface ReceiptRow { request_fingerprint: string; result_json: string }
 interface PolicyReplay { idempotencyKeyHash: string; requestFingerprint: string }
 interface CreateDraftResult { streamId: PolicyStreamId; versionId: PolicyVersionId; version: number; revision: number }
@@ -36,9 +36,9 @@ export class PolicyService {
     input: PolicyReplay & { value: unknown; changeReason: string; expectedRevision?: number },
   ): Promise<CreateDraftResult> {
     const registration = this.registry.requireDefinition(definition);
-    await this.authorize(principal, registration);
-    validateReplay(input);
     await this.validateTarget(registration, target);
+    await this.authorize(principal, registration, target);
+    validateReplay(input);
     const replayed = await this.replayCreate(input, principal);
     if (replayed) return replayed;
 
@@ -81,14 +81,17 @@ export class PolicyService {
     input: PolicyReplay & { effectiveFrom: string; expectedRevision: number },
   ): Promise<void> {
     const registration = this.registry.requireDefinition(definition);
-    await this.authorize(principal, registration);
     validateReplay(input);
+    const effectiveFrom = canonicalInstant(input.effectiveFrom);
+    const draft = await this.db.prepare(`SELECT v.id,v.stream_id,v.version,v.stored_state,v.payload_json,s.target_type,s.target_id FROM policy_versions v JOIN policy_streams s ON s.id=v.stream_id WHERE v.id=? AND s.domain=? AND s.policy_key=?`).bind(versionId, definition.domain, definition.key).first<DraftRow>();
+    if (!draft) notFound();
+    const draftTarget: PolicyTarget = draft.target_type === "GLOBAL"
+      ? { type: "GLOBAL", id: null }
+      : { type: "CENTER", id: parseCanonicalId<"center">(draft.target_id!) };
+    await this.authorize(principal, registration, draftTarget);
     const replayed = await this.replayPublish(input, principal, versionId);
     if (replayed) return;
-
-    const effectiveFrom = canonicalInstant(input.effectiveFrom);
-    const draft = await this.db.prepare(`SELECT v.id,v.stream_id,v.version,v.stored_state,v.payload_json FROM policy_versions v JOIN policy_streams s ON s.id=v.stream_id WHERE v.id=? AND s.domain=? AND s.policy_key=?`).bind(versionId, definition.domain, definition.key).first<DraftRow>();
-    if (!draft || draft.stored_state !== "DRAFT") notFound();
+    if (draft.stored_state !== "DRAFT") notFound();
     try { definition.validate(JSON.parse(draft.payload_json)); } catch (cause) { invalidPayload(cause); }
     const at = this.clock().toISOString();
     const mutationId = createCanonicalId<"policy_mutation">(this.clock().valueOf());
@@ -115,9 +118,13 @@ export class PolicyService {
     }
   }
 
-  private async authorize(principal: AccessPrincipal, registration: PolicyDefinitionRegistration<unknown>): Promise<void> {
-    await this.authorizer.authorizeSurface(principal, "BO", {});
-    await this.authorizer.authorize(principal, registration.managementPermission, {});
+  private async authorize(principal: AccessPrincipal, registration: PolicyDefinitionRegistration<unknown>, target: PolicyTarget): Promise<void> {
+    const resource = target.type === "CENTER" ? { centerId: target.id } : {};
+    await this.authorizer.authorizeSurface(principal, "BO", resource);
+    const permission = target.type === "CENTER" && registration.centerManagementPermission
+      ? registration.centerManagementPermission
+      : registration.managementPermission;
+    await this.authorizer.authorize(principal, permission, resource);
   }
 
   private async validateTarget(registration: PolicyDefinitionRegistration<unknown>, target: PolicyTarget): Promise<void> {
