@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import {createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 
 function fail(message){const e=new Error(message);e.code='MIGRATION_AUTHORITY_HOLD';throw e;}
@@ -31,6 +32,24 @@ export function deriveMigrationClosurePaths({workflow}){
   if(!paths)fail('Unknown canonical migration workflow closure: '+workflow+'.');
   return [...paths];
 }
+export function isCanonicalMigrationRun(run,{displayPrefix}){
+  const head=String(run?.head_sha??'');
+  return run?.event==='issues' && SHA.test(head) && run?.actor?.login==='vmtct' &&
+    typeof run?.display_title==='string' && run.display_title.startsWith(displayPrefix) && run.display_title.endsWith(' @ '+head);
+}
+export function sortRunsNewest(runs){
+  return [...(runs??[])].sort((a,b)=>String(b?.created_at??'').localeCompare(String(a?.created_at??''))||Number(b?.id??0)-Number(a?.id??0));
+}
+export function computeMigrationClosureDigest({repoRoot,candidate,workflow}){
+  if(!SHA.test(candidate))fail('Candidate SHA is invalid.');
+  const lines=[];
+  for(const path of deriveMigrationClosurePaths({workflow})){
+    const oid=blob(repoRoot,candidate,path);
+    if(!oid)fail('Cannot bind migration closure blob: '+path+'.');
+    lines.push(path+'\0'+oid);
+  }
+  return createHash('sha256').update(lines.join('\n')+'\n').digest('hex');
+}
 export function proveLineageCompatibility({repoRoot,proofSha,candidate,workflow}){
   if(!SHA.test(proofSha)||!SHA.test(candidate))return{isAncestor:false,closureUnchanged:false,closurePaths:[],changedPaths:[]};
   const ancestor=spawnSync('git',['-C',repoRoot,'merge-base','--is-ancestor',proofSha,candidate],{encoding:'utf8'});
@@ -61,16 +80,7 @@ export function buildLineageMap({repoRoot,candidate,workflow,runs,effectiveRunId
 }
 export function selectLatestCanonicalRun(runs,{candidate,displayPrefix,effectiveRunIds=[],lineageMap={}}){
   const effective=new Set((effectiveRunIds??[]).map(Number));
-  const eligible=(runs??[]).filter((run)=>{
-    const head=String(run?.head_sha??'');
-    return effective.has(Number(run?.id)) &&
-      run?.event==='issues' &&
-      SHA.test(head) &&
-      run?.actor?.login==='vmtct' &&
-      typeof run?.display_title==='string' &&
-      run.display_title.startsWith(displayPrefix) &&
-      run.display_title.endsWith(' @ '+head);
-  });
+  const eligible=(runs??[]).filter((run)=>effective.has(Number(run?.id)) && isCanonicalMigrationRun(run,{displayPrefix}));
   const exact=eligible.filter((run)=>run?.head_sha===candidate);
   const matches=exact.length?exact:eligible.filter((run)=>lineageMap?.[run?.head_sha]?.isAncestor===true);
   matches.sort((a,b)=>String(a?.created_at??'').localeCompare(String(b?.created_at??''))||Number(a?.id??0)-Number(b?.id??0));
