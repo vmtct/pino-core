@@ -7,7 +7,7 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
 import type { CenterId } from "../../center/domain/center";
-import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
+import { validateIsoDate, type TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 import { SessionLearningOwnerService } from "../../participation/application/session-learning-owner-service";
 import type { SessionLearningOwner } from "../../participation/domain/session-learning-owner";
 import type { ActiveStaffProvider, WorkforceCommandReplay, WorkforceShiftAuthorizer } from "./shift-operations-service";
@@ -91,6 +91,7 @@ export class WorkforceOperationalShiftPlanningService {
 
   async plan(context: RequestContext, principal: AccessPrincipal, input: OperationalShiftPlanInput): Promise<OperationalShiftPlanResult> {
     validateReplay(input);
+    validateIsoDate(input.workDate, "workDate");
     await this.requireBo(principal,"workforce.assignment.assign",input.centerId);
     const staffProof=await this.staff.getAccessProof(input.staffMemberId);
     if(!staffProof.active) forbidden("StaffMember is inactive");
