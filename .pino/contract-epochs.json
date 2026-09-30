@@ -163,7 +163,7 @@
     },
     {
       "id": "auth",
-      "epoch": 31,
+      "epoch": 32,
       "domains": [
         "PLATFORM",
         "TOPPI",
@@ -212,7 +212,7 @@
     },
     {
       "id": "workforce",
-      "epoch": 30,
+      "epoch": 31,
       "domains": [
         "WORKFORCE"
       ],

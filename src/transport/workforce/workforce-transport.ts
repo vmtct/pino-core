@@ -282,7 +282,17 @@ function pickProfile(input: Record<string, unknown>): { email?: string | null; m
   return result;
 }
 function selfProfileProjection(profile: Awaited<ReturnType<StaffRecordsService["getSelfProfile"]>>) {
-  return { id: profile.id, displayLabel: profile.displayLabel, status: profile.status, email: profile.email, mobile: profile.mobile, legalAddress: profile.legalAddress };
+  return {
+    id: profile.id,
+    displayLabel: profile.displayLabel,
+    status: profile.status,
+    department: profile.department,
+    roleLabel: profile.roleLabel,
+    employmentType: profile.employmentType,
+    email: profile.email,
+    mobile: profile.mobile,
+    legalAddress: profile.legalAddress,
+  };
 }
 function availabilityItems(value: unknown): Array<{ workDate: string; shiftTemplateId: ReturnType<typeof parseCanonicalId<"shift_template">> }> {
   if (!Array.isArray(value)) invalid("items must be an array");
