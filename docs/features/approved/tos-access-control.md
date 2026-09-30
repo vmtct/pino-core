@@ -268,8 +268,9 @@ A route, page, hidden button, job title, Staff function, email address, Access p
 - `access.role.archive`
 - `access.role.assign`
 - `access.audit.view`
+- `access.support.impersonate`
 
-`access.user.manage` is valid only with a `GLOBAL` grant.
+`access.user.manage` and `access.support.impersonate` are valid only with a `GLOBAL` grant.
 
 ### Workforce admin/planning
 
@@ -294,7 +295,27 @@ For these self-service mutations, default contextual policy requires:
 
 `principal.staffMemberId == targetStaffMemberId`
 
-A User cannot use a self-service permission to submit another StaffMember's input. Administrative workflows that act on another staff member must use the appropriate separate admin/domain capability rather than impersonating self-service.
+A User cannot use a self-service permission to submit another StaffMember's input. Administrative workflows that act on another staff member must use the appropriate separate admin/domain capability rather than silently impersonating self-service.
+
+### Governed Staff support-debug exception
+
+A narrow, explicit support-debug session is the only approved exception to the no-impersonation rule above. It is a diagnostic access-control mechanism, not a general administrative shortcut.
+
+Required contract:
+
+- the debugger must currently be entitled to the `BO` surface and hold `access.support.impersonate @ GLOBAL`;
+- the target must be an active linked StaffMember and must not currently hold `team.bo.access` or `access.support.impersonate`;
+- self-targeting is denied;
+- the signed support credential expires after 15 minutes and is accepted only by TOS staff runtime boundaries;
+- `VIEW` permits only `GET`/`HEAD`;
+- `ACT` never broadens the target Staff User's permissions and is limited initially to audited Workforce self-service mutations that accept canonical `RequestContext`: self profile update, training lesson/assessment completion, duty acknowledgement/checkout-exception request, unscheduled check-in request, and timekeeping check-in/check-out;
+- Workforce availability draft/item mutation, private-document upload, and all TOS Learning/Pinoria mutations remain denied in `ACT` until their mutation/audit contracts preserve support provenance end-to-end;
+- every support-originated audited mutation retains the real debugger as audit actor and records support session id, mode, target User, and target StaffMember as support provenance;
+- session start/end are append-only security audit events; end/revocation must remain possible even if debugger permission or target eligibility changes after issuance;
+- BO, Staff PIN management, and other administrative surfaces never accept the support credential;
+- the TOS UI must continuously disclose support mode/target and expose an explicit exit; loss of support-status verification fails closed by clearing the local support credential.
+
+This exception does not change the contextual self-service rule: domain authorization is still evaluated as the target Staff principal, while audit provenance separately identifies the debugger.
 
 ### Existing/future protected capabilities
 
@@ -514,6 +535,11 @@ Implementation and tests must cover at least:
 - `access.user.manage` or `workforce.policy.manage` used outside GLOBAL;
 - scope mismatch for CENTER/PATH/RUNNING_CLASS;
 - contextual self-service mismatch;
+- support debugger missing current BO entitlement;
+- support target is self, inactive, BO-entitled, or support-capable;
+- expired/tampered/revoked support credential;
+- VIEW mutation or ACT mutation outside the audited Workforce allowlist;
+- support credential presented to BO/PIN or TOS Learning mutation paths;
 - stale permission cache;
 - self-escalation through role assignment/edit;
 - direct privileged mutation without audit emission;

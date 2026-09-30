@@ -29,6 +29,7 @@ export const PERMISSION_REGISTRY = [
   permission("access.role.archive", "access", "Archive roles", "Archive configurable custom roles.", "mutation", "BO", ALL_SCOPES),
   permission("access.role.assign", "access", "Assign roles", "Assign or remove roles for canonical users.", "mutation", "BO", ALL_SCOPES),
   permission("access.audit.view", "access", "View access audit", "View privileged access administration history.", "read", "BO", ALL_SCOPES),
+  permission("access.support.impersonate", "access", "Debug as Staff", "Start a short-lived governed support session as an active non-BO Staff identity.", "mutation", "BO", GLOBAL_ONLY),
 
   permission("identity.parent_pin.manage", "identity", "Manage Parent PIN", "Issue or reset a temporary Parent PIN through the governed staff control plane.", "mutation", "BO", GLOBAL_ONLY),
 
