@@ -12,7 +12,7 @@ import { SessionLearningOwnerService } from "../../participation/application/ses
 import type { SessionLearningOwner } from "../../participation/domain/session-learning-owner";
 import type { ActiveStaffProvider, WorkforceCommandReplay, WorkforceShiftAuthorizer } from "./shift-operations-service";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
-import type { ShiftAssignmentId, ShiftTemplateId, StaffShiftAssignment, TermWeekContextProvider } from "../domain/shift-operations";
+import type { ShiftAssignmentId, ShiftTemplateId, ShiftTimeBasis, StaffShiftAssignment, TermWeekContextProvider } from "../domain/shift-operations";
 import type { OperationalRolePlan, ShiftRoleAssignment, WorkforceTeachingSessionOption } from "../domain/shift-role-assignment";
 
 interface TemplateRow { id:string; center_id:string; start_local_time:string; end_local_time:string; status:string }
@@ -26,7 +26,7 @@ interface RoleRow {
   cancelled_by_user_id:string|null; cancelled_at:string|null; cancellation_reason:string|null; created_at:string; updated_at:string;
 }
 interface AssignmentRow {
-  id:string; staff_member_id:string; center_id:string; work_date:string; shift_template_id:string; term_week_id:string|null;
+  id:string; staff_member_id:string; center_id:string; work_date:string; shift_template_id:string; time_basis:ShiftTimeBasis; term_week_id:string|null;
   status:"ACTIVE"|"CANCELLED"; assigned_by_user_id:string; assigned_at:string; cancelled_by_user_id:string|null;
   cancelled_at:string|null; cancellation_reason:string|null; replaces_assignment_id:string|null; created_at:string; updated_at:string;
 }
@@ -37,6 +37,7 @@ export interface OperationalShiftPlanInput extends WorkforceCommandReplay {
   centerId: CenterId;
   workDate: string;
   shiftTemplateId: ShiftTemplateId;
+  timeBasis?: ShiftTimeBasis;
   termWeekId?: TermWeekId | null;
   replacesAssignmentId?: ShiftAssignmentId | null;
   roles: OperationalRolePlan[];
@@ -98,6 +99,10 @@ export class WorkforceOperationalShiftPlanningService {
 
     const roles=normalizeRoles(input.roles);
     if(!roles.length) invalid("At least one operational role is required");
+    const timeBasis=input.timeBasis??"SHIFT_TEMPLATE";
+    const hasFrontDesk=roles.some(role=>role.roleType==="FRONT_DESK");
+    const teacherCount=roles.filter(role=>role.roleType==="TEACHER").length;
+    if(timeBasis==="TEACHING_SESSIONS"&&(hasFrontDesk||teacherCount===0)) invalid("Theo giờ lớp requires Teacher-only responsibility");
     const template=await this.requireTemplate(input.centerId,input.shiftTemplateId);
     const week=input.termWeekId?await this.termWeeks.getTermWeekContext(input.termWeekId):null;
     if(input.termWeekId&&(!week||week.centerId!==input.centerId||input.workDate<week.startDate||input.workDate>week.endDate)) conflict("TermWeek must contain the selected work date");
@@ -259,9 +264,9 @@ function roleRecord(assignmentId:ShiftAssignmentId,input:OperationalShiftPlanInp
   return {id:createCanonicalId<"shift_role_assignment">(Date.parse(at)+index+1),shiftAssignmentId:assignmentId,roleType:role.roleType,targetType,targetId,status:"ACTIVE",version:1,assignedByUserId:userId,assignedAt:at,cancelledByUserId:null,cancelledAt:null,cancellationReason:null,createdAt:at,updatedAt:at};
 }
 function mapRole(row:RoleRow):ShiftRoleAssignment{return{id:parseCanonicalId<"shift_role_assignment">(row.id),shiftAssignmentId:parseCanonicalId<"shift_assignment">(row.shift_assignment_id),roleType:row.role_type,targetType:row.target_type,targetId:parseCanonicalId(row.target_id),status:row.status,version:row.version,assignedByUserId:parseCanonicalId<"access_user">(row.assigned_by_user_id),assignedAt:row.assigned_at,cancelledByUserId:row.cancelled_by_user_id?parseCanonicalId<"access_user">(row.cancelled_by_user_id):null,cancelledAt:row.cancelled_at,cancellationReason:row.cancellation_reason,createdAt:row.created_at,updatedAt:row.updated_at};}
-function mapAssignment(row:AssignmentRow):StaffShiftAssignment{return{id:parseCanonicalId<"shift_assignment">(row.id),staffMemberId:parseCanonicalId<"staff_member">(row.staff_member_id),centerId:parseCanonicalId<"center">(row.center_id),workDate:row.work_date,shiftTemplateId:parseCanonicalId<"shift_template">(row.shift_template_id),termWeekId:row.term_week_id?parseCanonicalId<"term-week">(row.term_week_id):null,status:row.status,assignedByUserId:parseCanonicalId<"access_user">(row.assigned_by_user_id),assignedAt:row.assigned_at,cancelledByUserId:row.cancelled_by_user_id?parseCanonicalId<"access_user">(row.cancelled_by_user_id):null,cancelledAt:row.cancelled_at,cancellationReason:row.cancellation_reason,replacesAssignmentId:row.replaces_assignment_id?parseCanonicalId<"shift_assignment">(row.replaces_assignment_id):null,createdAt:row.created_at,updatedAt:row.updated_at};}
+function mapAssignment(row:AssignmentRow):StaffShiftAssignment{return{id:parseCanonicalId<"shift_assignment">(row.id),staffMemberId:parseCanonicalId<"staff_member">(row.staff_member_id),centerId:parseCanonicalId<"center">(row.center_id),workDate:row.work_date,shiftTemplateId:parseCanonicalId<"shift_template">(row.shift_template_id),timeBasis:row.time_basis??"SHIFT_TEMPLATE",termWeekId:row.term_week_id?parseCanonicalId<"term-week">(row.term_week_id):null,status:row.status,assignedByUserId:parseCanonicalId<"access_user">(row.assigned_by_user_id),assignedAt:row.assigned_at,cancelledByUserId:row.cancelled_by_user_id?parseCanonicalId<"access_user">(row.cancelled_by_user_id):null,cancelledAt:row.cancelled_at,cancellationReason:row.cancellation_reason,replacesAssignmentId:row.replaces_assignment_id?parseCanonicalId<"shift_assignment">(row.replaces_assignment_id):null,createdAt:row.created_at,updatedAt:row.updated_at};}
 function validateReplay(input:WorkforceCommandReplay){if(!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash)||!/^[0-9a-f]{64}$/.test(input.requestFingerprint))invalid("Invalid command replay evidence");}
-function mapWriteError(error:unknown):never{const value=String(error);if(value.includes("WORKFORCE_ASSIGNMENT_OVERLAP"))conflict("Staff already has an overlapping active ShiftAssignment");if(value.includes("WORKFORCE_SHIFT_ROLE_SESSION_INVALID"))conflict("Teacher Session is outside the Shift context");if(value.includes("WORKFORCE_SHIFT_OWNER_RECONCILIATION_FAILED"))conflict("Learning Owner changed concurrently; reload planning and retry");if(value.includes("UNIQUE constraint failed"))conflict("Operational Shift plan conflicts with current state");throw error;}
+function mapWriteError(error:unknown):never{const value=String(error);if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_FRONT_DESK_FORBIDDEN")||value.includes("WORKFORCE_FRONT_DESK_REQUIRES_SHIFT_TEMPLATE_TIME"))conflict("Front Desk responsibility requires ShiftTemplate time");if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_TEACHER_REQUIRED"))conflict("Teaching Session time requires at least one Teacher Session");if(value.includes("WORKFORCE_ASSIGNMENT_OVERLAP"))conflict("Staff already has an overlapping active ShiftAssignment");if(value.includes("WORKFORCE_SHIFT_ROLE_SESSION_INVALID"))conflict("Teacher Session is outside the Shift context");if(value.includes("WORKFORCE_SHIFT_OWNER_RECONCILIATION_FAILED"))conflict("Learning Owner changed concurrently; reload planning and retry");if(value.includes("UNIQUE constraint failed"))conflict("Operational Shift plan conflicts with current state");throw error;}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}
 function forbidden(message:string):never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message,category:"forbidden",httpStatus:403});}
