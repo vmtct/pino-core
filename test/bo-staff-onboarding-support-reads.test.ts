@@ -74,9 +74,11 @@ describe("BO staff onboarding support reads", () => {
     const read = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffMemberId}` }, user.principal);
     expect(read.status).toBe(200);
     expect(read.body).toMatchObject({ data: {
-      id: staffMemberId, dateOfBirth: "1993-04-05", gender: "Female", governmentId: "OLD-ID",
-      governmentIdIssueDate: "2020-01-01", governmentIdIssuePlace: "Can Tho", legalAddress: "Old address",
+      id: staffMemberId, dateOfBirth: "1993-04-05", gender: "Female", legalAddress: "Old address",
     } });
+    expect((read.body as { data: Record<string, unknown> }).data).not.toHaveProperty("governmentId");
+    expect((read.body as { data: Record<string, unknown> }).data).not.toHaveProperty("governmentIdIssueDate");
+    expect((read.body as { data: Record<string, unknown> }).data).not.toHaveProperty("governmentIdIssuePlace");
 
     const update = await executeBoAccessAsPrincipal(env, { method: "POST", path: `workforce/staff-records/${staffMemberId}`, body: {
       dateOfBirth: "1994-06-07", gender: "Other", governmentId: "NEW-ID", governmentIdIssueDate: "2024-02-03",
@@ -84,9 +86,11 @@ describe("BO staff onboarding support reads", () => {
     } }, user.principal);
     expect(update.status).toBe(200);
     expect(update.body).toMatchObject({ data: {
-      dateOfBirth: "1994-06-07", gender: "Other", governmentId: "NEW-ID", governmentIdIssueDate: "2024-02-03",
-      governmentIdIssuePlace: "HCMC", legalAddress: "New address",
+      dateOfBirth: "1994-06-07", gender: "Other", legalAddress: "New address",
     } });
+    expect((update.body as { data: Record<string, unknown> }).data).not.toHaveProperty("governmentId");
+    expect((update.body as { data: Record<string, unknown> }).data).not.toHaveProperty("governmentIdIssueDate");
+    expect((update.body as { data: Record<string, unknown> }).data).not.toHaveProperty("governmentIdIssuePlace");
 
     const broad = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/staff-records" }, user.principal);
     const record = (broad.body as { data: Array<Record<string, unknown>> }).data.find((entry) => entry.id === staffMemberId);

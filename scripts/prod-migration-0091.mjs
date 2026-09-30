@@ -15,7 +15,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
 ];
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>93)throw new Error('Unsupported canonical ledger head: '+head);
+  if(!Number.isInteger(head)||head<1||head>94)throw new Error('Unsupported canonical ledger head: '+head);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const n=Number(name.slice(0,4)); if(n<1||n>head)continue;
@@ -62,7 +62,8 @@ function mismatch(applied,expected){
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93);
+  const e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93),e94=canonicalLedgerPrefix(files,94);
+  if(!mismatch(applied,e94))return{state:'ALREADY_COMPLETE',head:'0094'};
   if(!mismatch(applied,e93))return{state:'ALREADY_COMPLETE',head:'0093'};
   if(!mismatch(applied,e92))return{state:'ALREADY_COMPLETE',head:'0092'};
   if(!mismatch(applied,e91))return{state:'ALREADY_COMPLETE',head:'0091'};

@@ -16,6 +16,7 @@ export interface StaffRecordAuthorizer {
 
 export interface BroadStaffRecord { id: CanonicalId<"staff_member">; displayLabel: string; status: "active" | "inactive"; department: string | null; roleLabel: string | null }
 export interface PrivateStaffProfile extends BroadStaffRecord { email: string | null; mobile: string | null; employmentType: string | null; dateOfBirth: string | null; gender: string | null; governmentId: string | null; governmentIdIssueDate: string | null; governmentIdIssuePlace: string | null; legalAddress: string | null; startDate: string | null }
+export type OperationalStaffProfile = Omit<PrivateStaffProfile, "governmentId" | "governmentIdIssueDate" | "governmentIdIssuePlace">;
 export type StaffProfileInput = Partial<Omit<PrivateStaffProfile, "id" | "status">>;
 export interface PrivateStaffDocumentMetadata { id: CanonicalId<"staff_document">; kind: "government_id"; side: "front" | "back" | "unspecified"; mimeType: string; byteSize: number; sha256: string; createdAt: string }
 
@@ -33,7 +34,7 @@ export class StaffRecordsService {
     return id;
   }
 
-  async get(principal: AccessPrincipal, id: CanonicalId<"staff_member">): Promise<PrivateStaffProfile> { await this.authorizer.authorize(principal, "staff.record.view", {}); return this.readProfile(id, false); }
+  async get(principal: AccessPrincipal, id: CanonicalId<"staff_member">): Promise<OperationalStaffProfile> { await this.authorizer.authorize(principal, "staff.record.view", {}); return operationalProfile(await this.readProfile(id, false)); }
   async listBroad(principal: AccessPrincipal): Promise<BroadStaffRecord[]> { requireLinkedStaff(principal); await this.authorizer.authorizeInternalDirectoryRead(principal); return this.readBroadRecords(); }
   async listAdminBroad(principal: AccessPrincipal): Promise<BroadStaffRecord[]> { await this.authorizer.authorize(principal, "staff.record.view", {}); return this.readBroadRecords(); }
 
@@ -113,6 +114,7 @@ export class StaffRecordsService {
   }
 }
 
+function operationalProfile(profile: PrivateStaffProfile): OperationalStaffProfile { return { id: profile.id, displayLabel: profile.displayLabel, status: profile.status, department: profile.department, roleLabel: profile.roleLabel, email: profile.email, mobile: profile.mobile, employmentType: profile.employmentType, dateOfBirth: profile.dateOfBirth, gender: profile.gender, legalAddress: profile.legalAddress, startDate: profile.startDate }; }
 function normalizeProfile(input: StaffProfileInput): unknown[] { return [optional(input.email), optional(input.mobile), optional(input.employmentType), optional(input.department), optional(input.roleLabel), optional(input.dateOfBirth), optional(input.gender), optional(input.governmentId), optional(input.governmentIdIssueDate), optional(input.governmentIdIssuePlace), optional(input.legalAddress), optional(input.startDate)]; }
 function mapProfile(row: ProfileRow): PrivateStaffProfile { return { id: parseCanonicalId<"staff_member">(row.id), displayLabel: String(row.display_label), status: row.status, email: optional(row.email), mobile: optional(row.mobile), employmentType: optional(row.employment_type), department: optional(row.department), roleLabel: optional(row.role_label), dateOfBirth: optional(row.date_of_birth), gender: optional(row.gender), governmentId: optional(row.government_id), governmentIdIssueDate: optional(row.government_id_issue_date), governmentIdIssuePlace: optional(row.government_id_issue_place), legalAddress: optional(row.legal_address), startDate: optional(row.start_date) }; }
 function required(value: unknown): string { if (typeof value !== "string") staffInvalid(); const result = value.trim(); if (!result || result.length > 160) staffInvalid(); return result; }

@@ -10,6 +10,28 @@ import type {
   TeamSurface,
 } from "./types";
 
+export function evaluateFeatureEntryAuthorization(
+  permissionKey: string,
+  grants: readonly EffectiveGrant[],
+): AuthorizationDecision {
+  const definition = getPermissionDefinition(permissionKey);
+  if (!definition) return { allowed: false, reason: "PERMISSION_UNKNOWN" };
+  if (definition.contextualPolicy !== null) return { allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" };
+
+  const permissionGrants = grants.filter((grant) => grant.permissionKey === permissionKey);
+  if (permissionGrants.length === 0) return { allowed: false, reason: "PERMISSION_NOT_GRANTED" };
+
+  let sawScopeMismatch = false;
+  for (const grant of permissionGrants) {
+    if (!definition.allowedScopes.includes(grant.scopeType)) {
+      sawScopeMismatch = true;
+      continue;
+    }
+    return { allowed: true, grant };
+  }
+  return { allowed: false, reason: sawScopeMismatch ? "SCOPE_MISMATCH" : "PERMISSION_NOT_GRANTED" };
+}
+
 export function evaluateFeatureAuthorization(
   principal: AccessPrincipal,
   permissionKey: string,
