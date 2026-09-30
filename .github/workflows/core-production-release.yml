@@ -74,8 +74,13 @@ jobs:
 
           main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" \
             || fail_request "Cannot resolve current main HEAD."
-          [ "$core_sha" = "$main_sha" ] \
-            || fail_request "Requested SHA is not the current main HEAD. Requested: `$core_sha`; current main: `$main_sha`."
+          release_candidate_authority="$(node scripts/production-authority/release-candidate-authority.mjs verify \
+            --candidate "$core_sha" \
+            --current-main "$main_sha" \
+            --repo-root "$PWD")" \
+            || fail_request "Requested SHA is not safely releasable against current main."
+          release_candidate_authority_kind="$(jq -r '.authorityKind' <<<"$release_candidate_authority")"
+          echo "RELEASE_CANDIDATE_AUTHORITY_KIND=$release_candidate_authority_kind" >> "$GITHUB_ENV"
 
           prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${repo}/commits/${core_sha}/pulls")" \
             || fail_request "Cannot resolve pull-request provenance for requested SHA."
