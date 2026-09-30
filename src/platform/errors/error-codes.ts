@@ -48,6 +48,7 @@ export const ErrorCode = {
   AccessStaffPasswordLocked: "ACCESS_STAFF_PASSWORD_LOCKED",
   AccessStaffPasswordSessionInvalid: "ACCESS_STAFF_PASSWORD_SESSION_INVALID",
   AccessStaffPasswordConfigurationUnavailable: "ACCESS_STAFF_PASSWORD_CONFIGURATION_UNAVAILABLE",
+  AccessStaffPasswordChangeRequired: "ACCESS_STAFF_PASSWORD_CHANGE_REQUIRED",
   CatalogSpecialtyInvalidPrerequisite: "CATALOG_SPECIALTY_INVALID_PREREQUISITE",
   CatalogSpecialtyPrerequisiteCycle: "CATALOG_SPECIALTY_PREREQUISITE_CYCLE",
   CatalogPathMismatch: "CATALOG_PATH_MISMATCH",

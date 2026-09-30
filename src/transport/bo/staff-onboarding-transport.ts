@@ -5,8 +5,10 @@ import { StaffPinoriaIdentityCommandService } from "../../app/staff-pinoria-iden
 import { StaffRegistrationService } from "../../app/staff-registration-service";
 import { StaffPrivateDataService } from "../../app/staff-private-data-service";
 import { AccessService } from "../../modules/access-control/application/access-service";
+import { StaffPasswordAdminService } from "../../modules/access-control/application/staff-password-admin-service";
 import type { AccessPrincipal, AccessScopeType } from "../../modules/access-control/domain/types";
 import { StaffRecordsService, type OperationalStaffProfile, type StaffProfileInput } from "../../modules/workforce/application/staff-records-service";
+import { prepareActiveStaffMemberCommitGuard, requireActiveStaffMember } from "../../modules/workforce/application/staff-record-creation";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -115,15 +117,17 @@ export async function dispatchStaffOnboardingTransport(
     }
     invalid("Staff record management requires GET or POST");
   }
-  const pinResetMatch = path.match(/^access\/users\/([0-9a-f-]{36})\/staff-pin\/reset$/);
-  if (pinResetMatch) {
-    if (method !== "POST") invalid("Staff PIN reset requires POST");
+  const passwordResetMatch = path.match(/^access\/users\/([0-9a-f-]{36})\/staff-password\/reset$/);
+  if (passwordResetMatch) {
+    if (method !== "POST") invalid("Staff password reset requires POST");
     const body = object(request.body);
-    if (Object.keys(body).length !== 0) invalid("Staff PIN reset does not accept a Manager-supplied PIN or other body fields");
+    if (Object.keys(body).length !== 0) invalid("Staff password reset does not accept a Manager-supplied password or other body fields");
     const idempotencyKey = request.idempotencyKey?.trim();
     if (!idempotencyKey) invalid("Idempotency-Key is required");
-    const command: StaffOnboardingCommand = { commandType: "RESET_STAFF_PIN", idempotencyKey, userId: parseCanonicalId<"access_user">(pinResetMatch[1]!) };
-    const result = await new StaffOnboardingService(env.DB, undefined, env.STAFF_PIN_PEPPER).execute(context, principal, command);
+    const result = await new StaffPasswordAdminService(env.DB, env.STAFF_PASSWORD_PEPPER ?? "", {
+      assertActive: (staffMemberId) => requireActiveStaffMember(env.DB, staffMemberId),
+      prepareCommitGuard: (staffMemberId) => prepareActiveStaffMemberCommitGuard(env.DB, staffMemberId),
+    }).reset(context, principal, parseCanonicalId<"access_user">(passwordResetMatch[1]!), idempotencyKey);
     return { status: 200, body: { data: result } };
   }
   if (path !== "workforce/staff-onboarding") return null;
@@ -161,7 +165,7 @@ export async function dispatchStaffOnboardingTransport(
   }
   if (commandType !== "ONBOARD_STAFF_RECORD_ONLY") invalid("Unsupported staff onboarding command");
   const command: StaffOnboardingCommand = { commandType, idempotencyKey, staff: staffInput(body.staff) };
-  const result = await new StaffOnboardingService(env.DB, undefined, env.STAFF_PIN_PEPPER).execute(context, principal, command);
+  const result = await new StaffOnboardingService(env.DB).execute(context, principal, command);
   return { status: 201, body: { data: result } };
 }
 
