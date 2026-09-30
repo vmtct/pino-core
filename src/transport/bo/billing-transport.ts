@@ -20,10 +20,10 @@ export async function dispatchBillingTransport(
 ):Promise<BillingDispatchResult|null> {
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,"");
   if(!path.startsWith("billing/"))return null;
-  await access.authorizeSurface(principal,"BO",{});
+  await access.authorizeSurfaceEntry(principal,"BO");
   const body=objectBody(request.body),service=new BillingService(env.DB);
   if(method==="GET"&&path==="billing/product-plans"){
-    await access.authorize(principal,"billing.view",{});
+    await access.authorizeFeatureEntry(principal,"billing.view");
     return ok(await service.listProductPlans());
   }
 
