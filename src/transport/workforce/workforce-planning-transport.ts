@@ -15,6 +15,7 @@ import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workf
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
 import { WorkforceOperationalShiftPlanningService } from "../../modules/workforce/application/operational-shift-planning-service";
 import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/application/effective-work-window-service";
+import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
 import type { OperationalRolePlan } from "../../modules/workforce/domain/shift-role-assignment";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
@@ -130,6 +131,37 @@ async function executePlanningWithPrincipal(
         body: { data: { ...base, assignments, roleAssignments, sessions } },
         requestId: context.requestId,
       };
+    }
+
+    if (path === "week-control" && method === "GET") {
+      const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+      const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
+      await access.authorizeSurface(principal, "BO", { centerId });
+      await access.authorize(principal, "workforce.plan.view", { centerId });
+      const control = new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB));
+      return { status: 200, body: { data: {
+        availability: await control.availability(centerId, termWeekId),
+        planning: await control.planning(centerId, termWeekId),
+      } }, requestId: context.requestId };
+    }
+
+    if ((path === "availability/lock" || path === "availability/reopen" || path === "planning/publish" || path === "planning/reopen") && method === "POST") {
+      const control = new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB));
+      const command = {
+        ...(await replayEvidence(request, input)),
+        centerId: parseCanonicalId<"center">(stringField(input.centerId)),
+        termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
+        expectedVersion: nonNegativeIntegerField(input.expectedVersion),
+        reason: stringField(input.reason),
+      };
+      const data = path === "availability/lock"
+        ? await control.lockAvailability(context, principal, command)
+        : path === "availability/reopen"
+          ? await control.reopenAvailability(context, principal, { ...command, until: stringField(input.until) })
+          : path === "planning/publish"
+            ? await control.publishPlanning(context, principal, command)
+            : await control.reopenPlanning(context, principal, { ...command, until: stringField(input.until) });
+      return { status: 200, body: { data }, requestId: context.requestId };
     }
 
     if (path === "check-in-exceptions/centers" && method === "GET") return { status: 200, body: { data: await checkInExceptions.listManagerCenters(principal) }, requestId: context.requestId };
@@ -254,20 +286,35 @@ async function planningBootstrap(env: Env, access: AccessService, principal: Acc
       if (error instanceof DomainError && error.httpStatus === 403) canEditPlanning = false;
       else throw error;
     }
+    const capability = async (permission: string) => {
+      try { await access.authorize(principal, permission, resource); return true; }
+      catch (error) { if (error instanceof DomainError && error.httpStatus === 403) return false; throw error; }
+    };
+    const [canLockAvailability,canReopenAvailability,canPublishPlanning,canReopenPlanning,canManageCenterPolicy] = await Promise.all([
+      capability("workforce.availability.lock"),
+      capability("workforce.availability.reopen"),
+      capability("workforce.plan.publish"),
+      capability("workforce.plan.reopen"),
+      capability("workforce.policy.manage_center"),
+    ]);
     visibleCenters.push({
-      id: center.id, key: center.key, displayName: center.displayName, timeZone: center.timeZone, status: center.status, canManageShiftTemplates, canEditPlanning,
+      id: center.id, key: center.key, displayName: center.displayName, timeZone: center.timeZone, status: center.status,
+      canManageShiftTemplates, canEditPlanning, canLockAvailability, canReopenAvailability, canPublishPlanning, canReopenPlanning, canManageCenterPolicy,
     });
     for (const term of await cycles.listTermsForCenter(center.id)) {
       terms.push(term);
       termWeeks.push(...await cycles.listTermWeeks(term.id));
     }
   }
-  return { centers: visibleCenters, terms, termWeeks };
+  let canManageGlobalPolicy = false;
+  try { await access.authorizeSurface(principal, "BO", {}); await access.authorize(principal, "workforce.policy.manage", {}); canManageGlobalPolicy = true; }
+  catch (error) { if (!(error instanceof DomainError && error.httpStatus === 403)) throw error; }
+  return { centers: visibleCenters, terms, termWeeks, canManageGlobalPolicy };
 }
 
 function exceptionService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
-  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers));
+  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), () => new Date(), new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)));
 }
 
 function shiftService(env: Env, access: AccessService) {
@@ -279,6 +326,8 @@ function shiftService(env: Env, access: AccessService) {
     cycles,
     new PolicyCenterAvailabilityGate(new PolicyResolver(env.DB)),
     activeStaff(env.DB),
+    () => new Date(),
+    new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)),
   );
 }
 
@@ -313,6 +362,7 @@ function objectBody(value: unknown): Record<string, unknown> {
 }
 
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
+function nonNegativeIntegerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 0) invalid("Expected a non-negative integer"); return Number(value); }
 function optionalStringField(value: unknown): string | null { if (value == null) return null; if (typeof value !== "string") invalid("Optional string must be a string"); return value.trim() || null; }
 function operationalRoles(value: unknown): OperationalRolePlan[] {
   if (!Array.isArray(value)) invalid("roles must be an array");

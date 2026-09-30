@@ -5,6 +5,7 @@ import type { PolicyDefinition, PolicyManagementPermission, PolicyTarget } from 
 export interface PolicyDefinitionRegistration<T = unknown> {
   readonly definition: PolicyDefinition<T>;
   readonly managementPermission: PolicyManagementPermission;
+  readonly centerManagementPermission?: PolicyManagementPermission;
   readonly targetTypes: readonly PolicyTarget["type"][];
 }
 

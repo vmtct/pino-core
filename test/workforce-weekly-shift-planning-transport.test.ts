@@ -1,5 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
+import { createPolicyDefinitionRegistry } from "../src/app/policy-definition-registry";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
@@ -11,6 +12,9 @@ import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/cent
 import { OperatingCycleService } from "../src/modules/operating-cycle/application/operating-cycle-service";
 import { SessionService } from "../src/modules/delivery/application/session-service";
 import { SessionLearningOwnerService } from "../src/modules/participation/application/session-learning-owner-service";
+import { PolicyService } from "../src/modules/policy-center/application/policy-service";
+import type { PolicyAuthorizer } from "../src/modules/policy-center/domain/policy";
+import { WORKFORCE_AVAILABILITY_WINDOW_POLICY, WORKFORCE_PLANNING_WINDOW_POLICY } from "../src/modules/workforce/domain/policy";
 import { D1OperatingCycleRepository } from "../src/modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { executeWorkforcePlanningAsPrincipal } from "../src/transport/workforce/workforce-planning-transport";
@@ -74,6 +78,16 @@ describe("private Workforce weekly planning transport", () => {
       endDate: "2026-10-11",
       rhythmKey: "BUILD",
     })).id;
+
+    const policyAuthorizer: PolicyAuthorizer = { authorizeSurface: () => Promise.resolve(), authorize: () => Promise.resolve() };
+    const policyService = new PolicyService(db, policyAuthorizer, createPolicyDefinitionRegistry(), () => new Date("2026-08-30T00:00:00.000Z"));
+    for (const [definition, value] of [
+      [WORKFORCE_AVAILABILITY_WINDOW_POLICY, { autoLock: { enabled: true, timeLocal: "20:00", daysBeforeWeekStart: 2 } }],
+      [WORKFORCE_PLANNING_WINDOW_POLICY, { autoLock: { enabled: true, timeLocal: "20:00", daysBeforeWeekStart: 1 } }],
+    ] as const) {
+      const draft = await policyService.createDraft(context, principal, definition, { type: "GLOBAL", id: null }, { ...policyReplay(), value, changeReason: "Planning transport fixture" });
+      await policyService.publish(context, principal, definition, draft.versionId, { ...policyReplay(), effectiveFrom: "2026-08-30T00:00:00.000Z", expectedRevision: draft.revision });
+    }
 
     availableStaffId = await insertStaff("Available Staff", "active");
     draftStaffId = await insertStaff("Draft Staff", "active");
@@ -691,4 +705,13 @@ async function insertAvailability(
     `).bind(createCanonicalId<"workforce_mutation">(), at, at, id).run();
   }
   return id;
+}
+
+let policyReplaySequence = 9000;
+function policyReplay() {
+  policyReplaySequence += 1;
+  return {
+    idempotencyKeyHash: policyReplaySequence.toString(16).padStart(64, "0"),
+    requestFingerprint: (policyReplaySequence + 100000).toString(16).padStart(64, "0"),
+  };
 }

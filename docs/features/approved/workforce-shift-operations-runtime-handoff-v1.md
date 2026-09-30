@@ -92,3 +92,6 @@ Approved governance, schema, contracts, authorization/policy/audit semantics, te
 
 A fresh reviewer compares approved spec/handoff with exact code, migration and tests before merge; green CI is not a substitute.
 
+## Week Control handoff amendment — 2026-09-28
+
+The canonical runtime now permits Staff amendment/resubmission of SUBMITTED availability only while the resolved Availability Window is OPEN. VOIDED remains terminal. Every availability mutation must atomically prove the observed Week Control version and absence of a successful void; pre-read checks alone are insufficient. GLOBAL window policy may be overridden by CENTER, with missing effective configuration failing closed.
