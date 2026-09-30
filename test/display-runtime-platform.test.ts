@@ -80,6 +80,34 @@ describe("TV Platform foundation",()=>{
     await expect(service.runtimeContext(launched.runtimeToken,display!.id)).rejects.toMatchObject({httpStatus:403});
   });
 
+
+  it("requires BO surface entitlement at the exact Device Center",async()=>{
+    await service.ensureCanonicalDefinitions();
+    const reception=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
+    const staff=await staffPrincipal("tv-bo-surface@pino.invalid");
+    const tvOnly=await access.createRole(context(),founder,{roleKey:`tv-only-${staff.userId.slice(-8)}`,displayName:"TV only",permissionKeys:["tv.manage","tv.view"]});
+    await access.assignRole(context(),founder,{userId:staff.userId,roleId:tvOnly,scopeType:"CENTER",scopeId:canThoId});
+    await expect(service.registerDevice(access,staff.principal,{key:`bo-denied-${staff.userId.slice(-6)}`,displayName:"Denied BO Screen",centerId:canThoId,defaultDisplayId:reception!.id},true)).rejects.toMatchObject({httpStatus:403});
+    const bo=await access.createRole(context(),founder,{roleKey:`tv-bo-${staff.userId.slice(-8)}`,displayName:"TV BO",permissionKeys:["team.bo.access"]});
+    await access.assignRole(context(),founder,{userId:staff.userId,roleId:bo,scopeType:"CENTER",scopeId:canThoId});
+    await expect(service.registerDevice(access,staff.principal,{key:`bo-allowed-${staff.userId.slice(-6)}`,displayName:"Allowed BO Screen",centerId:canThoId,defaultDisplayId:reception!.id},true)).resolves.toHaveProperty("id");
+  });
+
+  it("revokes active runtime authority when its managed device is disabled",async()=>{
+    await service.ensureCanonicalDefinitions();
+    const display=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();
+    const device=await service.registerDevice(access,founder,{key:`revoke-${Date.now()}`,displayName:"Revocable Screen",centerId:canThoId,defaultDisplayId:display!.id});
+    const launched=await service.launch(access,founder,parseCanonicalId<"display_definition">(display!.id),parseCanonicalId<"display_device">(device.id));
+    await service.updateDevice(access,founder,parseCanonicalId<"display_device">(device.id),{status:"REVOKED"});
+    await expect(service.runtimeContext(launched.runtimeToken,display!.id)).rejects.toMatchObject({httpStatus:403});
+    const session=await db.prepare(`SELECT status FROM display_runtime_sessions WHERE id=?`).bind(launched.session.id).first<{status:string}>();
+    expect(session?.status).toBe("ENDED");
+    const audits=await db.prepare(`SELECT action,actor_type,actor_id,payload_json FROM audit_events WHERE subject_type='display_device' AND subject_id=? ORDER BY occurred_at,id`).bind(device.id).all<{action:string;actor_type:string;actor_id:string|null;payload_json:string}>();
+    expect(audits.results.map(row=>row.action)).toEqual(["DISPLAY_DEVICE_REGISTERED","DISPLAY_DEVICE_UPDATED"]);
+    expect(audits.results.every(row=>row.actor_type==="user"&&row.actor_id===founder.userId)).toBe(true);
+    expect(audits.results.some(row=>row.payload_json.includes(launched.runtimeToken))).toBe(false);
+  });
+
   it("registers devices only inside authority and rejects a foreign Center default TV",async()=>{
     await service.ensureCanonicalDefinitions();
     const reception=await db.prepare(`SELECT id FROM display_definitions WHERE display_key='reception-pinoria'`).first<{id:string}>();

@@ -1,8 +1,12 @@
+import type { RequestContext } from "../../../app/request-context";
+import { createRequestContext } from "../../../app/request-context";
 import type { AccessService } from "../../access-control/application/access-service";
 import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
 import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
+import { createAuditEvent } from "../../../platform/audit/audit-factory";
+import { AuditRepository } from "../../../platform/audit/audit-repository";
 
 export type DisplayOrientation = "LANDSCAPE" | "PORTRAIT";
 export type DisplayScopeType = "GLOBAL" | "CENTER";
@@ -60,7 +64,7 @@ export class DisplayPlatformService {
     }
   }
 
-  async listAuthorized(access: AccessService, principal: AccessPrincipal, permission: "tv.view" | "tv.launch") {
+  async listAuthorized(access: AccessService, principal: AccessPrincipal, permission: "tv.view" | "tv.launch", requireBoSurface = false) {
     await this.ensureCanonicalDefinitions();
     const rows=await this.db.prepare(`
       SELECT d.*,c.display_name center_name FROM display_definitions d
@@ -68,11 +72,11 @@ export class DisplayPlatformService {
       WHERE d.status='ACTIVE' ORDER BY d.sort_order,d.display_name,d.id
     `).all<DisplayRow>();
     const allowed=[];
-    for (const row of rows.results) if (await this.allowed(access,principal,permission,resource(row))) allowed.push(projectDisplay(row));
+    for (const row of rows.results) if (await this.allowed(access,principal,permission,resource(row),requireBoSurface)) allowed.push(projectDisplay(row));
     return allowed;
   }
 
-  async listDevices(access: AccessService, principal: AccessPrincipal) {
+  async listDevices(access: AccessService, principal: AccessPrincipal, requireBoSurface = false) {
     const rows=await this.db.prepare(`
       SELECT d.*, c.display_name center_name, v.display_name default_display_name
       FROM display_devices d
@@ -81,7 +85,7 @@ export class DisplayPlatformService {
       ORDER BY d.display_name,d.id
     `).all<DeviceRow & {center_name:string|null;default_display_name:string|null}>();
     const allowed=[];
-    for (const row of rows.results) if (await this.allowed(access,principal,"tv.view",row.center_id?{centerId:parseCanonicalId<"center">(row.center_id)}:{})) {
+    for (const row of rows.results) if (await this.allowed(access,principal,"tv.view",row.center_id?{centerId:parseCanonicalId<"center">(row.center_id)}:{},requireBoSurface)) {
       allowed.push({
         id:row.id,key:row.device_key,displayName:row.display_name,centerId:row.center_id,centerName:row.center_name,
         status:row.status,defaultDisplayId:row.default_display_id,defaultDisplayName:row.default_display_name,
@@ -94,40 +98,63 @@ export class DisplayPlatformService {
 
   async registerDevice(access: AccessService, principal: AccessPrincipal, input: {
     key:string; displayName:string; centerId?:string|null; defaultDisplayId?:string|null; metadata?:Record<string,unknown>;
-  }) {
+  }, requireBoSurface = false, context: RequestContext = createRequestContext("development")) {
     const centerId=input.centerId?parseCanonicalId<"center">(input.centerId):null;
-    await access.authorize(principal,"tv.manage",centerId?{centerId}:{});
+    const resourceContext=centerId?{centerId}:{};
+    if(requireBoSurface) await access.authorizeSurface(principal,"BO",resourceContext);
+    await access.authorize(principal,"tv.manage",resourceContext);
     if (centerId) await this.requireCenter(centerId);
     const defaultDisplayId=input.defaultDisplayId?parseCanonicalId<"display_definition">(input.defaultDisplayId):null;
     if(defaultDisplayId) await this.requireCompatibleDefault(defaultDisplayId,centerId);
     const id=createCanonicalId<"display_device">(),now=new Date().toISOString();
+    const key=deviceKey(input.key),displayName=label(input.displayName);
+    const audit=new AuditRepository(this.db).prepareAppend(createAuditEvent(
+      context,"DISPLAY_DEVICE_REGISTERED","display_device",id,
+      {deviceKey:key,centerId,defaultDisplayId}, {type:"user",id:principal.userId}, now,
+    ));
     try {
-      await this.db.prepare(`
-        INSERT INTO display_devices(
-          id,device_key,display_name,center_id,status,default_display_id,last_seen_at,
-          actual_orientation,viewport_width,viewport_height,metadata_json,created_at,updated_at
-        ) VALUES(?,?,?,?,'ACTIVE',?,NULL,NULL,NULL,NULL,?,?,?)
-      `).bind(id,deviceKey(input.key),label(input.displayName),centerId,defaultDisplayId,JSON.stringify(input.metadata??{}),now,now).run();
+      await this.db.batch([
+        this.db.prepare(`
+          INSERT INTO display_devices(
+            id,device_key,display_name,center_id,status,default_display_id,last_seen_at,
+            actual_orientation,viewport_width,viewport_height,metadata_json,created_at,updated_at
+          ) VALUES(?,?,?,?,'ACTIVE',?,NULL,NULL,NULL,NULL,?,?,?)
+        `).bind(id,key,displayName,centerId,defaultDisplayId,JSON.stringify(input.metadata??{}),now,now),
+        audit,
+      ]);
     } catch (cause) { throwConflict(cause,"Display device could not be registered"); }
     return {id};
   }
 
   async updateDevice(access: AccessService, principal: AccessPrincipal, deviceId: CanonicalId<"display_device">, input: {
     displayName?:string; status?:DisplayDeviceStatus; defaultDisplayId?:string|null;
-  }) {
+  }, requireBoSurface = false, context: RequestContext = createRequestContext("development")) {
     const current=await this.device(deviceId);
-    await access.authorize(principal,"tv.manage",current.center_id?{centerId:parseCanonicalId<"center">(current.center_id)}:{});
+    const resourceContext=current.center_id?{centerId:parseCanonicalId<"center">(current.center_id)}:{};
+    if(requireBoSurface) await access.authorizeSurface(principal,"BO",resourceContext);
+    await access.authorize(principal,"tv.manage",resourceContext);
     const displayName=input.displayName===undefined?current.display_name:label(input.displayName);
     const status=input.status===undefined?current.status:deviceStatus(input.status);
     const defaultDisplayId=input.defaultDisplayId===undefined?(current.default_display_id?parseCanonicalId<"display_definition">(current.default_display_id):null):(input.defaultDisplayId?parseCanonicalId<"display_definition">(input.defaultDisplayId):null);
     if(defaultDisplayId) await this.requireCompatibleDefault(defaultDisplayId,current.center_id?parseCanonicalId<"center">(current.center_id):null);
     const now=new Date().toISOString();
-    await this.db.prepare(`UPDATE display_devices SET display_name=?,status=?,default_display_id=?,updated_at=? WHERE id=?`)
-      .bind(displayName,status,defaultDisplayId,now,deviceId).run();
+    const writes=[
+      this.db.prepare(`UPDATE display_devices SET display_name=?,status=?,default_display_id=?,updated_at=? WHERE id=?`)
+        .bind(displayName,status,defaultDisplayId,now,deviceId),
+    ];
+    if(status!=="ACTIVE") writes.push(
+      this.db.prepare(`UPDATE display_runtime_sessions SET status='ENDED',ended_at=? WHERE device_id=? AND status='ACTIVE'`)
+        .bind(now,deviceId),
+    );
+    writes.push(new AuditRepository(this.db).prepareAppend(createAuditEvent(
+      context,"DISPLAY_DEVICE_UPDATED","display_device",deviceId,
+      {displayName,status,defaultDisplayId,priorStatus:current.status}, {type:"user",id:principal.userId}, now,
+    )));
+    await this.db.batch(writes);
     return {id:deviceId,status};
   }
 
-  async launch(access: AccessService, principal: AccessPrincipal, displayId: CanonicalId<"display_definition">, deviceId?:CanonicalId<"display_device">|null) {
+  async launch(access: AccessService, principal: AccessPrincipal, displayId: CanonicalId<"display_definition">, deviceId?:CanonicalId<"display_device">|null, context: RequestContext = createRequestContext("development")) {
     await this.ensureCanonicalDefinitions();
     const display=await this.display(displayId);
     if(display.status!=="ACTIVE") conflict("TV is not active");
@@ -140,13 +167,20 @@ export class DisplayPlatformService {
     }
     const token=randomToken(),tokenHash=await sha256(token),id=createCanonicalId<"display_runtime_session">();
     const startedAt=new Date(),expiresAt=new Date(startedAt.getTime()+12*60*60*1000);
-    await this.db.prepare(`
-      INSERT INTO display_runtime_sessions(
-        id,display_id,device_id,launched_by_user_id,token_hash,effective_scope_type,effective_scope_id,
-        status,started_at,expires_at,last_seen_at,ended_at,created_at
-      ) VALUES(?,?,?,?,?,?,?,'ACTIVE',?,?,?,NULL,?)
-    `).bind(id,display.id,deviceId??null,principal.userId,tokenHash,display.scope_type,display.scope_id,
-      startedAt.toISOString(),expiresAt.toISOString(),startedAt.toISOString(),startedAt.toISOString()).run();
+    await this.db.batch([
+      this.db.prepare(`
+        INSERT INTO display_runtime_sessions(
+          id,display_id,device_id,launched_by_user_id,token_hash,effective_scope_type,effective_scope_id,
+          status,started_at,expires_at,last_seen_at,ended_at,created_at
+        ) VALUES(?,?,?,?,?,?,?,'ACTIVE',?,?,?,NULL,?)
+      `).bind(id,display.id,deviceId??null,principal.userId,tokenHash,display.scope_type,display.scope_id,
+        startedAt.toISOString(),expiresAt.toISOString(),startedAt.toISOString(),startedAt.toISOString()),
+      new AuditRepository(this.db).prepareAppend(createAuditEvent(
+        context,"DISPLAY_RUNTIME_LAUNCHED","display_runtime_session",id,
+        {displayId:display.id,deviceId:deviceId??null,scopeType:display.scope_type,scopeId:display.scope_id,expiresAt:expiresAt.toISOString()},
+        {type:"user",id:principal.userId}, startedAt.toISOString(),
+      )),
+    ]);
     return {runtimeToken:token,session:{id,display:projectDisplay(display),deviceId:deviceId??null,startedAt:startedAt.toISOString(),expiresAt:expiresAt.toISOString()}};
   }
 
@@ -154,12 +188,18 @@ export class DisplayPlatformService {
     const id=parseCanonicalId<"display_definition">(displayId),tokenHash=await sha256(requiredToken(token)),now=new Date().toISOString();
     const row=await this.db.prepare(`
       SELECT s.id session_id,s.device_id,s.status session_status,s.started_at,s.expires_at,s.last_seen_at,
-             d.*
-      FROM display_runtime_sessions s JOIN display_definitions d ON d.id=s.display_id
+             dv.status device_status,d.*
+      FROM display_runtime_sessions s
+      JOIN display_definitions d ON d.id=s.display_id
+      LEFT JOIN display_devices dv ON dv.id=s.device_id
       WHERE s.display_id=? AND s.token_hash=? LIMIT 1
-    `).bind(id,tokenHash).first<DisplayRow & {session_id:string;device_id:string|null;session_status:string;started_at:string;expires_at:string;last_seen_at:string}>();
+    `).bind(id,tokenHash).first<DisplayRow & {session_id:string;device_id:string|null;device_status:DisplayDeviceStatus|null;session_status:string;started_at:string;expires_at:string;last_seen_at:string}>();
     if(!row) forbidden("TV runtime session is invalid");
     if(row.session_status!=="ACTIVE" || row.status!=="ACTIVE") forbidden("TV runtime session is inactive");
+    if(row.device_id && row.device_status!=="ACTIVE"){
+      await this.db.prepare(`UPDATE display_runtime_sessions SET status='ENDED',ended_at=? WHERE id=? AND status='ACTIVE'`).bind(now,row.session_id).run();
+      forbidden("TV runtime device is inactive");
+    }
     if(row.expires_at<=now){
       await this.db.prepare(`UPDATE display_runtime_sessions SET status='EXPIRED',ended_at=? WHERE id=? AND status='ACTIVE'`).bind(now,row.session_id).run();
       forbidden("TV runtime session expired");
@@ -187,8 +227,8 @@ export class DisplayPlatformService {
     if(display.status!=="ACTIVE") conflict("Default TV is inactive");
     if(display.scope_type==="CENTER" && display.scope_id!==centerId) conflict("Default TV belongs to another Center");
   }
-  private async allowed(access:AccessService,principal:AccessPrincipal,permission:"tv.view"|"tv.launch",ctx:AccessResourceContext){
-    try{await access.authorize(principal,permission,ctx);return true;}
+  private async allowed(access:AccessService,principal:AccessPrincipal,permission:"tv.view"|"tv.launch",ctx:AccessResourceContext,requireBoSurface=false){
+    try{if(requireBoSurface)await access.authorizeSurface(principal,"BO",ctx);await access.authorize(principal,permission,ctx);return true;}
     catch(error){if(error instanceof DomainError && error.httpStatus===403)return false;throw error;}
   }
 }
