@@ -6,7 +6,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
-import { evaluateBoSurfaceEntryEntitlement, evaluateFeatureAuthorization, evaluateSurfaceEntitlement } from "../domain/authorization";
+import { evaluateBoSurfaceEntryEntitlement, evaluateFeatureAuthorization, evaluateFeatureEntryAuthorization, evaluateSurfaceEntitlement } from "../domain/authorization";
 import { getPermissionDefinition, PERMISSION_REGISTRY } from "../domain/permission-registry";
 import type {
   AccessPrincipal,
@@ -95,6 +95,24 @@ export class AccessService {
     }
   }
 
+
+  async authorizeFeatureEntry(
+    principal: AccessPrincipal,
+    permissionKey: string,
+    at = new Date().toISOString(),
+  ): Promise<void> {
+    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    const decision = evaluateFeatureEntryAuthorization(permissionKey, grants);
+    if (!decision.allowed) {
+      throw new DomainError({
+        code: ErrorCode.AccessPermissionDenied,
+        message: "This action is not permitted",
+        category: "forbidden",
+        httpStatus: 403,
+        details: { permissionKey, reason: decision.reason },
+      });
+    }
+  }
 
   async authorize(
     principal: AccessPrincipal,

@@ -42,12 +42,14 @@ describe("private BO entitlement transport", () => {
         staffProfile: null,
         surface: "BO",
         entitled: true,
+        permissionKeys: ["team.bo.access"],
       },
     });
     expect(Object.keys((response.body as { data: object }).data).sort()).toEqual([
       "displayName",
       "email",
       "entitled",
+      "permissionKeys",
       "staffMemberId",
       "staffProfile",
       "surface",

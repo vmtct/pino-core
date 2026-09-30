@@ -376,9 +376,46 @@
       "domain": "WORKFORCE",
       "featureKind": "PRODUCT_CAPABILITY",
       "overlapsWithFeatureIds": [
-        "team-os-workforce-core-cutover"
+        "team-os-workforce-core-cutover",
+        "workforce-staff-private-data-view"
       ],
       "validationEvidencePath": "docs/features/audits/workforce-staff-records-pre-main-audit-2026-08-31.md"
+    },
+    {
+      "featureId": "workforce-staff-private-data-view",
+      "title": "Workforce Staff Private Data View",
+      "specPath": "docs/features/approved/workforce-staff-private-data-view.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "NOT_STARTED",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/workforce-staff-private-data-view.md"
+      ],
+      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "handoffPath": "docs/features/approved/workforce-staff-private-data-view-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "workforce-staff-records",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "WFM-STAFF-PRIV",
+      "domain": "WORKFORCE",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "workforce-staff-records"
+      ]
     },
     {
       "featureId": "team-os-workforce-core-cutover",

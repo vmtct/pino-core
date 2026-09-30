@@ -24,3 +24,14 @@ test('core hard-kill traffic recovery is durable and independently serialized',(
   assert.match(helper,/REFUSE_OWNERSHIP/);
   assert.match(helper,/previous_deployment/);
 });
+
+test('bootstrap authority supersession ignores skipped and unsuccessful same-SHA workflow runs',()=> {
+  const release=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
+  const selectors=[...release.matchAll(/latest_bootstrap(?:_run|_now)=.*?select\((.*?)\)\]\s*\|\s*sort_by/g)].map(m=>m[1]);
+  assert.equal(selectors.length,2,'both predeploy and pre-promotion bootstrap selectors must be guarded');
+  for (const selector of selectors) {
+    assert.match(selector,/\.status=="completed"/);
+    assert.match(selector,/\.conclusion=="success"/);
+    assert.match(selector,/starts with|starts_with|startswith|startsWith|starts_with|startswith/i);
+  }
+});

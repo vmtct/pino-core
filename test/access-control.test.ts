@@ -7,6 +7,7 @@ import { evaluateFeatureAuthorization } from "../src/modules/access-control/doma
 import { PERMISSION_REGISTRY,getPermissionDefinition } from "../src/modules/access-control/domain/permission-registry";
 import type { AccessPrincipal, EffectiveGrant } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import { executeWorkforceAsPrincipal } from "../src/transport/workforce/workforce-transport";
 
 const db = env.DB;
@@ -108,6 +109,29 @@ describe("TOS Access Control runtime", () => {
     await expect(service.authorizeSurface(staff.principal, "BO", {})).rejects.toMatchObject({ details: { reason: "BO_ENTITLEMENT_REQUIRED" } });
     await expect(service.authorizeSurface(staff.principal, "BO", { pathId: pathA })).resolves.toBeUndefined();
     await expect(service.authorizeSurface(staff.principal, "BO", { pathId: pathB })).rejects.toMatchObject({ details: { reason: "BO_ENTITLEMENT_REQUIRED" } });
+  });
+
+  it("allows Center-scoped billing read of the path-independent Product Plan catalog without widening resource authorization", async () => {
+    const staff = await createStaffUser("billing-center-catalog@pino.invalid");
+    const centerId = createCanonicalId<"center">();
+    const at = new Date().toISOString();
+    await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'Billing Center Catalog','Asia/Ho_Chi_Minh','active',?,?)`)
+      .bind(centerId, `billing-center-${centerId.slice(-8)}`, at, at).run();
+    const role = await service.createRole(context(), founder, {
+      roleKey: `billing-center-${staff.userId.slice(-8)}`,
+      displayName: "Billing Center catalog",
+      permissionKeys: ["team.bo.access", "billing.view"],
+    });
+    await service.assignRole(context(), founder, { userId: staff.userId, roleId: role, scopeType: "CENTER", scopeId: centerId });
+
+    await expect(service.authorizeSurfaceEntry(staff.principal, "BO")).resolves.toBeUndefined();
+    await expect(service.authorizeFeatureEntry(staff.principal, "billing.view")).resolves.toBeUndefined();
+    await expect(service.authorize(staff.principal, "billing.view", {})).rejects.toMatchObject({ details: { reason: "SCOPE_MISMATCH" } });
+
+    const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "billing/product-plans" }, staff.principal);
+    expect(response.status).toBe(200);
+    expect(Array.isArray((response.body as { data?: unknown[] }).data)).toBe(true);
+    expect((response.body as { data: unknown[] }).data.length).toBeGreaterThan(0);
   });
 
   it("derives TOS entry from active StaffMember proof plus a scoped TOS-applicable grant", async () => {

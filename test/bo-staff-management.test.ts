@@ -19,7 +19,7 @@ beforeAll(async () => {
   founder = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${bootstrap.founderUserId}`, email: bootstrap.normalizedEmail };
 });
 describe("BO Staff Management v1", () => {
-  it("reads authorized full Staff detail, updates it, and changes active status", async () => {
+  it("reads authorized operational Staff detail, updates it, and changes active status", async () => {
     const created = await executeBoAccessAsPrincipal(env, {
       method: "POST", path: "workforce/staff-onboarding", idempotencyKey: `staff-mgmt-${crypto.randomUUID()}`,
       body: { commandType: "ONBOARD_STAFF_RECORD_ONLY", staff: { displayLabel: "Minh Mentor", email: "minh@pino.invalid", mobile: "0901000000", department: "Piano", roleLabel: "Mentor", employmentType: "part-time", startDate: "2026-08-01", legalAddress: "PRIVATE" } },
@@ -30,7 +30,11 @@ describe("BO Staff Management v1", () => {
     const detail = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffMemberId}` }, founder);
     expect(detail.status).toBe(200);
     expect((detail.body as { data: Record<string, unknown> }).data).toMatchObject({ displayLabel: "Minh Mentor", email: "minh@pino.invalid", mobile: "0901000000", department: "Piano", roleLabel: "Mentor", status: "active" });
-    expect((detail.body as { data: Record<string, unknown> }).data).toMatchObject({ legalAddress: "PRIVATE", governmentId: null });
+    const operational = (detail.body as { data: Record<string, unknown> }).data;
+    expect(operational).toMatchObject({ legalAddress: "PRIVATE" });
+    expect(operational).not.toHaveProperty("governmentId");
+    expect(operational).not.toHaveProperty("governmentIdIssueDate");
+    expect(operational).not.toHaveProperty("governmentIdIssuePlace");
 
     const updated = await executeBoAccessAsPrincipal(env, { method: "POST", path: `workforce/staff-records/${staffMemberId}`, body: { displayLabel: "Minh Piano", mobile: "0902000000", department: "Music" } }, founder);
     expect(updated.status).toBe(200);

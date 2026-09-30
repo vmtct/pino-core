@@ -1,0 +1,181 @@
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { encryptStaffRegistrationPii } from "../src/app/staff-registration-pii";
+import { AccessService } from "../src/modules/access-control/application/access-service";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import type { AccessPrincipal, AccessScopeType } from "../src/modules/access-control/domain/types";
+import { StaffRecordsService } from "../src/modules/workforce/application/staff-records-service";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
+
+const db = env.DB;
+const KEY = "test-registration-pii-key-that-is-at-least-thirty-two-characters";
+let access: AccessService;
+let founder: AccessPrincipal;
+
+beforeAll(async () => {
+  const bootstrap = await ensureFounderBootstrap(db, createRequestContext("development"), "spv-founder@pino.invalid");
+  await ensurePermissionRegistry(db, createRequestContext("development"));
+  access = new AccessService(db);
+  founder = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${bootstrap.founderUserId}`, email: bootstrap.normalizedEmail };
+});
+
+describe("Workforce Staff private data view", () => {
+  it("keeps ordinary staff.record.view redacted and private permission deny-by-default", async () => {
+    const staffId = await staff("redacted", { governmentId: "079111222333", issueDate: "2025-01-02", issuePlace: "Can Tho" });
+    const ordinary = await actor("ordinary", ["team.bo.access", "staff.record.view"], "GLOBAL");
+    const direct = await new StaffRecordsService(db, { authorize: access.authorize.bind(access), authorizeInternalDirectoryRead: async () => Promise.reject(new Error("not used")) }).get(ordinary, staffId);
+    for (const key of ["governmentId", "governmentIdIssueDate", "governmentIdIssuePlace"]) expect(direct).not.toHaveProperty(key);
+
+    const read = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffId}` }, ordinary);
+    expect(read.status).toBe(200);
+    const operational = (read.body as { data: Record<string, unknown> }).data;
+    for (const key of ["governmentId", "governmentIdIssueDate", "governmentIdIssuePlace", "bank", "documents"]) expect(operational).not.toHaveProperty(key);
+
+    const denied = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffId}/private` }, ordinary);
+    expect(denied.status).toBe(403);
+    expect(denied.body).toMatchObject({ error: { code: "ACCESS_PERMISSION_DENIED" } });
+  });
+
+  it("reveals legacy government ID with GLOBAL authority and never invents Bank data", async () => {
+    const staffId = await staff("legacy", { governmentId: "079444555666", issueDate: "2024-03-04", issuePlace: "Can Tho" });
+    const reader = await actor("global-private", ["team.bo.access", "staff.record.private.view"], "GLOBAL");
+    const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffId}/private` }, reader);
+    expect(response.status).toBe(200);
+    expect(response.body).toMatchObject({ data: {
+      staffMemberId: staffId,
+      governmentId: { number: "079444555666", issueDate: "2024-03-04", issuePlace: "Can Tho" },
+      bank: null,
+      documents: [],
+      source: "STAFF_RECORD",
+    } });
+  });
+
+  it("decrypts approved registration PII, audits without sensitive values, and protects document bytes", async () => {
+    const staffId = await staff("registered");
+    const targetUserId = await linkedTargetUser(staffId);
+    const registration = await approvedRegistration(staffId, targetUserId, {
+      governmentIdNumber: "079123456789",
+      bankName: "Vietcombank",
+      bankAccountNumber: "1234567890",
+      bankAccountHolder: "REGISTERED STAFF",
+      bankBranch: "Can Tho",
+    });
+    const document = await registrationDocument(registration.requestId, "front", new TextEncoder().encode("cccd-front-private"));
+    const reader = await actor("global-sensitive", ["team.bo.access", "staff.record.private.view"], "GLOBAL");
+
+    const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffId}/private` }, reader);
+    expect(response.status).toBe(200);
+    const data = (response.body as { data: Record<string, unknown> & { documents: Array<Record<string, unknown>> } }).data;
+    expect(data).toMatchObject({
+      staffMemberId: staffId,
+      governmentId: { number: "079123456789" },
+      bank: { name: "Vietcombank", accountNumber: "1234567890", accountHolder: "REGISTERED STAFF", branch: "Can Tho" },
+      source: "APPROVED_REGISTRATION",
+    });
+    expect(data.documents).toEqual([expect.objectContaining({ id: document.id, side: "front", mimeType: "image/png" })]);
+    expect(JSON.stringify(data)).not.toContain(document.objectKey);
+    expect(JSON.stringify(data)).not.toContain(registration.ciphertext);
+
+    const audit = await db.prepare(`SELECT payload_json FROM audit_events WHERE action='WORKFORCE_STAFF_PRIVATE_DATA_VIEWED' AND subject_id=? ORDER BY occurred_at DESC LIMIT 1`).bind(staffId).first<{ payload_json: string }>();
+    expect(audit).not.toBeNull();
+    for (const secret of ["079123456789", "1234567890", "REGISTERED STAFF", document.objectKey, registration.ciphertext]) expect(audit!.payload_json).not.toContain(secret);
+
+    const file = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffId}/private/documents/${document.id}` }, reader);
+    expect(file.status).toBe(200);
+    const fileData = (file.body as { data: { bytes: ArrayBuffer; [key: string]: unknown } }).data;
+    expect(new TextDecoder().decode(fileData.bytes)).toBe("cccd-front-private");
+    expect(fileData).not.toHaveProperty("objectKey");
+
+    const otherStaff = await staff("wrong-target");
+    const wrongTarget = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${otherStaff}/private/documents/${document.id}` }, reader);
+    expect(wrongTarget.status).toBe(404);
+    expect(wrongTarget.body).toMatchObject({ error: { code: "WORKFORCE_STAFF_DOCUMENT_NOT_FOUND" } });
+  });
+
+  it("requires exact direct target CENTER assignment for CENTER-scoped private read", async () => {
+    const centerA = await center("spv-a");
+    const centerB = await center("spv-b");
+    const staffId = await staff("center-target", { governmentId: "079000111222" });
+    await linkedTargetUser(staffId, centerA);
+    const reader = await actor("center-private", ["team.bo.access", "staff.record.private.view"], "CENTER", centerA);
+    await assignExistingActorRole(reader, "center-private", centerB);
+
+    const allowed = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffId}/private`, body: { centerId: centerA } }, reader);
+    expect(allowed.status).toBe(200);
+
+    const wrongCenter = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffId}/private`, body: { centerId: centerB } }, reader);
+    expect(wrongCenter.status).toBe(403);
+    expect(wrongCenter.body).toMatchObject({ error: { code: "ACCESS_PERMISSION_DENIED" } });
+
+    const missingCenter = await executeBoAccessAsPrincipal(env, { method: "GET", path: `workforce/staff-records/${staffId}/private` }, reader);
+    expect(missingCenter.status).toBe(403);
+  });
+});
+
+async function center(prefix: string): Promise<CanonicalId<"center">> {
+  const id = createCanonicalId<"center">(), at = new Date().toISOString();
+  await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(id, `${prefix}-${id.slice(-8)}`, prefix, at, at).run();
+  return id;
+}
+
+async function staff(prefix: string, extra: { governmentId?: string; issueDate?: string; issuePlace?: string } = {}): Promise<CanonicalId<"staff_member">> {
+  const id = createCanonicalId<"staff_member">(), at = new Date().toISOString();
+  await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,government_id,government_id_issue_date,government_id_issue_place,created_at,updated_at) VALUES(?,?,'active',?,?,?,?,?)`)
+    .bind(id, prefix, extra.governmentId ?? null, extra.issueDate ?? null, extra.issuePlace ?? null, at, at).run();
+  return id;
+}
+
+async function actor(prefix: string, permissions: string[], scopeType: AccessScopeType, scopeId: CanonicalId | null = null): Promise<AccessPrincipal> {
+  const userId = createCanonicalId<"access_user">(), at = new Date().toISOString();
+  await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(userId, at, at).run();
+  const roleKey = `${prefix}-${userId.slice(-8)}`;
+  const roleId = await access.createRole(createRequestContext("development"), founder, { roleKey, displayName: prefix, permissionKeys: permissions });
+  await access.assignRole(createRequestContext("development"), founder, { userId, roleId, scopeType, scopeId });
+  const principal: AccessPrincipal = { userId, staffMemberId: null, externalProvider: "local_password", externalSubject: `local-password:${userId}`, email: `${prefix}@pino.invalid` };
+  Object.assign(principal, { __roleId: roleId });
+  return principal;
+}
+
+async function assignExistingActorRole(principal: AccessPrincipal, prefix: string, centerId: CanonicalId<"center">) {
+  const rows = await db.prepare(`SELECT r.id FROM access_roles r JOIN access_role_assignments a ON a.role_id=r.id WHERE a.user_id=? AND r.role_key LIKE ? LIMIT 1`).bind(principal.userId, `${prefix}-%`).first<{ id: string }>();
+  if (!rows) throw new Error("actor role missing");
+  await access.assignRole(createRequestContext("development"), founder, { userId: principal.userId, roleId: rows.id as CanonicalId<"access_role">, scopeType: "CENTER", scopeId: centerId });
+}
+
+async function linkedTargetUser(staffId: CanonicalId<"staff_member">, centerId?: CanonicalId<"center">) {
+  const userId = createCanonicalId<"access_user">(), at = new Date().toISOString();
+  await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffId, at, at).run();
+  if (centerId) {
+    const roleId = await access.createRole(createRequestContext("development"), founder, { roleKey: `target-center-${userId.slice(-8)}`, displayName: "Target Center", permissionKeys: ["staff.profile.view_self"] });
+    await access.assignRole(createRequestContext("development"), founder, { userId, roleId, scopeType: "CENTER", scopeId: centerId });
+  }
+  return userId;
+}
+
+async function approvedRegistration(staffId: CanonicalId<"staff_member">, accessUserId: CanonicalId<"access_user">, input: { governmentIdNumber: string; bankName: string; bankAccountNumber: string; bankAccountHolder: string; bankBranch: string | null }) {
+  const requestId = createCanonicalId<"workforce_staff_registration_request">(), at = new Date().toISOString();
+  const ciphertext = await encryptStaffRegistrationPii({
+    dateOfBirth: "1990-01-01", currentAddress: "Private address", ...input,
+  }, KEY, requestId);
+  await db.prepare(`INSERT INTO workforce_staff_registration_requests(
+    id,status,display_label,email_normalized,mobile,pii_ciphertext,pii_key_version,government_id_last4,bank_account_last4,pending_email_key,
+    submitted_at,reviewed_at,reviewed_by_user_id,approved_staff_member_id,approved_access_user_id,rejection_reason,version
+  ) VALUES(?,'APPROVED',?,?,?,?,1,?,?,NULL,?,?,?,?,?,NULL,1)`)
+    .bind(requestId, "Registered Staff", `registered-${requestId.slice(-8)}@pino.invalid`, "0900000000", ciphertext, input.governmentIdNumber.slice(-4), input.bankAccountNumber.slice(-4), at, at, founder.userId, staffId, accessUserId).run();
+  return { requestId, ciphertext };
+}
+
+async function registrationDocument(requestId: CanonicalId<"workforce_staff_registration_request">, side: "front" | "back", bytes: Uint8Array) {
+  const id = createCanonicalId<"workforce_staff_registration_document">();
+  const objectKey = `staff-registration/${requestId}/government-id/${id}-${side}.png`;
+  const digest = await crypto.subtle.digest("SHA-256", Uint8Array.from(bytes).buffer);
+  const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const object = await env.STAFF_DOCUMENTS.put(objectKey, bytes, { httpMetadata: { contentType: "image/png", cacheControl: "private, no-store" }, customMetadata: { sha256 } });
+  const at = new Date().toISOString();
+  await db.prepare(`INSERT INTO workforce_staff_registration_documents(id,registration_request_id,document_kind,side,object_key,mime_type,byte_size,sha256,etag,created_at)
+    VALUES(?,?,'government_id',?,?,'image/png',?,?,?,?)`).bind(id, requestId, side, objectKey, bytes.byteLength, sha256, object.httpEtag, at).run();
+  return { id, objectKey };
+}

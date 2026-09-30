@@ -10,6 +10,12 @@ parent_spec: docs/features/approved/workforce-staff-records.md
 
 # Workforce Staff Records Runtime Handoff v1
 
+## 2026-09-28 bounded implementation packet — Staff private data view
+
+Implement `staff.record.private.view` as BO read-only authority with GLOBAL/CENTER scopes. Remove sensitive CCCD fields from ordinary Staff-record projection, add an exact-Staff private projection plus protected CCCD document read, audit each successful reveal without PII, and add explicit-reveal BO Staff-detail UI. CENTER authorization must verify the target Staff has a current direct active CENTER RoleAssignment at the exact Center; no inferred Center relationship is permitted. Reuse approved registration encrypted PII and private document storage; do not add Bank editing/payroll semantics or Production mutation.
+
+Required negative coverage: no permission, wrong/missing Center, target without direct Center assignment, ordinary profile read, wrong-target document read, ciphertext/object-key leakage, and UI prefetch.
+
 ## Implementation completion checkpoint — 2026-08-31
 
 The bounded Core runtime is implemented and locally integrated. Focused/full validation and the independent PRE-MAIN audit pass with no unresolved P0/P1. No staging or production readiness is claimed by this handoff. Evidence: `docs/features/audits/workforce-staff-records-pre-main-audit-2026-08-31.md`.

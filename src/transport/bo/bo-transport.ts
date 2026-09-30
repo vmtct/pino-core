@@ -69,6 +69,7 @@ async function executeBoWithPrincipal(
             .bind(principal.staffMemberId)
             .first<{ displayName: string; status: string; department: string | null; roleLabel: string | null; employmentType: string | null }>()
         : null;
+      const entitlement = await access.getEntitlementProjection(principal, {});
       return {
         status: 200,
         body: {
@@ -80,6 +81,7 @@ async function executeBoWithPrincipal(
             staffProfile: staffProfile ?? null,
             surface: "BO",
             entitled: true,
+            permissionKeys: entitlement.permissionKeys,
           },
         },
         requestId: context.requestId,
