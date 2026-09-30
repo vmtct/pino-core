@@ -54,6 +54,7 @@ export interface WorkforceCommandReplay {
 interface SubmissionRow { id: string; staff_member_id: string; center_id: string; term_week_id: string; status: "DRAFT" | "SUBMITTED"; version: number; last_mutation_id: string; submitted_at: string | null; created_at: string; updated_at: string }
 interface TemplateRow { id: string; center_id: string; code: string; display_label: string; start_local_time: string; end_local_time: string; status: "ACTIVE" | "INACTIVE"; created_at: string; updated_at: string }
 interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
+interface ShiftRoleCancelRow { id:string; role_type:"FRONT_DESK"|"TEACHER"; target_type:"CENTER"|"SESSION"; target_id:string; version:number }
 
 export class WorkforceShiftOperationsService {
   constructor(
@@ -370,12 +371,32 @@ export class WorkforceShiftOperationsService {
     await this.requireBo(principal, "workforce.assignment.assign", current.centerId);
     const prior = await this.replayAssignment("workforce.assignment.cancel", replay);
     if (prior) return prior;
+    const activeRoles = (await this.db.prepare(`SELECT id,role_type,target_type,target_id,version FROM workforce_shift_role_assignments WHERE shift_assignment_id=? AND status='ACTIVE' ORDER BY id`)
+      .bind(assignmentId).all<ShiftRoleCancelRow>()).results;
+    for (const role of activeRoles) {
+      if (role.role_type !== "TEACHER") continue;
+      const owner = await this.db.prepare(`SELECT o.staff_member_id,s.status session_status FROM session_learning_owners o JOIN sessions s ON s.id=o.session_id WHERE o.session_id=?`).bind(role.target_id).first<{ staff_member_id:string; session_status:string }>();
+      if (owner?.staff_member_id === current.staffMemberId && owner.session_status !== "CANCELLED") {
+        conflict("Hand off the Session Learning Owner before cancelling this ShiftAssignment");
+      }
+    }
     const normalizedReason = text(reason, "cancellationReason", 240);
     const at = this.now();
     const mutationId = createCanonicalId<"workforce_mutation">();
     const event = createAuditEvent(context, "WORKFORCE_SHIFT_ASSIGNMENT_CANCELLED", "shift_assignment", assignmentId, { reason: normalizedReason }, { type: "user", id: principal.userId }, at);
+    const roleStatements=activeRoles.flatMap((role)=>{
+      const roleEvent=createAuditEvent(context,"WORKFORCE_SHIFT_ROLE_CANCELLED","shift_role_assignment",parseCanonicalId<"shift_role_assignment">(role.id),{
+        shiftAssignmentId:assignmentId,roleType:role.role_type,targetType:role.target_type,targetId:role.target_id,reason:normalizedReason,
+      },{type:"user",id:principal.userId},at);
+      return[
+        this.db.prepare(`UPDATE workforce_shift_role_assignments SET status='CANCELLED',version=version+1,cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,updated_at=? WHERE id=? AND status='ACTIVE' AND version=? AND EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND cancellation_mutation_id=?)`)
+          .bind(principal.userId,at,normalizedReason,at,role.id,role.version,assignmentId,mutationId),
+        prepareConditionalAudit(this.db,roleEvent,`EXISTS(SELECT 1 FROM workforce_shift_role_assignments WHERE id=? AND status='CANCELLED' AND cancelled_by_user_id=? AND cancelled_at=?)`,[role.id,principal.userId,at]),
+      ];
+    });
     const results = await new D1AtomicWriter(this.db).commit([
       this.db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,cancellation_mutation_id=?,updated_at=? WHERE id=? AND status='ACTIVE'`).bind(principal.userId, at, normalizedReason, mutationId, at, assignmentId),
+      ...roleStatements,
       prepareConditionalAudit(this.db, event, `EXISTS(SELECT 1 FROM workforce_shift_assignments WHERE id=? AND status='CANCELLED' AND cancellation_mutation_id=?)`, [assignmentId, mutationId]),
       conditionalAssignmentReceipt(this.db, "workforce.assignment.cancel", replay, assignmentId, { assignmentId }, at, mutationId),
     ]);
