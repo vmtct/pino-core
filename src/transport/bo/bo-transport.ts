@@ -64,11 +64,13 @@ async function executeBoWithPrincipal(
       if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
       else await access.authorizeSurfaceEntry(principal, "BO");
 
+
       const staffProfile = principal.staffMemberId
         ? await env.DB.prepare(`SELECT display_label displayName,status,department,role_label roleLabel,employment_type employmentType FROM workforce_staff_members WHERE id=?`)
             .bind(principal.staffMemberId)
             .first<{ displayName: string; status: string; department: string | null; roleLabel: string | null; employmentType: string | null }>()
         : null;
+
       const entitlement = await access.getEntitlementProjection(principal, {});
       return {
         status: 200,
