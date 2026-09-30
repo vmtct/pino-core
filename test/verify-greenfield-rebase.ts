@@ -5,7 +5,8 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0094_pancake_external_identity_foundation.sql");
+assert.equal(migrationNames.at(-1), "0098_access_staff_password_reset_challenges.sql");
+
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -35,7 +36,9 @@ verifyPopulated0034ClaimUpgrade();
 verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
 verifyTermWeekWorkforceContainmentGuard();
-console.log("Verified fresh 0001..0094 including Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+verifyStaffPasswordResetChallengeBoundary();
+console.log("Verified fresh 0001..0098 including Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+
 
 
 function verifyTermWeekWorkforceContainmentGuard() {
@@ -995,6 +998,16 @@ function assertAcquisitionLeadBoundary(db: DatabaseSync) {
   const fks = db.prepare("PRAGMA foreign_key_list('acquisition_intents')").all().map((row) => ({ ...(row as object) }));
   assert.equal(fks.length, 1);
   assert.equal((fks[0] as { table: string }).table, "acquisition_leads");
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+}
+
+function verifyStaffPasswordResetChallengeBoundary() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames) db.exec(requiredMigration(name));
+  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name='access_staff_password_reset_challenges'"), 1);
+  assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='index' AND name='idx_access_staff_password_reset_active_user'"), 1);
+  const fks = db.prepare("PRAGMA foreign_key_list('access_staff_password_reset_challenges')").all();
+  assert.ok(fks.some((row) => (row as { table: string }).table === "access_users"));
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
 }
 

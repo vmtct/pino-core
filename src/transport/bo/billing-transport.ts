@@ -20,10 +20,10 @@ export async function dispatchBillingTransport(
 ):Promise<BillingDispatchResult|null> {
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,"");
   if(!path.startsWith("billing/"))return null;
-  await access.authorizeSurface(principal,"BO",{});
+  await access.authorizeSurfaceEntry(principal,"BO");
   const body=objectBody(request.body),service=new BillingService(env.DB);
   if(method==="GET"&&path==="billing/product-plans"){
-    await access.authorize(principal,"billing.view",{});
+    await access.authorizeFeatureEntry(principal,"billing.view");
     return ok(await service.listProductPlans());
   }
 
@@ -40,13 +40,16 @@ export async function dispatchBillingTransport(
   }
 
   if(method==="POST"&&path==="billing/sales"){
-    await access.authorize(principal,"billing.manage",{pathId:id<"path_program">(requiredString(body.pathProgramId))});
+    const pathProgramId=id<"path_program">(requiredString(body.pathProgramId)),centerId=id<"center">(requiredString(body.centerId));
+    const centerPath=await env.DB.prepare("SELECT 1 ok FROM running_classes WHERE center_id=? AND path_program_id=? AND status='ACTIVE' LIMIT 1").bind(centerId,pathProgramId).first<{ok:number}>();
+    if(!centerPath)invalid("Billing sale Center must actively deliver the selected Path");
+    await access.authorize(principal,"billing.manage",{centerId,pathId:pathProgramId});
     const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
     return created(await service.createSale(context,{
       ...replay,
       payerParentUserId:id<"parent_user">(requiredString(body.payerParentUserId)),
       studentProfileId:id<"student_profile">(requiredString(body.studentProfileId)),
-      pathProgramId:id<"path_program">(requiredString(body.pathProgramId)),
+      pathProgramId,
       productPlanId:id<"product_plan">(requiredString(body.productPlanId)),
       contractualStartsOn:requiredString(body.contractualStartsOn),
       itemDiscountMinor:body.itemDiscountMinor===undefined?0:integer(body.itemDiscountMinor,0),

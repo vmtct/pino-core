@@ -22,6 +22,7 @@ export const PERMISSION_REGISTRY = [
 
   permission("access.user.view", "access", "View users", "View canonical access users and their assignments.", "read", "BO", ALL_SCOPES),
   permission("access.user.manage", "access", "Manage users", "Activate or suspend canonical access users.", "mutation", "BO", GLOBAL_ONLY),
+  permission("access.staff_password.reset", "access", "Reset Staff password", "Rotate a Staff local password to a Core-generated temporary password and require password change.", "mutation", "BO", GLOBAL_ONLY),
   permission("access.role.view", "access", "View roles", "View access roles and permission membership.", "read", "BO", ALL_SCOPES),
   permission("access.role.create", "access", "Create roles", "Create configurable custom roles.", "mutation", "BO", ALL_SCOPES),
   permission("access.role.edit", "access", "Edit roles", "Edit configurable custom roles and permission membership.", "mutation", "BO", ALL_SCOPES),
@@ -40,6 +41,10 @@ export const PERMISSION_REGISTRY = [
   permission("workforce.assignment.assign", "workforce", "Assign workforce", "Create or change workforce assignments.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.shift_template.manage", "workforce", "Manage shift templates", "Create and activate or deactivate operational Shift Templates.", "mutation", "BO", ALL_SCOPES),
   permission("workforce.policy.manage", "workforce", "Manage workforce policy", "Manage canonical Workforce policy through the approved policy boundary.", "mutation", "BO", GLOBAL_ONLY),
+  permission("workforce.policy.manage_center", "workforce", "Manage Center workforce policy", "Manage canonical Workforce policy overrides for an authorized Center.", "mutation", "BO", CENTER_SCOPES),
+  permission("workforce.availability.lock", "workforce", "Lock staff availability", "Manually lock Staff availability for an authorized Center and TermWeek.", "mutation", "BO", CENTER_SCOPES),
+  permission("workforce.availability.reopen", "workforce", "Reopen staff availability", "Temporarily reopen Staff availability for an authorized Center and TermWeek.", "mutation", "BO", CENTER_SCOPES),
+  permission("workforce.plan.reopen", "workforce", "Reopen workforce plan", "Temporarily reopen a published Workforce week for an authorized Center.", "mutation", "BO", CENTER_SCOPES),
   permission("workforce.duty_exception.view", "workforce", "View duty exceptions", "View staff checkout exception requests within authorized Center scope.", "read", "BO", CENTER_SCOPES),
   permission("workforce.duty_exception.approve", "workforce", "Approve duty exceptions", "Approve an exact staff checkout exception after fresh credential verification within authorized Center scope.", "mutation", "BO", CENTER_SCOPES),
   permission("workforce.training.view_self", "workforce", "View own training", "View assigned internal training and qualification state for the authenticated StaffMember.", "read", "TOS", ALL_SCOPES, "SELF_STAFF_ONLY"),

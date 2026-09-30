@@ -5,6 +5,7 @@ import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 export type ShiftTemplateId = CanonicalId<"shift_template">;
 export type AvailabilitySubmissionId = CanonicalId<"availability_submission">;
 export type ShiftAssignmentId = CanonicalId<"shift_assignment">;
+export type ShiftTimeBasis = "SHIFT_TEMPLATE" | "TEACHING_SESSIONS";
 
 export interface ShiftTemplate {
   id: ShiftTemplateId;
@@ -45,6 +46,7 @@ export interface StaffShiftAssignment {
   centerId: CenterId;
   workDate: string;
   shiftTemplateId: ShiftTemplateId;
+  timeBasis: ShiftTimeBasis;
   termWeekId: TermWeekId | null;
   status: "ACTIVE" | "CANCELLED";
   assignedByUserId: CanonicalId<"access_user">;
