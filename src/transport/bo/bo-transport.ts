@@ -118,7 +118,7 @@ async function executeBoWithPrincipal(
     if(onboarding)return{status:onboarding.status,body:onboarding.body,requestId:context.requestId};
     const acquisition=await dispatchAcquisitionTransport(env,actorContext,access,principal,request);
     if(acquisition)return{status:acquisition.status,body:acquisition.body,requestId:context.requestId};
-    const displayPlatform=await dispatchDisplayPlatformTransport(env,access,principal,request);
+    const displayPlatform=await dispatchDisplayPlatformTransport(env,actorContext,access,principal,request);
     if(displayPlatform)return{status:displayPlatform.status,body:displayPlatform.body,requestId:context.requestId};
     const accessAdmin=await dispatchBoAccessAdminControlPlane(actorContext,access,principal,request);
     if(accessAdmin)return{status:accessAdmin.status,body:accessAdmin.body,requestId:context.requestId};

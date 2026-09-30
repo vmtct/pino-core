@@ -73,7 +73,7 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const tvLaunch=/^tv\/displays\/([0-9a-f-]{36})\/launch$/.exec(path);
     if(method==="POST"&&tvLaunch){
       const deviceId=body.deviceId===undefined||body.deviceId===null?null:parseCanonicalId<"display_device">(requiredString(body.deviceId));
-      return{status:201,body:{data:await displays.launch(access,principal,parseCanonicalId<"display_definition">(tvLaunch[1]!),deviceId)},requestId:context.requestId};
+      return{status:201,body:{data:await displays.launch(access,principal,parseCanonicalId<"display_definition">(tvLaunch[1]!),deviceId,operatorContext)},requestId:context.requestId};
     }
     const pinoria=new PinoriaHouseService(env.DB);
     const wishQuery=new PinoriaWishQueryService(env.DB);

@@ -1,3 +1,4 @@
+import type { RequestContext } from "../../app/request-context";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
 import { DisplayPlatformService } from "../../modules/display/application/display-platform-service";
@@ -9,18 +10,18 @@ import type { BoAccessRequest } from "./bo-transport";
 type Result={status:number;body:unknown};
 
 export async function dispatchDisplayPlatformTransport(
-  env:Env, access:AccessService, principal:AccessPrincipal, request:BoAccessRequest,
+  env:Env, context:RequestContext, access:AccessService, principal:AccessPrincipal, request:BoAccessRequest,
 ):Promise<Result|null>{
   const path=request.path.replace(/^\/+|\/+$/g,""),method=request.method.toUpperCase(),service=new DisplayPlatformService(env.DB);
-  if(method==="GET"&&path==="tv/displays") return {status:200,body:{data:await service.listAuthorized(access,principal,"tv.view")}};
-  if(method==="GET"&&path==="tv/devices") return {status:200,body:{data:await service.listDevices(access,principal)}};
+  if(method==="GET"&&path==="tv/displays") return {status:200,body:{data:await service.listAuthorized(access,principal,"tv.view",true)}};
+  if(method==="GET"&&path==="tv/devices") return {status:200,body:{data:await service.listDevices(access,principal,true)}};
   if(method==="POST"&&path==="tv/devices"){
     const body=objectBody(request.body),metadata=objectOptional(body.metadata);
     return {status:201,body:{data:await service.registerDevice(access,principal,{
       key:string(body.key),displayName:string(body.displayName),
       centerId:nullableString(body.centerId),defaultDisplayId:nullableString(body.defaultDisplayId),
       ...(metadata===undefined?{}:{metadata}),
-    })}};
+    },true,context)}};
   }
   const update=/^tv\/devices\/([0-9a-f-]{36})\/update$/.exec(path);
   if(method==="POST"&&update){
@@ -29,7 +30,7 @@ export async function dispatchDisplayPlatformTransport(
       ...(body.displayName===undefined?{}:{displayName:string(body.displayName)}),
       ...(body.status===undefined?{}:{status:string(body.status) as "ACTIVE"|"INACTIVE"|"REVOKED"}),
       ...(body.defaultDisplayId===undefined?{}:{defaultDisplayId:nullableString(body.defaultDisplayId)}),
-    })}};
+    },true,context)}};
   }
   return null;
 }

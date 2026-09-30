@@ -2449,6 +2449,45 @@
       "scopeNote": "BO owner surface composes existing commercial and delivery contracts; underlying Subscription, Service Unit, Enrollment and Attendance semantics remain with their canonical owners."
     },
     {
+      "featureId": "display-runtime-platform",
+      "title": "Display Runtime Platform",
+      "specPath": "docs/features/approved/display-runtime-platform.md",
+      "supplementalPaths": [
+        "docs/features/approved/display-runtime-platform-foundation-review.md",
+        "docs/features/approved/display-runtime-platform-runtime-handoff-v1.md"
+      ],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/display-runtime-platform.md",
+        "docs/features/approved/display-runtime-platform-foundation-review.md",
+        "docs/platform-foundations.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/display-runtime-platform-runtime-handoff-v1.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "center-identity",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PLT-TV",
+      "domain": "PLATFORM",
+      "featureKind": "FOUNDATION",
+      "scopeNote": "Owns generic display definitions, managed display devices and opaque display runtime sessions. Runtime content domains retain semantic ownership; Reception Pinoria is the first adapter."
+    },
+    {
       "featureId": "ai-data-change-set-control-plane",
       "title": "AI Data Change-Set Control Plane",
       "specPath": "docs/features/approved/ai-data-change-set-control-plane.md",
