@@ -7,19 +7,19 @@
   "repositories": {
     "pino-core": {
       "branch": "hotfix/plt-web-cms-production-closure",
-      "headSha": "2287ca46259e885123a00ed4ec2a5e825bee7bb2",
+      "headSha": "b4cc70334317bdbaea00b2f12fe3c0242c47a31c",
       "mainSha": "2287ca46259e885123a00ed4ec2a5e825bee7bb2",
       "baseMainSha": "2287ca46259e885123a00ed4ec2a5e825bee7bb2"
     },
     "pino-team-os": {
       "branch": "hotfix/plt-web-cms-production-closure",
-      "headSha": "63cd5c0d5492c9cea94122a58bbb77a9b39141ee",
+      "headSha": "18ff58478f8a26e4aaa098ce1deef88f7edecd82",
       "mainSha": "63cd5c0d5492c9cea94122a58bbb77a9b39141ee",
       "baseMainSha": "63cd5c0d5492c9cea94122a58bbb77a9b39141ee"
     },
     "pino-web": {
       "branch": "hotfix/plt-web-cms-production-closure",
-      "headSha": "4c52e09a1bab39ed002bec515bc23bdc43332405",
+      "headSha": "39bf24db412ca57d466e448cd2bd13592bae6824",
       "mainSha": "4c52e09a1bab39ed002bec515bc23bdc43332405",
       "baseMainSha": "4c52e09a1bab39ed002bec515bc23bdc43332405"
     }
