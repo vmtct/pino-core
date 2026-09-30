@@ -21,6 +21,8 @@ export const PROCESS_LAUNCH_POLICY = Object.freeze({
   "scripts/pre-ga-production-local-auth-verification.node-test.mjs": { apis: ["spawnSync"], executables: ["bash"] },
   "scripts/production-authority/migration-authority.mjs": { apis: ["spawnSync"], executables: ["git"] },
   "scripts/production-authority/migration-authority.node-test.mjs": { apis: ["execFileSync"], executables: ["git"] },
+  "scripts/production-authority/release-candidate-authority.mjs": { apis: ["spawnSync"], executables: ["git"] },
+  "scripts/production-authority/release-candidate-authority.node-test.mjs": { apis: ["execFileSync"], executables: ["git"] },
   "scripts/slice-care-lib.mjs": { apis: ["execFileSync"], executables: ["gh"] },
   "scripts/slice-care.mjs": { apis: ["execFileSync"], executables: ["git"] },
   "scripts/slice-care.node-test.mjs": { apis: ["spawnSync"], executables: ["$NODE"] },
