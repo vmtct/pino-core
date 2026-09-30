@@ -133,14 +133,15 @@ describe("Workforce shift operations", () => {
     expect(["2026-09-02", "2026-09-03"]).toContain(current?.items[0]?.workDate);
   });
 
-  it("fails closed on policy denial/inactive staff and makes SUBMITTED immutable with atomic audit", async () => {
+  it("fails closed on policy denial/inactive staff and keeps SUBMITTED amendable while policy allows with atomic audit", async () => {
     const draft = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     policyAllowed = false;
     await expect(service.replaceOwnAvailabilityItems(principal, draft.id, draft.version, [])).rejects.toMatchObject({ code: "WORKFORCE_AVAILABILITY_POLICY_DENIED" });
     policyAllowed = true;
     const submitted = await service.submitOwnAvailability(createRequestContext("development"), principal, draft.id, draft.version);
     expect(submitted.status).toBe("SUBMITTED");
-    await expect(service.replaceOwnAvailabilityItems(principal, draft.id, submitted.version, [])).rejects.toMatchObject({ code: "WORKFORCE_AVAILABILITY_IMMUTABLE" });
+    const amended = await service.replaceOwnAvailabilityItems(principal, draft.id, submitted.version, []);
+    expect(amended).toMatchObject({ status: "SUBMITTED", version: submitted.version + 1, items: [] });
     const audit = await db.prepare(`SELECT actor_id FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_SUBMITTED' AND subject_id=?`).bind(draft.id).first<{ actor_id: string }>();
     expect(audit?.actor_id).toBe(userId);
     await db.prepare(`UPDATE workforce_staff_members SET status='inactive' WHERE id=?`).bind(staffId).run();
@@ -264,7 +265,7 @@ describe("Workforce shift operations", () => {
     expect(submitResults.filter((result) => result.status === "rejected")).toHaveLength(1);
     const submitAudit = await db.prepare(`SELECT count(*) count FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_SUBMITTED' AND subject_id=?`).bind(draft.id).first<{ count: number }>();
     expect(submitAudit?.count).toBe(1);
-    await expect(db.prepare(`UPDATE workforce_availability_submissions SET status='DRAFT' WHERE id=?`).bind(draft.id).run()).rejects.toThrow(/WORKFORCE_AVAILABILITY_SUBMITTED_IMMUTABLE/);
+    await expect(db.prepare(`UPDATE workforce_availability_submissions SET status='DRAFT' WHERE id=?`).bind(draft.id).run()).rejects.toThrow(/WORKFORCE_AVAILABILITY_VERSION_INVALID/);
 
     const assignment = await fixed.createAssignment(createRequestContext("development"), principal, { ...assignmentReplay(), staffMemberId: otherStaffId, centerId, workDate: "2026-09-06", shiftTemplateId: templateId, termWeekId: weekId });
     const cancelResults = await Promise.allSettled([

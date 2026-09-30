@@ -13,6 +13,7 @@ import { PolicyCenterAvailabilityGate, PolicyCenterTimekeepingGate } from "../..
 import { StaffRecordsService } from "../../modules/workforce/application/staff-records-service";
 import { R2PrivateStaffDocumentStorage } from "../../modules/workforce/infrastructure/r2/r2-private-staff-document-storage";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
+import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
@@ -106,8 +107,19 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   if (path === "availability" && method === "GET") return { data: await shifts.getOwnAvailability(principal, parseCanonicalId<"term-week">(stringField(input.termWeekId))) };
   if (path === "availability/draft" && method === "POST") {
     const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
-    const [submission, templates] = await Promise.all([shifts.getOrCreateOwnAvailabilityDraft(principal, termWeekId), shifts.listOwnAvailableShiftTemplates(principal, termWeekId)]);
-    return { data: { submission, templates } };
+    const submission = await shifts.getOrCreateOwnAvailabilityDraft(principal, termWeekId);
+    const [templates, window] = await Promise.all([
+      shifts.listOwnAvailableShiftTemplates(principal, termWeekId),
+      new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(submission.centerId, termWeekId),
+    ]);
+    return { data: { submission, templates, window } };
+  }
+  if (path === "availability/window" && method === "GET") {
+    const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
+    await shifts.getOwnAvailability(principal, termWeekId);
+    const week = await cyclesFor(env).getTermWeekContext(termWeekId);
+    if (!week) throw new DomainError({ code: ErrorCode.NotFound, message: "TermWeek was not found", category: "not_found", httpStatus: 404 });
+    return { data: await new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)).availability(week.centerId, termWeekId) };
   }
   if (path === "availability/items" && method === "PUT") return { data: await shifts.replaceOwnAvailabilityItems(principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion), availabilityItems(input.items)) };
   if (path === "availability/submit" && method === "POST") return { data: await shifts.submitOwnAvailability(context, principal, parseCanonicalId<"availability_submission">(stringField(input.submissionId)), integerField(input.expectedVersion)) };
@@ -130,15 +142,23 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   throw new DomainError({ code: ErrorCode.NotFound, message: "Workforce operation not found", category: "not_found", httpStatus: 404 });
 }
 
+function cyclesFor(env: Env) {
+  const centers = new CenterService(new D1CenterRepository(env.DB));
+  return new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+}
+
 function shiftService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
   const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
-  return new WorkforceShiftOperationsService(env.DB, access, cycles, new PolicyCenterAvailabilityGate(new PolicyResolver(env.DB)), activeStaff(env.DB));
+  return new WorkforceShiftOperationsService(
+    env.DB, access, cycles, new PolicyCenterAvailabilityGate(new PolicyResolver(env.DB)), activeStaff(env.DB), () => new Date(),
+    new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)),
+  );
 }
 
 function unscheduledCheckInService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
-  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers));
+  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), () => new Date(), new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)));
 }
 
 function timekeepingService(env: Env, access: AccessService) {
