@@ -1,6 +1,7 @@
-import type { CanonicalId } from "../../../platform/ids/canonical-id";
+import { parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import type { CenterId } from "../../center/domain/center";
 import type { StaffDutyGateContext, StaffDutyObligation, StaffDutyObligationSource } from "../domain/staff-duty";
+import { WorkforceEffectiveWorkWindowService } from "./effective-work-window-service";
 import type {
   StaffDutyAcknowledgementRepository,
   StaffDutyBriefing,
@@ -11,8 +12,6 @@ interface AssignmentBriefingRow {
   assignment_id: string;
   shift_code: string;
   shift_label: string;
-  start_local_time: string;
-  end_local_time: string;
 }
 
 export class WorkforceShiftBriefingSource implements StaffDutyBriefingSource {
@@ -24,20 +23,22 @@ export class WorkforceShiftBriefingSource implements StaffDutyBriefingSource {
     workDate: string;
   }): Promise<StaffDutyBriefing | null> {
     const rows = (await this.db.prepare(`
-      SELECT a.id assignment_id,t.code shift_code,t.display_label shift_label,
-             t.start_local_time,t.end_local_time
+      SELECT a.id assignment_id,t.code shift_code,t.display_label shift_label
       FROM workforce_shift_assignments a
       JOIN workforce_shift_templates t ON t.id=a.shift_template_id
       WHERE a.staff_member_id=? AND a.center_id=? AND a.work_date=? AND a.status='ACTIVE'
       ORDER BY t.start_local_time,a.id
     `).bind(input.staffMemberId, input.centerId, input.workDate).all<AssignmentBriefingRow>()).results;
     if (!rows.length) return null;
-    const revisionPayload = JSON.stringify(rows.map((row) => ({
+    const timing = new WorkforceEffectiveWorkWindowService(this.db);
+    const projections = await Promise.all(rows.map(async (row) => ({ row, work: await timing.resolve(parseCanonicalId<"shift_assignment">(row.assignment_id)) })));
+    const revisionPayload = JSON.stringify(projections.map(({row,work}) => ({
       assignmentId: row.assignment_id,
       code: row.shift_code,
       label: row.shift_label,
-      start: row.start_local_time,
-      end: row.end_local_time,
+      timeBasis: work.timeBasis,
+      windows: work.windows,
+      reconciliationRequired: work.reconciliationRequired,
     })));
     const revision = await sha256(revisionPayload);
     const briefingRef = `shift:${input.centerId}:${input.workDate}`;
@@ -47,10 +48,12 @@ export class WorkforceShiftBriefingSource implements StaffDutyBriefingSource {
       staffMemberId: input.staffMemberId,
       centerId: input.centerId,
       workDate: input.workDate,
-      items: rows.map((row) => ({
+      items: projections.map(({row,work}) => ({
         key: `assignment:${row.assignment_id}`,
-        label: row.shift_label,
-        value: `${row.start_local_time}–${row.end_local_time}`,
+        label: work.timeBasis === "TEACHING_SESSIONS" ? `${row.shift_label} · Theo giờ lớp` : row.shift_label,
+        value: work.reconciliationRequired
+          ? "Cần xử lý lịch lớp"
+          : work.windows.map((window) => `${window.startsLocal.slice(11,16)}–${window.endsLocal.slice(11,16)}`).join(", "),
         sourceDomain: "WORKFORCE",
         sourceRef: row.assignment_id,
         critical: true,

@@ -159,6 +159,7 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
   }
   async status(token:string){const status=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").status(token);return {userId:status.principal.userId,staffMemberId:status.principal.staffMemberId,email:status.principal.email,passwordChangeRequired:status.passwordChangeRequired};}
   async changePassword(token:string,input:{password:string}){const result=await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").changePassword(createRequestContext(this.env.APP_ENV),token,input.password);return {token:result.token,expiresAt:result.expiresAt,userId:result.principal.userId,staffMemberId:result.principal.staffMemberId,email:result.principal.email,passwordChangeRequired:false};}
+
   private recovery(){return new StaffPasswordRecoveryService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"",{
     assertActive:(staffMemberId)=>requireActiveStaffMember(this.env.DB,staffMemberId),
     prepareCommitGuard:(staffMemberId)=>prepareActiveStaffMemberCommitGuard(this.env.DB,staffMemberId),
@@ -166,6 +167,7 @@ export class StaffPasswordControlPlane extends WorkerEntrypoint<Env>{
   async requestPasswordReset(input:{email:string}){return this.recovery().request(createRequestContext(this.env.APP_ENV),input.email);}
   async cancelPasswordReset(input:{token:string}){return this.recovery().cancelDelivery(createRequestContext(this.env.APP_ENV),input.token);}
   async resetPassword(input:{token:string;password:string}){return this.recovery().reset(createRequestContext(this.env.APP_ENV),input.token,input.password);}
+
   async logout(token:string){await new StaffPasswordService(this.env.DB,this.env.STAFF_PASSWORD_PEPPER??"").revoke(token);return {revoked:true};}
 }
 

@@ -92,3 +92,8 @@ Center, Workforce identity, Access domain contracts, and Operating Cycle are loc
 - `../../team-surface-access-control-v1.md`
 - `../../adr/0027-workforce-shift-operations.md`
 
+## Founder-approved Week Control amendment — 2026-09-28
+
+This amendment supersedes the v1 statements above that make SUBMITTED availability Staff-immutable or exclude post-submit correction. A SUBMITTED availability remains editable and may be resubmitted while the canonical Availability Window is OPEN; a governed VOIDED projection is terminal and may never be resurrected. Availability writes are fenced atomically against both a concurrent void and a concurrent Week Control version change.
+
+Availability Window policy resolves a GLOBAL default with optional CENTER override and fails closed when configuration is unavailable. Manual lock/reopen uses distinct Center-scoped permissions, optimistic control versioning, bounded reopen expiry, audit, and idempotent command receipts. These Week Control decisions are operational gates, not a second availability aggregate.
