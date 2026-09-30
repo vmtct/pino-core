@@ -5,6 +5,7 @@ import { ensureFounderBootstrap } from "../src/modules/access-control/applicatio
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
 
 const db = env.DB;
 let founderIdentity: AccessPrincipal;
@@ -89,6 +90,90 @@ describe("PLT-LEAD public acquisition intake", () => {
     const audit = await db.prepare("SELECT payload_json FROM audit_events WHERE action='ACQUISITION_INTENT_SUBMITTED' AND subject_id=?")
       .bind(accepted.data.intentId).first<{ payload_json: string }>();
     expect(audit?.payload_json).not.toContain(mobile);
+  });
+});
+
+describe("PLT-SALES F1 BO manual Lead creation", () => {
+  it("creates STAFF-source Intents, reuses the normalized Lead, and audits the authenticated user", async () => {
+    const mobile = phone();
+    const first = await bo("POST", "acquisition/intents", {
+      phone: "+84 " + mobile.slice(1), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: 9,
+    }, "manual-first-" + crypto.randomUUID());
+    const second = await bo("POST", "acquisition/intents", {
+      phone: mobile, sourceBrand: "TOPPI", intentKind: "PROGRAM_INTEREST", childAge: null,
+    }, "manual-second-" + crypto.randomUUID());
+
+    expect([first.status, second.status]).toEqual([201, 201]);
+    const firstData = data(first);
+    const secondData = data(second);
+    expect(firstData.leadId).toBe(secondData.leadId);
+    expect(firstData.intentId).not.toBe(secondData.intentId);
+    expect(await count("acquisition_leads", "normalized_contact_value", mobile)).toBe(1);
+    expect(await count("acquisition_intents", "lead_id", String(firstData.leadId))).toBe(2);
+
+    const detail = await bo("GET", "acquisition/intents/" + String(firstData.intentId));
+    expect(data(detail)).toMatchObject({
+      phone: mobile, sourceBrand: "PINO_HOUSE", sourceSurface: "STAFF", intentKind: "GENERAL_INQUIRY", childAge: 9, status: "SUBMITTED",
+    });
+    const audit = await db.prepare("SELECT actor_type,actor_id,payload_json FROM audit_events WHERE action='ACQUISITION_INTENT_SUBMITTED' AND subject_id=?")
+      .bind(firstData.intentId).first<{ actor_type: string; actor_id: string | null; payload_json: string }>();
+    expect(audit).toMatchObject({ actor_type: "user", actor_id: founderIdentity.userId });
+    expect(audit?.payload_json).not.toContain(mobile);
+  });
+
+  it("replays one exact manual create and rejects changed reuse of the idempotency key", async () => {
+    const mobile = phone();
+    const key = "manual-replay-" + crypto.randomUUID();
+    const body = { phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "OPEN_STUDIO", childAge: 8 };
+    const first = await bo("POST", "acquisition/intents", body, key);
+    const replay = await bo("POST", "acquisition/intents", body, key);
+    const changed = await bo("POST", "acquisition/intents", { ...body, intentKind: "GENERAL_INQUIRY" }, key);
+
+    expect(first.status).toBe(201);
+    expect(replay.status).toBe(201);
+    expect(data(replay)).toEqual(data(first));
+    expect(changed.status).toBe(409);
+    expect(error(changed).code).toBe("ACQUISITION_REPLAY_CONFLICT");
+    expect(await count("acquisition_intents", "lead_id", String(data(first).leadId))).toBe(1);
+  });
+
+  it("reactivates an archived manual Lead and preserves user provenance on the reactivation audit", async () => {
+    const mobile = phone();
+    const first = await bo("POST", "acquisition/intents", {
+      phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: null,
+    }, "manual-archive-" + crypto.randomUUID());
+    const firstData = data(first);
+    await bo("POST", "acquisition/intents/" + String(firstData.intentId) + "/close", { expectedVersion: 1, reason: "Synthetic neutralize" });
+    await bo("POST", "acquisition/leads/" + String(firstData.leadId) + "/archive", { expectedVersion: 1, reason: "Synthetic neutralize" });
+
+    const second = await bo("POST", "acquisition/intents", {
+      phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "PROGRAM_INTEREST", childAge: null,
+    }, "manual-reactivate-" + crypto.randomUUID());
+    expect(second.status).toBe(201);
+    expect(data(second).leadId).toBe(firstData.leadId);
+    const audit = await db.prepare("SELECT actor_type,actor_id FROM audit_events WHERE action='ACQUISITION_LEAD_REACTIVATED' AND subject_id=? ORDER BY occurred_at DESC LIMIT 1")
+      .bind(firstData.leadId).first<{ actor_type: string; actor_id: string | null }>();
+    expect(audit).toMatchObject({ actor_type: "user", actor_id: founderIdentity.userId });
+  });
+
+  it("rejects unsupported manual provenance, invalid phone, and principals without Lead permission", async () => {
+    const unsupported = await bo("POST", "acquisition/intents", {
+      phone: phone(), sourceBrand: "PINO_HOUSE", sourceSurface: "PINO_HOUSE_WEB", intentKind: "GENERAL_INQUIRY",
+    }, "manual-source-" + crypto.randomUUID());
+    expect(unsupported.status).toBe(400);
+    expect(error(unsupported).code).toBe("ACQUISITION_INVALID_INPUT");
+
+    const invalidPhone = await bo("POST", "acquisition/intents", {
+      phone: "123", sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY",
+    }, "manual-phone-" + crypto.randomUUID());
+    expect(invalidPhone.status).toBe(400);
+    expect(error(invalidPhone).code).toBe("ACQUISITION_INVALID_INPUT");
+
+    const principal = await unprivilegedPrincipal();
+    const denied = await boAs(principal, "POST", "acquisition/intents", {
+      phone: phone(), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY",
+    }, "manual-denied-" + crypto.randomUUID());
+    expect(denied.status).toBe(403);
   });
 });
 
@@ -209,6 +294,28 @@ async function bo(method: string, path: string, body?: Record<string, unknown>, 
     ...(body === undefined ? {} : { body }),
     ...(method === "POST" ? { idempotencyKey: idempotencyKey ?? `bo-${crypto.randomUUID()}` } : {}),
   }, founderIdentity);
+}
+
+async function boAs(principal: AccessPrincipal, method: string, path: string, body?: Record<string, unknown>, idempotencyKey?: string) {
+  return executeBoAccessAsPrincipal(env, {
+    method,
+    path,
+    ...(body === undefined ? {} : { body }),
+    ...(method === "POST" ? { idempotencyKey: idempotencyKey ?? `bo-${crypto.randomUUID()}` } : {}),
+  }, principal);
+}
+
+async function unprivilegedPrincipal(): Promise<AccessPrincipal> {
+  const userId = createCanonicalId<"access_user">();
+  const at = new Date().toISOString();
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId, at, at).run();
+  return {
+    userId,
+    staffMemberId: null,
+    externalProvider: "local_password",
+    externalSubject: `manual-lead-${userId}`,
+    email: `manual-lead-${userId.slice(-8)}@pino.invalid`,
+  };
 }
 
 function data(response: Awaited<ReturnType<typeof executeBoAccessAsPrincipal>>) {
