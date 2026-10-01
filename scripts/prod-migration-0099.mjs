@@ -21,7 +21,6 @@ export function canonicalLedger(files,{includeTarget=true}={}){
  const hits=names.map((name,index)=>name===TARGET_FILENAME?index:-1).filter(index=>index>=0);
  if(hits.length!==1)throw new Error("Canonical 0099 migration drift: target count "+hits.length+".");
  const targetIndex=hits[0];
- if(targetIndex!==names.length-1)throw new Error("Canonical 0099 migration must be terminal in sorted catalog.");
  if(targetIndex<1||names[targetIndex-1]!==BASELINE_FILENAME)throw new Error("Canonical 0099 predecessor drift.");
  const selected=includeTarget?names:names.slice(0,targetIndex);
  return selected.map((name,index)=>({id:index+1,name}));

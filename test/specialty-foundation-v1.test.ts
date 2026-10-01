@@ -1,0 +1,222 @@
+import {env} from "cloudflare:test";
+import {beforeAll,describe,expect,it} from "vitest";
+import {createRequestContext} from "../src/app/request-context";
+import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
+import {SpecialtyCatalogService} from "../src/modules/catalog/application/specialty-catalog-service";
+import {SessionService} from "../src/modules/delivery/application/session-service";
+import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
+import {SpecialtyFoundationService} from "../src/modules/membership/application/specialty-foundation-service";
+import {SubscriptionService} from "../src/modules/membership/application/subscription-service";
+import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+
+const db=env.DB;
+const now="2026-09-30T05:00:00.000Z";
+const clock=()=>new Date(now);
+const context=()=>createRequestContext("development");
+const students=new StudentProfileService(db,clock);
+const paths=new PathProgramService(db,clock);
+const specialties=new SpecialtyCatalogService(db,clock);
+const subscriptions=new SubscriptionService(db,clock);
+const sessions=new SessionService(db,undefined,clock);
+const foundation=new SpecialtyFoundationService(db,clock);
+
+let actor:CanonicalId<"access_user">;
+let parent:CanonicalId<"parent_user">;
+let student:CanonicalId<"student_profile">;
+let pathId:CanonicalId<"path_program">;
+let moduleId:CanonicalId<"specialty_module">;
+let center:CanonicalId<"center">;
+
+beforeAll(async()=>{  const at="2026-01-01T00:00:00.000Z";
+  actor=createCanonicalId<"access_user">();
+  parent=createCanonicalId<"parent_user">();
+  center=createCanonicalId<"center">();
+  await db.batch([
+    db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(actor,at,at),
+    db.prepare("INSERT INTO parent_users(id,display_name,status,created_at,updated_at,version) VALUES(?,'Specialty Parent','ACTIVE',?,?,1)").bind(parent,at,at),
+    db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)").bind(center,"specialty-v1","Specialty V1",at,at),
+  ]);
+  student=(await students.create(context(),{displayName:"Specialty Learner",birthYear:2018,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
+  pathId=(await paths.create(context(),{code:"specialty-v1-path",displayName:"Specialty V1 Path"})).id;
+  const family=await specialties.createFamily(context(),{pathProgramId:pathId,code:"ghibli",displayName:"Ghibli Piano"});
+  moduleId=(await specialties.createModule(context(),{familyId:family.id,code:"ghibli-l1",displayName:"Level 1",level:1})).id;
+  await db.prepare("INSERT INTO guardian_relationships(id,student_id,parent_user_id,relationship_type,is_primary_guardian,status,effective_from,created_at,updated_at,version) VALUES(?,?,?,'PARENT',1,'ACTIVE',?,?,?,1)")
+    .bind(createCanonicalId<"guardian_relationship">(),student,parent,at,at,at).run();
+});
+
+describe("Specialty Foundation V1 catalog and permissive policy",()=>{
+  it("SPF-001/002 keeps offer economics configurable and defaults to permissive purchase",async()=>{
+    const offer=await foundation.createOffer(context(),{
+      specialtyModuleId:moduleId,offerCode:"upgrade-8",offerMode:"UPGRADE",
+      listPriceMinor:690000,currency:"VND",nominalUnits:8,createdByUserId:actor,
+    });
+    expect(offer).toMatchObject({offerMode:"UPGRADE",listPriceMinor:690000,nominalUnits:8,enabled:true});
+    const subscription=await subscriptions.createAndActivate(context(),subscriptionInput("permissive",2));
+    const decision=await foundation.evaluatePurchase({
+      studentProfileId:student,offerId:offer.id,sourceSubscriptionId:subscription.id,centerId:center,effectiveAt:now,
+    });
+    expect(decision).toMatchObject({allowed:true,reasons:[],policySource:"BUILTIN_PERMISSIVE_V1",sourceAvailableUnits:2});
+  });  it("lets an effective Policy Center override tighten purchase without schema changes",async()=>{
+    const offer=await foundation.createOffer(context(),{
+      specialtyModuleId:moduleId,offerCode:"strict-8",offerMode:"UPGRADE",
+      listPriceMinor:790000,currency:"VND",nominalUnits:8,createdByUserId:actor,
+    });
+    const subscription=await subscriptions.createAndActivate(context(),subscriptionInput("strict",2));
+    await seedPolicy("purchase.v1",{
+      allowPurchase:true,
+      requireSourceSubscriptionModes:["UPGRADE"],
+      requireActiveSourceSubscription:true,
+      requireSufficientSourceUnits:true,
+    });
+    const decision=await foundation.evaluatePurchase({
+      studentProfileId:student,offerId:offer.id,sourceSubscriptionId:subscription.id,centerId:center,effectiveAt:now,
+    });
+    expect(decision.allowed).toBe(false);
+    expect(decision.reasons).toContain("SOURCE_SUBSCRIPTION_UNITS_INSUFFICIENT");
+    expect(decision.policySource).toBe("POLICY_CENTER");
+  });
+});
+
+describe("Specialty Foundation V1 commercial, claims and rewards",()=>{
+  it("SPF-003 upgrade snapshots purchase without adding regular Service Units",async()=>{
+    const offer=await foundation.createOffer(context(),{
+      specialtyModuleId:moduleId,offerCode:"upgrade-commercial",offerMode:"UPGRADE",
+      listPriceMinor:690000,currency:"VND",nominalUnits:8,createdByUserId:actor,
+    });
+    const subscription=await subscriptions.createAndActivate(context(),subscriptionInput("upgrade-commercial",10));
+    const before=await subscriptions.historicalBalance(subscription.id);
+    const result=await foundation.purchase(context(),purchaseInput("upgrade-commercial",offer.id,subscription.id));
+    expect(result.purchase).toMatchObject({offerMode:"UPGRADE",priceMinor:690000,nominalUnits:8,sourceSubscriptionId:subscription.id});
+    expect(result.allocation).toMatchObject({allocatedUnits:8,sourceSubscriptionId:subscription.id});
+    expect(result.bill).toMatchObject({grossAmountMinor:690000,netAmountMinor:690000});
+    expect(result.bill.specialtyItems).toHaveLength(1);
+    expect(await subscriptions.historicalBalance(subscription.id)).toBe(before);
+    const entitlement=await db.prepare("SELECT source_type,source_subscription_id FROM specialty_entitlements WHERE student_profile_id=? AND specialty_module_id=? AND revoked_at IS NULL").bind(student,moduleId).first<{source_type:string;source_subscription_id:string|null}>();
+    expect(entitlement).toEqual({source_type:"PURCHASED",source_subscription_id:subscription.id});
+  });  it("SPF-004 standalone creates an independent allocation and entitlement",async()=>{
+    const offer=await foundation.createOffer(context(),{
+      specialtyModuleId:moduleId,offerCode:"standalone",offerMode:"STANDALONE",
+      listPriceMinor:2290000,currency:"VND",nominalUnits:8,createdByUserId:actor,
+    });
+    const result=await foundation.purchase(context(),purchaseInput("standalone",offer.id,null));
+    expect(result.purchase).toMatchObject({offerMode:"STANDALONE",priceMinor:2290000,sourceSubscriptionId:null});
+    expect(result.allocation).toMatchObject({allocatedUnits:8,sourceSubscriptionId:null});
+    expect(result.bill.specialtyItems[0]).toMatchObject({unitPriceMinor:2290000});
+  });
+
+  it("SPF-005/006 claims non-consecutive sessions and only UPGRADE consumes regular units",async()=>{
+    const upgradeOffer=await foundation.createOffer(context(),{
+      specialtyModuleId:moduleId,offerCode:"claim-upgrade",offerMode:"UPGRADE",
+      listPriceMinor:690000,currency:"VND",nominalUnits:8,createdByUserId:actor,
+    });
+    const standaloneOffer=await foundation.createOffer(context(),{
+      specialtyModuleId:moduleId,offerCode:"claim-standalone",offerMode:"STANDALONE",
+      listPriceMinor:2290000,currency:"VND",nominalUnits:8,createdByUserId:actor,
+    });
+    const subscription=await subscriptions.createAndActivate(context(),subscriptionInput("claim-upgrade",10));
+    const upgrade=await foundation.purchase(context(),purchaseInput("claim-upgrade",upgradeOffer.id,subscription.id));
+    const standalone=await foundation.purchase(context(),purchaseInput("claim-standalone",standaloneOffer.id,null));
+    const first=await session("2026-10-02"),middle=await session("2026-10-09"),second=await session("2026-10-16");
+    const otherCenter=createCanonicalId<"center">();
+    await db.prepare("INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)")
+      .bind(otherCenter,"specialty-other-center","Specialty Other Center",now,now).run();
+    await expect(foundation.claim(context(),upgrade.allocation.id,{...claimInput("wrong-center",first),centerId:otherCenter}))
+      .rejects.toThrow("Specialty claim Center does not match Session Center");
+    const before=await subscriptions.historicalBalance(subscription.id);
+    const claimA=await foundation.claim(context(),upgrade.allocation.id,claimInput("upgrade-a",first));
+    await subscriptions.consumeForSession(context(),subscription.id,middle,actor);
+    const claimB=await foundation.claim(context(),upgrade.allocation.id,claimInput("upgrade-b",second));
+    expect(claimA.sourceServiceUnitMovementId).not.toBeNull();
+    expect(claimB.sourceServiceUnitMovementId).not.toBeNull();
+    expect(await subscriptions.historicalBalance(subscription.id)).toBe(before-3);
+    const standaloneSession=await session("2026-10-23");
+    const standaloneBefore=await subscriptions.historicalBalance(subscription.id);
+    const standaloneClaim=await foundation.claim(context(),standalone.allocation.id,claimInput("standalone",standaloneSession));
+    expect(standaloneClaim.sourceServiceUnitMovementId).toBeNull();
+    expect(await subscriptions.historicalBalance(subscription.id)).toBe(standaloneBefore);
+    const replay=await foundation.claim(context(),standalone.allocation.id,claimInput("standalone",standaloneSession));
+    expect(replay.id).toBe(standaloneClaim.id);
+  });
+
+  it("SPF-007/008 manual completion grants physical and Pinoria rewards exactly once",async()=>{
+    const offer=await foundation.createOffer(context(),{
+      specialtyModuleId:moduleId,offerCode:"reward-standalone",offerMode:"STANDALONE",
+      listPriceMinor:2290000,currency:"VND",nominalUnits:8,createdByUserId:actor,
+    });
+    const relic=await foundation.createRelic(context(),{relicKey:"forest-spirit-lantern",displayName:"Forest Spirit Lantern",createdByUserId:actor});
+    await foundation.createRewardDefinition(context(),{
+      specialtyModuleId:moduleId,rewardCode:"pin-l1",rewardKind:"PHYSICAL",displayName:"Ghibli Pin L1",createdByUserId:actor,
+    });
+    await foundation.createRewardDefinition(context(),{
+      specialtyModuleId:moduleId,rewardCode:"relic-l1",rewardKind:"PINORIA_RELIC",displayName:"Forest Spirit Lantern",
+      pinoriaRelicId:relic.id,createdByUserId:actor,
+    });
+    const purchase=await foundation.purchase(context(),purchaseInput("reward",offer.id,null));    const input=completionInput("reward");
+    const completed=await foundation.complete(context(),purchase.allocation.id,input);
+    const replay=await foundation.complete(context(),purchase.allocation.id,input);
+    expect(replay.completion.id).toBe(completed.completion.id);
+    expect(completed.physicalRewards).toHaveLength(1);
+    expect(completed.pinoriaRelics).toHaveLength(1);
+    const otherStudent=(await students.create(context(),{displayName:"Reward Lineage Other",birthYear:2019,birthMonth:null,birthDay:null,birthPrecision:"YEAR_ONLY"})).id;
+    const latePhysical=await foundation.createRewardDefinition(context(),{
+      specialtyModuleId:moduleId,rewardCode:"late-pin",rewardKind:"PHYSICAL",displayName:"Late Pin",createdByUserId:actor,
+    });
+    await expect(db.prepare("INSERT INTO specialty_physical_reward_grants(id,specialty_completion_id,reward_definition_id,student_profile_id,granted_at) VALUES(?,?,?,?,?)")
+      .bind(createCanonicalId<"specialty_physical_reward_grant">(),completed.completion.id,latePhysical.id,otherStudent,now).run())
+      .rejects.toThrow(/SPECIALTY_PHYSICAL_REWARD_LINEAGE_INVALID/);
+    const relicA=await foundation.createRelic(context(),{relicKey:"lineage-a",displayName:"Lineage A",createdByUserId:actor});
+    const relicB=await foundation.createRelic(context(),{relicKey:"lineage-b",displayName:"Lineage B",createdByUserId:actor});
+    const lateRelic=await foundation.createRewardDefinition(context(),{
+      specialtyModuleId:moduleId,rewardCode:"late-relic",rewardKind:"PINORIA_RELIC",displayName:"Late Relic",pinoriaRelicId:relicA.id,createdByUserId:actor,
+    });
+    await expect(db.prepare("INSERT INTO pinoria_student_relic_grants(id,student_profile_id,pinoria_relic_id,specialty_completion_id,reward_definition_id,granted_by_user_id,granted_at) VALUES(?,?,?,?,?,?,?)")
+      .bind(createCanonicalId<"pinoria_student_relic_grant">(),student,relicB.id,completed.completion.id,lateRelic.id,actor,now).run())
+      .rejects.toThrow(/PINORIA_RELIC_GRANT_LINEAGE_INVALID/);
+    const physical=completed.physicalRewards[0]!;
+    expect(physical.status).toBe("PENDING");
+    const fulfilled=await foundation.fulfillPhysicalReward(context(),physical.id,{fulfilledByUserId:actor});
+    expect(fulfilled.status).toBe("FULFILLED");
+    const summary=await foundation.studentSummary(student);
+    expect(summary.allocations.some(item=>String(item.id)===purchase.allocation.id)).toBe(true);
+  });
+});
+
+function subscriptionInput(seed:string,units:number){
+  return{
+    studentProfileId:student,pathProgramId:pathId,serviceStartsOn:"2026-10-01",contractualEndsOn:"2027-01-01",
+    weeklyCommitment:2,purchasedUnits:units,commercialReference:seed,createdByUserId:actor,
+    idempotencyKeyHash:hash(seed+"-sub-key"),requestFingerprint:hash(seed+"-sub-fp"),
+  };
+}
+function purchaseInput(seed:string,offerId:CanonicalId<"specialty_offer">,sourceSubscriptionId:CanonicalId<"subscription">|null){
+  return{
+    payerParentUserId:parent,studentProfileId:student,offerId,sourceSubscriptionId,centerId:center,effectiveAt:now,
+    purchasedByUserId:actor,idempotencyKeyHash:hash(seed+"-purchase-key"),requestFingerprint:hash(seed+"-purchase-fp"),
+  };
+}function claimInput(seed:string,sessionId:CanonicalId<"session">){
+  return{
+    sessionId,centerId:center,effectiveAt:now,claimedByUserId:actor,
+    idempotencyKeyHash:hash(seed+"-claim-key"),requestFingerprint:hash(seed+"-claim-fp"),
+  };
+}
+function completionInput(seed:string){
+  return{
+    centerId:center,effectiveAt:now,evidence:{note:"manual V1"},completedByUserId:actor,
+    idempotencyKeyHash:hash(seed+"-complete-key"),requestFingerprint:hash(seed+"-complete-fp"),
+  };
+}
+async function session(localDate:string){
+  return(await sessions.createStandalone(context(),{
+    centerId:center,pathProgramId:pathId,localDate,windowStartsLocal:"18:00",windowEndsLocal:"19:00",createdByUserId:actor,
+  })).id;
+}
+async function seedPolicy(key:string,value:unknown){
+  const stream=createCanonicalId<"policy_stream">(),version=createCanonicalId<"policy_version">(),mutation=createCanonicalId<"policy_publish_mutation">();
+  await db.batch([
+    db.prepare("INSERT INTO policy_streams(id,domain,policy_key,target_type,target_id,revision,created_at,created_by_user_id) VALUES(?,'specialty',?,'GLOBAL',NULL,1,?,?)").bind(stream,key,now,actor),
+    db.prepare("INSERT INTO policy_versions(id,stream_id,version,stored_state,effective_from,effective_until,payload_json,created_by_user_id,created_at,change_reason,publish_mutation_id) VALUES(?,?,1,'PUBLISHED','2026-09-30T00:00:00.000Z',NULL,?,?,?,'test override',?)").bind(version,stream,JSON.stringify(value),actor,now,mutation),
+  ]);
+}
+function hash(seed:string){
+  return Array.from({length:64},(_,i)=>"0123456789abcdef"[(seed.charCodeAt(i%seed.length)+i)%16]).join("");
+}

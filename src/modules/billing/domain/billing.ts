@@ -3,6 +3,7 @@ import type {CanonicalId} from "../../../platform/ids/canonical-id";
 export type ProductPlanId=CanonicalId<"product_plan">;
 export type BillId=CanonicalId<"bill">;
 export type BillItemId=CanonicalId<"bill_item">;
+export type SpecialtyBillItemId=CanonicalId<"specialty_bill_item">;
 export type PaymentTransactionId=CanonicalId<"payment_transaction">;
 export type ProductPlanBadge="ENTRY"|"HERO"|"STANDARD";
 export type PaymentTransactionKind="PAYMENT"|"REFUND";
@@ -49,6 +50,19 @@ export interface BillItem {
   createdAt:string;
 }
 
+export interface SpecialtyBillItem {
+  id:SpecialtyBillItemId;
+  billId:BillId;
+  specialtyPurchaseId:CanonicalId<"specialty_purchase">;
+  specialtyOfferId:CanonicalId<"specialty_offer">;
+  studentProfileId:CanonicalId<"student_profile">;
+  quantity:number;
+  unitPriceMinor:number;
+  discountAmountMinor:number;
+  descriptionSnapshot:string;
+  createdAt:string;
+}
+
 export interface PaymentTransaction {
   id:PaymentTransactionId;
   billId:BillId;
@@ -67,6 +81,7 @@ export interface PaymentTransaction {
 export interface BillSummary {
   bill:Bill;
   items:readonly BillItem[];
+  specialtyItems:readonly SpecialtyBillItem[];
   transactions:readonly PaymentTransaction[];
   grossAmountMinor:number;
   itemDiscountMinor:number;
