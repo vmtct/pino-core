@@ -2369,13 +2369,15 @@
       "scopeNote": "Little Piner interdisciplinary A+B+C content profile authored once per exact SyllabusVersion. Stored Session curriculum/Path chooses Art=A+B or Piano=B+C; canonical Workforce/Access context authorizes the staff reader. Shared B is never duplicated."
     },
     {
-      "supplementalPaths": [],
+      "supplementalPaths": [
+        "docs/features/approved/public-web-editorial-cms-runtime-handoff-v1.md"
+      ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/public-web-editorial-cms-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/public-web-editorial-cms-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "surfaces": [
         "pino-core",
@@ -2390,7 +2392,8 @@
       "specPath": "docs/features/approved/public-web-editorial-cms.md",
       "foundationReviewEvidence": [
         "docs/features/approved/public-web-editorial-cms.md",
-        "docs/features/approved/public-web-editorial-cms-runtime-handoff-v1.md"
+        "docs/features/approved/public-web-editorial-cms-runtime-handoff-v1.md",
+        "docs/features/approved/public-web-editorial-cms-runtime-handoff-v2.md"
       ],
       "featureCode": "PLT-WEB-CMS",
       "domain": "PLATFORM",
