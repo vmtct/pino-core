@@ -17,6 +17,7 @@ test("0099 production workflow is fail-safe and checks current + previous schema
   assert.match(workflow,/prod-migration-0094\.mjs external-identity-invariant/);
   assert.match(workflow,/PRAGMA foreign_key_check/);
   assert.match(workflow,/assert-live-issue-authority/);
+  assert.match(workflow,/fail "Production ledger changed after preflight\."/);
   assert.match(workflow,/neither exact 0094 nor exact 0099/);
 });
 
