@@ -794,7 +794,11 @@ jobs:
 
           [ "$repo" = "vmtct/pino-core" ] || fail "Workflow is not running in canonical repository vmtct/pino-core."
           main_now="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main before traffic promotion."
-          [ "$main_now" = "$CORE_SHA" ] || fail "Main advanced before traffic promotion."
+          node scripts/production-authority/release-candidate-authority.mjs verify \
+            --candidate "$CORE_SHA" \
+            --current-main "$main_now" \
+            --repo-root "$PWD" >/dev/null \
+            || fail "Release candidate lost safe compatibility before traffic promotion."
           release_now="$(gh api "/repos/${repo}/issues/${ISSUE_NUMBER}")" || fail "Cannot re-read Founder release issue before traffic promotion."
           [ "$(jq -r '.user.login' <<<"$release_now")" = "vmtct" ] || fail "Release authorization actor changed before traffic promotion."
           [ "$(jq -r '.title' <<<"$release_now")" = "[GPT] Core production release" ] || fail "Release authorization title changed before traffic promotion."
@@ -862,7 +866,11 @@ jobs:
           [ "$deployment_predeploy" = "$old_deployment_id" ] && [ "$active_predeploy" = "$old_version" ] \
             || fail "Core deployment drifted after preflight and before traffic promotion."
           main_predeploy="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main immediately before traffic promotion."
-          [ "$main_predeploy" = "$CORE_SHA" ] || fail "Main advanced immediately before traffic promotion."
+          node scripts/production-authority/release-candidate-authority.mjs verify \
+            --candidate "$CORE_SHA" \
+            --current-main "$main_predeploy" \
+            --repo-root "$PWD" >/dev/null \
+            || fail "Release candidate lost safe compatibility immediately before traffic promotion."
 
           deploy_output="$RUNNER_TEMP/version-deploy.ndjson"
           rm -f "$deploy_output"
@@ -1155,7 +1163,11 @@ jobs:
           [ "$active_deployment" = "$candidate_deployment_id" ] && [ "$active_marker" = "$deployment_marker" ] && [ "$active" = "$version_id" ] \
             || fail "Exact uploaded deployment is not the active marked 100% Core deployment."
           main_postdeploy="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main after traffic promotion."
-          [ "$main_postdeploy" = "$CORE_SHA" ] || fail "Main advanced during Core traffic promotion."
+          node scripts/production-authority/release-candidate-authority.mjs verify \
+            --candidate "$CORE_SHA" \
+            --current-main "$main_postdeploy" \
+            --repo-root "$PWD" >/dev/null \
+            || fail "Release candidate lost safe compatibility during Core traffic promotion."
 
           domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")" \
             || fail "Cannot verify post-deploy custom domains."
@@ -1168,7 +1180,11 @@ jobs:
             || fail "Core workers.dev or preview URLs changed after rollout."
 
           main_final="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main before terminal PASS."
-          [ "$main_final" = "$CORE_SHA" ] || fail "Main advanced before terminal Core production PASS."
+          node scripts/production-authority/release-candidate-authority.mjs verify \
+            --candidate "$CORE_SHA" \
+            --current-main "$main_final" \
+            --repo-root "$PWD" >/dev/null \
+            || fail "Release candidate lost safe compatibility before terminal Core production PASS."
           final_deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")" || fail "Cannot verify deployment identity before terminal PASS."
           final_deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$final_deployments")"
           final_active="$(jq -r '.result.deployments[0].versions[]? | select(.percentage == 100) | .version_id // empty' <<<"$final_deployments" | head -1)"
