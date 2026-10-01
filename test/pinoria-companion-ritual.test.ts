@@ -71,7 +71,7 @@ describe("Pinoria Companion Ritual runtime",()=>{
 });
 
 function speciesBody(key:string){return{key,displayName:"Mori",eggAssetKey:"pinoria/Companion/Egg-water.png",companionAssetKey:"pinoria/Companion/mori-sleep.png",sigilAssetKey:"pinoria/Companion/Sigil-mori.png",presentationProfileKey:"egg-water-v1",metadata:{element:"water"}};}
-function activityBody(id:CanonicalId<"pinoria_companion_species">){return{key:`companion-ritual-${id.slice(-8)}`,handlerKey:"COMPANION_RITUAL",staffName:"Nghi thức Tiến hóa",learnerName:"Mori sắp tiến hóa",iconAssetKey:"pinoria/Companion/Sigil-mori.png",centerId:center,presentationProfileKey:"companion-ritual-v1",config:{speciesId:id},startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z"};}
+function activityBody(id:CanonicalId<"pinoria_companion_species">){return{key:`companion-ritual-${id.slice(-8)}`,handlerKey:"COMPANION_RITUAL",staffName:"Nghi thức Tiến hóa",learnerName:"Mori sắp tiến hóa",iconAssetKey:"pinoria/Companion/Sigil-mori.png",centerId:center,presentationProfileKey:"companion-ritual-v1",config:{speciesId:id},startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2099-10-01T00:00:00.000Z"};}
 async function founderCall(request:FounderRequest){return executeFounderRequest(env,request,founderActor);}
 async function tosCall(staff:Awaited<ReturnType<typeof staffUser>>,request:TosLearningRequest){return executeTosLearningAsPrincipal(env,request,staff.principal);}
 function data<T>(response:{body:unknown}):T{return(response.body as{data:T}).data;}
