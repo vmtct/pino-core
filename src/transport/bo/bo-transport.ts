@@ -3,6 +3,8 @@ import { AccessService } from "../../modules/access-control/application/access-s
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
 import type { AccessPrincipal, AccessResourceContext, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
+import { SupportSessionService } from "../../modules/access-control/application/support-session-service";
+import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -64,6 +66,14 @@ async function executeBoWithPrincipal(
       if (request.resource) await access.authorizeSurface(principal, "BO", boResourceContext(request.resource));
       else await access.authorizeSurfaceEntry(principal, "BO");
 
+
+      const staffProfile = principal.staffMemberId
+        ? await env.DB.prepare(`SELECT display_label displayName,status,department,role_label roleLabel,employment_type employmentType FROM workforce_staff_members WHERE id=?`)
+            .bind(principal.staffMemberId)
+            .first<{ displayName: string; status: string; department: string | null; roleLabel: string | null; employmentType: string | null }>()
+        : null;
+
+      const entitlement = await access.getEntitlementProjection(principal, {});
       return {
         status: 200,
         body: {
@@ -71,8 +81,11 @@ async function executeBoWithPrincipal(
             userId: principal.userId,
             email: principal.email,
             staffMemberId: principal.staffMemberId,
+            displayName: staffProfile?.displayName ?? null,
+            staffProfile: staffProfile ?? null,
             surface: "BO",
             entitled: true,
+            permissionKeys: entitlement.permissionKeys,
           },
         },
         requestId: context.requestId,
@@ -80,6 +93,24 @@ async function executeBoWithPrincipal(
     }
 
     const actorContext={...context,actor:{actorType:"user" as const,actorId:principal.userId,subject:principal.externalSubject,email:principal.email}};
+    if(path==="access/support-sessions"&&request.method.toUpperCase()==="POST"){
+      await access.authorizeSurfaceEntry(principal,"BO");
+      const input=request.body&&typeof request.body==="object"&&!Array.isArray(request.body)?request.body as Record<string,unknown>:{};
+      const mode=input.mode==="VIEW"||input.mode==="ACT"?input.mode:"";
+      const reason=typeof input.reason==="string"?input.reason:"";
+      const subjectUserId=typeof input.subjectUserId==="string"?parseCanonicalId<"access_user">(input.subjectUserId):null;
+      if(!subjectUserId||!mode)throw new DomainError({code:ErrorCode.InvalidInput,message:"subjectUserId and mode are required",category:"validation",httpStatus:400});
+      const support=await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(env.DB)).issue(actorContext,principal,{subjectUserId,mode,reason});
+      return{status:201,body:{data:{
+        token:support.token,
+        sessionId:support.sessionId,
+        mode:support.mode,
+        reason:support.reason,
+        expiresAt:support.expiresAt,
+        actor:{userId:support.actor.userId,email:support.actor.email},
+        subject:{userId:support.subject.userId,staffMemberId:support.subject.staffMemberId,email:support.subject.email},
+      }},requestId:context.requestId};
+    }
     const bootstrap=await dispatchDeliveryBootstrapRead(env,access,principal,request);
     if(bootstrap)return{status:bootstrap.status,body:bootstrap.body,requestId:context.requestId};
     const onboarding=await dispatchStaffOnboardingTransport(env,actorContext,principal,request);

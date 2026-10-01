@@ -18,7 +18,7 @@ it("normalizes blank optional self-profile strings to null", async () => {
   const email = "profile-transport-staff@pino.invalid";
   const at = new Date().toISOString();
   await env.DB.batch([
-    env.DB.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,legal_address,created_at,updated_at) VALUES(?,?,'active',?,'old-mobile','old-address',?,?)`).bind(staffMemberId, "Profile Transport Staff", email, at, at),
+    env.DB.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,email,mobile,legal_address,department,role_label,employment_type,created_at,updated_at) VALUES(?,?,'active',?,'old-mobile','old-address','Operations','Manager','FULL_TIME',?,?)`).bind(staffMemberId, "Profile Transport Staff", email, at, at),
     env.DB.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(userId, staffMemberId, at, at),
   ]);
   const roleId = await access.createRole(context, founder, {
@@ -29,6 +29,16 @@ it("normalizes blank optional self-profile strings to null", async () => {
   await access.assignRole(context, founder, { userId, roleId, scopeType: "GLOBAL", scopeId: null });
   const principal: AccessPrincipal = { userId, staffMemberId, externalProvider: "local_password", externalSubject: `local-password:${userId}`, email };
 
+  const before = await executeWorkforceAsPrincipal(env, { method: "GET", path: "profile" }, principal);
+  expect(before.status).toBe(200);
+  expect(before.body).toMatchObject({ data: {
+    id: staffMemberId,
+    displayLabel: "Profile Transport Staff",
+    department: "Operations",
+    roleLabel: "Manager",
+    employmentType: "FULL_TIME",
+  } });
+
   const response = await executeWorkforceAsPrincipal(env, {
     method: "PATCH",
     path: "profile",
@@ -36,5 +46,13 @@ it("normalizes blank optional self-profile strings to null", async () => {
   }, principal);
 
   expect(response.status).toBe(200);
-  expect(response.body).toMatchObject({ data: { id: staffMemberId, email, mobile: null, legalAddress: null } });
+  expect(response.body).toMatchObject({ data: {
+    id: staffMemberId,
+    department: "Operations",
+    roleLabel: "Manager",
+    employmentType: "FULL_TIME",
+    email,
+    mobile: null,
+    legalAddress: null,
+  } });
 });

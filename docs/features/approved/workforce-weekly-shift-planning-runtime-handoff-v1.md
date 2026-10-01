@@ -101,3 +101,7 @@ BO can view submitted availability and canonical assignments by week, create/can
 ## Independent audit
 
 A fresh reviewer compares the approved spec/handoff against the exact Core and Team diffs and tests before merge. Green CI is necessary but is not a substitute for the independent review.
+
+## Week Control handoff amendment — 2026-09-28
+
+Publish Week is now approved solely as the canonical Planning Window lock for one Center + TermWeek, not as a new plan lifecycle or aggregate. Assignment create/cancel and unscheduled-check-in generated assignments are write-boundary fenced by the observed Week Control version. Reopen is explicit, audited, separately authorized, versioned, idempotent, and time-bounded within the governed TermWeek. The prior handoff statements excluding Publish Week are superseded by this section.

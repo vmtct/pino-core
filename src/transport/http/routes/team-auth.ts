@@ -6,6 +6,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { boundedObjectBody, exactKeys } from "../bounded-json-body";
 
 const LOGIN_PATH = "/v1/team-auth/password/login";
+const CHANGE_PASSWORD_PATH = "/v1/team-auth/password/change";
 const SESSION_PATH = "/v1/team-auth/session";
 const LOGOUT_PATH = "/v1/team-auth/logout";
 const MAX_AUTH_BODY_BYTES = 4_096;
@@ -23,7 +24,7 @@ export async function teamAuth(
   context: RequestContext,
 ): Promise<Response | null> {
   const path = new URL(request.url).pathname;
-  if (path !== LOGIN_PATH && path !== SESSION_PATH && path !== LOGOUT_PATH) return null;
+  if (path !== LOGIN_PATH && path !== CHANGE_PASSWORD_PATH && path !== SESSION_PATH && path !== LOGOUT_PATH) return null;
   const service = new StaffPasswordService(env.DB, requiredPepper(env.STAFF_PASSWORD_PEPPER));
 
   if (path === LOGIN_PATH && request.method === "POST") {
@@ -52,18 +53,30 @@ export async function teamAuth(
         userId: result.principal.userId,
         staffMemberId: result.principal.staffMemberId,
         email: result.principal.email,
+        passwordChangeRequired: result.passwordChangeRequired,
       },
     });
   }
 
+  if (path === CHANGE_PASSWORD_PATH && request.method === "POST") {
+    const token = bearerToken(request.headers.get("authorization"));
+    const body = await boundedObjectBody(request, MAX_AUTH_BODY_BYTES);
+    exactKeys(body, ["password"]);
+    const result = await service.changePassword(context, token, boundedString(body.password, 128, false));
+    return json({ data: { token: result.token, tokenType: "Bearer", expiresAt: result.expiresAt,
+      userId: result.principal.userId, staffMemberId: result.principal.staffMemberId,
+      email: result.principal.email, passwordChangeRequired: false } });
+  }
+
   if (path === SESSION_PATH && request.method === "GET") {
-    const principal = await service.resolve(bearerToken(request.headers.get("authorization")));
+    const status = await service.status(bearerToken(request.headers.get("authorization")));
     return json({
       data: {
-        userId: principal.userId,
-        staffMemberId: principal.staffMemberId,
-        email: principal.email,
+        userId: status.principal.userId,
+        staffMemberId: status.principal.staffMemberId,
+        email: status.principal.email,
         authenticationMethod: "PASSWORD",
+        passwordChangeRequired: status.passwordChangeRequired,
       },
     });
   }

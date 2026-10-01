@@ -17,6 +17,11 @@ interface StoredOwner{
   assignmentSource:"OPERATOR"|"MIGRATION";changeReason:string|null;updatedAt:string;version:number;
 }
 
+export interface PreparedSessionLearningOwnerAssignment {
+  owner: SessionLearningOwner;
+  statements: D1PreparedStatement[];
+}
+
 export class SessionLearningOwnerService{
   private readonly staff:StaffMemberService;
   constructor(private readonly db:D1Database,private readonly clock:()=>Date=()=>new Date()){
@@ -32,6 +37,43 @@ export class SessionLearningOwnerService{
     if(owner.staffMemberId!==staffMemberId)ownerConflict();
     await this.staff.requireStatus(owner.staffMemberId,"active");
     return owner;
+  }
+
+  async prepareAssign(context:RequestContext,sessionId:CanonicalId<"session">,input:SessionLearningOwnerCommand):Promise<PreparedSessionLearningOwnerAssignment>{
+    const scope="participation.session_learning_owner.assign";
+    const prior=await replay<StoredOwner>(this.db,scope,input);
+    if(prior)return{owner:fromStored(prior),statements:[]};
+    const session=await this.db.prepare(`SELECT status FROM sessions WHERE id=?`).bind(sessionId).first<{status:string}>();
+    if(!session)notFound();
+    if(session.status==="CANCELLED")ownerConflict("Cancelled Session cannot receive a Learning Owner");
+    await this.staff.requireStatus(input.staffMemberId,"active");
+    const current=await this.get(sessionId),at=this.clock().toISOString();
+    if(!current){
+      if(input.expectedVersion!==undefined)stale();
+      const result:StoredOwner={sessionId,staffMemberId:input.staffMemberId,assignedAt:at,assignedByUserId:input.actorUserId,assignmentSource:"OPERATOR",changeReason:null,updatedAt:at,version:1};
+      return{owner:fromStored(result),statements:[
+        this.db.prepare(`INSERT INTO session_learning_owners(session_id,staff_member_id,assigned_at,assigned_by_user_id,assignment_source,last_command_idempotency_key_hash,change_reason,updated_at,version) VALUES(?,?,?,?,'OPERATOR',?,NULL,?,1)`).bind(sessionId,input.staffMemberId,at,input.actorUserId,input.idempotencyKeyHash,at),
+        new AuditRepository(this.db).prepareAppend(participationAudit(context,"learning.learning_owner_assigned","session",sessionId,{staffMemberId:input.staffMemberId},at)),
+        receipt(this.db,scope,input,sessionId,{...result},at),
+      ]};
+    }
+    if(input.expectedVersion===undefined||current.version!==input.expectedVersion)stale();
+    if(current.staffMemberId===input.staffMemberId){
+      const result=stored(current);
+      return{owner:current,statements:[
+        this.db.prepare(`UPDATE session_learning_owners SET last_command_idempotency_key_hash=? WHERE session_id=? AND version=? AND staff_member_id=?`).bind(input.idempotencyKeyHash,sessionId,current.version,current.staffMemberId),
+        guardedOwnerReceipt(this.db,scope,input,sessionId,{...result},at,current.version,current.staffMemberId),
+      ]};
+    }
+    const why=reason(input.reason??""),nextVersion=current.version+1;
+    const result:StoredOwner={sessionId:current.sessionId,staffMemberId:input.staffMemberId,assignedAt:at,assignedByUserId:input.actorUserId,assignmentSource:"OPERATOR",changeReason:why,updatedAt:at,version:nextVersion};
+    const auditEvent=participationAudit(context,"learning.learning_owner_changed","session",current.sessionId,{previousStaffMemberId:current.staffMemberId,staffMemberId:input.staffMemberId,reason:why},at);
+    return{owner:fromStored(result),statements:[
+      this.db.prepare(`UPDATE session_learning_owners SET staff_member_id=?,assigned_at=?,assigned_by_user_id=?,assignment_source='OPERATOR',last_command_idempotency_key_hash=?,change_reason=?,updated_at=?,version=version+1 WHERE session_id=? AND version=?`).bind(input.staffMemberId,at,input.actorUserId,input.idempotencyKeyHash,why,at,current.sessionId,current.version),
+      this.db.prepare(`UPDATE classroom_diaries SET learning_owner_staff_id=?,corrected_at=?,corrected_by_user_id=?,correction_reason=?,updated_at=?,version=version+1 WHERE session_participation_id IN (SELECT id FROM session_participations WHERE session_id=?) AND learning_owner_staff_id<>?`).bind(input.staffMemberId,at,input.actorUserId,why,at,current.sessionId,input.staffMemberId),
+      guardedOwnerAudit(this.db,auditEvent,current.sessionId,nextVersion,input.staffMemberId,input.idempotencyKeyHash),
+      guardedOwnerReceipt(this.db,scope,input,current.sessionId,{...result},at,nextVersion,input.staffMemberId),
+    ]};
   }
 
   async assign(context:RequestContext,sessionId:CanonicalId<"session">,input:SessionLearningOwnerCommand):Promise<SessionLearningOwner>{

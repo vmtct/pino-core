@@ -4,9 +4,9 @@ feature_id: shared-acquisition-lead
 feature_kind: PRODUCT_CAPABILITY
 document_type: FEATURE_SPEC
 spec_status: APPROVED
-implementation_status: IMPLEMENTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved cross-brand acquisition intent and manual contact follow-up contract
 surfaces: pino-core, pino-web, pino-team-os
@@ -15,6 +15,16 @@ code_modules: src/modules/acquisition; src/transport/http/routes/public-acquisit
 ---
 
 # Shared Acquisition Lead
+
+## Current implementation authority — F1 Manual Lead Creation
+
+Founder-approved on 2026-09-28. F1 extends the existing canonical Lead/Intent boundary so an authorized BO operator may create a new acquisition Intent manually without inventing another CRM aggregate.
+
+The F1 command accepts normalized-phone input, source brand, intent kind, and optional child age. Core fixes `sourceSurface=STAFF`; the client cannot supply public provenance or impersonate a public acquisition surface. The command reuses the existing normalized-phone Lead, creates one new Intent, reactivates an archived Lead when needed, preserves replay semantics, and records the authenticated BO user as audit actor without putting the raw phone in audit payloads.
+
+F1 does not add Pancake identity, conversation binding, inbound webhook processing, Parent/Student/Guardian promotion, Registration, Enrollment, Subscription, capacity, messaging, or automatic conversion authority. Those remain separately governed capabilities.
+
+Exact runtime authority and required tests are materialized in `shared-acquisition-lead-runtime-handoff-v2.md`. The F0 public create and staff follow-up contracts remain unchanged.
 
 ## Intent
 Create one canonical cross-brand acquisition boundary for a family that leaves contact information before any specific learning participation is confirmed.

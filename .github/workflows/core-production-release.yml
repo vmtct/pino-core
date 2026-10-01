@@ -22,7 +22,7 @@ jobs:
       cancel-in-progress: false
     if: github.event.issue.title == '[GPT] Core production release' && github.event.issue.user.login == 'vmtct'
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 90
     env:
       GH_TOKEN: ${{ github.token }}
       ISSUE_NUMBER: ${{ github.event.issue.number }}
@@ -658,6 +658,8 @@ jobs:
 
           pre_versions_json="$(npx wrangler versions list --env production --json)" \
             || fail "Cannot capture exact Core version inventory before upload."
+          pre_version_ids="$(jq -r '.[].id // empty' <<<"$pre_versions_json" | sort -u)"
+          pre_version_count="$(printf '%s\n' "$pre_version_ids" | sed '/^$/d' | wc -l)"
           predecessor="$(jq -r 'sort_by(.number) | last | .id // empty' <<<"$pre_versions_json")"
           predecessor_record="$(jq -c --arg id "$predecessor" '.[] | select(.id == $id)' <<<"$pre_versions_json")"
           [ -n "$predecessor_record" ] || fail "Current Core version predecessor is not present in the exact pre-upload version inventory."
@@ -745,9 +747,6 @@ jobs:
             [ "$predecessor_message" = "Core production $predecessor" ] \
               || fail "Current Core predecessor marker is not the exact governed predecessor SHA."
           fi
-          pre_version_ids="$(jq -r '.[].id // empty' <<<"$pre_versions_json" | sort -u)"
-          pre_version_count="$(printf '%s\n' "$pre_version_ids" | sed '/^$/d' | wc -l)"
-
           upload_output="$RUNNER_TEMP/version-upload.ndjson"
           rm -f "$upload_output"
           WRANGLER_OUTPUT_FILE_PATH="$upload_output" \

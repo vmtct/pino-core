@@ -20,6 +20,12 @@ type SubmitInput = Replay & {
   childAge?: number | null;
   provenance?: AcquisitionProvenance;
 };
+type ManualSubmitInput = Replay & {
+  phone: string;
+  sourceBrand: AcquisitionSourceBrand;
+  intentKind: AcquisitionIntentKind;
+  childAge?: number | null;
+};
 
 export interface AcquisitionSubmitResult {
   leadId: CanonicalId<"acquisition_lead">;
@@ -63,14 +69,30 @@ export class AcquisitionLeadService {
   constructor(private readonly db: D1Database, private readonly clock: () => Date = () => new Date()) {}
 
   async submit(context: RequestContext, input: SubmitInput): Promise<AcquisitionSubmitResult> {
+    return this.submitInternal(context, input, "acquisition.intent.submit", { type: "public_anonymous", id: null }, true);
+  }
+
+  async submitManual(context: RequestContext, input: ManualSubmitInput): Promise<AcquisitionSubmitResult> {
+    if (context.actor?.actorType !== "user") invalid("Manual acquisition requires an authenticated user");
+    return this.submitInternal(context, { ...input, sourceSurface: "STAFF" }, "acquisition.intent.manual-submit", undefined, false);
+  }
+
+  private async submitInternal(
+    context: RequestContext,
+    input: SubmitInput,
+    scope: "acquisition.intent.submit" | "acquisition.intent.manual-submit",
+    actor: { type: string; id: CanonicalId | null } | undefined,
+    publicOnly: boolean,
+  ): Promise<AcquisitionSubmitResult> {
     validateReplay(input);
-    const prior = await this.replay<AcquisitionSubmitResult>("acquisition.intent.submit", input);
+    const prior = await this.replay<AcquisitionSubmitResult>(scope, input);
     if (prior) return prior;
     const phone = normalizeAcquisitionPhone(input.phone);
     const brand = sourceBrand(input.sourceBrand);
     const surface = sourceSurface(input.sourceSurface);
     const kind = intentKind(input.intentKind);
-    publicSourcePair(brand, surface);
+    if (publicOnly) publicSourcePair(brand, surface);
+    else if (surface !== "STAFF") invalid("Manual acquisition must use STAFF source");
     const age = childAge(input.childAge);
     const source = provenance(input.provenance ?? {});
     const at = this.clock().toISOString();
@@ -79,9 +101,9 @@ export class AcquisitionLeadService {
     const receiptId = createCanonicalId<"command_receipt">(Date.parse(at));
     const audit = createAuditEvent(context, "ACQUISITION_INTENT_SUBMITTED", "acquisition_intent", intentId, {
       sourceBrand: brand, sourceSurface: surface, intentKind: kind,
-    }, { type: "public_anonymous", id: null }, at);
+    }, actor, at);
     const reactivationAudit = createAuditEvent(context, "ACQUISITION_LEAD_REACTIVATED", "acquisition_lead", null,
-      { status: "ACTIVE" }, { type: "public_anonymous", id: null }, at);
+      { status: "ACTIVE" }, actor, at);
 
     const statements = [
       this.db.prepare(`INSERT OR IGNORE INTO acquisition_leads(id,contact_type,normalized_contact_value,status,created_at,updated_at,version)
@@ -93,16 +115,16 @@ export class AcquisitionLeadService {
         SELECT ?,id,?,?,?,?,?,'SUBMITTED',?,?,1 FROM acquisition_leads WHERE contact_type='PHONE' AND normalized_contact_value=?`)
         .bind(intentId, brand, surface, kind, age, JSON.stringify(source), at, at, phone),
       new AuditRepository(this.db).prepareAppend(audit),
-      this.submitReceipt(receiptId, input, intentId, phone, at),
+      this.submitReceipt(receiptId, scope, input, intentId, phone, at),
     ];
     try {
       await new D1AtomicWriter(this.db).commit(statements);
     } catch (cause) {
-      const raced = await this.replay<AcquisitionSubmitResult>("acquisition.intent.submit", input);
+      const raced = await this.replay<AcquisitionSubmitResult>(scope, input);
       if (raced) return raced;
       throw cause;
     }
-    return this.requiredReplay<AcquisitionSubmitResult>("acquisition.intent.submit", input);
+    return this.requiredReplay<AcquisitionSubmitResult>(scope, input);
   }
 
   async listIntents(status?: AcquisitionIntentStatus, limit = 50) {
@@ -207,11 +229,11 @@ export class AcquisitionLeadService {
     return this.db.prepare(`UPDATE acquisition_intents SET status='CLOSED',closed_at=?,close_reason=?,updated_at=?,version=version+1 WHERE id=? AND version=? AND status IN (${states}) ${gate}`).bind(at, reason, at, intentId, version, ...allowed, receiptId);
   }
 
-  private submitReceipt(id: CanonicalId<"command_receipt">, input: Replay, intentId: CanonicalId<"acquisition_intent">, phone: string, at: string) {
+  private submitReceipt(id: CanonicalId<"command_receipt">, scope: string, input: Replay, intentId: CanonicalId<"acquisition_intent">, phone: string, at: string) {
     return this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
-      SELECT ?,'acquisition.intent.submit',?,?,?,json_object('leadId',id,'intentId',?,'status','SUBMITTED','nextStep','MANUAL_CONTACT'),?
+      SELECT ?,?,?,?,?,json_object('leadId',id,'intentId',?,'status','SUBMITTED','nextStep','MANUAL_CONTACT'),?
       FROM acquisition_leads WHERE contact_type='PHONE' AND normalized_contact_value=?`)
-      .bind(id, input.idempotencyKeyHash, input.requestFingerprint, intentId, intentId, at, phone);
+      .bind(id, scope, input.idempotencyKeyHash, input.requestFingerprint, intentId, intentId, at, phone);
   }
 
   private conditionalReactivationAudit(event: ReturnType<typeof createAuditEvent>, phone: string) {
@@ -332,6 +354,9 @@ function changes(result: D1Result | undefined): number {
   return Number((result as D1Result & { meta?: { changes?: number } } | undefined)?.meta?.changes ?? 0);
 }
 
+function invalid(message: string): never {
+  throw new DomainError({ code: ErrorCode.AcquisitionInvalidInput, message, category: "validation", httpStatus: 400 });
+}
 function replayConflict(): never {
   throw new DomainError({ code: ErrorCode.AcquisitionReplayConflict, message: "Idempotency key was reused with different acquisition input", category: "conflict", httpStatus: 409 });
 }

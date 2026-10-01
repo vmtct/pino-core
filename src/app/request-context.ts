@@ -19,6 +19,12 @@ export interface AccessActorContext {
   actorId:CanonicalId<"access_user">;
   subject:string;
   email?:string;
+  support?: {
+    sessionId: CanonicalId<"support_session">;
+    mode: "VIEW" | "ACT";
+    subjectUserId: CanonicalId<"access_user">;
+    subjectStaffMemberId: CanonicalId<"staff_member"> | null;
+  };
 }
 
 export interface PublicAnonymousActorContext {

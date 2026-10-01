@@ -13,19 +13,33 @@ export function createAuditEvent(
     : { type: "system", id: null },
   occurredAt = new Date().toISOString(),
 ): AuditEvent {
+  const support = context.actor?.actorType === "user" ? context.actor.support : undefined;
+  const effectiveActor = support && context.actor?.actorType === "user"
+    ? { type: "user", id: context.actor.actorId }
+    : actor;
   return {
     id: createCanonicalId<"audit_event">(),
     occurredAt,
     requestId: context.requestId,
-    actorType: actor.type,
-    actorId: actor.id,
+    actorType: effectiveActor.type,
+    actorId: effectiveActor.id,
     action,
     subjectType,
     subjectId,
     outcome: "succeeded",
     environment: context.environment,
     payload: context.actor && (context.actor.actorType === "founder" || context.actor.actorType === "user")
-      ? { ...payload, actorSubject: context.actor.subject, ...(context.actor.email ? { actorEmail: context.actor.email } : {}) }
+      ? {
+          ...payload,
+          actorSubject: context.actor.subject,
+          ...(context.actor.email ? { actorEmail: context.actor.email } : {}),
+          ...(support ? {
+            supportSessionId: support.sessionId,
+            supportMode: support.mode,
+            supportSubjectUserId: support.subjectUserId,
+            supportSubjectStaffMemberId: support.subjectStaffMemberId,
+          } : {}),
+        }
       : payload,
     schemaVersion: 1,
   };

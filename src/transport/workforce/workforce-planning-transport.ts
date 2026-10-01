@@ -13,6 +13,10 @@ import { PolicyCenterAvailabilityGate } from "../../modules/workforce/applicatio
 import { CenterTimeContextAdapter } from "../../modules/workforce/application/center-time-context-adapter";
 import { WorkforceUnscheduledCheckInExceptionService } from "../../modules/workforce/application/unscheduled-checkin-exception-service";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
+import { WorkforceOperationalShiftPlanningService } from "../../modules/workforce/application/operational-shift-planning-service";
+import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/application/effective-work-window-service";
+import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
+import type { OperationalRolePlan } from "../../modules/workforce/domain/shift-role-assignment";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
@@ -54,6 +58,7 @@ async function executePlanningWithPrincipal(
     const access = new AccessService(env.DB);
     const principal = await resolve(access);
     const shifts = shiftService(env, access);
+    const operational = operationalShiftService(env, access);
     const checkInExceptions = exceptionService(env, access);
     const method = request.method.toUpperCase();
     const path = request.path.replace(/^\/+|\/+$/g, "");
@@ -108,16 +113,55 @@ async function executePlanningWithPrincipal(
     }
 
     if (path === "weekly" && method === "GET") {
+      const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+      const base = await shifts.getWeeklyPlanningProjection(principal, {
+        centerId,
+        termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
+      });
+      const [roleAssignments, sessions, assignments] = await Promise.all([
+        operational.listRoles(centerId, base.startDate, base.endDate),
+        operational.listTeachingSessions(principal, centerId, base.startDate, base.endDate),
+        Promise.all(base.assignments.map(async assignment => ({
+          ...assignment,
+          effectiveWork: await new WorkforceEffectiveWorkWindowService(env.DB).resolve(assignment.id),
+        }))),
+      ]);
       return {
         status: 200,
-        body: {
-          data: await shifts.getWeeklyPlanningProjection(principal, {
-            centerId: parseCanonicalId<"center">(stringField(input.centerId)),
-            termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
-          }),
-        },
+        body: { data: { ...base, assignments, roleAssignments, sessions } },
         requestId: context.requestId,
       };
+    }
+
+    if (path === "week-control" && method === "GET") {
+      const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+      const termWeekId = parseCanonicalId<"term-week">(stringField(input.termWeekId));
+      await access.authorizeSurface(principal, "BO", { centerId });
+      await access.authorize(principal, "workforce.plan.view", { centerId });
+      const control = new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB));
+      return { status: 200, body: { data: {
+        availability: await control.availability(centerId, termWeekId),
+        planning: await control.planning(centerId, termWeekId),
+      } }, requestId: context.requestId };
+    }
+
+    if ((path === "availability/lock" || path === "availability/reopen" || path === "planning/publish" || path === "planning/reopen") && method === "POST") {
+      const control = new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB));
+      const command = {
+        ...(await replayEvidence(request, input)),
+        centerId: parseCanonicalId<"center">(stringField(input.centerId)),
+        termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
+        expectedVersion: nonNegativeIntegerField(input.expectedVersion),
+        reason: stringField(input.reason),
+      };
+      const data = path === "availability/lock"
+        ? await control.lockAvailability(context, principal, command)
+        : path === "availability/reopen"
+          ? await control.reopenAvailability(context, principal, { ...command, until: stringField(input.until) })
+          : path === "planning/publish"
+            ? await control.publishPlanning(context, principal, command)
+            : await control.reopenPlanning(context, principal, { ...command, until: stringField(input.until) });
+      return { status: 200, body: { data }, requestId: context.requestId };
     }
 
     if (path === "check-in-exceptions/centers" && method === "GET") return { status: 200, body: { data: await checkInExceptions.listManagerCenters(principal) }, requestId: context.requestId };
@@ -133,6 +177,26 @@ async function executePlanningWithPrincipal(
     if (exceptionApprove && method === "POST") return { status: 200, body: { data: await checkInExceptions.approve(context, principal, { requestId: parseCanonicalId<"unscheduled_checkin_request">(exceptionApprove[1]!), expectedVersion: integerField(input.expectedVersion), replay: await replayEvidence(request, input) }) }, requestId: context.requestId };
     const exceptionDecline = path.match(/^check-in-exceptions\/([0-9a-f-]{36})\/decline$/);
     if (exceptionDecline && method === "POST") return { status: 200, body: { data: await checkInExceptions.decline(context, principal, { requestId: parseCanonicalId<"unscheduled_checkin_request">(exceptionDecline[1]!), expectedVersion: integerField(input.expectedVersion), reason: optionalStringField(input.reason), replay: await replayEvidence(request, input) }) }, requestId: context.requestId };
+
+    if (path === "operational-assignment" && method === "POST") {
+      const replay = await replayEvidence(request, input);
+      const result = await operational.plan(context, principal, {
+        ...replay,
+        staffMemberId: parseCanonicalId<"staff_member">(stringField(input.staffMemberId)),
+        centerId: parseCanonicalId<"center">(stringField(input.centerId)),
+        workDate: stringField(input.workDate),
+        shiftTemplateId: parseCanonicalId<"shift_template">(stringField(input.shiftTemplateId)),
+        timeBasis: shiftTimeBasis(input.timeBasis),
+        ...(input.termWeekId === undefined || input.termWeekId === null
+          ? {}
+          : { termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)) }),
+        ...(input.replacesAssignmentId === undefined || input.replacesAssignmentId === null
+          ? {}
+          : { replacesAssignmentId: parseCanonicalId<"shift_assignment">(stringField(input.replacesAssignmentId)) }),
+        roles: operationalRoles(input.roles),
+      });
+      return { status: 201, body: { data: result }, requestId: context.requestId };
+    }
 
     if (path === "assignment" && method === "POST") {
       const replay = await replayEvidence(request, input);
@@ -222,20 +286,35 @@ async function planningBootstrap(env: Env, access: AccessService, principal: Acc
       if (error instanceof DomainError && error.httpStatus === 403) canEditPlanning = false;
       else throw error;
     }
+    const capability = async (permission: string) => {
+      try { await access.authorize(principal, permission, resource); return true; }
+      catch (error) { if (error instanceof DomainError && error.httpStatus === 403) return false; throw error; }
+    };
+    const [canLockAvailability,canReopenAvailability,canPublishPlanning,canReopenPlanning,canManageCenterPolicy] = await Promise.all([
+      capability("workforce.availability.lock"),
+      capability("workforce.availability.reopen"),
+      capability("workforce.plan.publish"),
+      capability("workforce.plan.reopen"),
+      capability("workforce.policy.manage_center"),
+    ]);
     visibleCenters.push({
-      id: center.id, key: center.key, displayName: center.displayName, timeZone: center.timeZone, status: center.status, canManageShiftTemplates, canEditPlanning,
+      id: center.id, key: center.key, displayName: center.displayName, timeZone: center.timeZone, status: center.status,
+      canManageShiftTemplates, canEditPlanning, canLockAvailability, canReopenAvailability, canPublishPlanning, canReopenPlanning, canManageCenterPolicy,
     });
     for (const term of await cycles.listTermsForCenter(center.id)) {
       terms.push(term);
       termWeeks.push(...await cycles.listTermWeeks(term.id));
     }
   }
-  return { centers: visibleCenters, terms, termWeeks };
+  let canManageGlobalPolicy = false;
+  try { await access.authorizeSurface(principal, "BO", {}); await access.authorize(principal, "workforce.policy.manage", {}); canManageGlobalPolicy = true; }
+  catch (error) { if (!(error instanceof DomainError && error.httpStatus === 403)) throw error; }
+  return { centers: visibleCenters, terms, termWeeks, canManageGlobalPolicy };
 }
 
 function exceptionService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
-  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers));
+  return new WorkforceUnscheduledCheckInExceptionService(env.DB, access, activeStaff(env.DB), new CenterTimeContextAdapter(centers), () => new Date(), new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)));
 }
 
 function shiftService(env: Env, access: AccessService) {
@@ -247,7 +326,15 @@ function shiftService(env: Env, access: AccessService) {
     cycles,
     new PolicyCenterAvailabilityGate(new PolicyResolver(env.DB)),
     activeStaff(env.DB),
+    () => new Date(),
+    new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)),
   );
+}
+
+function operationalShiftService(env: Env, access: AccessService) {
+  const centers = new CenterService(new D1CenterRepository(env.DB));
+  const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
+  return new WorkforceOperationalShiftPlanningService(env.DB, access, cycles, activeStaff(env.DB));
 }
 
 function activeStaff(db: D1Database) {
@@ -275,9 +362,34 @@ function objectBody(value: unknown): Record<string, unknown> {
 }
 
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
+function nonNegativeIntegerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 0) invalid("Expected a non-negative integer"); return Number(value); }
 function optionalStringField(value: unknown): string | null { if (value == null) return null; if (typeof value !== "string") invalid("Optional string must be a string"); return value.trim() || null; }
+function operationalRoles(value: unknown): OperationalRolePlan[] {
+  if (!Array.isArray(value)) invalid("roles must be an array");
+  return value.map((raw) => {
+    const item = objectBody(raw);
+    if (item.roleType === "FRONT_DESK") return { roleType: "FRONT_DESK" };
+    if (item.roleType !== "TEACHER") invalid("Invalid operational role");
+    const makeLearningOwner = item.makeLearningOwner === true;
+    return {
+      roleType: "TEACHER",
+      sessionId: parseCanonicalId<"session">(stringField(item.sessionId)),
+      makeLearningOwner,
+      ...(item.expectedLearningOwnerVersion === undefined || item.expectedLearningOwnerVersion === null
+        ? {}
+        : { expectedLearningOwnerVersion: integerField(item.expectedLearningOwnerVersion) }),
+      learningOwnerHandoffReason: optionalStringField(item.learningOwnerHandoffReason),
+    };
+  });
+}
+
 function exceptionStatus(value: unknown): "REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED" { if(value!=="REQUESTED"&&value!=="APPROVED"&&value!=="DECLINED"&&value!=="CANCELLED") invalid("Invalid exception status"); return value; }
 function shiftTemplateStatus(value: unknown): "ACTIVE"|"INACTIVE" { if(value!=="ACTIVE"&&value!=="INACTIVE") invalid("Invalid ShiftTemplate status"); return value; }
+function shiftTimeBasis(value: unknown): "SHIFT_TEMPLATE"|"TEACHING_SESSIONS" {
+  if (value === undefined || value === null) return "SHIFT_TEMPLATE";
+  if (value !== "SHIFT_TEMPLATE" && value !== "TEACHING_SESSIONS") invalid("Invalid Shift time basis");
+  return value;
+}
 
 function stringField(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) invalid("Required string is missing");
