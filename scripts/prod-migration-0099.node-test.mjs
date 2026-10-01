@@ -18,11 +18,13 @@ test("0099 production workflow is fail-safe and checks current + previous schema
   assert.match(workflow,/PRAGMA foreign_key_check/);
   assert.match(workflow,/assert-live-issue-authority/);
   assert.match(workflow,/fail "Production ledger changed after preflight\."/);
-  assert.match(workflow,/neither exact 0094 nor exact 0099/);
+  assert.match(workflow,/neither exact 0098 nor exact 0099/);
 });
 
 test("0099 mutation edge revalidates Founder authority and main after final ledger reread",()=>{
   const apply=workflow.slice(workflow.indexOf("- name: Apply reviewed canonical migration 0099 only"),workflow.indexOf("- name: Postflight exact 0099 invariants"));
-  const ledger=apply.lastIndexOf("recheck-ledger.json"), authority=apply.lastIndexOf("assert-live-issue-authority.sh"), main=apply.lastIndexOf("/git/ref/heads/main"), mutate=apply.indexOf("wrangler d1 migrations apply");
+  const ledger=apply.lastIndexOf("recheck-ledger.json"), authority=apply.lastIndexOf("assert-live-issue-authority.sh"), main=apply.lastIndexOf("/git/ref/heads/main"), mutate=apply.lastIndexOf("wrangler d1 execute");
   assert.ok(ledger>=0 && authority>ledger && main>authority && mutate>main,"authority/main must be revalidated after final ledger reread and before D1 mutation");
 });
+
+test("0099 workflow reconciles schema-present ledger gap only after safety checks",()=>{const r=workflow.slice(workflow.indexOf("- name: Reconcile applied 0099 schema into canonical ledger"),workflow.indexOf("- name: Apply reviewed canonical migration 0099 only"));assert.match(r,/PRAGMA foreign_key_check/);assert.match(r,/display-invariant/);assert.match(r,/assert-live-issue-authority/);assert.match(r,/INSERT INTO d1_migrations/);assert.doesNotMatch(r,/migrations apply/);});

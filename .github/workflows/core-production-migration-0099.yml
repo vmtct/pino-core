@@ -92,8 +92,13 @@ jobs:
           fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0099: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated production D1 credential is unavailable."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/preflight-ledger.json" || fail "Cannot read production migration ledger."
-          verdict="$(node scripts/prod-migration-0099.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0094 nor exact 0099."
-          echo "state=$(jq -r '.state' <<<"$verdict")" >> "$GITHUB_OUTPUT"
+          verdict="$(node scripts/prod-migration-0099.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0098 nor exact 0099."
+          state="$(jq -r '.state' <<<"$verdict")"
+          if [ "$state" = "READY" ]; then
+            npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('display_definitions','display_devices','display_runtime_sessions','idx_display_definitions_scope','idx_display_devices_center','idx_display_runtime_sessions_active','idx_display_runtime_sessions_device','display_definition_contract_immutable','display_definition_no_delete','display_device_no_delete','display_runtime_session_no_delete') ORDER BY type,name" --json > "$RUNNER_TEMP/reconcile-schema.json" || fail "Cannot inspect possible applied 0099 schema."
+            if node scripts/prod-migration-0099.mjs postflight-schema "$RUNNER_TEMP/reconcile-schema.json" >/dev/null 2>&1; then state="RECONCILE"; fi
+          fi
+          echo "state=$state" >> "$GITHUB_OUTPUT"
 
       - name: Verify already-complete 0099 state
         if: steps.preflight.outputs.state == 'ALREADY_COMPLETE'
@@ -119,6 +124,25 @@ jobs:
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0099" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted."
           gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0099: **PASS**\n\nProduction ledger was already exact 0099. No migration mutation was required. FK, reviewed schema, and invariant verification passed."
 
+      - name: Reconcile applied 0099 schema into canonical ledger
+        if: steps.preflight.outputs.state == 'RECONCILE'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0099: **FAIL_SAFE**\n\n$1\n\nNo schema mutation was attempted."; exit 1; }
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/reconcile-fk.json" || fail "Foreign-key check could not run."
+          jq -e 'all(.[]; ((.results // .result[0].results // []) | length)==0)' "$RUNNER_TEMP/reconcile-fk.json" >/dev/null || fail "Foreign-key violations exist."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT ((SELECT COUNT(*) FROM display_definitions WHERE (scope_type='GLOBAL' AND scope_id IS NOT NULL) OR (scope_type='CENTER' AND scope_id IS NULL) OR (orientation='LANDSCAPE' AND target_aspect_ratio<>'16:9') OR (orientation='PORTRAIT' AND target_aspect_ratio<>'9:16')) + (SELECT COUNT(*) FROM display_runtime_sessions s LEFT JOIN display_definitions d ON d.id=s.display_id LEFT JOIN access_users u ON u.id=s.launched_by_user_id WHERE d.id IS NULL OR u.id IS NULL OR (s.effective_scope_type='GLOBAL' AND s.effective_scope_id IS NOT NULL) OR (s.effective_scope_type='CENTER' AND s.effective_scope_id IS NULL)) + (SELECT COUNT(*) FROM display_devices v LEFT JOIN centers c ON c.id=v.center_id LEFT JOIN display_definitions d ON d.id=v.default_display_id WHERE (v.center_id IS NOT NULL AND c.id IS NULL) OR (v.default_display_id IS NOT NULL AND d.id IS NULL))) invalid_count" --json > "$RUNNER_TEMP/reconcile-invariant.json" || fail "Cannot inspect 0099 display invariant."
+          node scripts/prod-migration-0099.mjs display-invariant "$RUNNER_TEMP/reconcile-invariant.json" >/dev/null || fail "0099 display invariant is violated."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0099" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted."
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced before ledger reconcile."
+          target_id="$(node -e "import('./scripts/prod-migration-0099.mjs').then(m=>console.log(m.canonicalLedger(require('fs').readdirSync('migrations')).at(-1).id))")"
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "INSERT INTO d1_migrations(id,name) VALUES($target_id,'0099_display_runtime_platform_foundation.sql');"
+
       - name: Apply reviewed canonical migration 0099 only
         if: steps.preflight.outputs.state == 'READY'
         env:
@@ -140,10 +164,14 @@ jobs:
           [ "$(node scripts/prod-migration-0099.mjs preflight-ledger "$RUNNER_TEMP/recheck-ledger.json" | jq -r '.state')" = "READY" ] || fail "Production ledger changed after preflight."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0099" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted during final ledger recheck."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during final ledger recheck."
-          npx wrangler d1 migrations apply "$PROD_DB" --config "$wave/wrangler.jsonc" --env production --remote
+          target_id="$(node -e "import('./scripts/prod-migration-0099.mjs').then(m=>console.log(m.canonicalLedger(require('fs').readdirSync('migrations')).at(-1).id))")"
+          target_sql="$(cat migrations/0099_display_runtime_platform_foundation.sql)"
+          ledger_sql="INSERT INTO d1_migrations(id,name) VALUES($target_id,'0099_display_runtime_platform_foundation.sql');"
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "$target_sql
+$ledger_sql"
 
       - name: Postflight exact 0099 invariants
-        if: steps.preflight.outputs.state == 'READY'
+        if: steps.preflight.outputs.state == 'READY' || steps.preflight.outputs.state == 'RECONCILE'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}

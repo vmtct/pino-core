@@ -23,6 +23,8 @@ test("0100 production workflow is fail-safe and checks current + previous schema
 
 test("0100 mutation edge revalidates Founder authority and main after final ledger reread",()=>{
   const apply=workflow.slice(workflow.indexOf("- name: Apply reviewed canonical migration 0100 only"),workflow.indexOf("- name: Postflight exact 0100 invariants"));
-  const ledger=apply.lastIndexOf("recheck-ledger.json"), authority=apply.lastIndexOf("assert-live-issue-authority.sh"), main=apply.lastIndexOf("/git/ref/heads/main"), mutate=apply.indexOf("wrangler d1 migrations apply");
+  const ledger=apply.lastIndexOf("recheck-ledger.json"), authority=apply.lastIndexOf("assert-live-issue-authority.sh"), main=apply.lastIndexOf("/git/ref/heads/main"), mutate=apply.lastIndexOf("wrangler d1 execute");
   assert.ok(ledger>=0 && authority>ledger && main>authority && mutate>main,"authority/main must be revalidated after final ledger reread and before D1 mutation");
 });
+
+test("0100 mutation writes canonical migration id instead of wave-local numbering",()=>{const apply=workflow.slice(workflow.indexOf("- name: Apply reviewed canonical migration 0100 only"),workflow.indexOf("- name: Postflight exact 0100 invariants"));assert.match(apply,/canonicalLedger/);assert.match(apply,/INSERT INTO d1_migrations/);assert.doesNotMatch(apply,/wrangler d1 migrations apply/);});
