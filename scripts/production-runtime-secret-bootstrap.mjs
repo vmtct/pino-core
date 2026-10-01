@@ -13,6 +13,7 @@ export const REQUIRED_PRODUCTION_SECRETS = Object.freeze([
   "PINO_BOOTSTRAP_FOUNDER_PASSWORD",
   "STAFF_REGISTRATION_PII_KEY",
   "PRACTICE_PUBLICATION_HMAC_KEY_V1",
+  "PANCAKE_WEBHOOK_TOKEN_V1",
 ]);
 
 export function sourceMirrorName(target) {

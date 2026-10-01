@@ -6,6 +6,7 @@ import { teamAccess } from "./routes/team-access";
 import { teamAuth } from "./routes/team-auth";
 import { publicOpenStudio } from "./routes/public-open-studio";
 import { publicAcquisitionIntents } from "./routes/public-acquisition-intents";
+import { pancakeInboundWebhook } from "./routes/pancake-inbound-webhook";
 import { parentMemberAuth } from "./routes/parent-member-auth";
 import { memberContentReads } from "./routes/member-content-reads";
 import { memberOpenStudioCommands } from "./routes/member-open-studio-commands";
@@ -17,6 +18,8 @@ export async function route(request: Request, env: Env, context: RequestContext)
   const url = new URL(request.url);
   if (url.pathname === "/health/live" && request.method === "GET") return live();
   if (url.pathname === "/health/ready" && request.method === "GET") return ready(env.DB);
+  const pancakeWebhookResponse = await pancakeInboundWebhook(request, env, context);
+  if (pancakeWebhookResponse) return pancakeWebhookResponse;
   const publicAcquisitionResponse = await publicAcquisitionIntents(request, env, context);
   if (publicAcquisitionResponse) return publicAcquisitionResponse;
   const publicOpenStudioResponse = await publicOpenStudio(request, env, context);

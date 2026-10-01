@@ -37,6 +37,7 @@ export interface AcquisitionSubmitResult {
 interface IntentRow {
   id: string;
   lead_id: string;
+  contact_type: "PHONE" | "EXTERNAL_IDENTITY";
   normalized_contact_value: string;
   source_brand: AcquisitionSourceBrand;
   source_surface: AcquisitionSourceSurface;
@@ -125,6 +126,110 @@ export class AcquisitionLeadService {
       throw cause;
     }
     return this.requiredReplay<AcquisitionSubmitResult>(scope, input);
+  }
+
+  async ensurePancakeInboundLead(
+    context: RequestContext,
+    input: {
+      externalIdentityId: CanonicalId<"acquisition_external_identity">;
+      boundLeadId: CanonicalId<"acquisition_lead"> | null;
+      sourceBrand: AcquisitionSourceBrand;
+    },
+  ): Promise<{ leadId: CanonicalId<"acquisition_lead">; intentId: CanonicalId<"acquisition_intent">; createdLead: boolean; createdIntent: boolean }> {
+    const brand = sourceBrand(input.sourceBrand);
+    const at = this.clock().toISOString();
+    const leadCandidateId = createCanonicalId<"acquisition_lead">(Date.parse(at));
+
+    const anchoredBefore = await this.db.prepare(
+      "SELECT id FROM acquisition_leads WHERE contact_type='EXTERNAL_IDENTITY' AND normalized_contact_value=?",
+    ).bind(input.externalIdentityId).first<{ id: string }>();
+    if (input.boundLeadId && anchoredBefore && anchoredBefore.id !== input.boundLeadId) {
+      throw new DomainError({ code: ErrorCode.Conflict, message: "Pancake identity Lead anchor conflicts with its existing Lead binding", category: "conflict", httpStatus: 409 });
+    }
+
+    if (!input.boundLeadId && !anchoredBefore) {
+      await this.db.prepare(`INSERT OR IGNORE INTO acquisition_leads(
+        id,contact_type,normalized_contact_value,status,created_at,updated_at,version
+      ) VALUES(?,'EXTERNAL_IDENTITY',?,'ACTIVE',?,?,1)`)
+        .bind(leadCandidateId, input.externalIdentityId, at, at).run();
+    }
+
+    const anchoredAfter = await this.db.prepare(
+      "SELECT id FROM acquisition_leads WHERE contact_type='EXTERNAL_IDENTITY' AND normalized_contact_value=?",
+    ).bind(input.externalIdentityId).first<{ id: string }>();
+    if (input.boundLeadId && anchoredAfter && anchoredAfter.id !== input.boundLeadId) {
+      throw new DomainError({ code: ErrorCode.Conflict, message: "Pancake identity Lead anchor conflicts with its existing Lead binding", category: "conflict", httpStatus: 409 });
+    }
+
+    const selectedLeadId = input.boundLeadId ?? (anchoredAfter ? parseCanonicalId<"acquisition_lead">(anchoredAfter.id) : null);
+    if (!selectedLeadId) throw new Error("Pancake inbound Lead was not materialized");
+    const createdLead = selectedLeadId === leadCandidateId;
+
+    const beforeIntent = await this.db.prepare(`SELECT id FROM acquisition_intents
+      WHERE lead_id=? AND source_surface='PANCAKE' AND status<>'CLOSED'
+      ORDER BY created_at DESC,id DESC LIMIT 1`).bind(selectedLeadId).first<{ id: string }>();
+    const intentCandidateId = createCanonicalId<"acquisition_intent">(Date.parse(at));
+    const intentAudit = createAuditEvent(
+      context,
+      "ACQUISITION_INTENT_SUBMITTED",
+      "acquisition_intent",
+      intentCandidateId,
+      { sourceBrand: brand, sourceSurface: "PANCAKE", intentKind: "GENERAL_INQUIRY" },
+      { type: "public_anonymous", id: null },
+      at,
+    );
+    const reactivationAudit = createAuditEvent(
+      context,
+      "ACQUISITION_LEAD_REACTIVATED",
+      "acquisition_lead",
+      selectedLeadId,
+      { status: "ACTIVE", sourceSurface: "PANCAKE" },
+      { type: "public_anonymous", id: null },
+      at,
+    );
+
+    await new D1AtomicWriter(this.db).commit([
+      this.db.prepare(`INSERT INTO audit_events(
+        id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version
+      ) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
+        SELECT 1 FROM acquisition_leads WHERE id=? AND status='ARCHIVED'
+      )`).bind(
+        reactivationAudit.id,reactivationAudit.occurredAt,reactivationAudit.requestId,reactivationAudit.actorType,
+        reactivationAudit.actorId,reactivationAudit.action,reactivationAudit.subjectType,reactivationAudit.subjectId,
+        reactivationAudit.outcome,reactivationAudit.environment,JSON.stringify(reactivationAudit.payload),
+        reactivationAudit.schemaVersion,selectedLeadId,
+      ),
+      this.db.prepare(`UPDATE acquisition_leads
+        SET status='ACTIVE',archived_at=NULL,archive_reason=NULL,updated_at=?,version=version+1
+        WHERE id=? AND status='ARCHIVED'`).bind(at, selectedLeadId),
+      this.db.prepare(`INSERT OR IGNORE INTO acquisition_intents(
+        id,lead_id,source_brand,source_surface,intent_kind,child_age,provenance_json,status,created_at,updated_at,version
+      ) SELECT ?,id,?,'PANCAKE','GENERAL_INQUIRY',NULL,'{}','SUBMITTED',?,?,1
+        FROM acquisition_leads WHERE id=? AND status='ACTIVE'`)
+        .bind(intentCandidateId, brand, at, at, selectedLeadId),
+      this.db.prepare(`INSERT INTO audit_events(
+        id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version
+      ) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
+        SELECT 1 FROM acquisition_intents WHERE id=?
+      )`).bind(
+        intentAudit.id,intentAudit.occurredAt,intentAudit.requestId,intentAudit.actorType,intentAudit.actorId,
+        intentAudit.action,intentAudit.subjectType,intentAudit.subjectId,intentAudit.outcome,intentAudit.environment,
+        JSON.stringify(intentAudit.payload),intentAudit.schemaVersion,intentCandidateId,
+      ),
+    ]);
+
+    const activeIntent = await this.db.prepare(`SELECT id FROM acquisition_intents
+      WHERE lead_id=? AND source_surface='PANCAKE' AND status<>'CLOSED'
+      ORDER BY created_at DESC,id DESC LIMIT 1`).bind(selectedLeadId).first<{ id: string }>();
+    if (!activeIntent) throw new Error("Pancake inbound Intent was not materialized");
+    const intentId = parseCanonicalId<"acquisition_intent">(activeIntent.id);
+
+    return {
+      leadId: selectedLeadId,
+      intentId,
+      createdLead,
+      createdIntent: beforeIntent === null && intentId === intentCandidateId,
+    };
   }
 
   async listIntents(status?: AcquisitionIntentStatus, limit = 50) {
@@ -311,7 +416,7 @@ export class AcquisitionLeadService {
   }
 }
 
-const INTENT_SELECT = `SELECT i.id,i.lead_id,l.normalized_contact_value,i.source_brand,i.source_surface,i.intent_kind,i.child_age,
+const INTENT_SELECT = `SELECT i.id,i.lead_id,l.contact_type,l.normalized_contact_value,i.source_brand,i.source_surface,i.intent_kind,i.child_age,
   i.provenance_json,i.status,i.verification_method,i.contacted_at,i.verified_at,i.closed_at,i.close_reason,i.created_at,i.updated_at,i.version
   FROM acquisition_intents i JOIN acquisition_leads l ON l.id=i.lead_id`;
 
@@ -319,7 +424,8 @@ function intentProjection(row: IntentRow) {
   return {
     id: parseCanonicalId<"acquisition_intent">(row.id),
     leadId: parseCanonicalId<"acquisition_lead">(row.lead_id),
-    phone: row.normalized_contact_value,
+    phone: row.contact_type === "PHONE" ? row.normalized_contact_value : null,
+    leadContactType: row.contact_type,
     sourceBrand: row.source_brand,
     sourceSurface: row.source_surface,
     intentKind: row.intent_kind,

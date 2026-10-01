@@ -26,7 +26,7 @@ test("staging runtime secret bootstrap requires an explicit unique allowlisted t
   assert.match(text, /target_pii/);
   assert.match(text, /target_hmac/);
   assert.match(text, /target_center/);
-  for (const name of ["STAFF_REGISTRATION_PII_KEY", "PRACTICE_PUBLICATION_HMAC_KEY_V1", "CENTER_NETWORK_AGENT_TOKEN"]) {
+  for (const name of ["STAFF_REGISTRATION_PII_KEY", "PRACTICE_PUBLICATION_HMAC_KEY_V1", "PANCAKE_WEBHOOK_TOKEN_V1", "CENTER_NETWORK_AGENT_TOKEN"]) {
     assert.match(text, new RegExp(name));
   }
   assert.match(text, /versions secret bulk "\$file" --env staging/);
@@ -382,7 +382,7 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /\.data\.centerId == \$centerId and \.data\.status == "ACTIVE"/);
   assert.match(workflow, /staging-only Center heartbeat and\/or Founder\/Staff evidence rows/);
   assert.doesNotMatch(workflow, /secrets\.PINO_STAGING_STAFF_EMAIL|secrets\.PINO_STAGING_STAFF_PASSWORD/);
-  assert.match(workflow, /PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN/);
+  assert.match(workflow, /PRACTICE_PUBLICATION_HMAC_KEY_V1 PANCAKE_WEBHOOK_TOKEN_V1 CENTER_NETWORK_AGENT_TOKEN/);
   assert.match(workflow, /vitest\.workforce-onboarding-staging\.config\.ts/);
   assert.match(workflow, /workforce-staging-team-auth\.json/);
   assert.match(workflow, /stat -c '%a'.*600/);
@@ -393,7 +393,7 @@ test("canonical post-reset runtime evidence bootstraps Founder from external cus
   assert.match(workflow, /\.data\.authenticated == true/);
   assert.match(workflow, /Team staff-auth login\/status on exact composed runtime: PASS/);
   assert.doesNotMatch(onboarding, /PINO_STAGING_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL|STAGING_FOUNDER_RECOVERY_PASSWORD|REQUIRE_CLEAN_FOUNDER_BOOTSTRAP/);
-  assert.match(onboarding, /PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN/);
+  assert.match(onboarding, /PRACTICE_PUBLICATION_HMAC_KEY_V1 PANCAKE_WEBHOOK_TOKEN_V1 CENTER_NETWORK_AGENT_TOKEN/);
     assert.match(probe, /PINO_STAGING_FOUNDER_EMAIL/);
   assert.match(probe, /PINO_STAGING_FOUNDER_PASSWORD/);
   assert.match(probe, /randomInt\(0,1_000_000\).*padStart\(6,"0"\)/);

@@ -2,7 +2,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 
 export const SOURCE_BRANDS = ["PINO_HOUSE", "TOPPI"] as const;
-export const SOURCE_SURFACES = ["PINO_HOUSE_WEB", "TOPPI_WEB", "STAFF"] as const;
+export const SOURCE_SURFACES = ["PINO_HOUSE_WEB", "TOPPI_WEB", "STAFF", "PANCAKE"] as const;
 export const INTENT_KINDS = ["OPEN_STUDIO", "PROGRAM_INTEREST", "GENERAL_INQUIRY"] as const;
 export const INTENT_STATUSES = ["SUBMITTED", "CONTACTED", "CONTACT_VERIFIED", "CLOSED"] as const;
 
@@ -48,7 +48,7 @@ export function childAge(value: unknown): number | null {
 }
 
 export function publicSourcePair(brand: AcquisitionSourceBrand, surface: AcquisitionSourceSurface): void {
-  if (surface === "STAFF") invalid("Public acquisition cannot use STAFF source");
+  if (surface === "STAFF" || surface === "PANCAKE") invalid("Public acquisition cannot use internal integration source");
   if (brand === "PINO_HOUSE" && surface !== "PINO_HOUSE_WEB") invalid("Acquisition source pair is invalid");
   if (brand === "TOPPI" && surface !== "TOPPI_WEB") invalid("Acquisition source pair is invalid");
 }

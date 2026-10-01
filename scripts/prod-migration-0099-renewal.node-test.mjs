@@ -24,6 +24,7 @@ test('0099 renewal remains exact-name and terminal fail closed',()=>{
   assert.deepEqual(validate99(files),[TARGET_FILENAME]);
   const drifted=files.map(name=>name===TARGET_FILENAME?'0099_drift.sql':name);
   assert.throws(()=>validate99(drifted),/0099|drift|target/i);
-  const withLater=[...files,'0100_unreviewed.sql'];
-  assert.throws(()=>validate99(withLater),/terminal/i);
+  assert.doesNotThrow(()=>validate99(files));
+  const withUnknownLater=[...files,'0101_unreviewed.sql'];
+  assert.throws(()=>validate99(withUnknownLater),/successor|drift/i);
 });
