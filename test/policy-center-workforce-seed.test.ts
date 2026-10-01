@@ -110,15 +110,21 @@ describe("Policy Center runtime — Workforce seed", () => {
     await expect(resolver.resolve(WORKFORCE_AVAILABILITY_POLICY,{type:"CENTER",id:otherCenterId},"2026-11-20T00:00:00.000Z")).rejects.toMatchObject({code:"POLICY_RESOLUTION_UNAVAILABLE"});
   });
 
-  it("adapts all four Workforce actions with explicit fixtures and no default allow", async () => {
-    await policyService().publish(context(),principal,WORKFORCE_AVAILABILITY_POLICY,availabilityDraftId,{...nextReplay(),effectiveFrom:"2026-09-01T00:00:00.000Z",expectedRevision:1});
+  it("adapts Workforce policy with CENTER override, GLOBAL fallback, and no hidden default allow", async () => {
+    const service=policyService();
+    await service.publish(context(),principal,WORKFORCE_AVAILABILITY_POLICY,availabilityDraftId,{...nextReplay(),effectiveFrom:"2026-09-01T00:00:00.000Z",expectedRevision:1});
+    const global=await service.createDraft(context(),principal,WORKFORCE_TIMEKEEPING_POLICY,{type:"GLOBAL",id:null},{...nextReplay(),value:{allowedActions:["CHECK_IN","CHECK_OUT"]},changeReason:"Global timekeeping baseline"});
+    await service.publish(context(),principal,WORKFORCE_TIMEKEEPING_POLICY,global.versionId,{...nextReplay(),effectiveFrom:"2026-09-15T00:00:00.000Z",expectedRevision:global.revision});
+
     const availability=new PolicyCenterAvailabilityGate(resolver);
     expect(await availability.decide({action:"EDIT",centerId,staffMemberId:createCanonicalId<"staff_member">(),termWeekId:createCanonicalId<"term-week">(),now:"2026-09-10T00:00:00.000Z"})).toEqual({allowed:true});
     const timekeeping=new PolicyCenterTimekeepingGate(resolver);
     const base={userId,staffMemberId:createCanonicalId<"staff_member">(),centerId,now:"2026-09-10T00:00:00.000Z",workDate:"2026-09-10",currentSession:null,assignment:null,evidence:{ip:"203.0.113.1"}};
     expect(await timekeeping.decide({...base,action:"CHECK_IN"})).toEqual({allowed:true});
     expect(await timekeeping.decide({...base,action:"CHECK_OUT"})).toEqual({allowed:false,reason:"ACTION_NOT_ENABLED"});
-    expect(await timekeeping.decide({...base,action:"CHECK_IN",centerId:createCanonicalId<"center">()})).toEqual({allowed:false,reason:"POLICY_UNAVAILABLE"});
+    expect(await timekeeping.decide({...base,action:"CHECK_IN",centerId:otherCenterId})).toEqual({allowed:false,reason:"POLICY_UNAVAILABLE"});
+    expect(await timekeeping.decide({...base,action:"CHECK_OUT",centerId:otherCenterId,now:"2026-09-20T00:00:00.000Z"})).toEqual({allowed:true});
+    expect(await timekeeping.decide({...base,action:"CHECK_OUT",now:"2026-09-20T00:00:00.000Z"})).toEqual({allowed:false,reason:"ACTION_NOT_ENABLED"});
     const schema=await db.prepare(`PRAGMA table_info(policy_versions)`).all<{name:string}>();
     expect(schema.results.map((x)=>x.name)).not.toContain("evidence");
     expect((await db.prepare(`SELECT payload_json FROM audit_events WHERE action LIKE 'POLICY_VERSION_%'`).all<{payload_json:string}>()).results.every((x)=>!x.payload_json.includes("203.0.113.1"))).toBe(true);

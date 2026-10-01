@@ -18,6 +18,7 @@ import { ErrorCode } from "../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../platform/persistence/atomic-writer";
 import { commandReplayEvidence } from "../transport/command-replay-evidence";
+import { prepareStaffPinoriaIdentity, type StaffPinoriaIdentityChoice } from "./staff-pinoria-identity-provisioning";
 import { encryptStaffRegistrationPii } from "./staff-registration-pii";
 
 export interface StaffRegistrationDocumentInput {
@@ -247,7 +248,7 @@ export class StaffRegistrationService {
     context: RequestContext,
     principal: AccessPrincipal,
     requestId: CanonicalId<"workforce_staff_registration_request">,
-    input: { idempotencyKey: string; assignments: StaffAccessAssignmentInput[]; existingStaffMemberId?: CanonicalId<"staff_member"> },
+    input: { idempotencyKey: string; assignments: StaffAccessAssignmentInput[]; pinoriaIdentity: StaffPinoriaIdentityChoice; existingStaffMemberId?: CanonicalId<"staff_member"> },
   ): Promise<StaffRegistrationApprovalResult> {
     if (!Array.isArray(input.assignments) || input.assignments.length === 0) {
       fail(ErrorCode.WorkforceStaffAccessRoleRequired, "At least one explicit role is required", 400, "validation");
@@ -267,6 +268,7 @@ export class StaffRegistrationService {
         actorUserId: principal.userId,
         registrationRequestId: requestId,
         assignments: input.assignments,
+        pinoriaIdentity: input.pinoriaIdentity,
         ...(input.existingStaffMemberId ? { existingStaffMemberId: input.existingStaffMemberId } : {}),
       },
     });
@@ -334,6 +336,7 @@ export class StaffRegistrationService {
       authenticationMethod = "LOCAL_PASSWORD";
       accessState = "PROVISIONED_PASSWORD_READY";
     }
+    const identity = await prepareStaffPinoriaIdentity(this.db, context, staffMemberId, input.pinoriaIdentity, at);
     const result: StaffRegistrationApprovalResult = {
       registrationRequestId: requestId,
       status: "APPROVED",
@@ -346,6 +349,7 @@ export class StaffRegistrationService {
 
     const statements: D1PreparedStatement[] = [
       ...setupStatements,
+      ...identity.statements,
       ...accessStatements,
       ...postAccessStatements,
       this.reviewReceiptGuard(requestId, "APPROVE", evidence.idempotencyKeyHash, evidence.requestFingerprint, result, principal.userId, context.requestId, at),

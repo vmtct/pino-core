@@ -80,6 +80,7 @@ async function materializeOperator(
           scopeType: "CENTER",
           scopeId: centerId,
         }],
+        pinoriaIdentity: { mode: "CREATE_STAFF_ONLY_PERSON" },
       },
     );
   } finally {
