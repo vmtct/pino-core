@@ -8,6 +8,16 @@ test('captured candidate deployment must match immutable active deployment',()=>
 test('same-version external redeploy and different-version drift are refused',()=>{assert.equal(decideProductionRollback({...base,currentVersion:'v-old',currentDeploymentId:'d-old'}),'NOOP');assert.equal(decideProductionRollback({...base,currentVersion:'v-old',currentDeploymentId:'d-external'}),'REFUSE');assert.equal(decideProductionRollback({...base,currentVersion:'v-third'}),'REFUSE');});
 test('canonical production workflow has late main and deployment fences and legacy writers deny stale candidates',()=>{const core=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');for(const token of ['main_predeploy','main_postdeploy','main_final','old_deployment_id','candidate_deployment_id','PINO_CORE_PRODUCTION_RELEASE:','core-production-release-fence.mjs','--release-fence','--classify-release-fence','Ward reconcile receipt state is partial or ambiguous']) assert.match(core,new RegExp(token.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')));for(const file of ['../.github/workflows/train2-wfm-onb-core-production-release.yml','../.github/workflows/wfm-onb-core-production-candidate-release.yml']) assert.match(readFileSync(new URL(file,import.meta.url),'utf8'),/LEGACY_OPERATOR_SUPERSEDED_BY_CANONICAL_CORE_RELEASE/);});
 
+test('frozen ancestor compatibility authority is revalidated at every live-main release fence',()=>{
+  const core=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
+  const authorityCalls=[...core.matchAll(/release-candidate-authority\.mjs verify/g)];
+  assert.equal(authorityCalls.length,5,'request gate plus four downstream live-main fences must use one compatibility authority');
+  for(const variable of ['main_now','main_predeploy','main_postdeploy','main_final']){
+    assert.match(core,new RegExp('--current-main "\\\$'+variable+'"'),'each live-main fence must revalidate '+variable);
+    assert.doesNotMatch(core,new RegExp('\\[ "\\\$'+variable+'" = "\\\$CORE_SHA" \\]'),'late release fences must not regress to exact-main equality');
+  }
+});
+
 test('core hard-kill traffic recovery is durable and independently serialized',()=>{
   const release=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
   const watchdog=readFileSync(new URL('../.github/workflows/production-release-recovery-watchdog.yml',import.meta.url),'utf8');
