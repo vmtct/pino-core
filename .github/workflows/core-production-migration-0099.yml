@@ -167,8 +167,8 @@ jobs:
           target_id="$(node -e "import('./scripts/prod-migration-0099.mjs').then(m=>console.log(m.canonicalLedger(require('fs').readdirSync('migrations')).at(-1).id))")"
           target_sql="$(cat migrations/0099_display_runtime_platform_foundation.sql)"
           ledger_sql="INSERT INTO d1_migrations(id,name) VALUES($target_id,'0099_display_runtime_platform_foundation.sql');"
-          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "$target_sql
-$ledger_sql"
+          printf '%s\n%s\n' "$target_sql" "$ledger_sql" > "$RUNNER_TEMP/0099-apply.sql"
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --file "$RUNNER_TEMP/0099-apply.sql"
 
       - name: Postflight exact 0099 invariants
         if: steps.preflight.outputs.state == 'READY' || steps.preflight.outputs.state == 'RECONCILE'
