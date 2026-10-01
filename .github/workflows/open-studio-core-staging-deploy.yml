@@ -248,7 +248,7 @@ jobs:
           [[ "${PINO_STAGING_FOUNDER_EMAIL:-}" =~ ^[^[:space:]@]+@[^[:space:]@]+\.[^[:space:]@]+$ ]] || { echo "Governed staging Founder email source unavailable or invalid" >&2; exit 1; }
           [ "${#PINO_STAGING_FOUNDER_PASSWORD}" -ge 10 ] && [ "${#PINO_STAGING_FOUNDER_PASSWORD}" -le 128 ] || { echo "Governed staging Founder password custody unavailable or invalid" >&2; exit 1; }
           [ -n "${CENTER_AGENT_SOURCE:-}" ] || { echo "Governed staging Center-agent source unavailable" >&2; exit 1; }
-          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN; do
+          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1 PANCAKE_WEBHOOK_TOKEN_V1 CENTER_NETWORK_AGENT_TOKEN; do
             jq -e --arg b "$binding" '[.resources.bindings[]?.name] | index($b) != null' <<<"$receipt_details" >/dev/null || { echo "Missing staging binding on exact receipt-chain version: $binding" >&2; exit 1; }
           done
           domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")"
@@ -304,7 +304,7 @@ jobs:
           [ -n "$version_id" ] || { echo "No staging version ID returned" >&2; exit 1; }
           echo "version_id=$version_id" >> "$GITHUB_OUTPUT"
           detail="$(curl -fsS -H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" "https://api.cloudflare.com/client/v4/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_STAGING_WORKER}/versions/${version_id}")"
-          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1 CENTER_NETWORK_AGENT_TOKEN; do
+          for binding in DB MEDIA STAFF_DOCUMENTS MEMBER_MEDIA ZALO_APP_SECRET ZALO_TOKEN_ENCRYPTION_KEY SPEEDSMS_ACCESS_TOKEN PARENT_PIN_PEPPER STAFF_PIN_PEPPER STAFF_PASSWORD_PEPPER PINO_BOOTSTRAP_FOUNDER_EMAIL PINO_BOOTSTRAP_FOUNDER_PASSWORD STAFF_REGISTRATION_PII_KEY PRACTICE_PUBLICATION_HMAC_KEY_V1 PANCAKE_WEBHOOK_TOKEN_V1 CENTER_NETWORK_AGENT_TOKEN; do
             jq -e --arg b "$binding" '[.result.resources.bindings[]?.name] | index($b) != null' <<<"$detail" >/dev/null || { echo "Uploaded staging version lost binding: $binding" >&2; exit 1; }
           done
           versions_after_upload="$(npx wrangler versions list --env staging --json)"

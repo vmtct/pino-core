@@ -42,6 +42,17 @@ export async function dispatchAcquisitionTransport(
 
   if (method === "GET" && path === "acquisition/pancake/settings") return ok(await pancake.getSettings());
   if (method === "GET" && path === "acquisition/pancake/channels") return ok(await pancake.listChannels());
+  if (method === "POST" && path === "acquisition/pancake/channels") {
+    const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+    return ok(await pancake.registerChannel(context, {
+      ...replay,
+      providerPageId: requiredString(body.providerPageId),
+      channel: requiredString(body.channel),
+      sourceBrand: sourceBrand(body.sourceBrand),
+      displayName: requiredString(body.displayName),
+      enabled: body.enabled === undefined ? true : boolean(body.enabled, "enabled"),
+    }));
+  }
   if (method === "POST" && path === "acquisition/pancake/settings") {
     const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
     return ok(await pancake.updateSettings(context, {

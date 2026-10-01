@@ -4,6 +4,7 @@ import { DomainError } from "../../../platform/errors/domain-error";
 import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
+import { sourceBrand, type AcquisitionSourceBrand } from "../domain/acquisition";
 
 export type PancakeChannelId = CanonicalId<"acquisition_pancake_channel">;
 export type PancakeConversationId = CanonicalId<"acquisition_pancake_conversation">;
@@ -12,7 +13,7 @@ type Replay = { idempotencyKeyHash: string; requestFingerprint: string };
 
 export interface PancakeSettingsProjection { autoDiscoverChannels: boolean; version: number }
 export interface PancakeChannelProjection {
-  id: PancakeChannelId; providerPageId: string; channel: string; displayName: string; enabled: boolean;
+  id: PancakeChannelId; providerPageId: string; channel: string; sourceBrand: AcquisitionSourceBrand; displayName: string; enabled: boolean;
   discoveredBy: PancakeDiscoverySource; createdAt: string; lastSeenAt: string; updatedAt: string; version: number;
 }
 export interface PancakeConversationProjection {
@@ -26,7 +27,7 @@ export type ObservePancakeConversationResult =
 
 interface IdentityRow { id: string; provider_page_id: string; channel: string }
 interface ChannelRow {
-  id: string; provider_page_id: string; channel: string; display_name: string; enabled: number;
+  id: string; provider_page_id: string; channel: string; source_brand: AcquisitionSourceBrand; display_name: string; enabled: number;
   discovered_by: PancakeDiscoverySource; created_at: string; last_seen_at: string; updated_at: string; version: number;
 }
 interface ConversationRow {
@@ -71,9 +72,69 @@ export class PancakeConversationService {
   }
 
   async listChannels(): Promise<PancakeChannelProjection[]> {
-    const rows = (await this.db.prepare(`SELECT id,provider_page_id,channel,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version
+    const rows = (await this.db.prepare(`SELECT id,provider_page_id,channel,source_brand,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version
       FROM acquisition_pancake_channels ORDER BY enabled DESC,display_name,provider_page_id`).all<ChannelRow>()).results;
     return rows.map(channelProjection);
+  }
+
+  async registerChannel(context: RequestContext, input: Replay & {
+    providerPageId: string;
+    channel: string;
+    sourceBrand: AcquisitionSourceBrand;
+    displayName: string;
+    enabled: boolean;
+  }): Promise<PancakeChannelProjection> {
+    validateReplay(input);
+    const providerPageId = providerId(input.providerPageId, "providerPageId");
+    const channel = channelName(input.channel);
+    const brand = sourceBrand(input.sourceBrand);
+    const displayName = boundedText(input.displayName, "channel displayName", 120);
+    if (typeof input.enabled !== "boolean") invalid("Pancake channel enabled flag is invalid");
+    const scope = "acquisition.pancake.channel.register";
+    const prior = await replay<PancakeChannelProjection>(this.db, scope, input);
+    if (prior) return prior;
+    const existing = await this.db.prepare(CHANNEL_SELECT + " WHERE provider_page_id=?").bind(providerPageId).first<ChannelRow>();
+    if (existing && (existing.discovered_by !== "PANCAKE_EVENT" || existing.channel !== channel)) {
+      conflict("Pancake providerPageId is already registered");
+    }
+    const at = this.clock().toISOString();
+    const id = existing ? parseCanonicalId<"acquisition_pancake_channel">(existing.id) : createCanonicalId<"acquisition_pancake_channel">(Date.parse(at));
+    const row: ChannelRow = existing
+      ? { ...existing, source_brand: brand, display_name: displayName, enabled: input.enabled ? 1 : 0, discovered_by: "MANUAL", updated_at: at, version: existing.version + 1 }
+      : {
+          id, provider_page_id: providerPageId, channel, source_brand: brand, display_name: displayName,
+          enabled: input.enabled ? 1 : 0, discovered_by: "MANUAL", created_at: at, last_seen_at: at, updated_at: at, version: 1,
+        };
+    const result = channelProjection(row);
+    const receiptId = createCanonicalId<"command_receipt">(Date.parse(at));
+    const event = createAuditEvent(context, "ACQUISITION_PANCAKE_CHANNEL_REGISTERED", "acquisition_pancake_channel", id,
+      { channel, sourceBrand: brand, enabled: input.enabled }, undefined, at);
+    const guard = existing
+      ? "EXISTS(SELECT 1 FROM acquisition_pancake_channels WHERE id=? AND provider_page_id=? AND channel=? AND discovered_by='PANCAKE_EVENT' AND version=?)"
+      : "NOT EXISTS(SELECT 1 FROM acquisition_pancake_channels WHERE provider_page_id=?)";
+    const guardParams = existing ? [id, providerPageId, channel, existing.version] : [providerPageId];
+    const mutation = existing
+      ? this.db.prepare(`UPDATE acquisition_pancake_channels
+          SET source_brand=?,display_name=?,enabled=?,discovered_by='MANUAL',updated_at=?,version=version+1
+          WHERE id=? AND version=? AND discovered_by='PANCAKE_EVENT'
+          AND EXISTS(SELECT 1 FROM command_receipts WHERE id=?)`)
+          .bind(brand,displayName,input.enabled ? 1 : 0,at,id,existing.version,receiptId)
+      : this.db.prepare(`INSERT INTO acquisition_pancake_channels(
+          id,provider_page_id,channel,source_brand,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version
+        ) SELECT ?,?,?,?,?,?,'MANUAL',?,?,?,1 WHERE EXISTS(SELECT 1 FROM command_receipts WHERE id=?)`)
+          .bind(id,providerPageId,channel,brand,displayName,input.enabled ? 1 : 0,at,at,at,receiptId);
+    const writes = await new D1AtomicWriter(this.db).commit([
+      guardedReceipt(this.db, receiptId, scope, input, result, at, guard, guardParams),
+      mutation,
+      conditionalAudit(this.db, event, "EXISTS(SELECT 1 FROM command_receipts WHERE id=?) AND EXISTS(SELECT 1 FROM acquisition_pancake_channels WHERE id=? AND discovered_by='MANUAL')", [receiptId,id]),
+    ]);
+    if (changes(writes[0]) === 0) {
+      const raced = await replay<PancakeChannelProjection>(this.db, scope, input);
+      if (raced) return raced;
+      conflict("Pancake providerPageId is already registered");
+    }
+    if (changes(writes[1]) === 0) throw new Error("Pancake channel guarded registration failed");
+    return result;
   }
 
   async configureChannel(context: RequestContext, channelId: PancakeChannelId, input: Replay & { displayName: string; enabled: boolean; expectedVersion: number }): Promise<PancakeChannelProjection> {
@@ -135,8 +196,8 @@ export class PancakeConversationService {
     if (!existingChannel) {
       statements.push(
         this.db.prepare(`INSERT OR IGNORE INTO acquisition_pancake_channels
-          (id,provider_page_id,channel,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version)
-          SELECT ?,?,?,?,1,'PANCAKE_EVENT',?,?,?,1
+          (id,provider_page_id,channel,source_brand,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version)
+          SELECT ?,?,?, 'PINO_HOUSE', ?,1,'PANCAKE_EVENT',?,?,?,1
           WHERE EXISTS(
             SELECT 1 FROM acquisition_pancake_settings
             WHERE id='DEFAULT' AND auto_discover_channels=1
@@ -189,12 +250,12 @@ export class PancakeConversationService {
   }
 }
 
-const CHANNEL_SELECT = `SELECT id,provider_page_id,channel,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version FROM acquisition_pancake_channels`;
+const CHANNEL_SELECT = `SELECT id,provider_page_id,channel,source_brand,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version FROM acquisition_pancake_channels`;
 const CONVERSATION_SELECT = `SELECT c.id,c.provider_conversation_id,c.external_identity_id,c.channel_id,c.provider_deep_link,c.first_seen_at,c.last_seen_at,
   ch.provider_page_id,ch.channel,ch.display_name,ch.enabled FROM acquisition_pancake_conversations c JOIN acquisition_pancake_channels ch ON ch.id=c.channel_id`;
 
 function channelProjection(row: ChannelRow): PancakeChannelProjection {
-  return { id: parseCanonicalId<"acquisition_pancake_channel">(row.id), providerPageId: row.provider_page_id, channel: row.channel, displayName: row.display_name,
+  return { id: parseCanonicalId<"acquisition_pancake_channel">(row.id), providerPageId: row.provider_page_id, channel: row.channel, sourceBrand: row.source_brand, displayName: row.display_name,
     enabled: row.enabled === 1, discoveredBy: row.discovered_by, createdAt: row.created_at, lastSeenAt: row.last_seen_at, updatedAt: row.updated_at, version: row.version };
 }
 function conversationProjection(row: ConversationRow): PancakeConversationProjection {
@@ -224,6 +285,11 @@ function pancakeDeepLink(value: string | null | undefined, refId: string): strin
 function providerId(value: string, label: string): string {
   const normalized = boundedText(value, label, 160);
   if ([...normalized].some((char) => { const code = char.charCodeAt(0); return code < 32 || code === 127; })) invalid(`Pancake ${label} is invalid`);
+  return normalized;
+}
+function channelName(value: unknown): string {
+  const normalized = typeof value === "string" ? value.trim().toUpperCase() : "";
+  if (!/^[A-Z0-9_:-]{1,40}$/.test(normalized)) invalid("Pancake channel is invalid");
   return normalized;
 }
 function boundedText(value: unknown, label: string, max: number): string {

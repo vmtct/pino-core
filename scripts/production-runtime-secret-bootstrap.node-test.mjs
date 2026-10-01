@@ -16,7 +16,7 @@ const bootstrapIssue={repositoryFullName:"vmtct/pino-core",authorLogin:"vmtct",t
 const custodyAttestations=Object.fromEntries(REQUIRED_PRODUCTION_SECRETS.map((name,index)=>[name,String(index+1).padStart(32,"0")]));
 
 test("canonical inventory/source/custody mapping is fixed",()=>{
-  assert.deepEqual(REQUIRED_PRODUCTION_SECRETS,["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1"]);
+  assert.deepEqual(REQUIRED_PRODUCTION_SECRETS,["PARENT_PIN_PEPPER","STAFF_PIN_PEPPER","STAFF_PASSWORD_PEPPER","PINO_BOOTSTRAP_FOUNDER_EMAIL","PINO_BOOTSTRAP_FOUNDER_PASSWORD","STAFF_REGISTRATION_PII_KEY","PRACTICE_PUBLICATION_HMAC_KEY_V1","PANCAKE_WEBHOOK_TOKEN_V1"]);
   assert.equal(sourceMirrorName("STAFF_PASSWORD_PEPPER"),"PINO_PRODUCTION_SOURCE_STAFF_PASSWORD_PEPPER");
   assert.equal(custodyRefName("STAFF_PASSWORD_PEPPER"),"CUSTODY_REF_STAFF_PASSWORD_PEPPER");
 });
@@ -57,7 +57,7 @@ test("exact PASS evidence persistence is retry-idempotent",()=>{
 });
 test("custody hash commits exact opaque refs in canonical secret order",()=>{
   const parsed=parseBootstrapIssue(bootstrapIssue,sha);
-  const names=["PRACTICE_PUBLICATION_HMAC_KEY_V1","STAFF_PASSWORD_PEPPER"];
+  const names=["PRACTICE_PUBLICATION_HMAC_KEY_V1","PANCAKE_WEBHOOK_TOKEN_V1","STAFF_PASSWORD_PEPPER"];
   const expected=custodyRefsHash(names,parsed.custody);
   assert.equal(expected,custodyRefsHash([...names].reverse(),parsed.custody));
   assert.notEqual(expected,custodyRefsHash(names,{...parsed.custody,STAFF_PASSWORD_PEPPER:"vault://prod/changed"}));

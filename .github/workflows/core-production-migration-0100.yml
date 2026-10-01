@@ -1,0 +1,183 @@
+name: Core Production Migration 0100
+run-name: "${{ github.event.issue.title == '[GPT] Core production migration 0100' && github.event.issue.user.login == 'vmtct' && format('Core production migration 0100 #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Core production migration 0100 #{0} @ {1}', github.event.issue.number, github.sha) }}"
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  migrate:
+    concurrency:
+      group: pino-core-production
+      cancel-in-progress: false
+    if: github.event.issue.title == '[GPT] Core production migration 0100' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      PROD_DB: pino-core-prod
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+
+    steps:
+      - name: Validate Founder migration request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          reject(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0100: **REJECTED**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || reject "Migration authority is one-shot; use a fresh issue."
+          issue_json="$(gh api "/repos/${repo}/issues/${ISSUE_NUMBER}")" || reject "Cannot re-resolve Founder migration issue."
+          [ "$(jq -r '.user.login' <<<"$issue_json")" = "vmtct" ] || reject "Migration issue is not Founder-authored."
+          [ "$(jq -r '.title' <<<"$issue_json")" = "[GPT] Core production migration 0100" ] || reject "Migration issue title changed."
+          [ "$(jq -r '.state' <<<"$issue_json")" = "open" ] || reject "Migration issue is not open."
+          issue_body="$(jq -r '.body // ""' <<<"$issue_json")"
+          [ "$(grep -Ec '^CORE_SHA:[[:space:]]*' <<<"$issue_body")" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
+          mapfile -t sha_lines < <(printf '%s\n' "$issue_body" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one valid CORE_SHA."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          [ "$(grep -Ec '^CONFIRM:[[:space:]]*APPLY_PRODUCTION_MIGRATION_0100[[:space:]]*$' <<<"$issue_body")" -eq 1 ] || reject "Missing exact confirmation token."
+          main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve current main."
+          [ "$core_sha" = "$main_sha" ] || reject "Requested SHA is stale. Requested: $core_sha; current main: $main_sha."
+          prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${repo}/commits/${core_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
+          jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref=="main" and .merge_commit_sha==$sha)] | length>=1' <<<"$prs" >/dev/null || reject "Current main is not a merged PR."
+          ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" || reject "Cannot read exact-main CI."
+          latest="$(jq -c --arg sha "$core_sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at // .created_at // "")|last // empty' <<<"$ci")"
+          jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest" >/dev/null || reject "Newest exact-main CI is not terminal success."
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out exact approved main SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+
+      - name: Locked validation and 0095 guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci
+          npm run verify:prod-migration-0100
+          npm run migrate:local
+          npm run verify:migrations:portable
+
+      - name: Preflight exact production baseline
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0100: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated production D1 credential is unavailable."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/preflight-ledger.json" || fail "Cannot read production migration ledger."
+          verdict="$(node scripts/prod-migration-0100.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0099 nor exact 0100."
+          echo "state=$(jq -r '.state' <<<"$verdict")" >> "$GITHUB_OUTPUT"
+
+      - name: Verify already-complete 0100 state
+        if: steps.preflight.outputs.state == 'ALREADY_COMPLETE'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0100: **FAIL_SAFE**\n\n$1"; exit 1; }
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/fk.json" || fail "Foreign-key check could not run."
+          jq -e 'all(.[]; ((.results // .result[0].results // []) | length)==0)' "$RUNNER_TEMP/fk.json" >/dev/null || fail "Foreign-key violations exist."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('acquisition_leads','acquisition_intents','acquisition_pancake_channels','acquisition_pancake_webhook_claims','acquisition_pancake_webhook_receipts','idx_acquisition_intents_pancake_active','idx_acquisition_pancake_webhook_receipts_identity','acquisition_leads_no_delete','acquisition_intents_no_delete','acquisition_pancake_channels_key_immutable','acquisition_pancake_channels_discovery_transition_guard','acquisition_pancake_webhook_claims_no_delete','acquisition_pancake_webhook_claims_terminal_guard','acquisition_pancake_webhook_receipts_no_update','acquisition_pancake_webhook_receipts_no_delete') ORDER BY type,name" --json > "$RUNNER_TEMP/schema.json" || fail "Cannot inspect 0100 schema."
+          node scripts/prod-migration-0100.mjs postflight-schema "$RUNNER_TEMP/schema.json" >/dev/null || fail "Required 0100 schema definitions are missing or drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT ((SELECT COUNT(*) FROM acquisition_pancake_webhook_receipts r LEFT JOIN acquisition_external_identities e ON e.id=r.external_identity_id LEFT JOIN acquisition_leads l ON l.id=r.lead_id LEFT JOIN acquisition_intents i ON i.id=r.intent_id LEFT JOIN acquisition_pancake_conversations c ON c.id=r.conversation_id WHERE e.id IS NULL OR l.id IS NULL OR i.id IS NULL OR c.id IS NULL)) orphan_count,(SELECT COUNT(*) FROM (SELECT lead_id FROM acquisition_intents WHERE source_surface='PANCAKE' AND status<>'CLOSED' GROUP BY lead_id HAVING COUNT(*)>1)) duplicate_active_intents,(SELECT COUNT(*) FROM acquisition_leads l WHERE l.contact_type='EXTERNAL_IDENTITY' AND NOT EXISTS(SELECT 1 FROM acquisition_external_identity_leads b WHERE b.external_identity_id=l.normalized_contact_value AND b.lead_id=l.id)) unbound_external_leads" --json > "$RUNNER_TEMP/inbound-invariant.json" || fail "Cannot inspect 0100 inbound invariant."
+          node scripts/prod-migration-0100.mjs inbound-invariant "$RUNNER_TEMP/inbound-invariant.json" >/dev/null || fail "0100 inbound invariant is violated."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('acquisition_pancake_settings','acquisition_pancake_channels','acquisition_pancake_conversations','idx_acquisition_pancake_channels_channel','idx_acquisition_pancake_conversations_identity','acquisition_pancake_settings_no_delete','acquisition_pancake_channels_key_immutable','acquisition_pancake_channels_no_delete','acquisition_pancake_conversations_key_immutable','acquisition_pancake_conversations_no_delete') ORDER BY type,name" --json > "$RUNNER_TEMP/predecessor-0099-schema.json" || fail "Cannot inspect predecessor 0099 schema."
+          node scripts/prod-migration-0099.mjs postflight-schema "$RUNNER_TEMP/predecessor-0099-schema.json" >/dev/null || fail "Required predecessor 0099 schema is missing or drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT (SELECT COUNT(*) FROM acquisition_pancake_conversations c LEFT JOIN acquisition_pancake_channels ch ON ch.id=c.channel_id LEFT JOIN acquisition_external_identities e ON e.id=c.external_identity_id WHERE ch.id IS NULL OR e.id IS NULL) orphan_count,(SELECT COUNT(*) FROM acquisition_pancake_settings WHERE id='DEFAULT' AND auto_discover_channels IN (0,1) AND version>=1) setting_count" --json > "$RUNNER_TEMP/predecessor-0099-invariant.json" || fail "Cannot inspect predecessor 0099 invariant."
+          node scripts/prod-migration-0099.mjs conversation-invariant "$RUNNER_TEMP/predecessor-0099-invariant.json" >/dev/null || fail "Predecessor 0099 invariant is violated."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('acquisition_external_identities','acquisition_external_identity_media','acquisition_external_identity_leads','idx_acquisition_external_identity_customer','idx_acquisition_external_identity_media_lookup','idx_acquisition_external_identity_leads_lead','acquisition_external_identities_key_immutable','acquisition_external_identities_no_delete','acquisition_external_identity_media_key_immutable','acquisition_external_identity_media_no_delete','acquisition_external_identity_leads_immutable_update','acquisition_external_identity_leads_no_delete') ORDER BY type,name" --json > "$RUNNER_TEMP/predecessor-0094-schema.json" || fail "Cannot inspect predecessor 0094 schema."
+          node scripts/prod-migration-0094.mjs postflight-schema "$RUNNER_TEMP/predecessor-0094-schema.json" >/dev/null || fail "Required predecessor 0094 schema is missing or drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT ((SELECT COUNT(*) FROM acquisition_external_identity_media m LEFT JOIN acquisition_external_identities e ON e.id=m.external_identity_id WHERE e.id IS NULL)+(SELECT COUNT(*) FROM acquisition_external_identity_leads l LEFT JOIN acquisition_external_identities e ON e.id=l.external_identity_id LEFT JOIN acquisition_leads a ON a.id=l.lead_id WHERE e.id IS NULL OR a.id IS NULL)) orphan_count" --json > "$RUNNER_TEMP/predecessor-0094-invariant.json" || fail "Cannot inspect predecessor 0094 invariant."
+          node scripts/prod-migration-0094.mjs external-identity-invariant "$RUNNER_TEMP/predecessor-0094-invariant.json" >/dev/null || fail "Predecessor 0094 invariant is violated."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('term_weeks_update_workforce_containment') ORDER BY type,name" --json > "$RUNNER_TEMP/containment-schema.json" || fail "Cannot inspect 0093 containment schema."
+          node scripts/prod-migration-0093.mjs postflight-schema "$RUNNER_TEMP/containment-schema.json" >/dev/null || fail "Required 0093 containment trigger is missing or drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT ((SELECT COUNT(*) FROM workforce_availability_submissions submission JOIN workforce_availability_items item ON item.submission_id=submission.id JOIN term_weeks tw ON tw.id=submission.term_week_id WHERE item.work_date<tw.start_date OR item.work_date>tw.end_date)+(SELECT COUNT(*) FROM workforce_shift_assignments assignment JOIN term_weeks tw ON tw.id=assignment.term_week_id WHERE assignment.work_date<tw.start_date OR assignment.work_date>tw.end_date)) containment_violations" --json > "$RUNNER_TEMP/containment-invariant.json" || fail "Cannot inspect 0093 containment invariant."
+          node scripts/prod-migration-0093.mjs workforce-containment-invariant "$RUNNER_TEMP/containment-invariant.json" >/dev/null || fail "0093 workforce containment invariant is violated."
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during verification."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0100" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0100: **PASS**\n\nProduction ledger was already exact 0100. No migration mutation was required. FK, reviewed schema, and invariant verification passed."
+
+      - name: Apply reviewed canonical migration 0100 only
+        if: steps.preflight.outputs.state == 'READY'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0100: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          wave="$RUNNER_TEMP/core-prod-0100"
+          rm -rf "$wave"; mkdir -p "$wave/migrations"; cp wrangler.jsonc "$wave/wrangler.jsonc"
+          cp migrations/0100_pancake_inbound_webhook_lead.sql "$wave/migrations/"
+          node scripts/prod-migration-0100.mjs verify-target-files "$wave/migrations" || fail "Isolated 0100 migration wave drifted."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0100" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed."
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced after preflight."
+          node scripts/prod-migration-0100.mjs verify-files migrations || fail "Canonical migration catalog drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/recheck-ledger.json" || fail "Cannot re-read production ledger."
+          [ "$(node scripts/prod-migration-0100.mjs preflight-ledger "$RUNNER_TEMP/recheck-ledger.json" | jq -r '.state')" = "READY" ] || fail "Production ledger changed after preflight."
+          npx wrangler d1 migrations apply "$PROD_DB" --config "$wave/wrangler.jsonc" --env production --remote
+
+      - name: Postflight exact 0100 inbound invariants
+        if: steps.preflight.outputs.state == 'READY'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0100: **FAIL_SAFE**\n\n$1\n\nMigration 0100 may have completed transactionally; reconcile before further production mutation."; exit 1; }
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/postflight-ledger.json" || fail "Cannot read postflight ledger."
+          node scripts/prod-migration-0100.mjs postflight-ledger "$RUNNER_TEMP/postflight-ledger.json" >/dev/null || fail "Postflight ledger is not exact 0100."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/fk.json" || fail "Foreign-key check could not run."
+          jq -e 'all(.[]; ((.results // .result[0].results // []) | length)==0)' "$RUNNER_TEMP/fk.json" >/dev/null || fail "Foreign-key violations exist."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('acquisition_leads','acquisition_intents','acquisition_pancake_channels','acquisition_pancake_webhook_claims','acquisition_pancake_webhook_receipts','idx_acquisition_intents_pancake_active','idx_acquisition_pancake_webhook_receipts_identity','acquisition_leads_no_delete','acquisition_intents_no_delete','acquisition_pancake_channels_key_immutable','acquisition_pancake_channels_discovery_transition_guard','acquisition_pancake_webhook_claims_no_delete','acquisition_pancake_webhook_claims_terminal_guard','acquisition_pancake_webhook_receipts_no_update','acquisition_pancake_webhook_receipts_no_delete') ORDER BY type,name" --json > "$RUNNER_TEMP/schema.json" || fail "Cannot inspect 0100 schema."
+          node scripts/prod-migration-0100.mjs postflight-schema "$RUNNER_TEMP/schema.json" >/dev/null || fail "Required 0100 schema definitions are missing or drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT ((SELECT COUNT(*) FROM acquisition_pancake_webhook_receipts r LEFT JOIN acquisition_external_identities e ON e.id=r.external_identity_id LEFT JOIN acquisition_leads l ON l.id=r.lead_id LEFT JOIN acquisition_intents i ON i.id=r.intent_id LEFT JOIN acquisition_pancake_conversations c ON c.id=r.conversation_id WHERE e.id IS NULL OR l.id IS NULL OR i.id IS NULL OR c.id IS NULL)) orphan_count,(SELECT COUNT(*) FROM (SELECT lead_id FROM acquisition_intents WHERE source_surface='PANCAKE' AND status<>'CLOSED' GROUP BY lead_id HAVING COUNT(*)>1)) duplicate_active_intents,(SELECT COUNT(*) FROM acquisition_leads l WHERE l.contact_type='EXTERNAL_IDENTITY' AND NOT EXISTS(SELECT 1 FROM acquisition_external_identity_leads b WHERE b.external_identity_id=l.normalized_contact_value AND b.lead_id=l.id)) unbound_external_leads" --json > "$RUNNER_TEMP/inbound-invariant.json" || fail "Cannot inspect 0100 inbound invariant."
+          node scripts/prod-migration-0100.mjs inbound-invariant "$RUNNER_TEMP/inbound-invariant.json" >/dev/null || fail "0100 inbound invariant is violated."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('acquisition_pancake_settings','acquisition_pancake_channels','acquisition_pancake_conversations','idx_acquisition_pancake_channels_channel','idx_acquisition_pancake_conversations_identity','acquisition_pancake_settings_no_delete','acquisition_pancake_channels_key_immutable','acquisition_pancake_channels_no_delete','acquisition_pancake_conversations_key_immutable','acquisition_pancake_conversations_no_delete') ORDER BY type,name" --json > "$RUNNER_TEMP/predecessor-0099-schema.json" || fail "Cannot inspect predecessor 0099 schema."
+          node scripts/prod-migration-0099.mjs postflight-schema "$RUNNER_TEMP/predecessor-0099-schema.json" >/dev/null || fail "Required predecessor 0099 schema is missing or drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT (SELECT COUNT(*) FROM acquisition_pancake_conversations c LEFT JOIN acquisition_pancake_channels ch ON ch.id=c.channel_id LEFT JOIN acquisition_external_identities e ON e.id=c.external_identity_id WHERE ch.id IS NULL OR e.id IS NULL) orphan_count,(SELECT COUNT(*) FROM acquisition_pancake_settings WHERE id='DEFAULT' AND auto_discover_channels IN (0,1) AND version>=1) setting_count" --json > "$RUNNER_TEMP/predecessor-0099-invariant.json" || fail "Cannot inspect predecessor 0099 invariant."
+          node scripts/prod-migration-0099.mjs conversation-invariant "$RUNNER_TEMP/predecessor-0099-invariant.json" >/dev/null || fail "Predecessor 0099 invariant is violated."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('acquisition_external_identities','acquisition_external_identity_media','acquisition_external_identity_leads','idx_acquisition_external_identity_customer','idx_acquisition_external_identity_media_lookup','idx_acquisition_external_identity_leads_lead','acquisition_external_identities_key_immutable','acquisition_external_identities_no_delete','acquisition_external_identity_media_key_immutable','acquisition_external_identity_media_no_delete','acquisition_external_identity_leads_immutable_update','acquisition_external_identity_leads_no_delete') ORDER BY type,name" --json > "$RUNNER_TEMP/predecessor-0094-schema.json" || fail "Cannot inspect predecessor 0094 schema."
+          node scripts/prod-migration-0094.mjs postflight-schema "$RUNNER_TEMP/predecessor-0094-schema.json" >/dev/null || fail "Required predecessor 0094 schema is missing or drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT ((SELECT COUNT(*) FROM acquisition_external_identity_media m LEFT JOIN acquisition_external_identities e ON e.id=m.external_identity_id WHERE e.id IS NULL)+(SELECT COUNT(*) FROM acquisition_external_identity_leads l LEFT JOIN acquisition_external_identities e ON e.id=l.external_identity_id LEFT JOIN acquisition_leads a ON a.id=l.lead_id WHERE e.id IS NULL OR a.id IS NULL)) orphan_count" --json > "$RUNNER_TEMP/predecessor-0094-invariant.json" || fail "Cannot inspect predecessor 0094 invariant."
+          node scripts/prod-migration-0094.mjs external-identity-invariant "$RUNNER_TEMP/predecessor-0094-invariant.json" >/dev/null || fail "Predecessor 0094 invariant is violated."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('term_weeks_update_workforce_containment') ORDER BY type,name" --json > "$RUNNER_TEMP/containment-schema.json" || fail "Cannot inspect 0093 containment schema."
+          node scripts/prod-migration-0093.mjs postflight-schema "$RUNNER_TEMP/containment-schema.json" >/dev/null || fail "Required 0093 containment trigger is missing or drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT ((SELECT COUNT(*) FROM workforce_availability_submissions submission JOIN workforce_availability_items item ON item.submission_id=submission.id JOIN term_weeks tw ON tw.id=submission.term_week_id WHERE item.work_date<tw.start_date OR item.work_date>tw.end_date)+(SELECT COUNT(*) FROM workforce_shift_assignments assignment JOIN term_weeks tw ON tw.id=assignment.term_week_id WHERE assignment.work_date<tw.start_date OR assignment.work_date>tw.end_date)) containment_violations" --json > "$RUNNER_TEMP/containment-invariant.json" || fail "Cannot inspect 0093 containment invariant."
+          node scripts/prod-migration-0093.mjs workforce-containment-invariant "$RUNNER_TEMP/containment-invariant.json" >/dev/null || fail "0093 workforce containment invariant is violated."
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main changed during migration execution."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0100" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted after migration."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0100: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Required baseline: exact canonical pre-0100 (through 0098)\n- Applied reviewed migration: 0100_pancake_inbound_webhook_lead.sql only\n- Final ledger head: exact 0100\n- Foreign-key check: PASS\n- Pancake inbound schema + identity/receipt invariants: PASS\n- Runtime/routes/domains/secrets mutation: not authorized\n\nDEPLOY / VERIFY may continue with Core runtime release."
