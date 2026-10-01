@@ -7,15 +7,15 @@
   "repositories": {
     "pino-core": {
       "branch": "hotfix/plt-web-cms-production-closure",
-      "headSha": "b4cc70334317bdbaea00b2f12fe3c0242c47a31c",
-      "mainSha": "2287ca46259e885123a00ed4ec2a5e825bee7bb2",
-      "baseMainSha": "2287ca46259e885123a00ed4ec2a5e825bee7bb2"
+      "headSha": "f8fbfcbf80c7c9673c96fd17f83d35ecad36ea6f",
+      "mainSha": "285826d34a12cb68c2f85eaedb59524d6a23222c",
+      "baseMainSha": "285826d34a12cb68c2f85eaedb59524d6a23222c"
     },
     "pino-team-os": {
       "branch": "hotfix/plt-web-cms-production-closure",
-      "headSha": "18ff58478f8a26e4aaa098ce1deef88f7edecd82",
-      "mainSha": "63cd5c0d5492c9cea94122a58bbb77a9b39141ee",
-      "baseMainSha": "63cd5c0d5492c9cea94122a58bbb77a9b39141ee"
+      "headSha": "3626ffb517994eadcd7482e9c941eb3cbe1d8b00",
+      "mainSha": "ba0cc3d5ff00a69d17f36be15979dea495cd8958",
+      "baseMainSha": "ba0cc3d5ff00a69d17f36be15979dea495cd8958"
     },
     "pino-web": {
       "branch": "hotfix/plt-web-cms-production-closure",
@@ -25,10 +25,10 @@
     }
   },
   "contractEpochs": {
-    "feature-governance": 80,
-    "schema": 36,
-    "auth": 29,
-    "workforce": 26,
+    "feature-governance": 83,
+    "schema": 43,
+    "auth": 35,
+    "workforce": 34,
     "toppi": 3,
     "pinoria": 4,
     "piner-space": 1
