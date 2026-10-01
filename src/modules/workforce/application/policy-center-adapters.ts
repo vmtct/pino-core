@@ -19,7 +19,7 @@ export class PolicyCenterTimekeepingGate implements TimekeepingPolicyGate {
   constructor(private readonly resolver: PolicyResolver) {}
   async decide(input: Parameters<TimekeepingPolicyGate["decide"]>[0]): Promise<{ allowed: boolean; reason?: string }> {
     try {
-      const resolved = await this.resolver.resolve(WORKFORCE_TIMEKEEPING_POLICY, { type: "CENTER", id: input.centerId }, input.now);
+      const resolved = await this.resolver.resolveWithGlobalFallback(WORKFORCE_TIMEKEEPING_POLICY, input.centerId, input.now);
       return resolved.value.allowedActions.includes(input.action) ? { allowed: true } : { allowed: false, reason: "ACTION_NOT_ENABLED" };
     } catch (cause) { return denyClosed(cause); }
   }

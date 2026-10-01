@@ -80,7 +80,7 @@ describe("Founder Pinoria Wish banner publishing",()=>{
   });
 
   it("configures generic Pinoria activities with immutable published snapshots",async()=>{
-    const body={key:"wish-activity-founder",handlerKey:"WISH_DRAW",staffName:"Gieo Hạt Năng Lượng",learnerName:"Dư Âm của Aerin",iconAssetKey:null,centerId:null,presentationProfileKey:"wish-reveal-v1",config:{familyKey:"LIMITED_WARDROBE"},startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z"};
+    const body={key:"wish-activity-founder",handlerKey:"WISH_DRAW",staffName:"Gieo Hạt Năng Lượng",learnerName:"Dư Âm của Aerin",iconAssetKey:null,centerId:null,presentationProfileKey:"wish-reveal-v1",config:{familyKey:"LIMITED_WARDROBE"},startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2099-10-01T00:00:00.000Z"};
     const created=await call({method:"POST",path:"pinoria/activities",body});expect(created.status).toBe(201);
     const draft=data<{id:CanonicalId<"pinoria_activity_definition">;status:string;version:number}>(created);expect(draft).toMatchObject({status:"DRAFT",version:1});
     const edited=await call({method:"PATCH",path:`pinoria/activities/${draft.id}`,body:{...body,expectedVersion:1,staffName:"Gieo Hạt"}});expect(data<Record<string,unknown>>(edited)).toMatchObject({status:"DRAFT",version:2,staffName:"Gieo Hạt"});
@@ -95,7 +95,7 @@ describe("Founder Pinoria Wish banner publishing",()=>{
     const audits=await db.prepare(`SELECT action FROM audit_events WHERE subject_id=? AND action LIKE 'PINORIA_ACTIVITY_%' ORDER BY occurred_at,id`).bind(draft.id).all<{action:string}>();expect(audits.results.map(row=>row.action)).toEqual(expect.arrayContaining(["PINORIA_ACTIVITY_DRAFT_CREATED","PINORIA_ACTIVITY_DRAFT_EDITED","PINORIA_ACTIVITY_SCHEDULED","PINORIA_ACTIVITY_ACTIVATED","PINORIA_ACTIVITY_RETIRED"]));
   });
   it("publishes two featured banners in one canonical release phase and rejects phase violations",async()=>{
-    const phaseCreated=await call({method:"POST",path:"pinoria/wish/release-phases",body:{phaseKey:"mid-autumn-founder-phase",familyKey:"LIMITED_WARDROBE",startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z",rulesVersion:"pinoria-wish-v1-draft",maxFeaturedSlots:2}});
+    const phaseCreated=await call({method:"POST",path:"pinoria/wish/release-phases",body:{phaseKey:"mid-autumn-founder-phase",familyKey:"LIMITED_WARDROBE",startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2099-10-01T00:00:00.000Z",rulesVersion:"pinoria-wish-v1-draft",maxFeaturedSlots:2}});
     expect(phaseCreated.status).toBe(201);
     const phase=data<{id:CanonicalId<"pinoria_wish_release_phase">;status:string;version:number;rulesHash:string;maxFeaturedSlots:number}>(phaseCreated);
     expect(phase).toMatchObject({status:"DRAFT",version:1,maxFeaturedSlots:2});
@@ -167,7 +167,7 @@ describe("Founder Pinoria Wish banner publishing",()=>{
 function draftBody(bannerKey:string,familyKey:string){
   return {
     bannerKey,familyKey,bearerId,signatureSetId:setId,rulesVersion:"pinoria-wish-v1-draft",
-    startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2026-10-01T00:00:00.000Z",
+    startsAt:"2026-08-01T00:00:00.000Z",endsAt:"2099-10-01T00:00:00.000Z",
     displayName:"Dư Âm của Aerin",storyHook:"Aerin vẫn nhớ lối về.",heroAssetKey:"pinoria/wish/aerin/hero/v001",regionKey:"sky-garden",
     presentation:{profileKey:"wish-reveal-v1",themeKey:"aerin-sky",backgroundAssetKey:"pinoria/wish/aerin/background/v001",vfxProfileKey:"sky-memory-v1",musicAssetKey:"pinoria/wish/aerin/music/v001"},
     pools:{offBannerMythic:[{wearableId:off}],rare:[{wearableId:rare}],common:[{wearableId:common}]},

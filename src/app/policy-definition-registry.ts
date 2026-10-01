@@ -11,7 +11,7 @@ export function createPolicyDefinitionRegistry(): PolicyDefinitionRegistry {
     { definition: WORKFORCE_AVAILABILITY_POLICY, managementPermission: "workforce.policy.manage", targetTypes: ["CENTER"] },
     { definition: WORKFORCE_AVAILABILITY_WINDOW_POLICY, managementPermission: "workforce.policy.manage", centerManagementPermission: "workforce.policy.manage_center", targetTypes: ["GLOBAL", "CENTER"] },
     { definition: WORKFORCE_PLANNING_WINDOW_POLICY, managementPermission: "workforce.policy.manage", centerManagementPermission: "workforce.policy.manage_center", targetTypes: ["GLOBAL", "CENTER"] },
-    { definition: WORKFORCE_TIMEKEEPING_POLICY, managementPermission: "workforce.policy.manage", targetTypes: ["CENTER"] },
+    { definition: WORKFORCE_TIMEKEEPING_POLICY, managementPermission: "workforce.policy.manage", targetTypes: ["GLOBAL", "CENTER"] },
     { definition: DELIVERY_MATERIALIZATION_POLICY, managementPermission: "learning.policy.manage", targetTypes: ["GLOBAL", "CENTER"] },
     { definition: DELIVERY_FUTURE_RESERVATION_POLICY, managementPermission: "learning.policy.manage", targetTypes: ["GLOBAL", "CENTER"] },
     { definition: MEMBERSHIP_RENEWAL_GRACE_POLICY, managementPermission: "learning.policy.manage", targetTypes: ["GLOBAL", "CENTER"] },
