@@ -40,7 +40,7 @@ beforeAll(async () => {
 describe("canonical permission registry revision", () => {
   it("is deterministic across input ordering and changes with canonical metadata", async () => {
     const reversed = [...PERMISSION_REGISTRY].reverse();
-    expect(revision).toBe("3adee4a20a3e2dafc3ef466b52dffc3e1e8e42eeaa204ceeeac6d370e6f98353");
+    expect(revision).toBe("ba31f226bf81a86c3fbe6ae9490b53d9a63fc1508b31a78af45ffc68d3cd65fb");
     expect(serializePermissionRegistry(reversed)).toBe(serializePermissionRegistry(PERMISSION_REGISTRY));
     expect(await permissionRegistryRevision(reversed)).toBe(await permissionRegistryRevision(PERMISSION_REGISTRY));
 
@@ -52,7 +52,7 @@ describe("canonical permission registry revision", () => {
 });
 
 describe("production-baseline private Access reconciliation", () => {
-  it("reconciles 6 to 101 exactly once through BO context without privilege drift", async () => {
+  it("reconciles 6 to 104 exactly once through BO context without privilege drift", async () => {
     const before = await accessSnapshot();
     expect(before.permissionKeys).toEqual([...retainedProductionKeys].sort());
     expect(before.permissionKeys).toHaveLength(6);
@@ -66,7 +66,7 @@ describe("production-baseline private Access reconciliation", () => {
 
     const after = await accessSnapshot();
     expect(after.permissionKeys).toEqual(PERMISSION_REGISTRY.map((definition) => definition.key).sort());
-    expect(after.permissionKeys).toHaveLength(101);
+    expect(after.permissionKeys).toHaveLength(104);
     expect(after.roles).toEqual(before.roles);
     expect(after.assignments).toEqual(before.assignments);
     expect(after.rolePermissions).toEqual(before.rolePermissions);
@@ -76,9 +76,9 @@ describe("production-baseline private Access reconciliation", () => {
     const evidence = await registryEvidence();
     expect(evidence).toMatchObject({
       registry_revision: revision,
-      source_definition_count: 101,
+      source_definition_count: 104,
       previous_persisted_count: 6,
-      new_persisted_count: 101,
+      new_persisted_count: 104,
       addedKeys: expectedAddedKeys,
       auditAddedKeys: expectedAddedKeys,
       auditMode: "additive-sync",
