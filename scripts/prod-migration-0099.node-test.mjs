@@ -19,3 +19,9 @@ test("0099 production workflow is fail-safe and checks current + previous schema
   assert.match(workflow,/assert-live-issue-authority/);
   assert.match(workflow,/neither exact 0094 nor exact 0099/);
 });
+
+test("0099 mutation edge revalidates Founder authority and main after final ledger reread",()=>{
+  const apply=workflow.slice(workflow.indexOf("- name: Apply reviewed canonical migration 0099 only"),workflow.indexOf("- name: Postflight exact 0099 invariants"));
+  const ledger=apply.lastIndexOf("recheck-ledger.json"), authority=apply.lastIndexOf("assert-live-issue-authority.sh"), main=apply.lastIndexOf("/git/ref/heads/main"), mutate=apply.indexOf("wrangler d1 migrations apply");
+  assert.ok(ledger>=0 && authority>ledger && main>authority && mutate>main,"authority/main must be revalidated after final ledger reread and before D1 mutation");
+});

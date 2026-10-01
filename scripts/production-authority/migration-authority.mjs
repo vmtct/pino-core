@@ -25,6 +25,7 @@ const MIGRATION_CLOSURES={
   'core-production-migration-0091.yml':['.github/workflows/core-production-migration-0091.yml','wrangler.jsonc','scripts/prod-migration-0091.mjs','migrations/0091_product_plan_billing.sql'],
   'core-production-migration-0092.yml':['.github/workflows/core-production-migration-0092.yml','wrangler.jsonc','scripts/prod-migration-0092.mjs','migrations/0092_subscription_enrollment_neutralization.sql'],
   'core-production-migration-0094.yml':['.github/workflows/core-production-migration-0094.yml','wrangler.jsonc','scripts/prod-migration-0094.mjs','scripts/prod-migration-0093.mjs','migrations/0094_pancake_external_identity_foundation.sql','migrations/0093_term_week_workforce_containment_guard.sql'],
+  'core-production-migration-0099.yml':['.github/workflows/core-production-migration-0099.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0099.mjs','scripts/prod-migration-0094.mjs','migrations/0099_display_runtime_platform_foundation.sql'],
 };
 export function deriveMigrationClosurePaths({workflow}){
   const paths=MIGRATION_CLOSURES[workflow];
