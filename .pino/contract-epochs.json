@@ -3,7 +3,7 @@
   "contracts": [
     {
       "id": "feature-governance",
-      "epoch": 81,
+      "epoch": 82,
       "domains": [
         "PLATFORM",
         "TOPPI",
