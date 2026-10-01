@@ -567,6 +567,9 @@ jobs:
             echo "PRODUCTION_MIGRATION_0099_WORKFLOW_ID=$migration_0099_workflow_id"
             echo "PRODUCTION_MIGRATION_0099_RUN_ID=$migration_0099_run_id"
             echo "PRODUCTION_MIGRATION_0099_RUN_ATTEMPT=$migration_0099_run_attempt"
+            echo "PRODUCTION_MIGRATION_0100_WORKFLOW_ID=$migration_0100_workflow_id"
+            echo "PRODUCTION_MIGRATION_0100_RUN_ID=$migration_0100_run_id"
+            echo "PRODUCTION_MIGRATION_0100_RUN_ATTEMPT=$migration_0100_run_attempt"
           } >> "$GITHUB_ENV"
 
       - name: Check out exact approved main SHA
