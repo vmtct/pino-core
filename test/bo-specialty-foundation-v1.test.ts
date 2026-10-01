@@ -3,6 +3,7 @@ import {beforeAll,describe,expect,it} from "vitest";
 import {createRequestContext} from "../src/app/request-context";
 import {ensureFounderBootstrap} from "../src/modules/access-control/application/bootstrap";
 import {ensurePermissionRegistry} from "../src/modules/access-control/application/permission-registry-sync";
+import {AccessService} from "../src/modules/access-control/application/access-service";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {PathProgramService} from "../src/modules/catalog/application/path-program-service";
 import {SpecialtyCatalogService} from "../src/modules/catalog/application/specialty-catalog-service";
@@ -60,6 +61,31 @@ describe("Specialty Foundation V1 BO transport",()=>{
     const catalog=await call({method:"GET",path:"specialty/catalog",body:{pathProgramId:pathId}});
     expect(catalog.status).toBe(200);
     expect(data<{offers:Array<{id:string}>}>(catalog).offers.some(item=>item.id===offer.id)).toBe(true);
+  });
+
+  it("rejects split BO-surface and Specialty feature grants across different Paths",async()=>{
+    const paths=new PathProgramService(db,()=>new Date(at));
+    const otherPathId=(await paths.create(context(),{code:"specialty-bo-other",displayName:"Specialty BO Other"})).id;
+    const access=new AccessService(db),userId=createCanonicalId<"access_user">();
+    await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+    const boRole=await access.createRole(context(),founder,{
+      roleKey:"specialty-split-bo",displayName:"Specialty split BO",permissionKeys:["team.bo.access"],
+    });
+    const featureRole=await access.createRole(context(),founder,{
+      roleKey:"specialty-split-feature",displayName:"Specialty split feature",
+      permissionKeys:["catalog.learning.view","catalog.learning.manage"],
+    });
+    await access.assignRole(context(),founder,{userId,roleId:boRole,scopeType:"PATH",scopeId:otherPathId});
+    await access.assignRole(context(),founder,{userId,roleId:featureRole,scopeType:"PATH",scopeId:pathId});
+    const principal:AccessPrincipal={
+      userId,staffMemberId:null,externalProvider:"local_password",
+      externalSubject:"specialty-split",email:"specialty-split@pino.invalid",
+    };
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"specialty/catalog",body:{pathProgramId:pathId}},principal)).status).toBe(403);
+    expect((await executeBoAccessAsPrincipal(env,{method:"POST",path:"specialty/offers",body:{
+      specialtyModuleId:moduleId,offerCode:"split-denied",offerMode:"UPGRADE",
+      listPriceMinor:690000,currency:"VND",nominalUnits:8,
+    }},principal)).status).toBe(403);
   });
 
   it("SPF-010 runs purchase, nonconsecutive-ready claim and manual completion through BO",async()=>{

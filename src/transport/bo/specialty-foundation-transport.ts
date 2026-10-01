@@ -1,6 +1,6 @@
 import type {RequestContext} from "../../app/request-context";
 import type {AccessService} from "../../modules/access-control/application/access-service";
-import type {AccessPrincipal} from "../../modules/access-control/domain/types";
+import type {AccessPrincipal,AccessResourceContext} from "../../modules/access-control/domain/types";
 import {SpecialtyFoundationService} from "../../modules/membership/application/specialty-foundation-service";
 import {DomainError} from "../../platform/errors/domain-error";
 import {ErrorCode} from "../../platform/errors/error-codes";
@@ -15,22 +15,21 @@ export async function dispatchSpecialtyFoundationTransport(
 ):Promise<SpecialtyDispatchResult|null>{
   const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,"");
   if(!path.startsWith("specialty/"))return null;
-  await access.authorizeSurfaceEntry(principal,"BO");
   const body=objectBody(request.body),service=new SpecialtyFoundationService(env.DB);
 
   if(method==="GET"&&path==="specialty/catalog"){
     const pathProgramId=body.pathProgramId===undefined?undefined:id<"path_program">(body.pathProgramId);
-    await access.authorize(principal,"catalog.learning.view",pathProgramId?{pathId:pathProgramId}:{});
+    await authorizeSpecialty(access,principal,"catalog.learning.view",pathProgramId?{pathId:pathProgramId}:{});
     return ok(await service.catalog(pathProgramId));
   }
 
   const studentMatch=/^specialty\/students\/([0-9a-f-]{36})$/.exec(path);
   if(method==="GET"&&studentMatch){
-    await access.authorize(principal,"bo.operations.view",{});
+    await authorizeSpecialty(access,principal,"bo.operations.view",{});
     return ok(await service.studentSummary(id<"student_profile">(studentMatch[1]!)));
   }  if(method==="POST"&&path==="specialty/offers"){
     const moduleId=id<"specialty_module">(body.specialtyModuleId),pathId=await modulePath(env.DB,moduleId);
-    await access.authorize(principal,"catalog.learning.manage",{pathId});
+    await authorizeSpecialty(access,principal,"catalog.learning.manage",{pathId});
     return created(await service.createOffer(context,{
       specialtyModuleId:moduleId,offerCode:requiredString(body.offerCode),offerMode:requiredString(body.offerMode),
       listPriceMinor:integer(body.listPriceMinor,0),currency:requiredString(body.currency),
@@ -41,7 +40,7 @@ export async function dispatchSpecialtyFoundationTransport(
   const offerMatch=/^specialty\/offers\/([0-9a-f-]{36})$/.exec(path);
   if(method==="PATCH"&&offerMatch){
     const offerId=id<"specialty_offer">(offerMatch[1]!),pathId=await offerPath(env.DB,offerId);
-    await access.authorize(principal,"catalog.learning.manage",{pathId});
+    await authorizeSpecialty(access,principal,"catalog.learning.manage",{pathId});
     return ok(await service.updateOffer(context,offerId,{
       listPriceMinor:integer(body.listPriceMinor,0),currency:requiredString(body.currency),
       nominalUnits:integer(body.nominalUnits,0),enabled:boolean(body.enabled),metadata:metadata(body.metadata),
@@ -50,14 +49,14 @@ export async function dispatchSpecialtyFoundationTransport(
   }
 
   if(method==="POST"&&path==="specialty/relics"){
-    await access.authorize(principal,"catalog.learning.manage",{});
+    await authorizeSpecialty(access,principal,"catalog.learning.manage",{});
     return created(await service.createRelic(context,{
       relicKey:requiredString(body.relicKey),displayName:requiredString(body.displayName),
       metadata:metadata(body.metadata),createdByUserId:principal.userId,
     }));
   }  if(method==="POST"&&path==="specialty/rewards"){
     const moduleId=id<"specialty_module">(body.specialtyModuleId),pathId=await modulePath(env.DB,moduleId);
-    await access.authorize(principal,"catalog.learning.manage",{pathId});
+    await authorizeSpecialty(access,principal,"catalog.learning.manage",{pathId});
     return created(await service.createRewardDefinition(context,{
       specialtyModuleId:moduleId,rewardCode:requiredString(body.rewardCode),rewardKind:rewardKind(body.rewardKind),
       displayName:requiredString(body.displayName),pinoriaRelicId:nullableId<"pinoria_relic">(body.pinoriaRelicId),
@@ -67,7 +66,7 @@ export async function dispatchSpecialtyFoundationTransport(
 
   if(method==="POST"&&path==="specialty/purchases/evaluate"){
     const offerId=id<"specialty_offer">(body.offerId),pathId=await offerPath(env.DB,offerId);
-    await access.authorize(principal,"billing.manage",{pathId});
+    await authorizeSpecialty(access,principal,"billing.manage",{pathId});
     return ok(await service.evaluatePurchase({
       studentProfileId:id<"student_profile">(body.studentProfileId),offerId,
       sourceSubscriptionId:nullableId<"subscription">(body.sourceSubscriptionId),
@@ -77,7 +76,7 @@ export async function dispatchSpecialtyFoundationTransport(
 
   if(method==="POST"&&path==="specialty/purchases"){
     const offerId=id<"specialty_offer">(body.offerId),pathId=await offerPath(env.DB,offerId);
-    await access.authorize(principal,"billing.manage",{pathId});
+    await authorizeSpecialty(access,principal,"billing.manage",{pathId});
     const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
     return created(await service.purchase(context,{
       ...replay,payerParentUserId:id<"parent_user">(body.payerParentUserId),
@@ -92,7 +91,7 @@ export async function dispatchSpecialtyFoundationTransport(
   }  const claimMatch=/^specialty\/allocations\/([0-9a-f-]{36})\/claims$/.exec(path);
   if(method==="POST"&&claimMatch){
     const allocationId=id<"specialty_allocation">(claimMatch[1]!),pathId=await allocationPath(env.DB,allocationId);
-    await access.authorize(principal,"billing.manage",{pathId});
+    await authorizeSpecialty(access,principal,"billing.manage",{pathId});
     const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
     return created(await service.claim(context,allocationId,{
       ...replay,sessionId:id<"session">(body.sessionId),centerId:nullableId<"center">(body.centerId),
@@ -103,7 +102,7 @@ export async function dispatchSpecialtyFoundationTransport(
   const completeMatch=/^specialty\/allocations\/([0-9a-f-]{36})\/complete$/.exec(path);
   if(method==="POST"&&completeMatch){
     const allocationId=id<"specialty_allocation">(completeMatch[1]!),pathId=await allocationPath(env.DB,allocationId);
-    await access.authorize(principal,"billing.manage",{pathId});
+    await authorizeSpecialty(access,principal,"billing.manage",{pathId});
     const replay=await commandReplayEvidence({method:request.method,path:request.path,idempotencyKey:request.idempotencyKey,body});
     return ok(await service.complete(context,allocationId,{
       ...replay,centerId:nullableId<"center">(body.centerId),effectiveAt:requiredString(body.effectiveAt),
@@ -114,12 +113,16 @@ export async function dispatchSpecialtyFoundationTransport(
   const fulfillMatch=/^specialty\/physical-rewards\/([0-9a-f-]{36})\/fulfill$/.exec(path);
   if(method==="POST"&&fulfillMatch){
     const rewardGrantId=id<"specialty_physical_reward_grant">(fulfillMatch[1]!),pathId=await physicalRewardPath(env.DB,rewardGrantId);
-    await access.authorize(principal,"billing.manage",{pathId});
+    await authorizeSpecialty(access,principal,"billing.manage",{pathId});
     return ok(await service.fulfillPhysicalReward(context,rewardGrantId,{fulfilledByUserId:principal.userId}));
   }
 
   notFound();
-}async function modulePath(db:D1Database,moduleId:CanonicalId<"specialty_module">):Promise<CanonicalId<"path_program">>{
+}async function authorizeSpecialty(access:AccessService,principal:AccessPrincipal,permission:string,resource:AccessResourceContext):Promise<void>{
+  await access.authorizeSurface(principal,"BO",resource);
+  await access.authorize(principal,permission,resource);
+}
+async function modulePath(db:D1Database,moduleId:CanonicalId<"specialty_module">):Promise<CanonicalId<"path_program">>{
   const row=await db.prepare("SELECT f.path_program_id FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id WHERE m.id=?").bind(moduleId).first<{path_program_id:string}>();
   if(!row)notFound();return parseCanonicalId<"path_program">(row.path_program_id);
 }
