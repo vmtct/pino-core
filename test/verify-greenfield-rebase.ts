@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0099_display_runtime_platform_foundation.sql");
+assert.equal(migrationNames.at(-1), "0100_specialty_foundation_v1.sql");
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -36,7 +36,7 @@ verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
 verifyTermWeekWorkforceContainmentGuard();
 verifyStaffPasswordResetChallengeBoundary();
-console.log("Verified fresh 0001..0099 including Display Runtime Platform foundation, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+console.log("Verified fresh 0001..0100 including Specialty Foundation V1, Display Runtime Platform foundation, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
 
 
 function verifyTermWeekWorkforceContainmentGuard() {

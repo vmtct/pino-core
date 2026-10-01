@@ -41,6 +41,7 @@ import {parseCanonicalId,type CanonicalId} from "../../platform/ids/canonical-id
 import type {BoAccessRequest} from "./bo-transport";
 import {dispatchBillingTransport} from "./billing-transport";
 import {dispatchLearnerLifecycleTransport} from "./learner-lifecycle-transport";
+import {dispatchSpecialtyFoundationTransport} from "./specialty-foundation-transport";
 import {dispatchDayOfLearningTransport} from "../tos/day-of-learning-transport";
 import {commandReplayEvidence} from "../command-replay-evidence";
 
@@ -52,6 +53,7 @@ export async function dispatchLearnerDeliveryControlPlane(env:Env,context:Reques
   const cycles=new OperatingCycleService(new D1OperatingCycleRepository(db),centers);
   const dayOf=await dispatchDayOfLearningTransport(env,context,access,principal,request,"BO");if(dayOf)return dayOf;
   const billing=await dispatchBillingTransport(env,context,access,principal,request);if(billing)return billing;
+  const specialtyFoundation=await dispatchSpecialtyFoundationTransport(env,context,access,principal,request);if(specialtyFoundation)return specialtyFoundation;
   const learnerLifecycle=await dispatchLearnerLifecycleTransport(env,context,access,principal,request);if(learnerLifecycle)return learnerLifecycle;
 
   const parentPinMatch=/^identity\/parents\/([0-9a-f-]{36})\/pin\/(issue-initial|reset)$/.exec(path);

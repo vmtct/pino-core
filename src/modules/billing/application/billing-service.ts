@@ -7,7 +7,7 @@ import {createCanonicalId,parseCanonicalId,type CanonicalId} from "../../../plat
 import {D1AtomicWriter} from "../../../platform/persistence/atomic-writer";
 import type {
   Bill,BillId,BillItem,BillSummary,PaymentMethod,PaymentTransaction,
-  PaymentTransactionId,PaymentTransactionKind,ProductPlan,ProductPlanBadge,
+  PaymentTransactionId,PaymentTransactionKind,ProductPlan,ProductPlanBadge,SpecialtyBillItem,
   ProductPlanId,SaleResult
 } from "../domain/billing";
 
@@ -24,6 +24,10 @@ interface BillItemRow {
   id:string;bill_id:string;product_plan_id:string;student_profile_id:string;subscription_id:string;
   quantity:number;unit_price_minor:number;discount_amount_minor:number;
   description_snapshot:string;created_at:string;
+}
+interface SpecialtyBillItemRow {
+  id:string;bill_id:string;specialty_purchase_id:string;specialty_offer_id:string;student_profile_id:string;
+  quantity:number;unit_price_minor:number;discount_amount_minor:number;description_snapshot:string;created_at:string;
 }
 interface TransactionRow {
   id:string;bill_id:string;transaction_kind:PaymentTransactionKind;amount_minor:number;
@@ -163,16 +167,17 @@ export class BillingService {
     const row=await this.db.prepare("SELECT * FROM bills WHERE id=?").bind(id).first<BillRow>();
     if(!row)notFound("Bill");
     const items=(await this.db.prepare("SELECT * FROM bill_items WHERE bill_id=? ORDER BY created_at,id").bind(id).all<BillItemRow>()).results.map(mapBillItem);
+    const specialtyItems=(await this.db.prepare("SELECT * FROM specialty_bill_items WHERE bill_id=? ORDER BY created_at,id").bind(id).all<SpecialtyBillItemRow>()).results.map(mapSpecialtyBillItem);
     const transactions=(await this.db.prepare("SELECT * FROM payment_transactions WHERE bill_id=? ORDER BY occurred_at,id").bind(id).all<TransactionRow>()).results.map(mapTransaction);
-    const bill=mapBill(row),grossAmountMinor=items.reduce((sum,item)=>sum+item.quantity*item.unitPriceMinor,0);
-    const itemDiscountMinor=items.reduce((sum,item)=>sum+item.discountAmountMinor,0);
+    const bill=mapBill(row),allItems=[...items,...specialtyItems],grossAmountMinor=allItems.reduce((sum,item)=>sum+item.quantity*item.unitPriceMinor,0);
+    const itemDiscountMinor=allItems.reduce((sum,item)=>sum+item.discountAmountMinor,0);
     const netAmountMinor=grossAmountMinor-itemDiscountMinor-bill.billDiscountMinor;
     if(netAmountMinor<0)financial("Bill discount exceeds item net amount");
     const collectedAmountMinor=transactions.filter(item=>item.status==="CONFIRMED").reduce((sum,item)=>sum+(item.transactionKind==="PAYMENT"?item.amountMinor:-item.amountMinor),0);
     if(collectedAmountMinor<0||collectedAmountMinor>netAmountMinor)financial("Confirmed payment history is financially inconsistent");
     const balanceMinor=netAmountMinor-collectedAmountMinor;
     const paymentState=bill.voidedAt?"VOID":collectedAmountMinor===0?"OPEN":balanceMinor===0?"PAID":"PARTIALLY_PAID";
-    return {bill,items,transactions,grossAmountMinor,itemDiscountMinor,netAmountMinor,collectedAmountMinor,balanceMinor,
+    return {bill,items,specialtyItems,transactions,grossAmountMinor,itemDiscountMinor,netAmountMinor,collectedAmountMinor,balanceMinor,
       paymentState,isOverdue:!bill.voidedAt&&balanceMinor>0&&bill.dueOn!==null&&bill.dueOn<asOfLocalDate};
   }
 
@@ -303,6 +308,14 @@ function mapBillItem(row:BillItemRow):BillItem {
     productPlanId:parseCanonicalId<"product_plan">(row.product_plan_id),studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),
     subscriptionId:parseCanonicalId<"subscription">(row.subscription_id),quantity:row.quantity,unitPriceMinor:row.unit_price_minor,
     discountAmountMinor:row.discount_amount_minor,descriptionSnapshot:row.description_snapshot,createdAt:row.created_at};
+}
+function mapSpecialtyBillItem(row:SpecialtyBillItemRow):SpecialtyBillItem {
+  return {id:parseCanonicalId<"specialty_bill_item">(row.id),billId:parseCanonicalId<"bill">(row.bill_id),
+    specialtyPurchaseId:parseCanonicalId<"specialty_purchase">(row.specialty_purchase_id),
+    specialtyOfferId:parseCanonicalId<"specialty_offer">(row.specialty_offer_id),
+    studentProfileId:parseCanonicalId<"student_profile">(row.student_profile_id),quantity:row.quantity,
+    unitPriceMinor:row.unit_price_minor,discountAmountMinor:row.discount_amount_minor,
+    descriptionSnapshot:row.description_snapshot,createdAt:row.created_at};
 }
 function mapTransaction(row:TransactionRow):PaymentTransaction {
   return {id:parseCanonicalId<"payment_transaction">(row.id),billId:parseCanonicalId<"bill">(row.bill_id),
