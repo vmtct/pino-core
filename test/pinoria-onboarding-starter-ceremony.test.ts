@@ -6,7 +6,7 @@ import {PersonIdentityService} from "../src/modules/identity/application/person-
 import {PinoriaHouseService} from "../src/modules/pinoria/application/pinoria-house-service";
 import {PinoriaOnboardingService} from "../src/modules/pinoria/application/pinoria-onboarding-service";
 import {PinoriaPresenceService} from "../src/modules/pinoria/application/pinoria-presence-service";
-import {createCanonicalId,parseCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
+import {createCanonicalId,parseCanonicalId} from "../src/platform/ids/canonical-id";
 
 const db=env.DB;
 const at="2026-10-01T13:10:00.000Z";

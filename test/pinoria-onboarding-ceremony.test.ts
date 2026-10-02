@@ -45,7 +45,7 @@ describe("PNR-ONB starter onboarding ceremony",()=>{
     expect(Number((await db.prepare(`SELECT COUNT(*) count FROM pinoria_character_loadout_slots WHERE character_id=?`).bind(committed.characterId).first<{count:number}>())?.count)).toBe(3);
     const presentation=await db.prepare(`SELECT event_kind,pinoria_self_id,student_profile_id,visit_id,payload_json FROM pinoria_tv_presentation_events WHERE id=?`).bind(committed.presentationId).first<{event_kind:string;pinoria_self_id:string;student_profile_id:string|null;visit_id:string|null;payload_json:string}>();
     expect(presentation).toMatchObject({event_kind:"ONBOARDING_CEREMONY",pinoria_self_id:selfId,student_profile_id:studentId});
-    expect(JSON.parse(presentation!.payload_json).projection.webmAssetKey).toBeNull();
+    const payload=JSON.parse(presentation!.payload_json) as {projection:{webmAssetKey:string|null}};expect(payload.projection.webmAssetKey).toBeNull();
     expect((await house.snapshot(centerId)).learners.find(row=>row.studentProfileId===studentId)?.character?.id).toBe(committed.characterId);
   });
 
