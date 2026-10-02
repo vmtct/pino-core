@@ -1,0 +1,45 @@
+name: Production Core provenance receipt
+
+on:
+  workflow_dispatch:
+    inputs:
+      expected_candidate_sha:
+        description: Expected candidate source SHA
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  receipt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+      CORE_WORKER: pino-core
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+    steps:
+      - name: Check out workflow source
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Read immutable version and serving deployment provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || { echo "Cloudflare read credential unavailable" >&2; exit 1; }
+          candidate='${{ inputs.expected_candidate_sha }}'
+          [[ "$candidate" =~ ^[0-9a-f]{40}$ ]] || { echo "expected_candidate_sha must be an exact SHA" >&2; exit 1; }
+          api="https://api.cloudflare.com/client/v4"
+          auth=(-H "Authorization: Bearer ${CLOUDFLARE_API_TOKEN}" -H "Content-Type: application/json")
+          versions="$(npx wrangler versions list --env production --json)"
+          deployments="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/scripts/${CORE_WORKER}/deployments" "${auth[@]}")"
+          jq -e '.success==true' <<<"$deployments" >/dev/null
+          active_version="$(jq -r '[.result.deployments[0].versions[]? | select(.percentage==100) | .version_id] | if length==1 then .[0] else empty end' <<<"$deployments")"
+          active_deployment="$(jq -r '.result.deployments[0].id // empty' <<<"$deployments")"
+          [ -n "$active_version" ] && [ -n "$active_deployment" ] || { echo "Cannot resolve exactly one 100% serving Core version" >&2; exit 1; }
+          matches="$(jq -c --arg sha "$candidate" '[.[] | select((.annotations["workers/message"] // "") | contains($sha))]' <<<"$versions")"
+          count="$(jq 'length' <<<"$matches")"
+          jq -n --arg candidateSha "$candidate" --arg activeVersion "$active_version" --arg activeDeployment "$active_deployment" --argjson candidateMatches "$matches"             '{schemaVersion:1,kind:"PINO_CORE_PRODUCTION_PROVENANCE_RECEIPT",candidateSha:$candidateSha,active:{deploymentId:$activeDeployment,versionId:$activeVersion,percentage:100},candidateMatches:$candidateMatches}'
