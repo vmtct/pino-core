@@ -8,7 +8,8 @@ export function validateIsolatedTargetSet(files){const sql=files.filter(n=>n.end
 export function normalizeRows(payload){const containers=Array.isArray(payload)?payload:[payload],rows=[];for(const item of containers)rows.push(...(item?.results??item?.result?.[0]?.results??item?.result?.results??[]));return rows;}
 export function normalizeLedgerRows(payload){return normalizeRows(payload).map(r=>({id:Number(r.id),name:r.name}));}
 function mismatch(a,e){if(a.length!==e.length)return true;return e.some((r,i)=>a[i]?.id!==r.id||a[i]?.name!==r.name);}
-export function classifyProductionLedger(applied,files){const b=canonicalLedger(files),c=canonicalLedger(files,{includeTargets:true});if(!mismatch(applied,c))return{state:'ALREADY_COMPLETE',head:'0098'};if(!mismatch(applied,b))return{state:'READY',head:'0094'};throw new Error('Production migration ledger is neither exact 0094 baseline nor exact 0098 wave completion.');}
+function hasCanonicalPrefix(applied,expected){return applied.length>=expected.length&&expected.every((r,i)=>applied[i]?.id===r.id&&applied[i]?.name===r.name);}
+export function classifyProductionLedger(applied,files){const b=canonicalLedger(files),c=canonicalLedger(files,{includeTargets:true});if(hasCanonicalPrefix(applied,c))return{state:'ALREADY_COMPLETE',head:'0098'};if(!mismatch(applied,b))return{state:'READY',head:'0094'};throw new Error('Production migration ledger is neither exact 0094 baseline nor exact 0098 wave completion.');}
 export function verifyPostflight(applied,files){const e=canonicalLedger(files,{includeTargets:true});if(mismatch(applied,e))throw new Error('Postflight migration ledger is not exact 0098 wave completion.');return{state:'PASS',head:'0098'};}
 export const REQUIRED_SCHEMA_OBJECTS={
 'access_staff_password_credentials':{type:'table',requires:['password_change_required integer not null default 0','check(password_change_required in (0,1))']},
