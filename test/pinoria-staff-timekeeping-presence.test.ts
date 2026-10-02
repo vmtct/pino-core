@@ -166,7 +166,11 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     await people.linkStaffToPerson(context(), staffId, learnerPerson.id);
     const house = new PinoriaHouseService(db, () => now);
     const preset = (await house.listPresets())[0]!;
-    const learner = await house.checkIn(context(), { studentProfileId: learnerId, centerId, presetId: preset.id, checkedInAt: at, actorUserId: userId, ...replay("1", "2") });
+    const legacyCharacterId=createCanonicalId<"pinoria_character">();
+    const presetRow=await db.prepare(`SELECT config_json FROM pinoria_character_presets WHERE id=?`).bind(preset.id).first<{config_json:string}>();
+    if(!presetRow)throw new Error("missing legacy preset fixture");
+    await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,pinoria_self_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,NULL,?,?,?,?,1)`).bind(legacyCharacterId,learnerId,preset.id,presetRow.config_json,at,at).run();
+    const learner = await house.checkIn(context(), { studentProfileId: learnerId, centerId, presetId: null, checkedInAt: at, actorUserId: userId, ...replay("1", "2") });
     const projection = new PinoriaPresenceService(db);
     const afterLearner = await projection.events(centerId, 0, 200);
     const learnerArrival = afterLearner.events.find((item) => item.kind === "PRESENCE_EVENT" && item.sourceId === learner.visit.id);
@@ -209,7 +213,10 @@ describe("PNR-SELF F2 Staff Timekeeping presence", () => {
     const learnerId=createCanonicalId<"student_profile">(),at=now.toISOString();
     await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?,'Legacy Overlap Learner',2011,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(learnerId,at,at).run();
     const house=new PinoriaHouseService(db,()=>now),preset=(await house.listPresets())[0]!;
-    const learner=await house.checkIn(context(),{studentProfileId:learnerId,centerId,presetId:preset.id,checkedInAt:at,actorUserId:userId,...replay("b","c")});
+    const legacyCharacterId=createCanonicalId<"pinoria_character">(),presetRow=await db.prepare(`SELECT config_json FROM pinoria_character_presets WHERE id=?`).bind(preset.id).first<{config_json:string}>();
+    if(!presetRow)throw new Error("missing overlap preset fixture");
+    await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,pinoria_self_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,NULL,?,?,?,?,1)`).bind(legacyCharacterId,learnerId,preset.id,presetRow.config_json,at,at).run();
+    const learner=await house.checkIn(context(),{studentProfileId:learnerId,centerId,presetId:null,checkedInAt:at,actorUserId:userId,...replay("b","c")});
     const people=new PersonIdentityService(db,()=>now),person=await people.personForStudent(learnerId);
     expect(person).not.toBeNull();
     await people.linkStaffToPerson(context(),staffId,person!.id);

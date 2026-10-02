@@ -6,6 +6,7 @@ const CATALOG_SCOPES = ["GLOBAL", "CENTER", "PATH"] as const;
 const LEARNING_CATALOG_SCOPES = ["GLOBAL", "PATH"] as const;
 const PRACTICE_SCOPES = ["GLOBAL", "PATH"] as const;
 const CENTER_SCOPES = ["GLOBAL", "CENTER"] as const;
+const CENTER_ONLY = ["CENTER"] as const;
 
 export const PERMISSION_REGISTRY = [
   permission("team.bo.access", "team", "Back Office access", "Enter the PINO Team Back Office surface. Feature actions still require their own permission.", "read", "BO", ALL_SCOPES),
@@ -89,10 +90,12 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.ward.catalog.publish", "pinoria", "Publish Ward catalog", "Activate or archive canonical Pinoria wearable items and variants after validation.", "mutation", "BO", GLOBAL_ONLY),
   permission("pinoria.ward.set.view", "pinoria", "View Ward sets", "View canonical Ward set membership and synthesized WEBM references.", "read", "BO", GLOBAL_ONLY),
   permission("pinoria.ward.set.manage", "pinoria", "Manage Ward sets", "Create and edit draft Ward sets and their member variant references.", "mutation", "BO", GLOBAL_ONLY),
-  permission("pinoria.ward.set.publish", "pinoria", "Publish Ward sets", "Activate or archive Ward sets after member and WEBM validation.", "mutation", "BO", GLOBAL_ONLY),
+  permission("pinoria.ward.set.publish", "pinoria", "Publish Ward sets", "Activate or archive Ward sets after active-member validation; WEBM is optional presentation media.", "mutation", "BO", GLOBAL_ONLY),
   permission("pinoria.ward.learner.view", "pinoria", "View learner Wardrobe", "View learner-owned Ward variants, eight-slot loadout, and canonical render projection.", "read", "BO", GLOBAL_ONLY),
   permission("pinoria.ward.learner.manage", "pinoria", "Manage learner Wardrobe", "Apply owned slot-compatible eight-slot loadouts and explicit unequip changes.", "mutation", "BO", GLOBAL_ONLY),
   permission("pinoria.ward.learner.grant", "pinoria", "Manage learner Ward ownership", "Grant or revoke authorized Ward variant ownership with provenance and audit evidence.", "mutation", "BO", GLOBAL_ONLY),
+  permission("pinoria.onboarding.manage", "pinoria", "Manage Pinoria onboarding", "Enable reusable Starter Sets and grant or revoke one-time Pinoria onboarding ceremony authority within Global or authorized Center scope.", "mutation", "BO", CENTER_SCOPES),
+  permission("pinoria.onboarding.run", "pinoria", "Run Pinoria onboarding", "Run one granted Pinoria onboarding ceremony for a present Pinoria Self within authorized Center scope.", "mutation", "TOS", CENTER_ONLY),
   permission("pinoria.activity.view", "pinoria", "View Pinoria activities", "View Core-projected Pinoria activities and eligibility for an authorized learner within Center scope.", "read", "TOS", CENTER_SCOPES),
   permission("pinoria.companion.hatch", "pinoria", "Hatch Pinoria Companion", "Commit a ready Egg hatch for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.companion.ritual", "pinoria", "Advance Pinoria Companion materialization", "Commit a ready Companion materialization ritual for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),

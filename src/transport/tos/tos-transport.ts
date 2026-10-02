@@ -4,6 +4,7 @@ import {preflightAccessRuntime} from "../../modules/access-control/application/a
 
 import {ArrivalDeskService} from "../../modules/participation/application/arrival-desk-service";
 import {PinoriaHouseService} from "../../modules/pinoria/application/pinoria-house-service";
+import {PinoriaOnboardingService} from "../../modules/pinoria/application/pinoria-onboarding-service";
 import {PinoriaActivityRuntimeService} from "../../modules/pinoria/application/pinoria-activity-runtime-service";
 import {PinoriaCompanionHatchService} from "../../modules/pinoria/application/pinoria-companion-hatch-service";
 import {PinoriaCompanionRitualService} from "../../modules/pinoria/application/pinoria-companion-ritual-service";
@@ -81,6 +82,48 @@ async function executeWithPrincipal(env:Env,request:TosLearningRequest,resolve:(
     const readinessEvidence=new PinoriaLearningEvidenceProvider(env.DB);
     const readiness=new PinoriaCompanionReadinessService(env.DB,readinessEvidence);
     const wardrobe=new PinoriaWardrobeService(env.DB),wardSession=new PinoriaWardSessionService(env.DB);
+    const onboarding=new PinoriaOnboardingService(env.DB);
+    if(method==="GET"&&path==="pinoria/onboarding/recipients"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.onboarding.run",{centerId});
+      return{status:200,body:{data:await onboarding.eligible(centerId)},requestId:context.requestId};
+    }
+    if(method==="GET"&&path==="pinoria/onboarding/sets"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.onboarding.run",{centerId});
+      return{status:200,body:{data:await onboarding.starterSets()},requestId:context.requestId};
+    }
+    if(method==="POST"&&path==="pinoria/onboarding/sessions"){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),pinoriaSelfId=parseCanonicalId<"pinoria_self">(requiredString(body.pinoriaSelfId));
+      await access.authorize(principal,"pinoria.onboarding.run",{centerId});
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      return{status:201,body:{data:await onboarding.open(operatorContext,{...evidence,pinoriaSelfId,centerId,openedByUserId:principal.userId})},requestId:context.requestId};
+    }
+    const onboardingSession=/^pinoria\/onboarding\/sessions\/([0-9a-f-]{36})$/.exec(path);
+    if(method==="GET"&&onboardingSession){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId));
+      await access.authorize(principal,"pinoria.onboarding.run",{centerId});
+      const session=await onboarding.session(parseCanonicalId<"pinoria_onboarding_session">(onboardingSession[1]!));
+      if(session.centerId!==centerId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Onboarding session belongs to another Center",category:"forbidden",httpStatus:403});
+      return{status:200,body:{data:session},requestId:context.requestId};
+    }
+    const onboardingSelect=/^pinoria\/onboarding\/sessions\/([0-9a-f-]{36})\/select$/.exec(path);
+    if(method==="POST"&&onboardingSelect){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),sessionId=parseCanonicalId<"pinoria_onboarding_session">(onboardingSelect[1]!);
+      await access.authorize(principal,"pinoria.onboarding.run",{centerId});
+      const current=await onboarding.session(sessionId);if(current.centerId!==centerId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Onboarding session belongs to another Center",category:"forbidden",httpStatus:403});
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      return{status:200,body:{data:await onboarding.selectSet({...evidence,sessionId,setId:parseCanonicalId<"pinoria_ward_set">(requiredString(body.setId)),expectedVersion:requiredInteger(body.expectedVersion)})},requestId:context.requestId};
+    }
+    const onboardingCommit=/^pinoria\/onboarding\/sessions\/([0-9a-f-]{36})\/commit$/.exec(path);
+    if(method==="POST"&&onboardingCommit){
+      const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),sessionId=parseCanonicalId<"pinoria_onboarding_session">(onboardingCommit[1]!);
+      await access.authorize(principal,"pinoria.onboarding.run",{centerId});
+      const current=await onboarding.session(sessionId);if(current.centerId!==centerId)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Onboarding session belongs to another Center",category:"forbidden",httpStatus:403});
+      const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
+      return{status:200,body:{data:await onboarding.commit(operatorContext,{...evidence,sessionId,expectedVersion:requiredInteger(body.expectedVersion),committedByUserId:principal.userId})},requestId:context.requestId};
+    }
+
     if(method==="GET"&&path==="pinoria/companion/readiness"){
       const centerId=parseCanonicalId<"center">(requiredString(body.centerId)),studentProfileId=parseCanonicalId<"student_profile">(requiredString(body.studentProfileId));
       await access.authorize(principal,"pinoria.activity.view",{centerId});

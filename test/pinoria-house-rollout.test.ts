@@ -7,6 +7,7 @@ import {ensurePermissionRegistry} from "../src/modules/access-control/applicatio
 import {prepareNewStaffPinCredential,StaffPinService} from "../src/modules/access-control/application/staff-pin-service";
 import type {AccessPrincipal} from "../src/modules/access-control/domain/types";
 import {PinoriaHouseService} from "../src/modules/pinoria/application/pinoria-house-service";
+import {PinoriaPresenceService} from "../src/modules/pinoria/application/pinoria-presence-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
 const db=env.DB,at="2026-08-26T01:00:00.000Z",context=createRequestContext("development");
@@ -35,16 +36,17 @@ describe("PINO House rollout",()=>{
     await pins.revoke(login.token);await expect(pins.resolve(login.token)).rejects.toMatchObject({code:"ACCESS_STAFF_PIN_SESSION_INVALID"});
   });
 
-  it("requires one preset, persists canonical presence and emits ordered replay-safe events",async()=>{
-    const house=new PinoriaHouseService(db,()=>new Date(at)),presets=await house.listPresets();
-    expect(presets).toHaveLength(10);
-    await expect(house.checkIn(context,{studentProfileId:studentId,centerId,presetId:null,checkedInAt:at,actorUserId:userId,idempotencyKeyHash:"a".repeat(64),requestFingerprint:"b".repeat(64)})).rejects.toMatchObject({details:{reason:"PINORIA_PRESET_REQUIRED"}});
-    const firstPreset=presets[0];expect(firstPreset).toBeDefined();
-    const input={studentProfileId:studentId,centerId,presetId:firstPreset!.id,checkedInAt:at,actorUserId:userId,idempotencyKeyHash:"c".repeat(64),requestFingerprint:"d".repeat(64)};
+  it("checks in before Character onboarding and keeps unified presence replay-safe",async()=>{
+    const house=new PinoriaHouseService(db,()=>new Date(at));
+    const input={studentProfileId:studentId,centerId,presetId:null,checkedInAt:at,actorUserId:userId,idempotencyKeyHash:"c".repeat(64),requestFingerprint:"d".repeat(64)};
     const arrived=await house.checkIn(context,input),replayed=await house.checkIn(context,input);
-    expect(replayed.visit.id).toBe(arrived.visit.id);expect((await house.snapshot(centerId)).learners).toHaveLength(1);expect((await house.events(centerId,0)).events.map(event=>event.type)).toEqual(["ARRIVAL"]);
+    expect(replayed.visit.id).toBe(arrived.visit.id);expect(arrived.character).toBeNull();
+    const snapshot=await house.snapshot(centerId);expect(snapshot.learners).toHaveLength(1);expect(snapshot.learners[0]?.character).toBeNull();
+    const presence=new PinoriaPresenceService(db),beforeOut=await presence.events(centerId,0);
+    expect(beforeOut.events.filter(event=>event.kind==="PRESENCE_EVENT").map(event=>event.type)).toEqual(["ARRIVAL"]);
     await house.checkOut(context,{studentProfileId:studentId,centerId,expectedVersion:arrived.visit.version,checkedOutAt:"2026-08-26T02:00:00.000Z",actorUserId:userId,reason:"Learner collected",idempotencyKeyHash:"e".repeat(64),requestFingerprint:"f".repeat(64)});
-    expect((await house.snapshot(centerId)).learners).toHaveLength(0);expect((await house.events(centerId,0)).events.map(event=>event.type)).toEqual(["ARRIVAL","DEPARTURE"]);
+    expect((await house.snapshot(centerId)).learners).toHaveLength(0);
+    expect((await presence.events(centerId,0)).events.filter(event=>event.kind==="PRESENCE_EVENT").map(event=>event.type)).toEqual(["ARRIVAL","DEPARTURE"]);
   });
 
   it("reconciles a 45-character House snapshot without truncation",async()=>{
@@ -54,6 +56,6 @@ describe("PINO House rollout",()=>{
       db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,1)`).bind(character,learner,preset!.id,preset!.config_json,at,at),
       db.prepare(`INSERT INTO student_visits(id,student_profile_id,center_id,checked_in_at,recorded_by_user_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,1)`).bind(visit,learner,centerId,at,userId,at,at),
     ]);}
-    const snapshot=await new PinoriaHouseService(db).snapshot(centerId);expect(snapshot.learners).toHaveLength(45);expect(new Set(snapshot.learners.map(item=>item.character.id))).toHaveLength(45);
+    const snapshot=await new PinoriaHouseService(db).snapshot(centerId);expect(snapshot.learners).toHaveLength(45);expect(new Set(snapshot.learners.map(item=>item.character!.id))).toHaveLength(45);
   });
 });

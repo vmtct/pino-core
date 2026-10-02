@@ -103,7 +103,7 @@ describe("PNR-SELF F0 neutral Person and Pinoria Self", () => {
     expect(await count(`SELECT COUNT(*) total FROM person_staff_member_links WHERE staff_member_id=?`, staff)).toBe(0);
   });
 
-  it("anchors canonical learner character provisioning to the learner Pinoria Self", async () => {
+  it("anchors first learner presence to Pinoria Self before Character onboarding", async () => {
     const student = await seedStudent("House self anchor");
     const center = createCanonicalId<"center">();
     const user = createCanonicalId<"access_user">();
@@ -112,13 +112,11 @@ describe("PNR-SELF F0 neutral Person and Pinoria Self", () => {
       db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(user, at, at),
     ]);
     const house = new PinoriaHouseService(db, clock);
-    await expect(house.checkIn(context(), { studentProfileId: student, centerId: center, presetId: null, checkedInAt: at, actorUserId: user, idempotencyKeyHash: "a".repeat(64), requestFingerprint: "b".repeat(64) })).rejects.toMatchObject({ details: { reason: "PINORIA_PRESET_REQUIRED" } });
-    expect(await count(`SELECT COUNT(*) total FROM person_student_profile_links WHERE student_profile_id=?`, student)).toBe(0);
-
-    const preset = (await house.listPresets())[0]!;
-    const result = await house.checkIn(context(), { studentProfileId: student, centerId: center, presetId: preset.id, checkedInAt: at, actorUserId: user, idempotencyKeyHash: "c".repeat(64), requestFingerprint: "d".repeat(64) });
-    const row = await db.prepare(`SELECT c.pinoria_self_id self_id,l.person_id person_id FROM pinoria_characters c JOIN person_student_profile_links l ON l.student_profile_id=c.student_profile_id JOIN pinoria_selfs ps ON ps.id=c.pinoria_self_id AND ps.person_id=l.person_id WHERE c.id=?`).bind(result.character.id).first<{ self_id: string; person_id: string }>();
+    const result = await house.checkIn(context(), { studentProfileId: student, centerId: center, presetId: null, checkedInAt: at, actorUserId: user, idempotencyKeyHash: "a".repeat(64), requestFingerprint: "b".repeat(64) });
+    expect(result.character).toBeNull();
+    const row = await db.prepare(`SELECT ps.id self_id,l.person_id person_id FROM person_student_profile_links l JOIN pinoria_selfs ps ON ps.person_id=l.person_id WHERE l.student_profile_id=?`).bind(student).first<{ self_id: string; person_id: string }>();
     expect(row?.self_id).toBeTruthy();
     expect(row?.person_id).toBeTruthy();
+    expect(await count(`SELECT COUNT(*) total FROM pinoria_characters WHERE student_profile_id=?`, student)).toBe(0);
   });
 });
