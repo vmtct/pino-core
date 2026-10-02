@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
-import {buildLineageMap,deriveMigrationClosurePaths,proveLineageCompatibility,selectLatestCanonicalRun,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
+import {buildLineageMap,deriveMigrationClosurePaths,proveLineageCompatibility,selectLatestCanonicalRun,verifyMigrationAuthorityReceipt,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
 const candidate='a'.repeat(40), displayPrefix='Core production migrations 0081-0085 #', workflow='core-production-migrations-0081-0085.yml';
 const goodRun=(id=101,created='2026-09-19T01:00:00Z')=>({id,event:'issues',head_sha:candidate,actor:{login:'vmtct'},display_title:displayPrefix+id+' @ '+candidate,created_at:created,status:'completed',conclusion:'success'});
 const base={repo:'vmtct/pino-core',candidate,workflow,displayPrefix,workflowMetadata:{id:77,state:'active'},runs:{workflow_runs:[goodRun()]},effectiveRuns:{runIds:[101]},run:{id:101,repository:{full_name:'vmtct/pino-core'},event:'issues',head_sha:candidate,status:'completed',conclusion:'success',actor:{login:'vmtct'},triggering_actor:{login:'vmtct'},workflow_id:77,run_attempt:1},jobs:{jobs:[{id:501,name:'migrate',status:'completed',conclusion:'success'}]}};
@@ -8,7 +8,20 @@ test('accepts exact successful migration authority',()=>{const r=verifyMigration
 test('rejects non-successful or duplicate migrate execution',()=>{for(const jobs of [{jobs:[{name:'migrate',status:'completed',conclusion:'skipped'}]},{jobs:[{name:'migrate',status:'completed',conclusion:'failure'}]},{jobs:[]},{jobs:[{name:'migrate',status:'completed',conclusion:'success'},{name:'migrate',status:'completed',conclusion:'success'}]}])assert.throws(()=>verifyMigrationAuthoritySnapshot({...base,jobs}),/migrate job|Migrate job/i);});
 test('revalidation rejects rerun drift',()=>{assert.throws(()=>verifyMigrationAuthoritySnapshot({...base,run:{...base.run,run_attempt:2},expected:{runId:101,workflowId:77,runAttempt:1}}),/reran/);});
 test('revalidation binds exact run workflow attempt',()=>{assert.equal(verifyMigrationAuthoritySnapshot({...base,expected:{runId:101,workflowId:77,runAttempt:1}}).status,'PASS');});
-test('core release delegates all migration authorities to primitive at gate and mutation edge',()=>{const s=fs.readFileSync(new URL('../../.github/workflows/core-production-release.yml',import.meta.url),'utf8');assert.equal((s.match(/migration-authority\.mjs select/g)??[]).length,11);assert.equal((s.match(/migration-authority\.mjs verify/g)??[]).length,22);assert.match(s,/core-production-migrations-0081-0085\.yml/);assert.match(s,/core-production-migrations-0086-0087\.yml/);assert.match(s,/core-production-migration-0088\.yml/);assert.match(s,/core-production-migration-0089\.yml/);assert.match(s,/core-production-migration-0090\.yml/);assert.match(s,/core-production-migration-0091\.yml/);assert.match(s,/core-production-migration-0092\.yml/);assert.match(s,/core-production-migration-0094\.yml/);assert.match(s,/core-production-migrations-0095-0098\.yml/);assert.match(s,/core-production-migration-0099\.yml/);assert.doesNotMatch(s,/latest_migration_run=/);assert.doesNotMatch(s,/latest_migration_predeploy=/);});
+test('exact receipt verifies without history enumeration',()=>{
+  const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501};
+  const run={...goodRun(),repository:{full_name:'vmtct/pino-core'},triggering_actor:{login:'vmtct'},workflow_id:77,run_attempt:1};
+  const result=verifyMigrationAuthorityReceipt({repo:'vmtct/pino-core',repoRoot:process.cwd(),candidate,workflow,displayPrefix,receipt,workflowMetadata:{id:77,state:'active',path:'.github/workflows/'+workflow},run,jobs:{jobs:[{id:501,name:'migrate',status:'completed',conclusion:'success',started_at:'2026-09-19T01:00:01Z'}]}});
+  assert.equal(result.status,'PASS');assert.equal(result.runId,101);assert.equal(result.migrateJobId,501);
+});
+test('receipt verification rejects exact identity drift',()=>{
+  const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501};
+  const run={...goodRun(),repository:{full_name:'vmtct/pino-core'},triggering_actor:{login:'vmtct'},workflow_id:77,run_attempt:1};
+  const common={repo:'vmtct/pino-core',repoRoot:process.cwd(),candidate,workflow,displayPrefix,receipt,workflowMetadata:{id:77,state:'active',path:'.github/workflows/'+workflow},run,jobs:{jobs:[{id:501,name:'migrate',status:'completed',conclusion:'success',started_at:'2026-09-19T01:00:01Z'}]}};
+  assert.throws(()=>verifyMigrationAuthorityReceipt({...common,run:{...run,run_attempt:2}}),/identity is not trusted/i);
+  assert.throws(()=>verifyMigrationAuthorityReceipt({...common,jobs:{jobs:[{...common.jobs.jobs[0],id:999}]}}),/exact terminal success/i);
+});
+test('core release verifies migration receipts at gate and mutation edge',()=>{const s=fs.readFileSync(new URL('../../.github/workflows/core-production-release.yml',import.meta.url),'utf8');assert.equal((s.match(/migration-authority\.mjs select/g)??[]).length,0);assert.equal((s.match(/migration-authority\.mjs verify-receipt/g)??[]).length,2);assert.match(s,/MIGRATION_AUTHORITY_BUNDLE_B64/);assert.match(s,/RELEASE_READINESS_EVIDENCE_HASH/);assert.match(s,/core-production-migrations-0081-0085\.yml/);assert.match(s,/core-production-migrations-0086-0087\.yml/);assert.match(s,/core-production-migration-0088\.yml/);assert.match(s,/core-production-migration-0089\.yml/);assert.match(s,/core-production-migration-0090\.yml/);assert.match(s,/core-production-migration-0091\.yml/);assert.match(s,/core-production-migration-0092\.yml/);assert.match(s,/core-production-migration-0094\.yml/);assert.match(s,/core-production-migrations-0095-0098\.yml/);assert.match(s,/core-production-migration-0099\.yml/);assert.match(s,/core-production-migration-0100\.yml/);});
 test('newer canonical queued or cancelled submission does not supersede older effective successful authority',()=>{for(const newer of [{...goodRun(102,'2026-09-19T02:00:00Z'),status:'queued',conclusion:null},{...goodRun(102,'2026-09-19T02:00:00Z'),status:'completed',conclusion:'cancelled'}]){const result=verifyMigrationAuthoritySnapshot({...base,runs:{workflow_runs:[goodRun(),newer]},effectiveRuns:{runIds:[101]}});assert.equal(result.status,'PASS');assert.equal(result.runId,101);}});
 test('newer successful but ineffective run does not supersede older effective successful authority',()=>{const newer=goodRun(102,'2026-09-19T02:00:00Z');const result=verifyMigrationAuthoritySnapshot({...base,runs:{workflow_runs:[goodRun(),newer]},effectiveRuns:{runIds:[101]}});assert.equal(result.status,'PASS');assert.equal(result.runId,101);});
 test('newer effective run supersedes older authority',()=>{const newer=goodRun(102,'2026-09-19T02:00:00Z');assert.throws(()=>verifyMigrationAuthoritySnapshot({...base,runs:{workflow_runs:[goodRun(),newer]},effectiveRuns:{runIds:[101,102]}}),/identity is not trusted/i);});
@@ -77,15 +90,14 @@ test('exact candidate authority outranks a newer ancestor run',()=>{
   const selected=selectLatestCanonicalRun([exactRun,newerAncestor],{candidate,displayPrefix,effectiveRunIds:[401,402],lineageMap:{[ancestor]:{isAncestor:true,closureUnchanged:true}}});
   assert.equal(selected.id,401);
 });
-test('release workflow scans lineage and fetches full git history',()=>{
+test('release workflow uses exact receipts instead of migration history enumeration',()=>{
   const s=fs.readFileSync(new URL('../../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
-  assert.ok((s.match(/actions\/workflows\/core-production-migration[^'"]*runs\?event=issues&per_page=100/g)??[]).length>=18);
-  assert.doesNotMatch(s,/runs\?event=issues&head_sha=\$\{(?:core_sha|CORE_SHA)\}/);
+  assert.doesNotMatch(s,/actions\/workflows\/core-production-migration[^'"]*runs\?event=issues&per_page=100/);
+  assert.doesNotMatch(s,/workflow_runs:\[\.\[\]\?\.workflow_runs\[\]\?\]/);
+  assert.equal((s.match(/migration-authority\.mjs verify-receipt/g)??[]).length,2);
   assert.ok((s.match(/fetch-depth: 0/g)??[]).length>=2);
-  assert.ok((s.match(/gh api --paginate --slurp \"\/repos\/\$\{repo\}\/actions\/workflows\/core-production-migration/g)??[]).length>=18);
-  assert.equal((s.match(/workflow_runs:\[\.\[\]\?\.workflow_runs\[\]\?\]/g)??[]).length,22);
+  assert.match(s,/jobs\?filter=latest&per_page=100/);
 });
-
 test('all release migration waves prove complete workflow/config/verifier/SQL closure with no hidden local verifier imports',()=>{
   const workflows=[
     'core-production-migrations-0081-0085.yml',
