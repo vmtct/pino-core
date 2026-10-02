@@ -38,15 +38,67 @@ export async function dispatchPinoriaOnboardingTransport(
   if(!recipient)return null;
   const centerId=optionalCenter(body.centerId??request.resource?.centerId);
   await authorize(access,principal,centerId);
-  const selfId=recipient[1]==="students"
-    ?await studentSelf(env.DB,context,id<"student_profile">(recipient[2]))
-    :await staffSelf(env.DB,context,id<"staff_member">(recipient[2]));
+  const recipientType=recipient[1];
+  if(recipientType!=="students"&&recipientType!=="staff")invalid("Onboarding recipient type is invalid");
+  const targetId=recipientType==="students"
+    ?id<"student_profile">(recipient[2])
+    :id<"staff_member">(recipient[2]);
+  if(centerId)await requireRecipientCenter(env.DB,recipientType,targetId,centerId);
+  const selfId=recipientType==="students"
+    ?await studentSelf(env.DB,context,targetId as CanonicalId<"student_profile">)
+    :await staffSelf(env.DB,context,targetId as CanonicalId<"staff_member">);
   if(!recipient[3]&&method==="GET")return ok(await service.grantStatus(selfId));
   if(recipient[3]==="grant"&&method==="POST")return created(await service.grant(context,{pinoriaSelfId:selfId,grantedByUserId:principal.userId}));
   if(recipient[3]==="grant"&&method==="DELETE")return ok(await service.revokeGrant(context,{pinoriaSelfId:selfId,revokedByUserId:principal.userId}));
   invalid("Unsupported onboarding management method");
 }
 
+async function requireRecipientCenter(
+  db:D1Database,
+  kind:"students"|"staff",
+  targetId:CanonicalId<"student_profile">|CanonicalId<"staff_member">,
+  centerId:CanonicalId<"center">,
+):Promise<void>{
+  const row=kind==="students"
+    ?await db.prepare(`SELECT 1 ok FROM student_profiles s
+      WHERE s.id=? AND s.status='ACTIVE' AND (
+        EXISTS(SELECT 1 FROM student_visits v WHERE v.student_profile_id=s.id AND v.center_id=?)
+        OR EXISTS(
+          SELECT 1 FROM house_memberships h
+          JOIN open_studio_member_center_assignments a ON a.house_membership_id=h.id
+          WHERE h.student_id=s.id AND a.center_id=?
+            AND a.effective_from<=datetime('now')
+            AND (a.effective_until_exclusive IS NULL OR a.effective_until_exclusive>datetime('now'))
+        )
+        OR EXISTS(
+          SELECT 1 FROM subscriptions sub
+          JOIN enrollments e ON e.subscription_id=sub.id
+          JOIN running_classes rc ON rc.id=e.running_class_id
+          WHERE sub.student_profile_id=s.id AND sub.lifecycle='ACTIVE' AND rc.center_id=? AND rc.status='ACTIVE'
+            AND e.effective_from_local_date<=date('now','+7 hours')
+            AND (e.effective_until_exclusive_local_date IS NULL OR e.effective_until_exclusive_local_date>date('now','+7 hours'))
+        )
+      ) LIMIT 1`).bind(targetId,centerId,centerId,centerId).first<{ok:number}>()
+    :await db.prepare(`SELECT 1 ok FROM workforce_staff_members s
+      WHERE s.id=? AND s.status='active' AND (
+        EXISTS(
+          SELECT 1 FROM access_users u
+          JOIN access_role_assignments a ON a.user_id=u.id
+          JOIN access_roles r ON r.id=a.role_id
+          WHERE u.staff_member_id=s.id AND u.status='active'
+            AND a.scope_type='CENTER' AND a.scope_id=? AND a.status='active'
+            AND a.effective_from<=datetime('now')
+            AND (a.effective_until IS NULL OR a.effective_until>datetime('now'))
+            AND r.status='active'
+            AND EXISTS(SELECT 1 FROM access_role_permissions rp WHERE rp.role_id=r.id)
+        )
+        OR EXISTS(
+          SELECT 1 FROM workforce_timekeeping_sessions t
+          WHERE t.staff_member_id=s.id AND t.center_id=? AND t.status='OPEN'
+        )
+      ) LIMIT 1`).bind(targetId,centerId,centerId).first<{ok:number}>();
+  if(!row)throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Onboarding recipient is outside the authorized Center context",category:"forbidden",httpStatus:403});
+}
 async function studentSelf(db:D1Database,context:RequestContext,studentProfileId:CanonicalId<"student_profile">){
   const person=await new PersonIdentityService(db).ensureForStudent(context,studentProfileId);
   return (await new PinoriaSelfService(db).ensureForPerson(context,person.id)).id;
