@@ -141,10 +141,10 @@ jobs:
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0100" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted during final ledger recheck."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during final ledger recheck."
           target_id="$(node -e "import('./scripts/prod-migration-0100.mjs').then(m=>console.log(m.canonicalLedger(require('fs').readdirSync('migrations')).at(-1).id))")"
-          target_sql="$(cat migrations/0100_specialty_foundation_v1.sql)"
-          ledger_sql="INSERT INTO d1_migrations(id,name) VALUES($target_id,'0100_specialty_foundation_v1.sql');"
-          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "$target_sql
-          $ledger_sql"
+          combined_sql="$RUNNER_TEMP/core-prod-0100.sql"
+          cat migrations/0100_specialty_foundation_v1.sql > "$combined_sql"
+          printf "\nINSERT INTO d1_migrations(id,name) VALUES(%s,'0100_specialty_foundation_v1.sql');\n" "$target_id" >> "$combined_sql"
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --file "$combined_sql"
 
       - name: Postflight exact 0100 invariants
         if: steps.preflight.outputs.state == 'READY'
