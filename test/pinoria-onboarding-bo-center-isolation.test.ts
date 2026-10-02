@@ -64,5 +64,3 @@ describe("PNR-ONB BO recipient Center isolation",()=>{
     catch(error){expect(error).toBeInstanceOf(DomainError);expect((error as DomainError).httpStatus).toBe(403);}
   });
 });
-
-[executed on device: DESKTOP-ISRDREN (d9956ae3-c39c-46f7-84a5-f2b429143f23)]
