@@ -113,24 +113,64 @@ export function verifyMigrationAuthoritySnapshot({repo,candidate,workflow,workfl
   return{schemaVersion:2,authorityKind,status:'PASS',candidateSha:candidate,proofSha,workflow,workflowId,runId,runAttempt,migrateJobId:migrateJob?.id??null,runCreatedAt:run?.created_at??null};
 }
 
+
+export function verifyMigrationAuthorityReceipt({repo,repoRoot,candidate,workflow,displayPrefix,receipt,workflowMetadata,run,jobs}){
+  if(repo!=='vmtct/pino-core')fail('Repository is not canonical vmtct/pino-core.');
+  if(!SHA.test(candidate))fail('Candidate SHA is invalid.');
+  if(!receipt||typeof receipt!=='object')fail('Migration authority receipt is missing.');
+  if(receipt.workflow!==workflow)fail('Migration authority receipt workflow mismatch.');
+  if(receipt.displayPrefix!==displayPrefix)fail('Migration authority receipt display prefix mismatch.');
+  const workflowId=Number(receipt.workflowId),runId=Number(receipt.runId),runAttempt=Number(receipt.runAttempt),migrateJobId=Number(receipt.migrateJobId);
+  const proofSha=String(receipt.proofSha??''),authorityKind=String(receipt.authorityKind??'');
+  if(!Number.isInteger(workflowId)||workflowId<1||!Number.isInteger(runId)||runId<1||!Number.isInteger(runAttempt)||runAttempt<1||!Number.isInteger(migrateJobId)||migrateJobId<1)fail('Migration authority receipt identity is invalid.');
+  if(!SHA.test(proofSha))fail('Migration authority receipt proof SHA is invalid.');
+  if(!['MIGRATION_EXECUTION_EXACT','MIGRATION_EXECUTION_LINEAGE_REUSE'].includes(authorityKind))fail('Migration authority receipt kind is invalid.');
+  if(workflowMetadata?.state!=='active'||Number(workflowMetadata?.id)!==workflowId)fail('Canonical migration workflow identity changed after readiness.');
+  const expectedPath='.github/workflows/'+workflow;
+  if(String(workflowMetadata?.path??'')!==expectedPath)fail('Canonical migration workflow path changed after readiness.');
+  if(Number(run?.id)!==runId||run?.repository?.full_name!==repo||run?.event!=='issues'||run?.head_sha!==proofSha||run?.status!=='completed'||run?.conclusion!=='success'||run?.actor?.login!=='vmtct'||run?.triggering_actor?.login!=='vmtct'||Number(run?.workflow_id)!==workflowId||Number(run?.run_attempt)!==runAttempt)fail('Migration authority receipt run identity is not trusted.');
+  if(typeof run?.display_title!=='string'||!run.display_title.startsWith(displayPrefix)||!run.display_title.endsWith(' @ '+proofSha))fail('Migration authority receipt run title is not canonical.');
+  const migrateJobs=(jobs?.jobs??[]).filter((job)=>job?.name==='migrate');
+  if(migrateJobs.length!==1)fail('Expected exactly one migrate job for receipt verification.');
+  const migrateJob=migrateJobs[0];
+  if(Number(migrateJob?.id)!==migrateJobId||migrateJob?.status!=='completed'||migrateJob?.conclusion!=='success'||String(migrateJob?.started_at??'')==='')fail('Migration authority receipt migrate job is not the exact terminal success.');
+  if(proofSha===candidate){
+    if(authorityKind!=='MIGRATION_EXECUTION_EXACT')fail('Exact-candidate migration receipt kind is inconsistent.');
+  }else{
+    if(authorityKind!=='MIGRATION_EXECUTION_LINEAGE_REUSE')fail('Ancestor migration receipt kind is inconsistent.');
+    const lineage=proveLineageCompatibility({repoRoot,proofSha,candidate,workflow});
+    if(lineage.isAncestor!==true||lineage.closureUnchanged!==true)fail('Migration authority receipt lineage or closure is no longer compatible.');
+  }
+  return{schemaVersion:3,status:'PASS',authorityKind,candidateSha:candidate,proofSha,workflow,displayPrefix,workflowId,runId,runAttempt,migrateJobId};
+}
+
 const read=(file)=>JSON.parse(fs.readFileSync(file,'utf8'));
 function args(values){const out={};for(let i=0;i<values.length;i+=1){if(!values[i].startsWith('--'))continue;out[values[i].slice(2)]=values[++i];}return out;}
 
 if(import.meta.url==='file://'+process.argv[1]){
   try{
     const[command,...rest]=process.argv.slice(2);const a=args(rest);
-    for(const key of['candidate','display-prefix','workflow-file','runs-file','effective-runs-file'])if(!a[key])fail('Missing --'+key+'.');
-    const runs=read(a['runs-file']),effectiveRuns=read(a['effective-runs-file']),workflowMetadata=read(a['workflow-file']);
-    const workflow=a.workflow??String(workflowMetadata?.path??'').split('/').at(-1);
-    if(!workflow)fail('Canonical migration workflow path is unavailable.');
-    const repoRoot=a['repo-root']??process.cwd();
-    const lineageMap=buildLineageMap({repoRoot,candidate:a.candidate,workflow,runs:runs?.workflow_runs,effectiveRunIds:effectiveRuns?.runIds??[]});
-    const base={candidate:a.candidate,displayPrefix:a['display-prefix'],workflowMetadata,runs,effectiveRuns,lineageMap};
-    if(command==='select')console.log(JSON.stringify(selectMigrationAuthority(base)));
-    else if(command==='verify'){
-      for(const key of['repo','run-file','jobs-file'])if(!a[key])fail('Missing --'+key+'.');
-      const expected=a['expected-run-id']?{runId:a['expected-run-id'],workflowId:a['expected-workflow-id'],runAttempt:a['expected-run-attempt']}:null;
-      console.log(JSON.stringify(verifyMigrationAuthoritySnapshot({...base,repo:a.repo,workflow,run:read(a['run-file']),jobs:read(a['jobs-file']),expected})));
-    }else fail('Unknown command.');
+    if(command==='verify-receipt'){
+      for(const key of['candidate','repo','workflow','display-prefix','receipt-file','workflow-file','run-file','jobs-file'])if(!a[key])fail('Missing --'+key+'.');
+      const repoRoot=a['repo-root']??process.cwd();
+      console.log(JSON.stringify(verifyMigrationAuthorityReceipt({
+        repo:a.repo,repoRoot,candidate:a.candidate,workflow:a.workflow,displayPrefix:a['display-prefix'],
+        receipt:read(a['receipt-file']),workflowMetadata:read(a['workflow-file']),run:read(a['run-file']),jobs:read(a['jobs-file'])
+      })));
+    }else{
+      for(const key of['candidate','display-prefix','workflow-file','runs-file','effective-runs-file'])if(!a[key])fail('Missing --'+key+'.');
+      const runs=read(a['runs-file']),effectiveRuns=read(a['effective-runs-file']),workflowMetadata=read(a['workflow-file']);
+      const workflow=a.workflow??String(workflowMetadata?.path??'').split('/').at(-1);
+      if(!workflow)fail('Canonical migration workflow path is unavailable.');
+      const repoRoot=a['repo-root']??process.cwd();
+      const lineageMap=buildLineageMap({repoRoot,candidate:a.candidate,workflow,runs:runs?.workflow_runs,effectiveRunIds:effectiveRuns?.runIds??[]});
+      const base={candidate:a.candidate,displayPrefix:a['display-prefix'],workflowMetadata,runs,effectiveRuns,lineageMap};
+      if(command==='select')console.log(JSON.stringify(selectMigrationAuthority(base)));
+      else if(command==='verify'){
+        for(const key of['repo','run-file','jobs-file'])if(!a[key])fail('Missing --'+key+'.');
+        const expected=a['expected-run-id']?{runId:a['expected-run-id'],workflowId:a['expected-workflow-id'],runAttempt:a['expected-run-attempt']}:null;
+        console.log(JSON.stringify(verifyMigrationAuthoritySnapshot({...base,repo:a.repo,workflow,run:read(a['run-file']),jobs:read(a['jobs-file']),expected})));
+      }else fail('Unknown command.');
+    }
   }catch(error){console.error('PRODUCTION_MIGRATION_AUTHORITY: HOLD '+(error instanceof Error?error.message:String(error)));process.exit(1);}
 }

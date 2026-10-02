@@ -95,440 +95,90 @@ jobs:
           jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null \
             || fail_request "Newest same-SHA CI attempt is not terminal success."
 
-          gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml" > "$RUNNER_TEMP/production-migration-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-runs.json" \
-            || fail_request "Cannot enumerate production migration attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-effective-runs.json" > "$RUNNER_TEMP/production-migration-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-effective-runs.tmp" "$RUNNER_TEMP/production-migration-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-runs.json")
-          migration_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migrations 0081-0085 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-effective-runs.json")" \
-            || fail_request "Production migration authority is not selectable for this candidate lineage."
-          migration_workflow_id="$(jq -r '.workflowId' <<<"$migration_selection")"
-          migration_run_id="$(jq -r '.runId' <<<"$migration_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_run_id}" > "$RUNNER_TEMP/production-migration-run.json" \
-            || fail_request "Cannot resolve selected production migration run."
-          gh api "/repos/${repo}/actions/runs/${migration_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-jobs.json" \
-            || fail_request "Cannot resolve selected production migration jobs."
-          migration_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migrations-0081-0085.yml" \
-            --display-prefix "Core production migrations 0081-0085 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-jobs.json")" \
-            || fail_request "Production migration authority is not proven for this candidate lineage."
-          migration_run_attempt="$(jq -r '.runAttempt' <<<"$migration_authority")"
+          [ "$(grep -Ec '^RELEASE_READINESS_EVIDENCE_HASH:[[:space:]]*[0-9a-f]{64}[[:space:]]*$' <<<"$issue_body")" -eq 1 ] \
+            || fail_request "Issue body must contain exactly one RELEASE_READINESS_EVIDENCE_HASH: <64-hex-hash> line."
+          mapfile -t readiness_hash_lines < <(printf '%s\n' "$issue_body" | sed -nE 's/^RELEASE_READINESS_EVIDENCE_HASH:[[:space:]]*([0-9a-f]{64})[[:space:]]*$/\\1/p')
+          [ "${#readiness_hash_lines[@]}" -eq 1 ] || fail_request "Release Readiness evidence hash is malformed."
+          readiness_evidence_hash="${readiness_hash_lines[0]}"
 
-          gh api "/repos/${repo}/actions/workflows/core-production-migrations-0086-0087.yml" > "$RUNNER_TEMP/production-migration-0086-0087-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration 0086-0087 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migrations-0086-0087.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0086-0087-runs.json" \
-            || fail_request "Cannot enumerate production migration 0086-0087 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0086-0087-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration 0086-0087 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0086-0087-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.json" > "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0086-0087-runs.json")
-          migration_0086_0087_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migrations 0086-0087 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0086-0087-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0086-0087-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.json")" \
-            || fail_request "Production migration 0086-0087 authority is not selectable for this candidate lineage."
-          migration_0086_0087_workflow_id="$(jq -r '.workflowId' <<<"$migration_0086_0087_selection")"
-          migration_0086_0087_run_id="$(jq -r '.runId' <<<"$migration_0086_0087_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_0086_0087_run_id}" > "$RUNNER_TEMP/production-migration-0086-0087-run.json" \
-            || fail_request "Cannot resolve selected production migration 0086-0087 run."
-          gh api "/repos/${repo}/actions/runs/${migration_0086_0087_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0086-0087-jobs.json" \
-            || fail_request "Cannot resolve selected production migration 0086-0087 jobs."
-          migration_0086_0087_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migrations-0086-0087.yml" \
-            --display-prefix "Core production migrations 0086-0087 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0086-0087-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0086-0087-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0086-0087-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0086-0087-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0086-0087-jobs.json")" \
-            || fail_request "Production migration 0086-0087 authority is not proven for this candidate lineage."
-          migration_0086_0087_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0086_0087_authority")"
+          [ "$(grep -Ec '^MIGRATION_AUTHORITY_BUNDLE_B64:[[:space:]]*[A-Za-z0-9+/=]+[[:space:]]*$' <<<"$issue_body")" -eq 1 ] \
+            || fail_request "Issue body must contain exactly one MIGRATION_AUTHORITY_BUNDLE_B64 line."
+          mapfile -t migration_bundle_lines < <(printf '%s\n' "$issue_body" | sed -nE 's/^MIGRATION_AUTHORITY_BUNDLE_B64:[[:space:]]*([A-Za-z0-9+\/=]+)[[:space:]]*$/\\1/p')
+          [ "${#migration_bundle_lines[@]}" -eq 1 ] || fail_request "Migration authority receipt bundle is malformed."
+          migration_bundle_b64="${migration_bundle_lines[0]}"
+          migration_bundle_file="$RUNNER_TEMP/migration-authority-bundle.json"
+          printf '%s' "$migration_bundle_b64" | base64 --decode > "$migration_bundle_file" \
+            || fail_request "Migration authority receipt bundle is not valid base64."
 
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0088.yml" > "$RUNNER_TEMP/production-migration-0088-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration 0088 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0088.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0088-runs.json" \
-            || fail_request "Cannot enumerate production migration 0088 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0088-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0088-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration 0088 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0088-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0088-effective-runs.json" > "$RUNNER_TEMP/production-migration-0088-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-0088-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0088-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0088-runs.json")
-          migration_0088_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migration 0088 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0088-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0088-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0088-effective-runs.json")" \
-            || fail_request "Production migration 0088 authority is not selectable for this candidate lineage."
-          migration_0088_workflow_id="$(jq -r '.workflowId' <<<"$migration_0088_selection")"
-          migration_0088_run_id="$(jq -r '.runId' <<<"$migration_0088_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_0088_run_id}" > "$RUNNER_TEMP/production-migration-0088-run.json" \
-            || fail_request "Cannot resolve selected production migration 0088 run."
-          gh api "/repos/${repo}/actions/runs/${migration_0088_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0088-jobs.json" \
-            || fail_request "Cannot resolve selected production migration 0088 jobs."
-          migration_0088_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migration-0088.yml" \
-            --display-prefix "Core production migration 0088 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0088-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0088-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0088-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0088-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0088-jobs.json")" \
-            || fail_request "Production migration 0088 authority is not proven for this candidate lineage."
-          migration_0088_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0088_authority")"
+          expected_workflows='["core-production-migrations-0081-0085.yml","core-production-migrations-0086-0087.yml","core-production-migration-0088.yml","core-production-migration-0089.yml","core-production-migration-0090.yml","core-production-migration-0091.yml","core-production-migration-0092.yml","core-production-migration-0094.yml","core-production-migrations-0095-0098.yml","core-production-migration-0099.yml","core-production-migration-0100.yml"]'
+          jq -e --arg sha "$core_sha" --arg evidence "$readiness_evidence_hash" --argjson expected "$expected_workflows" '
+            .schemaVersion == 1 and
+            .candidateSha == $sha and
+            .readinessEvidenceHash == $evidence and
+            (.authorities | type == "array") and
+            ([.authorities[].workflow] | sort) == ($expected | sort) and
+            ([.authorities[].workflow] | unique | length) == 11
+          ' "$migration_bundle_file" >/dev/null \
+            || fail_request "Migration authority receipt bundle does not exactly bind this candidate/readiness evidence and canonical workflow set."
+          {
+            echo "RELEASE_READINESS_EVIDENCE_HASH=$readiness_evidence_hash"
+            echo "MIGRATION_AUTHORITY_BUNDLE_B64=$migration_bundle_b64"
+          } >> "$GITHUB_ENV"
 
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0089.yml" > "$RUNNER_TEMP/production-migration-0089-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration 0089 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0089.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0089-runs.json" \
-            || fail_request "Cannot enumerate production migration 0089 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0089-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0089-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration 0089 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0089-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0089-effective-runs.json" > "$RUNNER_TEMP/production-migration-0089-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-0089-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0089-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0089-runs.json")
-          migration_0089_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migration 0089 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0089-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0089-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0089-effective-runs.json")" \
-            || fail_request "Production migration 0089 authority is not selectable for this candidate lineage."
-          migration_0089_workflow_id="$(jq -r '.workflowId' <<<"$migration_0089_selection")"
-          migration_0089_run_id="$(jq -r '.runId' <<<"$migration_0089_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_0089_run_id}" > "$RUNNER_TEMP/production-migration-0089-run.json" \
-            || fail_request "Cannot resolve selected production migration 0089 run."
-          gh api "/repos/${repo}/actions/runs/${migration_0089_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0089-jobs.json" \
-            || fail_request "Cannot resolve selected production migration 0089 jobs."
-          migration_0089_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migration-0089.yml" \
-            --display-prefix "Core production migration 0089 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0089-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0089-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0089-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0089-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0089-jobs.json")" \
-            || fail_request "Production migration 0089 authority is not proven for this candidate lineage."
-          migration_0089_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0089_authority")"
+          migration_contracts=(
+            "core-production-migrations-0081-0085.yml|Core production migrations 0081-0085 #|PRODUCTION_MIGRATION"
+            "core-production-migrations-0086-0087.yml|Core production migrations 0086-0087 #|PRODUCTION_MIGRATION_0086_0087"
+            "core-production-migration-0088.yml|Core production migration 0088 #|PRODUCTION_MIGRATION_0088"
+            "core-production-migration-0089.yml|Core production migration 0089 #|PRODUCTION_MIGRATION_0089"
+            "core-production-migration-0090.yml|Core production migration 0090 #|PRODUCTION_MIGRATION_0090"
+            "core-production-migration-0091.yml|Core production migration 0091 #|PRODUCTION_MIGRATION_0091"
+            "core-production-migration-0092.yml|Core production migration 0092 #|PRODUCTION_MIGRATION_0092"
+            "core-production-migration-0094.yml|Core production migration 0094 #|PRODUCTION_MIGRATION_0094"
+            "core-production-migrations-0095-0098.yml|Core production migrations 0095-0098 #|PRODUCTION_MIGRATIONS_0095_0098"
+            "core-production-migration-0099.yml|Core production migration 0099 #|PRODUCTION_MIGRATION_0099"
+            "core-production-migration-0100.yml|Core production migration 0100 #|PRODUCTION_MIGRATION_0100"
+          )
 
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0090.yml" > "$RUNNER_TEMP/production-migration-0090-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration 0090 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0090.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0090-runs.json" \
-            || fail_request "Cannot enumerate production migration 0090 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0090-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0090-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration 0090 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0090-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0090-effective-runs.json" > "$RUNNER_TEMP/production-migration-0090-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-0090-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0090-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0090-runs.json")
-          migration_0090_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migration 0090 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0090-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0090-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0090-effective-runs.json")" \
-            || fail_request "Production migration 0090 authority is not selectable for this candidate lineage."
-          migration_0090_workflow_id="$(jq -r '.workflowId' <<<"$migration_0090_selection")"
-          migration_0090_run_id="$(jq -r '.runId' <<<"$migration_0090_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_0090_run_id}" > "$RUNNER_TEMP/production-migration-0090-run.json" \
-            || fail_request "Cannot resolve selected production migration 0090 run."
-          gh api "/repos/${repo}/actions/runs/${migration_0090_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0090-jobs.json" \
-            || fail_request "Cannot resolve selected production migration 0090 jobs."
-          migration_0090_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migration-0090.yml" \
-            --display-prefix "Core production migration 0090 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0090-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0090-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0090-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0090-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0090-jobs.json")" \
-            || fail_request "Production migration 0090 authority is not proven for this candidate lineage."
-          migration_0090_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0090_authority")"
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0091.yml" > "$RUNNER_TEMP/production-migration-0091-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration 0091 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0091.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0091-runs.json" \
-            || fail_request "Cannot enumerate production migration 0091 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0091-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0091-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration 0091 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0091-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0091-effective-runs.json" > "$RUNNER_TEMP/production-migration-0091-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-0091-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0091-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0091-runs.json")
-          migration_0091_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migration 0091 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0091-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0091-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0091-effective-runs.json")" \
-            || fail_request "Production migration 0091 authority is not selectable for this candidate lineage."
-          migration_0091_workflow_id="$(jq -r '.workflowId' <<<"$migration_0091_selection")"
-          migration_0091_run_id="$(jq -r '.runId' <<<"$migration_0091_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_0091_run_id}" > "$RUNNER_TEMP/production-migration-0091-run.json" \
-            || fail_request "Cannot resolve selected production migration 0091 run."
-          gh api "/repos/${repo}/actions/runs/${migration_0091_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0091-jobs.json" \
-            || fail_request "Cannot resolve selected production migration 0091 jobs."
-          migration_0091_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migration-0091.yml" \
-            --display-prefix "Core production migration 0091 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0091-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0091-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0091-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0091-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0091-jobs.json")" \
-            || fail_request "Production migration 0091 authority is not proven for this candidate lineage."
-          migration_0091_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0091_authority")"
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0092.yml" > "$RUNNER_TEMP/production-migration-0092-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration 0092 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0092.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0092-runs.json" \
-            || fail_request "Cannot enumerate production migration 0092 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0092-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0092-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration 0092 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0092-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0092-effective-runs.json" > "$RUNNER_TEMP/production-migration-0092-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-0092-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0092-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0092-runs.json")
-          migration_0092_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migration 0092 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0092-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0092-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0092-effective-runs.json")" \
-            || fail_request "Production migration 0092 authority is not selectable for this candidate lineage."
-          migration_0092_workflow_id="$(jq -r '.workflowId' <<<"$migration_0092_selection")"
-          migration_0092_run_id="$(jq -r '.runId' <<<"$migration_0092_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_0092_run_id}" > "$RUNNER_TEMP/production-migration-0092-run.json" \
-            || fail_request "Cannot resolve selected production migration 0092 run."
-          gh api "/repos/${repo}/actions/runs/${migration_0092_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0092-jobs.json" \
-            || fail_request "Cannot resolve selected production migration 0092 jobs."
-          migration_0092_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migration-0092.yml" \
-            --display-prefix "Core production migration 0092 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0092-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0092-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0092-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0092-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0092-jobs.json")" \
-            || fail_request "Production migration 0092 authority is not proven for this candidate lineage."
-          migration_0092_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0092_authority")"
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0094.yml" > "$RUNNER_TEMP/production-migration-0094-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration 0094 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0094.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0094-runs.json" \
-            || fail_request "Cannot enumerate production migration 0094 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0094-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0094-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration 0094 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0094-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0094-effective-runs.json" > "$RUNNER_TEMP/production-migration-0094-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-0094-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0094-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0094-runs.json")
-          migration_0094_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migration 0094 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0094-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0094-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0094-effective-runs.json")" \
-            || fail_request "Production migration 0094 authority is not selectable for this candidate lineage."
-          migration_0094_workflow_id="$(jq -r '.workflowId' <<<"$migration_0094_selection")"
-          migration_0094_run_id="$(jq -r '.runId' <<<"$migration_0094_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_0094_run_id}" > "$RUNNER_TEMP/production-migration-0094-run.json" \
-            || fail_request "Cannot resolve selected production migration 0094 run."
-          gh api "/repos/${repo}/actions/runs/${migration_0094_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0094-jobs.json" \
-            || fail_request "Cannot resolve selected production migration 0094 jobs."
-          migration_0094_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migration-0094.yml" \
-            --display-prefix "Core production migration 0094 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0094-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0094-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0094-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0094-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0094-jobs.json")" \
-            || fail_request "Production migration 0094 authority is not proven for this candidate lineage."
-          migration_0094_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0094_authority")"
-          gh api "/repos/${repo}/actions/workflows/core-production-migrations-0095-0098.yml" > "$RUNNER_TEMP/production-migrations-0095-0098-workflow.json" \
-            || fail_request "Cannot resolve canonical production migrations 0095-0098 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migrations-0095-0098.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migrations-0095-0098-runs.json" \
-            || fail_request "Cannot enumerate production migrations 0095-0098 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migrations-0095-0098-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migrations 0095-0098 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migrations-0095-0098-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs.json" > "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs.tmp" "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migrations-0095-0098-runs.json")
-          migrations_0095_0098_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migrations 0095-0098 #" \
-            --workflow-file "$RUNNER_TEMP/production-migrations-0095-0098-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migrations-0095-0098-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs.json")" \
-            || fail_request "Production migrations 0095-0098 authority is not selectable for this candidate lineage."
-          migrations_0095_0098_workflow_id="$(jq -r '.workflowId' <<<"$migrations_0095_0098_selection")"
-          migrations_0095_0098_run_id="$(jq -r '.runId' <<<"$migrations_0095_0098_selection")"
-          gh api "/repos/${repo}/actions/runs/${migrations_0095_0098_run_id}" > "$RUNNER_TEMP/production-migrations-0095-0098-run.json" \
-            || fail_request "Cannot resolve selected production migrations 0095-0098 run."
-          gh api "/repos/${repo}/actions/runs/${migrations_0095_0098_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migrations-0095-0098-jobs.json" \
-            || fail_request "Cannot resolve selected production migrations 0095-0098 jobs."
-          migrations_0095_0098_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migrations-0095-0098.yml" \
-            --display-prefix "Core production migrations 0095-0098 #" \
-            --workflow-file "$RUNNER_TEMP/production-migrations-0095-0098-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migrations-0095-0098-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migrations-0095-0098-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migrations-0095-0098-jobs.json")" \
-            || fail_request "Production migrations 0095-0098 authority is not proven for this candidate lineage."
-          migrations_0095_0098_run_attempt="$(jq -r '.runAttempt' <<<"$migrations_0095_0098_authority")"
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0099.yml" > "$RUNNER_TEMP/production-migration-0099-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration 0099 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0099.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0099-runs.json" \
-            || fail_request "Cannot enumerate production migration 0099 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0099-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0099-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration 0099 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0099-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0099-effective-runs.json" > "$RUNNER_TEMP/production-migration-0099-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-0099-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0099-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0099-runs.json")
-          migration_0099_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migration 0099 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0099-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0099-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0099-effective-runs.json")" \
-            || fail_request "Production migration 0099 authority is not selectable for this candidate lineage."
-          migration_0099_workflow_id="$(jq -r '.workflowId' <<<"$migration_0099_selection")"
-          migration_0099_run_id="$(jq -r '.runId' <<<"$migration_0099_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_0099_run_id}" > "$RUNNER_TEMP/production-migration-0099-run.json" \
-            || fail_request "Cannot resolve selected production migration 0099 run."
-          gh api "/repos/${repo}/actions/runs/${migration_0099_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0099-jobs.json" \
-            || fail_request "Cannot resolve selected production migration 0099 jobs."
-          migration_0099_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migration-0099.yml" \
-            --display-prefix "Core production migration 0099 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0099-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0099-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0099-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0099-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0099-jobs.json")" \
-            || fail_request "Production migration 0099 authority is not proven for this candidate lineage."
-          migration_0099_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0099_authority")"
+          verify_migration_receipt() {
+            local workflow="$1" display_prefix="$2" env_prefix="$3"
+            local stem="${workflow%.yml}" receipt_file workflow_file run_file jobs_file run_id verified
+            receipt_file="$RUNNER_TEMP/${stem}-receipt.json"
+            workflow_file="$RUNNER_TEMP/${stem}-workflow.json"
+            run_file="$RUNNER_TEMP/${stem}-run.json"
+            jobs_file="$RUNNER_TEMP/${stem}-jobs.json"
+            jq -c --arg workflow "$workflow" '.authorities | map(select(.workflow==$workflow)) | if length==1 then .[0] else empty end' "$migration_bundle_file" > "$receipt_file"
+            [ -s "$receipt_file" ] || fail_request "Missing unique migration authority receipt for ${workflow}."
+            run_id="$(jq -r '.runId' "$receipt_file")"
+            gh api "/repos/${repo}/actions/workflows/${workflow}" > "$workflow_file" \
+              || fail_request "Cannot re-read canonical migration workflow ${workflow}."
+            gh api "/repos/${repo}/actions/runs/${run_id}" > "$run_file" \
+              || fail_request "Cannot re-read receipt migration run ${run_id} for ${workflow}."
+            gh api "/repos/${repo}/actions/runs/${run_id}/jobs?filter=latest&per_page=100" > "$jobs_file" \
+              || fail_request "Cannot re-read receipt migration jobs ${run_id} for ${workflow}."
+            verified="$(node scripts/production-authority/migration-authority.mjs verify-receipt \
+              --repo "$repo" \
+              --repo-root "$PWD" \
+              --candidate "$core_sha" \
+              --workflow "$workflow" \
+              --display-prefix "$display_prefix" \
+              --receipt-file "$receipt_file" \
+              --workflow-file "$workflow_file" \
+              --run-file "$run_file" \
+              --jobs-file "$jobs_file")" \
+              || fail_request "Migration authority receipt verification failed for ${workflow}."
+            {
+              echo "${env_prefix}_WORKFLOW_ID=$(jq -r '.workflowId' <<<"$verified")"
+              echo "${env_prefix}_RUN_ID=$(jq -r '.runId' <<<"$verified")"
+              echo "${env_prefix}_RUN_ATTEMPT=$(jq -r '.runAttempt' <<<"$verified")"
+              echo "${env_prefix}_PROOF_SHA=$(jq -r '.proofSha' <<<"$verified")"
+              echo "${env_prefix}_MIGRATE_JOB_ID=$(jq -r '.migrateJobId' <<<"$verified")"
+            } >> "$GITHUB_ENV"
+          }
 
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0100.yml" > "$RUNNER_TEMP/production-migration-0100-workflow.json" \
-            || fail_request "Cannot resolve canonical production migration 0100 workflow."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0100.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0100-runs.json" \
-            || fail_request "Cannot enumerate production migration 0100 attempts."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0100-effective-runs.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0100-candidate-jobs.json" \
-              || fail_request "Cannot inspect production migration 0100 run jobs."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0100-candidate-jobs.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0100-effective-runs.json" > "$RUNNER_TEMP/production-migration-0100-effective-runs.tmp"
-              mv "$RUNNER_TEMP/production-migration-0100-effective-runs.tmp" "$RUNNER_TEMP/production-migration-0100-effective-runs.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0100-runs.json")
-          migration_0100_selection="$(node scripts/production-authority/migration-authority.mjs select \
-            --candidate "$core_sha" \
-            --display-prefix "Core production migration 0100 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0100-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0100-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0100-effective-runs.json")" \
-            || fail_request "Production migration 0100 authority is not selectable for this candidate lineage."
-          migration_0100_workflow_id="$(jq -r '.workflowId' <<<"$migration_0100_selection")"
-          migration_0100_run_id="$(jq -r '.runId' <<<"$migration_0100_selection")"
-          gh api "/repos/${repo}/actions/runs/${migration_0100_run_id}" > "$RUNNER_TEMP/production-migration-0100-run.json" \
-            || fail_request "Cannot resolve selected production migration 0100 run."
-          gh api "/repos/${repo}/actions/runs/${migration_0100_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0100-jobs.json" \
-            || fail_request "Cannot resolve selected production migration 0100 jobs."
-          migration_0100_authority="$(node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$core_sha" \
-            --workflow "core-production-migration-0100.yml" \
-            --display-prefix "Core production migration 0100 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0100-workflow.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0100-runs.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0100-effective-runs.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0100-run.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0100-jobs.json")" \
-            || fail_request "Production migration 0100 authority is not proven for this candidate lineage."
-          migration_0100_run_attempt="$(jq -r '.runAttempt' <<<"$migration_0100_authority")"
+          for contract in "${migration_contracts[@]}"; do
+            IFS='|' read -r workflow display_prefix env_prefix <<<"$contract"
+            verify_migration_receipt "$workflow" "$display_prefix" "$env_prefix"
+          done
 
           short_sha="${core_sha:0:12}"
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
@@ -1009,362 +659,54 @@ jobs:
           deployment_marker="PINO_CORE_PRODUCTION_RELEASE:${CORE_SHA}:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}:${deployment_nonce}"
           recovery_body="PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\nSource SHA: ${CORE_SHA}\nOld deployment ID: ${old_deployment_id}\nOld version ID: ${old_version}\nCandidate version ID: ${version_id}\nDeployment marker: ${deployment_marker}\n\nIndependent recovery identity persisted before traffic mutation."
           comment "$recovery_body" >/dev/null || fail "Could not persist production traffic recovery identity before promotion."
-          gh api "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml" > "$RUNNER_TEMP/production-migration-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migrations-0081-0085.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_RUN_ID}" > "$RUNNER_TEMP/production-migration-run-predeploy.json" \
-            || fail "Cannot re-read production migration run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migrations-0081-0085.yml" \
-            --display-prefix "Core production migrations 0081-0085 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration authority changed before traffic promotion."
-
-          gh api "/repos/${repo}/actions/workflows/core-production-migrations-0086-0087.yml" > "$RUNNER_TEMP/production-migration-0086-0087-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration 0086-0087 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migrations-0086-0087.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0086-0087-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration 0086-0087 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0086-0087-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration 0086-0087 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0086-0087-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0086-0087-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0086_0087_RUN_ID}" > "$RUNNER_TEMP/production-migration-0086-0087-run-predeploy.json" \
-            || fail "Cannot re-read production migration 0086-0087 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0086_0087_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0086-0087-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration 0086-0087 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migrations-0086-0087.yml" \
-            --display-prefix "Core production migrations 0086-0087 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0086-0087-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0086-0087-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0086-0087-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0086-0087-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0086-0087-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_0086_0087_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_0086_0087_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_0086_0087_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration 0086-0087 authority changed before traffic promotion."
-
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0088.yml" > "$RUNNER_TEMP/production-migration-0088-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration 0088 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0088.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0088-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration 0088 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0088-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration 0088 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0088-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0088-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0088_RUN_ID}" > "$RUNNER_TEMP/production-migration-0088-run-predeploy.json" \
-            || fail "Cannot re-read production migration 0088 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0088_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0088-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration 0088 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migration-0088.yml" \
-            --display-prefix "Core production migration 0088 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0088-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0088-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0088-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0088-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0088-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_0088_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_0088_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_0088_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration 0088 authority changed before traffic promotion."
-
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0089.yml" > "$RUNNER_TEMP/production-migration-0089-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration 0089 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0089.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0089-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration 0089 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0089-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration 0089 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0089-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0089-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0089_RUN_ID}" > "$RUNNER_TEMP/production-migration-0089-run-predeploy.json" \
-            || fail "Cannot re-read production migration 0089 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0089_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0089-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration 0089 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migration-0089.yml" \
-            --display-prefix "Core production migration 0089 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0089-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0089-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0089-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0089-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0089-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_0089_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_0089_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_0089_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration 0089 authority changed before traffic promotion."
-
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0090.yml" > "$RUNNER_TEMP/production-migration-0090-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration 0090 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0090.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0090-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration 0090 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0090-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration 0090 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0090-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0090-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0090_RUN_ID}" > "$RUNNER_TEMP/production-migration-0090-run-predeploy.json" \
-            || fail "Cannot re-read production migration 0090 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0090_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0090-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration 0090 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migration-0090.yml" \
-            --display-prefix "Core production migration 0090 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0090-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0090-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0090-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0090-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0090-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_0090_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_0090_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_0090_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration 0090 authority changed before traffic promotion."
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0091.yml" > "$RUNNER_TEMP/production-migration-0091-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration 0091 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0091.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0091-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration 0091 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0091-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration 0091 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0091-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0091-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0091_RUN_ID}" > "$RUNNER_TEMP/production-migration-0091-run-predeploy.json" \
-            || fail "Cannot re-read production migration 0091 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0091_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0091-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration 0091 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migration-0091.yml" \
-            --display-prefix "Core production migration 0091 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0091-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0091-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0091-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0091-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0091-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_0091_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_0091_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_0091_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration 0091 authority changed before traffic promotion."
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0092.yml" > "$RUNNER_TEMP/production-migration-0092-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration 0092 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0092.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0092-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration 0092 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0092-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration 0092 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0092-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0092-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0092_RUN_ID}" > "$RUNNER_TEMP/production-migration-0092-run-predeploy.json" \
-            || fail "Cannot re-read production migration 0092 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0092_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0092-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration 0092 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migration-0092.yml" \
-            --display-prefix "Core production migration 0092 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0092-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0092-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0092-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0092-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0092-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_0092_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_0092_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_0092_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration 0092 authority changed before traffic promotion."
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0094.yml" > "$RUNNER_TEMP/production-migration-0094-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration 0094 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0094.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0094-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration 0094 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0094-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration 0094 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0094-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0094-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0094_RUN_ID}" > "$RUNNER_TEMP/production-migration-0094-run-predeploy.json" \
-            || fail "Cannot re-read production migration 0094 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0094_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0094-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration 0094 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migration-0094.yml" \
-            --display-prefix "Core production migration 0094 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0094-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0094-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0094-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0094-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0094-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_0094_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_0094_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_0094_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration 0094 authority changed before traffic promotion."
-          gh api "/repos/${repo}/actions/workflows/core-production-migrations-0095-0098.yml" > "$RUNNER_TEMP/production-migrations-0095-0098-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migrations 0095-0098 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migrations-0095-0098.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migrations-0095-0098-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migrations 0095-0098 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migrations-0095-0098-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migrations 0095-0098 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migrations-0095-0098-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migrations-0095-0098-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATIONS_0095_0098_RUN_ID}" > "$RUNNER_TEMP/production-migrations-0095-0098-run-predeploy.json" \
-            || fail "Cannot re-read production migrations 0095-0098 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATIONS_0095_0098_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migrations-0095-0098-jobs-predeploy.json" \
-            || fail "Cannot re-read production migrations 0095-0098 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migrations-0095-0098.yml" \
-            --display-prefix "Core production migrations 0095-0098 #" \
-            --workflow-file "$RUNNER_TEMP/production-migrations-0095-0098-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migrations-0095-0098-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migrations-0095-0098-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migrations-0095-0098-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migrations-0095-0098-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATIONS_0095_0098_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATIONS_0095_0098_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATIONS_0095_0098_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migrations 0095-0098 authority changed before traffic promotion."
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0099.yml" > "$RUNNER_TEMP/production-migration-0099-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration 0099 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0099.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0099-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration 0099 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0099-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0099-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration 0099 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0099-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0099-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0099-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-0099-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0099-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0099-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0099_RUN_ID}" > "$RUNNER_TEMP/production-migration-0099-run-predeploy.json" \
-            || fail "Cannot re-read production migration 0099 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0099_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0099-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration 0099 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migration-0099.yml" \
-            --display-prefix "Core production migration 0099 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0099-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0099-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0099-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0099-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0099-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_0099_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_0099_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_0099_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration 0099 authority changed before traffic promotion."
-          gh api "/repos/${repo}/actions/workflows/core-production-migration-0100.yml" > "$RUNNER_TEMP/production-migration-0100-workflow-predeploy.json" \
-            || fail "Cannot re-read canonical production migration 0100 workflow before traffic promotion."
-          gh api --paginate --slurp "/repos/${repo}/actions/workflows/core-production-migration-0100.yml/runs?event=issues&per_page=100" \
-            | jq '{workflow_runs:[.[]?.workflow_runs[]?]}' > "$RUNNER_TEMP/production-migration-0100-runs-predeploy.json" \
-            || fail "Cannot re-enumerate production migration 0100 attempts before traffic promotion."
-          printf '{"runIds":[]}\n' > "$RUNNER_TEMP/production-migration-0100-effective-runs-predeploy.json"
-          while IFS= read -r candidate_run_id; do
-            gh api "/repos/${repo}/actions/runs/${candidate_run_id}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0100-candidate-jobs-predeploy.json" \
-              || fail "Cannot inspect production migration 0100 run jobs before traffic promotion."
-            if jq -e '[.jobs[] | select(.name=="migrate" and (.started_at // "") != "")] | length >= 1' "$RUNNER_TEMP/production-migration-0100-candidate-jobs-predeploy.json" >/dev/null; then
-              jq --argjson id "$candidate_run_id" '.runIds += [$id]' "$RUNNER_TEMP/production-migration-0100-effective-runs-predeploy.json" > "$RUNNER_TEMP/production-migration-0100-effective-runs-predeploy.tmp"
-              mv "$RUNNER_TEMP/production-migration-0100-effective-runs-predeploy.tmp" "$RUNNER_TEMP/production-migration-0100-effective-runs-predeploy.json"
-            fi
-          done < <(jq -r '.workflow_runs[]?.id' "$RUNNER_TEMP/production-migration-0100-runs-predeploy.json")
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0100_RUN_ID}" > "$RUNNER_TEMP/production-migration-0100-run-predeploy.json" \
-            || fail "Cannot re-read production migration 0100 run before traffic promotion."
-          gh api "/repos/${repo}/actions/runs/${PRODUCTION_MIGRATION_0100_RUN_ID}/jobs?filter=latest&per_page=100" > "$RUNNER_TEMP/production-migration-0100-jobs-predeploy.json" \
-            || fail "Cannot re-read production migration 0100 jobs before traffic promotion."
-          node scripts/production-authority/migration-authority.mjs verify \
-            --repo "$repo" \
-            --candidate "$CORE_SHA" \
-            --workflow "core-production-migration-0100.yml" \
-            --display-prefix "Core production migration 0100 #" \
-            --workflow-file "$RUNNER_TEMP/production-migration-0100-workflow-predeploy.json" \
-            --runs-file "$RUNNER_TEMP/production-migration-0100-runs-predeploy.json" \
-            --effective-runs-file "$RUNNER_TEMP/production-migration-0100-effective-runs-predeploy.json" \
-            --run-file "$RUNNER_TEMP/production-migration-0100-run-predeploy.json" \
-            --jobs-file "$RUNNER_TEMP/production-migration-0100-jobs-predeploy.json" \
-            --expected-workflow-id "$PRODUCTION_MIGRATION_0100_WORKFLOW_ID" \
-            --expected-run-id "$PRODUCTION_MIGRATION_0100_RUN_ID" \
-            --expected-run-attempt "$PRODUCTION_MIGRATION_0100_RUN_ATTEMPT" >/dev/null \
-            || fail "Production migration 0100 authority changed before traffic promotion."
+          migration_bundle_file="$RUNNER_TEMP/migration-authority-bundle-predeploy.json"
+          printf '%s' "$MIGRATION_AUTHORITY_BUNDLE_B64" | base64 --decode > "$migration_bundle_file" \
+            || fail "Persisted migration authority receipt bundle is not valid base64 before traffic promotion."
+          migration_contracts=(
+            "core-production-migrations-0081-0085.yml|Core production migrations 0081-0085 #"
+            "core-production-migrations-0086-0087.yml|Core production migrations 0086-0087 #"
+            "core-production-migration-0088.yml|Core production migration 0088 #"
+            "core-production-migration-0089.yml|Core production migration 0089 #"
+            "core-production-migration-0090.yml|Core production migration 0090 #"
+            "core-production-migration-0091.yml|Core production migration 0091 #"
+            "core-production-migration-0092.yml|Core production migration 0092 #"
+            "core-production-migration-0094.yml|Core production migration 0094 #"
+            "core-production-migrations-0095-0098.yml|Core production migrations 0095-0098 #"
+            "core-production-migration-0099.yml|Core production migration 0099 #"
+            "core-production-migration-0100.yml|Core production migration 0100 #"
+          )
+          reverify_migration_receipt() {
+            local workflow="$1" display_prefix="$2"
+            local stem="${workflow%.yml}" receipt_file workflow_file run_file jobs_file run_id
+            receipt_file="$RUNNER_TEMP/${stem}-receipt-predeploy.json"
+            workflow_file="$RUNNER_TEMP/${stem}-workflow-predeploy.json"
+            run_file="$RUNNER_TEMP/${stem}-run-predeploy.json"
+            jobs_file="$RUNNER_TEMP/${stem}-jobs-predeploy.json"
+            jq -c --arg workflow "$workflow" '.authorities | map(select(.workflow==$workflow)) | if length==1 then .[0] else empty end' "$migration_bundle_file" > "$receipt_file"
+            [ -s "$receipt_file" ] || fail "Missing unique persisted migration authority receipt for ${workflow}."
+            run_id="$(jq -r '.runId' "$receipt_file")"
+            gh api "/repos/${repo}/actions/workflows/${workflow}" > "$workflow_file" \
+              || fail "Cannot re-read canonical migration workflow ${workflow} before traffic promotion."
+            gh api "/repos/${repo}/actions/runs/${run_id}" > "$run_file" \
+              || fail "Cannot re-read receipt migration run ${run_id} for ${workflow} before traffic promotion."
+            gh api "/repos/${repo}/actions/runs/${run_id}/jobs?filter=latest&per_page=100" > "$jobs_file" \
+              || fail "Cannot re-read receipt migration jobs ${run_id} for ${workflow} before traffic promotion."
+            node scripts/production-authority/migration-authority.mjs verify-receipt \
+              --repo "$repo" \
+              --repo-root "$PWD" \
+              --candidate "$CORE_SHA" \
+              --workflow "$workflow" \
+              --display-prefix "$display_prefix" \
+              --receipt-file "$receipt_file" \
+              --workflow-file "$workflow_file" \
+              --run-file "$run_file" \
+              --jobs-file "$jobs_file" >/dev/null \
+              || fail "Migration authority receipt changed or became incompatible for ${workflow} before traffic promotion."
+          }
+          for contract in "${migration_contracts[@]}"; do
+            IFS='|' read -r workflow display_prefix <<<"$contract"
+            reverify_migration_receipt "$workflow" "$display_prefix"
+          done
 
           promotion_attempted=1
           set +e
