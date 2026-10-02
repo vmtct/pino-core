@@ -28,6 +28,7 @@ const MIGRATION_CLOSURES={
   'core-production-migrations-0095-0098.yml':['.github/workflows/core-production-migrations-0095-0098.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0094.mjs','scripts/prod-migration-wave-0095-0098.mjs','migrations/0095_access_staff_password_change_required.sql','migrations/0095_workforce_shift_role_assignment.sql','migrations/0096_workforce_teaching_session_time_basis.sql','migrations/0097_workforce_week_control.sql','migrations/0098_access_staff_password_reset_challenges.sql'],
   'core-production-migration-0099.yml':['.github/workflows/core-production-migration-0099.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0099.mjs','scripts/prod-migration-0094.mjs','migrations/0099_display_runtime_platform_foundation.sql'],
   'core-production-migration-0100.yml':['.github/workflows/core-production-migration-0100.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0100.mjs','scripts/prod-migration-0094.mjs','migrations/0100_specialty_foundation_v1.sql'],
+  'core-production-migration-0101.yml':['.github/workflows/core-production-migration-0101.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0101.mjs','scripts/prod-migration-0100.mjs','migrations/0101_pinoria_starter_onboarding.sql'],
 };
 export function deriveMigrationClosurePaths({workflow}){
   const paths=MIGRATION_CLOSURES[workflow];
