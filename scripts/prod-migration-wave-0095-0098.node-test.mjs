@@ -17,3 +17,4 @@ test('schema verifier rejects missing, wrong-type, definition-drift and forbidde
   assert.throws(()=>verifySchema([{results:rows.map((r,i)=>i? r:{...r,sql:'CREATE table '+r.name})}]),/definition drift/);
   assert.throws(()=>verifySchema([{results:[...rows,{name:FORBIDDEN_SCHEMA_NAMES[0],type:'trigger',sql:'CREATE TRIGGER '+FORBIDDEN_SCHEMA_NAMES[0]}]}]),/Forbidden/);
 });
+test('advanced canonical ledger preserves completed 0095-0098 authority',()=>{const files=fs.readdirSync('migrations');const complete=canonicalLedger(files,{includeTargets:true});const advanced=[...complete,{id:complete.length+1,name:'0099_display_runtime_platform_foundation.sql'}];assert.deepEqual(classifyProductionLedger(advanced,files),{state:'ALREADY_COMPLETE',head:'0098'});});
