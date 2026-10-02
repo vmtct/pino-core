@@ -1596,7 +1596,8 @@
         "pinoria-activity-management",
         "pinoria-house-presence-experience",
         "pinoria-staff-identity-presence",
-        "pinoria-session-effects"
+        "pinoria-session-effects",
+        "pinoria-starter-onboarding-ceremony"
       ],
       "scopeNote": "Integration/rollout slice for the daily Pinoria operational loop. It composes existing capabilities and does not own their domain semantics."
     },
@@ -1674,7 +1675,8 @@
       "featureKind": "INTEGRATION_SLICE",
       "overlapsWithFeatureIds": [
         "pinoria-house-rollout",
-        "pinoria-wardrobe-loadout"
+        "pinoria-wardrobe-loadout",
+        "pinoria-starter-onboarding-ceremony"
       ],
       "scopeNote": "Integrates neutral Person/Pinoria Self continuity with Staff Timekeeping presence and the existing House projection. TimekeepingSession and StudentVisit remain source authorities; Team TV remains read-only. Staff Wardrobe reuses PNR-WARD and is a deferred packet dependency."
     },
@@ -1717,7 +1719,8 @@
       "overlapsWithFeatureIds": [
         "pinoria-wish-management",
         "pinoria-staff-identity-presence",
-        "pinoria-session-effects"
+        "pinoria-session-effects",
+        "pinoria-starter-onboarding-ceremony"
       ],
       "scopeNote": "Owns learner wearable possession and the canonical 8-slot visual loadout: HEAD/HAIR, FACE, HEADWEAR, OUTFIT, BACK, AURA_BACK, AURA_GROUND, PATH_MARK. Shares the wearable catalog taxonomy with PNR-WISH via declared overlap; Wish draw/pity/banner semantics remain PNR-WISH-owned. ACCESSORY remains catalog-owned but outside the 8-slot loadout."
     },
@@ -2169,6 +2172,54 @@
       ]
     },
     {
+      "featureId": "pinoria-starter-onboarding-ceremony",
+      "title": "Pinoria Starter Onboarding Ceremony",
+      "specPath": "docs/features/approved/pinoria-starter-onboarding-ceremony.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-starter-onboarding-ceremony.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [
+        {
+          "featureId": "pinoria-wardrobe-loadout",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "pinoria-staff-identity-presence",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "display-runtime-platform",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PNR-ONB",
+      "domain": "PINORIA",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "overlapsWithFeatureIds": [
+        "pinoria-wardrobe-loadout",
+        "pinoria-staff-identity-presence",
+        "pinoria-house-rollout",
+        "display-runtime-platform"
+      ],
+      "scopeNote": "Owns the one-time Starter Character ceremony over a reusable ACTIVE Ward Set. Recipient authority is a one-time PinoriaSelf grant; Student and Staff share the same Self-native flow; WEBM is optional presentation media; PINORIA_HOUSE is presentation only and canonical commit is independent of TV delivery."
+    },
+    {
       "featureCode": "PNR-ACT",
       "featureId": "pinoria-activity-management",
       "domain": "PINORIA",
@@ -2488,7 +2539,10 @@
       "featureCode": "PLT-TV",
       "domain": "PLATFORM",
       "featureKind": "FOUNDATION",
-      "scopeNote": "Owns generic display definitions, managed display devices and opaque display runtime sessions. Runtime content domains retain semantic ownership; Reception Pinoria is the first adapter."
+      "scopeNote": "Owns generic display definitions, managed display devices and opaque display runtime sessions. Runtime content domains retain semantic ownership; Reception Pinoria is the first adapter.",
+      "overlapsWithFeatureIds": [
+        "pinoria-starter-onboarding-ceremony"
+      ]
     },
     {
       "featureId": "ai-data-change-set-control-plane",
