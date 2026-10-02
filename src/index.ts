@@ -11,6 +11,7 @@ import {PinoriaHouseService} from "./modules/pinoria/application/pinoria-house-s
 import {PinoriaPresenceService} from "./modules/pinoria/application/pinoria-presence-service";
 import {PinoriaWishTvRevealService} from "./modules/wish/application/pinoria-wish-tv-reveal-service";
 import {PinoriaTvPresentationService} from "./modules/pinoria/application/pinoria-tv-presentation-service";
+import {PinoriaOnboardingService} from "./modules/pinoria/application/pinoria-onboarding-service";
 import {parseCanonicalId} from "./platform/ids/canonical-id";
 import { DomainError } from "./platform/errors/domain-error";
 import { ErrorCode } from "./platform/errors/error-codes";
@@ -216,6 +217,10 @@ export class DisplayRuntimeControlPlane extends WorkerEntrypoint<Env>{
   async events(token:string,displayId:string,after:number,limit?:number){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
     return{data:await new PinoriaPresenceService(this.env.DB).events(this.pinoriaCenter(ctx),after,limit)};
+  });}
+  async onboardingPreview(token:string,displayId:string){return this.guard(async()=>{
+    const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);
+    return{data:await new PinoriaOnboardingService(this.env.DB).preview(this.pinoriaCenter(ctx))};
   });}
   async claimPresentation(token:string,displayId:string){return this.guard(async()=>{
     const ctx=await new DisplayPlatformService(this.env.DB).runtimeContext(token,displayId);

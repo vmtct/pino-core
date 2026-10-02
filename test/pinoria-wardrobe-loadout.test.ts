@@ -44,7 +44,12 @@ function evidence(){return{idempotencyKeyHash:(sequence++).toString(16).padStart
 async function learner(name:string){
   const studentProfileId=createCanonicalId<"student_profile">();
   await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,2018,NULL,NULL,'YEAR_ONLY','ACTIVE',NULL,?,?,1)`).bind(studentProfileId,name,at,at).run();
-  await new PinoriaHouseService(db).checkIn(context,{...evidence(),studentProfileId,centerId,presetId:presetId as CanonicalId<"pinoria_character_preset">,checkedInAt:at,actorUserId:context.actor.actorId});
+  await new PinoriaHouseService(db).checkIn(context,{...evidence(),studentProfileId,centerId,presetId:null,checkedInAt:at,actorUserId:context.actor.actorId});
+  const self=await db.prepare(`SELECT ps.id FROM person_student_profile_links l JOIN pinoria_selfs ps ON ps.person_id=l.person_id WHERE l.student_profile_id=?`).bind(studentProfileId).first<{id:string}>();
+  const preset=await db.prepare(`SELECT config_json FROM pinoria_character_presets WHERE id=?`).bind(presetId).first<{config_json:string}>();
+  if(!self||!preset)throw new Error("missing learner Self or preset fixture");
+  const characterId=createCanonicalId<"pinoria_character">();
+  await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,pinoria_self_id,source_preset_id,config_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,1)`).bind(characterId,studentProfileId,self.id,presetId,preset.config_json,at,at).run();
   return studentProfileId;
 }
 
@@ -206,8 +211,8 @@ describe("Pinoria Wardrobe loadout",()=>{
     await expect(house.events(centerId,beforeApply.cursor)).rejects.toMatchObject({code:"PLATFORM_CONFLICT",details:{reason:"PINORIA_HOUSE_RECONCILE_REQUIRED"}});
     expect(await service.apply(context,{...command,studentProfileId,expectedVersion:0,slots:selected,appliedByUserId:context.actor.actorId})).toEqual(applied);
     const snapshot=await house.snapshot(centerId),presence=snapshot.learners.find(item=>item.studentProfileId===studentProfileId);
-    expect(snapshot.cursor).toBeGreaterThan(beforeApply.cursor);expect(presence?.character.loadout).toEqual({version:1,slots:selected});
-    if(!presence)throw new Error("missing Wardrobe presence");
+    expect(snapshot.cursor).toBeGreaterThan(beforeApply.cursor);expect(presence?.character?.loadout).toEqual({version:1,slots:selected});
+    if(!presence||!presence.character)throw new Error("missing Wardrobe presence character");
     await house.checkOut(context,{...evidence(),studentProfileId,centerId,expectedVersion:presence.visit.version,checkedOutAt:"2026-08-31T13:10:00.000Z",actorUserId:context.actor.actorId,reason:"Wardrobe projection regression"});
     const afterDeparture=await house.snapshot(centerId);
     await house.checkIn(context,{...evidence(),studentProfileId,centerId,checkedInAt:"2026-08-31T13:20:00.000Z",actorUserId:context.actor.actorId});

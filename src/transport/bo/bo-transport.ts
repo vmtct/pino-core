@@ -18,6 +18,7 @@ import { dispatchPianoPracticeTransport } from "./piano-practice-transport";
 import { dispatchPinoriaEffectCatalogTransport } from "./pinoria-effect-catalog-transport";
 import { dispatchPinoriaWardCatalogTransport } from "./pinoria-ward-catalog-transport";
 import { dispatchPinoriaWardSetTransport } from "./pinoria-ward-set-transport";
+import { dispatchPinoriaOnboardingTransport } from "./pinoria-onboarding-transport";
 import { dispatchPinoriaWardLearnerTransport } from "./pinoria-ward-learner-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 import { dispatchWebCmsTransport } from "./web-cms-transport";
@@ -134,6 +135,8 @@ async function executeBoWithPrincipal(
     if(webCms)return{status:webCms.status,body:webCms.body,requestId:context.requestId};
     const wardSet=await dispatchPinoriaWardSetTransport(env,actorContext,access,principal,request);
     if(wardSet)return{status:wardSet.status,body:wardSet.body,requestId:context.requestId};
+    const pinoriaOnboarding=await dispatchPinoriaOnboardingTransport(env,actorContext,access,principal,request);
+    if(pinoriaOnboarding)return{status:pinoriaOnboarding.status,body:pinoriaOnboarding.body,requestId:context.requestId};
     const wardLearner=await dispatchPinoriaWardLearnerTransport(env,actorContext,access,principal,request);
     if(wardLearner)return{status:wardLearner.status,body:wardLearner.body,requestId:context.requestId};
     const toppi=await dispatchToppiEnrollmentTransport(env,actorContext,access,principal,request);

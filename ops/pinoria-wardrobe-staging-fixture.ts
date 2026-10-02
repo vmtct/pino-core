@@ -133,6 +133,7 @@ const db=createD1RestDatabase({accountId:ACCOUNT_ID,databaseId:DATABASE_ID,token
   const snapshot=await new PinoriaHouseService(db).snapshot(centerId);
   const present=snapshot.learners.find(row=>row.studentProfileId===studentId);
   assert(present,"PINORIA_HOUSE_PRESENCE_VERIFY_FAILED");
+  assert(present.character,"PINORIA_HOUSE_CHARACTER_VERIFY_FAILED");
   assert(present.character.id===CHARACTER_ID,"PINORIA_CHARACTER_ID_DRIFT");
   assert(present.character.loadout&&sameSlots(present.character.loadout.slots,desired),"PINORIA_HOUSE_LOADOUT_VERIFY_FAILED");
   assert(inventory.ownedVariants.length>=PINORIA_WARDROBE_SLOTS.length,"WARDROBE_OWNERSHIP_VERIFY_FAILED");

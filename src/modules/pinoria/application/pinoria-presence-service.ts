@@ -76,8 +76,25 @@ export class PinoriaPresenceService {
       createdAt: input.createdAt,
       sourceGuard,
       sourceArgs,
-      payloadSql: `(SELECT payload_json FROM pinoria_house_events WHERE id=?)`,
-      payloadArgs: [input.eventId],
+      payloadSql: `COALESCE(
+        (SELECT payload_json FROM pinoria_house_events WHERE id=?),
+        (SELECT json_object(
+          'displayName',s.display_name,
+          'characterId',c.id,
+          'character',json(COALESCE(c.config_json,'null')),
+          'loadout',CASE WHEN c.id IS NULL THEN NULL ELSE json_object(
+            'version',COALESCE(lo.version,0),
+            'slots',json(COALESCE((SELECT json_group_object(ls.slot,ls.variant_id) FROM pinoria_character_loadout_slots ls WHERE ls.character_id=c.id),'{}'))
+          ) END
+        ) FROM student_visits v
+          JOIN student_profiles s ON s.id=v.student_profile_id
+          JOIN person_student_profile_links pl ON pl.student_profile_id=s.id
+          JOIN pinoria_selfs ps ON ps.person_id=pl.person_id AND ps.id=?
+          LEFT JOIN pinoria_characters c ON c.pinoria_self_id=ps.id
+          LEFT JOIN pinoria_character_loadouts lo ON lo.character_id=c.id
+          WHERE v.id=?)
+      )`,
+      payloadArgs: [input.eventId, input.pinoriaSelfId, input.visitId],
     });
   }
 

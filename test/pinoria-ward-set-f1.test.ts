@@ -22,10 +22,11 @@ describe("PNR-WARD/F1-SET",()=>{
     expect(withMembers.members[0]).toMatchObject({variantId:activeVariant.id,itemName:"F1 Moon Hat",slot:"HEADWEAR",renderMode:"LAYER",assetKey:"ward/f1/moon.webp"});
     expect(withMembers.members[0]?.renderMetadata).toEqual({zIndex:32,anchor:"HEAD"});
 
-    await expect(sets.updateSet(context(),parseCanonicalId<"pinoria_ward_set">(draft.id),2,{displayName:"Moon Palace F1",webmAssetKey:null,status:"ACTIVE"})).rejects.toMatchObject({httpStatus:400});
-    const active=await sets.updateSet(context(),parseCanonicalId<"pinoria_ward_set">(draft.id),2,{displayName:"Moon Palace F1",webmAssetKey:"pinoria/ward/sets/moon-palace/full.webm",status:"ACTIVE"});
-    expect(active).toMatchObject({status:"ACTIVE",version:3,webmAssetKey:"pinoria/ward/sets/moon-palace/full.webm",memberCount:1});
-    await expect(sets.updateSet(context(),parseCanonicalId<"pinoria_ward_set">(draft.id),3,{displayName:"Moon Palace F1",webmAssetKey:active.webmAssetKey,status:"DRAFT"})).rejects.toMatchObject({httpStatus:400});
-    await expect(sets.replaceMembers(context(),parseCanonicalId<"pinoria_ward_set">(draft.id),3,{variantIds:[]})).rejects.toMatchObject({httpStatus:409});
+    const active=await sets.updateSet(context(),parseCanonicalId<"pinoria_ward_set">(draft.id),2,{displayName:"Moon Palace F1",webmAssetKey:null,status:"ACTIVE"});
+    expect(active).toMatchObject({status:"ACTIVE",version:3,webmAssetKey:null,memberCount:1});
+    const withMotion=await sets.updateSet(context(),parseCanonicalId<"pinoria_ward_set">(draft.id),3,{displayName:"Moon Palace F1",webmAssetKey:"pinoria/ward/sets/moon-palace/full.webm",status:"ACTIVE"});
+    expect(withMotion).toMatchObject({status:"ACTIVE",version:4,webmAssetKey:"pinoria/ward/sets/moon-palace/full.webm",memberCount:1});
+    await expect(sets.updateSet(context(),parseCanonicalId<"pinoria_ward_set">(draft.id),4,{displayName:"Moon Palace F1",webmAssetKey:withMotion.webmAssetKey,status:"DRAFT"})).rejects.toMatchObject({httpStatus:400});
+    await expect(sets.replaceMembers(context(),parseCanonicalId<"pinoria_ward_set">(draft.id),4,{variantIds:[]})).rejects.toMatchObject({httpStatus:409});
   });
 });
