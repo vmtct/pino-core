@@ -144,7 +144,7 @@ jobs:
           target_sql="$(cat migrations/0100_specialty_foundation_v1.sql)"
           ledger_sql="INSERT INTO d1_migrations(id,name) VALUES($target_id,'0100_specialty_foundation_v1.sql');"
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "$target_sql
-$ledger_sql"
+          $ledger_sql"
 
       - name: Postflight exact 0100 invariants
         if: steps.preflight.outputs.state == 'READY'
