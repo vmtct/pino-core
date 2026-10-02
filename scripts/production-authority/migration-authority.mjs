@@ -121,8 +121,9 @@ export function verifyMigrationAuthorityReceipt({repo,repoRoot,candidate,workflo
   if(receipt.workflow!==workflow)fail('Migration authority receipt workflow mismatch.');
   if(receipt.displayPrefix!==displayPrefix)fail('Migration authority receipt display prefix mismatch.');
   const workflowId=Number(receipt.workflowId),runId=Number(receipt.runId),runAttempt=Number(receipt.runAttempt),migrateJobId=Number(receipt.migrateJobId);
-  const proofSha=String(receipt.proofSha??''),authorityKind=String(receipt.authorityKind??'');
+  const proofSha=String(receipt.proofSha??''),authorityKind=String(receipt.authorityKind??''),runCreatedAt=String(receipt.runCreatedAt??''),freshnessObservedAt=String(receipt.freshnessObservedAt??'');
   if(!Number.isInteger(workflowId)||workflowId<1||!Number.isInteger(runId)||runId<1||!Number.isInteger(runAttempt)||runAttempt<1||!Number.isInteger(migrateJobId)||migrateJobId<1)fail('Migration authority receipt identity is invalid.');
+  if(!runCreatedAt||Number.isNaN(Date.parse(runCreatedAt))||!freshnessObservedAt||Number.isNaN(Date.parse(freshnessObservedAt)))fail('Migration authority receipt freshness timestamps are invalid.');
   if(!SHA.test(proofSha))fail('Migration authority receipt proof SHA is invalid.');
   if(!['MIGRATION_EXECUTION_EXACT','MIGRATION_EXECUTION_LINEAGE_REUSE'].includes(authorityKind))fail('Migration authority receipt kind is invalid.');
   if(workflowMetadata?.state!=='active'||Number(workflowMetadata?.id)!==workflowId)fail('Canonical migration workflow identity changed after readiness.');
@@ -141,7 +142,49 @@ export function verifyMigrationAuthorityReceipt({repo,repoRoot,candidate,workflo
     const lineage=proveLineageCompatibility({repoRoot,proofSha,candidate,workflow});
     if(lineage.isAncestor!==true||lineage.closureUnchanged!==true)fail('Migration authority receipt lineage or closure is no longer compatible.');
   }
-  return{schemaVersion:3,status:'PASS',authorityKind,candidateSha:candidate,proofSha,workflow,displayPrefix,workflowId,runId,runAttempt,migrateJobId};
+  return{schemaVersion:4,status:'PASS',authorityKind,candidateSha:candidate,proofSha,workflow,displayPrefix,workflowId,runId,runAttempt,migrateJobId,runCreatedAt,freshnessObservedAt};
+}
+
+export function migrationFreshnessCandidates({candidate,workflow,displayPrefix,receipt,recentRuns}){
+  if(!SHA.test(candidate))fail('Candidate SHA is invalid.');
+  if(!receipt||typeof receipt!=='object')fail('Migration authority receipt is missing.');
+  const observedAt=String(receipt.freshnessObservedAt??''),runCreatedAt=String(receipt.runCreatedAt??'');
+  if(!observedAt||Number.isNaN(Date.parse(observedAt)))fail('Migration authority receipt freshness observation time is invalid.');
+  if(!runCreatedAt||Number.isNaN(Date.parse(runCreatedAt)))fail('Migration authority receipt run creation time is invalid.');
+  const total=Number(recentRuns?.total_count??0);
+  if(!Number.isInteger(total)||total<0)fail('Migration freshness window count is invalid.');
+  if(total>100)fail('Migration freshness window exceeded 100 runs; refresh Release Readiness before release.');
+  const receiptRunId=Number(receipt.runId);
+  const rows=(recentRuns?.workflow_runs??[]).filter(run=>{
+    const head=String(run?.head_sha??'');
+    if(run?.event!=='issues'||run?.actor?.login!=='vmtct'||!SHA.test(head)||typeof run?.display_title!=='string')return false;
+    if(!run.display_title.startsWith(displayPrefix)||!run.display_title.endsWith(' @ '+head))return false;
+    const created=String(run?.created_at??'');
+    if(!created||created<observedAt)return false;
+    return created>runCreatedAt||(created===runCreatedAt&&Number(run?.id??0)>receiptRunId);
+  });
+  return{schemaVersion:1,status:'PASS',workflow,receiptRunId,freshnessObservedAt:observedAt,runCreatedAt,candidateRunIds:rows.map(x=>Number(x.id)).filter(x=>Number.isInteger(x)&&x>0)};
+}
+export function verifyMigrationAuthorityFreshness({repoRoot,candidate,workflow,displayPrefix,receipt,recentRuns,jobsByRun={}}){
+  const candidates=migrationFreshnessCandidates({candidate,workflow,displayPrefix,receipt,recentRuns});
+  for(const run of recentRuns?.workflow_runs??[]){
+    if(!candidates.candidateRunIds.includes(Number(run?.id)))continue;
+    const jobs=jobsByRun?.[String(run.id)];
+    if(!jobs)fail('Missing jobs snapshot for newer canonical migration run '+run.id+'.');
+    const migrateJobs=(jobs?.jobs??[]).filter(job=>job?.name==='migrate');
+    if(migrateJobs.length>1)fail('Newer canonical migration run has duplicate migrate jobs: '+run.id+'.');
+    const migrateJob=migrateJobs[0];
+    if(!migrateJob||String(migrateJob?.started_at??'')==='')continue;
+    const head=String(run?.head_sha??'');
+    let onCandidateLineage=false;
+    if(head===candidate)onCandidateLineage=true;
+    else {
+      const lineage=proveLineageCompatibility({repoRoot,proofSha:head,candidate,workflow});
+      onCandidateLineage=lineage.isAncestor===true;
+    }
+    if(onCandidateLineage)fail('Migration authority receipt was superseded by newer effective canonical run '+run.id+'.');
+  }
+  return{schemaVersion:1,status:'PASS',workflow,receiptRunId:candidates.receiptRunId,checkedNewerCanonicalRuns:candidates.candidateRunIds.length};
 }
 
 const read=(file)=>JSON.parse(fs.readFileSync(file,'utf8'));
@@ -157,6 +200,15 @@ if(import.meta.url==='file://'+process.argv[1]){
         repo:a.repo,repoRoot,candidate:a.candidate,workflow:a.workflow,displayPrefix:a['display-prefix'],
         receipt:read(a['receipt-file']),workflowMetadata:read(a['workflow-file']),run:read(a['run-file']),jobs:read(a['jobs-file'])
       })));
+    }else if(command==='freshness-candidates'){
+      for(const key of['candidate','workflow','display-prefix','receipt-file','recent-runs-file'])if(!a[key])fail('Missing --'+key+'.');
+      console.log(JSON.stringify(migrationFreshnessCandidates({candidate:a.candidate,workflow:a.workflow,displayPrefix:a['display-prefix'],receipt:read(a['receipt-file']),recentRuns:read(a['recent-runs-file'])})));
+    }else if(command==='verify-freshness'){
+      for(const key of['candidate','workflow','display-prefix','receipt-file','recent-runs-file','jobs-dir'])if(!a[key])fail('Missing --'+key+'.');
+      const repoRoot=a['repo-root']??process.cwd(),receipt=read(a['receipt-file']),recentRuns=read(a['recent-runs-file']);
+      const candidates=migrationFreshnessCandidates({candidate:a.candidate,workflow:a.workflow,displayPrefix:a['display-prefix'],receipt,recentRuns});
+      const jobsByRun={};for(const id of candidates.candidateRunIds){const file=a['jobs-dir'].replace(/[\\\\\/]$/,'')+'/'+id+'.json';if(!fs.existsSync(file))fail('Missing jobs snapshot for newer canonical migration run '+id+'.');jobsByRun[String(id)]=read(file);}
+      console.log(JSON.stringify(verifyMigrationAuthorityFreshness({repoRoot,candidate:a.candidate,workflow:a.workflow,displayPrefix:a['display-prefix'],receipt,recentRuns,jobsByRun})));
     }else{
       for(const key of['candidate','display-prefix','workflow-file','runs-file','effective-runs-file'])if(!a[key])fail('Missing --'+key+'.');
       const runs=read(a['runs-file']),effectiveRuns=read(a['effective-runs-file']),workflowMetadata=read(a['workflow-file']);

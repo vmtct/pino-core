@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import {execFileSync} from 'node:child_process';
-import {buildLineageMap,deriveMigrationClosurePaths,proveLineageCompatibility,selectLatestCanonicalRun,verifyMigrationAuthorityReceipt,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
+import {buildLineageMap,deriveMigrationClosurePaths,proveLineageCompatibility,selectLatestCanonicalRun,verifyMigrationAuthorityFreshness,verifyMigrationAuthorityReceipt,verifyMigrationAuthoritySnapshot} from './migration-authority.mjs';
 const candidate='a'.repeat(40), displayPrefix='Core production migrations 0081-0085 #', workflow='core-production-migrations-0081-0085.yml';
 const goodRun=(id=101,created='2026-09-19T01:00:00Z')=>({id,event:'issues',head_sha:candidate,actor:{login:'vmtct'},display_title:displayPrefix+id+' @ '+candidate,created_at:created,status:'completed',conclusion:'success'});
 const base={repo:'vmtct/pino-core',candidate,workflow,displayPrefix,workflowMetadata:{id:77,state:'active'},runs:{workflow_runs:[goodRun()]},effectiveRuns:{runIds:[101]},run:{id:101,repository:{full_name:'vmtct/pino-core'},event:'issues',head_sha:candidate,status:'completed',conclusion:'success',actor:{login:'vmtct'},triggering_actor:{login:'vmtct'},workflow_id:77,run_attempt:1},jobs:{jobs:[{id:501,name:'migrate',status:'completed',conclusion:'success'}]}};
@@ -9,13 +9,13 @@ test('rejects non-successful or duplicate migrate execution',()=>{for(const jobs
 test('revalidation rejects rerun drift',()=>{assert.throws(()=>verifyMigrationAuthoritySnapshot({...base,run:{...base.run,run_attempt:2},expected:{runId:101,workflowId:77,runAttempt:1}}),/reran/);});
 test('revalidation binds exact run workflow attempt',()=>{assert.equal(verifyMigrationAuthoritySnapshot({...base,expected:{runId:101,workflowId:77,runAttempt:1}}).status,'PASS');});
 test('exact receipt verifies without history enumeration',()=>{
-  const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501};
+  const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501,runCreatedAt:'2026-09-19T01:00:00Z',freshnessObservedAt:'2026-09-19T04:00:00Z'};
   const run={...goodRun(),repository:{full_name:'vmtct/pino-core'},triggering_actor:{login:'vmtct'},workflow_id:77,run_attempt:1};
   const result=verifyMigrationAuthorityReceipt({repo:'vmtct/pino-core',repoRoot:process.cwd(),candidate,workflow,displayPrefix,receipt,workflowMetadata:{id:77,state:'active',path:'.github/workflows/'+workflow},run,jobs:{jobs:[{id:501,name:'migrate',status:'completed',conclusion:'success',started_at:'2026-09-19T01:00:01Z'}]}});
   assert.equal(result.status,'PASS');assert.equal(result.runId,101);assert.equal(result.migrateJobId,501);
 });
 test('receipt verification rejects exact identity drift',()=>{
-  const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501};
+  const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501,runCreatedAt:'2026-09-19T01:00:00Z',freshnessObservedAt:'2026-09-19T04:00:00Z'};
   const run={...goodRun(),repository:{full_name:'vmtct/pino-core'},triggering_actor:{login:'vmtct'},workflow_id:77,run_attempt:1};
   const common={repo:'vmtct/pino-core',repoRoot:process.cwd(),candidate,workflow,displayPrefix,receipt,workflowMetadata:{id:77,state:'active',path:'.github/workflows/'+workflow},run,jobs:{jobs:[{id:501,name:'migrate',status:'completed',conclusion:'success',started_at:'2026-09-19T01:00:01Z'}]}};
   assert.throws(()=>verifyMigrationAuthorityReceipt({...common,run:{...run,run_attempt:2}}),/identity is not trusted/i);
@@ -95,6 +95,9 @@ test('release workflow uses exact receipts instead of migration history enumerat
   assert.doesNotMatch(s,/actions\/workflows\/core-production-migration[^'"]*runs\?event=issues&per_page=100/);
   assert.doesNotMatch(s,/workflow_runs:\[\.\[\]\?\.workflow_runs\[\]\?\]/);
   assert.equal((s.match(/migration-authority\.mjs verify-receipt/g)??[]).length,2);
+  assert.equal((s.match(/migration-authority\.mjs freshness-candidates/g)??[]).length,2);
+  assert.equal((s.match(/migration-authority\.mjs verify-freshness/g)??[]).length,2);
+  assert.ok((s.match(/created=>=\$\{freshness_observed_at\}/g)??[]).length>=2);
   assert.ok((s.match(/fetch-depth: 0/g)??[]).length>=2);
   assert.match(s,/jobs\?filter=latest&per_page=100/);
 });
@@ -129,4 +132,29 @@ test('all release migration waves prove complete workflow/config/verifier/SQL cl
       assert.deepEqual(localImports,[],verifier+' gained a transitive local dependency; add recursive closure proof before reuse');
     }
   }
+});
+
+
+test('receipt freshness rejects newer effective running failed and successful attempts',()=>{
+  const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501,runCreatedAt:'2026-09-19T01:00:00Z',freshnessObservedAt:'2026-09-19T04:00:00Z'};
+  for(const state of [
+    {status:'in_progress',conclusion:null},
+    {status:'completed',conclusion:'failure'},
+    {status:'completed',conclusion:'success'},
+  ]){
+    const newer={...goodRun(102,'2026-09-19T05:00:00Z'),...state};
+    assert.throws(()=>verifyMigrationAuthorityFreshness({repoRoot:process.cwd(),candidate,workflow,displayPrefix,receipt,recentRuns:{total_count:1,workflow_runs:[newer]},jobsByRun:{'102':{jobs:[{id:902,name:'migrate',status:state.status,conclusion:state.conclusion,started_at:'2026-09-19T05:00:01Z'}]}}}),/superseded/i);
+  }
+});
+
+test('receipt freshness ignores newer canonical attempt until migrate job starts',()=>{
+  const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501,runCreatedAt:'2026-09-19T01:00:00Z',freshnessObservedAt:'2026-09-19T04:00:00Z'};
+  const newer={...goodRun(102,'2026-09-19T05:00:00Z'),status:'queued',conclusion:null};
+  const out=verifyMigrationAuthorityFreshness({repoRoot:process.cwd(),candidate,workflow,displayPrefix,receipt,recentRuns:{total_count:1,workflow_runs:[newer]},jobsByRun:{'102':{jobs:[{id:902,name:'migrate',status:'queued',conclusion:null,started_at:null}]}}});
+  assert.equal(out.status,'PASS');
+});
+
+test('receipt freshness fails closed when observation window exceeds 100 runs',()=>{
+  const receipt={workflow,displayPrefix,authorityKind:'MIGRATION_EXECUTION_EXACT',proofSha:candidate,workflowId:77,runId:101,runAttempt:1,migrateJobId:501,runCreatedAt:'2026-09-19T01:00:00Z',freshnessObservedAt:'2026-09-19T04:00:00Z'};
+  assert.throws(()=>verifyMigrationAuthorityFreshness({repoRoot:process.cwd(),candidate,workflow,displayPrefix,receipt,recentRuns:{total_count:101,workflow_runs:[]},jobsByRun:{}}),/window exceeded/i);
 });
