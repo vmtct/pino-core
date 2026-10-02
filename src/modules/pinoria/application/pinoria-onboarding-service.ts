@@ -103,12 +103,23 @@ export class PinoriaOnboardingService{
   async open(context:RequestContext,input:ReplayEvidence&{pinoriaSelfId:CanonicalId<"pinoria_self">;centerId:CanonicalId<"center">;openedByUserId:CanonicalId<"access_user">}):Promise<OnboardingSessionProjection>{
     validateReplay(input);const prior=await replay<{sessionId:string}>(this.db,OPEN_SCOPE,input);if(prior)return this.session(parseCanonicalId<"pinoria_onboarding_session">(prior.sessionId));
     const grant=await this.availableGrant(input.pinoriaSelfId);if(!grant)grantUnavailable();await this.requirePresence(input.pinoriaSelfId,input.centerId);
-    const existing=await this.db.prepare(`SELECT id FROM pinoria_onboarding_sessions WHERE grant_id=? AND status='OPEN'`).bind(grant.id).first<{id:string}>();if(existing)return this.session(parseCanonicalId<"pinoria_onboarding_session">(existing.id));
-    const id=createCanonicalId<"pinoria_onboarding_session">(),openedAt=this.clock().toISOString(),expiresAt=new Date(this.clock().valueOf()+30*60*1000).toISOString();
+    const now=this.clock().toISOString();
+    const existing=await this.db.prepare(`SELECT id,center_id,expires_at FROM pinoria_onboarding_sessions WHERE grant_id=? AND status='OPEN' ORDER BY opened_at DESC,id DESC LIMIT 1`).bind(grant.id).first<{id:string;center_id:string;expires_at:string}>();
+    if(existing&&Date.parse(existing.expires_at)>this.clock().valueOf()){
+      if(existing.center_id!==input.centerId)conflict("Onboarding grant already has an open session in another Center");
+      return this.session(parseCanonicalId<"pinoria_onboarding_session">(existing.id));
+    }
+    if(existing)await this.db.prepare(`UPDATE pinoria_onboarding_sessions SET status='EXPIRED',version=version+1 WHERE id=? AND status='OPEN' AND expires_at<=?`).bind(existing.id,now).run();
+    const id=createCanonicalId<"pinoria_onboarding_session">(),openedAt=now,expiresAt=new Date(this.clock().valueOf()+30*60*1000).toISOString();
     try{await new D1AtomicWriter(this.db).commit([
       this.db.prepare(`INSERT INTO pinoria_onboarding_sessions(id,grant_id,center_id,selected_set_id,selected_set_version,status,opened_by_user_id,opened_at,expires_at,character_id,presentation_id,committed_at,version) VALUES(?,?,?,NULL,NULL,'OPEN',?,?,?,NULL,NULL,NULL,1)`).bind(id,grant.id,input.centerId,input.openedByUserId,openedAt,expiresAt),
       receipt(this.db,OPEN_SCOPE,input,id,{sessionId:id},openedAt),
-    ]);}catch(error){const raced=await replay<{sessionId:string}>(this.db,OPEN_SCOPE,input);if(raced)return this.session(parseCanonicalId<"pinoria_onboarding_session">(raced.sessionId));const converged=await this.db.prepare(`SELECT id FROM pinoria_onboarding_sessions WHERE grant_id=? AND status='OPEN'`).bind(grant.id).first<{id:string}>();if(converged)return this.session(parseCanonicalId<"pinoria_onboarding_session">(converged.id));throw error;}
+    ]);}catch(error){
+      const raced=await replay<{sessionId:string}>(this.db,OPEN_SCOPE,input);if(raced)return this.session(parseCanonicalId<"pinoria_onboarding_session">(raced.sessionId));
+      const converged=await this.db.prepare(`SELECT id,center_id FROM pinoria_onboarding_sessions WHERE grant_id=? AND status='OPEN'`).bind(grant.id).first<{id:string;center_id:string}>();
+      if(converged){if(converged.center_id!==input.centerId)conflict("Onboarding grant already has an open session in another Center");return this.session(parseCanonicalId<"pinoria_onboarding_session">(converged.id));}
+      throw error;
+    }
     return this.session(id);
   }
 
@@ -175,7 +186,7 @@ export class PinoriaOnboardingService{
     const row=await this.db.prepare(`SELECT s.id,g.pinoria_self_id
       FROM pinoria_onboarding_sessions s
       JOIN pinoria_onboarding_grants g ON g.id=s.grant_id
-      WHERE s.center_id=? AND s.status='OPEN' AND s.selected_set_id IS NOT NULL AND s.selected_set_version IS NOT NULL AND s.expires_at>?
+      WHERE s.center_id=? AND s.status='OPEN' AND g.status='AVAILABLE' AND s.selected_set_id IS NOT NULL AND s.selected_set_version IS NOT NULL AND s.expires_at>?
       ORDER BY s.opened_at DESC,s.id DESC LIMIT 1`).bind(centerId,this.clock().toISOString()).first<{id:string;pinoria_self_id:string}>();
     if(!row)return null;
     const session=await this.session(parseCanonicalId<"pinoria_onboarding_session">(row.id));
@@ -184,8 +195,15 @@ export class PinoriaOnboardingService{
 
   async session(id:CanonicalId<"pinoria_onboarding_session">):Promise<OnboardingSessionProjection>{
     const row=await this.sessionRow(id),grant=await this.db.prepare(`SELECT pinoria_self_id FROM pinoria_onboarding_grants WHERE id=?`).bind(row.grant_id).first<{pinoria_self_id:string}>();if(!grant)notFound("Onboarding grant not found");
-    const selected=row.selected_set_id?await this.starterSet(parseCanonicalId<"pinoria_ward_set">(row.selected_set_id),undefined,false):null;
-    const selectionStale=!!selected&&row.selected_set_version!==selected.version;
+    let selected:StarterSetProjection|null=null,selectionStale=false;
+    if(row.selected_set_id){
+      try{
+        selected=await this.starterSet(parseCanonicalId<"pinoria_ward_set">(row.selected_set_id),undefined,true);
+        selectionStale=row.selected_set_version!==selected.version;
+      }catch(error){
+        if(error instanceof DomainError)selectionStale=true;else throw error;
+      }
+    }
     return{id,grantId:parseCanonicalId<"pinoria_onboarding_grant">(row.grant_id),pinoriaSelfId:parseCanonicalId<"pinoria_self">(grant.pinoria_self_id),centerId:parseCanonicalId<"center">(row.center_id),status:row.status,selectedSet:selected,selectedSetVersion:row.selected_set_version,selectionStale,openedAt:row.opened_at,expiresAt:row.expires_at,characterId:row.character_id?parseCanonicalId<"pinoria_character">(row.character_id):null,presentationId:row.presentation_id,committedAt:row.committed_at,version:row.version};
   }
 

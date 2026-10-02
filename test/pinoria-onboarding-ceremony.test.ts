@@ -98,6 +98,31 @@ describe("PNR-ONB starter onboarding ceremony",()=>{
     await expect(service.commit(context,{...evidence(),sessionId:opened.id,expectedVersion:selected.version,committedByUserId:userId})).rejects.toMatchObject({details:{reason:"PINORIA_ONBOARDING_STALE"}});
     expect((await service.grantStatus(selfId)).available?.status).toBe("AVAILABLE");
   });
+
+  it("expires an abandoned OPEN session and reopens the same available grant",async()=>{
+    const studentId=await seedStudent("Expiry Student"),selfId=await learnerSelfAfterPresence(studentId);
+    let now=Date.parse(at);const service=new PinoriaOnboardingService(db,()=>new Date(now));
+    await service.grant(context,{pinoriaSelfId:selfId,grantedByUserId:userId});
+    const first=await service.open(context,{...evidence(),pinoriaSelfId:selfId,centerId,openedByUserId:userId});
+    now+=31*60*1000;
+    const second=await service.open(context,{...evidence(),pinoriaSelfId:selfId,centerId,openedByUserId:userId});
+    expect(second.id).not.toBe(first.id);
+    expect((await service.session(first.id)).status).toBe("EXPIRED");
+    expect((await service.grantStatus(selfId)).available?.status).toBe("AVAILABLE");
+  });
+
+  it("hides revoked previews and exposes invalidated starter selection as stale",async()=>{
+    const studentId=await seedStudent("Stale Preview Student"),selfId=await learnerSelfAfterPresence(studentId),set=await seedStarterSet("stale-preview",null);
+    const service=new PinoriaOnboardingService(db,()=>new Date(at));
+    await service.setStarterBinding(context,{setId:set.id,enabled:true,updatedByUserId:userId});await service.grant(context,{pinoriaSelfId:selfId,grantedByUserId:userId});
+    const opened=await service.open(context,{...evidence(),pinoriaSelfId:selfId,centerId,openedByUserId:userId});
+    await service.selectSet({...evidence(),sessionId:opened.id,setId:set.id,expectedVersion:opened.version});
+    expect(await service.preview(centerId)).toMatchObject({pinoriaSelfId:selfId,selectionStale:false});
+    await service.setStarterBinding(context,{setId:set.id,enabled:false,updatedByUserId:userId});
+    expect(await service.session(opened.id)).toMatchObject({selectionStale:true,selectedSet:null});
+    await service.revokeGrant(context,{pinoriaSelfId:selfId,revokedByUserId:userId});
+    const afterRevoke=await service.preview(centerId);expect(afterRevoke?.pinoriaSelfId===selfId).toBe(false);
+  });
 });
 
 async function seedStudent(name:string){const id=createCanonicalId<"student_profile">();await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_precision,status,created_at,updated_at,version) VALUES(?, ?,2018,'YEAR_ONLY','ACTIVE',?,?,1)`).bind(id,name,at,at).run();return id;}

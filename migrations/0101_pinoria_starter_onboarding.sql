@@ -239,7 +239,7 @@ CREATE INDEX idx_pinoria_onboarding_grant_history
 
 CREATE TABLE pinoria_onboarding_sessions (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
-  grant_id TEXT NOT NULL UNIQUE REFERENCES pinoria_onboarding_grants(id) ON DELETE RESTRICT,
+  grant_id TEXT NOT NULL REFERENCES pinoria_onboarding_grants(id) ON DELETE RESTRICT,
   center_id TEXT NOT NULL REFERENCES centers(id) ON DELETE RESTRICT,
   selected_set_id TEXT REFERENCES pinoria_ward_sets(id) ON DELETE RESTRICT,
   selected_set_version INTEGER CHECK(selected_set_version IS NULL OR selected_set_version>0),
@@ -257,6 +257,10 @@ CREATE TABLE pinoria_onboarding_sessions (
 );
 CREATE INDEX idx_pinoria_onboarding_sessions_center
   ON pinoria_onboarding_sessions(center_id,status,opened_at);
+CREATE UNIQUE INDEX idx_pinoria_onboarding_one_open_session
+  ON pinoria_onboarding_sessions(grant_id) WHERE status='OPEN';
+CREATE UNIQUE INDEX idx_pinoria_onboarding_one_committed_session
+  ON pinoria_onboarding_sessions(grant_id) WHERE status='COMMITTED';
 
 -- Onboarding presentation joins the existing FIFO. Student/visit are optional only
 -- for this Self-native ceremony; existing presentation kinds retain legacy shape.
