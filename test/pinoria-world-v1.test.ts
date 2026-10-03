@@ -1,0 +1,117 @@
+import { env } from "cloudflare:test";
+import { beforeAll, describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { PinoriaWorldService } from "../src/modules/pinoria/application/pinoria-world-service";
+import { createCanonicalId } from "../src/platform/ids/canonical-id";
+
+const db=env.DB,now="2026-10-03T08:00:00.000Z",actorId=createCanonicalId<"access_user">();
+const context={...createRequestContext("development"),actor:{actorType:"user" as const,actorId,subject:"pinoria-world-v1-test",email:"pinoria-world@test.invalid"}};
+let seq=0;
+function key(prefix:string){seq+=1;return `${prefix}-${seq}`;}
+async function learner(name:string){
+  const id=createCanonicalId<"student_profile">();
+  await db.prepare(`INSERT INTO student_profiles(id,display_name,birth_year,birth_month,birth_day,birth_precision,status,source_registration_id,created_at,updated_at,version) VALUES(?,?,2018,NULL,NULL,'YEAR_ONLY','ACTIVE',NULL,?,?,1)`).bind(id,name,now,now).run();
+  const characterId=createCanonicalId<"pinoria_character">();
+  await db.prepare(`INSERT INTO pinoria_characters(id,student_profile_id,source_preset_id,config_json,created_at,updated_at,version,pinoria_self_id) VALUES(?,?,NULL,?,?,?,1,NULL)`).bind(characterId,id,JSON.stringify({hair:"pinoria/test/hair.png",face:"pinoria/test/face.png",outfit:"pinoria/test/outfit.png"}),now,now).run();
+  return id;
+}
+
+beforeAll(async()=>{
+  await db.prepare(`INSERT INTO access_users(id,staff_member_id,status,created_at,updated_at) VALUES(?,NULL,'active',?,?)`).bind(actorId,now,now).run();
+});
+
+describe("Pinoria World V1 foundation",()=>{
+  it("creates Scene with exactly one mandatory Character layer and keeps media progression separate",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now));
+    const world=await service.createWorld(context,actorId,{key:key("chroma-sea"),displayName:"Chroma Sea",descriptionText:"Summer V1",worldType:"SUMMER",metadata:{season:"summer"}});
+    const scene=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("prism-shore"),displayName:"Prism Shore",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/prism/base.png",character:{positionY:18,zIndex:30}});
+    const character=scene.layers.find(layer=>layer.kind==="CHARACTER");
+    expect(character).toMatchObject({key:"character",displayName:"Character",kind:"CHARACTER",mediaType:null,assetKey:null,anchor:"BOTTOM_CENTER",enabled:true,positionY:18,zIndex:30});
+    expect(scene.layers.filter(layer=>layer.kind==="CHARACTER")).toHaveLength(1);
+
+    const media=await service.createMediaLayer(context,scene.id,{expectedSceneVersion:scene.version,key:key("coral-bloom"),displayName:"Coral Bloom",mediaType:"PNG",assetKey:"pinoria/world/prism/coral.png",positionX:-12,positionY:20,zIndex:20});
+    expect(media).toMatchObject({kind:"MEDIA",mediaType:"PNG",enabled:true});
+    await expect(service.deleteLayer(context,character!.id)).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+    const moved=await service.updateLayer(context,character!.id,{expectedVersion:character!.version,positionX:3,positionY:16,scale:1.1,zIndex:32});
+    expect(moved).toMatchObject({kind:"CHARACTER",positionX:3,positionY:16,scale:1.1,zIndex:32});
+  });
+
+  it("supports multiple WorldInstances while atomically keeping at most one LIVE",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now)),studentId=await learner("World Instance Learner");
+    const world=await service.createWorld(context,actorId,{key:key("verdara"),displayName:"Verdara",worldType:"CORE"});
+    const scene=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("moss-gate"),displayName:"Moss Gate",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/verdara/base.png"});
+    const layer=await service.createMediaLayer(context,scene.id,{expectedSceneVersion:scene.version,key:key("waterfall"),displayName:"Waterfall",mediaType:"WEBM",assetKey:"pinoria/world/verdara/waterfall.webm",posterAssetKey:"pinoria/world/verdara/waterfall.png",zIndex:40});
+    const first=await service.grantWorld(context,actorId,studentId,world.id,"Verdara · 2026");
+    const second=await service.grantWorld(context,actorId,studentId,world.id,"Verdara · 2027");
+    expect(first.status).toBe("INACTIVE");expect(second.status).toBe("INACTIVE");
+    await service.setLayerUnlock(context,actorId,first.id,layer.id,true);
+    const firstLive=await service.setLive(context,actorId,first.id);expect(firstLive.status).toBe("LIVE");
+    const secondLive=await service.setLive(context,actorId,second.id);expect(secondLive.status).toBe("LIVE");
+    const rows=(await db.prepare(`SELECT id,status FROM pinoria_world_instances WHERE student_profile_id=? ORDER BY id`).bind(studentId).all<{id:string;status:string}>()).results;
+    expect(rows.filter(row=>row.status==="LIVE")).toHaveLength(1);
+    expect(rows.find(row=>row.id===first.id)?.status).toBe("INACTIVE");
+    expect((await service.instance(first.id)).unlockedLayerIds).toContain(layer.id);
+  });
+
+  it("definition evolution exposes new media as locked while preserving old instance state and current Character projection",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now)),studentId=await learner("World Evolution Learner");
+    const world=await service.createWorld(context,actorId,{key:key("ember"),displayName:"Ember Valley",worldType:"CORE"});
+    const scene=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("ember-entry"),displayName:"Entry",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/ember/base.png"});
+    const a=await service.createMediaLayer(context,scene.id,{expectedSceneVersion:scene.version,key:key("layer-a"),displayName:"Layer A",mediaType:"PNG",assetKey:"pinoria/world/ember/a.png"});
+    const granted=await service.grantWorld(context,actorId,studentId,world.id);
+    await service.setLayerUnlock(context,actorId,granted.id,a.id,true);
+    const refreshedScene=(await service.catalog()).worlds.find(item=>item.id===world.id)!.scenes[0]!;
+    const c=await service.createMediaLayer(context,refreshedScene.id,{expectedSceneVersion:refreshedScene.version,key:key("layer-c"),displayName:"Layer C",mediaType:"PNG",assetKey:"pinoria/world/ember/c.png"});
+    const detail=await service.instance(granted.id);
+    expect(detail.unlockedLayerIds).toContain(a.id);expect(detail.unlockedLayerIds).not.toContain(c.id);
+    expect(detail.world.scenes[0]!.layers.some(layer=>layer.id===c.id)).toBe(true);
+    expect(detail.character).toMatchObject({config:{hair:"pinoria/test/hair.png",face:"pinoria/test/face.png",outfit:"pinoria/test/outfit.png"},wardRender:{mode:"LAYERED",webmAssetKey:null}});
+    expect(detail.world.scenes[0]!.layers.filter(layer=>layer.kind==="CHARACTER")).toHaveLength(1);
+  });
+
+  it("revoke preserves state, reactivation returns INACTIVE, and Founder hard delete removes the instance",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now)),studentId=await learner("World Revoke Learner");
+    const world=await service.createWorld(context,actorId,{key:key("revoke-world"),displayName:"Revoke World",worldType:"SPECIAL"});
+    await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("revoke-scene"),displayName:"Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/revoke/base.png"});
+    const granted=await service.grantWorld(context,actorId,studentId,world.id);await service.setLive(context,actorId,granted.id);
+    const revoked=await service.revoke(context,actorId,granted.id);expect(revoked.status).toBe("REVOKED");expect(await service.liveForStudent(studentId)).toBeNull();
+    await expect(service.setLive(context,actorId,granted.id)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    const active=await service.reactivate(context,actorId,granted.id);expect(active.status).toBe("INACTIVE");
+    expect(await service.deleteInstance(context,granted.id)).toMatchObject({deleted:true});
+    await expect(service.instance(granted.id)).rejects.toMatchObject({code:"PLATFORM_NOT_FOUND"});
+  });
+
+  it("media PATCH preserves enabled state when enabled is omitted and rejects cross-World relock",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now)),studentId=await learner("World Guard Learner");
+    const worldA=await service.createWorld(context,actorId,{key:key("guard-a"),displayName:"Guard A",worldType:"CORE"});
+    const sceneA=await service.createScene(context,worldA.id,{expectedWorldVersion:worldA.version,key:key("guard-a-scene"),displayName:"A",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/guard/a-base.png"});
+    const layerA=await service.createMediaLayer(context,sceneA.id,{expectedSceneVersion:sceneA.version,key:key("guard-a-layer"),displayName:"A layer",mediaType:"PNG",assetKey:"pinoria/world/guard/a.png",enabled:false});
+    const patched=await service.updateLayer(context,layerA.id,{expectedVersion:layerA.version,positionX:2,positionY:3,scale:1,zIndex:22});
+    expect(patched.enabled).toBe(false);
+    const instanceA=await service.grantWorld(context,actorId,studentId,worldA.id);
+    const worldB=await service.createWorld(context,actorId,{key:key("guard-b"),displayName:"Guard B",worldType:"CORE"});
+    const sceneB=await service.createScene(context,worldB.id,{expectedWorldVersion:worldB.version,key:key("guard-b-scene"),displayName:"B",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/guard/b-base.png"});
+    const layerB=await service.createMediaLayer(context,sceneB.id,{expectedSceneVersion:sceneB.version,key:key("guard-b-layer"),displayName:"B layer",mediaType:"PNG",assetKey:"pinoria/world/guard/b.png"});
+    await expect(service.setLayerUnlock(context,actorId,instanceA.id,layerB.id,false)).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+  });
+
+  it("Founder Scene delete cascades its required Character layer without weakening direct Character delete guard",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now));
+    const world=await service.createWorld(context,actorId,{key:key("scene-delete"),displayName:"Scene Delete",worldType:"SPECIAL"});
+    const scene=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("scene-delete-one"),displayName:"Delete Me",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/delete-scene/base.png"});
+    const character=scene.layers.find(layer=>layer.kind==="CHARACTER")!;
+    await expect(service.deleteLayer(context,character.id)).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+    expect(await service.deleteScene(context,scene.id)).toMatchObject({deleted:true});
+    expect(await db.prepare(`SELECT COUNT(*) count FROM pinoria_world_scene_layers WHERE id=?`).bind(character.id).first<{count:number}>()).toMatchObject({count:0});
+  });
+
+  it("Founder force-delete can remove a referenced World while normal delete fails closed",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now)),studentId=await learner("World Delete Learner");
+    const world=await service.createWorld(context,actorId,{key:key("delete-world"),displayName:"Delete World",worldType:"OTHER"});
+    const scene=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("delete-scene"),displayName:"Delete Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/delete/base.png"});
+    await service.grantWorld(context,actorId,studentId,world.id);
+    await expect(service.deleteWorld(context,world.id,false)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    expect(await service.deleteWorld(context,world.id,true)).toMatchObject({deleted:true,force:true});
+    expect(await db.prepare(`SELECT COUNT(*) count FROM pinoria_world_scenes WHERE id=?`).bind(scene.id).first<{count:number}>()).toMatchObject({count:0});
+  });
+});
