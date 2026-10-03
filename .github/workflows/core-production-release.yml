@@ -509,7 +509,7 @@ jobs:
               <<<"$predecessor_release_comments")"
             [ "$(jq 'length' <<<"$predecessor_pass_matches")" -eq 1 ] \
               || fail "Prior governed Core production release has no unique exact-SHA PASS receipt."
-            predecessor_pass_body="$(jq -r '.[0] | gsub("\\n"; "\n")' <<<"$predecessor_pass_matches")"
+            predecessor_pass_body="$(jq -r '.[0] | gsub("\\\\n"; "\\n") | gsub("\\n"; "\n")' <<<"$predecessor_pass_matches")"
             predecessor_run_id="$(sed -nE 's/^- Workflow run:[[:space:]]*([1-9][0-9]*)$/\1/p' <<<"$predecessor_pass_body" | head -1)"
             [ -n "$predecessor_run_id" ] \
               || fail "Prior governed Core production PASS receipt has no valid workflow run identity."
