@@ -8,7 +8,7 @@ import {
 } from './prod-migration-0088.mjs';
 
 const files=fs.readdirSync(new URL('../migrations/',import.meta.url));
-const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93);
+const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93),e102=canonicalLedgerPrefix(files,102);
 
 test('canonical 0088 file and isolated set are exact',()=>{
   assert.deepEqual(validateCanonicalTargetSet(files),[TARGET_FILENAME]);
@@ -23,6 +23,8 @@ test('production ledger accepts exact 0087 baseline and exact 0088/0089/0090/009
   assert.deepEqual(classifyProductionLedger(e91,files),{state:'ALREADY_COMPLETE',head:'0091'});
   assert.deepEqual(classifyProductionLedger(e92,files),{state:'ALREADY_COMPLETE',head:'0092'});
   assert.deepEqual(classifyProductionLedger(e93,files),{state:'ALREADY_COMPLETE',head:'0093'});
+  assert.deepEqual(classifyProductionLedger(e102,files),{state:'ALREADY_COMPLETE',head:'0102'});
+  assert.throws(()=>classifyProductionLedger(e102.map((row,index)=>index===87?{...row,name:'0088_drift.sql'}:row),files),/not an exact canonical prefix/);
   assert.throws(()=>classifyProductionLedger(e93.map((row,index)=>index===92?{...row,name:'0093_drift.sql'}:row),files),/not exact canonical/);
   assert.deepEqual(verifyPostflight(e88,files),{state:'PASS',head:'0088'});
   assert.throws(()=>classifyProductionLedger(e87.slice(0,-1),files),/not exact canonical/);
