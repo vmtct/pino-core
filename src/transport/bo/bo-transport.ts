@@ -19,6 +19,7 @@ import { dispatchPinoriaEffectCatalogTransport } from "./pinoria-effect-catalog-
 import { dispatchPinoriaWardCatalogTransport } from "./pinoria-ward-catalog-transport";
 import { dispatchPinoriaWardSetTransport } from "./pinoria-ward-set-transport";
 import { dispatchPinoriaOnboardingTransport } from "./pinoria-onboarding-transport";
+import { dispatchPinoriaPersonalWardTransport } from "./pinoria-personal-ward-transport";
 import { dispatchPinoriaWardLearnerTransport } from "./pinoria-ward-learner-transport";
 import { dispatchPinoriaWorldTransport } from "./pinoria-world-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
@@ -138,6 +139,8 @@ async function executeBoWithPrincipal(
     if(wardSet)return{status:wardSet.status,body:wardSet.body,requestId:context.requestId};
     const pinoriaOnboarding=await dispatchPinoriaOnboardingTransport(env,actorContext,access,principal,request);
     if(pinoriaOnboarding)return{status:pinoriaOnboarding.status,body:pinoriaOnboarding.body,requestId:context.requestId};
+    const personalWard=await dispatchPinoriaPersonalWardTransport(env,actorContext,access,principal,request);
+    if(personalWard)return{status:personalWard.status,body:personalWard.body,requestId:context.requestId};
     const wardLearner=await dispatchPinoriaWardLearnerTransport(env,actorContext,access,principal,request);
     if(wardLearner)return{status:wardLearner.status,body:wardLearner.body,requestId:context.requestId};
     const pinoriaWorld=await dispatchPinoriaWorldTransport(env,actorContext,access,principal,request);
