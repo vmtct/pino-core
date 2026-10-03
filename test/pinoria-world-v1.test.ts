@@ -56,6 +56,25 @@ describe("Pinoria World V1 foundation",()=>{
     expect((await service.instance(first.id)).unlockedLayerIds).toContain(layer.id);
   });
 
+  it("fails closed when instance lifecycle changes before a protected command batch",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now)),studentId=await learner("World Lifecycle Race Learner");
+    const world=await service.createWorld(context,actorId,{key:key("race-world"),displayName:"Race World",worldType:"CORE"});
+    const scene=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("race-scene"),displayName:"Race Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/race/base.png"});
+    const granted=await service.grantWorld(context,actorId,studentId,world.id);
+    const token=createCanonicalId<"pinoria_world_write_token">();
+    await db.prepare(`UPDATE pinoria_world_instances SET status='REVOKED',revoked_at=?,version=version+1 WHERE id=?`).bind(now,granted.id).run();
+    await expect(db.batch([
+      db.prepare(`INSERT INTO pinoria_world_write_assertions(write_token,subject_kind,subject_id,expected_version) VALUES(?,?,?,?)`).bind(token,"INSTANCE_ACTIVE",granted.id,granted.version),
+      db.prepare(`UPDATE pinoria_world_instance_scene_states SET accessible=1 WHERE world_instance_id=? AND scene_id=?`).bind(granted.id,scene.id),
+      db.prepare(`DELETE FROM pinoria_world_write_assertions WHERE write_token=?`).bind(token),
+    ])).rejects.toThrow(/PINORIA_WORLD_STALE/);
+    expect(await db.prepare(`SELECT accessible FROM pinoria_world_instance_scene_states WHERE world_instance_id=? AND scene_id=?`).bind(granted.id,scene.id).first<{accessible:number}>()).toMatchObject({accessible:0});
+    const auditsBefore=Number((await db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE subject_id=? AND action='PINORIA_WORLD_INSTANCE_SET_LIVE'`).bind(granted.id).first<{count:number}>())?.count??0);
+    await expect(service.setLive(context,actorId,granted.id)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    const auditsAfter=Number((await db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE subject_id=? AND action='PINORIA_WORLD_INSTANCE_SET_LIVE'`).bind(granted.id).first<{count:number}>())?.count??0);
+    expect(auditsAfter).toBe(auditsBefore);
+  });
+
   it("definition evolution exposes new media as locked while preserving old instance state and current Character projection",async()=>{
     const service=new PinoriaWorldService(db,()=>new Date(now)),studentId=await learner("World Evolution Learner");
     const world=await service.createWorld(context,actorId,{key:key("ember"),displayName:"Ember Valley",worldType:"CORE"});

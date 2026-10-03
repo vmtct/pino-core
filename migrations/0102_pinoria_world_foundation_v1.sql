@@ -90,7 +90,7 @@ BEGIN SELECT RAISE(ABORT,'PINORIA_WORLD_CHARACTER_LAYER_REQUIRED'); END;
 
 CREATE TABLE pinoria_world_write_assertions (
   write_token TEXT PRIMARY KEY NOT NULL CHECK(length(write_token)=36),
-  subject_kind TEXT NOT NULL CHECK(subject_kind IN ('WORLD','SCENE','LAYER','WORLD_DELETE','SCENE_DELETE','LAYER_DELETE')),
+  subject_kind TEXT NOT NULL CHECK(subject_kind IN ('WORLD','SCENE','LAYER','WORLD_DELETE','SCENE_DELETE','LAYER_DELETE','INSTANCE_ACTIVE','INSTANCE_REVOKE','INSTANCE_REACTIVATE')),
   subject_id TEXT NOT NULL,
   expected_version INTEGER NOT NULL CHECK(expected_version>0)
 );
@@ -102,6 +102,9 @@ WHEN (NEW.subject_kind='WORLD' AND NOT EXISTS(SELECT 1 FROM pinoria_worlds WHERE
   OR (NEW.subject_kind='WORLD_DELETE' AND NOT EXISTS(SELECT 1 FROM pinoria_worlds WHERE id=NEW.subject_id AND version=NEW.expected_version))
   OR (NEW.subject_kind='SCENE_DELETE' AND NOT EXISTS(SELECT 1 FROM pinoria_world_scenes WHERE id=NEW.subject_id AND version=NEW.expected_version))
   OR (NEW.subject_kind='LAYER_DELETE' AND NOT EXISTS(SELECT 1 FROM pinoria_world_scene_layers WHERE id=NEW.subject_id AND version=NEW.expected_version))
+  OR (NEW.subject_kind='INSTANCE_ACTIVE' AND NOT EXISTS(SELECT 1 FROM pinoria_world_instances WHERE id=NEW.subject_id AND version=NEW.expected_version AND status<>'REVOKED'))
+  OR (NEW.subject_kind='INSTANCE_REVOKE' AND NOT EXISTS(SELECT 1 FROM pinoria_world_instances WHERE id=NEW.subject_id AND version=NEW.expected_version AND status<>'REVOKED'))
+  OR (NEW.subject_kind='INSTANCE_REACTIVATE' AND NOT EXISTS(SELECT 1 FROM pinoria_world_instances WHERE id=NEW.subject_id AND version=NEW.expected_version AND status='REVOKED'))
 BEGIN SELECT RAISE(ABORT,'PINORIA_WORLD_STALE'); END;
 
 CREATE TABLE pinoria_world_instances (

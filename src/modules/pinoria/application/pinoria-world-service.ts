@@ -138,36 +138,39 @@ export class PinoriaWorldService {
   }
 
   async setLive(context:RequestContext,actorUserId:CanonicalId<"access_user">,id:CanonicalId<"pinoria_world_instance">) {
-    const target=await this.requireInstance(id);if(target.status==="REVOKED")conflict("Revoked WorldInstance must be reactivated before Set LIVE");const at=this.clock().toISOString();
+    const target=await this.requireInstance(id);if(target.status==="REVOKED")conflict("Revoked WorldInstance must be reactivated before Set LIVE");const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">(),[assertState,clearState]=this.instanceGuard("INSTANCE_ACTIVE",id,target.version,writeToken);
     await this.commit(context,"PINORIA_WORLD_INSTANCE_SET_LIVE","pinoria_world_instance",id,[
+      assertState,
       this.db.prepare(`UPDATE pinoria_world_instances SET status='INACTIVE',updated_at=?,version=version+1 WHERE student_profile_id=? AND status='LIVE' AND id<>?`).bind(at,target.studentProfileId,id),
-      this.db.prepare(`UPDATE pinoria_world_instances SET status='LIVE',revoked_at=NULL,updated_at=?,version=version+1 WHERE id=? AND student_profile_id=? AND status<>'REVOKED'`).bind(at,id,target.studentProfileId),
-    ],{studentProfileId:target.studentProfileId,actorUserId},at);
+      this.db.prepare(`UPDATE pinoria_world_instances SET status='LIVE',revoked_at=NULL,updated_at=?,version=version+1 WHERE id=? AND student_profile_id=? AND status<>'REVOKED' AND version=?`).bind(at,id,target.studentProfileId,target.version),
+      clearState,
+    ],{studentProfileId:target.studentProfileId,actorUserId,expectedVersion:target.version},at);
     return this.instance(id);
   }
 
   async revoke(context:RequestContext,actorUserId:CanonicalId<"access_user">,id:CanonicalId<"pinoria_world_instance">) {
-    const current=await this.requireInstance(id);if(current.status==="REVOKED")return this.instance(id);const at=this.clock().toISOString();
-    await this.commit(context,"PINORIA_WORLD_INSTANCE_REVOKED","pinoria_world_instance",id,[this.db.prepare(`UPDATE pinoria_world_instances SET status='REVOKED',revoked_at=?,updated_at=?,version=version+1 WHERE id=? AND status<>'REVOKED'`).bind(at,at,id)],{studentProfileId:current.studentProfileId,actorUserId},at);return this.instance(id);
+    const current=await this.requireInstance(id);if(current.status==="REVOKED")return this.instance(id);const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">(),[assertState,clearState]=this.instanceGuard("INSTANCE_REVOKE",id,current.version,writeToken);
+    await this.commit(context,"PINORIA_WORLD_INSTANCE_REVOKED","pinoria_world_instance",id,[assertState,this.db.prepare(`UPDATE pinoria_world_instances SET status='REVOKED',revoked_at=?,updated_at=?,version=version+1 WHERE id=? AND status<>'REVOKED' AND version=?`).bind(at,at,id,current.version),clearState],{studentProfileId:current.studentProfileId,actorUserId,expectedVersion:current.version},at);return this.instance(id);
   }
 
   async reactivate(context:RequestContext,actorUserId:CanonicalId<"access_user">,id:CanonicalId<"pinoria_world_instance">) {
-    const current=await this.requireInstance(id);if(current.status!=="REVOKED")return this.instance(id);const at=this.clock().toISOString();
-    await this.commit(context,"PINORIA_WORLD_INSTANCE_REACTIVATED","pinoria_world_instance",id,[this.db.prepare(`UPDATE pinoria_world_instances SET status='INACTIVE',revoked_at=NULL,updated_at=?,version=version+1 WHERE id=? AND status='REVOKED'`).bind(at,id)],{studentProfileId:current.studentProfileId,actorUserId},at);return this.instance(id);
+    const current=await this.requireInstance(id);if(current.status!=="REVOKED")return this.instance(id);const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">(),[assertState,clearState]=this.instanceGuard("INSTANCE_REACTIVATE",id,current.version,writeToken);
+    await this.commit(context,"PINORIA_WORLD_INSTANCE_REACTIVATED","pinoria_world_instance",id,[assertState,this.db.prepare(`UPDATE pinoria_world_instances SET status='INACTIVE',revoked_at=NULL,updated_at=?,version=version+1 WHERE id=? AND status='REVOKED' AND version=?`).bind(at,id,current.version),clearState],{studentProfileId:current.studentProfileId,actorUserId,expectedVersion:current.version},at);return this.instance(id);
   }
 
   async deleteInstance(context:RequestContext,id:CanonicalId<"pinoria_world_instance">) { const current=await this.requireInstance(id),at=this.clock().toISOString();await this.commit(context,"PINORIA_WORLD_INSTANCE_DELETED","pinoria_world_instance",id,[this.db.prepare(`DELETE FROM pinoria_world_instances WHERE id=?`).bind(id)],{studentProfileId:current.studentProfileId,worldId:current.worldId},at);return{id,deleted:true}; }
 
   async setSceneAccess(context:RequestContext,actorUserId:CanonicalId<"access_user">,id:CanonicalId<"pinoria_world_instance">,sceneId:CanonicalId<"pinoria_world_scene">,accessible:boolean) {
-    const instance=await this.requireInstance(id);if(instance.status==="REVOKED")conflict("Revoked WorldInstance cannot be configured");const at=this.clock().toISOString();
-    await this.commit(context,"PINORIA_WORLD_INSTANCE_SCENE_CONFIGURED","pinoria_world_instance",id,[this.db.prepare(`INSERT INTO pinoria_world_instance_scene_states(world_instance_id,scene_id,accessible,updated_by_user_id,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(world_instance_id,scene_id) DO UPDATE SET accessible=excluded.accessible,updated_by_user_id=excluded.updated_by_user_id,updated_at=excluded.updated_at`).bind(id,sceneId,accessible?1:0,actorUserId,at)],{sceneId,accessible},at);return this.instance(id);
+    const instance=await this.requireInstance(id);if(instance.status==="REVOKED")conflict("Revoked WorldInstance cannot be configured");const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">(),[assertState,clearState]=this.instanceGuard("INSTANCE_ACTIVE",id,instance.version,writeToken);
+    await this.commit(context,"PINORIA_WORLD_INSTANCE_SCENE_CONFIGURED","pinoria_world_instance",id,[assertState,this.db.prepare(`INSERT INTO pinoria_world_instance_scene_states(world_instance_id,scene_id,accessible,updated_by_user_id,updated_at) VALUES(?,?,?,?,?) ON CONFLICT(world_instance_id,scene_id) DO UPDATE SET accessible=excluded.accessible,updated_by_user_id=excluded.updated_by_user_id,updated_at=excluded.updated_at`).bind(id,sceneId,accessible?1:0,actorUserId,at),clearState],{sceneId,accessible,expectedInstanceVersion:instance.version},at);return this.instance(id);
   }
 
   async setLayerUnlock(context:RequestContext,actorUserId:CanonicalId<"access_user">,id:CanonicalId<"pinoria_world_instance">,layerId:CanonicalId<"pinoria_world_scene_layer">,unlocked:boolean) {
     const instance=await this.requireInstance(id);if(instance.status==="REVOKED")conflict("Revoked WorldInstance cannot be configured");const layer=await this.requireLayer(layerId);if(layer.layerKind!=="MEDIA")invalid("Character layer is always on and is not unlockable");
     const membership=await this.db.prepare(`SELECT 1 ok FROM pinoria_world_scenes WHERE id=? AND world_id=?`).bind(layer.sceneId,instance.worldId).first<{ok:number}>();if(!membership)invalid("Layer does not belong to this WorldInstance");const at=this.clock().toISOString();
+    const writeToken=createCanonicalId<"pinoria_world_write_token">(),[assertState,clearState]=this.instanceGuard("INSTANCE_ACTIVE",id,instance.version,writeToken);
     const write=unlocked?this.db.prepare(`INSERT OR IGNORE INTO pinoria_world_instance_layer_unlocks(world_instance_id,layer_id,unlocked_by_user_id,unlocked_at) VALUES(?,?,?,?)`).bind(id,layerId,actorUserId,at):this.db.prepare(`DELETE FROM pinoria_world_instance_layer_unlocks WHERE world_instance_id=? AND layer_id=?`).bind(id,layerId);
-    await this.commit(context,unlocked?"PINORIA_WORLD_LAYER_UNLOCKED":"PINORIA_WORLD_LAYER_RELOCKED","pinoria_world_instance",id,[write],{layerId,sceneId:layer.sceneId,unlocked},at);return this.instance(id);
+    await this.commit(context,unlocked?"PINORIA_WORLD_LAYER_UNLOCKED":"PINORIA_WORLD_LAYER_RELOCKED","pinoria_world_instance",id,[assertState,write,clearState],{layerId,sceneId:layer.sceneId,unlocked,expectedInstanceVersion:instance.version},at);return this.instance(id);
   }
 
   async instance(id:CanonicalId<"pinoria_world_instance">) { const row=await this.requireInstance(id);return this.projectInstance(row,true); }
@@ -207,6 +210,10 @@ export class PinoriaWorldService {
     this.db.prepare(`DELETE FROM pinoria_world_write_assertions WHERE write_token=?`).bind(writeToken),
   ];}
   private deleteGuard(subjectKind:"WORLD_DELETE"|"SCENE_DELETE"|"LAYER_DELETE",subjectId:string,expectedVersion:number,writeToken:string):[D1PreparedStatement,D1PreparedStatement]{return[
+    this.db.prepare(`INSERT INTO pinoria_world_write_assertions(write_token,subject_kind,subject_id,expected_version) VALUES(?,?,?,?)`).bind(writeToken,subjectKind,subjectId,expectedVersion),
+    this.db.prepare(`DELETE FROM pinoria_world_write_assertions WHERE write_token=?`).bind(writeToken),
+  ];}
+  private instanceGuard(subjectKind:"INSTANCE_ACTIVE"|"INSTANCE_REVOKE"|"INSTANCE_REACTIVATE",subjectId:string,expectedVersion:number,writeToken:string):[D1PreparedStatement,D1PreparedStatement]{return[
     this.db.prepare(`INSERT INTO pinoria_world_write_assertions(write_token,subject_kind,subject_id,expected_version) VALUES(?,?,?,?)`).bind(writeToken,subjectKind,subjectId,expectedVersion),
     this.db.prepare(`DELETE FROM pinoria_world_write_assertions WHERE write_token=?`).bind(writeToken),
   ];}
