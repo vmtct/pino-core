@@ -27,6 +27,7 @@ const MIGRATION_CLOSURES={
   'core-production-migration-0094.yml':['.github/workflows/core-production-migration-0094.yml','wrangler.jsonc','scripts/prod-migration-0094.mjs','scripts/prod-migration-0093.mjs','migrations/0094_pancake_external_identity_foundation.sql','migrations/0093_term_week_workforce_containment_guard.sql'],
   'core-production-migration-0099.yml':['.github/workflows/core-production-migration-0099.yml','wrangler.jsonc','scripts/prod-migration-0099.mjs','scripts/prod-migration-0094.mjs','scripts/prod-migration-0093.mjs','migrations/0099_pancake_conversation_deep_link.sql'],
   'core-production-migration-0100.yml':['.github/workflows/core-production-migration-0100.yml','wrangler.jsonc','scripts/prod-migration-0100.mjs','scripts/prod-migration-0099.mjs','scripts/prod-migration-0094.mjs','scripts/prod-migration-0093.mjs','migrations/0100_pancake_inbound_webhook_lead.sql','migrations/0099_pancake_conversation_deep_link.sql'],
+  'core-production-migration-0101.yml':['.github/workflows/core-production-migration-0101.yml','wrangler.jsonc','scripts/prod-migration-0101.mjs','scripts/prod-migration-0100.mjs','migrations/0101_lead_crm_detail_followup.sql'],
 };
 export function deriveMigrationClosurePaths({workflow}){
   const paths=MIGRATION_CLOSURES[workflow];

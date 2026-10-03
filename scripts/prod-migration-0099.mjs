@@ -30,7 +30,8 @@ export function canonicalLedger(files,{includeTarget=true}={}){
   if(targetIndexes.length!==1)throw new Error('Canonical 0099 migration drift: target count '+targetIndexes.length+'.');
   const targetIndex=targetIndexes[0];
   const later=names.slice(targetIndex+1);
-  if(later.length>1||(later.length===1&&later[0]!=='0100_pancake_inbound_webhook_lead.sql'))throw new Error('Canonical 0099 successor drift.');
+  const reviewedSuccessors=['0100_pancake_inbound_webhook_lead.sql','0101_lead_crm_detail_followup.sql'];
+  if(later.length>reviewedSuccessors.length||later.some((name,index)=>name!==reviewedSuccessors[index]))throw new Error('Canonical 0099 successor drift.');
   if(targetIndex<1||names[targetIndex-1]!==BASELINE_FILENAME)throw new Error('Canonical 0099 predecessor drift.');
   const selected=includeTarget?names.slice(0,targetIndex+1):names.slice(0,targetIndex);
   return selected.map((name,index)=>({id:index+1,name}));

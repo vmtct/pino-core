@@ -20,11 +20,11 @@ test('older production migration guards remain valid with later 0099 present',()
   }
 });
 
-test('0099 renewal remains exact-name and terminal fail closed',()=>{
+test('0099 renewal remains exact-name and successor fail closed',()=>{
   assert.deepEqual(validate99(files),[TARGET_FILENAME]);
   const drifted=files.map(name=>name===TARGET_FILENAME?'0099_drift.sql':name);
   assert.throws(()=>validate99(drifted),/0099|drift|target/i);
   assert.doesNotThrow(()=>validate99(files));
-  const withUnknownLater=[...files,'0101_unreviewed.sql'];
+  const withUnknownLater=[...files,'0102_unreviewed.sql'];
   assert.throws(()=>validate99(withUnknownLater),/successor|drift/i);
 });

@@ -31,9 +31,10 @@ export function canonicalLedger(files,{includeTarget=true}={}){
   const targetIndexes=names.map((name,index)=>name===TARGET_FILENAME?index:-1).filter(index=>index>=0);
   if(targetIndexes.length!==1)throw new Error('Canonical 0100 migration drift: target count '+targetIndexes.length+'.');
   const targetIndex=targetIndexes[0];
-  if(targetIndex!==names.length-1)throw new Error('Canonical 0100 migration must be terminal in sorted catalog.');
+  const later=names.slice(targetIndex+1);
+  if(later.length>1||(later.length===1&&later[0]!=='0101_lead_crm_detail_followup.sql'))throw new Error('Canonical 0100 successor drift.');
   if(targetIndex<1||names[targetIndex-1]!==BASELINE_FILENAME)throw new Error('Canonical 0100 predecessor drift.');
-  const selected=includeTarget?names:names.slice(0,targetIndex);
+  const selected=includeTarget?names.slice(0,targetIndex+1):names.slice(0,targetIndex);
   return selected.map((name,index)=>({id:index+1,name}));
 }
 export function validateCanonicalTargetSet(files){canonicalLedger(files,{includeTarget:true});return[TARGET_FILENAME];}
