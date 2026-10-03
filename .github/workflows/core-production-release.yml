@@ -46,7 +46,6 @@ jobs:
           set -euo pipefail
           AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
           echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
-          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || { echo "Production release authority is one-shot; re-authorize with a fresh issue." >&2; exit 1; }
           repo="$GITHUB_REPOSITORY"
 
           fail_request() {
@@ -60,6 +59,17 @@ jobs:
           [ "$(jq -r '.title' <<<"$issue_json")" = "[GPT] Core production release" ] || fail_request "Release issue title changed."
           [ "$(jq -r '.state' <<<"$issue_json")" = "open" ] || fail_request "Release issue is not open."
           issue_body="$(jq -r '.body // ""' <<<"$issue_json")"
+          live_auth_hash="$(printf '%s' "$issue_body" | sha256sum | cut -d' ' -f1)"
+          [ "$live_auth_hash" = "$AUTH_BODY_HASH" ] || fail_request "Release authorization body changed after the original workflow event."
+          [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || fail_request "Workflow attempt identity is invalid."
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
+            retry_comments="$(gh api --paginate "/repos/${repo}/issues/${ISSUE_NUMBER}/comments?per_page=100" --jq '.[]' | jq -s '.')" \
+              || fail_request "Cannot inspect prior release-attempt receipts."
+            jq -e --arg run "$GITHUB_RUN_ID" '[ .[] | select(.user.login=="github-actions[bot]") | .body // "" | select(startswith("PINO_CORE_PRODUCTION_RELEASE: **RECOVERY_ARMED**") and contains("Workflow run: "+$run)) ] | length == 0' <<<"$retry_comments" >/dev/null \
+              || fail_request "Same-authority retry is pre-promotion only; a prior attempt crossed the Production mutation boundary."
+            jq -e --arg run "$GITHUB_RUN_ID" '[ .[] | select(.user.login=="github-actions[bot]") | .body // "" | select(startswith("CORE_PRODUCTION_RELEASE: **PASS**") and contains("Workflow run: "+$run)) ] | length == 0' <<<"$retry_comments" >/dev/null \
+              || fail_request "This release authority already has a terminal PASS."
+          fi
           [ "$(grep -Ec '^CORE_SHA:[[:space:]]*' <<<"$issue_body")" -eq 1 ] || fail_request "Issue body must contain exactly one CORE_SHA line."
           mapfile -t sha_lines < <(printf '%s\n' "$issue_body" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
           [ "${#sha_lines[@]}" -eq 1 ] || fail_request "Issue body must contain exactly one `CORE_SHA: <40-hex-sha>` line."
@@ -94,6 +104,13 @@ jobs:
           latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$ci")"
           jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null \
             || fail_request "Newest same-SHA CI attempt is not terminal success."
+          latest_ci_id="$(jq -r '.id // empty' <<<"$latest_ci")"
+          [[ "$latest_ci_id" =~ ^[1-9][0-9]*$ ]] || fail_request "Newest same-SHA CI run identity is invalid."
+          ci_jobs="$(gh api "/repos/${repo}/actions/runs/${latest_ci_id}/jobs?filter=latest&per_page=100")" \
+            || fail_request "Cannot inspect newest same-SHA CI jobs."
+          jq -e '[.jobs[] | select(.name=="validate" and .status=="completed" and .conclusion=="success")] | length == 1' <<<"$ci_jobs" >/dev/null \
+            || fail_request "Newest same-SHA CI does not have one terminal-success validate job."
+          echo "CORE_CI_RUN_ID=$latest_ci_id" >> "$GITHUB_ENV"
 
           [ "$(grep -Ec '^RELEASE_READINESS_EVIDENCE_HASH:[[:space:]]*[0-9a-f]{64}[[:space:]]*$' <<<"$issue_body")" -eq 1 ] \
             || fail_request "Issue body must contain exactly one RELEASE_READINESS_EVIDENCE_HASH: <64-hex-hash> line."
@@ -224,16 +241,13 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Re-run locked local validation
+      - name: Install exact release tooling
         shell: bash
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$CORE_SHA"
           test -z "$(git status --porcelain)"
           npm ci
-          npm run types
-          npm run migrate:local
-          npm run verify
 
       - name: Verify production runtime contract
         shell: bash
@@ -519,30 +533,50 @@ jobs:
             [ "$predecessor_message" = "Core production $predecessor_sha" ] \
               || fail "Current 100% serving Core predecessor marker is not the exact governed predecessor SHA."
           fi
-          upload_output="$RUNNER_TEMP/version-upload.ndjson"
-          rm -f "$upload_output"
-          WRANGLER_OUTPUT_FILE_PATH="$upload_output" \
-            npx wrangler versions upload --env production --tag "$VERSION_TAG" --message "Core production ${CORE_SHA}" >/dev/null \
-            || fail "Wrangler version upload failed before serving traffic changed."
-
-          version_id="$(jq -r 'select(.type == "version-upload") | .version_id // empty' "$upload_output" | tail -1)"
-          [ -n "$version_id" ] || fail "Version upload succeeded but no structured version ID was returned."
-
-          versions_json="$(npx wrangler versions list --env production --json)" \
-            || fail "Cannot list uploaded Core versions through Wrangler."
-          post_version_ids="$(jq -r '.[].id // empty' <<<"$versions_json" | sort -u)"
-          added_versions="$(comm -13 <(printf '%s\n' "$pre_version_ids") <(printf '%s\n' "$post_version_ids"))"
-          removed_versions="$(comm -23 <(printf '%s\n' "$pre_version_ids") <(printf '%s\n' "$post_version_ids"))"
-          [ "$(printf '%s\n' "$added_versions" | sed '/^$/d' | wc -l)" -eq 1 ] && [ "$added_versions" = "$version_id" ] \
-            || fail "Core version inventory observed an out-of-band writer during candidate upload."
-          removed_count="$(printf '%s\n' "$removed_versions" | sed '/^$/d' | wc -l)"
-          if [ "$pre_version_count" -lt 10 ]; then
-            [ "$removed_count" -eq 0 ] || fail "Core version inventory unexpectedly lost a predecessor during upload."
-          else
-            [ "$removed_count" -le 1 ] || fail "Core version inventory changed by more than the canonical rolling-window eviction."
+          version_id=""
+          versions_json=""
+          if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
+            retry_candidate_matches="$(jq -c --arg tag "$VERSION_TAG" --arg message "Core production ${CORE_SHA}" '[.[] | select((.annotations["workers/tag"] // "") == $tag and (.annotations["workers/message"] // "") == $message)]' <<<"$pre_versions_json")"
+            retry_candidate_count="$(jq 'length' <<<"$retry_candidate_matches")"
+            [ "$retry_candidate_count" -le 1 ] \
+              || fail "Same-authority retry found multiple exact candidate versions; reconcile version inventory before retry."
+            if [ "$retry_candidate_count" -eq 1 ]; then
+              version_id="$(jq -r '.[0].id // empty' <<<"$retry_candidate_matches")"
+              [ -n "$version_id" ] || fail "Reusable exact candidate version has no immutable version ID."
+              [ "$version_id" != "$old_version" ] || fail "Retry candidate is already serving; same-authority pre-promotion retry is no longer valid."
+              [ "$(jq -r 'sort_by(.number) | last | .id // empty' <<<"$pre_versions_json")" = "$version_id" ] \
+                || fail "Reusable exact candidate is not the unique latest Core version before retry."
+              versions_json="$pre_versions_json"
+              echo "Reusing exact candidate version ${version_id} from a prior pre-promotion attempt."
+            fi
           fi
-          [ "$(jq -r 'sort_by(.number) | last | .id // empty' <<<"$versions_json")" = "$version_id" ] \
-            || fail "Uploaded Core candidate is not the unique latest version after upload."
+
+          if [ -z "$version_id" ]; then
+            upload_output="$RUNNER_TEMP/version-upload.ndjson"
+            rm -f "$upload_output"
+            WRANGLER_OUTPUT_FILE_PATH="$upload_output" \
+              npx wrangler versions upload --env production --tag "$VERSION_TAG" --message "Core production ${CORE_SHA}" >/dev/null \
+              || fail "Wrangler version upload failed before serving traffic changed."
+
+            version_id="$(jq -r 'select(.type == "version-upload") | .version_id // empty' "$upload_output" | tail -1)"
+            [ -n "$version_id" ] || fail "Version upload succeeded but no structured version ID was returned."
+
+            versions_json="$(npx wrangler versions list --env production --json)" \
+              || fail "Cannot list uploaded Core versions through Wrangler."
+            post_version_ids="$(jq -r '.[].id // empty' <<<"$versions_json" | sort -u)"
+            added_versions="$(comm -13 <(printf '%s\n' "$pre_version_ids") <(printf '%s\n' "$post_version_ids"))"
+            removed_versions="$(comm -23 <(printf '%s\n' "$pre_version_ids") <(printf '%s\n' "$post_version_ids"))"
+            [ "$(printf '%s\n' "$added_versions" | sed '/^$/d' | wc -l)" -eq 1 ] && [ "$added_versions" = "$version_id" ] \
+              || fail "Core version inventory observed an out-of-band writer during candidate upload."
+            removed_count="$(printf '%s\n' "$removed_versions" | sed '/^$/d' | wc -l)"
+            if [ "$pre_version_count" -lt 10 ]; then
+              [ "$removed_count" -eq 0 ] || fail "Core version inventory unexpectedly lost a predecessor during upload."
+            else
+              [ "$removed_count" -le 1 ] || fail "Core version inventory changed by more than the canonical rolling-window eviction."
+            fi
+            [ "$(jq -r 'sort_by(.number) | last | .id // empty' <<<"$versions_json")" = "$version_id" ] \
+              || fail "Uploaded Core candidate is not the unique latest version after upload."
+          fi
           jq -e --arg id "$version_id" --arg t "$VERSION_TAG" \
             '.[] | select(.id == $id) | .annotations["workers/tag"] == $t' <<<"$versions_json" >/dev/null \
             || fail "Uploaded version tag does not match the approved main SHA."
