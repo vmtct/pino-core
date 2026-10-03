@@ -23,9 +23,13 @@ export async function dispatchPinoriaWorldTransport(env:Env,context:RequestConte
     if(!(body.bytes instanceof ArrayBuffer)||body.bytes.byteLength<1||body.bytes.byteLength>25*1024*1024)invalid("World media must be between 1 byte and 25 MB");
     const mimeType=string(body.mimeType);if(!["image/png","video/webm"].includes(mimeType))invalid("World media must be PNG or WEBM");
     validateWorldMediaBytes(body.bytes,mimeType);
-    const extension=mimeType==="video/webm"?"webm":"png",keyHash=await sha256(request.idempotencyKey??context.requestId),objectKey=`pinoria/world/uploads/${keyHash}.${extension}`;
-    const stored=await new R2MediaStorage(env.MEDIA).put({objectKey,body:body.bytes,mimeType,customMetadata:{source:"PNR-WORLD/V1",fileName:string(body.fileName)}});
-    return created({objectKey:stored.objectKey,byteSize:stored.byteSize,uploadedAt:stored.uploadedAt.toISOString(),mediaType:mimeType==="video/webm"?"WEBM":"PNG"});
+    const replayKey=request.idempotencyKey?.trim();if(!replayKey)invalid("World media idempotency key is required");
+    const fileName=string(body.fileName),extension=mimeType==="video/webm"?"webm":"png",keyHash=await sha256(replayKey),contentSha256=await sha256Bytes(body.bytes),requestFingerprint=await sha256(`${principal.userId}\n${mimeType}\n${fileName}\n${contentSha256}`),objectKey=`pinoria/world/uploads/${keyHash}.${extension}`,storage=new R2MediaStorage(env.MEDIA);
+    const metadata={source:"PNR-WORLD/V1",fileName,idempotencyKeyHash:keyHash,requestFingerprint,contentSha256,actorUserId:principal.userId};
+    const prior=await storage.head(objectKey);if(prior)return mediaReplay(prior,requestFingerprint,mimeType,body.bytes.byteLength);
+    try{const stored=await storage.putIfAbsent({objectKey,body:body.bytes,mimeType,customMetadata:metadata});if(stored)return created(mediaResult(stored,mimeType));}
+    catch(error){const raced=await storage.head(objectKey);if(!raced)throw error;return mediaReplay(raced,requestFingerprint,mimeType,body.bytes.byteLength);}
+    const raced=await storage.head(objectKey);if(!raced)throw new Error("World media conditional write returned no object");return mediaReplay(raced,requestFingerprint,mimeType,body.bytes.byteLength);
   }
   if(path==="pinoria/worlds"&&method==="GET"){await authorize(access,principal,"pinoria.world.view");return ok(await service.catalog());}
   if(path==="pinoria/worlds"&&method==="POST"){
@@ -129,5 +133,10 @@ function id<T extends string>(value:unknown):CanonicalId<T>{try{return parseCano
 function ok(data:unknown):Result{return{status:200,body:{data}};}
 function created(data:unknown):Result{return{status:201,body:{data}};}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
+function replayConflict():never{throw new DomainError({code:ErrorCode.Conflict,message:"World media idempotency key was reused with a different payload",category:"conflict",httpStatus:409});}
+function mediaResult(stored:{objectKey:string;byteSize:number;uploadedAt:Date},mimeType:string){return{objectKey:stored.objectKey,byteSize:stored.byteSize,uploadedAt:stored.uploadedAt.toISOString(),mediaType:mimeType==="video/webm"?"WEBM":"PNG"};}
+function mediaReplay(stored:{objectKey:string;byteSize:number;uploadedAt:Date;mimeType:string|null;customMetadata:Readonly<Record<string,string>>},fingerprint:string,mimeType:string,byteSize:number):Result{if(stored.customMetadata.requestFingerprint!==fingerprint||stored.mimeType!==mimeType||stored.byteSize!==byteSize)replayConflict();return created(mediaResult(stored,mimeType));}
 
-async function sha256(value:string){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");}
+async function sha256(value:string){const digest=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));return hex(digest);}
+async function sha256Bytes(value:ArrayBuffer){return hex(await crypto.subtle.digest("SHA-256",value));}
+function hex(value:ArrayBuffer){return Array.from(new Uint8Array(value),byte=>byte.toString(16).padStart(2,"0")).join("");}

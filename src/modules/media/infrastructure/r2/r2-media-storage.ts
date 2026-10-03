@@ -17,6 +17,16 @@ export class R2MediaStorage implements MediaStorage {
     return toStoredMediaObject(stored);
   }
 
+  async putIfAbsent(input: PutMediaObject): Promise<StoredMediaObject | null> {
+    assertObjectKey(input.objectKey);
+    const stored = await this.bucket.put(input.objectKey, input.body, {
+      httpMetadata: { contentType: input.mimeType, ...(input.cacheControl ? { cacheControl: input.cacheControl } : {}) },
+      ...(input.customMetadata ? { customMetadata: { ...input.customMetadata } } : {}),
+      onlyIf: { etagDoesNotMatch: "*" },
+    });
+    return stored ? toStoredMediaObject(stored) : null;
+  }
+
   async head(objectKey: string): Promise<StoredMediaObject | null> {
     assertObjectKey(objectKey);
     const stored = await this.bucket.head(objectKey);
