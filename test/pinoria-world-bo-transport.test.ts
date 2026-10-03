@@ -33,6 +33,12 @@ describe("Pinoria World BO transport ACL",()=>{
    expect(await executeBoAccessAsPrincipal(env,{method:"POST",path:"pinoria/worlds/media",idempotencyKey:"world-media-fake-webm",body:{fileName:"fake.webm",mimeType:"video/webm",bytes:new Uint8Array([0x1a,0x45,0xdf,0xa3,1,2,3,4,5,6,7,8]).buffer}},manager)).toMatchObject({status:400,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
    const reader=await principal("world-media-reader",["team.bo.access","pinoria.world.view"]);expect(await executeBoAccessAsPrincipal(env,{method:"POST",path:"pinoria/worlds/media",idempotencyKey:"world-media-core-2",body:{fileName:"base.png",mimeType:"image/png",bytes:new Uint8Array([1]).buffer}},reader)).toMatchObject({status:403});
  });
+ it("rejects Scene base references that are not validated World PNG uploads",async()=>{
+   const manager=await principal("world-scene-base-manager",["team.bo.access","pinoria.world.view","pinoria.world.manage"]);
+   const created=await executeBoAccessAsPrincipal(env,{method:"POST",path:"pinoria/worlds",body:{key:`base-world-${Date.now()}`,displayName:"Base World",descriptionText:"",worldType:"CORE",thumbnailAssetKey:null,metadata:{}}},manager);const world=(created.body as {data:{id:string;version:number}}).data;
+   const missing=`pinoria/world/uploads/${"a".repeat(64)}.png`;
+   expect(await executeBoAccessAsPrincipal(env,{method:"POST",path:`pinoria/worlds/${world.id}/scenes`,body:{expectedWorldVersion:world.version,key:"bad-base",displayName:"Bad Base",canvasWidth:1920,canvasHeight:1080,baseAssetKey:missing,metadata:{}}},manager)).toMatchObject({status:400,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
+ });
  it("separates definition manage from destructive delete and instance authority",async()=>{
    const manager=await principal("world-manager",["team.bo.access","pinoria.world.view","pinoria.world.manage"]);const created=await executeBoAccessAsPrincipal(env,{method:"POST",path:"pinoria/worlds",body:{key:`transport-${Date.now()}`,displayName:"Transport World",descriptionText:"",worldType:"CORE",thumbnailAssetKey:null,metadata:{}}},manager);expect(created.status).toBe(201);const world=(created.body as {data:{id:string;version:number}}).data;
    expect(await executeBoAccessAsPrincipal(env,{method:"DELETE",path:`pinoria/worlds/${world.id}`,body:{expectedVersion:world.version,force:false}},manager)).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});

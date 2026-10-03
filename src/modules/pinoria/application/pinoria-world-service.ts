@@ -63,7 +63,7 @@ export class PinoriaWorldService {
   }
 
   async createScene(context:RequestContext,worldId:CanonicalId<"pinoria_world">,input:CreateSceneInput) {
-    positiveVersion(input.expectedWorldVersion);validateKey(input.key);validateName(input.displayName);validateAsset(input.baseAssetKey);canvas(input.canvasWidth,input.canvasHeight);json(input.metadata??{});
+    positiveVersion(input.expectedWorldVersion);validateKey(input.key);validateName(input.displayName);validateSceneBaseAsset(input.baseAssetKey);canvas(input.canvasWidth,input.canvasHeight);json(input.metadata??{});
     const world=await this.requireWorld(worldId);if(world.status==="ARCHIVED")conflict("Archived World cannot be edited");if(world.version!==input.expectedWorldVersion)stale();
     const at=this.clock().toISOString(),id=createCanonicalId<"pinoria_world_scene">(),characterId=id,writeToken=createCanonicalId<"pinoria_world_write_token">();
     const sortOrder=input.sortOrder??Number((await this.db.prepare(`SELECT COALESCE(MAX(sort_order),-1)+1 next FROM pinoria_world_scenes WHERE world_id=?`).bind(worldId).first<{next:number}>())?.next??0);
@@ -78,7 +78,7 @@ export class PinoriaWorldService {
   }
 
   async updateScene(context:RequestContext,id:CanonicalId<"pinoria_world_scene">,input:UpdateSceneInput) {
-    positiveVersion(input.expectedVersion);validateName(input.displayName);validateAsset(input.baseAssetKey);canvas(input.canvasWidth,input.canvasHeight);json(input.metadata);
+    positiveVersion(input.expectedVersion);validateName(input.displayName);validateSceneBaseAsset(input.baseAssetKey);canvas(input.canvasWidth,input.canvasHeight);json(input.metadata);
     const current=await this.requireScene(id);if(current.version!==input.expectedVersion)stale();const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">();
     await this.versioned(context,"PINORIA_WORLD_SCENE_UPDATED","pinoria_world_scene",id,input.expectedVersion,this.db.prepare(`UPDATE pinoria_world_scenes SET display_name=?,description_text=?,sort_order=?,status=?,canvas_width=?,canvas_height=?,base_asset_key=?,metadata_json=?,updated_at=?,last_write_token=?,version=version+1 WHERE id=? AND version=?`).bind(input.displayName.trim(),input.descriptionText.trim(),input.sortOrder,input.status,input.canvasWidth,input.canvasHeight,input.baseAssetKey,JSON.stringify(input.metadata),at,writeToken,id,input.expectedVersion),{status:input.status,sortOrder:input.sortOrder},at,writeToken);
     return this.scene(id);
@@ -232,7 +232,10 @@ function validateLabel(value:string){if(!value.trim()||value.trim().length>180)i
 function validateWorldType(value:string){if(!["CORE","SUMMER","SPECIAL","OTHER"].includes(value))invalid("World type is invalid");}
 function validateStatus(value:string){if(!["DRAFT","ACTIVE","ARCHIVED"].includes(value))invalid("World status is invalid");}
 function validateAsset(value:string|null){if(value!==null&&(!value.trim()||value.length>500))invalid("Asset key is invalid");}
-function validateMedia(type:string,asset:string,poster:string|null){if(!["PNG","WEBM"].includes(type)||!asset?.trim()||asset.length>500)invalid("Media layer is invalid");if(poster!==null&&(!poster.trim()||poster.length>500))invalid("Poster asset key is invalid");}
+function validateSceneBaseAsset(value:string){if(!WORLD_PNG_ASSET.test(value))invalid("Scene base asset must be a governed Pinoria World PNG");}
+function validateMedia(type:string,asset:string,poster:string|null){if(!["PNG","WEBM"].includes(type))invalid("Media layer is invalid");const expected=type==="PNG"?WORLD_PNG_ASSET:WORLD_WEBM_ASSET;if(!expected.test(asset))invalid("Media layer asset must be a governed Pinoria World asset matching its media type");if(poster!==null&&!WORLD_PNG_ASSET.test(poster))invalid("Poster asset must be a governed Pinoria World PNG");}
+const WORLD_PNG_ASSET=/^pinoria\/world\/uploads\/[0-9a-f]{64}\.png$/;
+const WORLD_WEBM_ASSET=/^pinoria\/world\/uploads\/[0-9a-f]{64}\.webm$/;
 function canvas(width:number,height:number){if(!Number.isInteger(width)||!Number.isInteger(height)||width<320||height<320||width>8192||height>8192)invalid("Scene canvas is invalid");}
 function placement(x:number,y:number,scale:number,z:number){if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(scale)||scale<=0||scale>10||!Number.isInteger(z)||z<-10000||z>10000)invalid("Layer placement is invalid");}
 function positiveVersion(value:number){if(!Number.isSafeInteger(value)||value<1)invalid("Expected version is invalid");}
