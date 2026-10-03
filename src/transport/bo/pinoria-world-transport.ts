@@ -22,6 +22,7 @@ export async function dispatchPinoriaWorldTransport(env:Env,context:RequestConte
     await authorize(access,principal,"pinoria.world.manage");
     if(!(body.bytes instanceof ArrayBuffer)||body.bytes.byteLength<1||body.bytes.byteLength>25*1024*1024)invalid("World media must be between 1 byte and 25 MB");
     const mimeType=string(body.mimeType);if(!["image/png","video/webm"].includes(mimeType))invalid("World media must be PNG or WEBM");
+    validateWorldMediaBytes(body.bytes,mimeType);
     const extension=mimeType==="video/webm"?"webm":"png",keyHash=await sha256(request.idempotencyKey??context.requestId),objectKey=`pinoria/world/uploads/${keyHash}.${extension}`;
     const stored=await new R2MediaStorage(env.MEDIA).put({objectKey,body:body.bytes,mimeType,customMetadata:{source:"PNR-WORLD/V1",fileName:string(body.fileName)}});
     return created({objectKey:stored.objectKey,byteSize:stored.byteSize,uploadedAt:stored.uploadedAt.toISOString(),mediaType:mimeType==="video/webm"?"WEBM":"PNG"});
@@ -116,6 +117,10 @@ function optionalNumber(value:unknown):number|undefined{return value===undefined
 function optionalInteger(value:unknown):number|undefined{return value===undefined?undefined:integer(value);}
 function boolean(value:unknown,fallback?:boolean):boolean{if(value===undefined&&fallback!==undefined)return fallback;if(typeof value!=="boolean")invalid("Boolean is required");return value;}
 function optionalBoolean(value:unknown):boolean|undefined{return value===undefined?undefined:boolean(value);}
+function validateWorldMediaBytes(buffer:ArrayBuffer,mimeType:string){const bytes=new Uint8Array(buffer);const valid=mimeType==="image/png"?isPng(bytes):isWebm(bytes);if(!valid)invalid(`World media bytes do not match ${mimeType}`);}
+function isPng(bytes:Uint8Array):boolean{const signature=[0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a];if(bytes.length<33||signature.some((value,index)=>bytes[index]!==value))return false;let offset=8,first=true;while(offset+12<=bytes.length){const length=readU32(bytes,offset);if(length>bytes.length-offset-12)return false;const type=String.fromCharCode(bytes[offset+4]!,bytes[offset+5]!,bytes[offset+6]!,bytes[offset+7]!);if(first){if(type!=="IHDR"||length!==13||readU32(bytes,offset+8)<1||readU32(bytes,offset+12)<1)return false;first=false;}if(type==="IEND")return length===0&&offset+12===bytes.length;offset+=12+length;}return false;}
+function isWebm(bytes:Uint8Array):boolean{if(bytes.length<12||bytes[0]!==0x1a||bytes[1]!==0x45||bytes[2]!==0xdf||bytes[3]!==0xa3)return false;const pattern=[0x42,0x82,0x84,0x77,0x65,0x62,0x6d],limit=Math.min(bytes.length,4096);outer:for(let i=4;i<=limit-pattern.length;i++){for(let j=0;j<pattern.length;j++)if(bytes[i+j]!==pattern[j])continue outer;return true;}return false;}
+function readU32(bytes:Uint8Array,offset:number):number{return (((bytes[offset]??0)*0x1000000)+((bytes[offset+1]??0)<<16)+((bytes[offset+2]??0)<<8)+(bytes[offset+3]??0))>>>0;}
 function worldType(value:unknown):PinoriaWorldType{const result=string(value);if(!["CORE","SUMMER","SPECIAL","OTHER"].includes(result))invalid("World type is invalid");return result as PinoriaWorldType;}
 function worldStatus(value:unknown):PinoriaWorldStatus{const result=string(value);if(!["DRAFT","ACTIVE","ARCHIVED"].includes(result))invalid("World status is invalid");return result as PinoriaWorldStatus;}
 function sceneStatus(value:unknown):"ACTIVE"|"DISABLED"{const result=string(value);if(result!=="ACTIVE"&&result!=="DISABLED")invalid("Scene status is invalid");return result;}
