@@ -14,12 +14,14 @@ CREATE TABLE pinoria_worlds (
   created_by_user_id TEXT NOT NULL REFERENCES access_users(id) ON DELETE RESTRICT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  last_write_token TEXT CHECK(last_write_token IS NULL OR length(last_write_token)=36),
   version INTEGER NOT NULL DEFAULT 1 CHECK(version>0)
 );
 
 CREATE TABLE pinoria_world_scenes (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),
   world_id TEXT NOT NULL REFERENCES pinoria_worlds(id) ON DELETE CASCADE,
+  character_layer_id TEXT NOT NULL CHECK(character_layer_id=id),
   scene_key TEXT NOT NULL CHECK(length(trim(scene_key)) BETWEEN 1 AND 100 AND scene_key=lower(scene_key)),
   display_name TEXT NOT NULL CHECK(length(trim(display_name)) BETWEEN 1 AND 140),
   description_text TEXT NOT NULL DEFAULT '' CHECK(length(description_text)<=2000),
@@ -31,9 +33,11 @@ CREATE TABLE pinoria_world_scenes (
   metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json)),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  last_write_token TEXT CHECK(last_write_token IS NULL OR length(last_write_token)=36),
   version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
   UNIQUE(world_id,scene_key),
-  UNIQUE(world_id,sort_order)
+  UNIQUE(world_id,sort_order),
+  FOREIGN KEY(character_layer_id) REFERENCES pinoria_world_scene_layers(id) DEFERRABLE INITIALLY DEFERRED
 );
 CREATE INDEX idx_pinoria_world_scenes_world ON pinoria_world_scenes(world_id,sort_order,id);
 
@@ -55,6 +59,7 @@ CREATE TABLE pinoria_world_scene_layers (
   metadata_json TEXT NOT NULL DEFAULT '{}' CHECK(json_valid(metadata_json)),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
+  last_write_token TEXT CHECK(last_write_token IS NULL OR length(last_write_token)=36),
   version INTEGER NOT NULL DEFAULT 1 CHECK(version>0),
   UNIQUE(scene_id,layer_key),
   CHECK(
@@ -70,12 +75,31 @@ CREATE INDEX idx_pinoria_world_scene_layers_order
 CREATE TRIGGER pinoria_world_character_layer_delete_guard
 BEFORE DELETE ON pinoria_world_scene_layers WHEN OLD.layer_kind='CHARACTER'
 BEGIN SELECT RAISE(ABORT,'PINORIA_WORLD_CHARACTER_LAYER_REQUIRED'); END;
+CREATE TRIGGER pinoria_world_character_layer_insert_guard
+BEFORE INSERT ON pinoria_world_scene_layers
+WHEN (NEW.layer_kind='CHARACTER' AND (NEW.id<>NEW.scene_id OR NEW.layer_key<>'character'))
+  OR (NEW.id=NEW.scene_id AND NEW.layer_kind<>'CHARACTER')
+BEGIN SELECT RAISE(ABORT,'PINORIA_WORLD_CHARACTER_LAYER_REQUIRED'); END;
 CREATE TRIGGER pinoria_world_character_layer_identity_guard
-BEFORE UPDATE OF layer_kind,media_type,asset_key,poster_asset_key,anchor,enabled ON pinoria_world_scene_layers
+BEFORE UPDATE OF id,scene_id,layer_key,layer_kind,media_type,asset_key,poster_asset_key,anchor,enabled ON pinoria_world_scene_layers
 WHEN OLD.layer_kind='CHARACTER' AND (
+  NEW.id<>OLD.id OR NEW.scene_id<>OLD.scene_id OR NEW.layer_key<>'character' OR
   NEW.layer_kind<>'CHARACTER' OR NEW.media_type IS NOT NULL OR NEW.asset_key IS NOT NULL OR NEW.poster_asset_key IS NOT NULL OR NEW.anchor<>'BOTTOM_CENTER' OR NEW.enabled<>1
 )
 BEGIN SELECT RAISE(ABORT,'PINORIA_WORLD_CHARACTER_LAYER_REQUIRED'); END;
+
+CREATE TABLE pinoria_world_write_assertions (
+  write_token TEXT PRIMARY KEY NOT NULL CHECK(length(write_token)=36),
+  subject_kind TEXT NOT NULL CHECK(subject_kind IN ('WORLD','SCENE','LAYER')),
+  subject_id TEXT NOT NULL,
+  expected_version INTEGER NOT NULL CHECK(expected_version>0)
+);
+CREATE TRIGGER pinoria_world_write_assertion_guard
+BEFORE INSERT ON pinoria_world_write_assertions
+WHEN (NEW.subject_kind='WORLD' AND NOT EXISTS(SELECT 1 FROM pinoria_worlds WHERE id=NEW.subject_id AND version=NEW.expected_version AND last_write_token=NEW.write_token))
+  OR (NEW.subject_kind='SCENE' AND NOT EXISTS(SELECT 1 FROM pinoria_world_scenes WHERE id=NEW.subject_id AND version=NEW.expected_version AND last_write_token=NEW.write_token))
+  OR (NEW.subject_kind='LAYER' AND NOT EXISTS(SELECT 1 FROM pinoria_world_scene_layers WHERE id=NEW.subject_id AND version=NEW.expected_version AND last_write_token=NEW.write_token))
+BEGIN SELECT RAISE(ABORT,'PINORIA_WORLD_STALE'); END;
 
 CREATE TABLE pinoria_world_instances (
   id TEXT PRIMARY KEY NOT NULL CHECK(length(id)=36 AND lower(id)=id AND substr(id,15,1)='7'),

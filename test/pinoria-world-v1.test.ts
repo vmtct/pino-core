@@ -114,4 +114,32 @@ describe("Pinoria World V1 foundation",()=>{
     expect(await service.deleteWorld(context,world.id,true)).toMatchObject({deleted:true,force:true});
     expect(await db.prepare(`SELECT COUNT(*) count FROM pinoria_world_scenes WHERE id=?`).bind(scene.id).first<{count:number}>()).toMatchObject({count:0});
   });
+
+  it("database rejects a Scene that does not materialize its required Character layer",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now));
+    const world=await service.createWorld(context,actorId,{key:key("character-floor"),displayName:"Character Floor",worldType:"SPECIAL"});
+    const sceneId=createCanonicalId<"pinoria_world_scene">();
+    await expect(db.prepare(`INSERT INTO pinoria_world_scenes(id,world_id,character_layer_id,scene_key,display_name,description_text,sort_order,status,canvas_width,canvas_height,base_asset_key,metadata_json,created_at,updated_at,version) VALUES(?,?,?,?,?,'',0,'ACTIVE',1920,1080,?,'{}',?,?,1)`).bind(sceneId,world.id,sceneId,key("orphan-scene"),"Orphan Scene","pinoria/world/orphan/base.png",now,now).run()).rejects.toThrow();
+    expect(await db.prepare(`SELECT COUNT(*) count FROM pinoria_world_scenes WHERE id=?`).bind(sceneId).first<{count:number}>()).toMatchObject({count:0});
+    const valid=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("valid-scene"),displayName:"Valid Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/valid/base.png"});
+    expect(valid.layers.filter(layer=>layer.kind==="CHARACTER")).toHaveLength(1);
+    expect(valid.layers.find(layer=>layer.kind==="CHARACTER")?.id).toBe(valid.id);
+  });
+
+  it("stale CAS assertion rolls back child writes and concurrent versioned commands have one winner",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now));
+    const world=await service.createWorld(context,actorId,{key:key("cas-world"),displayName:"CAS World",worldType:"CORE"});
+    const scene=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("cas-scene"),displayName:"CAS Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/cas/base.png"});
+    const results=await Promise.allSettled([
+      service.createMediaLayer(context,scene.id,{expectedSceneVersion:scene.version,key:key("cas-a"),displayName:"CAS A",mediaType:"PNG",assetKey:"pinoria/world/cas/a.png"}),
+      service.createMediaLayer(context,scene.id,{expectedSceneVersion:scene.version,key:key("cas-b"),displayName:"CAS B",mediaType:"PNG",assetKey:"pinoria/world/cas/b.png"}),
+    ]);
+    expect(results.filter(result=>result.status==="fulfilled")).toHaveLength(1);
+    expect(results.filter(result=>result.status==="rejected")).toHaveLength(1);
+    const mediaCount=await db.prepare(`SELECT COUNT(*) count FROM pinoria_world_scene_layers WHERE scene_id=? AND layer_kind='MEDIA'`).bind(scene.id).first<{count:number}>();
+    expect(mediaCount).toMatchObject({count:1});
+    const auditCount=await db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE action='PINORIA_WORLD_LAYER_CREATED' AND payload_json LIKE ?`).bind(`%${scene.id}%`).first<{count:number}>();
+    expect(auditCount).toMatchObject({count:1});
+  });
+
 });

@@ -2,12 +2,14 @@ import fs from "node:fs";import path from "node:path";
 export const BASELINE_FILENAME="0101_pinoria_starter_onboarding.sql";
 export const TARGET_FILENAME="0102_pinoria_world_foundation_v1.sql";
 export const EXPECTED_SCHEMA_OBJECTS=[
-["table","pinoria_worlds"],["table","pinoria_world_scenes"],["index","idx_pinoria_world_scenes_world"],["table","pinoria_world_scene_layers"],["index","idx_pinoria_world_scene_one_character"],["index","idx_pinoria_world_scene_layers_order"],["trigger","pinoria_world_character_layer_delete_guard"],["trigger","pinoria_world_character_layer_identity_guard"],["table","pinoria_world_instances"],["index","idx_pinoria_world_instance_one_live"],["index","idx_pinoria_world_instances_student"],["index","idx_pinoria_world_instances_world"],["table","pinoria_world_instance_scene_states"],["trigger","pinoria_world_instance_scene_membership_guard"],["trigger","pinoria_world_instance_scene_membership_update_guard"],["table","pinoria_world_instance_layer_unlocks"],["trigger","pinoria_world_instance_layer_membership_guard"]
+["table","pinoria_worlds"],["table","pinoria_world_scenes"],["index","idx_pinoria_world_scenes_world"],["table","pinoria_world_scene_layers"],["index","idx_pinoria_world_scene_one_character"],["index","idx_pinoria_world_scene_layers_order"],["trigger","pinoria_world_character_layer_delete_guard"],["trigger","pinoria_world_character_layer_insert_guard"],["trigger","pinoria_world_character_layer_identity_guard"],["table","pinoria_world_write_assertions"],["trigger","pinoria_world_write_assertion_guard"],["table","pinoria_world_instances"],["index","idx_pinoria_world_instance_one_live"],["index","idx_pinoria_world_instances_student"],["index","idx_pinoria_world_instances_world"],["table","pinoria_world_instance_scene_states"],["trigger","pinoria_world_instance_scene_membership_guard"],["trigger","pinoria_world_instance_scene_membership_update_guard"],["table","pinoria_world_instance_layer_unlocks"],["trigger","pinoria_world_instance_layer_membership_guard"]
 ];
 export const EXPECTED_SQL_FRAGMENTS={
 "idx_pinoria_world_scene_one_character":["where layer_kind='character'"],
 "idx_pinoria_world_instance_one_live":["where status='live'"],
 "pinoria_world_character_layer_delete_guard":["pinoria_world_character_layer_required"],
+"pinoria_world_character_layer_insert_guard":["new.id<>new.scene_id","pinoria_world_character_layer_required"],
+"pinoria_world_write_assertion_guard":["last_write_token=new.write_token","pinoria_world_stale"],
 "pinoria_world_instance_scene_membership_guard":["pinoria_world_scene_instance_mismatch"],
 "pinoria_world_instance_layer_membership_guard":["layer_kind='media'","pinoria_world_layer_instance_mismatch"]
 };
