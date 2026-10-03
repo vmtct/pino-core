@@ -167,6 +167,8 @@ jobs:
             jq -c --arg workflow "$workflow" '.authorities | map(select(.workflow==$workflow)) | if length==1 then .[0] else empty end' "$migration_bundle_file" > "$receipt_file"
             [ -s "$receipt_file" ] || fail_request "Missing unique migration authority receipt for ${workflow}."
             expected_workflow_id="$(jq -r '.workflowId' "$receipt_file")"
+            run_id="$(jq -r '.runId // empty' "$receipt_file")"
+            [[ "$run_id" =~ ^[1-9][0-9]*$ ]] || fail_request "Migration authority receipt run identity is invalid for ${workflow}."
             gh api "/repos/${repo}/actions/workflows/${workflow}" > "$workflow_file" \
               || fail_request "Cannot re-read canonical migration workflow ${workflow}."
             gh api "/repos/${repo}/actions/runs/${run_id}" > "$run_file" \
