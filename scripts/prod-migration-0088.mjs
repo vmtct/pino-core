@@ -62,22 +62,26 @@ function mismatch(applied,expected){
   for(let i=0;i<expected.length;i+=1)if(applied[i].id!==expected[i].id||applied[i].name!==expected[i].name)return `row ${i+1} is ${applied[i].id}:${applied[i].name}, expected ${expected[i].id}:${expected[i].name}`;
   return null;
 }
+function canonicalSupersedingLedger(applied,files){
+  const names=files.filter(v=>/^\d{4}_.+\.sql$/.test(v)).sort();
+  if(applied.length>names.length)return{drift:`row count ${applied.length} exceeds canonical ${names.length}`};
+  const expected=names.slice(0,applied.length).map((name,index)=>({id:index+1,name}));
+  return{drift:mismatch(applied,expected)};
+}
 export function classifyProductionLedger(applied,files){
-  const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93),e94=canonicalLedgerPrefix(files,94);
-  if(!mismatch(applied,e94))return{state:'ALREADY_COMPLETE',head:'0094'};
-  if(!mismatch(applied,e93))return{state:'ALREADY_COMPLETE',head:'0093'};
-  if(!mismatch(applied,e92))return{state:'ALREADY_COMPLETE',head:'0092'};
-  if(!mismatch(applied,e91))return{state:'ALREADY_COMPLETE',head:'0091'};
-  if(!mismatch(applied,e90))return{state:'ALREADY_COMPLETE',head:'0090'};
-  if(!mismatch(applied,e89))return{state:'ALREADY_COMPLETE',head:'0089'};
-  if(!mismatch(applied,e88))return{state:'ALREADY_COMPLETE',head:'0088'};
+  const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88);
   if(!mismatch(applied,e87))return{state:'READY',head:'0087'};
-  throw new Error(`Production migration ledger is not exact canonical 0001-0087 baseline or exact 0001-0088 completion (0087=${mismatch(applied,e87)}; 0088=${mismatch(applied,e88)}).`);
+  if(applied.length>=88){
+    const {drift}=canonicalSupersedingLedger(applied,files);
+    if(!drift&&applied[87]?.name===TARGET_FILENAME)return{state:'ALREADY_COMPLETE',head:String(applied.length).padStart(4,'0')};
+  }
+  throw new Error(`Production migration ledger is not exact canonical 0001-0087 baseline or a canonical superseding ledger containing exact 0088 (0087=${mismatch(applied,e87)}; 0088=${mismatch(applied,e88)}).`);
 }
 export function verifyPostflight(applied,files){
-  const e88=canonicalLedgerPrefix(files,88),drift=mismatch(applied,e88);
-  if(drift)throw new Error(`Postflight migration ledger is not exact canonical 0001-0088 (${drift}).`);
-  return{state:'PASS',head:'0088'};
+  if(applied.length<88)throw new Error(`Postflight migration ledger ends before 0088 (rows=${applied.length}).`);
+  const {drift}=canonicalSupersedingLedger(applied,files);
+  if(drift||applied[87]?.name!==TARGET_FILENAME)throw new Error(`Postflight migration ledger is not a canonical superseding ledger containing exact 0088 (${drift??'0088 target drift'}).`);
+  return{state:'PASS',head:String(applied.length).padStart(4,'0')};
 }
 export function verifySchemaObjects(payload){
   const keys=new Set(normalizeRows(payload).filter(r=>typeof r?.type==='string'&&typeof r?.name==='string').map(r=>`${r.type}:${r.name}`));
