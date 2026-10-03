@@ -77,6 +77,36 @@ export async function dispatchAcquisitionTransport(
     const limit = body.limit === undefined ? 50 : integer(body.limit, 1);
     return ok(await service.listIntents(status, limit));
   }
+  if (method === "GET" && path === "acquisition/crm/catalog") return ok(await service.crmCatalog());
+
+  const crmConfigMatch = /^acquisition\/intents\/([0-9a-f-]{36})\/crm$/.exec(path);
+  if (method === "POST" && crmConfigMatch) {
+    exactKeys(body, ["expectedVersion","interestArea","pathProgramId","productPlanId","preferredCenterId","ownerStaffMemberId","nextFollowUpAt","qualificationStatus","qualificationReason"]);
+    const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+    return ok(await service.configureCrm(context, id<"acquisition_intent">(crmConfigMatch[1]!), {
+      ...replay,
+      expectedVersion: integer(body.expectedVersion,1),
+      interestArea: requiredString(body.interestArea),
+      pathProgramId: optionalId<"path_program">(body.pathProgramId),
+      productPlanId: optionalId<"product_plan">(body.productPlanId),
+      preferredCenterId: optionalId<"center">(body.preferredCenterId),
+      ownerStaffMemberId: optionalId<"staff_member">(body.ownerStaffMemberId),
+      nextFollowUpAt: optionalString(body.nextFollowUpAt),
+      qualificationStatus: requiredString(body.qualificationStatus),
+      qualificationReason: optionalString(body.qualificationReason),
+    }));
+  }
+  const crmActivityMatch = /^acquisition\/intents\/([0-9a-f-]{36})\/activities$/.exec(path);
+  if (method === "POST" && crmActivityMatch) {
+    exactKeys(body,["kind","note","contactOutcome"]);
+    const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+    return created(await service.addCrmActivity(context,id<"acquisition_intent">(crmActivityMatch[1]!),{
+      ...replay,
+      kind: requiredString(body.kind),
+      note: optionalString(body.note),
+      contactOutcome: optionalString(body.contactOutcome),
+    }));
+  }
 
   const intentMatch = /^acquisition\/intents\/([0-9a-f-]{36})(?:\/(contacted|verify-contact|close))?$/.exec(path);
   if (intentMatch) {
@@ -84,7 +114,8 @@ export async function dispatchAcquisitionTransport(
     const action = intentMatch[2];
     if (method === "GET" && !action) {
       const intent = await service.getIntent(intentId);
-      return ok({ ...intent, pancakeConversations: await pancake.listForLead(intent.leadId) });
+      const [pancakeConversations, crmActivities] = await Promise.all([pancake.listForLead(intent.leadId), service.listCrmActivities(intentId)]);
+      return ok({ ...intent, pancakeConversations, crmActivities });
     }
     if (method === "POST" && action) {
       const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
@@ -129,6 +160,16 @@ function boolean(value: unknown, label: string): boolean {
   return value;
 }
 function id<T extends string>(value: string): CanonicalId<T> { return parseCanonicalId<T>(value); }
+function optionalId<T extends string>(value: unknown): CanonicalId<T> | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") invalid("Acquisition canonical id is invalid");
+  return parseCanonicalId<T>(value);
+}
+function optionalString(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") invalid("Acquisition optional string is invalid");
+  return value.trim() || null;
+}
 function intentStatus(value: unknown): AcquisitionIntentStatus {
   if (!["SUBMITTED", "CONTACTED", "CONTACT_VERIFIED", "CLOSED"].includes(String(value))) invalid("Acquisition status is invalid");
   return value as AcquisitionIntentStatus;

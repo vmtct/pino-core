@@ -5,7 +5,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
-assert.equal(migrationNames.at(-1), "0100_pancake_inbound_webhook_lead.sql");
+assert.equal(migrationNames.at(-1), "0101_lead_crm_detail_followup.sql");
 
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
@@ -22,6 +22,7 @@ verifySharedLearningSyllabusProfilesF1Upgrade();
 verifyPinoHouseSyllabusChildProfilesUpgrade();
 verifySharedLearningSyllabusProfilesF1MappedPathConflict();
 verifySharedAcquisitionLeadUpgrade();
+verifyLeadCrmDetailFollowupUpgrade();
 verifyWebCmsUpgrade();
 verifyStaffPinRotationUpgrade();
 verifyRitualPermissionRegistryReconcile();
@@ -37,7 +38,7 @@ verifyPopulatedParentAuthCompatibilityUpgrade();
 verifyPopulatedLearningOwnerUpgrade();
 verifyTermWeekWorkforceContainmentGuard();
 verifyStaffPasswordResetChallengeBoundary();
-console.log("Verified fresh canonical catalog through 0100 including Pancake conversation deep-link, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+console.log("Verified fresh canonical catalog through 0101 including Lead CRM Detail / Follow-up, Pancake inbound Lead, Pancake conversation deep-link, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
 
 
 
@@ -227,6 +228,26 @@ function verifySharedAcquisitionLeadUpgrade() {
   db.exec(requiredMigration("0068_shared_acquisition_lead.sql"));
   assert.equal(scalar(db, "SELECT count(*) FROM sqlite_master WHERE type='table'"), before + 2);
   assertAcquisitionLeadBoundary(db);
+  db.close();
+}
+
+function verifyLeadCrmDetailFollowupUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0100_pancake_inbound_webhook_lead.sql")) db.exec(requiredMigration(name));
+  const lead = "00000000-0000-7000-8000-000000010101";
+  const openStudioIntent = "00000000-0000-7000-8000-000000010102";
+  const programIntent = "00000000-0000-7000-8000-000000010103";
+  const at = "2026-10-01T00:00:00.000Z";
+  db.prepare("INSERT INTO acquisition_leads(id,contact_type,normalized_contact_value,status,created_at,updated_at,version) VALUES(?,'PHONE','0912345678','ACTIVE',?,?,1)").run(lead,at,at);
+  db.prepare("INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,child_age,provenance_json,status,created_at,updated_at,version) VALUES(?,?,'PINO_HOUSE','STAFF','OPEN_STUDIO',8,'{}','SUBMITTED',?,?,1)").run(openStudioIntent,lead,at,at);
+  db.prepare("INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,child_age,provenance_json,status,contacted_at,created_at,updated_at,version) VALUES(?,?,'TOPPI','STAFF','PROGRAM_INTEREST',9,'{}','CONTACTED',?,?,?,1)").run(programIntent,lead,at,at,at);
+  db.exec(requiredMigration("0101_lead_crm_detail_followup.sql"));
+  const rows = db.prepare("SELECT intent_id,interest_area,qualification_status,version FROM acquisition_intent_crm_profiles ORDER BY intent_id").all() as Array<{intent_id:string;interest_area:string;qualification_status:string;version:number}>;
+  assert.deepEqual(rows.map((row) => ({...row})), [
+    { intent_id: openStudioIntent, interest_area: "OPEN_STUDIO", qualification_status: "UNQUALIFIED", version: 1 },
+    { intent_id: programIntent, interest_area: "PROGRAM", qualification_status: "UNQUALIFIED", version: 1 },
+  ]);
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
   db.close();
 }
 

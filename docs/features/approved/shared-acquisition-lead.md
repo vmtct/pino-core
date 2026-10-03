@@ -123,3 +123,18 @@ A later additive PLT-LEAD slice builds on the external-identity foundation with 
 `PancakeConversation` binds one opaque `providerConversationId` to one external identity within a Channel and may retain the exact validated Pancake `providerDeepLink`. The URL path segment is routing metadata only and may rotate independently of `providerPageId`; the link must stay on `https://pancake.vn` and carry exactly one Pancake routing reference (`customer_id` as observed on current webhooks, or `c_id`; when `c_id` is present it must equal the stored opaque conversation reference). A later valid deep link may refresh routing without changing external identity, Lead binding, Channel identity, or Conversation identity.
 
 Pancake remains the message/conversation system of record. PINO stores no message body/history in this extension. BO Lead detail may expose bounded conversation metadata and a safe “Chat trên Pancake” action. Public Pancake webhook ingestion, automatic Lead creation from inbound traffic, Parent/Guardian/Student conversion, and message synchronization remain separate slices.
+
+
+## Lead CRM Detail / Interest & Follow-up extension
+
+The CRM extension keeps the canonical Lead/Intent ownership boundary intact. AcquisitionLead remains shared identity/history; commercial detail belongs to each AcquisitionIntent. The existing Intent lifecycle SUBMITTED | CONTACTED | CONTACT_VERIFIED | CLOSED remains authoritative and is not replaced by an alternate pipeline state machine.
+
+Each Intent owns exactly one versioned CRM profile. V1 records bounded interest area plus optional canonical references to an active Path, enabled Product Plan, active Center and active Workforce StaffMember owner. It also records one explicit next-follow-up timestamp and an explicit qualification state UNQUALIFIED | QUALIFIED | NOT_A_FIT; NOT_A_FIT requires a bounded reason. Qualification never silently closes an Intent or creates Parent, Student, Registration, Enrollment or Subscription state.
+
+Follow-up evidence is append-only. Authorized BO users may add a bounded manual NOTE or a canonical CONTACT_OUTCOME = CONNECTED | NO_ANSWER | CALL_BACK | NOT_INTERESTED | OTHER. Activity rows retain actor and creation provenance. Note content remains operational CRM data and is deliberately excluded from audit payloads; audit records only bounded mutation type/outcome metadata.
+
+Queue urgency is derived only from explicit Intent closure and nextFollowUpAt: CLOSED | UNPLANNED | UPCOMING | OVERDUE. V1 introduces no hidden SLA, sequence engine, automated messaging, AI scoring or campaign automation. Pancake remains the conversation system of record; existing Chat-on-Pancake deep links remain provider-owned and PLT-LEAD CRM stores no Pancake message body, snippet or attachment.
+
+CRM configuration and activity commands require the existing acquisition.lead.manage BO permission, authenticated user actor, idempotency evidence and CAS/version protection. Catalog reads expose only active/enabled canonical owner, Path, Center and Product Plan options. Manual phone Leads and Pancake external-identity Leads converge on this same Intent-level CRM model; no phone is fabricated for external-identity Leads.
+
+Identity merge/household resolution and Lead conversion into Parent/Student/Subscription remain separate later slices.

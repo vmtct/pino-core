@@ -53,6 +53,19 @@ interface IntentRow {
   created_at: string;
   updated_at: string;
   version: number;
+  interest_area: "GENERAL" | "ART" | "PIANO" | "OPEN_STUDIO" | "PROGRAM" | "OTHER";
+  path_program_id: string | null;
+  path_program_label: string | null;
+  product_plan_id: string | null;
+  product_plan_label: string | null;
+  preferred_center_id: string | null;
+  preferred_center_label: string | null;
+  owner_staff_member_id: string | null;
+  owner_display_label: string | null;
+  next_follow_up_at: string | null;
+  qualification_status: "UNQUALIFIED" | "QUALIFIED" | "NOT_A_FIT";
+  qualification_reason: string | null;
+  crm_version: number;
 }
 
 interface LeadRow {
@@ -115,6 +128,9 @@ export class AcquisitionLeadService {
       this.db.prepare(`INSERT INTO acquisition_intents(id,lead_id,source_brand,source_surface,intent_kind,child_age,provenance_json,status,created_at,updated_at,version)
         SELECT ?,id,?,?,?,?,?,'SUBMITTED',?,?,1 FROM acquisition_leads WHERE contact_type='PHONE' AND normalized_contact_value=?`)
         .bind(intentId, brand, surface, kind, age, JSON.stringify(source), at, at, phone),
+      this.db.prepare(`INSERT INTO acquisition_intent_crm_profiles(intent_id,interest_area,created_at,updated_at,version)
+        SELECT id,CASE intent_kind WHEN 'OPEN_STUDIO' THEN 'OPEN_STUDIO' WHEN 'PROGRAM_INTEREST' THEN 'PROGRAM' ELSE 'GENERAL' END,created_at,updated_at,1
+        FROM acquisition_intents WHERE id=?`).bind(intentId),
       new AuditRepository(this.db).prepareAppend(audit),
       this.submitReceipt(receiptId, scope, input, intentId, phone, at),
     ];
@@ -207,6 +223,8 @@ export class AcquisitionLeadService {
       ) SELECT ?,id,?,'PANCAKE','GENERAL_INQUIRY',NULL,'{}','SUBMITTED',?,?,1
         FROM acquisition_leads WHERE id=? AND status='ACTIVE'`)
         .bind(intentCandidateId, brand, at, at, selectedLeadId),
+      this.db.prepare(`INSERT OR IGNORE INTO acquisition_intent_crm_profiles(intent_id,interest_area,created_at,updated_at,version)
+        SELECT id,'GENERAL',created_at,updated_at,1 FROM acquisition_intents WHERE id=?`).bind(intentCandidateId),
       this.db.prepare(`INSERT INTO audit_events(
         id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version
       ) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
@@ -238,13 +256,123 @@ export class AcquisitionLeadService {
       ? this.db.prepare(`${INTENT_SELECT} WHERE i.status=? ORDER BY i.created_at DESC LIMIT ?`).bind(status, bounded)
       : this.db.prepare(`${INTENT_SELECT} ORDER BY i.created_at DESC LIMIT ?`).bind(bounded);
     const rows = (await query.all<IntentRow>()).results;
-    return rows.map(intentProjection);
+    const nowIso = this.clock().toISOString();
+    return rows.map((row) => intentProjection(row, nowIso));
   }
 
   async getIntent(intentId: CanonicalId<"acquisition_intent">) {
     const row = await this.intentRow(intentId);
     if (!row) intentNotFound();
-    return intentProjection(row);
+    return intentProjection(row, this.clock().toISOString());
+  }
+
+  async crmCatalog() {
+    const [owners, paths, centers, plans] = await Promise.all([
+      this.db.prepare("SELECT id,display_label FROM workforce_staff_members WHERE status='active' ORDER BY display_label,id").all<{ id:string; display_label:string }>(),
+      this.db.prepare("SELECT id,code,display_name FROM path_programs WHERE status='ACTIVE' ORDER BY display_name,id").all<{ id:string; code:string; display_name:string }>(),
+      this.db.prepare("SELECT id,center_key,display_name FROM centers WHERE status='active' ORDER BY display_name,id").all<{ id:string; center_key:string; display_name:string }>(),
+      this.db.prepare("SELECT id,cadence,term_weeks,list_price_minor,currency,badge FROM product_plans WHERE enabled=1 ORDER BY term_weeks,cadence,id").all<{ id:string; cadence:number; term_weeks:number; list_price_minor:number; currency:string; badge:string }>(),
+    ]);
+    return {
+      owners: owners.results.map((row) => ({ id: parseCanonicalId<"staff_member">(row.id), displayLabel: row.display_label })),
+      paths: paths.results.map((row) => ({ id: parseCanonicalId<"path_program">(row.id), code: row.code, displayName: row.display_name })),
+      centers: centers.results.map((row) => ({ id: parseCanonicalId<"center">(row.id), centerKey: row.center_key, displayName: row.display_name })),
+      productPlans: plans.results.map((row) => ({ id: parseCanonicalId<"product_plan">(row.id), cadence: row.cadence, termWeeks: row.term_weeks, listPriceMinor: row.list_price_minor, currency: row.currency, badge: row.badge })),
+    };
+  }
+
+  async listCrmActivities(intentId: CanonicalId<"acquisition_intent">, limit = 100) {
+    const exists = await this.db.prepare("SELECT 1 ok FROM acquisition_intents WHERE id=?").bind(intentId).first<{ ok:number }>();
+    if (!exists) intentNotFound();
+    const bounded = Math.max(1, Math.min(100, Math.trunc(limit)));
+    const rows = (await this.db.prepare("SELECT a.id,a.intent_id,a.activity_kind,a.contact_outcome,a.note,a.actor_user_id,w.display_label actor_display_label,a.created_at FROM acquisition_intent_activities a LEFT JOIN access_users u ON u.id=a.actor_user_id LEFT JOIN workforce_staff_members w ON w.id=u.staff_member_id WHERE a.intent_id=? ORDER BY a.created_at DESC,a.id DESC LIMIT ?")
+      .bind(intentId,bounded).all<{ id:string;intent_id:string;activity_kind:"NOTE"|"CONTACT_OUTCOME";contact_outcome:string|null;note:string|null;actor_user_id:string;actor_display_label:string|null;created_at:string }>()).results;
+    return rows.map((row) => ({
+      id: parseCanonicalId<"acquisition_intent_activity">(row.id),
+      intentId: parseCanonicalId<"acquisition_intent">(row.intent_id),
+      kind: row.activity_kind,
+      contactOutcome: row.contact_outcome,
+      note: row.note,
+      actorUserId: parseCanonicalId<"access_user">(row.actor_user_id),
+      actorDisplayLabel: row.actor_display_label,
+      createdAt: row.created_at,
+    }));
+  }
+
+  async configureCrm(context: RequestContext, intentId: CanonicalId<"acquisition_intent">, input: Replay & {
+    expectedVersion:number; interestArea:string; pathProgramId:CanonicalId<"path_program">|null; productPlanId:CanonicalId<"product_plan">|null;
+    preferredCenterId:CanonicalId<"center">|null; ownerStaffMemberId:CanonicalId<"staff_member">|null; nextFollowUpAt:string|null;
+    qualificationStatus:string; qualificationReason:string|null;
+  }) {
+    validateReplay(input);
+    const prior = await this.replay<{ intentId:CanonicalId<"acquisition_intent">;version:number }>("acquisition.crm.configure",input);
+    if (prior) return prior;
+    if (context.actor?.actorType !== "user") invalid("CRM mutation requires an authenticated user");
+    const profile = await this.db.prepare("SELECT version FROM acquisition_intent_crm_profiles WHERE intent_id=?").bind(intentId).first<{version:number}>();
+    if (!profile) intentNotFound();
+    if (!Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1 || profile.version !== input.expectedVersion) stale();
+    const interestArea = crmInterestArea(input.interestArea);
+    const qualificationStatus = crmQualification(input.qualificationStatus);
+    const qualificationReason = crmOptionalText(input.qualificationReason,500,"qualification reason");
+    if (qualificationStatus === "NOT_A_FIT" && !qualificationReason) invalid("NOT_A_FIT requires a qualification reason");
+    const nextFollowUpAt = crmFollowUpAt(input.nextFollowUpAt);
+    await validateCrmReferences(this.db,input);
+    const at = this.clock().toISOString();
+    const receiptId = createCanonicalId<"command_receipt">(Date.parse(at));
+    const result = { intentId, version: profile.version + 1 };
+    const audit = createAuditEvent(context,"ACQUISITION_CRM_CONFIGURED","acquisition_intent",intentId,{ qualificationStatus, changedFields:["interestArea","pathProgramId","productPlanId","preferredCenterId","ownerStaffMemberId","nextFollowUpAt","qualificationStatus","qualificationReason"] },undefined,at);
+    const writes = await new D1AtomicWriter(this.db).commit([
+      this.db.prepare("INSERT OR IGNORE INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,'acquisition.crm.configure',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM acquisition_intent_crm_profiles WHERE intent_id=? AND version=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM path_programs WHERE id=? AND status='ACTIVE')) AND (? IS NULL OR EXISTS(SELECT 1 FROM product_plans WHERE id=? AND enabled=1)) AND (? IS NULL OR EXISTS(SELECT 1 FROM centers WHERE id=? AND status='active')) AND (? IS NULL OR EXISTS(SELECT 1 FROM workforce_staff_members WHERE id=? AND status='active'))")
+        .bind(receiptId,input.idempotencyKeyHash,input.requestFingerprint,receiptId,JSON.stringify(result),at,intentId,input.expectedVersion,input.pathProgramId,input.pathProgramId,input.productPlanId,input.productPlanId,input.preferredCenterId,input.preferredCenterId,input.ownerStaffMemberId,input.ownerStaffMemberId),
+      this.db.prepare("UPDATE acquisition_intent_crm_profiles SET interest_area=?,path_program_id=?,product_plan_id=?,preferred_center_id=?,owner_staff_member_id=?,next_follow_up_at=?,qualification_status=?,qualification_reason=?,updated_at=?,version=version+1 WHERE intent_id=? AND version=? AND EXISTS(SELECT 1 FROM command_receipts WHERE id=?)")
+        .bind(interestArea,input.pathProgramId,input.productPlanId,input.preferredCenterId,input.ownerStaffMemberId,nextFollowUpAt,qualificationStatus,qualificationReason,at,intentId,input.expectedVersion,receiptId),
+      this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM command_receipts WHERE id=?)")
+        .bind(audit.id,audit.occurredAt,audit.requestId,audit.actorType,audit.actorId,audit.action,audit.subjectType,audit.subjectId,audit.outcome,audit.environment,JSON.stringify(audit.payload),audit.schemaVersion,receiptId),
+    ]);
+    if (changes(writes[0]) === 0) {
+      const raced = await this.replay<{ intentId:CanonicalId<"acquisition_intent">;version:number }>("acquisition.crm.configure",input);
+      if (raced) return raced;
+      await validateCrmReferences(this.db,input);
+      const latest = await this.db.prepare("SELECT version FROM acquisition_intent_crm_profiles WHERE intent_id=?").bind(intentId).first<{version:number}>();
+      if (!latest) intentNotFound();
+      stale();
+    }
+    if (changes(writes[1]) !== 1) throw new Error("Acquisition CRM guarded update failed");
+    return result;
+  }
+
+  async addCrmActivity(context: RequestContext, intentId: CanonicalId<"acquisition_intent">, input: Replay & { kind:string; note?:string|null; contactOutcome?:string|null }) {
+    validateReplay(input);
+    const prior = await this.replay<{ activityId:CanonicalId<"acquisition_intent_activity"> }>("acquisition.crm.activity.add",input);
+    if (prior) return prior;
+    if (context.actor?.actorType !== "user") invalid("CRM mutation requires an authenticated user");
+    const kind = input.kind === "NOTE" || input.kind === "CONTACT_OUTCOME" ? input.kind : invalid("CRM activity kind is invalid");
+    const note = crmOptionalText(input.note,2000,"activity note");
+    const contactOutcome = input.contactOutcome == null ? null : crmContactOutcome(input.contactOutcome);
+    if (kind === "NOTE" && (!note || contactOutcome)) invalid("NOTE activity requires note only");
+    if (kind === "CONTACT_OUTCOME" && !contactOutcome) invalid("CONTACT_OUTCOME requires contact outcome");
+    const exists = await this.db.prepare("SELECT 1 ok FROM acquisition_intents WHERE id=?").bind(intentId).first<{ok:number}>();
+    if (!exists) intentNotFound();
+    const at = this.clock().toISOString();
+    const activityId = createCanonicalId<"acquisition_intent_activity">(Date.parse(at));
+    const receiptId = createCanonicalId<"command_receipt">(Date.parse(at));
+    const result = { activityId };
+    const audit = createAuditEvent(context,"ACQUISITION_CRM_ACTIVITY_ADDED","acquisition_intent_activity",activityId,{kind,contactOutcome},undefined,at);
+    const writes = await new D1AtomicWriter(this.db).commit([
+      this.db.prepare("INSERT OR IGNORE INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,'acquisition.crm.activity.add',?,?,?,?,? WHERE EXISTS(SELECT 1 FROM acquisition_intents WHERE id=?)")
+        .bind(receiptId,input.idempotencyKeyHash,input.requestFingerprint,receiptId,JSON.stringify(result),at,intentId),
+      this.db.prepare("INSERT INTO acquisition_intent_activities(id,intent_id,activity_kind,contact_outcome,note,actor_user_id,created_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM command_receipts WHERE id=?)")
+        .bind(activityId,intentId,kind,contactOutcome,note,context.actor.actorId,at,receiptId),
+      this.db.prepare("INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version) SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM command_receipts WHERE id=?)")
+        .bind(audit.id,audit.occurredAt,audit.requestId,audit.actorType,audit.actorId,audit.action,audit.subjectType,audit.subjectId,audit.outcome,audit.environment,JSON.stringify(audit.payload),audit.schemaVersion,receiptId),
+    ]);
+    if (changes(writes[0]) === 0) {
+      const raced = await this.replay<{ activityId:CanonicalId<"acquisition_intent_activity"> }>("acquisition.crm.activity.add",input);
+      if (raced) return raced;
+      intentNotFound();
+    }
+    if (changes(writes[1]) !== 1) throw new Error("Acquisition CRM activity insert failed");
+    return result;
   }
 
   async markContacted(context: RequestContext, intentId: CanonicalId<"acquisition_intent">, input: Replay & { expectedVersion: number }) {
@@ -417,10 +545,20 @@ export class AcquisitionLeadService {
 }
 
 const INTENT_SELECT = `SELECT i.id,i.lead_id,l.contact_type,l.normalized_contact_value,i.source_brand,i.source_surface,i.intent_kind,i.child_age,
-  i.provenance_json,i.status,i.verification_method,i.contacted_at,i.verified_at,i.closed_at,i.close_reason,i.created_at,i.updated_at,i.version
-  FROM acquisition_intents i JOIN acquisition_leads l ON l.id=i.lead_id`;
+  i.provenance_json,i.status,i.verification_method,i.contacted_at,i.verified_at,i.closed_at,i.close_reason,i.created_at,i.updated_at,i.version,
+  crm.interest_area,crm.path_program_id,pp.display_name path_program_label,crm.product_plan_id,
+  CASE WHEN bp.id IS NULL THEN NULL ELSE printf('%d buổi/tuần · %d tuần',bp.cadence,bp.term_weeks) END product_plan_label,
+  crm.preferred_center_id,c.display_name preferred_center_label,crm.owner_staff_member_id,w.display_label owner_display_label,
+  crm.next_follow_up_at,crm.qualification_status,crm.qualification_reason,crm.version crm_version
+  FROM acquisition_intents i
+  JOIN acquisition_leads l ON l.id=i.lead_id
+  JOIN acquisition_intent_crm_profiles crm ON crm.intent_id=i.id
+  LEFT JOIN path_programs pp ON pp.id=crm.path_program_id
+  LEFT JOIN product_plans bp ON bp.id=crm.product_plan_id
+  LEFT JOIN centers c ON c.id=crm.preferred_center_id
+  LEFT JOIN workforce_staff_members w ON w.id=crm.owner_staff_member_id`;
 
-function intentProjection(row: IntentRow) {
+function intentProjection(row: IntentRow, nowIso: string) {
   return {
     id: parseCanonicalId<"acquisition_intent">(row.id),
     leadId: parseCanonicalId<"acquisition_lead">(row.lead_id),
@@ -440,7 +578,60 @@ function intentProjection(row: IntentRow) {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     version: row.version,
+    crm: {
+      interestArea: row.interest_area,
+      pathProgramId: row.path_program_id,
+      pathProgramLabel: row.path_program_label,
+      productPlanId: row.product_plan_id,
+      productPlanLabel: row.product_plan_label,
+      preferredCenterId: row.preferred_center_id,
+      preferredCenterLabel: row.preferred_center_label,
+      ownerStaffMemberId: row.owner_staff_member_id,
+      ownerDisplayLabel: row.owner_display_label,
+      nextFollowUpAt: row.next_follow_up_at,
+      followUpState: row.status === "CLOSED" ? "CLOSED" : row.next_follow_up_at === null ? "UNPLANNED" : row.next_follow_up_at < nowIso ? "OVERDUE" : "UPCOMING",
+      qualificationStatus: row.qualification_status,
+      qualificationReason: row.qualification_reason,
+      version: row.crm_version,
+    },
   };
+}
+
+async function validateCrmReferences(db: D1Database, input: {
+  pathProgramId: CanonicalId<"path_program"> | null;
+  productPlanId: CanonicalId<"product_plan"> | null;
+  preferredCenterId: CanonicalId<"center"> | null;
+  ownerStaffMemberId: CanonicalId<"staff_member"> | null;
+}): Promise<void> {
+  if (input.pathProgramId && !(await db.prepare("SELECT 1 ok FROM path_programs WHERE id=? AND status='ACTIVE'").bind(input.pathProgramId).first())) invalid("CRM Path is not active");
+  if (input.productPlanId && !(await db.prepare("SELECT 1 ok FROM product_plans WHERE id=? AND enabled=1").bind(input.productPlanId).first())) invalid("CRM Product Plan is not enabled");
+  if (input.preferredCenterId && !(await db.prepare("SELECT 1 ok FROM centers WHERE id=? AND status='active'").bind(input.preferredCenterId).first())) invalid("CRM Center is not active");
+  if (input.ownerStaffMemberId && !(await db.prepare("SELECT 1 ok FROM workforce_staff_members WHERE id=? AND status='active'").bind(input.ownerStaffMemberId).first())) invalid("CRM owner is not active");
+}
+
+function crmInterestArea(value: unknown): "GENERAL" | "ART" | "PIANO" | "OPEN_STUDIO" | "PROGRAM" | "OTHER" {
+  if (!["GENERAL","ART","PIANO","OPEN_STUDIO","PROGRAM","OTHER"].includes(String(value))) invalid("CRM interest area is invalid");
+  return value as "GENERAL" | "ART" | "PIANO" | "OPEN_STUDIO" | "PROGRAM" | "OTHER";
+}
+function crmQualification(value: unknown): "UNQUALIFIED" | "QUALIFIED" | "NOT_A_FIT" {
+  if (!["UNQUALIFIED","QUALIFIED","NOT_A_FIT"].includes(String(value))) invalid("CRM qualification is invalid");
+  return value as "UNQUALIFIED" | "QUALIFIED" | "NOT_A_FIT";
+}
+function crmContactOutcome(value: unknown): "CONNECTED" | "NO_ANSWER" | "CALL_BACK" | "NOT_INTERESTED" | "OTHER" {
+  if (!["CONNECTED","NO_ANSWER","CALL_BACK","NOT_INTERESTED","OTHER"].includes(String(value))) invalid("CRM contact outcome is invalid");
+  return value as "CONNECTED" | "NO_ANSWER" | "CALL_BACK" | "NOT_INTERESTED" | "OTHER";
+}
+function crmOptionalText(value: unknown, max: number, label: string): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string" || !value.trim() || value.trim().length > max) invalid("CRM " + label + " is invalid");
+  return value.trim();
+}
+function crmFollowUpAt(value: unknown): string | null {
+  if (value === undefined || value === null || value === "") return null;
+  if (typeof value !== "string") invalid("CRM follow-up timestamp is invalid");
+  const ms = Date.parse(value);
+  if (!Number.isFinite(ms)) invalid("CRM follow-up timestamp is invalid");
+  return new Date(ms).toISOString();
 }
 
 function validateReplay(input: Replay): void {
