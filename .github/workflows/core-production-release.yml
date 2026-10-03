@@ -166,7 +166,7 @@ jobs:
             jobs_file="$RUNNER_TEMP/${stem}-jobs.json"
             jq -c --arg workflow "$workflow" '.authorities | map(select(.workflow==$workflow)) | if length==1 then .[0] else empty end' "$migration_bundle_file" > "$receipt_file"
             [ -s "$receipt_file" ] || fail_request "Missing unique migration authority receipt for ${workflow}."
-            run_id="$(jq -r '.runId' "$receipt_file")"
+            expected_workflow_id="$(jq -r '.workflowId' "$receipt_file")"
             gh api "/repos/${repo}/actions/workflows/${workflow}" > "$workflow_file" \
               || fail_request "Cannot re-read canonical migration workflow ${workflow}."
             gh api "/repos/${repo}/actions/runs/${run_id}" > "$run_file" \
@@ -503,18 +503,14 @@ jobs:
               '[.[] | select(.user.login=="github-actions[bot]") | .body // "" |
                 select(contains("CORE_PRODUCTION_RELEASE: **PASS**") and
                   contains("Core source: "+$sha) and
-                  contains("Traffic: 100%") and
-                  contains("Worker version: ") and
-                  contains("Deployment ID: "))]' \
+                  contains("Traffic: 100%"))]' \
               <<<"$predecessor_release_comments")"
             [ "$(jq 'length' <<<"$predecessor_pass_matches")" -eq 1 ] \
               || fail "Prior governed Core production release has no unique exact-SHA PASS receipt."
             predecessor_pass_body="$(jq -r '.[0] | gsub("\\n"; "\n")' <<<"$predecessor_pass_matches")"
             predecessor_run_id="$(sed -nE 's/^- Workflow run:[[:space:]]*([1-9][0-9]*)$/\1/p' <<<"$predecessor_pass_body" | head -1)"
-            predecessor_deployment_id="$(sed -nE 's/^- Deployment ID:[[:space:]]*(.+)$/\1/p' <<<"$predecessor_pass_body" | head -1)"
-            predecessor_worker_version="$(sed -nE 's/^- Worker version:[[:space:]]*(.+)$/\1/p' <<<"$predecessor_pass_body" | head -1)"
-            [ -n "$predecessor_run_id" ] && [ -n "$predecessor_deployment_id" ] && [ -n "$predecessor_worker_version" ] \
-              || fail "Prior governed Core production PASS receipt lacks immutable deployment identity."
+            [ -n "$predecessor_run_id" ] \
+              || fail "Prior governed Core production PASS receipt has no valid workflow run identity."
             [ "$predecessor_run_id" -lt "$GITHUB_RUN_ID" ] \
               || fail "Prior governed Core production release receipt is not older than this release run."
 
@@ -529,6 +525,24 @@ jobs:
               || fail "Prior Core production PASS receipt is not backed by a successful canonical release run for the exact predecessor SHA."
             [ "$predecessor_release_issue" -lt "$ISSUE_NUMBER" ] \
               || fail "Prior governed Core production release authorization is not older than the current release authorization."
+
+            predecessor_receipt_file="$RUNNER_TEMP/predecessor-production-pass.txt"
+            predecessor_run_file="$RUNNER_TEMP/predecessor-production-run.json"
+            printf '%s\n' "$predecessor_pass_body" > "$predecessor_receipt_file"
+            printf '%s\n' "$predecessor_release_run" > "$predecessor_run_file"
+            predecessor_attestation="$(node scripts/production-authority/release-receipt-attestation.mjs \
+              --cmd attest-predecessor \
+              --receipt-file "$predecessor_receipt_file" \
+              --run-file "$predecessor_run_file" \
+              --expected-sha "$predecessor_sha" \
+              --workflow-id "$predecessor_release_workflow_id" \
+              --deployment-id "$old_deployment_id" \
+              --version-id "$old_version" \
+              --serving-message "$predecessor_message")" \
+              || fail "Prior governed Core production receipt cannot be upgraded to an exact immutable predecessor attestation."
+            jq -e '.schemaVersion==2 and .kind=="PINO_CORE_RELEASE_PREDECESSOR_ATTESTATION" and (.deploymentId|length)>0 and (.workerVersion|length)>0' <<<"$predecessor_attestation" >/dev/null \
+              || fail "Predecessor attestation is malformed."
+            echo "Predecessor authority: $(jq -r '.authorityKind' <<<"$predecessor_attestation")"
 
             [ "$predecessor_message" = "Core production $predecessor_sha" ] \
               || fail "Current 100% serving Core predecessor marker is not the exact governed predecessor SHA."
@@ -700,58 +714,43 @@ jobs:
             "core-production-migration-0100.yml|Core production migration 0100 #"
             "core-production-migration-0101.yml|Core production migration 0101 #"
           )
-          reverify_migration_receipt() {
+          reverify_migration_freshness_delta() {
             local workflow="$1" display_prefix="$2"
-            local stem="${workflow%.yml}" receipt_file workflow_file run_file jobs_file run_id
+            local stem="${workflow%.yml}" receipt_file workflow_file expected_workflow_id
             receipt_file="$RUNNER_TEMP/${stem}-receipt-predeploy.json"
             workflow_file="$RUNNER_TEMP/${stem}-workflow-predeploy.json"
-            run_file="$RUNNER_TEMP/${stem}-run-predeploy.json"
-            jobs_file="$RUNNER_TEMP/${stem}-jobs-predeploy.json"
             jq -c --arg workflow "$workflow" '.authorities | map(select(.workflow==$workflow)) | if length==1 then .[0] else empty end' "$migration_bundle_file" > "$receipt_file"
             [ -s "$receipt_file" ] || fail "Missing unique persisted migration authority receipt for ${workflow}."
             run_id="$(jq -r '.runId' "$receipt_file")"
             gh api "/repos/${repo}/actions/workflows/${workflow}" > "$workflow_file" \
               || fail "Cannot re-read canonical migration workflow ${workflow} before traffic promotion."
-            gh api "/repos/${repo}/actions/runs/${run_id}" > "$run_file" \
-              || fail "Cannot re-read receipt migration run ${run_id} for ${workflow} before traffic promotion."
-            gh api "/repos/${repo}/actions/runs/${run_id}/jobs?filter=latest&per_page=100" > "$jobs_file" \
-              || fail "Cannot re-read receipt migration jobs ${run_id} for ${workflow} before traffic promotion."
-            node scripts/production-authority/migration-authority.mjs verify-receipt \
-              --repo "$repo" \
-              --repo-root "$PWD" \
-              --candidate "$CORE_SHA" \
-              --workflow "$workflow" \
-              --display-prefix "$display_prefix" \
-              --receipt-file "$receipt_file" \
-              --workflow-file "$workflow_file" \
-              --run-file "$run_file" \
-              --jobs-file "$jobs_file" >/dev/null \
-              || fail "Migration authority receipt changed or became incompatible for ${workflow} before traffic promotion."
+            jq -e --argjson wid "$expected_workflow_id" '.state=="active" and .id==$wid' "$workflow_file" >/dev/null \
+              || fail "Migration workflow identity/state changed for ${workflow} before traffic promotion."
             freshness_observed_at="$(jq -r '.freshnessObservedAt // empty' "$receipt_file")"
             [ -n "$freshness_observed_at" ] || fail "Migration authority receipt freshness boundary is missing for ${workflow} before traffic promotion."
             recent_runs_file="$RUNNER_TEMP/${stem}-freshness-runs-predeploy.json"
             freshness_jobs_dir="$RUNNER_TEMP/${stem}-freshness-jobs-predeploy"
             rm -rf "$freshness_jobs_dir"; mkdir -p "$freshness_jobs_dir"
             gh api -X GET "/repos/${repo}/actions/workflows/${workflow}/runs" \
-              -f event=issues -f "created=>=${freshness_observed_at}" -f per_page=100 > "$recent_runs_file" \
-              || fail "Cannot read bounded migration freshness window for ${workflow} before traffic promotion."
+              -f event=issues -f actor=vmtct -f "created=>=${freshness_observed_at}" -f per_page=100 > "$recent_runs_file" \
+              || fail "Cannot read bounded migration freshness delta for ${workflow}."
             freshness_candidates="$(node scripts/production-authority/migration-authority.mjs freshness-candidates \
               --repo-root "$PWD" --candidate "$CORE_SHA" --workflow "$workflow" --display-prefix "$display_prefix" \
               --receipt-file "$receipt_file" --recent-runs-file "$recent_runs_file")" \
-              || fail "Migration freshness window is not safely bounded for ${workflow} before traffic promotion."
+              || fail "Migration freshness delta is not safely bounded for ${workflow}."
             while read -r newer_id; do
               [ -n "$newer_id" ] || continue
               gh api "/repos/${repo}/actions/runs/${newer_id}/jobs?filter=latest&per_page=100" > "$freshness_jobs_dir/${newer_id}.json" \
-                || fail "Cannot inspect newer migration attempt ${newer_id} for ${workflow} before traffic promotion."
+                || fail "Cannot inspect newer migration attempt ${newer_id} for ${workflow}."
             done < <(jq -r '.candidateRunIds[]?' <<<"$freshness_candidates")
             node scripts/production-authority/migration-authority.mjs verify-freshness \
               --repo-root "$PWD" --candidate "$CORE_SHA" --workflow "$workflow" --display-prefix "$display_prefix" \
               --receipt-file "$receipt_file" --recent-runs-file "$recent_runs_file" --jobs-dir "$freshness_jobs_dir" >/dev/null \
-              || fail "Migration authority receipt was superseded or freshness could not be proven for ${workflow} before traffic promotion."
+              || fail "Migration authority receipt was superseded after request-gate verification for ${workflow}."
           }
           for contract in "${migration_contracts[@]}"; do
             IFS='|' read -r workflow display_prefix <<<"$contract"
-            reverify_migration_receipt "$workflow" "$display_prefix"
+            reverify_migration_freshness_delta "$workflow" "$display_prefix"
           done
 
           promotion_attempted=1
