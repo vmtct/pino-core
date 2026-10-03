@@ -2177,13 +2177,13 @@
       "specPath": "docs/features/approved/pinoria-world-foundation-v1.md",
       "supplementalPaths": [],
       "specStatus": "APPROVED",
-      "implementationStatus": "NOT_STARTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/pinoria-world-foundation-v1.md"
       ],
-      "readinessStatus": "READY_FOR_IMPLEMENTATION",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/pinoria-world-foundation-v1-runtime-handoff.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [

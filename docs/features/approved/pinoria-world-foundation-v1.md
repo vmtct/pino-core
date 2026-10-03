@@ -4,9 +4,9 @@ document_type: FEATURE_SPEC
 feature_id: pinoria-world-foundation-v1
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: READY_FOR_IMPLEMENTATION
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved product scope and prototype review 2026-10-02 to 2026-10-03
 surfaces: pino-core, pino-team-os
@@ -14,9 +14,9 @@ surfaces: pino-core, pino-team-os
 
 # Pinoria World Foundation V1
 
-Status: **APPROVED**  
-Feature-Code: **PNR-WORLD**  
-Feature-Id: **pinoria-world-foundation-v1**  
+Status: **APPROVED**
+Feature-Code: **PNR-WORLD**
+Feature-Id: **pinoria-world-foundation-v1**
 Domain: **PINORIA**
 
 ## Intent

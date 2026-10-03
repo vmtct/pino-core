@@ -3,7 +3,7 @@ title: Pinoria World Foundation V1 Runtime Handoff
 feature_id: pinoria-world-foundation-v1
 document_type: IMPLEMENTATION_HANDOFF
 spec_status: APPROVED
-implementation_status: NOT_STARTED
+implementation_status: PARTIAL
 handoff_status: READY_FOR_IMPLEMENTATION
 canonical_repo: pino-core
 parent_spec: docs/features/approved/pinoria-world-foundation-v1.md
