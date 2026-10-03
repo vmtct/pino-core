@@ -47,10 +47,14 @@ test('bootstrap authority supersession ignores skipped and unsuccessful same-SHA
 });
 
 
-test('predecessor PASS receipt parser extracts immutable identity fields',()=>{
+test('predecessor PASS receipt delegates immutable identity to versioned attestation',()=>{
   const workflow=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
   assert.ok(workflow.includes("sed -nE 's/^- Workflow run:[[:space:]]*([1-9][0-9]*)$/\\1/p'"));
-  assert.ok(workflow.includes("sed -nE 's/^- Deployment ID:[[:space:]]*(.+)$/\\1/p'"));
-  assert.ok(workflow.includes("sed -nE 's/^- Worker version:[[:space:]]*(.+)$/\\1/p'"));
+  assert.match(workflow,/release-receipt-attestation\.mjs/);
+  assert.match(workflow,/--cmd attest-predecessor/);
+  assert.match(workflow,/PINO_CORE_RELEASE_PREDECESSOR_ATTESTATION/);
+  assert.match(workflow,/schemaVersion/);
+  assert.match(workflow,/deploymentId/);
+  assert.match(workflow,/workerVersion/);
   assert.ok(!workflow.includes("sed -nE 's/^\\\\- Workflow run:"));
 });
