@@ -13,7 +13,7 @@ export const EXPECTED_SCHEMA_OBJECTS=[
 ];
 
 export function canonicalLedgerPrefix(files,head){
-  if(!Number.isInteger(head)||head<1||head>94)throw new Error(`Unsupported canonical ledger head: ${head}`);
+  if(!Number.isInteger(head)||head<1)throw new Error(`Unsupported canonical ledger head: ${head}`);
   const byNumber=new Map();
   for(const name of files.filter(v=>/^\d{4}_.+\.sql$/.test(v))){
     const n=Number(name.slice(0,4)); if(n<1||n>head)continue;
@@ -63,16 +63,14 @@ function mismatch(applied,expected){
   return null;
 }
 export function classifyProductionLedger(applied,files){
-  const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88),e89=canonicalLedgerPrefix(files,89),e90=canonicalLedgerPrefix(files,90),e91=canonicalLedgerPrefix(files,91),e92=canonicalLedgerPrefix(files,92),e93=canonicalLedgerPrefix(files,93),e94=canonicalLedgerPrefix(files,94);
-  if(!mismatch(applied,e94))return{state:'ALREADY_COMPLETE',head:'0094'};
-  if(!mismatch(applied,e93))return{state:'ALREADY_COMPLETE',head:'0093'};
-  if(!mismatch(applied,e92))return{state:'ALREADY_COMPLETE',head:'0092'};
-  if(!mismatch(applied,e91))return{state:'ALREADY_COMPLETE',head:'0091'};
-  if(!mismatch(applied,e90))return{state:'ALREADY_COMPLETE',head:'0090'};
-  if(!mismatch(applied,e89))return{state:'ALREADY_COMPLETE',head:'0089'};
-  if(!mismatch(applied,e88))return{state:'ALREADY_COMPLETE',head:'0088'};
+  const e87=canonicalLedgerPrefix(files,87),e88=canonicalLedgerPrefix(files,88);
+  if(applied.length>=88){
+    const superseding=canonicalLedgerPrefix(files,applied.length),drift=mismatch(applied,superseding);
+    if(!drift)return{state:'ALREADY_COMPLETE',head:String(applied.length).padStart(4,'0')};
+    throw new Error(`Production migration ledger has 0088 or later but is not an exact canonical prefix (${drift}).`);
+  }
   if(!mismatch(applied,e87))return{state:'READY',head:'0087'};
-  throw new Error(`Production migration ledger is not exact canonical 0001-0087 baseline or exact 0001-0088 completion (0087=${mismatch(applied,e87)}; 0088=${mismatch(applied,e88)}).`);
+  throw new Error(`Production migration ledger is not exact canonical 0001-0087 baseline or a canonical superseding ledger containing 0088 (0087=${mismatch(applied,e87)}; 0088=${mismatch(applied,e88)}).`);
 }
 export function verifyPostflight(applied,files){
   const e88=canonicalLedgerPrefix(files,88),drift=mismatch(applied,e88);
