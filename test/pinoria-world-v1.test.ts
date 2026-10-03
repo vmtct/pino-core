@@ -44,6 +44,9 @@ describe("Pinoria World V1 foundation",()=>{
     const first=await service.grantWorld(context,actorId,studentId,world.id,"Verdara · 2026");
     const second=await service.grantWorld(context,actorId,studentId,world.id,"Verdara · 2027");
     expect(first.status).toBe("INACTIVE");expect(second.status).toBe("INACTIVE");
+    expect(first.sceneAccess[scene.id]).toBe(false);
+    await service.setSceneAccess(context,actorId,first.id,scene.id,true);
+    expect((await service.instance(first.id)).sceneAccess[scene.id]).toBe(true);
     await service.setLayerUnlock(context,actorId,first.id,layer.id,true);
     const firstLive=await service.setLive(context,actorId,first.id);expect(firstLive.status).toBe("LIVE");
     const secondLive=await service.setLive(context,actorId,second.id);expect(secondLive.status).toBe("LIVE");

@@ -132,7 +132,7 @@ export class PinoriaWorldService {
     const [student,world]=await Promise.all([this.requireStudent(studentProfileId),this.requireWorld(worldId)]);if(world.status==="ARCHIVED")conflict("Archived World cannot be granted");
     const id=createCanonicalId<"pinoria_world_instance">(),at=this.clock().toISOString(),label=(displayLabel?.trim()||`${world.displayName} · Manual grant`);validateLabel(label);
     const scenes=await this.sceneRows(undefined,worldId),statements:D1PreparedStatement[]=[this.db.prepare(`INSERT INTO pinoria_world_instances(id,student_profile_id,world_id,display_label,status,metadata_json,granted_by_user_id,granted_at,revoked_at,created_at,updated_at,version) VALUES(?,?,?,?, 'INACTIVE','{}',?,?,NULL,?,?,1)`).bind(id,studentProfileId,worldId,label,actorUserId,at,at,at)];
-    scenes.forEach((scene,index)=>statements.push(this.db.prepare(`INSERT INTO pinoria_world_instance_scene_states(world_instance_id,scene_id,accessible,updated_by_user_id,updated_at) VALUES(?,?,?,?,?)`).bind(id,scene.id,index===0?1:0,actorUserId,at)));
+    scenes.forEach((scene)=>statements.push(this.db.prepare(`INSERT INTO pinoria_world_instance_scene_states(world_instance_id,scene_id,accessible,updated_by_user_id,updated_at) VALUES(?,?,?,?,?)`).bind(id,scene.id,0,actorUserId,at)));
     await this.commit(context,"PINORIA_WORLD_INSTANCE_GRANTED","pinoria_world_instance",id,statements,{studentProfileId,worldId,displayLabel:label,studentDisplayName:student.display_name},at);
     return this.instance(id);
   }
