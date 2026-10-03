@@ -17,7 +17,7 @@ import type { WorkforceCommandReplay } from "./shift-operations-service";
 
 export type WorkforceWindowKind = "AVAILABILITY" | "PLANNING";
 export type WorkforceWindowState = "OPEN" | "LOCKED";
-export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "CONFIGURATION_UNAVAILABLE";
+export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "REGISTRATION_CLOSED" | "CONFIGURATION_UNAVAILABLE";
 
 export interface WorkforceWindowDecision {
   kind: WorkforceWindowKind;
@@ -27,6 +27,7 @@ export interface WorkforceWindowDecision {
   overrideUntil: string | null;
   policyVersionId: CanonicalId<"policy_version"> | null;
   controlVersion: number;
+  availabilityRegistrationOpen: boolean;
 }
 
 export interface WorkforceWeekControlAuthorizer {
@@ -39,6 +40,7 @@ interface ControlRow {
   center_id: string; term_week_id: string;
   availability_override: "FORCE_OPEN" | "FORCE_LOCKED" | null; availability_override_until: string | null;
   planning_override: "FORCE_OPEN" | "FORCE_LOCKED" | null; planning_override_until: string | null;
+  availability_registration_open: number;
   version: number; updated_at: string; updated_by_user_id: string; last_mutation_id: string;
 }
 
@@ -63,14 +65,19 @@ export class WorkforceWeekControlService {
     const control = await this.control(centerId, termWeekId);
     const override = kind === "AVAILABILITY" ? control?.availability_override ?? null : control?.planning_override ?? null;
     const overrideUntil = kind === "AVAILABILITY" ? control?.availability_override_until ?? null : control?.planning_override_until ?? null;
+    const availabilityRegistrationOpen = control?.availability_registration_open === 1;
 
+    if (kind === "AVAILABILITY" && !availabilityRegistrationOpen) return {
+      kind, state: "LOCKED", reason: "REGISTRATION_CLOSED", cutoffAt: null, overrideUntil: null,
+      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
+    };
     if (override === "FORCE_LOCKED") return {
       kind, state: "LOCKED", reason: "MANUAL_LOCK", cutoffAt: null, overrideUntil: null,
-      policyVersionId: null, controlVersion: control?.version ?? 0,
+      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
     };
     if (override === "FORCE_OPEN" && overrideUntil && overrideUntil > now) return {
       kind, state: "OPEN", reason: "MANUAL_REOPEN", cutoffAt: null, overrideUntil,
-      policyVersionId: null, controlVersion: control?.version ?? 0,
+      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
     };
 
     const definition = kind === "AVAILABILITY" ? WORKFORCE_AVAILABILITY_WINDOW_POLICY : WORKFORCE_PLANNING_WINDOW_POLICY;
@@ -80,7 +87,7 @@ export class WorkforceWeekControlService {
     } catch (cause) {
       if (cause instanceof DomainError && cause.code === ErrorCode.PolicyResolutionUnavailable) return {
         kind, state: "LOCKED", reason: "CONFIGURATION_UNAVAILABLE", cutoffAt: null, overrideUntil: null,
-        policyVersionId: null, controlVersion: control?.version ?? 0,
+        policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
       };
       throw cause;
     }
@@ -88,7 +95,7 @@ export class WorkforceWeekControlService {
     const state: WorkforceWindowState = resolved.value.autoLock.enabled && now >= cutoffAt ? "LOCKED" : "OPEN";
     return {
       kind, state, reason: "POLICY", cutoffAt: resolved.value.autoLock.enabled ? cutoffAt : null,
-      overrideUntil: null, policyVersionId: resolved.versionId, controlVersion: control?.version ?? 0,
+      overrideUntil: null, policyVersionId: resolved.versionId, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
     };
   }
 
@@ -97,6 +104,74 @@ export class WorkforceWeekControlService {
   }
   reopenAvailability(context: RequestContext, principal: AccessPrincipal, input: ReopenCommand) {
     return this.mutate(context, principal, "AVAILABILITY", "FORCE_OPEN", "workforce.availability.reopen", input);
+  }
+  async setAvailabilityRegistration(context: RequestContext, principal: AccessPrincipal, input: AvailabilityRegistrationCommand): Promise<WorkforceWindowDecision> {
+    validateReplay(input);
+    const resource = { centerId: input.centerId };
+    const permission = input.open ? "workforce.availability.reopen" : "workforce.availability.lock";
+    await this.authorizer.authorizeSurface(principal, "BO", resource);
+    await this.authorizer.authorize(principal, permission, resource);
+    await this.requireWeek(input.centerId, input.termWeekId);
+    const reason = requiredText(input.reason, "reason", 500);
+    const now = this.clock().toISOString();
+    const scope = input.open ? "workforce.availability.registration.open" : "workforce.availability.registration.close";
+    if (await this.replay(scope, input)) return this.availability(input.centerId, input.termWeekId, now);
+    const current = await this.control(input.centerId, input.termWeekId);
+    const expected = input.expectedVersion;
+    if ((current?.version ?? 0) !== expected) stale();
+    const nextVersion = expected + 1;
+    const mutationId = createCanonicalId<"workforce_mutation">();
+    const event = createAuditEvent(
+      context,
+      input.open ? "WORKFORCE_AVAILABILITY_REGISTRATION_OPENED" : "WORKFORCE_AVAILABILITY_REGISTRATION_CLOSED",
+      "term_week",
+      input.termWeekId,
+      { centerId: input.centerId, termWeekId: input.termWeekId, open: input.open, reason, expectedVersion: expected, nextVersion },
+      { type: "user", id: principal.userId },
+      now,
+    );
+    const upsert = this.db.prepare(`
+      INSERT INTO workforce_week_controls(
+        center_id,term_week_id,availability_override,availability_override_until,planning_override,planning_override_until,
+        availability_registration_open,version,updated_at,updated_by_user_id,last_mutation_id
+      ) VALUES(?,?,?,?,?,?,?,1,?,?,?)
+      ON CONFLICT(center_id,term_week_id) DO UPDATE SET
+        availability_registration_open=excluded.availability_registration_open,
+        version=workforce_week_controls.version+1,updated_at=excluded.updated_at,updated_by_user_id=excluded.updated_by_user_id,last_mutation_id=excluded.last_mutation_id
+      WHERE workforce_week_controls.version=?
+    `).bind(
+      input.centerId,input.termWeekId,
+      current?.availability_override ?? null,current?.availability_override_until ?? null,
+      current?.planning_override ?? null,current?.planning_override_until ?? null,
+      input.open ? 1 : 0,now,principal.userId,mutationId,expected,
+    );
+    const audit = this.db.prepare(`
+      INSERT INTO audit_events(id,occurred_at,request_id,actor_type,actor_id,action,subject_type,subject_id,outcome,environment,payload_json,schema_version)
+      SELECT ?,?,?,?,?,?,?,?,?,?,?,? WHERE EXISTS(
+        SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=? AND last_mutation_id=?
+      )
+    `).bind(event.id,event.occurredAt,event.requestId,event.actorType,event.actorId,event.action,event.subjectType,event.subjectId,event.outcome,event.environment,JSON.stringify(event.payload),event.schemaVersion,input.centerId,input.termWeekId,nextVersion,mutationId);
+    const receipt = this.db.prepare(`
+      INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
+      SELECT ?,?,?,?,?,?,? WHERE EXISTS(
+        SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=? AND last_mutation_id=?
+      )
+    `).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,event.id,JSON.stringify({centerId:input.centerId,termWeekId:input.termWeekId,open:input.open,version:nextVersion}),now,input.centerId,input.termWeekId,nextVersion,mutationId);
+    try {
+      const results = await new D1AtomicWriter(this.db).commit([upsert,audit,receipt]);
+      if (Number(results[0]?.meta.changes ?? 0) !== 1 || Number(results[2]?.meta.changes ?? 0) !== 1) stale();
+    } catch (cause) {
+      if (!(await this.replay(scope,input))) throw cause;
+    }
+    return this.availability(input.centerId, input.termWeekId, now);
+  }
+  async openAvailabilityTermWeekIds(centerId: CenterId): Promise<TermWeekId[]> {
+    const rows = await this.db.prepare(`
+      SELECT term_week_id FROM workforce_week_controls
+      WHERE center_id=? AND availability_registration_open=1
+      ORDER BY term_week_id
+    `).bind(centerId).all<{term_week_id:string}>();
+    return rows.results.map((row) => row.term_week_id as TermWeekId);
   }
   publishPlanning(context: RequestContext, principal: AccessPrincipal, input: WeekCommand) {
     return this.mutate(context, principal, "PLANNING", "FORCE_LOCKED", "workforce.plan.publish", input);
@@ -210,6 +285,7 @@ export interface WeekCommand extends WorkforceCommandReplay {
   centerId: CenterId; termWeekId: TermWeekId; expectedVersion: number; reason: string;
 }
 export interface ReopenCommand extends WeekCommand { until: string }
+export interface AvailabilityRegistrationCommand extends WeekCommand { open: boolean }
 
 function cutoffInstant(startDate:string,policy:WorkforceWindowPolicy,timeZone:string):string{
   const d=new Date(`${startDate}T00:00:00.000Z`);

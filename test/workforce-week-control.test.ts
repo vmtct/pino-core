@@ -23,7 +23,7 @@ const centers=new CenterService(new D1CenterRepository(db));
 const cycles=new OperatingCycleService(new D1OperatingCycleRepository(db),centers);
 const resolver=new PolicyResolver(db);
 let centerId:CanonicalId<"center">,otherCenterId:CanonicalId<"center">,userId:CanonicalId<"access_user">,staffId:CanonicalId<"staff_member">;
-let weekId:CanonicalId<"term-week">,principal:AccessPrincipal;
+let weekId:CanonicalId<"term-week">,registrationWeekId:CanonicalId<"term-week">,principal:AccessPrincipal;
 let granted=new Set<string>();
 let seq=100;
 const policyAuthorizer:PolicyAuthorizer={
@@ -49,9 +49,11 @@ describe("Workforce Week Control",()=>{
     principal={userId,staffMemberId:staffId,externalProvider:"local_password",externalSubject:"wwc",email:"wwc@example.com"};
     const term=await cycles.createTerm({centerId,code:`WWC-${centerId.slice(-6)}`,displayName:"WWC Term",startDate:"2026-10-01",endDate:"2026-10-31"});
     weekId=(await cycles.createTermWeek({termId:term.id,code:"WWC-W01",ordinal:1,startDate:"2026-10-05",endDate:"2026-10-11",rhythmKey:"BUILD"})).id;
-    granted=new Set(["workforce.policy.manage"]);
+    registrationWeekId=(await cycles.createTermWeek({termId:term.id,code:"WWC-W02",ordinal:2,startDate:"2026-10-12",endDate:"2026-10-18",rhythmKey:"BUILD"})).id;
+    granted=new Set(["workforce.policy.manage","workforce.availability.reopen"]);
     await publishGlobal(WORKFORCE_AVAILABILITY_WINDOW_POLICY,{autoLock:{enabled:true,timeLocal:"20:00",daysBeforeWeekStart:2}});
     await publishGlobal(WORKFORCE_PLANNING_WINDOW_POLICY,{autoLock:{enabled:true,timeLocal:"20:00",daysBeforeWeekStart:1}});
+    await weekControl("2026-09-20T01:00:00.000Z").setAvailabilityRegistration(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:0,reason:"Open canonical test week",open:true});
   });
 
   beforeEach(()=>{granted=new Set(["workforce.plan.view","workforce.plan.edit","workforce.plan.publish","workforce.plan.reopen","workforce.assignment.assign","workforce.shift_template.manage","workforce.availability.submit","workforce.availability.lock","workforce.availability.reopen","workforce.policy.manage","workforce.policy.manage_center","staff.schedule.view_self"]);});
@@ -74,16 +76,44 @@ describe("Workforce Week Control",()=>{
 
   it("WWC-006..010 manual lock/reopen is ACL, CAS, idempotency and expiry governed",async()=>{
     const control=weekControl("2026-10-01T03:00:00.000Z");
-    const locked=await control.lockAvailability(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:0,reason:"Roster review"});
-    expect(locked).toMatchObject({state:"LOCKED",reason:"MANUAL_LOCK",controlVersion:1});
+    const locked=await control.lockAvailability(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:1,reason:"Roster review"});
+    expect(locked).toMatchObject({state:"LOCKED",reason:"MANUAL_LOCK",controlVersion:2});
     const key=replay();
-    const reopened=await control.reopenAvailability(context(),principal,{...key,centerId,termWeekId:weekId,expectedVersion:1,reason:"Late staff update",until:"2026-10-02T03:00:00.000Z"});
-    expect(reopened).toMatchObject({state:"OPEN",reason:"MANUAL_REOPEN",controlVersion:2});
-    await expect(control.reopenAvailability(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:1,reason:"stale",until:"2026-10-02T04:00:00.000Z"})).rejects.toMatchObject({code:"WORKFORCE_AVAILABILITY_STALE_VERSION"});
+    const reopened=await control.reopenAvailability(context(),principal,{...key,centerId,termWeekId:weekId,expectedVersion:2,reason:"Late staff update",until:"2026-10-02T03:00:00.000Z"});
+    expect(reopened).toMatchObject({state:"OPEN",reason:"MANUAL_REOPEN",controlVersion:3});
+    await expect(control.reopenAvailability(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:2,reason:"stale",until:"2026-10-02T04:00:00.000Z"})).rejects.toMatchObject({code:"WORKFORCE_AVAILABILITY_STALE_VERSION"});
     expect((await weekControl("2026-10-02T03:00:00.000Z").availability(centerId,weekId)).reason).toBe("POLICY");
     granted.delete("workforce.availability.reopen");
-    await expect(control.reopenAvailability(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:2,reason:"denied",until:"2026-10-02T05:00:00.000Z"})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
+    await expect(control.reopenAvailability(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:3,reason:"denied",until:"2026-10-02T05:00:00.000Z"})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
   });
+  it("WWC-022..026 keeps TermWeek registration explicit, discoverable and race-safe",async()=>{
+    const control=weekControl("2026-10-01T03:00:00.000Z");
+    expect(await control.availability(centerId,registrationWeekId)).toMatchObject({
+      state:"LOCKED",reason:"REGISTRATION_CLOSED",availabilityRegistrationOpen:false,controlVersion:0,
+    });
+    expect(await control.openAvailabilityTermWeekIds(centerId)).not.toContain(registrationWeekId);
+
+    const openReplay=replay();
+    const opened=await control.setAvailabilityRegistration(context(),principal,{...openReplay,centerId,termWeekId:registrationWeekId,expectedVersion:0,reason:"Open W2 registration",open:true});
+    expect(opened).toMatchObject({state:"OPEN",availabilityRegistrationOpen:true,controlVersion:1});
+    expect(await control.openAvailabilityTermWeekIds(centerId)).toContain(registrationWeekId);
+    expect(await control.setAvailabilityRegistration(context(),principal,{...openReplay,centerId,termWeekId:registrationWeekId,expectedVersion:0,reason:"Open W2 registration",open:true})).toMatchObject({controlVersion:1,availabilityRegistrationOpen:true});
+
+    const staleDecision=opened;
+    const closed=await control.setAvailabilityRegistration(context(),principal,{...replay(),centerId,termWeekId:registrationWeekId,expectedVersion:1,reason:"Close W2 registration",open:false});
+    expect(closed).toMatchObject({state:"LOCKED",reason:"REGISTRATION_CLOSED",availabilityRegistrationOpen:false,controlVersion:2});
+    expect(await control.openAvailabilityTermWeekIds(centerId)).not.toContain(registrationWeekId);
+
+    const raceStaff=await makeStaff("Race Staff");
+    const racePrincipal={...principal,userId:await makeUser(raceStaff),staffMemberId:raceStaff};
+    const staleWeekControl={
+      availability:()=>Promise.resolve(staleDecision),
+      openAvailabilityTermWeekIds:()=>Promise.resolve([registrationWeekId]),
+    } as unknown as WorkforceWeekControlService;
+    const shifts=new WorkforceShiftOperationsService(db,authorizer,cycles,legacyPolicy,new StaffMemberService(db),()=>new Date("2026-10-01T03:00:00.000Z"),staleWeekControl);
+    await expect(shifts.getOrCreateOwnAvailabilityDraft(racePrincipal,registrationWeekId)).rejects.toMatchObject({code:"WORKFORCE_AVAILABILITY_STALE_VERSION"});
+  });
+
   it("WWC-019..020 reauthorizes policy publish against the exact current target scope",async()=>{
     granted=new Set(["workforce.policy.manage_center"]);
     const service=policyService("2026-09-22T00:00:00.000Z");
@@ -121,14 +151,14 @@ describe("Workforce Week Control",()=>{
     const template=await shifts.createShiftTemplate(principal,{centerId,code:`PLAN-${createCanonicalId().slice(-6)}`,displayLabel:"Plan",startLocalTime:"17:30",endLocalTime:"21:00"});
     const assignment=await shifts.createAssignment(context(),principal,{...replay(),staffMemberId:staffId,centerId,workDate:"2026-10-06",shiftTemplateId:template.id,termWeekId:weekId});
     expect(assignment.status).toBe("ACTIVE");
-    const published=await control.publishPlanning(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:2,reason:"Schedule ready"});
+    const published=await control.publishPlanning(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:3,reason:"Schedule ready"});
     expect(published.state).toBe("LOCKED");
     await expect(shifts.cancelAssignment(context(),principal,assignment.id,"change",replay())).rejects.toMatchObject({code:"WORKFORCE_SHIFT_CONFLICT"});
     await expect(shifts.createAssignment(context(),principal,{...replay(),staffMemberId:staffId,centerId,workDate:"2026-10-07",shiftTemplateId:template.id})).rejects.toMatchObject({code:"WORKFORCE_SHIFT_CONFLICT"});
     granted.delete("workforce.plan.reopen");
-    await expect(control.reopenPlanning(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:3,reason:"Need correction",until:"2026-10-02T03:00:00.000Z"})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
+    await expect(control.reopenPlanning(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:4,reason:"Need correction",until:"2026-10-02T03:00:00.000Z"})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
     granted.add("workforce.plan.reopen");
-    const opened=await control.reopenPlanning(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:3,reason:"Need correction",until:"2026-10-02T03:00:00.000Z"});
+    const opened=await control.reopenPlanning(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:4,reason:"Need correction",until:"2026-10-02T03:00:00.000Z"});
     expect(opened.state).toBe("OPEN");
     expect(await shifts.listOwnAssignments(principal,{centerId,startDate:"2026-10-05",endDate:"2026-10-11",termWeekId:weekId})).toHaveLength(1);
     expect(getPermissionDefinition("workforce.policy.manage")?.allowedScopes).toEqual(["GLOBAL"]);
