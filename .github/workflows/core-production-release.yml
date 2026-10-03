@@ -724,7 +724,9 @@ jobs:
             workflow_file="$RUNNER_TEMP/${stem}-workflow-predeploy.json"
             jq -c --arg workflow "$workflow" '.authorities | map(select(.workflow==$workflow)) | if length==1 then .[0] else empty end' "$migration_bundle_file" > "$receipt_file"
             [ -s "$receipt_file" ] || fail "Missing unique persisted migration authority receipt for ${workflow}."
+            expected_workflow_id="$(jq -r '.workflowId' "$receipt_file")"
             run_id="$(jq -r '.runId' "$receipt_file")"
+            [[ "$expected_workflow_id" =~ ^[1-9][0-9]*$ ]] || fail "Migration authority receipt workflow identity is invalid for ${workflow}."
             gh api "/repos/${repo}/actions/workflows/${workflow}" > "$workflow_file" \
               || fail "Cannot re-read canonical migration workflow ${workflow} before traffic promotion."
             jq -e --argjson wid "$expected_workflow_id" '.state=="active" and .id==$wid' "$workflow_file" >/dev/null \
