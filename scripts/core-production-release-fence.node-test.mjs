@@ -45,3 +45,12 @@ test('bootstrap authority supersession ignores skipped and unsuccessful same-SHA
     assert.match(selector,/starts with|starts_with|startswith|startsWith|starts_with|startswith/i);
   }
 });
+
+
+test('predecessor PASS receipt parser extracts immutable identity fields',()=>{
+  const workflow=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
+  assert.ok(workflow.includes("sed -nE 's/^- Workflow run:[[:space:]]*([1-9][0-9]*)$/\\1/p'"));
+  assert.ok(workflow.includes("sed -nE 's/^- Deployment ID:[[:space:]]*(.+)$/\\1/p'"));
+  assert.ok(workflow.includes("sed -nE 's/^- Worker version:[[:space:]]*(.+)$/\\1/p'"));
+  assert.ok(!workflow.includes("sed -nE 's/^\\\\- Workflow run:"));
+});
