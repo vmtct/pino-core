@@ -9,7 +9,7 @@ export const EXPECTED_SQL_FRAGMENTS={
 "idx_pinoria_world_instance_one_live":["where status='live'"],
 "pinoria_world_character_layer_delete_guard":["pinoria_world_character_layer_required"],
 "pinoria_world_character_layer_insert_guard":["new.id<>new.scene_id","pinoria_world_character_layer_required"],
-"pinoria_world_write_assertion_guard":["last_write_token=new.write_token","pinoria_world_stale"],
+"pinoria_world_write_assertion_guard":["last_write_token=new.write_token","subject_kind='world_delete'","subject_kind='scene_delete'","subject_kind='layer_delete'","pinoria_world_stale"],
 "pinoria_world_instance_scene_membership_guard":["pinoria_world_scene_instance_mismatch"],
 "pinoria_world_instance_layer_membership_guard":["layer_kind='media'","pinoria_world_layer_instance_mismatch"]
 };

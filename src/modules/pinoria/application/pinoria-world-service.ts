@@ -46,19 +46,19 @@ export class PinoriaWorldService {
 
   async updateWorld(context:RequestContext,id:CanonicalId<"pinoria_world">,input:UpdateWorldInput) {
     positiveVersion(input.expectedVersion);validateName(input.displayName);validateWorldType(input.worldType);validateStatus(input.status);validateAsset(input.thumbnailAssetKey);json(input.metadata);
-    const current=await this.requireWorld(id);if(current.version!==input.expectedVersion)stale();if(current.status==="ARCHIVED"&&input.status!=="ARCHIVED")conflict("Archived World cannot be reactivated in V1");
+    const current=await this.requireWorld(id);if(current.version!==input.expectedVersion)stale();const transitionAllowed=current.status===input.status||(current.status==="DRAFT"&&input.status==="ACTIVE")||(current.status==="ACTIVE"&&input.status==="ARCHIVED");if(!transitionAllowed)conflict("World status transition is invalid");
     const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">();
     await this.versioned(context,"PINORIA_WORLD_UPDATED","pinoria_world",id,input.expectedVersion,this.db.prepare(`UPDATE pinoria_worlds SET display_name=?,description_text=?,world_type=?,thumbnail_asset_key=?,metadata_json=?,status=?,updated_at=?,last_write_token=?,version=version+1 WHERE id=? AND version=?`).bind(input.displayName.trim(),input.descriptionText.trim(),input.worldType,input.thumbnailAssetKey,JSON.stringify(input.metadata),input.status,at,writeToken,id,input.expectedVersion),{status:input.status},at,writeToken);
     return this.world(id);
   }
 
-  async deleteWorld(context:RequestContext,id:CanonicalId<"pinoria_world">,force:boolean) {
-    const current=await this.requireWorld(id);const count=Number((await this.db.prepare(`SELECT COUNT(*) count FROM pinoria_world_instances WHERE world_id=?`).bind(id).first<{count:number}>())?.count??0);
+  async deleteWorld(context:RequestContext,id:CanonicalId<"pinoria_world">,expectedVersion:number,force:boolean) {
+    positiveVersion(expectedVersion);const current=await this.requireWorld(id);if(current.version!==expectedVersion)stale();const count=Number((await this.db.prepare(`SELECT COUNT(*) count FROM pinoria_world_instances WHERE world_id=?`).bind(id).first<{count:number}>())?.count??0);
     if(count>0&&!force)conflict("World has WorldInstances; Founder force delete is required");
-    const at=this.clock().toISOString(),statements:D1PreparedStatement[]=[];
+    const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">(),[assertDelete,clearDelete]=this.deleteGuard("WORLD_DELETE",id,expectedVersion,writeToken),statements:D1PreparedStatement[]=[assertDelete];
     if(force)statements.push(this.db.prepare(`DELETE FROM pinoria_world_instances WHERE world_id=?`).bind(id));
-    statements.push(this.db.prepare(`DELETE FROM pinoria_worlds WHERE id=?`).bind(id));
-    await this.commit(context,"PINORIA_WORLD_DELETED","pinoria_world",id,statements,{force,instanceCount:count,key:current.key},at);
+    statements.push(this.db.prepare(`DELETE FROM pinoria_worlds WHERE id=? AND version=?`).bind(id,expectedVersion),clearDelete);
+    await this.commit(context,"PINORIA_WORLD_DELETED","pinoria_world",id,statements,{force,instanceCount:count,key:current.key,expectedVersion},at);
     return { id, deleted:true, force };
   }
 
@@ -84,9 +84,9 @@ export class PinoriaWorldService {
     return this.scene(id);
   }
 
-  async deleteScene(context:RequestContext,id:CanonicalId<"pinoria_world_scene">) {
-    const scene=await this.requireScene(id),at=this.clock().toISOString();
-    await this.commit(context,"PINORIA_WORLD_SCENE_DELETED","pinoria_world_scene",id,[this.db.prepare(`DELETE FROM pinoria_world_scenes WHERE id=?`).bind(id)],{worldId:scene.worldId,key:scene.key},at);
+  async deleteScene(context:RequestContext,id:CanonicalId<"pinoria_world_scene">,expectedVersion:number) {
+    positiveVersion(expectedVersion);const scene=await this.requireScene(id);if(scene.version!==expectedVersion)stale();const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">(),[assertDelete,clearDelete]=this.deleteGuard("SCENE_DELETE",id,expectedVersion,writeToken);
+    await this.commit(context,"PINORIA_WORLD_SCENE_DELETED","pinoria_world_scene",id,[assertDelete,this.db.prepare(`DELETE FROM pinoria_world_scenes WHERE id=? AND version=?`).bind(id,expectedVersion),clearDelete],{worldId:scene.worldId,key:scene.key,expectedVersion},at);
     return {id,deleted:true};
   }
 
@@ -112,9 +112,9 @@ export class PinoriaWorldService {
     return this.layer(id);
   }
 
-  async deleteLayer(context:RequestContext,id:CanonicalId<"pinoria_world_scene_layer">) {
-    const current=await this.requireLayer(id);if(current.layerKind==="CHARACTER")invalid("Character layer is mandatory and cannot be deleted");const at=this.clock().toISOString();
-    await this.commit(context,"PINORIA_WORLD_LAYER_DELETED","pinoria_world_scene_layer",id,[this.db.prepare(`DELETE FROM pinoria_world_scene_layers WHERE id=? AND layer_kind='MEDIA'`).bind(id)],{sceneId:current.sceneId,key:current.key},at);
+  async deleteLayer(context:RequestContext,id:CanonicalId<"pinoria_world_scene_layer">,expectedVersion:number) {
+    positiveVersion(expectedVersion);const current=await this.requireLayer(id);if(current.version!==expectedVersion)stale();if(current.layerKind==="CHARACTER")invalid("Character layer is mandatory and cannot be deleted");const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">(),[assertDelete,clearDelete]=this.deleteGuard("LAYER_DELETE",id,expectedVersion,writeToken);
+    await this.commit(context,"PINORIA_WORLD_LAYER_DELETED","pinoria_world_scene_layer",id,[assertDelete,this.db.prepare(`DELETE FROM pinoria_world_scene_layers WHERE id=? AND version=? AND layer_kind='MEDIA'`).bind(id,expectedVersion),clearDelete],{sceneId:current.sceneId,key:current.key,expectedVersion},at);
     return {id,deleted:true};
   }
 
@@ -203,6 +203,10 @@ export class PinoriaWorldService {
   private async unlockRows(instanceId:CanonicalId<"pinoria_world_instance">){return(await this.db.prepare(`SELECT world_instance_id worldInstanceId,layer_id layerId FROM pinoria_world_instance_layer_unlocks WHERE world_instance_id=?`).bind(instanceId).all<UnlockRow>()).results;}
 
   private casGuard(subjectKind:"WORLD"|"SCENE"|"LAYER",subjectId:string,expectedVersion:number,writeToken:string):D1PreparedStatement[]{return[
+    this.db.prepare(`INSERT INTO pinoria_world_write_assertions(write_token,subject_kind,subject_id,expected_version) VALUES(?,?,?,?)`).bind(writeToken,subjectKind,subjectId,expectedVersion),
+    this.db.prepare(`DELETE FROM pinoria_world_write_assertions WHERE write_token=?`).bind(writeToken),
+  ];}
+  private deleteGuard(subjectKind:"WORLD_DELETE"|"SCENE_DELETE"|"LAYER_DELETE",subjectId:string,expectedVersion:number,writeToken:string):[D1PreparedStatement,D1PreparedStatement]{return[
     this.db.prepare(`INSERT INTO pinoria_world_write_assertions(write_token,subject_kind,subject_id,expected_version) VALUES(?,?,?,?)`).bind(writeToken,subjectKind,subjectId,expectedVersion),
     this.db.prepare(`DELETE FROM pinoria_world_write_assertions WHERE write_token=?`).bind(writeToken),
   ];}

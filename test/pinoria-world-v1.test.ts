@@ -31,7 +31,7 @@ describe("Pinoria World V1 foundation",()=>{
 
     const media=await service.createMediaLayer(context,scene.id,{expectedSceneVersion:scene.version,key:key("coral-bloom"),displayName:"Coral Bloom",mediaType:"PNG",assetKey:"pinoria/world/prism/coral.png",positionX:-12,positionY:20,zIndex:20});
     expect(media).toMatchObject({kind:"MEDIA",mediaType:"PNG",enabled:true});
-    await expect(service.deleteLayer(context,character!.id)).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+    await expect(service.deleteLayer(context,character!.id,character!.version)).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
     const moved=await service.updateLayer(context,character!.id,{expectedVersion:character!.version,positionX:3,positionY:16,scale:1.1,zIndex:32});
     expect(moved).toMatchObject({kind:"CHARACTER",positionX:3,positionY:16,scale:1.1,zIndex:32});
   });
@@ -103,8 +103,8 @@ describe("Pinoria World V1 foundation",()=>{
     const world=await service.createWorld(context,actorId,{key:key("scene-delete"),displayName:"Scene Delete",worldType:"SPECIAL"});
     const scene=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("scene-delete-one"),displayName:"Delete Me",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/delete-scene/base.png"});
     const character=scene.layers.find(layer=>layer.kind==="CHARACTER")!;
-    await expect(service.deleteLayer(context,character.id)).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
-    expect(await service.deleteScene(context,scene.id)).toMatchObject({deleted:true});
+    await expect(service.deleteLayer(context,character.id,character.version)).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+    expect(await service.deleteScene(context,scene.id,scene.version)).toMatchObject({deleted:true});
     expect(await db.prepare(`SELECT COUNT(*) count FROM pinoria_world_scene_layers WHERE id=?`).bind(character.id).first<{count:number}>()).toMatchObject({count:0});
   });
 
@@ -113,8 +113,9 @@ describe("Pinoria World V1 foundation",()=>{
     const world=await service.createWorld(context,actorId,{key:key("delete-world"),displayName:"Delete World",worldType:"OTHER"});
     const scene=await service.createScene(context,world.id,{expectedWorldVersion:world.version,key:key("delete-scene"),displayName:"Delete Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/delete/base.png"});
     await service.grantWorld(context,actorId,studentId,world.id);
-    await expect(service.deleteWorld(context,world.id,false)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
-    expect(await service.deleteWorld(context,world.id,true)).toMatchObject({deleted:true,force:true});
+    const currentWorld=(await service.catalog()).worlds.find(item=>item.id===world.id)!;
+    await expect(service.deleteWorld(context,world.id,currentWorld.version,false)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    expect(await service.deleteWorld(context,world.id,currentWorld.version,true)).toMatchObject({deleted:true,force:true});
     expect(await db.prepare(`SELECT COUNT(*) count FROM pinoria_world_scenes WHERE id=?`).bind(scene.id).first<{count:number}>()).toMatchObject({count:0});
   });
 
@@ -145,4 +146,27 @@ describe("Pinoria World V1 foundation",()=>{
     expect(auditCount).toMatchObject({count:1});
   });
 
+
+
+  it("enforces forward-only World lifecycle and stale definition deletes",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now));
+    const lifecycle=await service.createWorld(context,actorId,{key:key("lifecycle"),displayName:"Lifecycle",worldType:"CORE"});
+    const edit={displayName:"Lifecycle",descriptionText:"",worldType:"CORE" as const,thumbnailAssetKey:null,metadata:{}};
+    await expect(service.updateWorld(context,lifecycle.id,{...edit,expectedVersion:lifecycle.version,status:"ARCHIVED"})).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    const active=await service.updateWorld(context,lifecycle.id,{...edit,expectedVersion:lifecycle.version,status:"ACTIVE"});
+    await expect(service.updateWorld(context,lifecycle.id,{...edit,expectedVersion:active.version,status:"DRAFT"})).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    const archived=await service.updateWorld(context,lifecycle.id,{...edit,expectedVersion:active.version,status:"ARCHIVED"});
+    expect(archived.status).toBe("ARCHIVED");
+
+    const world=await service.createWorld(context,actorId,{key:key("stale-delete-world"),displayName:"Stale Delete",worldType:"SPECIAL"});
+    const worldV2=await service.updateWorld(context,world.id,{expectedVersion:world.version,displayName:"Stale Delete V2",descriptionText:"",worldType:"SPECIAL",thumbnailAssetKey:null,metadata:{},status:"DRAFT"});
+    await expect(service.deleteWorld(context,world.id,world.version,false)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    const scene=await service.createScene(context,world.id,{expectedWorldVersion:worldV2.version,key:key("stale-scene"),displayName:"Stale Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/stale/base.png"});
+    const sceneV2=await service.updateScene(context,scene.id,{expectedVersion:scene.version,displayName:"Stale Scene V2",descriptionText:"",sortOrder:scene.sortOrder,status:"ACTIVE",canvasWidth:1920,canvasHeight:1080,baseAssetKey:"pinoria/world/stale/base.png",metadata:{}});
+    await expect(service.deleteScene(context,scene.id,scene.version)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    const layer=await service.createMediaLayer(context,scene.id,{expectedSceneVersion:sceneV2.version,key:key("stale-layer"),displayName:"Stale Layer",mediaType:"PNG",assetKey:"pinoria/world/stale/layer.png"});
+    const layerV2=await service.updateLayer(context,layer.id,{expectedVersion:layer.version,positionX:1,positionY:1,scale:1,zIndex:21});
+    await expect(service.deleteLayer(context,layer.id,layer.version)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    expect(layerV2.version).toBe(layer.version+1);
+  });
 });
