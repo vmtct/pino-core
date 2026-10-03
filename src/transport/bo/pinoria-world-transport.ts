@@ -16,6 +16,7 @@ type Permission=
 
 export async function dispatchPinoriaWorldTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const path=request.path.replace(/^\/+|\/+$/g,"");if(!path.startsWith("pinoria/worlds"))return null;
+  requireLocalPasswordPrincipal(principal);
   const method=request.method.toUpperCase(),body=objectBody(request.body),service=new PinoriaWorldService(env.DB);
 
   if(path==="pinoria/worlds/media"&&method==="POST"){
@@ -105,6 +106,7 @@ export async function dispatchPinoriaWorldTransport(env:Env,context:RequestConte
   return null;
 }
 
+function requireLocalPasswordPrincipal(principal:AccessPrincipal){if(principal.externalProvider!=="local_password")throw new DomainError({code:ErrorCode.AccessPermissionDenied,message:"Pinoria World V1 requires a canonical local-password BO session",category:"forbidden",httpStatus:403});}
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:Permission){await access.authorizeSurfaceEntry(principal,"BO");await access.authorize(principal,permission,{});}
 function objectBody(value:unknown):Record<string,unknown>{if(value===undefined)return{};if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function optionalObject(value:unknown):Record<string,unknown>|undefined{return value===undefined?undefined:objectBody(value);}

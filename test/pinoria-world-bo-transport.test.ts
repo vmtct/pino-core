@@ -16,6 +16,12 @@ describe("Pinoria World BO transport ACL",()=>{
    const denied=await principal("world-read-denied",["team.bo.access"]);expect(await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds"},denied)).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
    const allowed=await principal("world-read-allowed",["team.bo.access","pinoria.world.view"]);const response=await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds"},allowed);expect(response.status).toBe(200);expect((response.body as {data:{worlds:unknown[]}}).data.worlds).toBeInstanceOf(Array);
  });
+ it("rejects non-local-password principals even when they hold World permissions",async()=>{
+   const local=await principal("world-provider-boundary",["team.bo.access","pinoria.world.view","pinoria.world.manage"]);
+   const nonLocal={...local,externalProvider:"cloudflare_access" as const,externalSubject:`cloudflare:${local.userId}`};
+   expect(await executeBoAccessAsPrincipal(env,{method:"GET",path:"pinoria/worlds"},nonLocal)).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
+   expect(await executeBoAccessAsPrincipal(env,{method:"POST",path:"pinoria/worlds",body:{key:`blocked-${Date.now()}`,displayName:"Blocked",worldType:"CORE"}},nonLocal)).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
+ });
  it("accepts governed PNG/WEBM uploads only with World manage permission",async()=>{
    const manager=await principal("world-media-manager",["team.bo.access","pinoria.world.manage"]);
    const allowed=await executeBoAccessAsPrincipal(env,{method:"POST",path:"pinoria/worlds/media",idempotencyKey:"world-media-core-1",body:{fileName:"base.png",mimeType:"image/png",bytes:validPng()}},manager);
