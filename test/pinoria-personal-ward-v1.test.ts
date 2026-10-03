@@ -76,4 +76,18 @@ describe("PNR-WARD Personal Ward V1",()=>{
     await legacy.grant(context,{...evidence(),studentProfileId:learner.studentProfileId,variantId,provenance:"STAFF_GRANT",sourceReference:"legacy learner BO",grantedByUserId:actorUserId,grantPolicy:"CATALOG_ACTIVE"});
     expect((await service.detail(learner.pinoriaSelfId)).variantOwnership.find(v=>v.id===variantId)?.ownership).toMatchObject({status:"OWNED",provenance:"STAFF_GRANT"});
   });
+
+  it("marks active learner and staff presence projections for reconciliation after setup changes",async()=>{
+    const service=new PinoriaPersonalWardService(db),learner=await student("Presence Learner"),learnerVariant=await wearable(`presence-learner-${seq}`);
+    await service.grant(context,{...evidence(),pinoriaSelfId:learner.pinoriaSelfId,kind:"VARIANT",itemId:learnerVariant,sourceReference:"presence test",actorUserId});
+    await service.applySetup(context,{...evidence(),pinoriaSelfId:learner.pinoriaSelfId,expectedCharacterVersion:0,characterSlots:{...emptyCharacter(),HEADWEAR:learnerVariant},expectedRelicVersion:0,relicSlots:emptyRelics(),actorUserId});
+    expect(Number((await db.prepare(`SELECT COUNT(*) count FROM pinoria_presence_projection_stream WHERE pinoria_self_id=? AND stream_kind='RECONCILE_REQUIRED' AND source_type='STUDENT_VISIT'`).bind(learner.pinoriaSelfId).first<{count:number}>())?.count??0)).toBeGreaterThan(0);
+    expect(Number((await db.prepare(`SELECT COUNT(*) count FROM pinoria_house_projection_stream WHERE student_profile_id=? AND stream_kind='RECONCILE_REQUIRED'`).bind(learner.studentProfileId).first<{count:number}>())?.count??0)).toBeGreaterThan(0);
+
+    const worker=await staff("Presence Staff"),staffVariant=await wearable(`presence-staff-${seq}`),sessionId=createCanonicalId<"timekeeping_session">();
+    await db.prepare(`INSERT INTO workforce_timekeeping_sessions(id,staff_member_id,center_id,assignment_id,work_date,status,check_in_at,check_out_at,close_mutation_id,created_at,updated_at) VALUES(?,?,?,NULL,'2026-10-03','OPEN',?,NULL,NULL,?,?)`).bind(sessionId,worker.staffMemberId,centerId,at,at,at).run();
+    await service.grant(context,{...evidence(),pinoriaSelfId:worker.pinoriaSelfId,kind:"VARIANT",itemId:staffVariant,sourceReference:"presence test",actorUserId});
+    await service.applySetup(context,{...evidence(),pinoriaSelfId:worker.pinoriaSelfId,expectedCharacterVersion:0,characterSlots:{...emptyCharacter(),HEADWEAR:staffVariant},expectedRelicVersion:0,relicSlots:emptyRelics(),actorUserId});
+    expect(Number((await db.prepare(`SELECT COUNT(*) count FROM pinoria_presence_projection_stream WHERE pinoria_self_id=? AND stream_kind='RECONCILE_REQUIRED' AND source_type='TIMEKEEPING_SESSION' AND source_id=?`).bind(worker.pinoriaSelfId,sessionId).first<{count:number}>())?.count??0)).toBe(1);
+  });
 });

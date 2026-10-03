@@ -16,7 +16,12 @@ type Kind="VARIANT"|"RELIC";
 export async function dispatchPinoriaPersonalWardTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const path=request.path.replace(/^\/+|\/+$/g,"");if(!path.startsWith("pinoria/ward/subjects"))return null;
   const method=request.method.toUpperCase(),body=objectBody(request.body),service=new PinoriaPersonalWardService(env.DB);
-  if(path==="pinoria/ward/subjects"&&method==="GET"){await authorize(access,principal,"pinoria.ward.subject.view");return ok(await service.subjects());}
+  if(path==="pinoria/ward/subjects"&&method==="GET"){
+    await authorize(access,principal,"pinoria.ward.subject.view");
+    const [subjects,entitlement]=await Promise.all([service.subjects(),access.getEntitlementProjection(principal,{})]);
+    const keys=new Set(entitlement.permissionKeys);
+    return ok({...subjects,capabilities:{view:keys.has("pinoria.ward.subject.view"),equip:keys.has("pinoria.ward.subject.equip"),unequip:keys.has("pinoria.ward.subject.unequip"),grant:keys.has("pinoria.ward.subject.grant"),revoke:keys.has("pinoria.ward.subject.revoke")}});
+  }
   if(path==="pinoria/ward/subjects/catalog"&&method==="GET"){await authorize(access,principal,"pinoria.ward.subject.view");return ok(await service.catalog());}
   const detail=/^pinoria\/ward\/subjects\/([0-9a-f-]{36})$/.exec(path);
   if(detail&&method==="GET"){await authorize(access,principal,"pinoria.ward.subject.view");return ok(await service.detail(id<"pinoria_self">(detail[1])));}
@@ -35,7 +40,7 @@ export async function dispatchPinoriaPersonalWardTransport(env:Env,context:Reque
   const setup=/^pinoria\/ward\/subjects\/([0-9a-f-]{36})\/setup$/.exec(path);
   if(setup&&method==="PUT"){
     const pinoriaSelfId=id<"pinoria_self">(setup[1]),characterSlots=characterSlotBody(body.characterSlots),relicSlots=relicSlotBody(body.relicSlots),detailState=await service.detail(pinoriaSelfId);
-    if(!detailState.character)throw conflict("Run Pinoria onboarding before editing this Personal Ward setup");
+    if(!detailState.character)conflict("Run Pinoria onboarding before editing this Personal Ward setup");
     const beforeCharacter=detailState.character.loadout.slots,beforeRelic=detailState.character.relicLoadout.slots;
     const changedCharacter=PINORIA_WARDROBE_SLOTS.filter(slot=>beforeCharacter[slot]!==characterSlots[slot]);
     const changedRelic=PINORIA_RELIC_SLOTS.filter(slot=>beforeRelic[slot]!==relicSlots[slot]);

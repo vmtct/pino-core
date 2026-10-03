@@ -22,7 +22,7 @@ beforeAll(async()=>{
 
 describe.sequential("PNR-WARD Personal Ward BO ACL",()=>{
   it("separates view from grant",async()=>{
-    const view=await user("ward-view",["pinoria.ward.subject.view"]);expect((await call(view,{method:"GET",path:"pinoria/ward/subjects"})).status).toBe(200);
+    const view=await user("ward-view",["pinoria.ward.subject.view"]);const listed=await call(view,{method:"GET",path:"pinoria/ward/subjects"});expect(listed.status).toBe(200);expect((listed.body as {data:{capabilities:Record<string,boolean>}}).data.capabilities).toEqual({view:true,equip:false,unequip:false,grant:false,revoke:false});
     expect(await call(view,{method:"POST",path:`pinoria/ward/subjects/${targetSelf}/grants`,idempotencyKey:"view-cannot-grant",body:{kind:"VARIANT",itemId:variantA,sourceReference:"test"}})).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
     const grant=await user("ward-grant",["pinoria.ward.subject.grant"]);expect((await call(grant,{method:"POST",path:`pinoria/ward/subjects/${targetSelf}/grants`,idempotencyKey:"grant-a",body:{kind:"VARIANT",itemId:variantA,sourceReference:"test"}})).status).toBe(201);
     expect((await call(grant,{method:"GET",path:`pinoria/ward/subjects/${targetSelf}`})).status).toBe(403);
