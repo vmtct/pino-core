@@ -496,9 +496,9 @@ jobs:
             [ "$(jq 'length' <<<"$predecessor_pass_matches")" -eq 1 ] \
               || fail "Prior governed Core production release has no unique exact-SHA PASS receipt."
             predecessor_pass_body="$(jq -r '.[0]' <<<"$predecessor_pass_matches")"
-            predecessor_run_id="$(sed -nE 's/^\\- Workflow run:[[:space:]]*([1-9][0-9]*)$/\\1/p' <<<"$predecessor_pass_body" | head -1)"
-            predecessor_deployment_id="$(sed -nE 's/^\\- Deployment ID:[[:space:]]*(.+)$/\\1/p' <<<"$predecessor_pass_body" | head -1)"
-            predecessor_worker_version="$(sed -nE 's/^\\- Worker version:[[:space:]]*(.+)$/\\1/p' <<<"$predecessor_pass_body" | head -1)"
+            predecessor_run_id="$(sed -nE 's/^- Workflow run:[[:space:]]*([1-9][0-9]*)$/\1/p' <<<"$predecessor_pass_body" | head -1)"
+            predecessor_deployment_id="$(sed -nE 's/^- Deployment ID:[[:space:]]*(.+)$/\1/p' <<<"$predecessor_pass_body" | head -1)"
+            predecessor_worker_version="$(sed -nE 's/^- Worker version:[[:space:]]*(.+)$/\1/p' <<<"$predecessor_pass_body" | head -1)"
             [ -n "$predecessor_run_id" ] && [ -n "$predecessor_deployment_id" ] && [ -n "$predecessor_worker_version" ] \
               || fail "Prior governed Core production PASS receipt lacks immutable deployment identity."
             [ "$predecessor_run_id" -lt "$GITHUB_RUN_ID" ] \
