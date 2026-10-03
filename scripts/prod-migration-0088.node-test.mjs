@@ -25,7 +25,7 @@ test('production ledger accepts exact 0087 baseline and exact 0088/0089/0090/009
   assert.deepEqual(classifyProductionLedger(e93,files),{state:'ALREADY_COMPLETE',head:'0093'});
   assert.deepEqual(classifyProductionLedger(e102,files),{state:'ALREADY_COMPLETE',head:'0102'});
   assert.throws(()=>classifyProductionLedger(e102.map((row,index)=>index===87?{...row,name:'0088_drift.sql'}:row),files),/not an exact canonical prefix/);
-  assert.throws(()=>classifyProductionLedger(e93.map((row,index)=>index===92?{...row,name:'0093_drift.sql'}:row),files),/not exact canonical/);
+  assert.throws(()=>classifyProductionLedger(e93.map((row,index)=>index===92?{...row,name:'0093_drift.sql'}:row),files),/not an exact canonical prefix/);
   assert.deepEqual(verifyPostflight(e88,files),{state:'PASS',head:'0088'});
   assert.throws(()=>classifyProductionLedger(e87.slice(0,-1),files),/not exact canonical/);
 });
