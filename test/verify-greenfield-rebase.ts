@@ -7,6 +7,7 @@ const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .sort();
 assert.ok(migrationNames.includes("0102_pinoria_world_foundation_v1.sql"));
 assert.ok(migrationNames.includes("0102_workforce_availability_registration_control.sql"));
+assert.ok(migrationNames.includes("0103_pinoria_personal_ward_v1.sql"));
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -38,7 +39,7 @@ verifyPopulatedLearningOwnerUpgrade();
 verifyTermWeekWorkforceContainmentGuard();
 verifyStaffPasswordResetChallengeBoundary();
 verifyPinoriaWorldFoundationV1();
-console.log("Verified fresh 0001..0102 including Pinoria World Foundation V1, Pinoria Starter Onboarding, Specialty Foundation V1, Display Runtime Platform foundation, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+console.log("Verified fresh 0001..0103 including Pinoria Personal Ward V1, Pinoria World Foundation V1, Pinoria Starter Onboarding, Specialty Foundation V1, Display Runtime Platform foundation, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
 
 
 

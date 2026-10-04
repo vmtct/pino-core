@@ -176,7 +176,7 @@ WHEN NEW.status<>'ACTIVE' AND EXISTS(SELECT 1 FROM pinoria_character_relic_loado
 
 DROP TRIGGER IF EXISTS pinoria_character_loadout_slot_ownership_guard;
 CREATE TRIGGER pinoria_character_loadout_slot_ownership_guard BEFORE INSERT ON pinoria_character_loadout_slots
-WHEN NOT EXISTS(SELECT 1 FROM pinoria_character_loadouts l WHERE l.character_id=NEW.character_id AND l.pinoria_self_id IS NOT NULL AND EXISTS(SELECT 1 FROM pinoria_self_ward_variant_ownership o WHERE o.pinoria_self_id=l.pinoria_self_id AND o.variant_id=NEW.variant_id AND o.status='OWNED'))
+WHEN NOT EXISTS(SELECT 1 FROM pinoria_character_loadouts l WHERE l.character_id=NEW.character_id AND ((l.pinoria_self_id IS NOT NULL AND EXISTS(SELECT 1 FROM pinoria_self_ward_variant_ownership o WHERE o.pinoria_self_id=l.pinoria_self_id AND o.variant_id=NEW.variant_id AND o.status='OWNED')) OR (l.student_profile_id IS NOT NULL AND (EXISTS(SELECT 1 FROM pinoria_student_wearable_variants o WHERE o.student_profile_id=l.student_profile_id AND o.variant_id=NEW.variant_id) OR EXISTS(SELECT 1 FROM pinoria_manual_wearable_variant_grants g WHERE g.student_profile_id=l.student_profile_id AND g.variant_id=NEW.variant_id)) AND NOT EXISTS(SELECT 1 FROM pinoria_wearable_variant_revocations r WHERE r.student_profile_id=l.student_profile_id AND r.variant_id=NEW.variant_id))))
 BEGIN SELECT RAISE(ABORT,'PINORIA_WARDROBE_UNOWNED_VARIANT'); END;
 DROP TRIGGER IF EXISTS pinoria_character_loadout_slot_receipt_guard;
 CREATE TRIGGER pinoria_character_loadout_slot_receipt_guard BEFORE INSERT ON pinoria_character_loadout_slots
