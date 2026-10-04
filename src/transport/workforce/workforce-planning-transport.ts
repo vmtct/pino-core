@@ -139,10 +139,25 @@ async function executePlanningWithPrincipal(
       await access.authorizeSurface(principal, "BO", { centerId });
       await access.authorize(principal, "workforce.plan.view", { centerId });
       const control = new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB));
+      const availability = await control.availability(centerId, termWeekId);
       return { status: 200, body: { data: {
-        availability: await control.availability(centerId, termWeekId),
+        availability,
         planning: await control.planning(centerId, termWeekId),
+        availabilityRegistrationOpen: availability.availabilityRegistrationOpen,
       } }, requestId: context.requestId };
+    }
+
+    if (path === "availability/registration" && method === "POST") {
+      const control = new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB));
+      const data = await control.setAvailabilityRegistration(context, principal, {
+        ...(await replayEvidence(request, input)),
+        centerId: parseCanonicalId<"center">(stringField(input.centerId)),
+        termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
+        expectedVersion: nonNegativeIntegerField(input.expectedVersion),
+        reason: stringField(input.reason),
+        open: booleanField(input.open),
+      });
+      return { status: 200, body: { data }, requestId: context.requestId };
     }
 
     if ((path === "availability/lock" || path === "availability/reopen" || path === "planning/publish" || path === "planning/reopen") && method === "POST") {
@@ -361,6 +376,7 @@ function objectBody(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
+function booleanField(value: unknown): boolean { if (typeof value !== "boolean") invalid("Expected a boolean"); return value; }
 function integerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 1) invalid("Expected a positive integer"); return Number(value); }
 function nonNegativeIntegerField(value: unknown): number { if (!Number.isSafeInteger(value) || Number(value) < 0) invalid("Expected a non-negative integer"); return Number(value); }
 function optionalStringField(value: unknown): string | null { if (value == null) return null; if (typeof value !== "string") invalid("Optional string must be a string"); return value.trim() || null; }

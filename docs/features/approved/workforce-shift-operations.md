@@ -4,9 +4,9 @@ document_type: FEATURE_SPEC
 feature_id: workforce-shift-operations
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: IMPLEMENTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: LOCAL_INTEGRATED
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved greenfield Workforce operational shift decision
 surfaces: pino-core
@@ -97,3 +97,16 @@ Center, Workforce identity, Access domain contracts, and Operating Cycle are loc
 This amendment supersedes the v1 statements above that make SUBMITTED availability Staff-immutable or exclude post-submit correction. A SUBMITTED availability remains editable and may be resubmitted while the canonical Availability Window is OPEN; a governed VOIDED projection is terminal and may never be resurrected. Availability writes are fenced atomically against both a concurrent void and a concurrent Week Control version change.
 
 Availability Window policy resolves a GLOBAL default with optional CENTER override and fails closed when configuration is unavailable. Manual lock/reopen uses distinct Center-scoped permissions, optimistic control versioning, bounded reopen expiry, audit, and idempotent command receipts. These Week Control decisions are operational gates, not a second availability aggregate.
+
+
+## Founder-approved TermWeek Availability Registration Control amendment — 2026-10-02
+
+This amendment adds an explicit Workforce operational control for whether a canonical TermWeek is accepting Staff availability registration. BO presents the control on the TermWeek row as **Mở đăng ký ca**, but Operating Cycle remains the neutral owner of TermWeek identity/date/rhythm and receives no lifecycle/status field. Workforce stores the decision per canonical Center + TermWeek in Week Control.
+
+availabilityRegistrationOpen=false is the default and means the TermWeek is not discoverable as an availability-registration choice in TOS and Staff availability EDIT/SUBMIT mutations fail closed. availabilityRegistrationOpen=true makes the TermWeek discoverable in TOS; multiple TermWeeks may be open concurrently. TOS must use the canonical open-registration projection and must not infer current week, next week, ordinal + 1, or date + 7 days.
+
+The explicit registration control is a prerequisite, not a bypass. Existing Availability Window policy/manual lock remains an additional gate. A TermWeek can therefore be registration-enabled yet temporarily policy-locked; its Staff mutation still fails closed. Closing registration preserves existing draft/submitted/history facts and Manager reads, but removes the week from TOS registration discovery and prevents further Staff writes.
+
+Opening/closing registration is an audited, idempotent BO operational decision using optimistic Week Control versioning. Existing directional Week Control permissions remain authoritative: opening requires workforce.availability.reopen; closing requires workforce.availability.lock. Every Staff availability mutation must atomically prove the observed Week Control version so a concurrent registration close cannot commit a stale write.
+
+V1 intentionally adds no opensAt/closesAt, deadline, reminder, minimum/maximum selection, auto-open, auto-assignment, or new policy DSL. Those remain later policy/workflow layers.

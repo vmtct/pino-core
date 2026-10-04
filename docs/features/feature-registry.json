@@ -610,14 +610,14 @@
         "docs/adr/0027-workforce-shift-operations.md"
       ],
       "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
+      "implementationStatus": "PARTIAL",
       "governanceMode": "STANDARD_V1",
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/workforce-shift-operations.md",
         "docs/adr/0027-workforce-shift-operations.md"
       ],
-      "readinessStatus": "LOCAL_INTEGRATED",
+      "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/workforce-shift-operations-runtime-handoff-v1.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
@@ -639,7 +639,8 @@
         }
       ],
       "surfaces": [
-        "pino-core"
+        "pino-core",
+        "pino-team-os"
       ],
       "featureCode": "WFM-SHIFT",
       "domain": "WORKFORCE",
