@@ -466,8 +466,8 @@ jobs:
                   || true
                 fail "Current 100% serving Core predecessor marker is not a valid 40-hex Core SHA."
               }
-            [ "$predecessor_sha" != "$CORE_SHA" ] \
-              || fail "Current 100% serving Core predecessor unexpectedly equals the candidate SHA before upload."
+            same_sha_serving=false
+            [ "$predecessor_sha" != "$CORE_SHA" ] || same_sha_serving=true
 
             predecessor_prs="$(gh api -H 'Accept: application/vnd.github+json' "/repos/${repo}/commits/${predecessor_sha}/pulls")" \
               || fail "Cannot resolve merged-main provenance for the governed Core predecessor."
@@ -509,7 +509,8 @@ jobs:
               <<<"$predecessor_release_comments")"
             [ "$(jq 'length' <<<"$predecessor_pass_matches")" -eq 1 ] \
               || fail "Prior governed Core production release has no unique exact-SHA PASS receipt."
-            predecessor_pass_body="$(jq -r '.[0] | gsub("\\n"; "\n")' <<<"$predecessor_pass_matches")"
+            predecessor_pass_body="$(jq -r '.[0]' <<<"$predecessor_pass_matches")"
+            predecessor_pass_body="$(printf '%b' "$predecessor_pass_body")"
             predecessor_run_id="$(sed -nE 's/^- Workflow run:[[:space:]]*([1-9][0-9]*)$/\1/p' <<<"$predecessor_pass_body" | head -1)"
             [ -n "$predecessor_run_id" ] \
               || fail "Prior governed Core production PASS receipt has no valid workflow run identity."
@@ -548,6 +549,12 @@ jobs:
 
             [ "$predecessor_message" = "Core production $predecessor_sha" ] \
               || fail "Current 100% serving Core predecessor marker is not the exact governed predecessor SHA."
+
+            if [ "$same_sha_serving" = true ]; then
+              comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Workflow run: ${GITHUB_RUN_ID}\n- Workflow attempt: ${GITHUB_RUN_ATTEMPT}\n- Authorization body hash: ${AUTH_BODY_HASH}\n- Worker version: ${old_version}\n- Deployment ID: ${old_deployment_id}\n- Traffic: 100%\n- Release action: verified same-SHA serving no-op\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo Worker upload/promotion, D1 migration, route, custom-domain, or application-data mutation was performed."
+              echo "Exact candidate ${CORE_SHA} is already the governed 100% serving Core version; terminalized as verified no-op."
+              exit 0
+            fi
           fi
           version_id=""
           versions_json=""
@@ -723,7 +730,9 @@ jobs:
             workflow_file="$RUNNER_TEMP/${stem}-workflow-predeploy.json"
             jq -c --arg workflow "$workflow" '.authorities | map(select(.workflow==$workflow)) | if length==1 then .[0] else empty end' "$migration_bundle_file" > "$receipt_file"
             [ -s "$receipt_file" ] || fail "Missing unique persisted migration authority receipt for ${workflow}."
+            expected_workflow_id="$(jq -r '.workflowId' "$receipt_file")"
             run_id="$(jq -r '.runId' "$receipt_file")"
+            [[ "$expected_workflow_id" =~ ^[1-9][0-9]*$ ]] || fail "Migration authority receipt workflow identity is invalid for ${workflow}."
             gh api "/repos/${repo}/actions/workflows/${workflow}" > "$workflow_file" \
               || fail "Cannot re-read canonical migration workflow ${workflow} before traffic promotion."
             jq -e --argjson wid "$expected_workflow_id" '.state=="active" and .id==$wid' "$workflow_file" >/dev/null \
