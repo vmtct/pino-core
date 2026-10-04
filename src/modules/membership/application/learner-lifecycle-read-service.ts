@@ -60,7 +60,7 @@ export class LearnerLifecycleReadService {
     if (!rows.length) return [];
     const ids = rows.map((row) => row.id);
     const houses = await this.houseMap(ids);
-    const paths = await this.activePathMap(ids);
+    const paths = await this.activePathMap(ids, centerId);
     return rows.map((row) => this.directoryItem(row, houses.has(row.id), paths.get(row.id) ?? []));
   }
 
@@ -105,11 +105,11 @@ export class LearnerLifecycleReadService {
     return result;
   }
 
-  private async activePathMap(studentIds: string[]): Promise<Map<string, LearnerDirectoryItem["activePaths"]>> {
+  private async activePathMap(studentIds: string[], centerId: CanonicalId<"center"> | null = null): Promise<Map<string, LearnerDirectoryItem["activePaths"]>> {
     const result = new Map<string, LearnerDirectoryItem["activePaths"]>();
     for (let offset = 0; offset < studentIds.length; offset += 80) {
       const batch = studentIds.slice(offset, offset + 80);
-      const rows = (await this.db.prepare(`SELECT s.student_profile_id,s.path_program_id,p.display_name FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.lifecycle='ACTIVE' AND s.student_profile_id IN (${batch.map(() => "?").join(",")}) ORDER BY p.display_name`).bind(...batch).all<{ student_profile_id: string; path_program_id: string; display_name: string }>()).results;
+      const rows = (await this.db.prepare(`SELECT s.student_profile_id,s.path_program_id,p.display_name FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.lifecycle='ACTIVE' AND s.student_profile_id IN (${batch.map(() => "?").join(",")}) AND (? IS NULL OR EXISTS (SELECT 1 FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id WHERE e.subscription_id=s.id AND rc.center_id=?)) ORDER BY p.display_name`).bind(...batch, centerId, centerId).all<{ student_profile_id: string; path_program_id: string; display_name: string }>()).results;
       for (const row of rows) result.set(row.student_profile_id, uniquePaths([...(result.get(row.student_profile_id) ?? []), { id: parseCanonicalId<"path_program">(row.path_program_id), displayName: row.display_name }]));
     }
     return result;
