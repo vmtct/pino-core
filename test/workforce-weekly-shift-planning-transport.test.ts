@@ -1,5 +1,5 @@
 import { env, SELF } from "cloudflare:test";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { createPolicyDefinitionRegistry } from "../src/app/policy-definition-registry";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
@@ -38,6 +38,8 @@ let teachingRunningClassId: CanonicalId<"running_class">;
 
 describe("private Workforce weekly planning transport", () => {
   beforeAll(async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-10-04T11:00:00.000Z"));
     const context = createRequestContext("development");
     const bootstrap = await ensureFounderBootstrap(db, context, "weekly-planning-founder@pino.invalid");
     await ensurePermissionRegistry(db, context);
@@ -679,6 +681,10 @@ describe("private Workforce weekly planning transport", () => {
 
     const publicResponse = await SELF.fetch("https://core.test/internal/workforce/planning/weekly");
     expect(publicResponse.status).toBe(404);
+  });
+
+  afterAll(() => {
+    vi.useRealTimers();
   });
 });
 
