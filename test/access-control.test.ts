@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { AccessService } from "../src/modules/access-control/application/access-service";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
-import { evaluateFeatureAuthorization } from "../src/modules/access-control/domain/authorization";
+import { evaluateFeatureAuthorization, evaluateFeatureEntryAuthorization } from "../src/modules/access-control/domain/authorization";
 import { PERMISSION_REGISTRY,getPermissionDefinition } from "../src/modules/access-control/domain/permission-registry";
 import type { AccessPrincipal, EffectiveGrant } from "../src/modules/access-control/domain/types";
 import { createCanonicalId, parseCanonicalId } from "../src/platform/ids/canonical-id";
@@ -277,3 +277,12 @@ function grant(
     contextualPolicy,
   };
 }
+
+describe("Ward catalog Manager entry scope", () => {
+  it("allows center-scoped Manager grants to read the shared Ward catalog while global-only mutations remain denied", () => {
+    const centerId = createCanonicalId<"center">();
+    expect(getPermissionDefinition("pinoria.ward.catalog.view")?.allowedScopes).toContain("CENTER");
+    expect(evaluateFeatureEntryAuthorization("pinoria.ward.catalog.view", [grant("pinoria.ward.catalog.view", "CENTER", centerId)]).allowed).toBe(true);
+    expect(evaluateFeatureEntryAuthorization("pinoria.ward.catalog.manage", [grant("pinoria.ward.catalog.manage", "CENTER", centerId)]).allowed).toBe(false);
+  });
+});
