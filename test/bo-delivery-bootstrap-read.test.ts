@@ -82,6 +82,35 @@ describe("F3 BO delivery bootstrap read projection", () => {
     }));
   });
 
+  it("allows CENTER-scoped subscription readers only the requested center bootstrap", async () => {
+    const centerA = createCanonicalId<"center">();
+    const centerB = createCanonicalId<"center">();
+    const pathId = createCanonicalId<"path_program">();
+    const spaceA = createCanonicalId<"learning_space">();
+    const spaceB = createCanonicalId<"learning_space">();
+    const classA = createCanonicalId<"running_class">();
+    const classB = createCanonicalId<"running_class">();
+    await db.batch([
+      db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'scope-a','Scope A','Asia/Ho_Chi_Minh','active',?,?)`).bind(centerA,at,at),
+      db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,'scope-b','Scope B','Asia/Ho_Chi_Minh','active',?,?)`).bind(centerB,at,at),
+      db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,'scope-path','Scope Path','ACTIVE',?,?,1)`).bind(pathId,at,at),
+      db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,'scope-room-a','Room A',6,8,'ACTIVE',1,?,?)`).bind(spaceA,centerA,at,at),
+      db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,'scope-room-b','Room B',6,8,'ACTIVE',1,?,?)`).bind(spaceB,centerB,at,at),
+      db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,4,'18:00','19:30','FIXED_COHORT',90,6,8,'ACTIVE',1,?,?)`).bind(classA,centerA,pathId,spaceA,'Scope A class',at,at),
+      db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,5,'18:00','19:30','FIXED_COHORT',90,6,8,'ACTIVE',1,?,?)`).bind(classB,centerB,pathId,spaceB,'Scope B class',at,at),
+    ]);
+    const manager = await user("f3-center-reader", ["team.bo.access","membership.subscription.view"], "CENTER", centerA);
+    const response = await executeBoAccessAsPrincipal(env,{method:"GET",path:"delivery/bootstrap-state",resource:{centerId:centerA}},manager);
+    expect(response.status).toBe(200);
+    const state=(response.body as {data:{centers:Array<{id:string}>;learningSpaces:Array<{id:string}>;runningClasses:Array<{id:string}>}}).data;
+    expect(state.centers.map(row=>row.id)).toEqual([centerA]);
+    expect(state.learningSpaces.some(row=>row.id===spaceA)).toBe(true);
+    expect(state.learningSpaces.some(row=>row.id===spaceB)).toBe(false);
+    expect(state.runningClasses.some(row=>row.id===classA)).toBe(true);
+    expect(state.runningClasses.some(row=>row.id===classB)).toBe(false);
+    expect((await executeBoAccessAsPrincipal(env,{method:"GET",path:"delivery/bootstrap-state",resource:{centerId:centerB}},manager)).status).toBe(403);
+  });
+
   it("denies a BO principal without bo.operations.view", async () => {
     const entryOnly = await user("f3-entry", ["team.bo.access"]);
     const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "delivery/bootstrap-state" }, entryOnly);
@@ -101,7 +130,7 @@ describe("F3 BO delivery bootstrap read projection", () => {
   });
 });
 
-async function user(prefix: string, permissionKeys: string[], scopeType: "GLOBAL" | "PATH" = "GLOBAL", scopeId: ReturnType<typeof createCanonicalId> | null = null): Promise<AccessPrincipal> {
+async function user(prefix: string, permissionKeys: string[], scopeType: "GLOBAL" | "CENTER" | "PATH" = "GLOBAL", scopeId: ReturnType<typeof createCanonicalId> | null = null): Promise<AccessPrincipal> {
   const userId = createCanonicalId<"access_user">();
   const email = `${prefix}-${userId.slice(-8)}@pino.invalid`;
   await db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(userId, at, at).run();

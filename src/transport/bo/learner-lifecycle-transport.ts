@@ -52,9 +52,10 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   const openStudioDirectory=path==="open-studio/learners";
   if(method==="GET"&&(path==="learners"||openStudioDirectory)){
     if(openStudioDirectory)await authorize(access,principal,"open_studio.manage",{});
-    await authorize(access,principal,"student.profile.view",{});
-    await authorize(access,principal,"membership.subscription.view",{});
-    return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),...(body.beforeStudentId===undefined?{}:{beforeStudentId:id<"student_profile">(body.beforeStudentId)})}));
+    const centerId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
+    await authorize(access,principal,"student.profile.view",centerId?{centerId}:{});
+    await authorize(access,principal,"membership.subscription.view",centerId?{centerId}:{});
+    return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),...(body.beforeStudentId===undefined?{}:{beforeStudentId:id<"student_profile">(body.beforeStudentId)}),...(centerId?{centerId}:{})}));
   }
   const lifecycleMatch=/^(open-studio\/)?students\/([0-9a-f-]{36})\/lifecycle$/.exec(path);
   if(method==="GET"&&lifecycleMatch){

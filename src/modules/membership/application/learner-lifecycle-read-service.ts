@@ -44,17 +44,19 @@ export interface LearnerLifecycleProjection {
 export class LearnerLifecycleReadService {
   constructor(private readonly db: D1Database) {}
 
-  async directory(input: { query?: string; limit?: number; beforeStudentId?: CanonicalId<"student_profile"> } = {}): Promise<LearnerDirectoryItem[]> {
+  async directory(input: { query?: string; limit?: number; beforeStudentId?: CanonicalId<"student_profile">; centerId?: CanonicalId<"center"> } = {}): Promise<LearnerDirectoryItem[]> {
     const query = (input.query ?? "").trim().toLowerCase();
     const limit = Math.min(Math.max(input.limit ?? 100, 1), 200);
     const beforeStudentId = input.beforeStudentId ?? null;
+    const centerId = input.centerId ?? null;
     const rows = (await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version
       FROM student_profiles
       WHERE status='ACTIVE'
+        AND (? IS NULL OR EXISTS (SELECT 1 FROM subscriptions s JOIN enrollments e ON e.subscription_id=s.id JOIN running_classes rc ON rc.id=e.running_class_id WHERE s.student_profile_id=student_profiles.id AND rc.center_id=?))
         AND (?='' OR lower(display_name) LIKE '%'||?||'%')
         AND (? IS NULL OR id < ?)
       ORDER BY id DESC LIMIT ?`)
-      .bind(query, query, beforeStudentId, beforeStudentId, limit).all<StudentRow>()).results;
+      .bind(centerId, centerId, query, query, beforeStudentId, beforeStudentId, limit).all<StudentRow>()).results;
     if (!rows.length) return [];
     const ids = rows.map((row) => row.id);
     const houses = await this.houseMap(ids);
