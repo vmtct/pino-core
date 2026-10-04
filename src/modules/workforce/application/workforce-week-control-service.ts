@@ -17,7 +17,7 @@ import type { WorkforceCommandReplay } from "./shift-operations-service";
 
 export type WorkforceWindowKind = "AVAILABILITY" | "PLANNING";
 export type WorkforceWindowState = "OPEN" | "LOCKED";
-export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "REGISTRATION_CLOSED" | "CONFIGURATION_UNAVAILABLE";
+export type WorkforceWindowReason = "POLICY" | "MANUAL_LOCK" | "MANUAL_REOPEN" | "REGISTRATION_CLOSED" | "REGISTRATION_OPEN" | "CONFIGURATION_UNAVAILABLE";
 
 export interface WorkforceWindowDecision {
   kind: WorkforceWindowKind;
@@ -77,6 +77,10 @@ export class WorkforceWeekControlService {
     };
     if (override === "FORCE_OPEN" && overrideUntil && overrideUntil > now) return {
       kind, state: "OPEN", reason: "MANUAL_REOPEN", cutoffAt: null, overrideUntil,
+      policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
+    };
+    if (kind === "AVAILABILITY" && availabilityRegistrationOpen) return {
+      kind, state: "OPEN", reason: "REGISTRATION_OPEN", cutoffAt: null, overrideUntil: null,
       policyVersionId: null, controlVersion: control?.version ?? 0, availabilityRegistrationOpen,
     };
 
