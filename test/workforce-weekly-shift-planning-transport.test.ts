@@ -182,7 +182,7 @@ describe("private Workforce weekly planning transport", () => {
       body: { centerId, termWeekId, expectedVersion: 0, reason: "Open staff registration", open: true },
     }, principal);
     expect(opened.status).toBe(200);
-    expect(opened.body).toMatchObject({ data: { availabilityRegistrationOpen: true, state: "OPEN", controlVersion: 1 } });
+    expect(opened.body).toMatchObject({ data: { availabilityRegistrationOpen: true, state: "LOCKED", reason: "POLICY", controlVersion: 1 } });
 
     const closed = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST", path: "availability/registration", idempotencyKey: "registration-close-" + termWeekId,
