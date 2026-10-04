@@ -85,7 +85,7 @@ export const PERMISSION_REGISTRY = [
   permission("pinoria.wardrobe.manage", "pinoria", "Manage Pinoria Wardrobe", "Apply an owned and slot-compatible Pinoria loadout for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.wardrobe.grant", "pinoria", "Grant Pinoria Wardrobe item", "Grant one bounded MVP wearable variant with explicit provenance for an authorized learner within Center scope.", "mutation", "TOS", CENTER_SCOPES),
   permission("pinoria.effect.catalog.view", "pinoria", "View Pinoria Effect catalog", "View code-defined Pinoria Effect identity, implementation version, capabilities, and read-only behavior documentation.", "read", "BO", GLOBAL_ONLY),
-  permission("pinoria.ward.catalog.view", "pinoria", "View Ward catalog", "View canonical Pinoria wearable items, variants, render metadata, lifecycle, and downstream usage.", "read", "BO", GLOBAL_ONLY),
+  permission("pinoria.ward.catalog.view", "pinoria", "View Ward catalog", "View canonical Pinoria wearable items, variants, render metadata, lifecycle, and downstream usage.", "read", "BO", CENTER_SCOPES),
   permission("pinoria.ward.catalog.manage", "pinoria", "Manage Ward catalog", "Create and edit draft Pinoria wearable items and variants.", "mutation", "BO", GLOBAL_ONLY),
   permission("pinoria.ward.catalog.publish", "pinoria", "Publish Ward catalog", "Activate or archive canonical Pinoria wearable items and variants after validation.", "mutation", "BO", GLOBAL_ONLY),
   permission("pinoria.ward.set.view", "pinoria", "View Ward sets", "View canonical Ward set membership and synthesized WEBM references.", "read", "BO", GLOBAL_ONLY),
