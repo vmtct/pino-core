@@ -81,6 +81,41 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     expect(JSON.stringify(page)).not.toContain("ip");
   });
 
+  it("returns only authorized active Centers for scoped Manager bootstrap", async () => {
+    const scopedResponse = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping/centers" }, scoped);
+    expect(scopedResponse.status).toBe(200);
+    const scopedCenters = (scopedResponse.body as { data: Array<{ id: string; displayLabel: string }> }).data;
+    expect(scopedCenters.map((center) => center.id)).toEqual([centerId]);
+
+    const founderResponse = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping/centers" }, founder);
+    expect(founderResponse.status).toBe(200);
+    const founderCenters = (founderResponse.body as { data: Array<{ id: string; displayLabel: string }> }).data;
+    expect(founderCenters.map((center) => center.id)).toEqual(expect.arrayContaining([centerId, otherCenterId]));
+  });
+
+  it("accepts millisecond-precision CLOSED timestamps for workDate and History range reads", async () => {
+    const millisecondStaff = await insertStaff("Millisecond Precision Staff");
+    const assignment = await insertAssignment(millisecondStaff, centerId, "2026-09-07", "08:00", "12:00");
+    const sessionId = await insertSession(
+      millisecondStaff,
+      centerId,
+      assignment.assignmentId,
+      "2026-09-07",
+      "2026-09-07T01:00:00.683Z",
+      "2026-09-07T02:37:25.752Z",
+    );
+
+    for (const body of [
+      { centerId, workDate: "2026-09-07" },
+      { centerId, startDate: "2026-09-07", endDate: "2026-09-07" },
+    ]) {
+      const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body }, scoped);
+      expect(response.status).toBe(200);
+      const page = (response.body as { data: ManagerTimekeepingPage }).data;
+      expect(page.data).toContainEqual(expect.objectContaining({ id: sessionId, status: "CLOSED", durationSeconds: 5845 }));
+    }
+  });
+
   it("supports status/staff filters and cursor pagination", async () => {
     const open = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: { centerId, workDate: "2026-09-06", staffMemberId: staffId, status: "OPEN" } }, founder);
     expect(open.status).toBe(200);

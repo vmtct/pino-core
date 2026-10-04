@@ -57,6 +57,12 @@ export interface ManagerTimekeepingPage {
   summary: { totalSessions: number; openSessions: number; closedSessions: number };
 }
 
+export interface ManagerTimekeepingCenterOption {
+  id: CenterId;
+  displayLabel: string;
+  timeZone: string;
+}
+
 interface Row {
   id: string;
   staff_member_id: string;
@@ -91,6 +97,24 @@ export class WorkforceTimekeepingManagerReadService {
     private readonly db: D1Database,
     private readonly access: Pick<AccessService, "authorizeSurface" | "authorize">,
   ) {}
+
+  async listCenters(principal: AccessPrincipal): Promise<ManagerTimekeepingCenterOption[]> {
+    const rows = (await this.db.prepare(`SELECT id,display_name,time_zone FROM centers WHERE status='active' ORDER BY display_name,id`).all<{ id: string; display_name: string; time_zone: string }>()).results;
+    const visible: ManagerTimekeepingCenterOption[] = [];
+    for (const row of rows) {
+      const centerId = parseCanonicalId<"center">(row.id);
+      const resource = { centerId };
+      try {
+        await this.access.authorizeSurface(principal, "BO", resource);
+        await this.access.authorize(principal, "staff.timekeeping.view", resource);
+        visible.push({ id: centerId, displayLabel: row.display_name, timeZone: row.time_zone });
+      } catch (error) {
+        if (error instanceof DomainError && error.httpStatus === 403) continue;
+        throw error;
+      }
+    }
+    return visible;
+  }
 
   async list(principal: AccessPrincipal, input: ManagerTimekeepingQuery): Promise<ManagerTimekeepingPage> {
     const { startDate, endDate } = validateDates(input);
@@ -210,8 +234,8 @@ function durationValues(status: ManagerTimekeepingStatus, checkInAt: string, che
   if (status === "OPEN") return null;
   if (!checkOutAt) throw new Error("CLOSED TimekeepingSession is missing checkOutAt");
   const ms = Date.parse(checkOutAt) - Date.parse(checkInAt);
-  if (!Number.isFinite(ms) || ms <= 0 || ms % 1000 !== 0) throw new Error("Invalid TimekeepingSession duration");
-  return ms / 1000;
+  if (!Number.isFinite(ms) || ms <= 0) throw new Error("Invalid TimekeepingSession duration");
+  return Math.floor(ms / 1000);
 }
 
 function validateDates(input: ManagerTimekeepingQuery): { startDate: string; endDate: string } {
