@@ -59,6 +59,11 @@ jobs:
           [ "$(jq -r '.title' <<<"$issue_json")" = "[GPT] Core production release" ] || fail_request "Release issue title changed."
           [ "$(jq -r '.state' <<<"$issue_json")" = "open" ] || fail_request "Release issue is not open."
           issue_body="$(jq -r '.body // ""' <<<"$issue_json")"
+          request_body_file="$RUNNER_TEMP/core-production-release-request-body.txt"
+          printf '%s' "$issue_body" > "$request_body_file"
+          request_verdict="$(node scripts/production-authority/release-request.mjs --cmd verify --title "$(jq -r '.title' <<<"$issue_json")" --body-file "$request_body_file")" \
+            || fail_request "Release request failed shared executable verification."
+          [ "$(jq -r '.status' <<<"$request_verdict")" = "PASS" ] || fail_request "Release request shared verifier did not PASS."
           live_auth_hash="$(printf '%s' "$issue_body" | sha256sum | cut -d' ' -f1)"
           [ "$live_auth_hash" = "$AUTH_BODY_HASH" ] || fail_request "Release authorization body changed after the original workflow event."
           [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || fail_request "Workflow attempt identity is invalid."

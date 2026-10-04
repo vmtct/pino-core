@@ -39,3 +39,13 @@ test('CLI emits the same typed request without mutating GitHub',()=>{
   assert.equal(out.title,'[GPT] Core production release');
   assert.equal(out.body,buildCoreProductionReleaseRequest({candidateSha:sha,bootstrapIssue:1518,readinessEvidenceHash:readiness,migrationAuthorityBundle:bundle}).body);
 });
+
+test('shared verifier accepts generator output and fails closed on canonical workflow-set drift',async()=>{
+  const {verifyCoreProductionReleaseRequest,CORE_PRODUCTION_MIGRATION_WORKFLOWS}=await import('./release-request.mjs');
+  const full={schemaVersion:1,candidateSha:sha,readinessEvidenceHash:readiness,authorities:CORE_PRODUCTION_MIGRATION_WORKFLOWS.map((workflow,i)=>({workflow,workflowId:i+1,runId:i+10}))};
+  const req=buildCoreProductionReleaseRequest({candidateSha:sha,bootstrapIssue:1518,readinessEvidenceHash:readiness,migrationAuthorityBundle:full});
+  assert.equal(verifyCoreProductionReleaseRequest(req).status,'PASS');
+  const bad={...full,authorities:full.authorities.slice(1)};
+  const badReq=buildCoreProductionReleaseRequest({candidateSha:sha,bootstrapIssue:1518,readinessEvidenceHash:readiness,migrationAuthorityBundle:bad});
+  assert.throws(()=>verifyCoreProductionReleaseRequest(badReq),/WORKFLOW_SET_INVALID/);
+});

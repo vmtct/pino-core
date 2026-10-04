@@ -51,3 +51,11 @@ test('legacy predecessor receipt path delegates immutable attestation to the sha
   assert.match(block,/node scripts\/production-authority\/release-receipt-attestation\.mjs/);
   assert.match(block,/--cmd attest-predecessor/);
 });
+
+test('Production gate invokes shared executable release-request verifier before parsing release fields',()=>{
+  const block=between('issue_body="$(jq -r', 'main_sha="$(gh api');
+  const shared=block.indexOf('node scripts/production-authority/release-request.mjs --cmd verify');
+  const legacyParse=block.indexOf("grep -Ec '^CORE_SHA:");
+  assert.ok(shared>=0,'shared executable verifier invocation missing');
+  assert.ok(legacyParse>shared,'shared verifier must run before legacy field extraction during parity migration');
+});
