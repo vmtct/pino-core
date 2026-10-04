@@ -20,6 +20,7 @@ import { dispatchPinoriaWardCatalogTransport } from "./pinoria-ward-catalog-tran
 import { dispatchPinoriaWardSetTransport } from "./pinoria-ward-set-transport";
 import { dispatchPinoriaOnboardingTransport } from "./pinoria-onboarding-transport";
 import { dispatchPinoriaWardLearnerTransport } from "./pinoria-ward-learner-transport";
+import { dispatchPinoriaWorldTransport } from "./pinoria-world-transport";
 import { dispatchToppiEnrollmentTransport } from "./toppi-enrollment-transport";
 import { dispatchWebCmsTransport } from "./web-cms-transport";
 import { dispatchBoWorkforceDutyExceptionTransport } from "./workforce-duty-exception-transport";
@@ -139,6 +140,8 @@ async function executeBoWithPrincipal(
     if(pinoriaOnboarding)return{status:pinoriaOnboarding.status,body:pinoriaOnboarding.body,requestId:context.requestId};
     const wardLearner=await dispatchPinoriaWardLearnerTransport(env,actorContext,access,principal,request);
     if(wardLearner)return{status:wardLearner.status,body:wardLearner.body,requestId:context.requestId};
+    const pinoriaWorld=await dispatchPinoriaWorldTransport(env,actorContext,access,principal,request);
+    if(pinoriaWorld)return{status:pinoriaWorld.status,body:pinoriaWorld.body,requestId:context.requestId};
     const toppi=await dispatchToppiEnrollmentTransport(env,actorContext,access,principal,request);
     if(toppi)return{status:toppi.status,body:toppi.body,requestId:context.requestId};
     const dutyException=await dispatchBoWorkforceDutyExceptionTransport(env,actorContext,access,principal,request);

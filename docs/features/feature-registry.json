@@ -2173,6 +2173,44 @@
       ]
     },
     {
+      "featureId": "pinoria-world-foundation-v1",
+      "title": "Pinoria World Foundation V1",
+      "specPath": "docs/features/approved/pinoria-world-foundation-v1.md",
+      "supplementalPaths": [],
+      "specStatus": "APPROVED",
+      "implementationStatus": "PARTIAL",
+      "governanceMode": "STANDARD_V1",
+      "foundationReviewStatus": "COMPLETE",
+      "foundationReviewEvidence": [
+        "docs/features/approved/pinoria-world-foundation-v1.md"
+      ],
+      "readinessStatus": "IMPLEMENTING",
+      "handoffPath": "docs/features/approved/pinoria-world-foundation-v1-runtime-handoff.md",
+      "handoffStatus": "READY_FOR_IMPLEMENTATION",
+      "dependencies": [
+        {
+          "featureId": "pinoria-wardrobe-loadout",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        },
+        {
+          "featureId": "pinoria-house-rollout",
+          "requiredRuntimeState": "LOCAL_INTEGRATED"
+        },
+        {
+          "featureId": "tos-access-control",
+          "requiredRuntimeState": "DOMAIN_CONTRACT_AVAILABLE"
+        }
+      ],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureCode": "PNR-WORLD",
+      "domain": "PINORIA",
+      "featureKind": "PRODUCT_CAPABILITY",
+      "scopeNote": "Owns authored World/Scene/layer definitions and learner WorldInstance state. Character/Ward appearance remains PNR-WARD-owned; V1 is manual BO foundation with no automatic progression policy."
+    },
+    {
       "featureId": "pinoria-starter-onboarding-ceremony",
       "title": "Pinoria Starter Onboarding Ceremony",
       "specPath": "docs/features/approved/pinoria-starter-onboarding-ceremony.md",
