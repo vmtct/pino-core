@@ -200,7 +200,9 @@ test("release executable gates use valid state filters and strict bootstrap-refe
   assert.doesNotMatch(release,/jq -r '\\.state'/);
   const stateFilters=[...release.matchAll(/jq -r '([^']*state[^']*)'/g)].map(m=>m[1]);
   assert.deepEqual(stateFilters,[".state",".state",".state",".state"]);
-  assert.ok((release.match(/grep -Ec '\^PRODUCTION_SECRET_BOOTSTRAP_ISSUE:'/g)??[]).length>=2);
+  assert.match(release,/release-request\.mjs --cmd verify/);
+  assert.match(release,/bootstrap_issue="\$\(jq -r '\.bootstrapIssue' <<<"\$request_verdict"\)"/);
+  assert.equal((release.match(/grep -Ec '\^PRODUCTION_SECRET_BOOTSTRAP_ISSUE:'/g)??[]).length,1);
   for(const body of [
     `CORE_SHA: ${sha}\nCONFIRM: RELEASE_PRODUCTION\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber}\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber+1}`,
     `CORE_SHA: ${sha}\nCONFIRM: RELEASE_PRODUCTION\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: ${issueNumber}\nPRODUCTION_SECRET_BOOTSTRAP_ISSUE: malformed`,
