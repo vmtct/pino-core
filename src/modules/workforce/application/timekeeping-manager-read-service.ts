@@ -57,6 +57,14 @@ export interface ManagerTimekeepingPage {
   summary: { totalSessions: number; openSessions: number; closedSessions: number };
 }
 
+export interface ManagerTimekeepingCenter {
+  id: CenterId;
+  key: string;
+  displayName: string;
+  timeZone: string;
+  status: string;
+}
+
 interface Row {
   id: string;
   staff_member_id: string;
@@ -91,6 +99,24 @@ export class WorkforceTimekeepingManagerReadService {
     private readonly db: D1Database,
     private readonly access: Pick<AccessService, "authorizeSurface" | "authorize">,
   ) {}
+
+  async listCenters(principal: AccessPrincipal): Promise<ManagerTimekeepingCenter[]> {
+    const rows = await this.db.prepare(`SELECT id,center_key centerKey,display_name displayName,time_zone timeZone,status FROM centers WHERE status='active' ORDER BY center_key,id`).all<{ id:string; centerKey:string; displayName:string; timeZone:string; status:string }>();
+    const visible: ManagerTimekeepingCenter[] = [];
+    for (const row of rows.results) {
+      const centerId = parseCanonicalId<"center">(row.id);
+      const resource = { centerId };
+      try {
+        await this.access.authorizeSurface(principal, "BO", resource);
+        await this.access.authorize(principal, "staff.timekeeping.view", resource);
+        visible.push({ id:centerId, key:row.centerKey, displayName:row.displayName, timeZone:row.timeZone, status:row.status });
+      } catch (error) {
+        if (error instanceof DomainError && error.httpStatus === 403) continue;
+        throw error;
+      }
+    }
+    return visible;
+  }
 
   async list(principal: AccessPrincipal, input: ManagerTimekeepingQuery): Promise<ManagerTimekeepingPage> {
     const { startDate, endDate } = validateDates(input);

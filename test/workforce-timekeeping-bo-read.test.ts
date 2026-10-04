@@ -110,6 +110,13 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     }));
   });
 
+  it("bootstraps only timekeeping-visible Centers without requiring Founder bo.operations.view", async () => {
+    const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping/centers" }, scoped);
+    expect(response.status).toBe(200);
+    expect(response.body).toEqual({ data: [expect.objectContaining({ id: centerId, displayName: expect.any(String), timeZone: expect.any(String), status: "active" })] });
+    expect(JSON.stringify(response.body)).not.toContain(otherCenterId);
+  });
+
   it("enforces CENTER-scoped BO authorization and rejects unauthorized foreign Center", async () => {
     const allowed = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: { centerId, workDate: "2026-09-06" } }, scoped);
     expect(allowed.status).toBe(200);
