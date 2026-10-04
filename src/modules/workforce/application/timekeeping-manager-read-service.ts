@@ -235,7 +235,7 @@ function durationValues(status: ManagerTimekeepingStatus, checkInAt: string, che
   if (!checkOutAt) throw new Error("CLOSED TimekeepingSession is missing checkOutAt");
   const ms = Date.parse(checkOutAt) - Date.parse(checkInAt);
   if (!Number.isFinite(ms) || ms <= 0) throw new Error("Invalid TimekeepingSession duration");
-  return Math.floor(ms / 1000);
+  return ms / 1000;
 }
 
 function validateDates(input: ManagerTimekeepingQuery): { startDate: string; endDate: string } {

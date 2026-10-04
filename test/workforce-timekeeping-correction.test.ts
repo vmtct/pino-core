@@ -49,7 +49,7 @@ describe("WFM-TIME-BO F2 append-only correction authority",()=>{
     const session=await insertSession(member,centerId,assignment,"2026-09-07","2026-09-07T01:00:00.683Z","2026-09-07T02:00:00.752Z");
     const response=await correct(session,"key-ms-duration",{correctionType:"CHECK_OUT_AT",correctedAt:"2026-09-07T02:00:00.900Z",reason:"Preserve millisecond precision",expectedLatestCorrectionId:null},scoped);
     expect(response.status).toBe(201);
-    expect(correctionData(response).effective).toEqual({checkInAt:"2026-09-07T01:00:00.683Z",checkOutAt:"2026-09-07T02:00:00.900Z",durationSeconds:3600});
+    expect(correctionData(response).effective).toEqual({checkInAt:"2026-09-07T01:00:00.683Z",checkOutAt:"2026-09-07T02:00:00.900Z",durationSeconds:3600.217});
   });
 
   it("supports linear supersession and rejects stale lineage",async()=>{

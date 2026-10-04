@@ -112,7 +112,7 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
       const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body }, scoped);
       expect(response.status).toBe(200);
       const page = (response.body as { data: ManagerTimekeepingPage }).data;
-      expect(page.data).toContainEqual(expect.objectContaining({ id: sessionId, status: "CLOSED", durationSeconds: 5845 }));
+      expect(page.data).toContainEqual(expect.objectContaining({ id: sessionId, status: "CLOSED", durationSeconds: 5845.069 }));
     }
   });
 
