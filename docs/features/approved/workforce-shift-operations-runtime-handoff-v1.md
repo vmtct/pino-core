@@ -95,3 +95,22 @@ A fresh reviewer compares approved spec/handoff with exact code, migration and t
 ## Week Control handoff amendment — 2026-09-28
 
 The canonical runtime now permits Staff amendment/resubmission of SUBMITTED availability only while the resolved Availability Window is OPEN. VOIDED remains terminal. Every availability mutation must atomically prove the observed Week Control version and absence of a successful void; pre-read checks alone are insufficient. GLOBAL window policy may be overridden by CENTER, with missing effective configuration failing closed.
+
+
+## TermWeek Availability Registration Control handoff amendment — 2026-10-02
+
+Implement the Founder-approved explicit registration control inside Workforce Week Control, keyed by canonical Center + TermWeek. Additive persistence extends workforce_week_controls with availability_registration_open defaulting false; do not add lifecycle state to Operating Cycle TermWeek.
+
+Core must expose:
+- BO read projection including registration-open state alongside Availability/Planning windows;
+- one idempotent optimistic BO mutation that opens or closes registration using the existing directional availability permissions;
+- TOS self discovery of registration-open TermWeeks for an authorized Center;
+- a write-boundary fence that makes registration-close race-safe for draft creation, item replacement, and submit/resubmit.
+
+Team Surface Decision:
+- surface: DUAL
+- BO: Delivery Activation TermWeek rows expose **Mở đăng ký ca** as an explicit controlled write.
+- TOS: Ca làm → Đăng ký is mobile-first; it lists only canonical registration-open TermWeeks and allows switching when more than one is open.
+- No global navigation architecture changes are authorized.
+
+TOS does not derive current/next week eligibility. Existing availability identity remains StaffMember + TermWeek and existing submission/history is preserved when registration closes. V1 does not add schedule automation or timed registration policy.

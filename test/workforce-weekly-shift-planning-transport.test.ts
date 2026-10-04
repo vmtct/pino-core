@@ -172,6 +172,26 @@ describe("private Workforce weekly planning transport", () => {
     expect(data.termWeeks.some((item) => item.id === termWeekId)).toBe(true);
   });
 
+  it("exposes explicit TermWeek availability-registration control through BO transport", async () => {
+    const initial = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "week-control", body: { centerId, termWeekId } }, principal);
+    expect(initial.status).toBe(200);
+    expect(initial.body).toMatchObject({ data: { availabilityRegistrationOpen: false, availability: { reason: "REGISTRATION_CLOSED", controlVersion: 0 } } });
+
+    const opened = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "availability/registration", idempotencyKey: "registration-open-" + termWeekId,
+      body: { centerId, termWeekId, expectedVersion: 0, reason: "Open staff registration", open: true },
+    }, principal);
+    expect(opened.status).toBe(200);
+    expect(opened.body).toMatchObject({ data: { availabilityRegistrationOpen: true, state: "LOCKED", reason: "POLICY", controlVersion: 1 } });
+
+    const closed = await executeWorkforcePlanningAsPrincipal(env, {
+      method: "POST", path: "availability/registration", idempotencyKey: "registration-close-" + termWeekId,
+      body: { centerId, termWeekId, expectedVersion: 1, reason: "Close staff registration", open: false },
+    }, principal);
+    expect(closed.status).toBe(200);
+    expect(closed.body).toMatchObject({ data: { availabilityRegistrationOpen: false, state: "LOCKED", reason: "REGISTRATION_CLOSED", controlVersion: 2 } });
+  });
+
   it("resolves Learning Owner permission from canonical PATH and RUNNING_CLASS Session context", async () => {
     for (const actor of [pathOwnerPrincipal, runningClassOwnerPrincipal]) {
       const response = await executeWorkforcePlanningAsPrincipal(env, {

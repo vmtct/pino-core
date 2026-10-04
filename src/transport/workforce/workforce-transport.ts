@@ -108,6 +108,10 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
     const delivery = await staff.getSelfDocument(principal, parseCanonicalId<"staff_document">(documentMatch[1]!));
     return { data: { metadata: delivery.metadata, body: await delivery.body.arrayBuffer(), headers: delivery.headers } };
   }
+  if (path === "availability/weeks" && method === "GET") {
+    const centerId = parseCanonicalId<"center">(stringField(input.centerId));
+    return { data: await shifts.listOwnOpenAvailabilityWeeks(principal, centerId) };
+  }
   if (path === "schedule" && method === "GET") {
     const assignments = await shifts.listOwnAssignments(principal, {
       centerId: parseCanonicalId<"center">(stringField(input.centerId)), startDate: stringField(input.startDate), endDate: stringField(input.endDate),
