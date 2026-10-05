@@ -133,6 +133,46 @@ export class AccessService {
     }
   }
 
+  async getAuthorizedCenterScope(principal: AccessPrincipal, permissionKey: string, at = new Date().toISOString()): Promise<{ global: boolean; centerIds: CanonicalId<"center">[] }> {
+    const definition = getPermissionDefinition(permissionKey);
+    if (!definition) {
+      throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "This action is not permitted", category: "forbidden", httpStatus: 403, details: { permissionKey, reason: "PERMISSION_UNKNOWN" } });
+    }
+    const grants = (await this.repository.listEffectiveGrants(principal.userId, at))
+      .filter((grant) => grant.permissionKey === permissionKey && definition.allowedScopes.includes(grant.scopeType));
+    if (grants.some((grant) => grant.scopeType === "GLOBAL" && grant.scopeId === null)) return { global: true, centerIds: [] };
+    const centerIds = [...new Set(grants.filter((grant) => grant.scopeType === "CENTER" && grant.scopeId !== null).map((grant) => parseCanonicalId<"center">(grant.scopeId!)))];
+    if (centerIds.length === 0) {
+      throw new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "This action is not permitted", category: "forbidden", httpStatus: 403, details: { permissionKey, reason: "SCOPE_MISMATCH" } });
+    }
+    return { global: false, centerIds };
+  }
+
+  async getAuthorizedBoFeatureCenterScope(
+    principal: AccessPrincipal,
+    permissionKey: string,
+    at = new Date().toISOString(),
+  ): Promise<{ global: boolean; centerIds: CanonicalId<"center">[] }> {
+    const [boScope, featureScope] = await Promise.all([
+      this.getAuthorizedCenterScope(principal, "team.bo.access", at),
+      this.getAuthorizedCenterScope(principal, permissionKey, at),
+    ]);
+    if (boScope.global) return featureScope;
+    if (featureScope.global) return boScope;
+    const boCenters = new Set(boScope.centerIds);
+    const centerIds = featureScope.centerIds.filter((centerId) => boCenters.has(centerId));
+    if (centerIds.length === 0) {
+      throw new DomainError({
+        code: ErrorCode.AccessSurfaceDenied,
+        message: "Access to this PINO Team surface is denied",
+        category: "forbidden",
+        httpStatus: 403,
+        details: { surface: "BO", reason: "SCOPE_MISMATCH" },
+      });
+    }
+    return { global: false, centerIds };
+  }
+
   async getEntitlementProjection(
     principal: AccessPrincipal,
     resource: AccessResourceContext,

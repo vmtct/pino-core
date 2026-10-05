@@ -13,6 +13,8 @@ export type AcquisitionIntentStatus = typeof INTENT_STATUSES[number];
 export type AcquisitionVerificationMethod = "ZALO_MANUAL";
 
 export interface AcquisitionProvenance {
+  /** Reserved Core-owned Center affinity for STAFF-created Intents. Public transport never accepts this key. */
+  centerId?: string;
   campaignCode?: string;
   activityRef?: string;
   sessionRef?: string;
