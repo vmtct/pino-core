@@ -168,7 +168,8 @@ export class AcquisitionLeadService {
     if (!lead) leadNotFound();
     const rows = await this.db.prepare("SELECT DISTINCT json_extract(provenance_json,'$.centerId') centerId FROM acquisition_intents WHERE lead_id=? ORDER BY centerId")
       .bind(leadId).all<{ centerId: string | null }>();
-    if (rows.results.length === 1 && rows.results[0]!.centerId) return { centerId: parseCanonicalId<"center">(rows.results[0]!.centerId!) };
+    const only = rows.results.length === 1 ? rows.results[0] : undefined;
+    if (only?.centerId) return { centerId: parseCanonicalId<"center">(only.centerId) };
     return {};
   }
 

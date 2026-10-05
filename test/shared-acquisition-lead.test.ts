@@ -201,7 +201,7 @@ describe("E2E-LEAD-001 Manager Center scope", () => {
     expect((ownList.body as {data:Array<{id:string;centerId:string}>}).data).toEqual(expect.arrayContaining([expect.objectContaining({id:ownData.intentId,centerId:centerA})]));
     const authorizedUnion = await boAs(manager, "GET", "acquisition/intents");
     expect((authorizedUnion.body as {data:Array<{id:string;centerId:string|null}>}).data.every((row) => row.centerId === centerA)).toBe(true);
-    expect((await boAs(manager, "GET", `acquisition/intents/${ownData.intentId}`)).status).toBe(200);
+    expect((await boAs(manager, "GET", `acquisition/intents/${String(ownData.intentId)}`)).status).toBe(200);
     expect((await boAs(manager, "POST", "acquisition/intents", { centerId: centerB, phone: phone(), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: null })).status).toBe(403);
     expect((await boAs(manager, "GET", "acquisition/intents", { centerId: centerB })).status).toBe(403);
     const publicIntent = await submit(phone(), "PINO_HOUSE", "PINO_HOUSE_WEB", "GENERAL_INQUIRY", `public-scope-${crypto.randomUUID()}`);
