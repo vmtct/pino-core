@@ -22,7 +22,7 @@ export function canonicalLedger(files,{includeTarget=true}={}){
  if(hits.length!==1)throw new Error("Canonical 0100 migration drift: target count "+hits.length+".");
  const targetIndex=hits[0];
  if(targetIndex<1||names[targetIndex-1]!==BASELINE_FILENAME)throw new Error("Canonical 0100 predecessor drift.");
- const selected=includeTarget?names:names.slice(0,targetIndex);
+ const selected=includeTarget?names.slice(0,targetIndex+1):names.slice(0,targetIndex);
  return selected.map((name,index)=>({id:index+1,name}));
 }
 export function validateCanonicalTargetSet(files){canonicalLedger(files,{includeTarget:true});return[TARGET_FILENAME];}
