@@ -19,12 +19,14 @@ type SubmitInput = Replay & {
   intentKind: AcquisitionIntentKind;
   childAge?: number | null;
   provenance?: AcquisitionProvenance;
+    centerId?: CanonicalId<"center">;
 };
 type ManualSubmitInput = Replay & {
   phone: string;
   sourceBrand: AcquisitionSourceBrand;
   intentKind: AcquisitionIntentKind;
   childAge?: number | null;
+    centerId: CanonicalId<"center">;
 };
 
 export interface AcquisitionSubmitResult {
@@ -74,6 +76,7 @@ export class AcquisitionLeadService {
 
   async submitManual(context: RequestContext, input: ManualSubmitInput): Promise<AcquisitionSubmitResult> {
     if (context.actor?.actorType !== "user") invalid("Manual acquisition requires an authenticated user");
+        await this.requireActiveCenter(input.centerId);
     return this.submitInternal(context, { ...input, sourceSurface: "STAFF" }, "acquisition.intent.manual-submit", undefined, false);
   }
 
@@ -94,13 +97,18 @@ export class AcquisitionLeadService {
     if (publicOnly) publicSourcePair(brand, surface);
     else if (surface !== "STAFF") invalid("Manual acquisition must use STAFF source");
     const age = childAge(input.childAge);
-    const source = provenance(input.provenance ?? {});
+    let centerId: CanonicalId<"center"> | null = null;
+    let source = provenance(input.provenance ?? {});
+    if (!publicOnly) {
+      centerId = input.centerId ?? invalid("Manual acquisition Center is required");
+      source = provenance({ ...source, centerId });
+    }
     const at = this.clock().toISOString();
     const leadCandidateId = createCanonicalId<"acquisition_lead">(Date.parse(at));
     const intentId = createCanonicalId<"acquisition_intent">(Date.parse(at));
     const receiptId = createCanonicalId<"command_receipt">(Date.parse(at));
     const audit = createAuditEvent(context, "ACQUISITION_INTENT_SUBMITTED", "acquisition_intent", intentId, {
-      sourceBrand: brand, sourceSurface: surface, intentKind: kind,
+      sourceBrand: brand, sourceSurface: surface, intentKind: kind, centerId,
     }, actor, at);
     const reactivationAudit = createAuditEvent(context, "ACQUISITION_LEAD_REACTIVATED", "acquisition_lead", null,
       { status: "ACTIVE" }, actor, at);
@@ -127,13 +135,41 @@ export class AcquisitionLeadService {
     return this.requiredReplay<AcquisitionSubmitResult>(scope, input);
   }
 
-  async listIntents(status?: AcquisitionIntentStatus, limit = 50) {
+  async listIntents(status?: AcquisitionIntentStatus, limit = 50, centerIds: CanonicalId<"center">[] | null = null) {
     const bounded = Math.max(1, Math.min(100, Math.trunc(limit)));
-    const query = status
-      ? this.db.prepare(`${INTENT_SELECT} WHERE i.status=? ORDER BY i.created_at DESC LIMIT ?`).bind(status, bounded)
-      : this.db.prepare(`${INTENT_SELECT} ORDER BY i.created_at DESC LIMIT ?`).bind(bounded);
+    if (centerIds !== null && centerIds.length === 0) return [];
+    const filters: string[] = [];
+    const args: unknown[] = [];
+    if (centerIds !== null) { filters.push(`json_extract(i.provenance_json,'$.centerId') IN (${centerIds.map(() => "?").join(",")})`); args.push(...centerIds); }
+    if (status) { filters.push("i.status=?"); args.push(status); }
+    const where = filters.length ? ` WHERE ${filters.join(" AND ")}` : "";
+    const query = this.db.prepare(`${INTENT_SELECT}${where} ORDER BY i.created_at DESC LIMIT ?`).bind(...args, bounded);
     const rows = (await query.all<IntentRow>()).results;
     return rows.map(intentProjection);
+  }
+
+  async listCenters(centerIds: CanonicalId<"center">[] | null) {
+    const where = centerIds === null ? "status='active'" : `status='active' AND id IN (${centerIds.map(() => "?").join(",")})`;
+    if (centerIds !== null && centerIds.length === 0) return [];
+    const rows = await this.db.prepare(`SELECT id,center_key centerKey,display_name displayName,time_zone timeZone,status FROM centers WHERE ${where} ORDER BY display_name,id`)
+      .bind(...(centerIds ?? [])).all<{ id: string; centerKey: string; displayName: string; timeZone: string; status: string }>();
+    return rows.results.map((row) => ({ ...row, id: parseCanonicalId<"center">(row.id) }));
+  }
+
+  async intentCenterId(intentId: CanonicalId<"acquisition_intent">): Promise<CanonicalId<"center"> | null> {
+    const row = await this.db.prepare("SELECT provenance_json provenanceJson FROM acquisition_intents WHERE id=?")
+      .bind(intentId).first<{ provenanceJson: string }>();
+    if (!row) intentNotFound();
+    return centerIdFromProvenance(row.provenanceJson);
+  }
+
+  async leadResource(leadId: CanonicalId<"acquisition_lead">): Promise<{ centerId?: CanonicalId<"center"> }> {
+    const lead = await this.leadRow(leadId);
+    if (!lead) leadNotFound();
+    const rows = await this.db.prepare("SELECT DISTINCT json_extract(provenance_json,'$.centerId') centerId FROM acquisition_intents WHERE lead_id=? ORDER BY centerId")
+      .bind(leadId).all<{ centerId: string | null }>();
+    if (rows.results.length === 1 && rows.results[0]!.centerId) return { centerId: parseCanonicalId<"center">(rows.results[0]!.centerId!) };
+    return {};
   }
 
   async getIntent(intentId: CanonicalId<"acquisition_intent">) {
@@ -279,6 +315,11 @@ export class AcquisitionLeadService {
     return result;
   }
 
+  private async requireActiveCenter(centerId: CanonicalId<"center">): Promise<void> {
+    const row = await this.db.prepare("SELECT 1 present FROM centers WHERE id=? AND status='active'").bind(centerId).first<{present:number}>();
+    if (!row) invalid("Manual acquisition Center must be active");
+  }
+
   private async intentRow(intentId: CanonicalId<"acquisition_intent">): Promise<IntentRow | null> {
     return this.db.prepare(`${INTENT_SELECT} WHERE i.id=?`).bind(intentId).first<IntentRow>();
   }
@@ -316,15 +357,17 @@ const INTENT_SELECT = `SELECT i.id,i.lead_id,l.normalized_contact_value,i.source
   FROM acquisition_intents i JOIN acquisition_leads l ON l.id=i.lead_id`;
 
 function intentProjection(row: IntentRow) {
+  const parsedProvenance = JSON.parse(row.provenance_json) as AcquisitionProvenance;
   return {
     id: parseCanonicalId<"acquisition_intent">(row.id),
     leadId: parseCanonicalId<"acquisition_lead">(row.lead_id),
+    centerId: centerIdFromParsedProvenance(parsedProvenance),
     phone: row.normalized_contact_value,
     sourceBrand: row.source_brand,
     sourceSurface: row.source_surface,
     intentKind: row.intent_kind,
     childAge: row.child_age,
-    provenance: JSON.parse(row.provenance_json) as AcquisitionProvenance,
+    provenance: parsedProvenance,
     status: row.status,
     verificationMethod: row.verification_method,
     contactedAt: row.contacted_at,
@@ -335,6 +378,17 @@ function intentProjection(row: IntentRow) {
     updatedAt: row.updated_at,
     version: row.version,
   };
+}
+
+function centerIdFromProvenance(raw: string): CanonicalId<"center"> | null {
+  return centerIdFromParsedProvenance(JSON.parse(raw) as AcquisitionProvenance);
+}
+
+function centerIdFromParsedProvenance(value: AcquisitionProvenance): CanonicalId<"center"> | null {
+  const raw = (value as Record<string, unknown>).centerId;
+  if (raw === undefined) return null;
+  if (typeof raw !== "string") invalid("Acquisition Center provenance is invalid");
+  return parseCanonicalId<"center">(raw);
 }
 
 function validateReplay(input: Replay): void {

@@ -3,17 +3,25 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { createRequestContext } from "../src/app/request-context";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
+import { AccessService } from "../src/modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
 
 const db = env.DB;
 let founderIdentity: AccessPrincipal;
+let centerA: ReturnType<typeof createCanonicalId<"center">>;
+let centerB: ReturnType<typeof createCanonicalId<"center">>;
 
 beforeAll(async () => {
   const bootstrap = await ensureFounderBootstrap(db, createRequestContext("development"), "acquisition-founder@pino.invalid");
   await ensurePermissionRegistry(db, createRequestContext("development"));
   founderIdentity = { userId: bootstrap.founderUserId, staffMemberId: null, externalProvider: "local_password", externalSubject: "acquisition-founder", email: bootstrap.normalizedEmail };
+  centerA = createCanonicalId<"center">(); centerB = createCanonicalId<"center">(); const at = new Date().toISOString();
+  await db.batch([
+    db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(centerA,`lead-a-${centerA.slice(-6)}`,"Lead Center A",at,at),
+    db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Ho_Chi_Minh','active',?,?)`).bind(centerB,`lead-b-${centerB.slice(-6)}`,"Lead Center B",at,at),
+  ]);
 });
 
 describe("PLT-LEAD public acquisition intake", () => {
@@ -45,6 +53,13 @@ describe("PLT-LEAD public acquisition intake", () => {
     expect(changed.response.status).toBe(409);
     expect(changed.error?.code).toBe("ACQUISITION_REPLAY_CONFLICT");
     expect(await count("acquisition_intents", "lead_id", first.data.leadId)).toBe(1);
+
+    const spoofedCenter = await SELF.fetch("https://core.test/v1/acquisition/intents", {
+      method: "POST",
+      headers: { "content-type": "application/json", "Idempotency-Key": `spoof-${crypto.randomUUID()}` },
+      body: JSON.stringify({ phone: phone(), sourceBrand: "PINO_HOUSE", sourceSurface: "PINO_HOUSE_WEB", intentKind: "GENERAL_INQUIRY", childAge: 8, centerId: centerA }),
+    });
+    expect(spoofedCenter.status).toBe(400);
 
     const read = await SELF.fetch("https://core.test/v1/acquisition/intents");
     expect(read.status).toBe(405);
@@ -97,10 +112,10 @@ describe("PLT-SALES F1 BO manual Lead creation", () => {
   it("creates STAFF-source Intents, reuses the normalized Lead, and audits the authenticated user", async () => {
     const mobile = phone();
     const first = await bo("POST", "acquisition/intents", {
-      phone: "+84 " + mobile.slice(1), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: 9,
+      centerId: centerA, phone: "+84 " + mobile.slice(1), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: 9,
     }, "manual-first-" + crypto.randomUUID());
     const second = await bo("POST", "acquisition/intents", {
-      phone: mobile, sourceBrand: "TOPPI", intentKind: "PROGRAM_INTEREST", childAge: null,
+      centerId: centerA, phone: mobile, sourceBrand: "TOPPI", intentKind: "PROGRAM_INTEREST", childAge: null,
     }, "manual-second-" + crypto.randomUUID());
 
     expect([first.status, second.status]).toEqual([201, 201]);
@@ -113,7 +128,7 @@ describe("PLT-SALES F1 BO manual Lead creation", () => {
 
     const detail = await bo("GET", "acquisition/intents/" + String(firstData.intentId));
     expect(data(detail)).toMatchObject({
-      phone: mobile, sourceBrand: "PINO_HOUSE", sourceSurface: "STAFF", intentKind: "GENERAL_INQUIRY", childAge: 9, status: "SUBMITTED",
+      centerId: centerA, phone: mobile, sourceBrand: "PINO_HOUSE", sourceSurface: "STAFF", intentKind: "GENERAL_INQUIRY", childAge: 9, status: "SUBMITTED",
     });
     const audit = await db.prepare("SELECT actor_type,actor_id,payload_json FROM audit_events WHERE action='ACQUISITION_INTENT_SUBMITTED' AND subject_id=?")
       .bind(firstData.intentId).first<{ actor_type: string; actor_id: string | null; payload_json: string }>();
@@ -124,7 +139,7 @@ describe("PLT-SALES F1 BO manual Lead creation", () => {
   it("replays one exact manual create and rejects changed reuse of the idempotency key", async () => {
     const mobile = phone();
     const key = "manual-replay-" + crypto.randomUUID();
-    const body = { phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "OPEN_STUDIO", childAge: 8 };
+    const body = { centerId: centerA, phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "OPEN_STUDIO", childAge: 8 };
     const first = await bo("POST", "acquisition/intents", body, key);
     const replay = await bo("POST", "acquisition/intents", body, key);
     const changed = await bo("POST", "acquisition/intents", { ...body, intentKind: "GENERAL_INQUIRY" }, key);
@@ -140,14 +155,14 @@ describe("PLT-SALES F1 BO manual Lead creation", () => {
   it("reactivates an archived manual Lead and preserves user provenance on the reactivation audit", async () => {
     const mobile = phone();
     const first = await bo("POST", "acquisition/intents", {
-      phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: null,
+      centerId: centerA, phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: null,
     }, "manual-archive-" + crypto.randomUUID());
     const firstData = data(first);
     await bo("POST", "acquisition/intents/" + String(firstData.intentId) + "/close", { expectedVersion: 1, reason: "Synthetic neutralize" });
     await bo("POST", "acquisition/leads/" + String(firstData.leadId) + "/archive", { expectedVersion: 1, reason: "Synthetic neutralize" });
 
     const second = await bo("POST", "acquisition/intents", {
-      phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "PROGRAM_INTEREST", childAge: null,
+      centerId: centerA, phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "PROGRAM_INTEREST", childAge: null,
     }, "manual-reactivate-" + crypto.randomUUID());
     expect(second.status).toBe(201);
     expect(data(second).leadId).toBe(firstData.leadId);
@@ -158,22 +173,49 @@ describe("PLT-SALES F1 BO manual Lead creation", () => {
 
   it("rejects unsupported manual provenance, invalid phone, and principals without Lead permission", async () => {
     const unsupported = await bo("POST", "acquisition/intents", {
-      phone: phone(), sourceBrand: "PINO_HOUSE", sourceSurface: "PINO_HOUSE_WEB", intentKind: "GENERAL_INQUIRY",
+      centerId: centerA, phone: phone(), sourceBrand: "PINO_HOUSE", sourceSurface: "PINO_HOUSE_WEB", intentKind: "GENERAL_INQUIRY",
     }, "manual-source-" + crypto.randomUUID());
     expect(unsupported.status).toBe(400);
     expect(error(unsupported).code).toBe("ACQUISITION_INVALID_INPUT");
 
     const invalidPhone = await bo("POST", "acquisition/intents", {
-      phone: "123", sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY",
+      centerId: centerA, phone: "123", sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY",
     }, "manual-phone-" + crypto.randomUUID());
     expect(invalidPhone.status).toBe(400);
     expect(error(invalidPhone).code).toBe("ACQUISITION_INVALID_INPUT");
 
     const principal = await unprivilegedPrincipal();
     const denied = await boAs(principal, "POST", "acquisition/intents", {
-      phone: phone(), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY",
+      centerId: centerA, phone: phone(), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY",
     }, "manual-denied-" + crypto.randomUUID());
     expect(denied.status).toBe(403);
+  });
+});
+
+describe("E2E-LEAD-001 Manager Center scope", () => {
+  it("allows own-Center manual Lead create/list/detail and denies foreign/Public Lead access", async () => {
+    const manager = await centerManager(centerA);
+    const own = await boAs(manager, "POST", "acquisition/intents", { centerId: centerA, phone: phone(), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: 8 });
+    expect(own.status).toBe(201); const ownData = data(own);
+    const ownList = await boAs(manager, "GET", "acquisition/intents", { centerId: centerA });
+    expect((ownList.body as {data:Array<{id:string;centerId:string}>}).data).toEqual(expect.arrayContaining([expect.objectContaining({id:ownData.intentId,centerId:centerA})]));
+    const authorizedUnion = await boAs(manager, "GET", "acquisition/intents");
+    expect((authorizedUnion.body as {data:Array<{id:string;centerId:string|null}>}).data.every((row) => row.centerId === centerA)).toBe(true);
+    expect((await boAs(manager, "GET", `acquisition/intents/${ownData.intentId}`)).status).toBe(200);
+    expect((await boAs(manager, "POST", "acquisition/intents", { centerId: centerB, phone: phone(), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: null })).status).toBe(403);
+    expect((await boAs(manager, "GET", "acquisition/intents", { centerId: centerB })).status).toBe(403);
+    const publicIntent = await submit(phone(), "PINO_HOUSE", "PINO_HOUSE_WEB", "GENERAL_INQUIRY", `public-scope-${crypto.randomUUID()}`);
+    expect((await boAs(manager, "GET", `acquisition/intents/${publicIntent.data.intentId}`)).status).toBe(403);
+    const centers = await boAs(manager, "GET", "acquisition/centers");
+    expect((centers.body as {data:Array<{id:string}>}).data.map(x=>x.id)).toEqual([centerA]);
+  });
+
+  it("Founder GLOBAL authority retains all-center and unassigned/public access", async () => {
+    const a = await bo("POST", "acquisition/intents", { centerId: centerA, phone: phone(), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: null });
+    const b = await bo("POST", "acquisition/intents", { centerId: centerB, phone: phone(), sourceBrand: "TOPPI", intentKind: "PROGRAM_INTEREST", childAge: null });
+    expect([a.status,b.status]).toEqual([201,201]);
+    const all = await bo("GET", "acquisition/intents"); expect((all.body as {data:Array<unknown>}).data.length).toBeGreaterThanOrEqual(2);
+    const centers = await bo("GET", "acquisition/centers"); expect((centers.body as {data:Array<{id:string}>}).data.map(x=>x.id)).toEqual(expect.arrayContaining([centerA,centerB]));
   });
 });
 
@@ -316,6 +358,14 @@ async function unprivilegedPrincipal(): Promise<AccessPrincipal> {
     externalSubject: `manual-lead-${userId}`,
     email: `manual-lead-${userId.slice(-8)}@pino.invalid`,
   };
+}
+
+async function centerManager(centerId: ReturnType<typeof createCanonicalId<"center">>): Promise<AccessPrincipal> {
+  const access = new AccessService(db); const userId = createCanonicalId<"access_user">(); const at = new Date(Date.now()-1000).toISOString();
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+  const roleId = await access.createRole(createRequestContext("development"), founderIdentity, { roleKey:`lead-manager-${userId.slice(-8)}`, displayName:"Lead Manager", permissionKeys:["team.bo.access","acquisition.lead.manage"] });
+  await access.assignRole(createRequestContext("development"), founderIdentity, { userId, roleId, scopeType:"CENTER", scopeId:centerId });
+  return { userId, staffMemberId:null, externalProvider:"local_password", externalSubject:`lead-manager:${userId}`, email:`lead-manager-${userId.slice(-8)}@pino.invalid` };
 }
 
 function data(response: Awaited<ReturnType<typeof executeBoAccessAsPrincipal>>) {

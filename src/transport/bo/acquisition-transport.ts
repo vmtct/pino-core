@@ -21,16 +21,23 @@ export async function dispatchAcquisitionTransport(
   const method = request.method.toUpperCase();
   const path = request.path.replace(/^\/+|\/+$/g, "");
   if (!path.startsWith("acquisition/")) return null;
-  await access.authorizeSurface(principal, "BO", {});
-  await access.authorize(principal, "acquisition.lead.manage", {});
   const body = objectBody(request.body);
   const service = new AcquisitionLeadService(env.DB);
 
+  if (method === "GET" && path === "acquisition/centers") {
+    await access.authorizeSurfaceEntry(principal, "BO");
+    const scope = await access.getAuthorizedCenterScope(principal, "acquisition.lead.manage");
+    return ok(await service.listCenters(scope.global ? null : scope.centerIds));
+  }
+
   if (method === "POST" && path === "acquisition/intents") {
-    exactKeys(body, ["phone", "sourceBrand", "intentKind", "childAge"]);
+    exactKeys(body, ["centerId", "phone", "sourceBrand", "intentKind", "childAge"]);
+    const centerId = id<"center">(requiredString(body.centerId));
+    await access.authorizeSurface(principal, "BO", { centerId });
+    await access.authorize(principal, "acquisition.lead.manage", { centerId });
     const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
     return created(await service.submitManual(context, {
-      ...replay,
+      ...replay, centerId,
       phone: requiredString(body.phone),
       sourceBrand: sourceBrand(body.sourceBrand),
       intentKind: intentKind(body.intentKind),
@@ -39,14 +46,28 @@ export async function dispatchAcquisitionTransport(
   }
 
   if (method === "GET" && path === "acquisition/intents") {
+    const centerId = body.centerId === undefined ? undefined : id<"center">(requiredString(body.centerId));
+    let centerIds: CanonicalId<"center">[] | null;
+    if (centerId) {
+      await access.authorizeSurface(principal, "BO", { centerId });
+      await access.authorize(principal, "acquisition.lead.manage", { centerId });
+      centerIds = [centerId];
+    } else {
+      await access.authorizeSurfaceEntry(principal, "BO");
+      const scope = await access.getAuthorizedCenterScope(principal, "acquisition.lead.manage");
+      centerIds = scope.global ? null : scope.centerIds;
+    }
     const status = body.status === undefined ? undefined : intentStatus(body.status);
     const limit = body.limit === undefined ? 50 : integer(body.limit, 1);
-    return ok(await service.listIntents(status, limit));
+    return ok(await service.listIntents(status, limit, centerIds));
   }
 
   const intentMatch = /^acquisition\/intents\/([0-9a-f-]{36})(?:\/(contacted|verify-contact|close))?$/.exec(path);
   if (intentMatch) {
     const intentId = id<"acquisition_intent">(intentMatch[1]!);
+    const centerId = await service.intentCenterId(intentId); const resource = centerId ? { centerId } : {};
+    if (centerId) await access.authorizeSurface(principal, "BO", resource); else await access.authorizeSurfaceEntry(principal, "BO");
+    await access.authorize(principal, "acquisition.lead.manage", resource);
     const action = intentMatch[2];
     if (method === "GET" && !action) return ok(await service.getIntent(intentId));
     if (method === "POST" && action) {
@@ -61,6 +82,9 @@ export async function dispatchAcquisitionTransport(
   const archiveMatch = /^acquisition\/leads\/([0-9a-f-]{36})\/archive$/.exec(path);
   if (method === "POST" && archiveMatch) {
     const leadId = id<"acquisition_lead">(archiveMatch[1]!);
+    const resource = await service.leadResource(leadId);
+    if (resource.centerId) await access.authorizeSurface(principal, "BO", resource); else await access.authorizeSurfaceEntry(principal, "BO");
+    await access.authorize(principal, "acquisition.lead.manage", resource);
     const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
     return ok(await service.archiveLead(context, leadId, { ...replay, expectedVersion: integer(body.expectedVersion, 1), reason: requiredString(body.reason) }));
   }
