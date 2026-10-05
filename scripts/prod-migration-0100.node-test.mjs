@@ -29,3 +29,4 @@ test("0100 mutation edge revalidates Founder authority and main after final ledg
 });
 
 test("0100 mutation writes canonical migration id instead of wave-local numbering",()=>{const apply=workflow.slice(workflow.indexOf("- name: Apply reviewed canonical migration 0100 only"),workflow.indexOf("- name: Postflight exact 0100 invariants"));assert.match(apply,/canonicalLedger/);assert.match(apply,/INSERT INTO d1_migrations/);assert.doesNotMatch(apply,/wrangler d1 migrations apply/);});
+
