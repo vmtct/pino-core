@@ -1,4 +1,5 @@
 name: Core Production Release
+# PINO_ACCESS_REGISTRY_CONTROL_PLANE_V2: code owns permission semantics; release may append missing D1 identities only.
 # PINO_RC_PREDECESSOR_INVENTORY_EVIDENCE: read-only diagnostic path; predecessor fence remains fail-closed.
 # RC remediation: exact-SHA retry predecessor fence remains fail-closed for unrelated versions.
 # Metadata gate uses the canonical PR project registry (PRJ-PLT for Production / Core).
@@ -385,7 +386,7 @@ jobs:
             if [ "$promotion_attempted" -eq 1 ]; then
               if rollback; then rollback_note="Prior 100% Core version was restored or already remained on the exact pinned baseline deployment."; else rollback_note="Rollback was refused or failed because exact failed-promotion ownership could not be proven; no external deployment was overwritten."; fi
             fi
-            comment "CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\n\n${message}\n\n${rollback_note}\n\nNo D1 migration, route, custom-domain, or application-data mutation was authorized by this release operator."
+            comment "CORE_PRODUCTION_RELEASE: **FAIL_SAFE**\n\nWorkflow run: ${GITHUB_RUN_ID}\nWorkflow attempt: ${GITHUB_RUN_ATTEMPT}\n\n${message}\n\n${rollback_note}\n\nNo D1 migration, route, custom-domain, permission-metadata update/delete, or role-assignment mutation was authorized. Registry v2 may only append missing permission identity rows plus an idempotent registry-revision receipt before a later failure."
             exit 1
           }
 
@@ -544,6 +545,79 @@ jobs:
               exit 0
             fi
           fi
+
+          # Access Registry Control Plane v2: source owns semantics; D1 stores permission identity only.
+          # New identities are safe to append only when the serving predecessor already ignores
+          # persisted metadata/unknown tombstones. The first v2 rollout therefore requires zero missing keys.
+          identity_inventory_payload="$(npx tsx ops/prod-access-permission-identity-provision.ts --inventory-query)" \
+            || fail "Cannot construct production permission identity inventory query."
+          identity_inventory_response="$(curl -sS -w '\n%{http_code}' -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" \
+            -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$identity_inventory_payload")" \
+            || fail "Cannot read production permission identity inventory."
+          identity_inventory_code="${identity_inventory_response##*$'\n'}"; identity_inventory_body="${identity_inventory_response%$'\n'*}"
+          [ "$identity_inventory_code" = "200" ] || fail "Permission identity inventory returned HTTP ${identity_inventory_code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0' <<<"$identity_inventory_body" >/dev/null \
+            || fail "Permission identity inventory was not one successful read-only SELECT."
+          persisted_permission_keys_json="$(jq -c '[.result[0].results[].permission_key]' <<<"$identity_inventory_body")"
+          identity_plan="$(PERSISTED_PERMISSION_KEYS_JSON="$persisted_permission_keys_json" npx tsx ops/prod-access-permission-identity-provision.ts --plan)" \
+            || fail "Cannot plan append-only production permission identity provisioning."
+          missing_count="$(jq -r '.missingCount' <<<"$identity_plan")"
+          [[ "$missing_count" =~ ^[0-9]+$ ]] || fail "Permission identity plan returned an invalid missing count."
+          occurred_at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
+          registry_request_id="$(cat /proc/sys/kernel/random/uuid)"
+          [[ "$registry_request_id" =~ ^[0-9a-f-]{36}$ ]] || fail "Cannot create schema-compatible permission registry request ID."
+          provision_bundle="$(PERSISTED_PERMISSION_KEYS_JSON="$persisted_permission_keys_json" OCCURRED_AT="$occurred_at" REQUEST_ID="$registry_request_id" \
+            npx tsx ops/prod-access-permission-identity-provision.ts --queries)" \
+            || fail "Cannot materialize append-only permission identity queries."
+
+          # Revalidate live production mutation authority immediately before the first registry write.
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
+          bash scripts/assert-no-team-production-mutation.sh || fail "Team/Web production mutation overlaps the permission registry mutation boundary."
+          bash scripts/assert-no-unresolved-recovery.sh production || fail "An earlier Core production mutation has unresolved recovery authority."
+
+          if [ "$missing_count" -gt 0 ]; then
+            [[ "$predecessor_sha" =~ ^[0-9a-f]{40}$ ]] \
+              || fail "Missing permission identities require a governed serving predecessor source SHA."
+            predecessor_registry_preflight="$(git show "${predecessor_sha}:src/modules/access-control/application/access-runtime-preflight.ts" 2>/dev/null)" \
+              || fail "Cannot inspect serving predecessor registry-runtime contract before adding identities."
+            grep -Fq 'PINO_ACCESS_REGISTRY_V2_RUNTIME_MARKER' <<<"$predecessor_registry_preflight" \
+              || fail "Serving predecessor is pre-v2; refusing to append a permission identity that old runtime would classify as registry drift."
+
+            while IFS= read -r identity_query; do
+              [ -n "$identity_query" ] || continue
+              identity_write_response="$(curl -sS -w '\n%{http_code}' -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" \
+                -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$identity_query")" \
+                || fail "Append-only permission identity write transport failed."
+              identity_write_code="${identity_write_response##*$'\n'}"; identity_write_body="${identity_write_response%$'\n'*}"
+              [ "$identity_write_code" = "200" ] || fail "Append-only permission identity write returned HTTP ${identity_write_code}."
+              jq -e '.success==true and (.result|length)==1 and .result[0].success==true' <<<"$identity_write_body" >/dev/null \
+                || fail "Append-only permission identity write did not succeed."
+            done < <(jq -c '.queries[]?' <<<"$provision_bundle")
+          fi
+
+          identity_postflight_response="$(curl -sS -w '\n%{http_code}' -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" \
+            -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$identity_inventory_payload")" \
+            || fail "Cannot postflight production permission identity inventory."
+          identity_postflight_code="${identity_postflight_response##*$'\n'}"; identity_postflight_body="${identity_postflight_response%$'\n'*}"
+          [ "$identity_postflight_code" = "200" ] || fail "Permission identity postflight returned HTTP ${identity_postflight_code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true and .result[0].meta.changed_db==false and .result[0].meta.changes==0' <<<"$identity_postflight_body" >/dev/null \
+            || fail "Permission identity postflight was not one successful read-only SELECT."
+          persisted_permission_keys_post_json="$(jq -c '[.result[0].results[].permission_key]' <<<"$identity_postflight_body")"
+          identity_verify="$(PERSISTED_PERMISSION_KEYS_JSON="$persisted_permission_keys_post_json" npx tsx ops/prod-access-permission-identity-provision.ts --verify)" \
+            || fail "Production permission identity postflight is incomplete."
+          [ "$(jq -r '.status' <<<"$identity_verify")" = "PASS" ] \
+            || fail "Production permission identity postflight did not PASS."
+
+          identity_receipt_query="$(jq -c '.receiptQuery' <<<"$provision_bundle")"
+          identity_receipt_response="$(curl -sS -w '\n%{http_code}' -X POST "${api}/accounts/${CF_ACCOUNT_ID}/d1/database/${PROD_DB_ID}/query" \
+            -H "Authorization: Bearer ${D1_TOKEN}" -H 'Content-Type: application/json' -d "$identity_receipt_query")" \
+            || fail "Permission identity revision receipt write transport failed."
+          identity_receipt_code="${identity_receipt_response##*$'\n'}"; identity_receipt_body="${identity_receipt_response%$'\n'*}"
+          [ "$identity_receipt_code" = "200" ] || fail "Permission identity revision receipt returned HTTP ${identity_receipt_code}."
+          jq -e '.success==true and (.result|length)==1 and .result[0].success==true' <<<"$identity_receipt_body" >/dev/null \
+            || fail "Permission identity revision receipt did not succeed."
+          echo "Permission identity control plane: $(jq -c '{authority,sourceCount,persistedCount,missingCount,unknownPersistedKeys}' <<<"$identity_plan")"
+
           version_id=""
           versions_json=""
           if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
@@ -802,4 +876,4 @@ jobs:
           [ "$final_deployment" = "$candidate_deployment_id" ] && [ "$final_active" = "$version_id" ] || fail "Core deployment drifted before terminal PASS."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
           promotion_attempted=0
-          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Workflow run: ${GITHUB_RUN_ID}\n- Workflow attempt: ${GITHUB_RUN_ATTEMPT}\n- Authorization body hash: ${AUTH_BODY_HASH}\n- Worker version: ${version_id}\n- Deployment ID: ${candidate_deployment_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, or application-data mutation was performed."
+          comment "CORE_PRODUCTION_RELEASE: **PASS**\n\n- Core source: ${CORE_SHA}\n- Workflow run: ${GITHUB_RUN_ID}\n- Workflow attempt: ${GITHUB_RUN_ATTEMPT}\n- Authorization body hash: ${AUTH_BODY_HASH}\n- Worker version: ${version_id}\n- Deployment ID: ${candidate_deployment_id}\n- Traffic: 100%\n- CI: successful main run required before release\n- Provenance: merged PR into main required\n- workers.dev + preview: disabled\n- Core custom domains: none\n- All required production secret names + runtime-managed bindings preserved\n\nNo D1 migration, route, custom-domain, permission-metadata update/delete, or role-assignment mutation was performed. Registry v2 may append missing permission identity rows plus an idempotent registry-revision receipt."

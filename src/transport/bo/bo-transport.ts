@@ -61,7 +61,7 @@ async function executeBoWithPrincipal(
 ): Promise<BoAccessResponse> {
   const context = createRequestContext(env.APP_ENV);
   try {
-    await preflightAccessRuntime(env.DB, context);
+    preflightAccessRuntime(env.DB, context);
     const path = request.path.replace(/^\/+|\/+$/g, "");
     const access = new AccessService(env.DB);
     const principal = await resolve(access);

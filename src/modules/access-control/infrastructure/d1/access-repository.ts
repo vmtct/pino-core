@@ -1,5 +1,5 @@
 import { parseCanonicalId, type CanonicalId } from "../../../../platform/ids/canonical-id";
-import { PERMISSION_REGISTRY } from "../../domain/permission-registry";
+import { PERMISSION_REGISTRY, getPermissionDefinition, isPermissionApplicableToSurface } from "../../domain/permission-registry";
 import type { AccessPrincipal, EffectiveGrant } from "../../domain/types";
 
 
@@ -19,8 +19,6 @@ interface GrantRow {
   scope_type: "GLOBAL" | "CENTER" | "PATH" | "RUNNING_CLASS";
   scope_id: string | null;
   permission_key: string | null;
-  surface_applicability: "TOS" | "BO" | "BOTH" | null;
-  contextual_policy: string | null;
 }
 
 export interface AccessRoleRecord {
@@ -88,7 +86,7 @@ export class AccessRepository {
   async listEffectiveGrants(userId: CanonicalId<"access_user">, at: string): Promise<EffectiveGrant[]> {
     const rows = await this.db.prepare(`
       SELECT a.role_id, r.role_key, r.role_type, a.scope_type, a.scope_id,
-             p.permission_key, p.surface_applicability, p.contextual_policy
+             p.permission_key
       FROM access_role_assignments a
       JOIN access_roles r ON r.id = a.role_id
       LEFT JOIN access_role_permissions rp ON rp.role_id = r.id
@@ -108,8 +106,10 @@ export class AccessRepository {
         founderScopes.set(`${row.role_id}:${row.scope_type}:${row.scope_id ?? ""}`, row);
         continue;
       }
-      if (!row.permission_key || !row.surface_applicability) continue;
-      grants.push(mapGrant(row, row.permission_key, row.surface_applicability, row.contextual_policy));
+      if (!row.permission_key) continue;
+      const definition = getPermissionDefinition(row.permission_key);
+      if (!definition) continue;
+      grants.push(mapGrant(row, definition.key, definition.surfaceApplicability, definition.contextualPolicy));
     }
 
     for (const row of founderScopes.values()) {
@@ -121,44 +121,59 @@ export class AccessRepository {
   }
 
   async listUsers(): Promise<unknown[]> {
-    const rows = await this.db.prepare(`
-      SELECT u.id, u.staff_member_id staffMemberId, u.status, u.created_at createdAt,
-             u.updated_at updatedAt,
-             COALESCE(
-               p.login_identifier,
-               (SELECT MIN(e.normalized_email) FROM access_user_external_identities e WHERE e.user_id=u.id)
-             ) email,
-             COALESCE((
-               SELECT json_group_array(json_object(
-                 'assignmentId', a.id,
-                 'roleId', r.id,
-                 'roleKey', r.role_key,
-                 'roleName', r.display_name,
-                 'roleType', r.role_type,
-                 'roleStatus', r.status,
-                 'tosApplicable', CASE
-                   WHEN r.role_type = 'system' AND r.role_key = 'founder' THEN json('true')
-                   WHEN EXISTS (
-                     SELECT 1 FROM access_role_permissions rp2
-                     JOIN access_permissions p2 ON p2.id = rp2.permission_id
-                     WHERE rp2.role_id = r.id AND p2.surface_applicability IN ('TOS','BOTH')
-                   ) THEN json('true') ELSE json('false') END,
-                 'scopeType', a.scope_type,
-                 'scopeId', a.scope_id,
-                 'effectiveFrom', a.effective_from,
-                 'effectiveUntil', a.effective_until
-               ))
-               FROM access_role_assignments a
-               JOIN access_roles r ON r.id = a.role_id
-               WHERE a.user_id = u.id AND a.status = 'active'
-             ), '[]') assignmentsJson
-      FROM access_users u
-      LEFT JOIN access_staff_password_credentials p ON p.user_id = u.id
-      ORDER BY p.login_identifier, u.id
-    `).all<Record<string, unknown> & { assignmentsJson: string }>();
+    const [rows, rolePermissions] = await Promise.all([
+      this.db.prepare(`
+        SELECT u.id, u.staff_member_id staffMemberId, u.status, u.created_at createdAt,
+               u.updated_at updatedAt,
+               COALESCE(
+                 p.login_identifier,
+                 (SELECT MIN(e.normalized_email) FROM access_user_external_identities e WHERE e.user_id=u.id)
+               ) email,
+               COALESCE((
+                 SELECT json_group_array(json_object(
+                   'assignmentId', a.id,
+                   'roleId', r.id,
+                   'roleKey', r.role_key,
+                   'roleName', r.display_name,
+                   'roleType', r.role_type,
+                   'roleStatus', r.status,
+                   'scopeType', a.scope_type,
+                   'scopeId', a.scope_id,
+                   'effectiveFrom', a.effective_from,
+                   'effectiveUntil', a.effective_until
+                 ))
+                 FROM access_role_assignments a
+                 JOIN access_roles r ON r.id = a.role_id
+                 WHERE a.user_id = u.id AND a.status = 'active'
+               ), '[]') assignmentsJson
+        FROM access_users u
+        LEFT JOIN access_staff_password_credentials p ON p.user_id = u.id
+        ORDER BY p.login_identifier, u.id
+      `).all<Record<string, unknown> & { assignmentsJson: string }>(),
+      this.db.prepare(`
+        SELECT rp.role_id roleId, p.permission_key permissionKey
+        FROM access_role_permissions rp
+        JOIN access_permissions p ON p.id = rp.permission_id
+      `).all<{ roleId: string; permissionKey: string }>(),
+    ]);
+    const tosRoleIds = new Set(rolePermissions.results
+      .filter((row) => {
+        const definition = getPermissionDefinition(row.permissionKey);
+        return definition ? isPermissionApplicableToSurface(definition, "TOS") : false;
+      })
+      .map((row) => row.roleId));
     return rows.results.map((row) => {
       const { assignmentsJson, ...user } = row;
-      return { ...user, assignments: parseJsonUnknown(assignmentsJson) };
+      const raw = parseJsonUnknown(assignmentsJson);
+      const rawAssignments: unknown[] = Array.isArray(raw) ? raw as unknown[] : [];
+      const assignments: unknown[] = rawAssignments.map((assignment): unknown => {
+        if (!assignment || typeof assignment !== "object" || Array.isArray(assignment)) return assignment;
+        const record = assignment as Record<string, unknown>;
+        const founder = record.roleType === "system" && record.roleKey === "founder";
+        const roleId = typeof record.roleId === "string" ? record.roleId : null;
+        return { ...record, tosApplicable: founder || (roleId !== null && tosRoleIds.has(roleId)) };
+      });
+      return { ...user, assignments };
     });
   }
 
@@ -182,7 +197,7 @@ export class AccessRepository {
       WHERE rp.role_id = ?
       ORDER BY p.permission_key
     `).bind(roleId).all<{ permission_key: string }>();
-    return rows.results.map((row) => row.permission_key);
+    return rows.results.map((row) => row.permission_key).filter((key) => getPermissionDefinition(key) !== null);
   }
 
   async getRole(roleId: CanonicalId<"access_role">): Promise<AccessRoleRecord | null> {

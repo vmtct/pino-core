@@ -23,7 +23,7 @@ export async function executeWorkforceTrainingPasswordRequest(env:Env,request:Wo
 async function executeWorkforceTrainingWithPrincipal(env:Env,request:WorkforceTrainingRequest,resolve:(access:AccessService)=>Promise<AccessPrincipal>):Promise<WorkforceTrainingResponse>{
   const context=createRequestContext(env.APP_ENV);
   try{
-    await preflightAccessRuntime(env.DB,context);
+    preflightAccessRuntime(env.DB,context);
     const access=new AccessService(env.DB); const principal=await resolve(access);
     await access.authorizeSurface(principal,"BO",{});
     const service=new WorkforceInternalTrainingService(env.DB,access);

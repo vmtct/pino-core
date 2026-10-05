@@ -18,7 +18,7 @@ export async function teamAccess(request: Request, env: Env, context: RequestCon
   const config = env as Env & TeamAccessEnv;
   const surface = resolveSurface(request, env.APP_ENV);
   await ensureFounderBootstrap(env.DB, context, config.PINO_BOOTSTRAP_FOUNDER_EMAIL);
-  await preflightAccessRuntime(env.DB, context);
+  preflightAccessRuntime(env.DB, context);
 
   const service = new AccessService(env.DB);
   const localToken = requiredBearerToken(request.headers.get("authorization"));
