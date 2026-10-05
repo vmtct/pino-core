@@ -84,7 +84,7 @@ export async function dispatchAcquisitionTransport(
     await access.authorizeSurface(principal, "BO", resource);
     await access.authorize(principal, "acquisition.lead.manage", resource);
     const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
-    return ok(await service.archiveLead(context, leadId, { ...replay, expectedVersion: integer(body.expectedVersion, 1), reason: requiredString(body.reason) }));
+    return ok(await service.archiveLead(context, leadId, { ...replay, expectedVersion: integer(body.expectedVersion, 1), reason: requiredString(body.reason), ...(resource.centerId ? { authorizedCenterId: resource.centerId } : {}) }));
   }
 
   notFound();

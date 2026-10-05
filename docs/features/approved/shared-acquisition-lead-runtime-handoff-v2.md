@@ -26,7 +26,7 @@ Authorize F1 Manual Lead Creation on top of the already integrated F0 Lead/Inten
 ## Scope
 F1 implementation may add:
 1. authenticated BO `POST acquisition/intents` through the existing private BO Access boundary;
-2. exact manual input `phone, sourceBrand, intentKind, childAge?` and server-fixed `sourceSurface=STAFF`;
+2. exact manual input `centerId, phone, sourceBrand, intentKind, childAge?` and server-fixed `sourceSurface=STAFF`;
 3. canonical Lead reuse/reactivation plus one new Intent using the existing persistence schema;
 4. a distinct manual command-receipt scope while preserving exact replay/conflict semantics;
 5. authenticated-user audit provenance with no raw phone in audit payload;
@@ -58,7 +58,7 @@ Anonymous HTTP accepts `Idempotency-Key`, computes the internal hash/fingerprint
 ## Staff reads and commands
 Private reads expose bounded queue/detail fields needed for follow-up, including normalized phone, source, age/context, status and timestamps. They require acquisition permission plus valid Access actor/scope/context.
 
-F1 adds `submitManualIntent`: authenticated BO only; exact input phone/sourceBrand/intentKind/optional childAge; Core forces `STAFF` source surface, normalizes/reuses/reactivates the Lead, creates one `SUBMITTED` Intent, and returns the same bounded result shape as public submit. Browser-supplied source surface, provenance, actor identity, or downstream domain identifiers are rejected.
+F1 adds `submitManualIntent`: authenticated BO only; exact input centerId/phone/sourceBrand/intentKind/optional childAge; Center is validated and persisted as immutable Intent provenance; Core forces `STAFF` source surface, normalizes/reuses/reactivates the Lead, creates one `SUBMITTED` Intent, and returns the same bounded result shape as public submit. Browser-supplied source surface, provenance, actor identity, or downstream domain identifiers are rejected.
 
 Existing commands remain:
 - `markContacted`: `SUBMITTED -> CONTACTED`;
@@ -69,7 +69,7 @@ Existing commands remain:
 Every mutation requires expected version and idempotency. Same semantic replay returns prior result; stale version or illegal transition fails deterministically. No command silently reopens a closed Intent.
 
 ## Transport and permission
-Add `acquisition.lead.manage` as a BO-only surface permission at GLOBAL scope. F0 staff queue/detail and commands use it; surface entitlement remains separately required by existing BO control planes. TOS is not authorized.
+Add `acquisition.lead.manage` as a BO-only surface permission at GLOBAL or CENTER scope. CENTER grants authorize only manual Intents and Lead operations whose immutable Intent provenance remains within that Center; public/unassigned or cross-Center Leads require GLOBAL authority. F0 staff queue/detail and commands use it; surface entitlement remains separately required by existing BO control planes. TOS is not authorized.
 
 Public route is intentionally outside Access auth and create-only. Rate limiting / Turnstile belongs to host/deployment and is required before production cutover, but its absence never authorizes anonymous reads.
 
@@ -91,13 +91,13 @@ Requires canonical ID/audit/command-receipt infrastructure, Center/time contract
 The new acquisition module may depend on shared platform primitives only. It must not import foreign domain repositories or write Participation, Identity, Membership, Delivery, Open Studio or Toppi tables. Web and BO are transport/presentation consumers; TOS is not authorized in F0.
 
 ## Access and trust boundary
-Anonymous traffic is create-only with bounded input and idempotency. Staff read/write paths resolve verified Access actor, permission and canonical scope server-side. Client-supplied actor or Center identity is never authority.
+Anonymous traffic is create-only with bounded input and idempotency. Staff read/write paths resolve verified Access actor, permission and canonical scope server-side. Client-supplied actor identity is never authority. Client-supplied Center is a requested resource only and must be validated against the authenticated Access grant before mutation.
 
 ## Lifecycle and time
 Intent status uses SUBMITTED -> CONTACTED -> CONTACT_VERIFIED or CLOSED. Verification records an instant and ZALO_MANUAL method. Record time and future participation time remain separate. Archived Leads are never physically deleted; a later accepted public intent reactivates the same normalized-phone Lead to ACTIVE and must preserve the prior archive event through append-only audit provenance.
 
 ## Mutation safety and concurrency
-Lead get-or-create/reactivation, Intent create, audit and receipt commit atomically. Staff mutations reserve a command receipt against the expected pre-state before changing the row, so concurrent same-key retries converge and different-key same-version races return stale without duplicate audit. Same key+payload replays; same key+different payload conflicts.
+Lead get-or-create/reactivation, Intent create, audit and receipt commit atomically. Staff mutations reserve a command receipt against the expected pre-state before changing the row, so concurrent same-key retries converge and different-key same-version races return stale without duplicate audit. Same key+payload replays; same key+different payload conflicts. A Center-scoped Lead archive must bind its authorized Center to the atomic receipt/update guards so a concurrent cross-Center Intent cannot be archived under stale Center authority.
 
 ## Policy and configuration implications
 No Policy Center stream is introduced. Turnstile/rate thresholds, public host allowlists and Zalo destination remain environment/application configuration and are mandatory rollout concerns, not domain state.

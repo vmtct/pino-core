@@ -4,6 +4,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { ensurePermissionRegistry } from "../src/modules/access-control/application/permission-registry-sync";
 import { AccessService } from "../src/modules/access-control/application/access-service";
+import { AcquisitionLeadService } from "../src/modules/acquisition/application/acquisition-lead-service";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
 import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 import { createCanonicalId } from "../src/platform/ids/canonical-id";
@@ -295,6 +296,23 @@ describe("PLT-LEAD BO manual follow-up lifecycle", () => {
     const loser = left.status === 409 ? left : right;
     expect(error(loser).code).toBe("ACQUISITION_STALE_VERSION");
     expect(await auditCount("ACQUISITION_INTENT_CONTACTED", created.data.intentId)).toBe(1);
+  });
+
+  it("atomically rejects Center-scoped Lead archive after cross-Center affinity appears", async () => {
+    const mobile = phone();
+    const a = await bo("POST", "acquisition/intents", { centerId: centerA, phone: mobile, sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: null });
+    const ad = data(a) as { leadId: string; intentId: string };
+    await bo("POST", `acquisition/intents/${ad.intentId}/close`, { expectedVersion: 1, reason: "Done" });
+    const b = await bo("POST", "acquisition/intents", { centerId: centerB, phone: mobile, sourceBrand: "TOPPI", intentKind: "PROGRAM_INTEREST", childAge: null });
+    const bd = data(b) as { intentId: string };
+    await bo("POST", `acquisition/intents/${bd.intentId}/close`, { expectedVersion: 1, reason: "Done" });
+
+    const service = new AcquisitionLeadService(db);
+    await expect(service.archiveLead(createRequestContext("development"), ad.leadId as ReturnType<typeof createCanonicalId<"acquisition_lead">>, {
+      expectedVersion: 1, reason: "Center A stale authority", authorizedCenterId: centerA,
+      idempotencyKeyHash: "a".repeat(64), requestFingerprint: "b".repeat(64),
+    })).rejects.toThrow();
+    expect(await db.prepare("SELECT status FROM acquisition_leads WHERE id=?").bind(ad.leadId).first<{status:string}>()).toMatchObject({ status: "ACTIVE" });
   });
 
   it("converges concurrent same-key Lead archive retries", async () => {

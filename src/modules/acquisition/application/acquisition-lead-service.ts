@@ -195,7 +195,7 @@ export class AcquisitionLeadService {
       ["SUBMITTED", "CONTACTED", "CONTACT_VERIFIED"], "CLOSED", reason);
   }
 
-  async archiveLead(context: RequestContext, leadId: CanonicalId<"acquisition_lead">, input: Replay & { expectedVersion: number; reason: string }) {
+  async archiveLead(context: RequestContext, leadId: CanonicalId<"acquisition_lead">, input: Replay & { expectedVersion: number; reason: string; authorizedCenterId?: CanonicalId<"center"> }) {
     validateReplay(input);
     const prior = await this.replay<Record<string, unknown>>("acquisition.lead.archived", input);
     if (prior) return prior;
@@ -212,11 +212,12 @@ export class AcquisitionLeadService {
     const audit = createAuditEvent(context, "ACQUISITION_LEAD_ARCHIVED", "acquisition_lead", leadId, { status: "ARCHIVED", reason }, undefined, at);
     const receiptId = createCanonicalId<"command_receipt">(Date.parse(at));
     const statements = [
-      this.guardLeadArchiveReceipt(receiptId, input, leadId, result, at, lead.version),
+      this.guardLeadArchiveReceipt(receiptId, input, leadId, result, at, lead.version, input.authorizedCenterId),
       this.db.prepare(`UPDATE acquisition_leads SET status='ARCHIVED',archived_at=?,archive_reason=?,updated_at=?,version=version+1
         WHERE id=? AND status='ACTIVE' AND version=? AND NOT EXISTS(SELECT 1 FROM acquisition_intents WHERE lead_id=? AND status<>'CLOSED')
+        AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM acquisition_intents WHERE lead_id=? AND (json_extract(provenance_json,'$.centerId') IS NULL OR json_extract(provenance_json,'$.centerId')<>?)))
         AND EXISTS(SELECT 1 FROM command_receipts WHERE id=?)`)
-        .bind(at, reason, at, leadId, lead.version, leadId, receiptId),
+        .bind(at, reason, at, leadId, lead.version, leadId, input.authorizedCenterId ?? null, leadId, input.authorizedCenterId ?? null, receiptId),
       this.conditionalAuditForReceipt(audit, "acquisition_leads", leadId, lead.version + 1, "ARCHIVED", receiptId),
     ];
     const writes = await new D1AtomicWriter(this.db).commit(statements);
@@ -287,12 +288,13 @@ export class AcquisitionLeadService {
       .bind(receiptId,scope,input.idempotencyKeyHash,input.requestFingerprint,subjectId,JSON.stringify(result),at,subjectId,version,...allowed);
   }
 
-  private guardLeadArchiveReceipt(receiptId: CanonicalId<"command_receipt">, input: Replay, leadId: CanonicalId<"acquisition_lead">, result: unknown, at: string, version: number) {
+  private guardLeadArchiveReceipt(receiptId: CanonicalId<"command_receipt">, input: Replay, leadId: CanonicalId<"acquisition_lead">, result: unknown, at: string, version: number, authorizedCenterId?: CanonicalId<"center">) {
     return this.db.prepare(`INSERT OR IGNORE INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
       SELECT ?,'acquisition.lead.archived',?,?,?,?,? WHERE EXISTS(
         SELECT 1 FROM acquisition_leads WHERE id=? AND status='ACTIVE' AND version=?
         AND NOT EXISTS(SELECT 1 FROM acquisition_intents WHERE lead_id=? AND status<>'CLOSED')
-      )`).bind(receiptId,input.idempotencyKeyHash,input.requestFingerprint,leadId,JSON.stringify(result),at,leadId,version,leadId);
+        AND (? IS NULL OR NOT EXISTS(SELECT 1 FROM acquisition_intents WHERE lead_id=? AND (json_extract(provenance_json,'$.centerId') IS NULL OR json_extract(provenance_json,'$.centerId')<>?)))
+      )`).bind(receiptId,input.idempotencyKeyHash,input.requestFingerprint,leadId,JSON.stringify(result),at,leadId,version,leadId,authorizedCenterId ?? null,leadId,authorizedCenterId ?? null);
   }
 
   private conditionalAuditForReceipt(event: ReturnType<typeof createAuditEvent>, table: "acquisition_intents" | "acquisition_leads", id: CanonicalId, version: number, status: string, receiptId: CanonicalId<"command_receipt">) {
