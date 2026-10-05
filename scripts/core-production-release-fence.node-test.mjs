@@ -58,3 +58,21 @@ test('predecessor PASS receipt delegates immutable identity to versioned attesta
   assert.match(workflow,/workerVersion/);
   assert.ok(!workflow.includes("sed -nE 's/^\\\\- Workflow run:"));
 });
+
+test('post-promotion release smoke uses Founder auth through the canonical remote Team binding before PASS',()=> {
+  const workflow=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
+  const smoke=readFileSync(new URL('./core-production-authenticated-bo-smoke.sh',import.meta.url),'utf8');
+  const verifier=readFileSync(new URL('./pre-ga-production-verifier-worker.mjs',import.meta.url),'utf8');
+  const config=readFileSync(new URL('./pre-ga-production-verification.wrangler.jsonc',import.meta.url),'utf8');
+  const promotion=workflow.indexOf('versions deploy "${version_id}@100%"');
+  const smokeCall=workflow.indexOf('core-production-authenticated-bo-smoke.sh',promotion);
+  const terminalPass=workflow.lastIndexOf('CORE_PRODUCTION_RELEASE: **PASS**');
+  assert.ok(promotion>=0 && smokeCall>promotion && terminalPass>smokeCall);
+  assert.match(workflow,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
+  assert.match(workflow,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD/);
+  assert.match(config,/"binding": "TEAM"[\s\S]*"service": "pino-team-os"[\s\S]*"remote": true/);
+  assert.match(smoke,/wrangler dev --config scripts\/pre-ga-production-verification\.wrangler\.jsonc/);
+  assert.match(smoke,/\/prepare/);
+  assert.match(verifier,/login\(env, "bo\.pinohouse\.art", input\.founderEmail, input\.founderPassword\)/);
+  assert.match(verifier,/requireOk\(env, "bo\.pinohouse\.art", "\/api\/bo\/context"/);
+});
