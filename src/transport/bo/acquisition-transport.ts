@@ -64,7 +64,7 @@ export async function dispatchAcquisitionTransport(
   if (intentMatch) {
     const intentId = id<"acquisition_intent">(intentMatch[1]!);
     const centerId = await service.intentCenterId(intentId); const resource = centerId ? { centerId } : {};
-    if (centerId) await access.authorizeSurface(principal, "BO", resource); else await access.authorizeSurfaceEntry(principal, "BO");
+    await access.authorizeSurface(principal, "BO", resource);
     await access.authorize(principal, "acquisition.lead.manage", resource);
     const action = intentMatch[2];
     if (method === "GET" && !action) return ok(await service.getIntent(intentId));
@@ -81,7 +81,7 @@ export async function dispatchAcquisitionTransport(
   if (method === "POST" && archiveMatch) {
     const leadId = id<"acquisition_lead">(archiveMatch[1]!);
     const resource = await service.leadResource(leadId);
-    if (resource.centerId) await access.authorizeSurface(principal, "BO", resource); else await access.authorizeSurfaceEntry(principal, "BO");
+    await access.authorizeSurface(principal, "BO", resource);
     await access.authorize(principal, "acquisition.lead.manage", resource);
     const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
     return ok(await service.archiveLead(context, leadId, { ...replay, expectedVersion: integer(body.expectedVersion, 1), reason: requiredString(body.reason) }));
