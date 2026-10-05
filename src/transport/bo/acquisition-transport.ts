@@ -25,8 +25,7 @@ export async function dispatchAcquisitionTransport(
   const service = new AcquisitionLeadService(env.DB);
 
   if (method === "GET" && path === "acquisition/centers") {
-    await access.authorizeSurfaceEntry(principal, "BO");
-    const scope = await access.getAuthorizedCenterScope(principal, "acquisition.lead.manage");
+    const scope = await access.getAuthorizedBoFeatureCenterScope(principal, "acquisition.lead.manage");
     return ok(await service.listCenters(scope.global ? null : scope.centerIds));
   }
 
@@ -53,8 +52,7 @@ export async function dispatchAcquisitionTransport(
       await access.authorize(principal, "acquisition.lead.manage", { centerId });
       centerIds = [centerId];
     } else {
-      await access.authorizeSurfaceEntry(principal, "BO");
-      const scope = await access.getAuthorizedCenterScope(principal, "acquisition.lead.manage");
+      const scope = await access.getAuthorizedBoFeatureCenterScope(principal, "acquisition.lead.manage");
       centerIds = scope.global ? null : scope.centerIds;
     }
     const status = body.status === undefined ? undefined : intentStatus(body.status);

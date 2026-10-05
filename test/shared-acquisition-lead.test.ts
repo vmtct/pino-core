@@ -210,6 +210,13 @@ describe("E2E-LEAD-001 Manager Center scope", () => {
     expect((centers.body as {data:Array<{id:string}>}).data.map(x=>x.id)).toEqual([centerA]);
   });
 
+  it("intersects BO Center entitlement with Lead Center grants for implicit queue and Center catalog reads", async () => {
+    const split = await splitScopeManager(centerA, centerB);
+    expect((await boAs(split, "GET", "acquisition/intents")).status).toBe(403);
+    expect((await boAs(split, "GET", "acquisition/centers")).status).toBe(403);
+    expect((await boAs(split, "GET", "acquisition/intents", { centerId: centerB })).status).toBe(403);
+  });
+
   it("Founder GLOBAL authority retains all-center and unassigned/public access", async () => {
     const a = await bo("POST", "acquisition/intents", { centerId: centerA, phone: phone(), sourceBrand: "PINO_HOUSE", intentKind: "GENERAL_INQUIRY", childAge: null });
     const b = await bo("POST", "acquisition/intents", { centerId: centerB, phone: phone(), sourceBrand: "TOPPI", intentKind: "PROGRAM_INTEREST", childAge: null });
@@ -366,6 +373,16 @@ async function centerManager(centerId: ReturnType<typeof createCanonicalId<"cent
   const roleId = await access.createRole(createRequestContext("development"), founderIdentity, { roleKey:`lead-manager-${userId.slice(-8)}`, displayName:"Lead Manager", permissionKeys:["team.bo.access","acquisition.lead.manage"] });
   await access.assignRole(createRequestContext("development"), founderIdentity, { userId, roleId, scopeType:"CENTER", scopeId:centerId });
   return { userId, staffMemberId:null, externalProvider:"local_password", externalSubject:`lead-manager:${userId}`, email:`lead-manager-${userId.slice(-8)}@pino.invalid` };
+}
+
+async function splitScopeManager(boCenterId: ReturnType<typeof createCanonicalId<"center">>, leadCenterId: ReturnType<typeof createCanonicalId<"center">>): Promise<AccessPrincipal> {
+  const access = new AccessService(db); const userId = createCanonicalId<"access_user">(); const at = new Date(Date.now()-1000).toISOString();
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+  const boRoleId = await access.createRole(createRequestContext("development"), founderIdentity, { roleKey:`lead-bo-${userId.slice(-8)}`, displayName:"Lead BO", permissionKeys:["team.bo.access"] });
+  const leadRoleId = await access.createRole(createRequestContext("development"), founderIdentity, { roleKey:`lead-feature-${userId.slice(-8)}`, displayName:"Lead Feature", permissionKeys:["acquisition.lead.manage"] });
+  await access.assignRole(createRequestContext("development"), founderIdentity, { userId, roleId:boRoleId, scopeType:"CENTER", scopeId:boCenterId });
+  await access.assignRole(createRequestContext("development"), founderIdentity, { userId, roleId:leadRoleId, scopeType:"CENTER", scopeId:leadCenterId });
+  return { userId, staffMemberId:null, externalProvider:"local_password", externalSubject:`lead-split:${userId}`, email:`lead-split-${userId.slice(-8)}@pino.invalid` };
 }
 
 function data(response: Awaited<ReturnType<typeof executeBoAccessAsPrincipal>>) {
