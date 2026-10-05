@@ -29,6 +29,7 @@ const MIGRATION_CLOSURES={
   'core-production-migration-0099.yml':['.github/workflows/core-production-migration-0099.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0099.mjs','scripts/prod-migration-0094.mjs','migrations/0099_display_runtime_platform_foundation.sql'],
   'core-production-migration-0100.yml':['.github/workflows/core-production-migration-0100.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0100.mjs','scripts/prod-migration-0094.mjs','migrations/0100_specialty_foundation_v1.sql'],
   'core-production-migration-0101.yml':['.github/workflows/core-production-migration-0101.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0101.mjs','scripts/prod-migration-0100.mjs','migrations/0101_pinoria_starter_onboarding.sql'],
+  'core-production-migration-0102.yml':['.github/workflows/core-production-migration-0102.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0102.mjs','migrations/0102_pinoria_world_foundation_v1.sql'],
 };
 export function deriveMigrationClosurePaths({workflow}){
   const paths=MIGRATION_CLOSURES[workflow];
