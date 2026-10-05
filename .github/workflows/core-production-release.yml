@@ -340,6 +340,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
           D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
+          PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -853,6 +855,42 @@ jobs:
             --current-main "$main_postdeploy" \
             --repo-root "$PWD" >/dev/null \
             || fail "Release candidate lost safe compatibility during Core traffic promotion."
+
+          # Registry Control Plane v2 release gate: prove Founder BO access through the real remote Team service binding after promotion.
+          [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL:-}" ] \
+            || fail "Canonical Founder email custody source unavailable for post-promotion BO smoke."
+          [ -n "${PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD:-}" ] \
+            || fail "Canonical Founder password custody source unavailable for post-promotion BO smoke."
+          smoke_input="$RUNNER_TEMP/core-release-smoke-input.json"
+          smoke_output="$RUNNER_TEMP/core-release-smoke-output.json"
+          jq -n --arg founderEmail "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL" \
+            --arg founderPassword "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD" \
+            '{founderEmail:$founderEmail,founderPassword:$founderPassword}' > "$smoke_input"
+          chmod 600 "$smoke_input"
+          npx wrangler dev --config scripts/core-production-release-smoke.wrangler.jsonc --ip 127.0.0.1 --port 8792 \
+            > "$RUNNER_TEMP/core-release-smoke-wrangler.log" 2>&1 &
+          smoke_pid=$!
+          smoke_cleanup() {
+            [ -z "${smoke_pid:-}" ] || kill "$smoke_pid" >/dev/null 2>&1 || true
+            rm -f "$smoke_input"
+          }
+          trap smoke_cleanup EXIT
+          smoke_ready=0
+          for _ in $(seq 1 30); do
+            smoke_probe="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8792/ || true)"
+            if [ "$smoke_probe" = "404" ]; then smoke_ready=1; break; fi
+            sleep 1
+          done
+          [ "$smoke_ready" -eq 1 ] || fail "Authenticated post-promotion BO smoke Worker did not become ready."
+          smoke_code="$(curl -sS -o "$smoke_output" -w '%{http_code}' -X POST http://127.0.0.1:8792/smoke \
+            -H 'content-type: application/json' --data-binary "@$smoke_input")" \
+            || fail "Authenticated post-promotion BO smoke transport failed."
+          [ "$smoke_code" = "200" ] || fail "Authenticated post-promotion BO smoke returned HTTP ${smoke_code}."
+          jq -e '.data.contextOk==true and (.data.founderUserId | type=="string" and length>0)' "$smoke_output" >/dev/null \
+            || fail "Authenticated post-promotion BO smoke did not prove Founder /api/bo/context."
+          smoke_cleanup
+          trap - EXIT
+          smoke_pid=""
 
           domains="$(curl -fsS "${api}/accounts/${CF_ACCOUNT_ID}/workers/domains" "${auth[@]}")" \
             || fail "Cannot verify post-deploy custom domains."

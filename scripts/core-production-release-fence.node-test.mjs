@@ -58,3 +58,27 @@ test('predecessor PASS receipt delegates immutable identity to versioned attesta
   assert.match(workflow,/workerVersion/);
   assert.ok(!workflow.includes("sed -nE 's/^\\\\- Workflow run:"));
 });
+
+
+test('post-promotion BO smoke is Founder-authenticated, remote-Team-bound, and rollback-coupled',()=>{
+  const release=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
+  const config=readFileSync(new URL('./core-production-release-smoke.wrangler.jsonc',import.meta.url),'utf8');
+  const worker=readFileSync(new URL('./core-production-release-smoke-worker.mjs',import.meta.url),'utf8');
+  const promotionAt=release.indexOf('promotion_attempted=1');
+  const deployAt=release.indexOf('versions deploy "${version_id}@100%"');
+  const smokeAt=release.indexOf('Registry Control Plane v2 release gate: prove Founder BO access through the real remote Team service binding after promotion.');
+  const disarmAt=release.indexOf('promotion_attempted=0',smokeAt);
+  assert.ok(promotionAt>=0 && deployAt>promotionAt && smokeAt>deployAt && disarmAt>smokeAt,'authenticated BO smoke must execute after 100% promotion while rollback ownership remains armed');
+  const smokeBlock=release.slice(smokeAt,disarmAt);
+  assert.match(smokeBlock,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
+  assert.match(smokeBlock,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD/);
+  assert.match(smokeBlock,/core-production-release-smoke\.wrangler\.jsonc/);
+  assert.match(smokeBlock,/Authenticated post-promotion BO smoke returned HTTP/);
+  assert.match(smokeBlock,/fail "Authenticated post-promotion BO smoke/);
+  assert.match(config,/"binding": "TEAM"/);
+  assert.match(config,/"service": "pino-team-os"/);
+  assert.match(config,/"remote": true/);
+  assert.match(worker,/env\.TEAM\.fetch/);
+  assert.match(worker,/\/api\/staff-auth\/login/);
+  assert.match(worker,/\/api\/bo\/context/);
+});

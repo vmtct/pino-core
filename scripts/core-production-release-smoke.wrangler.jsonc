@@ -1,0 +1,14 @@
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "pino-core-production-release-smoke-local",
+  "main": "./core-production-release-smoke-worker.mjs",
+  "compatibility_date": "2026-09-09",
+  "compatibility_flags": ["nodejs_compat"],
+  "services": [
+    {
+      "binding": "TEAM",
+      "service": "pino-team-os",
+      "remote": true
+    }
+  ]
+}
