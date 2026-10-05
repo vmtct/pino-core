@@ -21,7 +21,7 @@ test('v2 plans only missing source identities and tolerates unknown tombstones',
 
 test('v2 provision queries are append-only and metadata snapshots come from code', async () => {
   const existing = PERMISSION_REGISTRY.slice(1).map((definition) => definition.key);
-  const result = await provisionQueries(existing, '2026-10-05T13:45:00.000Z', 'release-run-1');
+  const result = await provisionQueries(existing, '2026-10-05T13:45:00.000Z', '123e4567-e89b-42d3-a456-426614174000');
   assert.equal(result.queries.length, 1);
   const query = result.queries[0];
   assert.match(query.sql, /^INSERT INTO access_permissions /);
@@ -33,6 +33,8 @@ test('v2 provision queries are append-only and metadata snapshots come from code
   assert.equal(query.params[7], JSON.stringify(definition.allowedScopes));
   assert.match(result.receiptQuery.sql, /^INSERT INTO access_permission_registry_revisions /);
   assert.doesNotMatch(result.receiptQuery.sql, /\bUPDATE\b|\bDELETE\b/i);
+  assert.equal(result.receiptQuery.params[6], '123e4567-e89b-42d3-a456-426614174000');
+  await assert.rejects(() => provisionQueries(existing, '2026-10-05T13:45:00.000Z', 'release-run-1'), /REQUEST_ID must be UUID-shaped/);
 });
 
 test('v2 verify requires every source key but ignores unknown persisted rows', () => {

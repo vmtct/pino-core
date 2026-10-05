@@ -48,7 +48,7 @@ export async function provisionQueries(
   requestId: string,
 ): Promise<{ plan: ProvisionPlan; registryRevision: string; queries: Query[]; receiptQuery: Query }> {
   if (Number.isNaN(Date.parse(occurredAt))) throw new Error("OCCURRED_AT invalid");
-  if (!requestId.trim()) throw new Error("REQUEST_ID required");
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(requestId)) throw new Error("REQUEST_ID must be UUID-shaped");
   const plan = planPermissionIdentityProvision(persistedKeys);
   const missing = new Set(plan.missingKeys);
   const queries = PERMISSION_REGISTRY

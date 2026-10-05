@@ -564,9 +564,16 @@ jobs:
           missing_count="$(jq -r '.missingCount' <<<"$identity_plan")"
           [[ "$missing_count" =~ ^[0-9]+$ ]] || fail "Permission identity plan returned an invalid missing count."
           occurred_at="$(date -u +%Y-%m-%dT%H:%M:%S.000Z)"
-          provision_bundle="$(PERSISTED_PERMISSION_KEYS_JSON="$persisted_permission_keys_json" OCCURRED_AT="$occurred_at" REQUEST_ID="core-release:${GITHUB_RUN_ID}:${GITHUB_RUN_ATTEMPT}" \
+          registry_request_id="$(cat /proc/sys/kernel/random/uuid)"
+          [[ "$registry_request_id" =~ ^[0-9a-f-]{36}$ ]] || fail "Cannot create schema-compatible permission registry request ID."
+          provision_bundle="$(PERSISTED_PERMISSION_KEYS_JSON="$persisted_permission_keys_json" OCCURRED_AT="$occurred_at" REQUEST_ID="$registry_request_id" \
             npx tsx ops/prod-access-permission-identity-provision.ts --queries)" \
             || fail "Cannot materialize append-only permission identity queries."
+
+          # Revalidate live production mutation authority immediately before the first registry write.
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production release" "$AUTH_BODY_HASH"
+          bash scripts/assert-no-team-production-mutation.sh || fail "Team/Web production mutation overlaps the permission registry mutation boundary."
+          bash scripts/assert-no-unresolved-recovery.sh production || fail "An earlier Core production mutation has unresolved recovery authority."
 
           if [ "$missing_count" -gt 0 ]; then
             [[ "$predecessor_sha" =~ ^[0-9a-f]{40}$ ]] \
