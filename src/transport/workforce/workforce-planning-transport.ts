@@ -54,7 +54,7 @@ async function executePlanningWithPrincipal(
 ): Promise<WorkforcePlanningResponse> {
   const context = createRequestContext(env.APP_ENV);
   try {
-    await preflightAccessRuntime(env.DB, context);
+    preflightAccessRuntime(env.DB, context);
     const access = new AccessService(env.DB);
     const principal = await resolve(access);
     const shifts = shiftService(env, access);

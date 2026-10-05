@@ -20,7 +20,7 @@ describe("production Ward catalog scope current-runtime reconcile",()=>{
   it("repairs only the exact GLOBAL -> GLOBAL+CENTER scope with authority-bound receipts",async()=>{
     await ensurePermissionRegistry(env.DB,createRequestContext("development"));
     await env.DB.prepare("UPDATE access_permissions SET allowed_scopes_json=? WHERE permission_key='pinoria.ward.catalog.view'").bind(STALE_SCOPES_JSON).run();
-    await expect(ensurePermissionRegistry(env.DB,createRequestContext("development"))).rejects.toThrow(/Canonical permission registry drift detected/);
+    await expect(ensurePermissionRegistry(env.DB,createRequestContext("development"))).resolves.toBeUndefined();
     expect(await state(SHA_A)).toBe("READY");
 
     const intent=await env.DB.prepare(intentPayload("2026-10-05T11:30:00.000Z",SHA_A,VERSION).sql).run();

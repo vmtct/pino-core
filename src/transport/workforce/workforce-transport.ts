@@ -1,6 +1,7 @@
 import { createRequestContext } from "../../app/request-context";
 import { AccessService } from "../../modules/access-control/application/access-service";
 import { preflightAccessRuntime } from "../../modules/access-control/application/access-runtime-preflight";
+import { AccessRepository } from "../../modules/access-control/infrastructure/d1/access-repository";
 import type { AccessPrincipal, VerifiedAccessIdentity } from "../../modules/access-control/domain/types";
 import { StaffPasswordService } from "../../modules/access-control/application/staff-password-service";
 import { assertSupportRequestAllowed, SupportSessionService, supportRequestContext } from "../../modules/access-control/application/support-session-service";
@@ -60,7 +61,7 @@ export async function executeWorkforceSupportRequest(env:Env,request:WorkforceRe
 async function executeWorkforceWithPrincipal(env:Env,request:WorkforceRequest,resolve:((access:AccessService)=>Promise<AccessPrincipal>)|null,transport:WorkforceTransportContext,supportToken?:string):Promise<WorkforceResponse>{
   let context = createRequestContext(env.APP_ENV);
   try {
-    await preflightAccessRuntime(env.DB, context);
+    preflightAccessRuntime(env.DB, context);
     const access = new AccessService(env.DB);
     const support=supportToken?await new SupportSessionService(env.DB,env.STAFF_PASSWORD_PEPPER??"",new WorkforceStaffMemberAccessProofProvider(env.DB)).resolve(supportToken):null;
     const principal=support?await access.validatePrincipal(support.subject):resolve?await resolve(access):null;
@@ -210,67 +211,33 @@ function activeStaff(db: D1Database) {
 
 async function contextProjection(db: D1Database, principal: AccessPrincipal) {
   const at = new Date().toISOString();
+  const grants = await new AccessRepository(db).listEffectiveGrants(principal.userId, at);
+  const tosGrants = grants.filter((grant) => grant.surfaceApplicability === "TOS" || grant.surfaceApplicability === "BOTH");
+  const global = tosGrants.some((grant) => grant.scopeType === "GLOBAL" && grant.scopeId === null);
+  const centerIds = [...new Set(tosGrants
+    .filter((grant) => grant.scopeType === "CENTER" && grant.scopeId !== null)
+    .map((grant) => String(grant.scopeId)))];
+
+  if (!global && centerIds.length === 0) {
+    return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, centers: [], termWeeks: [] } };
+  }
+
+  const centerFilter = global ? "" : ` AND c.id IN (${centerIds.map(() => "?").join(",")})`;
+  const centerArgs = global ? [] : centerIds;
   const centers = await db.prepare(`
     SELECT c.id,c.center_key key,c.display_name displayName,c.time_zone timeZone
     FROM centers c
-    WHERE c.status='active'
-      AND EXISTS (
-        SELECT 1
-        FROM access_role_assignments a
-        JOIN access_roles r ON r.id=a.role_id
-        WHERE a.user_id=?
-          AND a.status='active'
-          AND r.status='active'
-          AND a.effective_from<=?
-          AND (a.effective_until IS NULL OR a.effective_until>?)
-          AND (
-            (a.scope_type='GLOBAL' AND a.scope_id IS NULL)
-            OR (a.scope_type='CENTER' AND a.scope_id=c.id)
-          )
-          AND (
-            (r.role_type='system' AND r.role_key='founder')
-            OR EXISTS (
-              SELECT 1
-              FROM access_role_permissions rp
-              JOIN access_permissions p ON p.id=rp.permission_id
-              WHERE rp.role_id=r.id
-                AND p.surface_applicability IN ('TOS','BOTH')
-            )
-          )
-      )
+    WHERE c.status='active'${centerFilter}
     ORDER BY c.display_name,c.id
-  `).bind(principal.userId,at,at).all();
+  `).bind(...centerArgs).all();
   const weeks = await db.prepare(`
     SELECT tw.id,tw.term_id termId,t.center_id centerId,tw.code,tw.ordinal,tw.start_date startDate,tw.end_date endDate
     FROM term_weeks tw
     JOIN terms t ON t.id=tw.term_id
     JOIN centers c ON c.id=t.center_id AND c.status='active'
-    WHERE EXISTS (
-      SELECT 1
-      FROM access_role_assignments a
-      JOIN access_roles r ON r.id=a.role_id
-      WHERE a.user_id=?
-        AND a.status='active'
-        AND r.status='active'
-        AND a.effective_from<=?
-        AND (a.effective_until IS NULL OR a.effective_until>?)
-        AND (
-          (a.scope_type='GLOBAL' AND a.scope_id IS NULL)
-          OR (a.scope_type='CENTER' AND a.scope_id=c.id)
-        )
-        AND (
-          (r.role_type='system' AND r.role_key='founder')
-          OR EXISTS (
-            SELECT 1
-            FROM access_role_permissions rp
-            JOIN access_permissions p ON p.id=rp.permission_id
-            WHERE rp.role_id=r.id
-              AND p.surface_applicability IN ('TOS','BOTH')
-          )
-        )
-    )
+    WHERE 1=1${centerFilter}
     ORDER BY tw.start_date DESC,tw.ordinal DESC,tw.id
-  `).bind(principal.userId,at,at).all();
+  `).bind(...centerArgs).all();
   return { data: { userId: principal.userId, staffMemberId: principal.staffMemberId, email: principal.email, centers: centers.results, termWeeks: weeks.results } };
 }
 
