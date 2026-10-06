@@ -35,10 +35,10 @@ function runChecked(exec,command,args,options,code){
   return String(result?.stdout||'').trim();
 }
 function runRuntimeStartProbe(exec,repoRoot){
-  const result=exec('npx',['--no-install','wrangler','dev','--local','--config','wrangler.jsonc','--env','production','--ip','127.0.0.1','--port','0'],{encoding:'utf8',cwd:repoRoot,timeout:20000});
+  const result=exec('timeout',['--signal=TERM','--kill-after=5s','20s','npx','--no-install','wrangler','dev','--local','--config','wrangler.jsonc','--env','production','--ip','127.0.0.1','--port','0'],{encoding:'utf8',cwd:repoRoot});
   const output=String(result?.stdout||'')+'\n'+String(result?.stderr||'');
   const ready=/Ready on http:\/\/127\.0\.0\.1:\d+/i.test(output);
-  const boundedStop=result?.error?.code==='ETIMEDOUT'||result?.signal==='SIGTERM';
+  const boundedStop=result?.status===124;
   if(!ready||(!boundedStop&&result?.status!==0))fail('PREPROD_RUNTIME_START_FAILED',output.trim()||String(result?.error?.message||'PREPROD_RUNTIME_START_FAILED'));
   return {status:'PASS',mode:'wrangler dev --local',bounded:true};
 }

@@ -13,7 +13,7 @@ function input(overrides={}){
   const r=request();
   return {candidateSha:sha,title:r.title,body:r.body,bootstrap:{candidateSha:sha,issue:1599,runId:88,workflowId:43,status:'completed',conclusion:'success',actor:'vmtct',custodyHash:'d'.repeat(64),startHash:'e'.repeat(64),finalVersionId:'bootstrap-ver-1'},predecessor:predecessor(),repoRoot:process.cwd(),runAuthenticatedSmoke:true,smokeEnv:{},...overrides};
 }
-function okExec(calls=[]){return (cmd,args)=>{calls.push([cmd,...args]);if(cmd==='npx'&&args.includes('dev'))return {status:null,signal:'SIGTERM',error:{code:'ETIMEDOUT'},stdout:'[wrangler:info] Ready on http://127.0.0.1:54321',stderr:''};return {status:0,stdout:'ok',stderr:''}}}
+function okExec(calls=[]){return (cmd,args)=>{calls.push([cmd,...args]);if(cmd==='timeout'&&args.includes('dev'))return {status:124,stdout:'[wrangler:info] Ready on http://127.0.0.1:54321',stderr:''};return {status:0,stdout:'ok',stderr:''}}}
 
 test('good exact candidate passes with structured no-mutation evidence and toolchain before smoke',()=>{
   const calls=[];const out=simulatePreProductionRelease(input(),{exec:okExec(calls)});
@@ -42,7 +42,7 @@ test('#1590 still rejects immutable worker-version mismatch',()=>{
 });
 test('#1594 rejects Wrangler/workerd compatibility before authenticated smoke',()=>{
   const calls=[];const exec=(cmd,args)=>{calls.push([cmd,...args]);if(calls.length===1)return {status:0,stdout:'dry-run ok',stderr:''};return {status:1,stdout:'',stderr:'workerd compatibility date unsupported'}};
-  assert.throws(()=>simulatePreProductionRelease(input(),{exec}),/workerd compatibility date unsupported/);assert.equal(calls.length,2);assert.ok(calls[1].includes('dev'));assert.deepEqual(calls[1].slice(calls[1].indexOf('--ip'),calls[1].indexOf('--ip')+2),['--ip','127.0.0.1']);
+  assert.throws(()=>simulatePreProductionRelease(input(),{exec}),/workerd compatibility date unsupported/);assert.equal(calls.length,2);assert.equal(calls[1][0],'timeout');assert.deepEqual(calls[1].slice(1,5),['--signal=TERM','--kill-after=5s','20s','npx']);assert.ok(calls[1].includes('dev'));assert.deepEqual(calls[1].slice(calls[1].indexOf('--ip'),calls[1].indexOf('--ip')+2),['--ip','127.0.0.1']);
 });
 test('installed Wrangler boots the candidate in local workerd before mutation',{skip:process.platform==='win32'},()=>{
   const out=simulatePreProductionRelease(input({runAuthenticatedSmoke:false}));
