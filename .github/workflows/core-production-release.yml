@@ -219,6 +219,13 @@ jobs:
             echo "PRODUCTION_SECRET_BOOTSTRAP_ISSUE=$bootstrap_issue"
           } >> "$GITHUB_ENV"
 
+      - name: Pin authenticated post-promotion smoke helper
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp scripts/core-production-authenticated-bo-smoke.sh "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh"
+          chmod 700 "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh"
+
       - name: Check out exact approved main SHA
         uses: actions/checkout@v4
         with:
@@ -340,6 +347,8 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
           D1_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL }}
+          PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD: ${{ secrets.PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD }}
         shell: bash
         run: |
           set -euo pipefail
@@ -863,6 +872,9 @@ jobs:
             || fail "Cannot verify post-deploy workers.dev state."
           jq -e '.result.enabled == false and .result.previews_enabled == false' <<<"$subdomain" >/dev/null \
             || fail "Core workers.dev or preview URLs changed after rollout."
+
+          bash "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh" \
+            || fail "Authenticated Founder BO context smoke through the real Team service binding failed."
 
           main_final="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || fail "Cannot re-read current main before terminal PASS."
           node scripts/production-authority/release-candidate-authority.mjs verify \

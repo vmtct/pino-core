@@ -24,9 +24,16 @@ export { FIXTURE_LABEL, ROLE_KEY, ROLE_PERMISSIONS };
 
 async function prepare(env, input) {
   const founder = await login(env, "bo.pinohouse.art", input.founderEmail, input.founderPassword);
-  await requireOk(env, "bo.pinohouse.art", "/api/bo/context", { headers: cookie(founder.cookie) });
+  const context = await requireExactData(env, "bo.pinohouse.art", "/api/bo/context", { headers: cookie(founder.cookie) });
+  assertFounderBoContext(founder.data, context, input.founderEmail);
   const intake = await boData(env, founder.cookie, "workforce/staff-registration-settings");
-  return { intakeEnabled: Boolean(intake.enabled), syntheticEmail: `pre-ga-verification-${safeToken(input.runId)}@pino.invalid` };
+  return {
+    intakeEnabled: Boolean(intake.enabled),
+    syntheticEmail: `pre-ga-verification-${safeToken(input.runId)}@pino.invalid`,
+    founderUserId: founder.data.userId,
+    founderEmail: input.founderEmail.toLowerCase(),
+    boContextVerified: true,
+  };
 }
 
 async function recover(env, input) {
@@ -222,6 +229,23 @@ async function requireData(env, host, path, init = {}) {
   const body = await requireOk(env, host, path, init);
   if (!(body && typeof body === "object" && "data" in body)) throw new Error(`MISSING_DATA:${path}`);
   return body.data;
+}
+
+async function requireExactData(env, host, path, init = {}) {
+  const response = await env.TEAM.fetch(new Request(`https://${host}${path}`, init));
+  const body = await response.json().catch(() => null);
+  if (response.status !== 200) throw new Error(`TEAM_REQUEST_EXACT_HTTP:${response.status}:${path}`);
+  if (!(body && typeof body === "object" && body.data && typeof body.data === "object")) throw new Error(`MISSING_DATA:${path}`);
+  return body.data;
+}
+
+function assertFounderBoContext(founder, context, founderEmail) {
+  if (context.userId !== founder.userId) throw new Error("BO_CONTEXT_USER_MISMATCH");
+  if (typeof context.email !== "string" || context.email.trim().toLowerCase() !== founderEmail.trim().toLowerCase()) {
+    throw new Error("BO_CONTEXT_EMAIL_MISMATCH");
+  }
+  if ((context.staffMemberId ?? null) !== (founder.staffMemberId ?? null)) throw new Error("BO_CONTEXT_STAFF_IDENTITY_MISMATCH");
+  if (context.surface !== "BO" || context.entitled !== true) throw new Error("BO_CONTEXT_ENTITLEMENT_MISSING");
 }
 
 async function requireOk(env, host, path, init = {}) {

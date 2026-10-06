@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { decideProductionRollback } from './core-production-release-fence.mjs';
+import verifierWorker from './pre-ga-production-verifier-worker.mjs';
 const base={oldDeploymentId:'d-old',oldVersion:'v-old',candidateDeploymentId:'',candidateVersion:'v-new',candidateMarker:'run-marker',currentDeploymentId:'d-new',currentVersion:'v-new',currentMarker:'run-marker',previousDeploymentId:'d-old'};
 test('mutation then CLI failure restores only the uniquely marked direct successor',()=>{assert.equal(decideProductionRollback(base),'RESTORE');assert.equal(decideProductionRollback({...base,currentMarker:'other'}),'REFUSE');assert.equal(decideProductionRollback({...base,previousDeploymentId:'d-other'}),'REFUSE');});
 test('captured candidate deployment must match immutable active deployment',()=>{assert.equal(decideProductionRollback({...base,candidateDeploymentId:'d-new'}),'RESTORE');assert.equal(decideProductionRollback({...base,candidateDeploymentId:'d-candidate',currentDeploymentId:'d-external'}),'REFUSE');});
@@ -58,3 +59,38 @@ test('predecessor PASS receipt delegates immutable identity to versioned attesta
   assert.match(workflow,/workerVersion/);
   assert.ok(!workflow.includes("sed -nE 's/^\\\\- Workflow run:"));
 });
+
+test('post-promotion release smoke uses Founder auth through the canonical remote Team binding before PASS',()=> {
+  const workflow=readFileSync(new URL('../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
+  const smoke=readFileSync(new URL('./core-production-authenticated-bo-smoke.sh',import.meta.url),'utf8');
+  const verifier=readFileSync(new URL('./pre-ga-production-verifier-worker.mjs',import.meta.url),'utf8');
+  const config=readFileSync(new URL('./pre-ga-production-verification.wrangler.jsonc',import.meta.url),'utf8');
+  const promotion=workflow.indexOf('versions deploy "${version_id}@100%"');
+  const smokeCall=workflow.indexOf('core-production-authenticated-bo-smoke.sh',promotion);
+  const terminalPass=workflow.lastIndexOf('CORE_PRODUCTION_RELEASE: **PASS**');
+  assert.ok(promotion>=0 && smokeCall>promotion && terminalPass>smokeCall);
+  assert.match(workflow,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
+  assert.match(workflow,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD/);
+  assert.match(config,/"binding": "TEAM"[\s\S]*"service": "pino-team-os"[\s\S]*"remote": true/);
+  assert.match(smoke,/GITHUB_SHA/);
+  assert.match(smoke,/core-production-bo-smoke-bundle/);
+  assert.match(smoke,/wrangler dev --config/);
+  assert.match(smoke,/\/prepare/);
+  assert.match(verifier,/login\(env, "bo\.pinohouse\.art", input\.founderEmail, input\.founderPassword\)/);
+  assert.match(verifier,/requireExactData\(env, "bo\.pinohouse\.art", "\/api\/bo\/context"/);
+  assert.match(verifier,/response\.status !== 200/);
+  assert.match(verifier,/BO_CONTEXT_USER_MISMATCH/);
+  assert.match(verifier,/BO_CONTEXT_EMAIL_MISMATCH/);
+  assert.match(verifier,/BO_CONTEXT_STAFF_IDENTITY_MISMATCH/);
+  assert.match(verifier,/context\.surface !== "BO" \|\| context\.entitled !== true/);
+  assert.match(smoke,/smoke_deadline=\$\(\(SECONDS \+ 45\)\)/);
+  assert.match(smoke,/--connect-timeout 2 --max-time "\$remaining"/);
+  assert.match(smoke,/boContextVerified == true/);
+});
+
+
+const smokeInput={founderEmail:'founder@example.com',founderPassword:'founder-password',staffPassword:'unused-password',runId:'release-smoke-test',localDate:'2026-10-06'};
+function smokeEnv(status,body){return{TEAM:{async fetch(request){const url=new URL(request.url);if(url.pathname==='/api/staff-auth/login')return Response.json({data:{userId:'founder-user',staffMemberId:null,email:smokeInput.founderEmail}},{status:200,headers:{'set-cookie':'pino_staff_password_session=test-session; Path=/; HttpOnly'}});if(url.pathname==='/api/bo/context'){if(status===204)return new Response(null,{status});return Response.json(body,{status});}if(url.pathname==='/api/bo/workforce/staff-registration-settings')return Response.json({data:{enabled:true}},{status:200});throw new Error('unexpected request: '+url.pathname);}}};}
+async function runSmokePrepare(env){return verifierWorker.fetch(new Request('http://127.0.0.1/prepare',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(smokeInput)}),env);}
+test('release smoke prepare accepts only exact verified Founder BO context',async()=>{const response=await runSmokePrepare(smokeEnv(200,{data:{userId:'founder-user',staffMemberId:null,email:smokeInput.founderEmail,surface:'BO',entitled:true}}));assert.equal(response.status,200);const body=await response.json();assert.equal(body.data.boContextVerified,true);assert.equal(body.data.founderUserId,'founder-user');});
+for(const [name,status,body] of [['malformed HTTP 200',200,{data:{entitled:true}}],['HTTP 202',202,{data:{userId:'founder-user',email:smokeInput.founderEmail,surface:'BO',entitled:true}}],['HTTP 204',204,null]])test('release smoke prepare rejects '+name+' BO context',async()=>{const response=await runSmokePrepare(smokeEnv(status,body));assert.equal(response.status,500);});
