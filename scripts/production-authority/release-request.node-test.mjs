@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
 import {buildCoreProductionReleaseRequest,CORE_PRODUCTION_RELEASE_TITLE} from './release-request.mjs';
 
 const sha='5'.repeat(40);
@@ -33,7 +34,7 @@ test('CLI emits the same typed request without mutating GitHub',()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'pino-release-request-'));
   const bundleFile=path.join(dir,'bundle.json');
   fs.writeFileSync(bundleFile,JSON.stringify(bundle));
-  const run=spawnSync(process.execPath,[new URL('./release-request.mjs',import.meta.url).pathname,'--candidate',sha,'--bootstrap-issue','1518','--readiness-evidence-hash',readiness,'--migration-bundle-file',bundleFile],{encoding:'utf8'});
+  const run=spawnSync(process.execPath,[fileURLToPath(new URL('./release-request.mjs',import.meta.url)),'--candidate',sha,'--bootstrap-issue','1518','--readiness-evidence-hash',readiness,'--migration-bundle-file',bundleFile],{encoding:'utf8'});
   assert.equal(run.status,0,run.stderr);
   const out=JSON.parse(run.stdout);
   assert.equal(out.title,'[GPT] Core production release');
