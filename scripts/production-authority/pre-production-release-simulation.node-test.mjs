@@ -42,7 +42,7 @@ test('#1590 still rejects immutable worker-version mismatch',()=>{
 });
 test('#1594 rejects Wrangler/workerd compatibility before authenticated smoke',()=>{
   const calls=[];const exec=(cmd,args)=>{calls.push([cmd,...args]);if(calls.length===1)return {status:0,stdout:'dry-run ok',stderr:''};return {status:1,stdout:'',stderr:'workerd compatibility date unsupported'}};
-  assert.throws(()=>simulatePreProductionRelease(input(),{exec}),/workerd compatibility date unsupported/);assert.equal(calls.length,2);assert.ok(calls[1].includes('dev'));
+  assert.throws(()=>simulatePreProductionRelease(input(),{exec}),/workerd compatibility date unsupported/);assert.equal(calls.length,2);assert.ok(calls[1].includes('dev'));assert.deepEqual(calls[1].slice(calls[1].indexOf('--ip'),calls[1].indexOf('--ip')+2),['--ip','127.0.0.1']);
 });
 test('installed Wrangler boots the candidate in local workerd before mutation',{skip:process.platform==='win32'},()=>{
   const out=simulatePreProductionRelease(input({runAuthenticatedSmoke:false}));

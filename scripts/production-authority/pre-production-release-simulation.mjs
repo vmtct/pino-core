@@ -35,7 +35,7 @@ function runChecked(exec,command,args,options,code){
   return String(result?.stdout||'').trim();
 }
 function runRuntimeStartProbe(exec,repoRoot){
-  const result=exec('npx',['--no-install','wrangler','dev','--local','--config','wrangler.jsonc','--env','production','--port','0'],{encoding:'utf8',cwd:repoRoot,timeout:20000});
+  const result=exec('npx',['--no-install','wrangler','dev','--local','--config','wrangler.jsonc','--env','production','--ip','127.0.0.1','--port','0'],{encoding:'utf8',cwd:repoRoot,timeout:20000});
   const output=String(result?.stdout||'')+'\n'+String(result?.stderr||'');
   const ready=/Ready on http:\/\/127\.0\.0\.1:\d+/i.test(output);
   const boundedStop=result?.error?.code==='ETIMEDOUT'||result?.signal==='SIGTERM';
