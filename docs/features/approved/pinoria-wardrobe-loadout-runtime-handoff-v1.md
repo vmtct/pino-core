@@ -146,3 +146,28 @@ Team Surface Decision:
 - founder layout review: `APPROVED` by inheritance from the existing Pinoria TOS/TV composition
 
 Required validation includes deterministic reload stability, exactly-three cardinality, insufficient-pool failure, open-visit binding, stale-loadout rejection, candidate ownership/lifecycle revalidation, exactly-once selection, one-slot replacement preserving the other seven slots, TOS/TV projection parity, and desktop/mobile browser coverage where applicable.
+
+
+## F5-PERSONAL-WARD-BO implementation addendum (Founder-approved 2026-10-03)
+F5 may now implement the neutral BO Personal Ward over current F2/PNR-SELF foundations. Target identity is `pinoriaSelfId`; Student/Staff projections are discovery metadata only.
+
+Core scope:
+- register independent BO permissions `pinoria.ward.subject.view|equip|unequip|grant|revoke`;
+- expose neutral subject directory/detail contracts keyed by `pinoriaSelfId`;
+- generalize routine manual wearable ownership/revoke/restore to Self-native authority while continuing to project compatible learner Wish/manual history;
+- keep immutable `STARTER_ONBOARDING` grants as separate provenance rather than repurposing that table for routine admin grants;
+- add eight-slot Accessory/Relic loadout authority (`RELIC_1..RELIC_8`) and Self-native ownership projection;
+- provide explicit Restore for revoked ownership, authorized by GRANT;
+- provide an atomic setup command that applies Character + Relic slot diffs under optimistic concurrency and idempotency.
+
+Team scope:
+- BO only, desktop-first; reuse the approved BO shell/sidebar model;
+- mixed Student/Staff Personal Ward directory resolving to one Self;
+- dense Collection grid showing image + name, with quick filters by canonical Ward type;
+- separate Character and Accessories setup panels; no Companion UI;
+- Save computes required EQUIP/UNEQUIP authority from the persisted→draft diff;
+- stale save must offer reload/reconcile and never overwrite newer state.
+
+F5 validation must cover all five permissions independently, empty-slot equip, clear-only unequip, replace requiring both permissions, grant-without-auto-equip, revoke-equipped denial, explicit restore, forged unowned/inactive/slot-incompatible rejection, one Accessory ownership instance in at most one Relic slot, two-operator stale conflict, idempotent retry/fingerprint conflict, and atomic Character+Relic setup failure rollback.
+
+Presentation consumers are intentionally deferred: TV/House and Pinoria World are not F5 rollout gates. Companion remains a separate domain and must not receive schema/API/UI changes in this slice.

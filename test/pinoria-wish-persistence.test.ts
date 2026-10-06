@@ -4,6 +4,7 @@ import { createRequestContext } from "../src/app/request-context";
 import { EnergySeedLedgerService } from "../src/modules/wish/application/energy-seed-ledger-service";
 import { FounderWishBannerService } from "../src/modules/wish/application/founder-wish-banner-service";
 import { PinoriaWishService } from "../src/modules/wish/application/pinoria-wish-service";
+import { PinoriaPersonalWardService } from "../src/modules/pinoria/application/pinoria-personal-ward-service";
 import type { WishEntropy } from "../src/modules/wish/domain/wish-types";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
@@ -237,6 +238,29 @@ describe("Pinoria Wish persistence",()=>{
     expect(wishVariant?.total).toBe(0);
     expect(manualVariant?.total).toBe(1);
     expect(echo?.balance).toBe(1);
+  });
+
+  it("counts Personal Ward ownership as Wish duplicate state and fences concurrent Ward mutations",async()=>{
+    const learner=await student("Wish Personal Ward Learner"),personId=createCanonicalId<"person">(),selfId=createCanonicalId<"pinoria_self">(),actor=createCanonicalId<"access_user">();
+    await db.batch([
+      db.prepare(`INSERT INTO persons(id,created_at,updated_at,version) VALUES(?,?,?,1)`).bind(personId,at,at),
+      db.prepare(`INSERT INTO person_student_profile_links(student_profile_id,person_id,link_source,created_at) VALUES(?,?,'STUDENT_PINORIA_PROVISIONING',?)`).bind(learner,personId,at),
+      db.prepare(`INSERT INTO pinoria_selfs(id,person_id,status,created_at,updated_at,version) VALUES(?,?,'ACTIVE',?,?,1)`).bind(selfId,personId,at,at),
+      db.prepare(`UPDATE pinoria_characters SET pinoria_self_id=? WHERE student_profile_id=?`).bind(selfId,learner),
+      db.prepare(`INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)`).bind(actor,at,at),
+    ]);
+    const personal=new PinoriaPersonalWardService(db,()=>new Date(at));
+    const granted=await personal.grant(context,{pinoriaSelfId:selfId,kind:"VARIANT",itemId:pool.commonVariant,sourceReference:"wish-personal-ward",actorUserId:actor,idempotencyKeyHash:"c".repeat(64),requestFingerprint:"d".repeat(64)});
+    expect(granted.learnerWardrobeVersion).toBe(1);
+    await grant(learner,2,"personal-ward-seeds");
+    const first=await wish([0.99,0.99,0]).draw(context,input(learner,"7","a"));
+    expect(first.draw.pulls[0]?.grants.echo.common).toBe(1);
+    const racing=wishBeforeFirstBatch([0.99,0.99,0],async()=>{
+      await personal.revoke(context,{pinoriaSelfId:selfId,kind:"VARIANT",itemId:pool.commonVariant,reason:"race",actorUserId:actor,idempotencyKeyHash:"e".repeat(64),requestFingerprint:"f".repeat(64)});
+    });
+    await expect(racing.draw(context,input(learner,"5","a"))).rejects.toMatchObject({code:"PINORIA_WISH_STATE_CONFLICT"});
+    const state=await db.prepare(`SELECT version FROM pinoria_wardrobe_state WHERE student_profile_id=?`).bind(learner).first<{version:number}>();
+    expect(state?.version).toBe(3);
   });
 
   it("maps a concurrent manual-variant grant against Wish ownership to a stable state conflict",async()=>{

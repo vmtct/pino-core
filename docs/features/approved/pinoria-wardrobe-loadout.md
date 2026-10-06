@@ -146,3 +146,26 @@ F2 render rules remain authoritative after selection, including Set WEBM replaci
 
 ### Surfaces
 TOS is the mutation surface: after successful House check-in it opens/resumes the visit candidate set and lets the learner choose one of three under the authenticated staff session. Pinoria TV is read-only and projects the same persisted candidate set/selection state; TV never creates, reranks or confirms choices.
+
+
+## F5-PERSONAL-WARD-BO authority (Founder-approved 2026-10-03)
+F5 generalizes the existing F2 learner Ward into one `PinoriaSelf`-keyed Personal Ward for BO operators. Student and Staff are role projections over the same Self; a dual-role Person must never receive two Ward identities.
+
+Phase 1 is BO-only and ends at canonical ownership + setup state. TV/House projection, Pinoria World projection, learner self-service/TOS Ward editing, onboarding ceremony, Companion species/eggs/progression/activation, and gameplay reward execution are explicitly outside this packet.
+
+The Ward contains two equip domains:
+- Character wearable variants using the existing eight visual slots.
+- Accessories/Relics using exactly eight dedicated slots `RELIC_1..RELIC_8`; Relic state must not be encoded in Character visual slots.
+
+BO may browse the subject's full active Ward collection with quick filters by canonical item type. Grant changes ownership only and never auto-equips. Revoke is history-preserving and must fail closed while the item is equipped. A previously revoked item returns only through an explicit Restore command; Restore preserves lineage and is not a silent fresh grant.
+
+F5 replaces the old grouped learner BO permissions for the new neutral surface with five independent actor-neutral permissions:
+- `pinoria.ward.subject.view`
+- `pinoria.ward.subject.equip`
+- `pinoria.ward.subject.unequip`
+- `pinoria.ward.subject.grant`
+- `pinoria.ward.subject.revoke`
+
+Filling an empty eligible slot requires only EQUIP. Clearing an occupied slot requires only UNEQUIP. Replacing A with B requires both UNEQUIP and EQUIP. GRANT and REVOKE never imply equip authority. Staff identity, learner identity, route, UI visibility or browser-supplied subject type never establish permission.
+
+`Save Ward setup` commits only equip state, not ownership changes. It must use optimistic concurrency and commit Character + Relic typed loadouts atomically or fail without a half-saved Ward. Existing learner endpoints may remain compatibility adapters while the `PinoriaSelf`-keyed BO contract becomes canonical for F5.
