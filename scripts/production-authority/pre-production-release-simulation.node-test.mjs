@@ -18,7 +18,7 @@ function okExec(calls=[]){return (cmd,args)=>{calls.push([cmd,...args]);return {
 test('good exact candidate passes with structured no-mutation evidence and toolchain before smoke',()=>{
   const calls=[];const out=simulatePreProductionRelease(input(),{exec:okExec(calls)});
   assert.equal(out.status,'PASS');assert.equal(out.candidateSha,sha);assert.equal(out.mutationAuthority,'NONE');assert.match(out.evidenceHash,/^[0-9a-f]{64}$/);
-  assert.equal(calls[0][0],'npx');assert.ok(calls[0].includes('--dry-run'));assert.ok(calls[0].includes('production'));assert.deepEqual(calls[1].slice(0,2),['bash','scripts/core-production-authenticated-bo-smoke.sh']);
+  assert.equal(calls[0][0],'npx');assert.deepEqual(calls[0].slice(1,3),['--no-install','wrangler']);assert.ok(calls[0].includes('--dry-run'));assert.ok(calls[0].includes('production'));assert.equal(out.toolchain.wrangler,'LOCKFILE_INSTALLED');assert.deepEqual(calls[1].slice(0,2),['bash','scripts/core-production-authenticated-bo-smoke.sh']);
   assert.equal(out.authenticatedServicePath.target,'CURRENT_SERVING_PREDECESSOR');
 });
 test('#1555 rejects canonical migration workflow set skew 12 vs 13 including missing 0102',()=>{

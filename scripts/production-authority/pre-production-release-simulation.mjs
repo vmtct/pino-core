@@ -60,7 +60,7 @@ export function simulatePreProductionRelease(input,{exec=spawnSync}={}){
   const rollback=verifyRollbackPrerequisites({predecessorAttestation:predecessor});
   const repoRoot=path.resolve(input.repoRoot||process.cwd());
   const dryDir=fs.mkdtempSync(path.join(os.tmpdir(),'pino-preprod-release-sim-'));
-  const toolchainArgs=['--yes','wrangler@4.147.0','deploy','--dry-run','--config','wrangler.jsonc','--env','production','--outdir',dryDir];
+  const toolchainArgs=['--no-install','wrangler','deploy','--dry-run','--config','wrangler.jsonc','--env','production','--outdir',dryDir];
   try{
     runChecked(exec,'npx',toolchainArgs,{cwd:repoRoot},'PREPROD_TOOLCHAIN_COMPATIBILITY_FAILED');
     if(input.runAuthenticatedSmoke===true){
@@ -72,7 +72,7 @@ export function simulatePreProductionRelease(input,{exec=spawnSync}={}){
     schemaVersion:1,kind:'PINO_PRE_PRODUCTION_RELEASE_SIMULATION',status:'PASS',
     candidateSha,request:{readinessEvidenceHash:request.readinessEvidenceHash,bootstrapIssue:request.bootstrapIssue,migrationAuthorityBundleHash:digest(request.migrationAuthorityBundleB64)},
     bootstrap,predecessor,rollback,
-    toolchain:{status:'PASS',wrangler:'4.147.0',config:'wrangler.jsonc',mode:'deploy --dry-run'},
+    toolchain:{status:'PASS',wrangler:'LOCKFILE_INSTALLED',config:'wrangler.jsonc',mode:'deploy --dry-run'},
     authenticatedServicePath:{status:input.runAuthenticatedSmoke===true?'PASS':'NOT_RUN',target:'CURRENT_SERVING_PREDECESSOR',purpose:'AUTH_AND_TEAM_SERVICE_BINDING_HEALTH',helper:'core-production-authenticated-bo-smoke.sh'},
     mutationAuthority:'NONE'
   };
