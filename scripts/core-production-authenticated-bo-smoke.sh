@@ -51,7 +51,12 @@ rc=$?
 set -e
 [ "$rc" -eq 0 ] || { echo "Authenticated smoke transport failed." >&2; exit 22; }
 [ "$code" = "200" ] || { echo "Authenticated Founder BO context smoke returned HTTP $code." >&2; exit 23; }
-jq -e '.data.intakeEnabled == true or .data.intakeEnabled == false' "$output" >/dev/null \
-  || { echo "Authenticated Founder BO context smoke returned malformed response." >&2; exit 24; }
+jq -e --arg founderEmail "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL" '
+  (.data.intakeEnabled == true or .data.intakeEnabled == false) and
+  .data.boContextVerified == true and
+  (.data.founderUserId | type == "string" and length > 0) and
+  (.data.founderEmail | ascii_downcase) == ($founderEmail | ascii_downcase)
+' "$output" >/dev/null \
+  || { echo "Authenticated Founder BO context smoke returned malformed or unverified context." >&2; exit 24; }
 
 echo "AUTHENTICATED_BO_CONTEXT_SMOKE: PASS"
