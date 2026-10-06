@@ -9,11 +9,15 @@ output="${RUNNER_TEMP}/core-production-bo-smoke-output.json"
 log="${RUNNER_TEMP}/core-production-bo-smoke-wrangler.log"
 local_date="$(TZ=Asia/Ho_Chi_Minh date +%F)"
 pid=""
+smoke_deadline=$((SECONDS + 45))
 
 cleanup() {
   if [ -n "$pid" ]; then
     kill "$pid" >/dev/null 2>&1 || true
-    wait "$pid" >/dev/null 2>&1 || true
+    for _ in $(seq 1 5); do
+      kill -0 "$pid" >/dev/null 2>&1 || break
+      sleep 1
+    done
   fi
   rm -f "$input"
 }
