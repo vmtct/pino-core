@@ -40,7 +40,7 @@ jq -n --arg founderEmail "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL" 
   '{founderEmail:$founderEmail,founderPassword:$founderPassword,staffPassword:$staffPassword,runId:$runId,localDate:$localDate}' > "$input"
 chmod 600 "$input"
 
-npx wrangler dev --config "$bundle_dir/pre-ga-production-verification.wrangler.jsonc" --ip 127.0.0.1 --port 8791 > "$log" 2>&1 &
+npx --yes wrangler@4.147.0 dev --config "$bundle_dir/pre-ga-production-verification.wrangler.jsonc" --ip 127.0.0.1 --port 8791 > "$log" 2>&1 &
 pid=$!
 ready=0
 for _ in $(seq 1 20); do
