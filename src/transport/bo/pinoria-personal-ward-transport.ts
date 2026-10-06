@@ -39,8 +39,9 @@ export async function dispatchPinoriaPersonalWardTransport(env:Env,context:Reque
   }
   const setup=/^pinoria\/ward\/subjects\/([0-9a-f-]{36})\/setup$/.exec(path);
   if(setup&&method==="PUT"){
-    const pinoriaSelfId=id<"pinoria_self">(setup[1]),characterSlots=characterSlotBody(body.characterSlots),relicSlots=relicSlotBody(body.relicSlots),detailState=await service.detail(pinoriaSelfId);
+    const pinoriaSelfId=id<"pinoria_self">(setup[1]),characterSlots=characterSlotBody(body.characterSlots),relicSlots=relicSlotBody(body.relicSlots),expectedCharacterVersion=nonNegative(body.expectedCharacterVersion),expectedRelicVersion=nonNegative(body.expectedRelicVersion),detailState=await service.detail(pinoriaSelfId);
     if(!detailState.character)conflict("Run Pinoria onboarding before editing this Personal Ward setup");
+    if(detailState.character.loadout.version!==expectedCharacterVersion||detailState.character.relicLoadout.version!==expectedRelicVersion)stale();
     const beforeCharacter=detailState.character.loadout.slots,beforeRelic=detailState.character.relicLoadout.slots;
     const changedCharacter=PINORIA_WARDROBE_SLOTS.filter(slot=>beforeCharacter[slot]!==characterSlots[slot]);
     const changedRelic=PINORIA_RELIC_SLOTS.filter(slot=>beforeRelic[slot]!==relicSlots[slot]);
@@ -49,7 +50,7 @@ export async function dispatchPinoriaPersonalWardTransport(env:Env,context:Reque
     const needsEquip=changedCharacter.some(slot=>characterSlots[slot]!==null)||changedRelic.some(slot=>relicSlots[slot]!==null);
     await access.authorizeSurfaceEntry(principal,"BO");if(needsUnequip)await access.authorize(principal,"pinoria.ward.subject.unequip",{});if(needsEquip)await access.authorize(principal,"pinoria.ward.subject.equip",{});
     const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
-    return ok(await service.applySetup(context,{...evidence,pinoriaSelfId,expectedCharacterVersion:nonNegative(body.expectedCharacterVersion),characterSlots,expectedRelicVersion:nonNegative(body.expectedRelicVersion),relicSlots,actorUserId:principal.userId}));
+    return ok(await service.applySetup(context,{...evidence,pinoriaSelfId,expectedCharacterVersion,characterSlots,expectedRelicVersion,relicSlots,actorUserId:principal.userId}));
   }
   return null;
 }
@@ -67,3 +68,4 @@ function ok(data:unknown):Result{return{status:200,body:{data}};}
 function created(data:unknown):Result{return{status:201,body:{data}};}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function conflict(message:string):never{throw new DomainError({code:ErrorCode.PinoriaWardrobeCharacterRequired,message,category:"conflict",httpStatus:409});}
+function stale():never{throw new DomainError({code:ErrorCode.PinoriaWardrobeStaleVersion,message:"Personal Ward setup changed before authorization could be evaluated",category:"conflict",httpStatus:409});}

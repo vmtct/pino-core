@@ -5,6 +5,7 @@ import {PERMISSION_REGISTRY} from "../src/modules/access-control/domain/permissi
 import {PinoriaPersonalWardService} from "../src/modules/pinoria/application/pinoria-personal-ward-service";
 import {PinoriaHouseService} from "../src/modules/pinoria/application/pinoria-house-service";
 import {PinoriaWardrobeService} from "../src/modules/pinoria/application/pinoria-wardrobe-service";
+import {PinoriaWardSessionService} from "../src/modules/pinoria/application/pinoria-ward-session-service";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
 const db=env.DB,at="2026-10-03T14:00:00.000Z",actorUserId=createCanonicalId<"access_user">(),centerId=createCanonicalId<"center">();
@@ -90,4 +91,41 @@ describe("PNR-WARD Personal Ward V1",()=>{
     await service.applySetup(context,{...evidence(),pinoriaSelfId:worker.pinoriaSelfId,expectedCharacterVersion:0,characterSlots:{...emptyCharacter(),HEADWEAR:staffVariant},expectedRelicVersion:0,relicSlots:emptyRelics(),actorUserId});
     expect(Number((await db.prepare(`SELECT COUNT(*) count FROM pinoria_presence_projection_stream WHERE pinoria_self_id=? AND stream_kind='RECONCILE_REQUIRED' AND source_type='TIMEKEEPING_SESSION' AND source_id=?`).bind(worker.pinoriaSelfId,sessionId).first<{count:number}>())?.count??0)).toBe(1);
   });
+
+  it("enforces equipped revoke guards at DB commit time for Character and Relic",async()=>{
+    const service=new PinoriaPersonalWardService(db),subject=await staff("Ward Revoke Race"),variantId=await wearable(`race-hat-${seq}`),relicId=await relic(`race-relic-${seq}`);
+    await service.grant(context,{...evidence(),pinoriaSelfId:subject.pinoriaSelfId,kind:"VARIANT",itemId:variantId,sourceReference:"race",actorUserId});
+    await service.grant(context,{...evidence(),pinoriaSelfId:subject.pinoriaSelfId,kind:"RELIC",itemId:relicId,sourceReference:"race",actorUserId});
+    await service.applySetup(context,{...evidence(),pinoriaSelfId:subject.pinoriaSelfId,expectedCharacterVersion:0,characterSlots:{...emptyCharacter(),HEADWEAR:variantId},expectedRelicVersion:0,relicSlots:{...emptyRelics(),"1":relicId},actorUserId});
+    await expect(db.prepare(`UPDATE pinoria_self_ward_variant_ownership SET status='REVOKED',revoked_by_user_id=?,revoked_at=?,revoke_reason='race',updated_at=?,version=version+1 WHERE pinoria_self_id=? AND variant_id=?`).bind(actorUserId,at,at,subject.pinoriaSelfId,variantId).run()).rejects.toThrow(/PINORIA_PERSONAL_WARD_ITEM_EQUIPPED/);
+    await expect(db.prepare(`UPDATE pinoria_self_relic_ownership SET status='REVOKED',revoked_by_user_id=?,revoked_at=?,revoke_reason='race',updated_at=?,version=version+1 WHERE pinoria_self_id=? AND relic_id=?`).bind(actorUserId,at,at,subject.pinoriaSelfId,relicId).run()).rejects.toThrow(/PINORIA_PERSONAL_WARD_ITEM_EQUIPPED/);
+  });
+
+  it("rolls back the whole setup batch when one optimistic header loses its race",async()=>{
+    const subject=await staff("Ward Setup Race"),service=new PinoriaPersonalWardService(db);
+    await service.applySetup(context,{...evidence(),pinoriaSelfId:subject.pinoriaSelfId,expectedCharacterVersion:0,characterSlots:emptyCharacter(),expectedRelicVersion:0,relicSlots:emptyRelics(),actorUserId});
+    let injected=true;
+    const racingDb={prepare:db.prepare.bind(db),batch:async(statements:D1PreparedStatement[])=>{if(injected){injected=false;await db.prepare(`UPDATE pinoria_character_loadouts SET version=version+1 WHERE character_id=?`).bind(subject.characterId).run();}return db.batch(statements);}} as unknown as D1Database;
+    const racing=new PinoriaPersonalWardService(racingDb);
+    await expect(racing.applySetup(context,{...evidence(),pinoriaSelfId:subject.pinoriaSelfId,expectedCharacterVersion:1,characterSlots:emptyCharacter(),expectedRelicVersion:1,relicSlots:emptyRelics(),actorUserId})).rejects.toMatchObject({code:"PINORIA_WARDROBE_STALE_VERSION"});
+    const relicRow=await db.prepare(`SELECT version FROM pinoria_character_relic_loadouts WHERE character_id=?`).bind(subject.characterId).first<{version:number}>();
+    const receipts=await db.prepare(`SELECT COUNT(*) count FROM command_receipts WHERE command_scope='pinoria.ward.subject.setup.apply' AND subject_id=?`).bind(subject.characterId).first<{count:number}>();
+    expect(relicRow?.version).toBe(1);expect(Number(receipts?.count??0)).toBe(1);
+  });
+
+  it("lets F3 consume Self-native ownership, including restore over legacy revocation",async()=>{
+    const learner=await student("Self Native F3 Learner"),personal=new PinoriaPersonalWardService(db),legacy=new PinoriaWardrobeService(db),v1=await wearable(`f3-restored-${seq}`),v2=await wearable(`f3-self-a-${seq}`),v3=await wearable(`f3-self-b-${seq}`);
+    await legacy.grant(context,{...evidence(),studentProfileId:learner.studentProfileId,variantId:v1,provenance:"STAFF_GRANT",sourceReference:"legacy before restore",grantedByUserId:actorUserId,grantPolicy:"CATALOG_ACTIVE"});
+    await legacy.revoke(context,{...evidence(),studentProfileId:learner.studentProfileId,variantId:v1,reason:"legacy revoke",revokedByUserId:actorUserId});
+    expect((await personal.grant(context,{...evidence(),pinoriaSelfId:learner.pinoriaSelfId,kind:"VARIANT",itemId:v1,sourceReference:"restore",actorUserId})).action).toBe("RESTORE");
+    await personal.grant(context,{...evidence(),pinoriaSelfId:learner.pinoriaSelfId,kind:"VARIANT",itemId:v2,sourceReference:"self native",actorUserId});
+    await personal.grant(context,{...evidence(),pinoriaSelfId:learner.pinoriaSelfId,kind:"VARIANT",itemId:v3,sourceReference:"self native",actorUserId});
+    const state=await db.prepare(`SELECT version FROM pinoria_wardrobe_state WHERE student_profile_id=?`).bind(learner.studentProfileId).first<{version:number}>();
+    expect(state?.version).toBeGreaterThanOrEqual(5);
+    const wardSession=new PinoriaWardSessionService(db),session=await wardSession.open(context,{...evidence(),studentProfileId:learner.studentProfileId,centerId,createdByUserId:actorUserId});
+    expect(new Set(session.candidates.map(item=>item.id))).toEqual(new Set([v1,v2,v3]));
+    const selected=await wardSession.select(context,{...evidence(),candidateSetId:session.id,studentProfileId:learner.studentProfileId,centerId,variantId:v1,selectedByUserId:actorUserId});
+    expect(selected.session).toMatchObject({status:"SELECTED",selectedVariantId:v1});
+  });
+
 });
