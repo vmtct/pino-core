@@ -38,7 +38,16 @@ test('backfill fails closed on serving or canonical run drift',()=>{
   assert.throws(()=>attestCoreProductionPredecessor({receiptBody:legacy,expectedSha:sha,currentServing:serving,releaseRun:{...run,conclusion:'failure'},expectedWorkflowId:456}),/authority/i);
 });
 
-test('v2 receipt fails closed if immutable identity disagrees with active serving state',()=>{
-  const bad=v2.replace('Deployment ID: dep-1','Deployment ID: dep-other');
-  assert.throws(()=>attestCoreProductionPredecessor({receiptBody:bad,expectedSha:sha,currentServing:serving,releaseRun:run,expectedWorkflowId:456}),/deployment/i);
+test('v2 receipt reanchors deployment identity only when immutable worker version and governed serving marker still match',()=>{
+  const prior=v2.replace('Deployment ID: dep-1','Deployment ID: dep-old');
+  const out=attestCoreProductionPredecessor({receiptBody:prior,expectedSha:sha,currentServing:serving,releaseRun:run,expectedWorkflowId:456});
+  assert.equal(out.authorityKind,'CORE_RELEASE_RECEIPT_V2_VERSION_REANCHORED');
+  assert.equal(out.receiptDeploymentId,'dep-old');
+  assert.equal(out.deploymentId,'dep-1');
+  assert.equal(out.deploymentReanchored,true);
+});
+
+test('v2 receipt still fails closed when immutable worker version disagrees with active serving state',()=>{
+  const bad=v2.replace('Worker version: ver-1','Worker version: ver-other');
+  assert.throws(()=>attestCoreProductionPredecessor({receiptBody:bad,expectedSha:sha,currentServing:serving,releaseRun:run,expectedWorkflowId:456}),/WORKER_VERSION_MISMATCH/);
 });

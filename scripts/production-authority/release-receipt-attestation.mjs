@@ -42,8 +42,8 @@ export function attestCoreProductionPredecessor({receiptBody,expectedSha,current
   if(!deploymentId||!versionId)fail('CORE_RELEASE_PREDECESSOR_SERVING_IDENTITY_MISSING');
   if(message!==`Core production ${expected}`)fail('CORE_RELEASE_PREDECESSOR_SERVING_MARKER_MISMATCH');
   if(receipt.workerVersion&&receipt.workerVersion!==versionId)fail('CORE_RELEASE_PREDECESSOR_WORKER_VERSION_MISMATCH');
-  if(receipt.deploymentId&&receipt.deploymentId!==deploymentId)fail('CORE_RELEASE_PREDECESSOR_DEPLOYMENT_ID_MISMATCH');
-  return {schemaVersion:2,kind:'PINO_CORE_RELEASE_PREDECESSOR_ATTESTATION',authorityKind:receipt.schemaVersion===2?'CORE_RELEASE_RECEIPT_V2_DIRECT':'CORE_RELEASE_RECEIPT_V1_CURRENT_SERVING_BACKFILL',sourceReceiptSchemaVersion:receipt.schemaVersion,sourceSha:expected,workflowRunId:receipt.workflowRun,deploymentId,workerVersion:versionId,traffic:'100%',servingMarker:message};
+  const deploymentReanchored=Boolean(receipt.deploymentId&&receipt.deploymentId!==deploymentId);
+  return {schemaVersion:2,kind:'PINO_CORE_RELEASE_PREDECESSOR_ATTESTATION',authorityKind:receipt.schemaVersion===2?(deploymentReanchored?'CORE_RELEASE_RECEIPT_V2_VERSION_REANCHORED':'CORE_RELEASE_RECEIPT_V2_DIRECT'):'CORE_RELEASE_RECEIPT_V1_CURRENT_SERVING_BACKFILL',sourceReceiptSchemaVersion:receipt.schemaVersion,sourceSha:expected,workflowRunId:receipt.workflowRun,receiptDeploymentId:receipt.deploymentId||null,deploymentId,workerVersion:versionId,deploymentReanchored,traffic:'100%',servingMarker:message};
 }
 
 function parseArgs(argv){const out={};for(let i=0;i<argv.length;i++){const x=argv[i];if(!x.startsWith('--'))continue;out[x.slice(2)]=argv[++i]}return out}
