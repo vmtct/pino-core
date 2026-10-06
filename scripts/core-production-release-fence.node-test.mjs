@@ -74,5 +74,13 @@ test('post-promotion release smoke uses Founder auth through the canonical remot
   assert.match(smoke,/wrangler dev --config scripts\/pre-ga-production-verification\.wrangler\.jsonc/);
   assert.match(smoke,/\/prepare/);
   assert.match(verifier,/login\(env, "bo\.pinohouse\.art", input\.founderEmail, input\.founderPassword\)/);
-  assert.match(verifier,/requireOk\(env, "bo\.pinohouse\.art", "\/api\/bo\/context"/);
+  assert.match(verifier,/requireExactData\(env, "bo\.pinohouse\.art", "\/api\/bo\/context"/);
+  assert.match(verifier,/response\.status !== 200/);
+  assert.match(verifier,/BO_CONTEXT_USER_MISMATCH/);
+  assert.match(verifier,/BO_CONTEXT_EMAIL_MISMATCH/);
+  assert.match(verifier,/BO_CONTEXT_STAFF_IDENTITY_MISMATCH/);
+  assert.match(verifier,/context\.surface !== "BO" \|\| context\.entitled !== true/);
+  assert.match(smoke,/smoke_deadline=\$\(\(SECONDS \+ 45\)\)/);
+  assert.match(smoke,/--connect-timeout 2 --max-time "\$remaining"/);
+  assert.match(smoke,/boContextVerified == true/);
 });
