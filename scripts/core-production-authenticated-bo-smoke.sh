@@ -45,11 +45,16 @@ pid=$!
 ready=0
 for _ in $(seq 1 20); do
   [ "$SECONDS" -lt "$smoke_deadline" ] || break
+  if ! kill -0 "$pid" >/dev/null 2>&1; then
+    echo "Authenticated smoke Worker exited before readiness." >&2
+    tail -100 "$log" >&2 || true
+    exit 21
+  fi
   code="$(curl -sS --connect-timeout 1 --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8791/ || true)"
   if [ "$code" = "404" ]; then ready=1; break; fi
   sleep 1
 done
-[ "$ready" -eq 1 ] || { echo "Authenticated smoke Worker did not become ready." >&2; exit 21; }
+[ "$ready" -eq 1 ] || { echo "Authenticated smoke Worker did not become ready." >&2; tail -100 "$log" >&2 || true; exit 21; }
 
 remaining=$((smoke_deadline - SECONDS))
 [ "$remaining" -gt 0 ] || { echo "Authenticated smoke exceeded overall deadline before verification." >&2; exit 25; }
