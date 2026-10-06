@@ -20,7 +20,6 @@ export default {
   },
 };
 
-export { FIXTURE_LABEL, ROLE_KEY, ROLE_PERMISSIONS };
 
 async function prepare(env, input) {
   const founder = await login(env, "bo.pinohouse.art", input.founderEmail, input.founderPassword);

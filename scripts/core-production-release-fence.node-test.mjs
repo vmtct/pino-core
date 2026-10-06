@@ -76,6 +76,7 @@ test('post-promotion release smoke uses Founder auth through the canonical remot
   assert.match(smoke,/core-production-bo-smoke-bundle/);
   assert.match(smoke,/npx --yes wrangler@4\.147\.0 dev --config/);
   assert.match(smoke,/\/prepare/);
+  assert.doesNotMatch(verifier,/export\s*\{[^}]*\b(?:FIXTURE_LABEL|ROLE_KEY|ROLE_PERMISSIONS)\b[^}]*\}/, 'Worker entrypoint must not export non-handler fixture constants');
   assert.match(verifier,/login\(env, "bo\.pinohouse\.art", input\.founderEmail, input\.founderPassword\)/);
   assert.match(verifier,/requireExactData\(env, "bo\.pinohouse\.art", "\/api\/bo\/context"/);
   assert.match(verifier,/response\.status !== 200/);
