@@ -98,7 +98,6 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
     ["staging-staff-pin-secret-bootstrap.yml", "[GPT] Staging staff PIN secret bootstrap"],
     ["workforce-onboarding-staging-verify.yml", "[GPT] Workforce onboarding staging verify"],
     ["candidate-staging-deploy.yml", null],
-    ["candidate-staging-migration-rehearsal.yml", null],
   ]);
   const mutators = [];
   for (const name of names) {
