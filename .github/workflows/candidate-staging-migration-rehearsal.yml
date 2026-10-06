@@ -1,0 +1,45 @@
+name: Candidate staging migration rehearsal
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_id: {required: true, type: string}
+      manifest_hash: {required: true, type: string}
+      core_sha: {required: true, type: string}
+      migration_set_digest: {required: true, type: string}
+permissions: {contents: read}
+concurrency: {group: pino-core-staging-d1-mutation, cancel-in-progress: false}
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {ref: "${{ inputs.core_sha }}", persist-credentials: false}
+      - uses: actions/setup-node@v4
+        with: {node-version: 24.19.0, cache: npm}
+      - run: npm ci
+      - name: Validate exact candidate migration set
+        env:
+          CORE_SHA: "${{ inputs.core_sha }}"
+          EXPECTED_DIGEST: "${{ inputs.migration_set_digest }}"
+        run: |
+          set -euo pipefail
+          [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
+          [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
+          npm run verify:migrations:portable
+          actual="$(find migrations -maxdepth 1 -type f -print0 | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+          [ "$actual" = "$EXPECTED_DIGEST" ]
+      - name: Rehearse on staging D1 only
+        env:
+          CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}"
+          CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+        run: |
+          set -euo pipefail
+          npx wrangler d1 migrations apply pino-core-staging --env staging --remote
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > after.json
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command "PRAGMA foreign_key_check" --json > fk.json
+          jq -e 'all(.[]; ((.results // .result[0].results // [])|length)==0)' fk.json
+          ledger="$(sha256sum after.json|cut -d' ' -f1)"
+          jq -n --arg c "${{ inputs.candidate_id }}" --arg m "${{ inputs.manifest_hash }}" --arg s "${{ inputs.core_sha }}" --arg d "${{ inputs.migration_set_digest }}" --arg l "$ledger" --arg r "$GITHUB_RUN_ID" '{kind:"PINO_STAGING_MIGRATION_RECEIPT",candidateId:$c,manifestHash:$m,coreSha:$s,migrationSetDigest:$d,ledgerDigest:$l,runId:$r,result:"PASS",productionMutation:false}' | tee candidate-staging-migration-receipt.json
+      - uses: actions/upload-artifact@v4
+        with: {name: candidate-staging-migration-receipt, path: candidate-staging-migration-receipt.json}
