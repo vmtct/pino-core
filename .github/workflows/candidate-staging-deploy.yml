@@ -47,3 +47,5 @@ jobs:
           jq -n --arg c "${{ inputs.candidate_id }}" --arg m "${{ inputs.manifest_hash }}" --arg s "${{ inputs.core_sha }}" --arg v "$version" --arg r "$GITHUB_RUN_ID" '{kind:"PINO_STAGING_RUNTIME_RECEIPT",runtime:"core",candidateId:$c,manifestHash:$m,sourceSha:$s,worker:"pino-core-staging",activeVersionId:$v,runId:$r,result:"PASS",productionMutation:false}' | tee candidate-staging-receipt.json
       - uses: actions/upload-artifact@v4
         with: {name: candidate-staging-core-receipt, path: candidate-staging-receipt.json}
+
+# project: PLT-RELEASE-STAGING-PREPROD-V1
