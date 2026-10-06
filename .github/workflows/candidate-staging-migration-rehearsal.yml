@@ -1,4 +1,5 @@
 name: Candidate staging migration rehearsal
+# Standalone staging authority; no production mutation.
 on:
   workflow_dispatch:
     inputs:
@@ -27,19 +28,24 @@ jobs:
           [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
           [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
           npm run verify:migrations:portable
-          actual="$(git ls-tree -r \"$CORE_SHA\" -- migrations | awk '{print $4 \" \" $3}' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
-          [ "$actual" = "$EXPECTED_DIGEST" ]
+          actual="$(git ls-tree -r "$CORE_SHA" -- migrations | awk '{print $4 " " $3}' | LC_ALL=C sort | sha256sum | cut -d' ' -f1)"
+          [ "$actual" = "$EXPECTED_DIGEST"
+          ]
       - name: Rehearse on staging D1 only
         env:
           CLOUDFLARE_API_TOKEN: "${{ secrets.CLOUDFLARE_D1_STAGING_WRITE_TOKEN }}"
           CLOUDFLARE_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
         run: |
           set -euo pipefail
-          npx wrangler d1 execute pino-core-staging --env staging --remote --command \"SELECT id,name,applied_at FROM d1_migrations ORDER BY id\" --json > before.json\n          starting=\"$(sha256sum before.json|cut -d' ' -f1)\"\n          npx wrangler d1 migrations apply pino-core-staging --env staging --remote
+          npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > before.json
+          starting="$(sha256sum before.json | cut -d' ' -f1)"
+          start="$(jq -r '.[0].results[-1].name // "EMPTY"' before.json)"
+          npx wrangler d1 migrations apply pino-core-staging --env staging --remote
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > after.json
+          terminal="$(jq -r '.[0].results[-1].name // "EMPTY"' after.json)"
           npx wrangler d1 execute pino-core-staging --env staging --remote --command "PRAGMA foreign_key_check" --json > fk.json
           jq -e 'all(.[]; ((.results // .result[0].results // [])|length)==0)' fk.json
-          ledger="$(sha256sum after.json|cut -d' ' -f1)"
-          jq -n --arg c "${{ inputs.candidate_id }}" --arg m "${{ inputs.manifest_hash }}" --arg s "${{ inputs.core_sha }}" --arg d "${{ inputs.migration_set_digest }}" --arg l "$ledger" --arg r "$GITHUB_RUN_ID" '{kind:"PINO_STAGING_MIGRATION_RECEIPT",candidateId:$c,manifestHash:$m,coreSha:$s,migrationSetDigest:$d,startingHead:$start,terminalHead:$terminal,ledgerDigest:$l,runId:$r,result:"PASS",productionMutation:false}' | tee candidate-staging-migration-receipt.json
+          ledger="$(sha256sum after.json | cut -d' ' -f1)"
+          jq -n --arg c "${{ inputs.candidate_id }}" --arg m "${{ inputs.manifest_hash }}" --arg s "${{ inputs.core_sha }}" --arg d "${{ inputs.migration_set_digest }}" --arg start "$start" --arg terminal "$terminal" --arg starting "$starting" --arg l "$ledger" --arg r "$GITHUB_RUN_ID" '{kind:"PINO_STAGING_MIGRATION_RECEIPT",candidateId:$c,manifestHash:$m,coreSha:$s,migrationSetDigest:$d,startingHead:$start,terminalHead:$terminal,startingLedgerDigest:$starting,ledgerDigest:$l,runId:$r,result:"PASS",productionMutation:false}' | tee candidate-staging-migration-receipt.json
       - uses: actions/upload-artifact@v4
         with: {name: candidate-staging-migration-receipt, path: candidate-staging-migration-receipt.json}
