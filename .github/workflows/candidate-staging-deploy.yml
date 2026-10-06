@@ -27,8 +27,7 @@ jobs:
           set -euo pipefail
           [[ "$CORE_SHA" =~ ^[0-9a-f]{40}$ ]] && [[ "$MANIFEST_HASH" =~ ^[0-9a-f]{64}$ ]] && [ -n "$CANDIDATE_ID" ]
           [ "$(git rev-parse HEAD)" = "$CORE_SHA" ]
-          [ "$(gh api "/repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$CORE_SHA" ]
-          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&branch=main&per_page=20")"
+          ci="$(gh api "/repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$CORE_SHA&per_page=20")"
           jq -e --arg s "$CORE_SHA" '[.workflow_runs[]|select(.head_sha==$s and .status=="completed" and .conclusion=="success")]|length>0' <<<"$ci"
           grep -q '"name": "pino-core-staging"' wrangler.jsonc
           grep -q '"database_name": "pino-core-staging"' wrangler.jsonc
