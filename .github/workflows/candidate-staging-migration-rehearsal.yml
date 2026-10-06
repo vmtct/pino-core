@@ -1,4 +1,5 @@
 name: Candidate staging migration rehearsal
+# Standalone staging authority; no production mutation.
 on:
   workflow_dispatch:
     inputs:
