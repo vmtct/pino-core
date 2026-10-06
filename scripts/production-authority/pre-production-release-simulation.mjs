@@ -34,6 +34,25 @@ function runChecked(exec,command,args,options,code){
   if(result?.status!==0)fail(code,String(result?.stderr||result?.stdout||code).trim());
   return String(result?.stdout||'').trim();
 }
+export function verifyRuntimeCompatibility({compatibilityDate,workerdVersion}={}){
+  const requested=String(compatibilityDate??'').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!requested)fail('PREPROD_COMPATIBILITY_DATE_UNRESOLVED');
+  const supported=String(workerdVersion??'').match(/^\d+\.(\d{4})(\d{2})(\d{2})\.\d+$/);
+  if(!supported)fail('PREPROD_WORKERD_VERSION_UNRESOLVED',String(workerdVersion??''));
+  const requestedDate=requested.slice(1).join(''),supportedDate=supported.slice(1).join('');
+  if(requestedDate>supportedDate)fail('PREPROD_WORKERD_COMPATIBILITY_DATE_UNSUPPORTED',compatibilityDate+' > '+supported.slice(1).join('-'));
+  return {requestedDate:compatibilityDate,supportedThrough:supported.slice(1).join('-'),workerdVersion};
+}
+function verifyInstalledRuntimeCompatibility(repoRoot){
+  const config=fs.readFileSync(path.join(repoRoot,'wrangler.jsonc'),'utf8');
+  const requested=config.match(/"compatibility_date"\s*:\s*"(\d{4}-\d{2}-\d{2})"/);
+  if(!requested)fail('PREPROD_COMPATIBILITY_DATE_UNRESOLVED');
+  const lock=JSON.parse(fs.readFileSync(path.join(repoRoot,'package-lock.json'),'utf8'));
+  const wrangler=lock?.packages?.['node_modules/wrangler'];
+  const workerdVersion=String(wrangler?.dependencies?.workerd??'');
+  if(!workerdVersion)fail('PREPROD_WORKERD_PACKAGE_UNRESOLVED');
+  return verifyRuntimeCompatibility({compatibilityDate:requested[1],workerdVersion});
+}
 function runRuntimeStartProbe(exec,repoRoot){
   const result=exec('timeout',['--signal=TERM','--kill-after=5s','20s','npx','--no-install','wrangler','dev','--local','--config','wrangler.jsonc','--env','production','--ip','127.0.0.1','--port','0'],{encoding:'utf8',cwd:repoRoot});
   const output=String(result?.stdout||'')+'\n'+String(result?.stderr||'');
@@ -67,6 +86,7 @@ export function simulatePreProductionRelease(input,{exec=spawnSync}={}){
   }
   const rollback=verifyRollbackPrerequisites({predecessorAttestation:predecessor});
   const repoRoot=path.resolve(input.repoRoot||process.cwd());
+  const runtimeCompatibility=verifyInstalledRuntimeCompatibility(repoRoot);
   const dryDir=fs.mkdtempSync(path.join(os.tmpdir(),'pino-preprod-release-sim-'));
   const toolchainArgs=['--no-install','wrangler','deploy','--dry-run','--config','wrangler.jsonc','--env','production','--outdir',dryDir];
   let runtimeStart;
@@ -82,7 +102,7 @@ export function simulatePreProductionRelease(input,{exec=spawnSync}={}){
     schemaVersion:1,kind:'PINO_PRE_PRODUCTION_RELEASE_SIMULATION',status:'PASS',
     candidateSha,request:{readinessEvidenceHash:request.readinessEvidenceHash,bootstrapIssue:request.bootstrapIssue,migrationAuthorityBundleHash:digest(request.migrationAuthorityBundleB64)},
     bootstrap,predecessor,rollback,
-    toolchain:{status:'PASS',wrangler:'LOCKFILE_INSTALLED',config:'wrangler.jsonc',mode:'deploy --dry-run'},runtimeStart,
+    toolchain:{status:'PASS',wrangler:'LOCKFILE_INSTALLED',config:'wrangler.jsonc',mode:'deploy --dry-run',runtimeCompatibility},runtimeStart,
     authenticatedServicePath:{status:input.runAuthenticatedSmoke===true?'PASS':'NOT_RUN',target:'CURRENT_SERVING_PREDECESSOR',purpose:'AUTH_AND_TEAM_SERVICE_BINDING_HEALTH',helper:'core-production-authenticated-bo-smoke.sh'},
     mutationAuthority:'NONE'
   };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {buildCoreProductionReleaseRequest,CORE_PRODUCTION_RELEASE_TITLE,CORE_PRODUCTION_MIGRATION_WORKFLOWS} from './release-request.mjs';
-import {simulatePreProductionRelease} from './pre-production-release-simulation.mjs';
+import {simulatePreProductionRelease,verifyRuntimeCompatibility} from './pre-production-release-simulation.mjs';
 
 const sha='a'.repeat(40), oldSha='b'.repeat(40), hash='c'.repeat(64);
 function bundle(workflows=CORE_PRODUCTION_MIGRATION_WORKFLOWS){return {schemaVersion:1,candidateSha:sha,readinessEvidenceHash:hash,authorities:workflows.map((workflow,i)=>({workflow,runId:i+1}))}}
@@ -39,6 +39,10 @@ test('#1590 accepts deployment re-anchor when immutable worker version and servi
 test('#1590 still rejects immutable worker-version mismatch',()=>{
   const p=predecessor();p.currentServing.versionId='ver-2';
   assert.throws(()=>simulatePreProductionRelease(input({predecessor:p}),{exec:okExec()}),/CORE_RELEASE_PREDECESSOR_WORKER_VERSION_MISMATCH/);
+});
+test('#1594 fails closed when configured compatibility date exceeds installed Wrangler workerd build',()=>{
+  assert.throws(()=>verifyRuntimeCompatibility({compatibilityDate:'2026-08-13',workerdVersion:'1.20260811.1'}),/2026-08-13 > 2026-08-11/);
+  assert.deepEqual(verifyRuntimeCompatibility({compatibilityDate:'2026-08-13',workerdVersion:'1.20260815.1'}),{requestedDate:'2026-08-13',supportedThrough:'2026-08-15',workerdVersion:'1.20260815.1'});
 });
 test('#1594 rejects Wrangler/workerd compatibility before authenticated smoke',()=>{
   const calls=[];const exec=(cmd,args)=>{calls.push([cmd,...args]);if(calls.length===1)return {status:0,stdout:'dry-run ok',stderr:''};return {status:1,stdout:'',stderr:'workerd compatibility date unsupported'}};
