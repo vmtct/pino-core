@@ -71,7 +71,9 @@ test('post-promotion release smoke uses Founder auth through the canonical remot
   assert.match(workflow,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL/);
   assert.match(workflow,/PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD/);
   assert.match(config,/"binding": "TEAM"[\s\S]*"service": "pino-team-os"[\s\S]*"remote": true/);
-  assert.match(smoke,/wrangler dev --config scripts\/pre-ga-production-verification\.wrangler\.jsonc/);
+  assert.match(smoke,/GITHUB_SHA/);
+  assert.match(smoke,/core-production-bo-smoke-bundle/);
+  assert.match(smoke,/wrangler dev --config/);
   assert.match(smoke,/\/prepare/);
   assert.match(verifier,/login\(env, "bo\.pinohouse\.art", input\.founderEmail, input\.founderPassword\)/);
   assert.match(verifier,/requireExactData\(env, "bo\.pinohouse\.art", "\/api\/bo\/context"/);
