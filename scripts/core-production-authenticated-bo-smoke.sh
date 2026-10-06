@@ -28,7 +28,7 @@ trap cleanup EXIT
 : "${GITHUB_SHA:?Workflow source SHA unavailable}"
 mkdir -p "$bundle_dir"
 for bundle_file in pre-ga-production-verifier-worker.mjs pre-ga-production-verification.wrangler.jsonc; do
-  gh api "/repos/${GITHUB_REPOSITORY}/contents/scripts/${bundle_file}?ref=${GITHUB_SHA}" --jq '.content' \
+  timeout 5s gh api "/repos/${GITHUB_REPOSITORY}/contents/scripts/${bundle_file}?ref=${GITHUB_SHA}" --jq '.content' \
     | tr -d '\n' | base64 --decode > "$bundle_dir/$bundle_file" \
     || { echo "Could not materialize pinned authenticated smoke bundle at ${GITHUB_SHA}." >&2; exit 26; }
 done
