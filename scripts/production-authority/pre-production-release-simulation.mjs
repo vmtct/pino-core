@@ -34,6 +34,14 @@ function runChecked(exec,command,args,options,code){
   if(result?.status!==0)fail(code,String(result?.stderr||result?.stdout||code).trim());
   return String(result?.stdout||'').trim();
 }
+function runRuntimeStartProbe(exec,repoRoot){
+  const result=exec('npx',['--no-install','wrangler','dev','--local','--config','wrangler.jsonc','--env','production','--port','0'],{encoding:'utf8',cwd:repoRoot,timeout:20000});
+  const output=String(result?.stdout||'')+'\n'+String(result?.stderr||'');
+  const ready=/Ready on http:\/\/127\.0\.0\.1:\d+/i.test(output);
+  const boundedStop=result?.error?.code==='ETIMEDOUT'||result?.signal==='SIGTERM';
+  if(!ready||(!boundedStop&&result?.status!==0))fail('PREPROD_RUNTIME_START_FAILED',output.trim()||String(result?.error?.message||'PREPROD_RUNTIME_START_FAILED'));
+  return {status:'PASS',mode:'wrangler dev --local',bounded:true};
+}
 
 export function simulatePreProductionRelease(input,{exec=spawnSync}={}){
   const candidateSha=String(input?.candidateSha??'').toLowerCase();
@@ -61,8 +69,10 @@ export function simulatePreProductionRelease(input,{exec=spawnSync}={}){
   const repoRoot=path.resolve(input.repoRoot||process.cwd());
   const dryDir=fs.mkdtempSync(path.join(os.tmpdir(),'pino-preprod-release-sim-'));
   const toolchainArgs=['--no-install','wrangler','deploy','--dry-run','--config','wrangler.jsonc','--env','production','--outdir',dryDir];
+  let runtimeStart;
   try{
     runChecked(exec,'npx',toolchainArgs,{cwd:repoRoot},'PREPROD_TOOLCHAIN_COMPATIBILITY_FAILED');
+    runtimeStart=runRuntimeStartProbe(exec,repoRoot);
     if(input.runAuthenticatedSmoke===true){
       const smokeHelper=String(input.smokeHelperPath||'scripts/core-production-authenticated-bo-smoke.sh');
       runChecked(exec,'bash',[smokeHelper],{cwd:repoRoot,env:{...process.env,...input.smokeEnv}},'PREPROD_AUTHENTICATED_SMOKE_FAILED');
@@ -72,7 +82,7 @@ export function simulatePreProductionRelease(input,{exec=spawnSync}={}){
     schemaVersion:1,kind:'PINO_PRE_PRODUCTION_RELEASE_SIMULATION',status:'PASS',
     candidateSha,request:{readinessEvidenceHash:request.readinessEvidenceHash,bootstrapIssue:request.bootstrapIssue,migrationAuthorityBundleHash:digest(request.migrationAuthorityBundleB64)},
     bootstrap,predecessor,rollback,
-    toolchain:{status:'PASS',wrangler:'LOCKFILE_INSTALLED',config:'wrangler.jsonc',mode:'deploy --dry-run'},
+    toolchain:{status:'PASS',wrangler:'LOCKFILE_INSTALLED',config:'wrangler.jsonc',mode:'deploy --dry-run'},runtimeStart,
     authenticatedServicePath:{status:input.runAuthenticatedSmoke===true?'PASS':'NOT_RUN',target:'CURRENT_SERVING_PREDECESSOR',purpose:'AUTH_AND_TEAM_SERVICE_BINDING_HEALTH',helper:'core-production-authenticated-bo-smoke.sh'},
     mutationAuthority:'NONE'
   };
