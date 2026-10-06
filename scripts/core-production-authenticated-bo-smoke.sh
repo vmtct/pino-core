@@ -7,6 +7,7 @@ set -euo pipefail
 input="${RUNNER_TEMP}/core-production-bo-smoke-input.json"
 output="${RUNNER_TEMP}/core-production-bo-smoke-output.json"
 log="${RUNNER_TEMP}/core-production-bo-smoke-wrangler.log"
+bundle_dir="${RUNNER_TEMP}/core-production-bo-smoke-bundle"
 local_date="$(TZ=Asia/Ho_Chi_Minh date +%F)"
 pid=""
 smoke_deadline=$((SECONDS + 45))
@@ -23,6 +24,15 @@ cleanup() {
 }
 trap cleanup EXIT
 
+: "${GITHUB_REPOSITORY:?GitHub repository identity unavailable}"
+: "${GITHUB_SHA:?Workflow source SHA unavailable}"
+mkdir -p "$bundle_dir"
+for bundle_file in pre-ga-production-verifier-worker.mjs pre-ga-production-verification.wrangler.jsonc; do
+  gh api "/repos/${GITHUB_REPOSITORY}/contents/scripts/${bundle_file}?ref=${GITHUB_SHA}" --jq '.content' \
+    | tr -d '\n' | base64 --decode > "$bundle_dir/$bundle_file" \
+    || { echo "Could not materialize pinned authenticated smoke bundle at ${GITHUB_SHA}." >&2; exit 26; }
+done
+
 jq -n --arg founderEmail "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL" \
   --arg founderPassword "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_PASSWORD" \
   --arg staffPassword "unused-core-release-smoke-password" \
@@ -30,7 +40,7 @@ jq -n --arg founderEmail "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL" 
   '{founderEmail:$founderEmail,founderPassword:$founderPassword,staffPassword:$staffPassword,runId:$runId,localDate:$localDate}' > "$input"
 chmod 600 "$input"
 
-npx wrangler dev --config scripts/pre-ga-production-verification.wrangler.jsonc --ip 127.0.0.1 --port 8791 > "$log" 2>&1 &
+npx wrangler dev --config "$bundle_dir/pre-ga-production-verification.wrangler.jsonc" --ip 127.0.0.1 --port 8791 > "$log" 2>&1 &
 pid=$!
 ready=0
 for _ in $(seq 1 20); do
