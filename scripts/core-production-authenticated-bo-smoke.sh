@@ -33,15 +33,19 @@ chmod 600 "$input"
 npx wrangler dev --config scripts/pre-ga-production-verification.wrangler.jsonc --ip 127.0.0.1 --port 8791 > "$log" 2>&1 &
 pid=$!
 ready=0
-for _ in $(seq 1 30); do
-  code="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1:8791/ || true)"
+for _ in $(seq 1 20); do
+  [ "$SECONDS" -lt "$smoke_deadline" ] || break
+  code="$(curl -sS --connect-timeout 1 --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8791/ || true)"
   if [ "$code" = "404" ]; then ready=1; break; fi
   sleep 1
 done
 [ "$ready" -eq 1 ] || { echo "Authenticated smoke Worker did not become ready." >&2; exit 21; }
 
+remaining=$((smoke_deadline - SECONDS))
+[ "$remaining" -gt 0 ] || { echo "Authenticated smoke exceeded overall deadline before verification." >&2; exit 25; }
+[ "$remaining" -le 20 ] || remaining=20
 set +e
-code="$(curl -sS -o "$output" -w '%{http_code}' -X POST http://127.0.0.1:8791/prepare \
+code="$(curl -sS --connect-timeout 2 --max-time "$remaining" -o "$output" -w '%{http_code}' -X POST http://127.0.0.1:8791/prepare \
   -H 'content-type: application/json' --data-binary "@$input")"
 rc=$?
 set -e
