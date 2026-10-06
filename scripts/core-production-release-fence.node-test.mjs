@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { decideProductionRollback } from './core-production-release-fence.mjs';
+import verifierWorker from './pre-ga-production-verifier-worker.mjs';
 const base={oldDeploymentId:'d-old',oldVersion:'v-old',candidateDeploymentId:'',candidateVersion:'v-new',candidateMarker:'run-marker',currentDeploymentId:'d-new',currentVersion:'v-new',currentMarker:'run-marker',previousDeploymentId:'d-old'};
 test('mutation then CLI failure restores only the uniquely marked direct successor',()=>{assert.equal(decideProductionRollback(base),'RESTORE');assert.equal(decideProductionRollback({...base,currentMarker:'other'}),'REFUSE');assert.equal(decideProductionRollback({...base,previousDeploymentId:'d-other'}),'REFUSE');});
 test('captured candidate deployment must match immutable active deployment',()=>{assert.equal(decideProductionRollback({...base,candidateDeploymentId:'d-new'}),'RESTORE');assert.equal(decideProductionRollback({...base,candidateDeploymentId:'d-candidate',currentDeploymentId:'d-external'}),'REFUSE');});
@@ -86,3 +87,10 @@ test('post-promotion release smoke uses Founder auth through the canonical remot
   assert.match(smoke,/--connect-timeout 2 --max-time "\$remaining"/);
   assert.match(smoke,/boContextVerified == true/);
 });
+
+
+const smokeInput={founderEmail:'founder@example.com',founderPassword:'founder-password',staffPassword:'unused-password',runId:'release-smoke-test',localDate:'2026-10-06'};
+function smokeEnv(status,body){return{TEAM:{async fetch(request){const url=new URL(request.url);if(url.pathname==='/api/staff-auth/login')return Response.json({data:{userId:'founder-user',staffMemberId:null,email:smokeInput.founderEmail}},{status:200,headers:{'set-cookie':'pino_staff_password_session=test-session; Path=/; HttpOnly'}});if(url.pathname==='/api/bo/context'){if(status===204)return new Response(null,{status});return Response.json(body,{status});}if(url.pathname==='/api/bo/workforce/staff-registration-settings')return Response.json({data:{enabled:true}},{status:200});throw new Error('unexpected request: '+url.pathname);}}};}
+async function runSmokePrepare(env){return verifierWorker.fetch(new Request('http://127.0.0.1/prepare',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(smokeInput)}),env);}
+test('release smoke prepare accepts only exact verified Founder BO context',async()=>{const response=await runSmokePrepare(smokeEnv(200,{data:{userId:'founder-user',staffMemberId:null,email:smokeInput.founderEmail,surface:'BO',entitled:true}}));assert.equal(response.status,200);const body=await response.json();assert.equal(body.data.boContextVerified,true);assert.equal(body.data.founderUserId,'founder-user');});
+for(const [name,status,body] of [['malformed HTTP 200',200,{data:{entitled:true}}],['HTTP 202',202,{data:{userId:'founder-user',email:smokeInput.founderEmail,surface:'BO',entitled:true}}],['HTTP 204',204,null]])test('release smoke prepare rejects '+name+' BO context',async()=>{const response=await runSmokePrepare(smokeEnv(status,body));assert.equal(response.status,500);});
