@@ -43,6 +43,8 @@ test('bootstrap authority supersession ignores skipped and unsuccessful same-SHA
   for (const selector of selectors) {
     assert.match(selector,/\.status=="completed"/);
     assert.match(selector,/\.conclusion=="success"/);
+    assert.match(release,/status=success&head_sha=\$\{CORE_SHA\}/);
+    assert.match(release,/sort_by\(\.id\)/);
     assert.match(selector,/starts with|starts_with|startswith|startsWith|starts_with|startswith/i);
   }
 });
