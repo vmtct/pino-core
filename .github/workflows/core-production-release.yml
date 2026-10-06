@@ -225,6 +225,10 @@ jobs:
           set -euo pipefail
           cp scripts/core-production-authenticated-bo-smoke.sh "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh"
           chmod 700 "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh"
+          mkdir -p "$RUNNER_TEMP/preprod-release-simulation"
+          cp scripts/production-authority/pre-production-release-simulation.mjs "$RUNNER_TEMP/preprod-release-simulation/pre-production-release-simulation.mjs"
+          cp scripts/production-authority/release-request.mjs "$RUNNER_TEMP/preprod-release-simulation/release-request.mjs"
+          cp scripts/production-authority/release-receipt-attestation.mjs "$RUNNER_TEMP/preprod-release-simulation/release-receipt-attestation.mjs"
 
       - name: Check out exact approved main SHA
         uses: actions/checkout@v4
@@ -554,6 +558,38 @@ jobs:
               exit 0
             fi
           fi
+
+          # PRE_PRODUCTION_RELEASE_SIMULATION_V1 is the last read-only gate before any
+          # registry/version/traffic mutation in this release step.
+          preprod_input="$RUNNER_TEMP/pre-production-release-simulation-input.json"
+          preprod_evidence="$RUNNER_TEMP/pre-production-release-simulation-evidence.json"
+          if [ "$predecessor" = "$PRODUCTION_SECRET_FINAL_VERSION_ID" ]; then
+            preprod_predecessor="$(jq -n --arg deploymentId "$old_deployment_id" --arg versionId "$old_version" '{kind:"BOOTSTRAP",currentServing:{deploymentId:$deploymentId,versionId:$versionId}}')"
+          else
+            preprod_predecessor="$(jq -n --rawfile receipt "$predecessor_receipt_file" --slurpfile run "$predecessor_run_file" \
+              --arg expectedSha "$predecessor_sha" --arg workflow "$predecessor_release_workflow_id" --arg deploymentId "$old_deployment_id" --arg versionId "$old_version" --arg message "$predecessor_message" \
+              '{kind:"RELEASE_RECEIPT",receiptBody:$receipt,expectedSha:$expectedSha,expectedWorkflowId:($workflow|tonumber),currentServing:{deploymentId:$deploymentId,versionId:$versionId,message:$message},releaseRun:$run[0]}')"
+          fi
+          jq -n \
+            --arg candidateSha "$CORE_SHA" \
+            --arg title "[GPT] Core production release" \
+            --rawfile body "$RUNNER_TEMP/core-production-release-request-body.txt" \
+            --arg bootstrapIssue "$PRODUCTION_SECRET_BOOTSTRAP_ISSUE" \
+            --arg bootstrapRun "$PRODUCTION_SECRET_BOOTSTRAP_RUN_ID" \
+            --arg bootstrapWorkflow "$PRODUCTION_SECRET_BOOTSTRAP_WORKFLOW_ID" \
+            --arg startHash "$PRODUCTION_SECRET_START_HASH" \
+            --arg custodyHash "$PRODUCTION_SECRET_CUSTODY_HASH" \
+            --arg finalVersionId "$PRODUCTION_SECRET_FINAL_VERSION_ID" \
+            --arg smokeHelperPath "$RUNNER_TEMP/core-production-authenticated-bo-smoke.sh" \
+            --argjson predecessor "$preprod_predecessor" \
+            '{candidateSha:$candidateSha,title:$title,body:$body,repoRoot:".",runAuthenticatedSmoke:true,smokeHelperPath:$smokeHelperPath,
+              bootstrap:{candidateSha:$candidateSha,issue:($bootstrapIssue|tonumber),runId:($bootstrapRun|tonumber),workflowId:($bootstrapWorkflow|tonumber),status:"completed",conclusion:"success",actor:"vmtct",startHash:$startHash,custodyHash:$custodyHash,finalVersionId:$finalVersionId},
+              predecessor:$predecessor}' > "$preprod_input"
+          node "$RUNNER_TEMP/preprod-release-simulation/pre-production-release-simulation.mjs" --input-file "$preprod_input" > "$preprod_evidence" \
+            || fail "Pre-Production release simulation rejected the exact candidate before Production mutation."
+          jq -e --arg sha "$CORE_SHA" '.kind=="PINO_PRE_PRODUCTION_RELEASE_SIMULATION" and .status=="PASS" and .candidateSha==$sha and .mutationAuthority=="NONE" and (.evidenceHash|test("^[0-9a-f]{64}$"))' "$preprod_evidence" >/dev/null \
+            || fail "Pre-Production release simulation evidence is malformed or not exact-candidate-bound."
+          echo "Pre-Production release simulation: $(jq -c '{candidateSha,status,evidenceHash,toolchain,authenticatedServicePath,mutationAuthority}' "$preprod_evidence")"
 
           # Access Registry Control Plane v2: source owns semantics; D1 stores permission identity only.
           # New identities are safe to append only when the serving predecessor already ignores
