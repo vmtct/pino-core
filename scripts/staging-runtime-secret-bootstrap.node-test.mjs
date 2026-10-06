@@ -97,6 +97,7 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
     ["staging-staff-password-secret-bootstrap.yml", "[GPT] Staging staff password secret bootstrap"],
     ["staging-staff-pin-secret-bootstrap.yml", "[GPT] Staging staff PIN secret bootstrap"],
     ["workforce-onboarding-staging-verify.yml", "[GPT] Workforce onboarding staging verify"],
+    ["candidate-staging-deploy.yml", null],
   ]);
   const mutators = [];
   for (const name of names) {
@@ -105,6 +106,12 @@ test("repo-native pino-core-staging Worker mutators only join the shared lock fo
     if (!mutatorPattern.test(text)) continue;
     mutators.push(name);
     const title = targetTitles.get(name);
+    if (name === "candidate-staging-deploy.yml") {
+      assert.match(text, /workflow_dispatch:/);
+      assert.match(text, /group: pino-core-staging-worker-mutation/);
+      assert.match(text, /cancel-in-progress: false/);
+      continue;
+    }
     assert.ok(title, `${name} must have a declared issue request title`);
     const expectedGroup = `group: \${{ github.event.issue.title == '${title}' && github.event.issue.user.login == 'vmtct' && 'pino-core-staging-worker-mutation' || format('{0}-{1}', github.workflow, github.run_id) }}`;
     assert.ok(text.includes(expectedGroup), `${name} must use the shared lock only for its own issue and a run-unique group for irrelevant fan-out`);
