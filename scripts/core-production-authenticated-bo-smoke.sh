@@ -11,6 +11,8 @@ bundle_dir="${RUNNER_TEMP}/core-production-bo-smoke-bundle"
 local_date="$(TZ=Asia/Ho_Chi_Minh date +%F)"
 pid=""
 smoke_deadline=$((SECONDS + 45))
+smoke_port="$(node -e 'const net=require("net");const s=net.createServer();s.listen(0,"127.0.0.1",()=>{console.log(s.address().port);s.close();});')"
+[ -n "$smoke_port" ] || { echo "Could not allocate authenticated smoke loopback port." >&2; exit 20; }
 
 cleanup() {
   if [ -n "$pid" ]; then
@@ -40,7 +42,7 @@ jq -n --arg founderEmail "$PINO_PRODUCTION_SOURCE_PINO_BOOTSTRAP_FOUNDER_EMAIL" 
   '{founderEmail:$founderEmail,founderPassword:$founderPassword,staffPassword:$staffPassword,runId:$runId,localDate:$localDate}' > "$input"
 chmod 600 "$input"
 
-npx --yes wrangler@4.147.0 dev --config "$bundle_dir/pre-ga-production-verification.wrangler.jsonc" --ip 127.0.0.1 --port 8791 > "$log" 2>&1 &
+npx --yes wrangler@4.147.0 dev --config "$bundle_dir/pre-ga-production-verification.wrangler.jsonc" --ip 127.0.0.1 --port "$smoke_port" > "$log" 2>&1 &
 pid=$!
 ready=0
 for _ in $(seq 1 20); do
@@ -50,7 +52,7 @@ for _ in $(seq 1 20); do
     tail -100 "$log" >&2 || true
     exit 21
   fi
-  code="$(curl -sS --connect-timeout 1 --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:8791/ || true)"
+  code="$(curl -sS --connect-timeout 1 --max-time 2 -o /dev/null -w '%{http_code}' http://127.0.0.1:${smoke_port}/ || true)"
   if [ "$code" = "404" ]; then ready=1; break; fi
   sleep 1
 done
@@ -60,7 +62,7 @@ remaining=$((smoke_deadline - SECONDS))
 [ "$remaining" -gt 0 ] || { echo "Authenticated smoke exceeded overall deadline before verification." >&2; exit 25; }
 [ "$remaining" -le 20 ] || remaining=20
 set +e
-code="$(curl -sS --connect-timeout 2 --max-time "$remaining" -o "$output" -w '%{http_code}' -X POST http://127.0.0.1:8791/prepare \
+code="$(curl -sS --connect-timeout 2 --max-time "$remaining" -o "$output" -w '%{http_code}' -X POST http://127.0.0.1:${smoke_port}/prepare \
   -H 'content-type: application/json' --data-binary "@$input")"
 rc=$?
 set -e
