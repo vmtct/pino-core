@@ -21,12 +21,16 @@ test('good exact candidate passes with structured no-mutation evidence and toolc
   assert.equal(calls[0][0],'npx');assert.deepEqual(calls[0].slice(1,3),['--no-install','wrangler']);assert.ok(calls[0].includes('--dry-run'));assert.ok(calls[0].includes('production'));assert.equal(out.toolchain.wrangler,'LOCKFILE_INSTALLED');assert.deepEqual(calls[2].slice(0,2),['bash','scripts/core-production-authenticated-bo-smoke.sh']);
   assert.equal(out.authenticatedServicePath.target,'CURRENT_SERVING_PREDECESSOR');
 });
-test('#1555 rejects canonical migration workflow set skew 12 vs 13 including missing 0102',()=>{
+test('#1555 rejects canonical migration workflow set skew 13 vs 14 including missing latest authority',()=>{
   const r=request(CORE_PRODUCTION_MIGRATION_WORKFLOWS.slice(0,-1));
   assert.throws(()=>simulatePreProductionRelease(input({title:r.title,body:r.body}),{exec:okExec()}),/CORE_RELEASE_REQUEST_WORKFLOW_SET_INVALID/);
 });
 test('#1559 rejects shared release request that omits 0102',()=>{
   const bad=CORE_PRODUCTION_MIGRATION_WORKFLOWS.filter(x=>!x.includes('0102'));const r=request(bad);
+  assert.throws(()=>simulatePreProductionRelease(input({title:r.title,body:r.body}),{exec:okExec()}),/CORE_RELEASE_REQUEST_WORKFLOW_SET_INVALID/);
+});
+test('rejects shared release request that omits 0103',()=>{
+  const bad=CORE_PRODUCTION_MIGRATION_WORKFLOWS.filter(x=>!x.includes('0103'));const r=request(bad);
   assert.throws(()=>simulatePreProductionRelease(input({title:r.title,body:r.body}),{exec:okExec()}),/CORE_RELEASE_REQUEST_WORKFLOW_SET_INVALID/);
 });
 test('#1562 rejects canonical release title contract mismatch',()=>{

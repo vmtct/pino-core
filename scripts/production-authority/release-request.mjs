@@ -5,7 +5,7 @@ const HASH=/^[0-9a-f]{64}$/;
 const POSITIVE=/^[1-9][0-9]*$/;
 
 export const CORE_PRODUCTION_RELEASE_TITLE='[GPT] Core production release';
-export const CORE_PRODUCTION_MIGRATION_WORKFLOWS=['core-production-migrations-0081-0085.yml','core-production-migrations-0086-0087.yml','core-production-migration-0088.yml','core-production-migration-0089.yml','core-production-migration-0090.yml','core-production-migration-0091.yml','core-production-migration-0092.yml','core-production-migration-0094.yml','core-production-migrations-0095-0098.yml','core-production-migration-0099.yml','core-production-migration-0100.yml','core-production-migration-0101.yml','core-production-migration-0102.yml'];
+export const CORE_PRODUCTION_MIGRATION_WORKFLOWS=['core-production-migrations-0081-0085.yml','core-production-migrations-0086-0087.yml','core-production-migration-0088.yml','core-production-migration-0089.yml','core-production-migration-0090.yml','core-production-migration-0091.yml','core-production-migration-0092.yml','core-production-migration-0094.yml','core-production-migrations-0095-0098.yml','core-production-migration-0099.yml','core-production-migration-0100.yml','core-production-migration-0101.yml','core-production-migration-0102.yml','core-production-migration-0103.yml'];
 
 function fail(code,detail=''){const e=new Error(detail||code);e.code=code;throw e}
 
