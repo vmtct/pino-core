@@ -92,7 +92,7 @@ jobs:
           fail(){ gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0104: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated production D1 credential is unavailable."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/preflight-ledger.json" || fail "Cannot read production migration ledger."
-          verdict="$(node scripts/prod-migration-0104.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0094 nor exact 0104."
+          verdict="$(node scripts/prod-migration-0104.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0103 nor exact 0104."
           echo "state=$(jq -r '.state' <<<"$verdict")" >> "$GITHUB_OUTPUT"
 
       - name: Verify already-complete 0095 state
@@ -172,4 +172,4 @@ jobs:
           node scripts/prod-migration-0093.mjs workforce-containment-invariant "$RUNNER_TEMP/containment-invariant.json" >/dev/null || fail "0093 workforce containment invariant is violated."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main changed during migration execution."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0104" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted after migration."
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0104: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Required baseline: exact canonical pre-0104 (through 0098)\n- Applied reviewed migration: 0104_pancake_conversation_deep_link.sql only\n- Final ledger head: exact 0104\n- Foreign-key check: PASS\n- Pancake conversation schema + referential invariant: PASS\n- Runtime/routes/domains/secrets mutation: not authorized\n\nDEPLOY / VERIFY may continue with Core runtime release."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0104: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Required baseline: exact canonical pre-0104 (through 0103)\n- Applied reviewed migration: 0104_pancake_conversation_deep_link.sql only\n- Final ledger head: exact 0104\n- Foreign-key check: PASS\n- Pancake conversation schema + referential invariant: PASS\n- Runtime/routes/domains/secrets mutation: not authorized\n\nDEPLOY / VERIFY may continue with Core runtime release."

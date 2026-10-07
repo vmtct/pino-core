@@ -31,6 +31,7 @@ const MIGRATION_CLOSURES={
   'core-production-migration-0101.yml':['.github/workflows/core-production-migration-0101.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0101.mjs','scripts/prod-migration-0100.mjs','migrations/0101_pinoria_starter_onboarding.sql'],
   'core-production-migration-0102.yml':['.github/workflows/core-production-migration-0102.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0102.mjs','migrations/0102_pinoria_world_foundation_v1.sql'],
   'core-production-migration-0103.yml':['.github/workflows/core-production-migration-0103.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0103.mjs','migrations/0103_workforce_availability_registration_control.sql'],
+  'core-production-migration-0104.yml':['.github/workflows/core-production-migration-0104.yml','wrangler.jsonc','package.json','scripts/assert-live-issue-authority.sh','scripts/prod-migration-0104.mjs','scripts/prod-migration-0094.mjs','scripts/prod-migration-0093.mjs','migrations/0104_pancake_conversation_deep_link.sql','migrations/0094_pancake_external_identity_foundation.sql','migrations/0093_term_week_workforce_containment_guard.sql'],
 };
 export function deriveMigrationClosurePaths({workflow}){
   const paths=MIGRATION_CLOSURES[workflow];
