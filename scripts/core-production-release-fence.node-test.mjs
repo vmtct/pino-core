@@ -87,6 +87,10 @@ test('post-promotion release smoke uses Founder auth through the canonical remot
   assert.match(verifier,/BO_CONTEXT_STAFF_IDENTITY_MISMATCH/);
   assert.match(verifier,/context\.surface !== "BO" \|\| context\.entitled !== true/);
   assert.match(smoke,/smoke_deadline=\$\(\(SECONDS \+ 45\)\)/);
+  assert.match(smoke,/net\.createServer\(\)/);
+  assert.match(smoke,/--port "\$smoke_port"/);
+  assert.match(smoke,/127\.0\.0\.1:\$\{smoke_port\}/);
+  assert.doesNotMatch(smoke,/127\.0\.0\.1:8791/);
   assert.match(smoke,/--connect-timeout 2 --max-time "\$remaining"/);
   assert.match(smoke,/boContextVerified == true/);
 });
