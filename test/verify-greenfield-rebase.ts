@@ -6,7 +6,7 @@ const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .filter((name) => name.endsWith(".sql"))
   .sort();
 assert.ok(migrationNames.includes("0102_pinoria_world_foundation_v1.sql"));
-assert.ok(migrationNames.includes("0102_workforce_availability_registration_control.sql"));
+assert.ok(migrationNames.includes("0103_workforce_availability_registration_control.sql"));
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -38,7 +38,8 @@ verifyPopulatedLearningOwnerUpgrade();
 verifyTermWeekWorkforceContainmentGuard();
 verifyStaffPasswordResetChallengeBoundary();
 verifyPinoriaWorldFoundationV1();
-console.log("Verified fresh 0001..0102 including Pinoria World Foundation V1, Pinoria Starter Onboarding, Specialty Foundation V1, Display Runtime Platform foundation, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+verifyWorkforceAvailabilityRegistrationControl();
+console.log("Verified fresh 0001..0103 including Workforce Availability Registration Control, Pinoria World Foundation V1, Pinoria Starter Onboarding, Specialty Foundation V1, Display Runtime Platform foundation, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
 
 
 
@@ -47,6 +48,19 @@ function verifyPinoriaWorldFoundationV1() {
   for (const name of migrationNames) db.exec(requiredMigration(name));
   for (const table of ["pinoria_worlds","pinoria_world_scenes","pinoria_world_scene_layers","pinoria_world_instances","pinoria_world_instance_scene_states","pinoria_world_instance_layer_unlocks"]) assert.equal(scalar(db,"SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?",table),1,table+" missing");
   for (const object of ["idx_pinoria_world_scene_one_character","idx_pinoria_world_instance_one_live","pinoria_world_character_layer_delete_guard","pinoria_world_instance_layer_membership_guard"]) assert.equal(scalar(db,"SELECT COUNT(*) FROM sqlite_master WHERE name=?",object),1,object+" missing");
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
+  db.close();
+}
+
+function verifyWorkforceAvailabilityRegistrationControl() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames) db.exec(requiredMigration(name));
+  const column = db.prepare("PRAGMA table_info(workforce_week_controls)").all().find((row) => (row as { name: string }).name === "availability_registration_open") as { type: string; notnull: number; dflt_value: string } | undefined;
+  assert.ok(column, "availability_registration_open missing");
+  assert.equal(column.type, "INTEGER");
+  assert.equal(column.notnull, 1);
+  assert.equal(String(column.dflt_value), "0");
+  assert.equal(scalar(db,"SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_workforce_week_controls_availability_registration'"),1);
   assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(),[]);
   db.close();
 }
