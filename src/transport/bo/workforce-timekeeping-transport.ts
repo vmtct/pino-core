@@ -25,6 +25,10 @@ export async function dispatchWorkforceTimekeepingTransport(
 ): Promise<Result | null> {
   const parsed = parsePath(request.path);
   const method = request.method.toUpperCase();
+  if (parsed.path === "workforce/timekeeping/centers" && method === "GET") {
+    const data = await new WorkforceTimekeepingManagerReadService(env.DB, access).listCenters(principal);
+    return { status: 200, body: { data } };
+  }
   if (parsed.path === "workforce/timekeeping" && method === "GET") {
     const body = objectBody(request.body);
     const centerId = parseCanonicalId<"center">(requiredString(value(body, parsed.query, "centerId")));
