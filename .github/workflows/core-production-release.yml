@@ -45,7 +45,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | tr -d '\r' | sha256sum | cut -d' ' -f1)"
           echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
           repo="$GITHUB_REPOSITORY"
 
@@ -65,7 +65,7 @@ jobs:
           request_verdict="$(node scripts/production-authority/release-request.mjs --cmd verify --title "$(jq -r '.title' <<<"$issue_json")" --body-file "$request_body_file")" \
             || fail_request "Release request failed shared executable verification."
           [ "$(jq -r '.status' <<<"$request_verdict")" = "PASS" ] || fail_request "Release request shared verifier did not PASS."
-          live_auth_hash="$(printf '%s' "$issue_body" | sha256sum | cut -d' ' -f1)"
+          live_auth_hash="$(printf '%s' "$issue_body" | tr -d '\r' | sha256sum | cut -d' ' -f1)"
           [ "$live_auth_hash" = "$AUTH_BODY_HASH" ] || fail_request "Release authorization body changed after the original workflow event."
           [[ "$GITHUB_RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]] || fail_request "Workflow attempt identity is invalid."
           if [ "$GITHUB_RUN_ATTEMPT" -gt 1 ]; then
