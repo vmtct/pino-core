@@ -9,8 +9,8 @@ const db = env.DB;
 describe("PLT-LEAD Pancake-first external identity foundation", () => {
   it("resolves one canonical identity by Pancake page/customer/channel and accumulates media", async () => {
     const service = new PancakeExternalIdentityService(db);
-    const first = await service.resolve({ pageId: "page-a", customerId: "customer-a", channel: "zalo", phone: "+84 901 234 567" });
-    const second = await service.resolve({ pageId: "page-a", customerId: "customer-a", channel: "ZALO", email: "Parent@Example.COM" });
+    const first = await service.resolve({ providerPageId: "page-a", customerId: "customer-a", channel: "zalo", phone: "+84 901 234 567" });
+    const second = await service.resolve({ providerPageId: "page-a", customerId: "customer-a", channel: "ZALO", email: "Parent@Example.COM" });
 
     expect(second.id).toBe(first.id);
     expect(second.channel).toBe("ZALO");
@@ -24,8 +24,8 @@ describe("PLT-LEAD Pancake-first external identity foundation", () => {
   it("never deduplicates distinct Pancake identities by phone medium", async () => {
     const service = new PancakeExternalIdentityService(db);
     const phone = `09${Math.floor(Math.random() * 100_000_000).toString().padStart(8, "0")}`;
-    const left = await service.resolve({ pageId: `page-${crypto.randomUUID()}`, customerId: `customer-${crypto.randomUUID()}`, channel: "ZALO", phone });
-    const right = await service.resolve({ pageId: `page-${crypto.randomUUID()}`, customerId: `customer-${crypto.randomUUID()}`, channel: "ZALO", phone });
+    const left = await service.resolve({ providerPageId: `page-${crypto.randomUUID()}`, customerId: `customer-${crypto.randomUUID()}`, channel: "ZALO", phone });
+    const right = await service.resolve({ providerPageId: `page-${crypto.randomUUID()}`, customerId: `customer-${crypto.randomUUID()}`, channel: "ZALO", phone });
 
     expect(right.id).not.toBe(left.id);
     const matches = await service.findByContactMedium("PHONE", phone);
@@ -35,7 +35,7 @@ describe("PLT-LEAD Pancake-first external identity foundation", () => {
   it("normalizes phone/email as bounded reverse-lookup media rather than identity keys", async () => {
     const service = new PancakeExternalIdentityService(db);
     const customerId = `customer-${crypto.randomUUID()}`;
-    const identity = await service.resolve({ pageId: "page-media", customerId, channel: "facebook", phone: "+84 912 345 678", email: "  FAMILY@Example.com " });
+    const identity = await service.resolve({ providerPageId: "page-media", customerId, channel: "facebook", phone: "+84 912 345 678", email: "  FAMILY@Example.com " });
 
     const byPhone = await service.findByContactMedium("PHONE", "0912345678", 5);
     const byEmail = await service.findByContactMedium("EMAIL", "family@example.com", 5);
@@ -46,7 +46,7 @@ describe("PLT-LEAD Pancake-first external identity foundation", () => {
 
   it("binds one external identity idempotently to one Lead and rejects rebinding", async () => {
     const service = new PancakeExternalIdentityService(db);
-    const identity = await service.resolve({ pageId: "page-bind", customerId: `customer-${crypto.randomUUID()}`, channel: "ZALO" });
+    const identity = await service.resolve({ providerPageId: "page-bind", customerId: `customer-${crypto.randomUUID()}`, channel: "ZALO" });
     const firstLead = await createLead();
     const secondLead = await createLead();
 
@@ -68,8 +68,8 @@ describe("PLT-LEAD Pancake-first external identity foundation", () => {
   it("allows one Lead to carry multiple Pancake identities across channels", async () => {
     const service = new PancakeExternalIdentityService(db);
     const leadId = await createLead();
-    const zalo = await service.resolve({ pageId: "page-house", customerId: `z-${crypto.randomUUID()}`, channel: "ZALO" });
-    const facebook = await service.resolve({ pageId: "page-house", customerId: `fb-${crypto.randomUUID()}`, channel: "FACEBOOK" });
+    const zalo = await service.resolve({ providerPageId: "page-house", customerId: `z-${crypto.randomUUID()}`, channel: "ZALO" });
+    const facebook = await service.resolve({ providerPageId: "page-house", customerId: `fb-${crypto.randomUUID()}`, channel: "FACEBOOK" });
 
     const context = createRequestContext("development");
     await service.bindLead(context, zalo.id, leadId);

@@ -193,6 +193,23 @@ describe("PLT-SALES F1 BO manual Lead creation", () => {
   });
 });
 
+describe("Pancake global configuration access", () => {
+  it("denies mixed CENTER BO and GLOBAL acquisition permission for global configuration", async () => {
+    const actor = await mixedScopeManager(centerA);
+    expect((await boAs(actor, "GET", "acquisition/pancake/settings")).status).toBe(403);
+    expect((await boAs(actor, "GET", "acquisition/pancake/channels")).status).toBe(403);
+    expect((await boAs(actor, "POST", "acquisition/pancake/settings", { autoDiscoverChannels: false, expectedVersion: 1 })).status).toBe(403);
+  });
+  it("denies unprivileged and center-scoped actors before global settings or channel access", async () => {
+    const anonymous = await unprivilegedPrincipal();
+    const manager = await centerManager(centerA);
+    for (const actor of [anonymous, manager]) {
+      expect((await boAs(actor, "GET", "acquisition/pancake/settings")).status).toBe(403);
+      expect((await boAs(actor, "GET", "acquisition/pancake/channels")).status).toBe(403);
+      expect((await boAs(actor, "POST", "acquisition/pancake/settings", { autoDiscoverChannels: false, expectedVersion: 1 })).status).toBe(403);
+    }
+  });
+});
 describe("E2E-LEAD-001 Manager Center scope", () => {
   it("allows own-Center manual Lead create/list/detail and denies foreign/Public Lead access", async () => {
     const manager = await centerManager(centerA);
@@ -259,6 +276,24 @@ describe("PLT-LEAD BO manual follow-up lifecycle", () => {
     expect(row?.contacted_at).toBeTruthy();
     expect(row?.verified_at).toBeTruthy();
     expect(row?.closed_at).toBeTruthy();
+  });
+
+  it("projects bound Pancake conversations on BO Lead intent detail", async () => {
+    const created = await submit(phone(), "PINO_HOUSE", "PINO_HOUSE_WEB", "GENERAL_INQUIRY", `pancake-detail-${crypto.randomUUID()}`);
+    const page = "628595210334614";
+    const externalIdentity = await new (await import("../src/modules/acquisition/application/pancake-external-identity-service")).PancakeExternalIdentityService(db)
+      .resolve({ providerPageId: page, customerId: `customer-${crypto.randomUUID()}`, channel: "FACEBOOK" });
+    await new (await import("../src/modules/acquisition/application/pancake-external-identity-service")).PancakeExternalIdentityService(db)
+      .bindLead(createRequestContext("development"), externalIdentity.id, created.data.leadId as never);
+    const link = "https://pancake.vn/pino.house?c_id=628595210334614_27383526351329484";
+    await new (await import("../src/modules/acquisition/application/pancake-conversation-service")).PancakeConversationService(db)
+      .observeConversation(createRequestContext("development"), { externalIdentityId: externalIdentity.id, providerPageId: page, providerConversationId: "628595210334614_27383526351329484", providerDeepLink: link, displayName: "PINO Facebook" });
+
+    const detail = await bo("GET", `acquisition/intents/${created.data.intentId}`);
+    expect(data(detail)).toMatchObject({
+      leadId: created.data.leadId,
+      pancakeConversations: [expect.objectContaining({ refId: "628595210334614_27383526351329484", providerDeepLink: link, channelDisplayName: "PINO Facebook", usable: true })],
+    });
   });
 
   it("blocks Lead archive while an active Intent exists and rejects stale lifecycle commands", async () => {
@@ -403,6 +438,15 @@ async function splitScopeManager(boCenterId: ReturnType<typeof createCanonicalId
   return { userId, staffMemberId:null, externalProvider:"local_password", externalSubject:`lead-split:${userId}`, email:`lead-split-${userId.slice(-8)}@pino.invalid` };
 }
 
+async function mixedScopeManager(centerId: ReturnType<typeof createCanonicalId<"center">>): Promise<AccessPrincipal> {
+  const access = new AccessService(db); const userId = createCanonicalId<"access_user">(); const at = new Date().toISOString();
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+  const boRole = await access.createRole(createRequestContext("development"), founderIdentity, { roleKey:`mixed-bo-${userId.slice(-8)}`, displayName:"Mixed BO", permissionKeys:["team.bo.access"] });
+  const leadRole = await access.createRole(createRequestContext("development"), founderIdentity, { roleKey:`mixed-lead-${userId.slice(-8)}`, displayName:"Mixed Lead", permissionKeys:["acquisition.lead.manage"] });
+  await access.assignRole(createRequestContext("development"), founderIdentity, { userId, roleId:boRole, scopeType:"CENTER", scopeId:centerId });
+  await access.assignRole(createRequestContext("development"), founderIdentity, { userId, roleId:leadRole, scopeType:"GLOBAL", scopeId:null });
+  return { userId, staffMemberId:null, externalProvider:"local_password", externalSubject:`mixed:${userId}`, email:`mixed-${userId.slice(-8)}@pino.invalid` };
+}
 function data(response: Awaited<ReturnType<typeof executeBoAccessAsPrincipal>>) {
   return (response.body as { data: Record<string, unknown> }).data;
 }

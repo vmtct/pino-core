@@ -1,5 +1,6 @@
 import type { RequestContext } from "../../app/request-context";
 import { AcquisitionLeadService } from "../../modules/acquisition/application/acquisition-lead-service";
+import { PancakeConversationService } from "../../modules/acquisition/application/pancake-conversation-service";
 import { childAge, intentKind, sourceBrand, type AcquisitionIntentStatus } from "../../modules/acquisition/domain/acquisition";
 import type { AccessService } from "../../modules/access-control/application/access-service";
 import type { AccessPrincipal } from "../../modules/access-control/domain/types";
@@ -23,6 +24,7 @@ export async function dispatchAcquisitionTransport(
   if (!path.startsWith("acquisition/")) return null;
   const body = objectBody(request.body);
   const service = new AcquisitionLeadService(env.DB);
+  const pancake = new PancakeConversationService(env.DB);
 
   if (method === "GET" && path === "acquisition/centers") {
     const scope = await access.getAuthorizedBoFeatureCenterScope(principal, "acquisition.lead.manage");
@@ -41,6 +43,39 @@ export async function dispatchAcquisitionTransport(
       sourceBrand: sourceBrand(body.sourceBrand),
       intentKind: intentKind(body.intentKind),
       childAge: childAge(body.childAge),
+    }));
+  }
+
+  if (path === "acquisition/pancake/settings" || path === "acquisition/pancake/channels" || /^acquisition\/pancake\/channels\/[0-9a-f-]{36}\/configure$/.test(path)) {
+    const scope = await access.getAuthorizedBoFeatureCenterScope(principal, "acquisition.lead.manage");
+    if (!scope.global) {
+      throw new DomainError({
+        code: ErrorCode.AccessPermissionDenied,
+        message: "Global acquisition configuration requires GLOBAL BO and Lead grants",
+        category: "forbidden",
+        httpStatus: 403,
+      });
+    }
+  }
+
+  if (method === "GET" && path === "acquisition/pancake/settings") return ok(await pancake.getSettings());
+  if (method === "GET" && path === "acquisition/pancake/channels") return ok(await pancake.listChannels());
+  if (method === "POST" && path === "acquisition/pancake/settings") {
+    const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+    return ok(await pancake.updateSettings(context, {
+      ...replay,
+      autoDiscoverChannels: boolean(body.autoDiscoverChannels, "autoDiscoverChannels"),
+      expectedVersion: integer(body.expectedVersion, 1),
+    }));
+  }
+  const channelMatch = /^acquisition\/pancake\/channels\/([0-9a-f-]{36})\/configure$/.exec(path);
+  if (method === "POST" && channelMatch) {
+    const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
+    return ok(await pancake.configureChannel(context, id<"acquisition_pancake_channel">(channelMatch[1]!), {
+      ...replay,
+      displayName: requiredString(body.displayName),
+      enabled: boolean(body.enabled, "enabled"),
+      expectedVersion: integer(body.expectedVersion, 1),
     }));
   }
 
@@ -67,7 +102,10 @@ export async function dispatchAcquisitionTransport(
     await access.authorizeSurface(principal, "BO", resource);
     await access.authorize(principal, "acquisition.lead.manage", resource);
     const action = intentMatch[2];
-    if (method === "GET" && !action) return ok(await service.getIntent(intentId));
+    if (method === "GET" && !action) {
+      const intent = await service.getIntent(intentId);
+      return ok({ ...intent, pancakeConversations: await pancake.listForLead(intent.leadId) });
+    }
     if (method === "POST" && action) {
       const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
       const expectedVersion = integer(body.expectedVersion, 1);
@@ -108,6 +146,10 @@ function exactKeys(body: Record<string, unknown>, allowed: string[]): void {
 function integer(value: unknown, min: number): number {
   if (!Number.isSafeInteger(value) || Number(value) < min) invalid("Acquisition integer is invalid");
   return Number(value);
+}
+function boolean(value: unknown, label: string): boolean {
+  if (typeof value !== "boolean") invalid(`Acquisition ${label} must be boolean`);
+  return value;
 }
 function id<T extends string>(value: string): CanonicalId<T> { return parseCanonicalId<T>(value); }
 function intentStatus(value: unknown): AcquisitionIntentStatus {

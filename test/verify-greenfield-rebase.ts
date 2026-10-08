@@ -7,6 +7,7 @@ const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
   .sort();
 assert.ok(migrationNames.includes("0102_pinoria_world_foundation_v1.sql"));
 assert.ok(migrationNames.includes("0103_workforce_availability_registration_control.sql"));
+assert.ok(migrationNames.includes("0104_pancake_conversation_deep_link.sql"));
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,

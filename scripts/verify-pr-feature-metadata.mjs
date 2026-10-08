@@ -50,4 +50,3 @@ function fail(message) {
   console.error(`PR delivery metadata verification failed: ${message}`);
   process.exit(1);
 }
-

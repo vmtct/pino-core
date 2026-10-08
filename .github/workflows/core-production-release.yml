@@ -115,14 +115,14 @@ jobs:
           printf '%s' "$migration_bundle_b64" | base64 --decode > "$migration_bundle_file" \
             || fail_request "Migration authority receipt bundle is not valid base64."
 
-          expected_workflows='["core-production-migrations-0081-0085.yml","core-production-migrations-0086-0087.yml","core-production-migration-0088.yml","core-production-migration-0089.yml","core-production-migration-0090.yml","core-production-migration-0091.yml","core-production-migration-0092.yml","core-production-migration-0094.yml","core-production-migrations-0095-0098.yml","core-production-migration-0099.yml","core-production-migration-0100.yml","core-production-migration-0101.yml","core-production-migration-0102.yml","core-production-migration-0103.yml"]'
+          expected_workflows='["core-production-migrations-0081-0085.yml","core-production-migrations-0086-0087.yml","core-production-migration-0088.yml","core-production-migration-0089.yml","core-production-migration-0090.yml","core-production-migration-0091.yml","core-production-migration-0092.yml","core-production-migration-0094.yml","core-production-migrations-0095-0098.yml","core-production-migration-0099.yml","core-production-migration-0100.yml","core-production-migration-0101.yml","core-production-migration-0102.yml","core-production-migration-0103.yml","core-production-migration-0104.yml"]'
           jq -e --arg sha "$core_sha" --arg evidence "$readiness_evidence_hash" --argjson expected "$expected_workflows" '
             .schemaVersion == 1 and
             .candidateSha == $sha and
             .readinessEvidenceHash == $evidence and
             (.authorities | type == "array") and
             ([.authorities[].workflow] | sort) == ($expected | sort) and
-            ([.authorities[].workflow] | unique | length) == 14
+            ([.authorities[].workflow] | unique | length) == 15
           ' "$migration_bundle_file" >/dev/null \
             || fail_request "Migration authority receipt bundle does not exactly bind this candidate/readiness evidence and canonical workflow set."
           {
@@ -145,6 +145,7 @@ jobs:
             "core-production-migration-0101.yml|Core production migration 0101 #|PRODUCTION_MIGRATION_0101"
             "core-production-migration-0102.yml|Core production migration 0102 #|PRODUCTION_MIGRATION_0102"
             "core-production-migration-0103.yml|Core production migration 0103 #|PRODUCTION_MIGRATION_0103"
+            "core-production-migration-0104.yml|Core production migration 0104 #|PRODUCTION_MIGRATION_0104"
           )
 
           verify_migration_receipt() {
@@ -832,6 +833,7 @@ jobs:
             "core-production-migration-0101.yml|Core production migration 0101 #"
             "core-production-migration-0102.yml|Core production migration 0102 #"
             "core-production-migration-0103.yml|Core production migration 0103 #"
+            "core-production-migration-0104.yml|Core production migration 0104 #"
           )
           reverify_migration_freshness_delta() {
             local workflow="$1" display_prefix="$2"
