@@ -26,6 +26,7 @@ import { dispatchWebCmsTransport } from "./web-cms-transport";
 import { dispatchBoWorkforceDutyExceptionTransport } from "./workforce-duty-exception-transport";
 import { dispatchWorkforceTimekeepingTransport } from "./workforce-timekeeping-transport";
 import { dispatchDisplayPlatformTransport } from "./display-platform-transport";
+import { dispatchPap21LegacyImportTransport } from "./pap21-legacy-import-transport";
 
 export interface BoAccessRequest {
   method: string;
@@ -148,6 +149,8 @@ async function executeBoWithPrincipal(
     if(dutyException)return{status:dutyException.status,body:dutyException.body,requestId:context.requestId};
     const workforceTimekeeping=await dispatchWorkforceTimekeepingTransport(env,actorContext,access,principal,request);
     if(workforceTimekeeping)return{status:workforceTimekeeping.status,body:workforceTimekeeping.body,requestId:context.requestId};
+    const pap21LegacyImport=await dispatchPap21LegacyImportTransport(env,actorContext,access,principal,request);
+    if(pap21LegacyImport)return{status:pap21LegacyImport.status,body:pap21LegacyImport.body,requestId:context.requestId};
     const result=await dispatchLearnerDeliveryControlPlane(env,actorContext,access,principal,request);
     return{status:result.status,body:result.body,requestId:context.requestId};
   } catch (error) {
