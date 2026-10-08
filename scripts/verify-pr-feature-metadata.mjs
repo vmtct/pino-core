@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const registry = JSON.parse(readFileSync(join(root, "docs/features/feature-registry.json"), "utf8"));
 const careConfig = JSON.parse(readFileSync(join(root, "docs/features/care/project-registry.json"), "utf8"));
-const body = process.env.PINO_PR_BODY ?? "";
+const body = (process.env.PINO_PR_BODY ?? "").replace(/\\n/g, "\n");
 const eventName = process.env.GITHUB_EVENT_NAME ?? "";
 const prCreatedAt = process.env.PINO_PR_CREATED_AT ?? null;
 
