@@ -194,6 +194,12 @@ describe("PLT-SALES F1 BO manual Lead creation", () => {
 });
 
 describe("Pancake global configuration access", () => {
+  it("denies mixed CENTER BO and GLOBAL acquisition permission for global configuration", async () => {
+    const actor = await mixedScopeManager(centerA);
+    expect((await boAs(actor, "GET", "acquisition/pancake/settings")).status).toBe(403);
+    expect((await boAs(actor, "GET", "acquisition/pancake/channels")).status).toBe(403);
+    expect((await boAs(actor, "POST", "acquisition/pancake/settings", { autoDiscoverChannels: false, expectedVersion: 1 })).status).toBe(403);
+  });
   it("denies unprivileged and center-scoped actors before global settings or channel access", async () => {
     const anonymous = await unprivilegedPrincipal();
     const manager = await centerManager(centerA);
@@ -432,6 +438,15 @@ async function splitScopeManager(boCenterId: ReturnType<typeof createCanonicalId
   return { userId, staffMemberId:null, externalProvider:"local_password", externalSubject:`lead-split:${userId}`, email:`lead-split-${userId.slice(-8)}@pino.invalid` };
 }
 
+async function mixedScopeManager(centerId: ReturnType<typeof createCanonicalId<"center">>): Promise<AccessPrincipal> {
+  const access = new AccessService(db); const userId = createCanonicalId<"access_user">(); const at = new Date().toISOString();
+  await db.prepare("INSERT INTO access_users(id,status,created_at,updated_at) VALUES(?,'active',?,?)").bind(userId,at,at).run();
+  const boRole = await access.createRole(createRequestContext("development"), founderIdentity, { roleKey:`mixed-bo-${userId.slice(-8)}`, displayName:"Mixed BO", permissionKeys:["team.bo.access"] });
+  const leadRole = await access.createRole(createRequestContext("development"), founderIdentity, { roleKey:`mixed-lead-${userId.slice(-8)}`, displayName:"Mixed Lead", permissionKeys:["acquisition.lead.manage"] });
+  await access.assignRole(createRequestContext("development"), founderIdentity, { userId, roleId:boRole, scopeType:"CENTER", scopeId:centerId });
+  await access.assignRole(createRequestContext("development"), founderIdentity, { userId, roleId:leadRole, scopeType:"GLOBAL", scopeId:null });
+  return { userId, staffMemberId:null, externalProvider:"local_password", externalSubject:`mixed:${userId}`, email:`mixed-${userId.slice(-8)}@pino.invalid` };
+}
 function data(response: Awaited<ReturnType<typeof executeBoAccessAsPrincipal>>) {
   return (response.body as { data: Record<string, unknown> }).data;
 }

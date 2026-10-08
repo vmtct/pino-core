@@ -47,8 +47,8 @@ export async function dispatchAcquisitionTransport(
   }
 
   if (path === "acquisition/pancake/settings" || path === "acquisition/pancake/channels" || /^acquisition\/pancake\/channels\/[0-9a-f-]{36}\/configure$/.test(path)) {
-    const scope = await access.getAuthorizedBoFeatureCenterScope(principal, "acquisition.lead.manage");
-    if (!scope.global) await access.authorize(principal, "acquisition.lead.manage", {});
+    await access.authorizeSurface(principal, "BO", {});
+    await access.authorize(principal, "acquisition.lead.manage", {});
   }
 
   if (method === "GET" && path === "acquisition/pancake/settings") return ok(await pancake.getSettings());
