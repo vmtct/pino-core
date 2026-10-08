@@ -193,6 +193,17 @@ describe("PLT-SALES F1 BO manual Lead creation", () => {
   });
 });
 
+describe("Pancake global configuration access", () => {
+  it("denies unprivileged and center-scoped actors before global settings or channel access", async () => {
+    const anonymous = await unprivilegedPrincipal();
+    const manager = await centerManager(centerA);
+    for (const actor of [anonymous, manager]) {
+      expect((await boAs(actor, "GET", "acquisition/pancake/settings")).status).toBe(403);
+      expect((await boAs(actor, "GET", "acquisition/pancake/channels")).status).toBe(403);
+      expect((await boAs(actor, "POST", "acquisition/pancake/settings", { autoDiscoverChannels: false, expectedVersion: 1 })).status).toBe(403);
+    }
+  });
+});
 describe("E2E-LEAD-001 Manager Center scope", () => {
   it("allows own-Center manual Lead create/list/detail and denies foreign/Public Lead access", async () => {
     const manager = await centerManager(centerA);
