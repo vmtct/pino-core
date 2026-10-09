@@ -133,6 +133,33 @@ export class AccessService {
     }
   }
 
+  async authorizeSelfProfileMutation(
+    principal: AccessPrincipal,
+    targetStaffMemberId: CanonicalId<"staff_member">,
+    at = new Date().toISOString(),
+  ): Promise<void> {
+    const permissionKey = "staff.profile.update_self";
+    try {
+      await this.authorize(principal, permissionKey, { targetStaffMemberId }, at);
+      return;
+    } catch (error) {
+      if (!isAuthorizationScopeMismatch(error, permissionKey)) throw error;
+    }
+    const scope = await this.getAuthorizedCenterScope(principal, permissionKey, at);
+    let lastScopeMismatch: DomainError | null = null;
+    for (const centerId of scope.centerIds) {
+      try {
+        await this.authorize(principal, permissionKey, { targetStaffMemberId, centerId }, at);
+        return;
+      } catch (error) {
+        if (!isAuthorizationScopeMismatch(error, permissionKey)) throw error;
+        lastScopeMismatch = error;
+      }
+    }
+    if (lastScopeMismatch) throw lastScopeMismatch;
+    await this.authorize(principal, permissionKey, { targetStaffMemberId }, at);
+  }
+
   async getAuthorizedCenterScope(principal: AccessPrincipal, permissionKey: string, at = new Date().toISOString()): Promise<{ global: boolean; centerIds: CanonicalId<"center">[] }> {
     const definition = getPermissionDefinition(permissionKey);
     if (!definition) {
@@ -533,5 +560,12 @@ function invalid(message: string): never { throw new DomainError({ code: ErrorCo
 function conflict(message: string): never { throw new DomainError({ code: ErrorCode.Conflict, message, category: "conflict", httpStatus: 409 }); }
 function notFound(message: string): never { throw new DomainError({ code: ErrorCode.NotFound, message, category: "not_found", httpStatus: 404 }); }
 function principalUnknown(): never { throw new DomainError({ code: ErrorCode.AccessPrincipalUnknown, message: "Authenticated identity is not provisioned", category: "unauthorized", httpStatus: 403 }); }
+function isAuthorizationScopeMismatch(error: unknown, permissionKey: string): error is DomainError {
+  return error instanceof DomainError
+    && error.code === ErrorCode.AccessPermissionDenied
+    && (error.details as { permissionKey?: unknown; reason?: unknown } | undefined)?.permissionKey === permissionKey
+    && (error.details as { permissionKey?: unknown; reason?: unknown } | undefined)?.reason === "SCOPE_MISMATCH";
+}
+
 function userInactive(): never { throw new DomainError({ code: ErrorCode.AccessUserInactive, message: "User access is not active", category: "forbidden", httpStatus: 403 }); }
 function protectedFounder(message = "Founder recovery authority is protected"): never { throw new DomainError({ code: ErrorCode.AccessProtectedFounder, message, category: "forbidden", httpStatus: 403 }); }
