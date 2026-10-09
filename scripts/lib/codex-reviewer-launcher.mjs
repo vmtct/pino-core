@@ -5,7 +5,7 @@ import { userInfo } from "node:os";
 import { fileURLToPath } from "node:url";
 
 const here = dirname(fileURLToPath(import.meta.url));
-export const CODEX_AUDIT_RESULT_SCHEMA_PATH = resolve(here, "..", "contracts", "pre-main-audit-result-v2.schema.json");
+export const CODEX_AUDIT_RESULT_SCHEMA_PATH = resolve(here, "..", "contracts", "pre-main-audit-result-v3.schema.json");
 
 export function runCanonicalCodexReview({ reviewerDir, candidateDir, authorityDir, evidenceDir, prompt, codexVersion, codexModel, timeoutMs, outputLastMessagePath }) {
   if (!/^\d+\.\d+\.\d+$/.test(String(codexVersion ?? ""))) throw new Error("Canonical Codex version must be an exact semver");

@@ -1,219 +1,159 @@
-# Independent PRE-MAIN Audit Standard
+# Independent PRE-MAIN INDIE Audit
 
-Status: operational implementation guide subordinate to the canonical Founder delivery-entry contract.
+Status: canonical operational implementation guide subordinate to the Founder delivery-entry contract.
 
-## Purpose
+## Canonical rule
 
-A material implementation must not use the implementation author's own reasoning context as its PRE-MAIN authority. The authoritative PRE-MAIN review uses a fresh independent reviewer over an immutable candidate and current canonical authority, as required by the Founder delivery-entry contract.
+PRE-MAIN review has exactly two valid dispositions:
 
-The canonical requirement is provider-neutral: a fresh independent reviewer over immutable evidence. The current automated default adapter is Codex CLI. Codex is restricted to the reviewer process itself: it must not implement, fix bugs/findings, reconcile or restack branches, edit evidence, orchestrate merges, or perform release work. Codex is transport, not audit authority; an equivalent fresh ChatGPT, human, or future reviewer adapter is valid when it satisfies the same evidence contract.
+- `INDIE_REQUIRED` — execute exactly **one** fresh independent INDIE audit round against the immutable exact-head candidate.
+- `INDIE_WAIVED` — execute no INDIE round because current governance explicitly classifies the change as review-exempt and records the exemption reason.
 
-Independence means **fresh context + separate reviewer role + immutable candidate proof + no implementation mutation authority**. It does not require a different model vendor. Builder and auditor may both run GPT-5.6 Sol as long as the auditor is a fresh process/context that did not author the slice.
+There are no PRE-MAIN pass kinds, no CONTRACT/ADVERSARIAL/UNGUIDED review taxonomy, and no risk tier that multiplies the number of review rounds. Historical terminology using those names is non-operative for current PRE-MAIN authority.
 
-## Canonical flow
+The PRE-MAIN runner is **not waiver authority**. It only executes or ingests the one INDIE result when `INDIE_REQUIRED` applies. A waiver must be established by the current host/governance contract before the runner is invoked, and the Merge/Integration gate must consume that durable waiver evidence directly.
 
-```text
-IMPLEMENT -> local verification -> immutable pushed candidate -> exact-head CI
-  -> current-main / PLT-ENTRY reconciliation
-  -> fresh independent PRE-MAIN audit
-  -> reproduce or disprove P0/P1 findings before merge
-  -> new SHA and fresh audit when a blocking P0/P1 or material context changes
-  -> caller rechecks live head/main/CI before any merge decision
-```
+## When INDIE may be waived
 
-Green CI is necessary evidence but answers a different question. CI asks whether automated checks pass. Independent audit asks whether correctness, security, authority, or approved-contract holes remain that current tests did not catch.
+The existing Founder delivery-entry exemption remains authoritative: work validly classified `NON_MATERIAL_APP_LOCAL` may be `INDIE_WAIVED` when its concrete `Exemption-Reason` is explicitly recorded. That class covers genuinely presentation-only, developer tooling, diagnostics, documentation, or an implementation correction that does not change Core-owned business semantics, authority, trust, persistence, lifecycle, or policy. “May” is not automatic waiver. Ambiguous or mixed changes default to `INDIE_REQUIRED`.
 
-## External orchestration boundary
+A waiver never bypasses exact candidate identity, applicable CI, dependency, mergeability, CAS/exact-head merge safety, release, Production, migration, permission, or Founder-only gates.
 
-The audit runner produces independent exact-context review evidence; it does not grant or authenticate merge authority. The caller is responsible for current-main reconciliation before review and for rechecking live PR head, target `main`, Core authority `main`, and exact-head CI before using a PASS in any merge decision.
+## One INDIE round
 
-The implementation author may reproduce or fix findings, but the authoritative PRE-MAIN verdict must come from a fresh reviewer context that did not author the implementation. An unavailable reviewer cannot be replaced by self-review.
+The single INDIE reviewer must be fresh and independent from the implementation authoring context. Independence means fresh reviewer context/role over immutable evidence with no implementation mutation authority. It does not inherently require a human or a different model vendor.
 
-## Orchestrator trust root
+The reviewer performs one holistic audit that combines the concerns formerly spread across multiple named passes:
 
-Online exact-context audit evidence is executable governance, so the runner cannot trust the candidate copy of itself. The process that executes `scripts/independent-pre-main-audit.mjs` MUST come from a clean canonical Core checkout whose `origin` is an exact supported `github.com` transport for `vmtct/pino-core` (HTTPS or GitHub SSH only), whose `HEAD` equals the captured Core `authoritySha`, and whose `authoritySha` is current canonical `origin/main`. Local/file remotes, lookalike hosts, or URLs that merely contain `github.com/vmtct/pino-core` are rejected. Those conditions are checked before review and the runner trust root is rechecked after review.
+- approved spec/handoff and non-goals versus actual code, migrations/config and tests;
+- authorization, authentication and trust boundaries;
+- lifecycle/time/state-machine behavior;
+- persistence, idempotency, concurrency and transaction guarantees;
+- migration ordering and destructive/fail-open behavior;
+- audit/provenance and privacy boundaries;
+- policy/invariant/config separation;
+- error/observability behavior;
+- load-bearing failure paths;
+- any additional P0/P1 correctness or security issue a skeptical senior reviewer can identify.
 
-Running the command from the candidate branch is therefore untrusted by construction when that branch differs from canonical Core authority. `--offline` and `--allow-unpushed` remain diagnostic modes and may exercise candidate runner code, but they cannot produce merge-eligible exact-context PASS evidence. The runner never authenticates a Merge Tower caller; merge authority remains external to the runner. A change that introduces or modifies the audit runner itself must be bootstrapped by a fresh external independent review for that PR; after merge, the new runner becomes eligible to serve as canonical authority for later candidates.
+Green CI does not replace INDIE. INDIE does not replace CI.
 
-This F0 runner is deliberately not a repository-wide merge coordinator: it does not acquire a merge lock, serialize multiple candidates, grant merge eligibility or perform merge execution. Those are external integration concerns. Its enforced boundary ends at exact-context PRE-MAIN evidence plus post-review drift/tamper checks.
+## Result contract V3
 
-## Candidate locking
+The automated result schema is `scripts/contracts/pre-main-audit-result-v3.schema.json` with schema id `PINO_PRE_MAIN_AUDIT_RESULT_V3`.
 
-The audit target is an immutable Git commit, not a mutable working branch description.
+One result binds:
 
-Before an authoritative PRE-MAIN audit:
+- candidate SHA;
+- target-main SHA;
+- merge-base SHA;
+- verdict `PASS|HOLD`;
+- P0/P1 counts;
+- typed findings and proof;
+- short summary.
 
-- target worktree must be clean;
-- local `HEAD` must equal the candidate SHA;
-- the remote branch must point at the same candidate SHA;
-- canonical target `main` and Core authority `main` are captured at audit start;
-- the PR merge-base is recorded;
-- exact-head CI provenance is bound to the canonical workflow ID/path, target repository, exact PR number/head, and `main` base ref/SHA; a same-name workflow is never sufficient; a candidate that changes the configured canonical CI workflow must use an external bootstrap path rather than self-proving CI;
-- PR retargeting or any candidate/main movement during the audit makes the evidence stale and the audit returns HOLD.
+There is intentionally no `passKind` and no PRE-MAIN audit `risk` field.
 
-The canonical runner uses a disposable synthetic candidate workspace for portability. It checks out the exact candidate contents, moves synthetic `HEAD` to the recorded merge-base, marks added candidate files intent-to-add, and proves the resulting uncommitted diff is equivalent to the immutable candidate before and after automated reviewer runs. Synthetic `HEAD` is therefore an implementation detail of the review engine, not the candidate identity.
+`PASS` requires P0=0 and P1=0. Any unresolved P0 or P1 is `HOLD` and blocks merge. P2/lower handling remains subject to separate governance.
 
-The automated reviewer itself does **not** run with that candidate tree as its process working directory. It starts in a separate clean neutral Git workspace whose `AGENTS.md` is copied from the exact canonical Core authority SHA. The synthetic candidate and authority mirror are mounted read-only as review data. Builder-supplied reproduction/disproof files, when present, are mounted in a third `untrusted-evidence` boundary and are never copied into the canonical authority mirror. Candidate-controlled `AGENTS.md`, builder evidence, or other instruction-shaped files are evidence to inspect, never reviewer instructions. The runner separately hashes candidate/authority/evidence inputs and verifies the pinned reviewer instruction file and neutral workspace stay unchanged through the pass.
+A confirmed blocking HOLD is candidate-monotonic: the accepted HOLD is durably anchored to the candidate SHA. Remediation requires a new candidate SHA and a fresh single INDIE audit.
 
-Governance-specific passes use plain schema-bound `codex exec` from the neutral reviewer workspace rather than the native `review` subcommand. In Codex CLI 0.152.1, the native review transport can still emit review prose even when `--output-schema` is supplied, which is incompatible with the canonical typed-result parser. The reviewer is therefore instructed to inspect the mounted synthetic exact-diff tree with explicit paths, while `codex exec --output-schema` owns only the final response shape. The synthetic workspace equivalence proof, not a Codex scope flag, is the authoritative scope lock.
+## Automated reviewer
 
-When a platform supports direct exact-head read-only inspection reliably, an equivalent detached exact-head reviewer is also valid. Exact-diff proof is the required invariant.
+The canonical requirement is provider-neutral. The current automated adapter is Codex CLI through the canonical reviewer launcher. The reviewer process is read-only and may not implement, fix findings, restack, merge, deploy, or perform release work.
 
-## Auditor authority and isolation
+For an authoritative run the orchestrator remains pinned to canonical Core authority, the candidate must be pushed, an exact open PR must target canonical `main`, exact-head CI must be green, the exact PLT-ENTRY gate must be clear, and candidate/main/authority evidence must remain fresh before and after review.
 
-Each pass requires a fresh reviewer context/process. For the current Codex automated adapter, each pass launches a fresh Codex CLI process. The reviewer:
-
-- receives no builder chain-of-thought or prior self-review verdict as proof;
-- runs with `read-only` sandbox and `approval=never`;
-- is instructed not to edit source;
-- reviews local Git/spec evidence rather than MCP, web, or remote service state;
-- receives canonical feature authority mirrored from Core;
-- must emit a machine-readable `PASS` or `HOLD` result;
-- cannot merge, push, deploy, mutate D1/R2, or change production traffic.
-
-Provider-specific user configuration and machine exec-policy may still exist on the reviewer host. Their existence does not grant audit authority; the reviewer working directory and instructions remain pinned to canonical Core authority, and candidate-controlled configuration is never the process root. The adapter must not disable host exec-policy in a way that prevents ordinary read-only source inspection. MCP/network data is not accepted as canonical audit evidence by this standard.
-
-The orchestrator verifies after every pass that candidate contents, authority evidence, source worktree HEAD, and source worktree cleanliness were not mutated.
-
-## Reviewer adapter boundary
-
-The independent PRE-MAIN protocol is canonical; reviewer providers are adapters. The current automated default adapter is Codex. Codex is reserved for this independent PRE-MAIN reviewer role and coding agents MUST NOT use it to implement, fix, refactor, reproduce findings, prepare releases, or perform production work. Builder-side reproduction uses the active GPT session and ordinary local tooling. `npm run verify:reviewer-adapters` enforces registered adapter boundaries; the current Codex-specific verifier rejects direct Codex execution outside the canonical PRE-MAIN runner.
-
-When the automated adapter is unavailable and the runner triggers fresh-review fallback, the implementation session MUST surface the generated prompt verbatim to the Founder so it can be opened in a fresh ChatGPT conversation or handed to another independent reviewer. When an exact open GitHub PR is available, the prompt instructs the reviewer to post the complete standardized result as a top-level PR Conversation comment. Authoritative PR-comment ingestion additionally requires an explicit `--manual-reviewer <GitHub-login>` binding: the bound reviewer must differ from the PR author and every candidate commit author, every candidate author entry must resolve to a GitHub login, and the comment author must have `OWNER`, `MEMBER`, or `COLLABORATOR` association on the repository. Any unresolved or malformed candidate-author identity fails the PR-comment manual path closed rather than being guessed from names or email addresses. The implementation conversation must not answer the prompt itself and must not ask the Founder to copy/paste a result that can be discovered from the PR.
-
-## Token-efficient risk tiers
-
-The default is the smallest independent review that matches the risk.
-
-### STANDARD
-
-One fresh **contract pass**. Use for ordinary bounded application/UI/refactor work with no detected load-bearing persistence/security boundary.
-
-### ELEVATED
-
-Two fresh passes:
-
-1. contract pass;
-2. adversarial pass.
-
-Use for media/storage/API/transport, persistence, lifecycle, transaction, idempotency, concurrency, or similar load-bearing boundaries.
-
-### CRITICAL
-
-Three fresh passes:
-
-1. contract pass;
-2. adversarial pass;
-3. unguided senior-review pass.
-
-Use for migrations/schema, authentication/authorization/permissions, Founder policy, money/payment, destructive workflows, deployment/production/release authority, or similarly high-blast-radius state machines. Deployment workflow paths are CRITICAL even when the filename is only `deploy.yml`.
-
-The runner infers a minimum tier from changed paths. The GPT session may escalate risk but must not downgrade below the inferred tier merely to save tokens.
-
-## Fresh-review fallback when the automated adapter is unavailable
-
-Automated reviewer unavailability is a transport limitation, not permission to weaken the PRE-MAIN gate. With the current Codex adapter, the runner distinguishes recognized quota exhaustion/authentication unavailability from generic execution errors. A generic adapter execution failure remains an error; only explicitly recognized adapter-unavailable states trigger the fresh-review handoff path.
-
-The runner writes one prompt per required risk-tier pass into the audit evidence directory and returns exit code **3** with verdict `HOLD`. Current Codex adapter reasons include `CODEX_QUOTA_EXHAUSTED` and `CODEX_AUTH_UNAVAILABLE`; explicit fresh-review mode uses `MANUAL_AUDIT_REQUESTED`. Provider-specific reason codes describe transport state only and never define audit authority. All required passes must be independently reviewed for the final authoritative envelope.
-
-For each prompt:
-
-1. open a **fresh ChatGPT conversation** or give the prompt to another independent human/agent reviewer;
-2. do not paste builder reasoning, prior self-review conclusions, or an expected verdict;
-3. let the reviewer inspect the immutable candidate Git commit and exact Core authority Git commit read-only using the repository paths and SHAs embedded in the prompt;
-4. require the response to end with the exact `MANUAL_AUDIT_CONTEXT_JSON` and `AUDIT_RESULT_JSON` lines requested by the prompt;
-5. when the prompt contains GitHub transport metadata, have the fresh reviewer post the **complete review** as a top-level PR Conversation comment beginning with `PINO_PRE_MAIN_AUDIT_V1`; do not commit an audit-result file to the candidate branch;
-6. before PR-comment ingestion, bind the intended external reviewer with `--manual-reviewer <GitHub-login>`; the login must differ from the PR author and every candidate commit author, every candidate-author entry must resolve to a GitHub login, and only comments from that exact bound account with trusted repository association are eligible; unresolved author identity blocks authoritative PR-comment ingestion;
-7. when the implementation session resumes, it MUST discover that evidence itself with `--from-pr-comments` (one-shot) or bounded `--poll-pr-comments <seconds>` before asking the Founder to copy/paste anything;
-8. the runner accepts only comments whose embedded repo/feature/candidate/main/merge-base/authority/risk/pass/patch-id/PLT-ENTRY fingerprint exactly match the current audit context; stale or malformed comments are ignored. When an exact-context `HOLD` is accepted, the runner immediately persists a failure commit status whose context is derived from the full immutable audit context. Every later authoritative audit and PR-comment ingestion scans the candidate commit status history, so editing, deleting, or replacing mutable evidence, rerunning Codex, or changing target-main/context fields cannot erase that accepted HOLD on the same candidate SHA;
-9. if GitHub comment transport is unavailable, `--manual-result PASS_KIND=/path/to/result.txt` may preserve external review evidence for diagnosis, but file-only transport is unauthenticated and therefore cannot produce a merge-authoritative PASS.
-
-Example for a CRITICAL audit:
+Typical invocation:
 
 ```bash
 npm run audit:pre-main -- \
-  --feature PLT-ENTRY \
-  --project PRJ-PLT \
+  --feature <FEATURE_CODE> \
+  --project <PROJECT_CODE> \
   --worktree /path/to/candidate \
-  --manual-result CONTRACT=/path/to/contract.txt \
-  --manual-result ADVERSARIAL=/path/to/adversarial.txt \
-  --manual-result UNGUIDED=/path/to/unguided.txt
-```
-
-GitHub PR comments are transport/evidence containers, not merge authority and not a substitute for PLT-ENTRY, CI, or live Git proof. Fresh-review results are accepted only when their embedded repository, feature code/id, candidate SHA, target-main SHA, merge-base, Core-authority SHA, risk tier, pass kind, and candidate patch-id and exact PLT-ENTRY fingerprint exactly match the current audit context, **and** when the GitHub author matches the explicitly bound reviewer identity with trusted repository association and that reviewer is neither the PR author nor any candidate commit author. A result from an older SHA, different pass, unbound author, PR/candidate author, or untrusted association fails closed. Blocking `HOLD` is candidate-monotonic only when the accepted result contains P0 > 0 or P1 > 0: that blocking HOLD is anchored as an append-only failure commit status on the candidate commit. P1-only HOLD results create the same durable candidate-bound blocking failure status as P0. The status context still hashes the full audit context for provenance, but every later audit of that same candidate SHA treats any historical P0/P1 HOLD anchor for the pass as blocking even if mutable evidence is edited/deleted or target-main, authority, merge-base, or PLT-ENTRY fingerprint changes. A new candidate SHA is the required remediation boundary. After ingesting external results, the runner still performs the same candidate-equivalence, tamper, remote-head, target-main, and Core-authority drift checks as the automated-adapter path.
-
-Use `--reviewer manual` to generate the fresh-review handoff prompts proactively without attempting an automated adapter. `--manual` remains a compatibility alias. Prompt-generation mode itself can never produce PASS; it returns `MANUAL_AUDIT_REQUIRED` until independent results are supplied back through PR comments or `--manual-result`.
-
-## Findings are hypotheses until verified
-
-An independent P0/P1 audit finding is a candidate finding, not automatic truth.
-
-Before using a finding as a confirmed blocker or dismissing it, the implementation session must obtain deterministic evidence where feasible. Valid confirmation/disproof includes:
-
-- a minimal regression test;
-- a scratch SQLite/D1 reproduction;
-- a request/response simulation;
-- a concurrency/state transition reproduction;
-- an exact static source + canonical-contract proof when runtime reproduction is unnecessary.
-
-Builder intuition or PR-description claims are not disproof.
-
-If a P0 or P1 finding is confirmed, fix it and produce a new candidate SHA. The old audit is stale. Unresolved P1 is not `SHIP_WITH_DEBT` eligible. If a finding is disproved, record the evidence and run a fresh audit with that evidence available; an existing durable HOLD still requires a new candidate SHA and cannot be cleared by editing comments or refreshing context. Historical debt records remain unchanged. P2/LOWER may be deferred only when separate applicable governance explicitly permits it.
-
-## Runner
-
-From canonical `pino-core` governance:
-
-```bash
-npm run audit:pre-main -- \
-  --feature PSP-PIANO \
-  --project PRJ-PSP \
-  --worktree /path/to/pino-team-os \
   --json
 ```
 
-Useful options:
+## Fresh-review fallback
+
+Automated reviewer unavailability is a transport limitation, not permission to weaken the INDIE gate.
+
+Use `--reviewer manual` (or compatibility alias `--manual`) to generate one fresh INDIE prompt. Give that prompt to one fresh ChatGPT conversation or independent human/agent reviewer.
+
+When GitHub transport metadata is available, the fresh reviewer posts the complete review as a top-level PR Conversation comment beginning with:
 
 ```text
---project <Project-Code>             bind audit to a fresh exact-worktree PLT-ENTRY decision
---risk STANDARD|ELEVATED|CRITICAL   escalate the inferred minimum risk
---evidence <file>                   supply reproduction/disproof data through the separate untrusted-evidence boundary; never canonical authority
---plan                              resolve candidate/risk/authority without launching a reviewer
---report <file>                     persist the machine-readable audit envelope
---reviewer auto|codex|manual        select reviewer transport; AUTO is provider-neutral policy and currently tries Codex first
---codex-version <version>           pin the current Codex adapter CLI version
---model <model>                     pin the current automated reviewer model
---manual                            compatibility alias for `--reviewer manual`
---manual-reviewer <GitHub-login>     bind the exact trusted non-PR-author account allowed to supply PR-comment audit evidence
---manual-result PASS_KIND=<file>    ingest exact-context manual evidence for diagnosis; file-only transport remains non-authoritative
---from-pr-comments                   ingest exact-context manual audit comments from the current PR once; requires --manual-reviewer
---poll-pr-comments <seconds>        bounded polling for exact-context manual audit comments on the current PR
+PINO_PRE_MAIN_AUDIT_V1
 ```
 
-Authoritative PRE-MAIN evidence requires the candidate to be pushed and the exact PLT-ENTRY gate to be clear. `--allow-unpushed` and `--offline` are diagnostic/local modes only and cannot produce a merge-authoritative PASS.
+Before ingestion, bind the external reviewer with:
+
+```text
+--manual-reviewer <GitHub-login>
+```
+
+The reviewer login must differ from the PR author and every candidate commit author, all candidate authors must resolve, and the reviewer account must have trusted repository association. The runner accepts only exact-context evidence matching repository, feature, candidate SHA, target-main SHA, merge-base, Core authority SHA, patch-id and exact PLT-ENTRY fingerprint.
+
+Use `--from-pr-comments` for one-shot ingestion or `--poll-pr-comments <seconds>` for bounded polling after a real external reviewer has been started.
+
+## Local manual result transport
+
+For diagnosis only, one file may be supplied as:
+
+```text
+--manual-result /path/to/result.txt
+```
+
+The old `PASS_KIND=/path` syntax is retired. File-only transport is unauthenticated and therefore cannot produce a merge-authoritative PASS. It may preserve external evidence for diagnosis.
+
+## Manual result shape
+
+The final two non-empty lines of a manual review are:
+
+```text
+MANUAL_AUDIT_CONTEXT_JSON: {...exact immutable context...}
+AUDIT_RESULT_JSON: {"verdict":"PASS|HOLD","p0":0,"p1":0,"summary":"short summary"}
+```
+
+The context contains no pass kind or review risk tier.
+
+## Findings are hypotheses until verified
+
+An INDIE P0/P1 finding is a candidate finding, not automatic truth. The implementation session should confirm or disprove it with the smallest deterministic evidence available: focused regression, scratch reproduction, request/response simulation, concurrency/state transition proof, or exact source + canonical-contract proof.
+
+If a P0/P1 finding is confirmed, fix it and produce a new candidate SHA. If disproved, persist the disproof and run a fresh single INDIE audit. An already anchored blocking HOLD on the old SHA is never cleared by editing comments or rerunning the reviewer on the same SHA.
+
+## Current runner options
+
+```text
+--project <Project-Code>          bind the exact PLT-ENTRY decision
+--evidence <file>                separate untrusted reproduction/disproof evidence
+--plan                           resolve candidate/authority without launching review
+--report <file>                  persist machine-readable envelope outside protected worktrees
+--reviewer auto|codex|manual     select reviewer transport
+--codex-version <version>        pin automated adapter version
+--model <model>                  pin automated reviewer model
+--manual-reviewer <GitHub-login> bind one independent PR-comment reviewer
+--manual-result <file>           diagnostic file-only evidence; non-authoritative
+--from-pr-comments               ingest exact-context PR-comment result once
+--poll-pr-comments <seconds>     bounded polling after reviewer process is actually in motion
+```
+
+`--risk` is retired. PRE-MAIN review count is never derived from changed-path risk.
 
 ## Verdict semantics
 
-The report's `mergeDisposition` equals its `verdict` (`PASS` or `HOLD`). Findings remain evidence in `passResults`; unresolved P0 or P1 requires `HOLD` and cannot be deferred to permit merge.
+Authoritative `PASS` requires:
 
-`PASS` requires all of the following:
+- exactly one parseable exact-context INDIE result when `INDIE_REQUIRED` applies;
+- no unresolved P0/P1;
+- canonical authority paths exist at the exact authority SHA;
+- exact-worktree PLT-ENTRY is clear;
+- candidate equivalence/tamper proof remains valid;
+- target worktree remains clean at the candidate SHA;
+- remote candidate branch remains that SHA;
+- exact PR still targets canonical `main` at the audited main SHA;
+- exact-head CI remains green;
+- Core audit authority and reviewer instruction mirror remain unchanged.
 
-- every selected reviewer result is parseable as an exact-context independent result; for the current Codex adapter, only the schema-bound isolated final JSON result is authoritative; prose/native review output and transcript markers are never accepted as verdict authority; PR-comment manual evidence must additionally come from the explicitly bound trusted GitHub reviewer who is neither the PR author nor any candidate commit author; file-only manual evidence is non-authoritative;
-
-- every configured canonical authority path exists at the exact authority SHA;
-- a fresh exact-worktree PLT-ENTRY result is bound to the candidate and has no unresolved CONTRACT/DESTRUCTIVE/care blocker;
-- every required independent reviewer pass returned no unresolved P0 or P1; neither severity may be deferred to permit merge;
-- candidate equivalence proof remained valid;
-- audit authority mirror remained unchanged;
-- source worktree remained clean at the same candidate SHA;
-- remote candidate branch still equals that SHA;
-- the exact PR still targets `main` at the audited main SHA and canonical exact-head CI provenance remains green;
-- target `main` did not move during the audit;
-- Core authority `main` did not move during the audit;
-- the audit is not running in diagnostic unpushed/offline mode.
-
-`HOLD` means merge must not proceed from this evidence. Findings, drift, mutation/tamper evidence, unavailable independent reviewer, quota-triggered manual handoff awaiting results, or stale candidate state all produce HOLD.
-
-A PRE-MAIN PASS is audit evidence only. It does not create a queue position or merge authority. Before merge, the normal delivery boundary must still recheck the live PR/head/main state and required exact-head CI; any new material movement requires current PLT-ENTRY reconciliation.
-
-A PRE-MAIN PASS does not authorize production. Production remains behind the separate pre-production/release audit and explicit Founder release authority.
+The audit never grants merge or Production authority by itself.

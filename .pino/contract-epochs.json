@@ -135,7 +135,7 @@
         },
         {
           "repo": "pino-core",
-          "prefix": "scripts/contracts/pre-main-audit-result-v2.schema.json"
+          "prefix": "scripts/contracts/pre-main-audit-result-v3.schema.json"
         },
         {
           "repo": "pino-core",

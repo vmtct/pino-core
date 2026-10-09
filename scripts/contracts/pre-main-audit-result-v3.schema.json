@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PINO PRE-MAIN INDIE Audit Result V3",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "candidateSha", "mainSha", "mergeBaseSha", "verdict", "p0", "p1", "summary", "findings"],
+  "properties": {
+    "schema": { "type": "string", "const": "PINO_PRE_MAIN_AUDIT_RESULT_V3" },
+    "candidateSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "mainSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "mergeBaseSha": { "type": "string", "pattern": "^[0-9a-f]{40}$" },
+    "verdict": { "type": "string", "enum": ["PASS", "HOLD"] },
+    "p0": { "type": "integer", "minimum": 0 },
+    "p1": { "type": "integer", "minimum": 0 },
+    "summary": { "type": "string", "minLength": 1 },
+    "findings": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["priority", "title", "proof"],
+        "properties": {
+          "priority": { "type": "integer", "minimum": 0, "maximum": 3 },
+          "title": { "type": "string", "minLength": 1 },
+          "proof": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}
