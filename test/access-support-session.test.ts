@@ -6,7 +6,7 @@ import { ensureFounderBootstrap } from "../src/modules/access-control/applicatio
 import { assertSupportRequestAllowed, SupportSessionService } from "../src/modules/access-control/application/support-session-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../src/modules/workforce/application/staff-member-access-proof-provider";
 import type { AccessPrincipal } from "../src/modules/access-control/domain/types";
-import { createCanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { executeWorkforceSupportRequest } from "../src/transport/workforce/workforce-transport";
 import { executeBoAccessAsPrincipal } from "../src/transport/bo/bo-transport";
 
@@ -72,7 +72,8 @@ describe("governed Staff support impersonation", () => {
 
   it("ACT uses target Staff permissions, attributes audit to the debugger, and rejects privileged targets", async () => {
     const target = await seedStaff("support-act@pino.invalid");
-    await grant(target.principal, ["staff.profile.view_self", "staff.profile.update_self"]);
+    const centerId = createCanonicalId<"center">();
+    await grant(target.principal, ["staff.profile.view_self", "staff.profile.update_self"], "CENTER", centerId);
 
     const issued = await new SupportSessionService(db,"support-session-test-secret-at-least-thirty-two-characters",new WorkforceStaffMemberAccessProofProvider(db)).issue(actorContext(founder), founder, {
       subjectUserId: target.userId,
@@ -186,7 +187,12 @@ async function seedStaff(email: string) {
   return { userId, staffMemberId, principal, email };
 }
 
-async function grant(principal: AccessPrincipal, permissionKeys: string[]) {
+async function grant(
+  principal: AccessPrincipal,
+  permissionKeys: string[],
+  scopeType: "GLOBAL" | "CENTER" = "GLOBAL",
+  scopeId: CanonicalId | null = null,
+) {
   const role = await access.createRole(createRequestContext("development"), founder, {
     roleKey: `support-test-${principal.userId.slice(-8)}-${crypto.randomUUID().slice(0, 6)}`,
     displayName: "Support test role",
@@ -195,8 +201,8 @@ async function grant(principal: AccessPrincipal, permissionKeys: string[]) {
   const assignmentId = await access.assignRole(createRequestContext("development"), founder, {
     userId: principal.userId,
     roleId: role,
-    scopeType: "GLOBAL",
-    scopeId: null,
+    scopeType,
+    scopeId,
   });
   return { roleId: role, assignmentId };
 }

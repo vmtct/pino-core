@@ -158,13 +158,17 @@ describe("TOS Access Control runtime", () => {
     const role = await service.createRole(context(), founder, {
       roleKey: `staff-checkin-profile-${staff.userId.slice(-8)}`,
       displayName: "Staff Check-In profile fixture",
-      permissionKeys: ["staff.profile.view_self", "staff.schedule.view_self", "staff.timekeeping.view_self", "staff.timekeeping.record_self"],
+      permissionKeys: ["staff.profile.view_self", "staff.profile.update_self", "staff.schedule.view_self", "staff.timekeeping.view_self", "staff.timekeeping.record_self"],
     });
     await service.assignRole(context(), founder, { userId: staff.userId, roleId: role, scopeType: "CENTER", scopeId: centerId });
 
     const response = await executeWorkforceAsPrincipal(env, { method: "GET", path: "profile" }, staff.principal);
     expect(response.status).toBe(200);
     expect(response.body).toMatchObject({ data: { id: staff.staffMemberId, status: "active" } });
+
+    const updated = await executeWorkforceAsPrincipal(env, { method: "PATCH", path: "profile", body: { mobile: "0901234567" } }, staff.principal);
+    expect(updated.status).toBe(200);
+    expect(updated.body).toMatchObject({ data: { id: staff.staffMemberId, mobile: "0901234567" } });
   });
 
   it("enforces exact scopes and GLOBAL-only permission constraints", () => {
@@ -188,7 +192,7 @@ describe("TOS Access Control runtime", () => {
     expect(evaluateFeatureAuthorization(principal, "workforce.availability.submit", { targetStaffMemberId: other }, [selfService])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
   });
 
-  it("allows subject-only self profile reads from a scoped grant without widening other self permissions", () => {
+  it("allows subject-only self profile read/update from a scoped grant without widening cross-user or explicit-scope access", () => {
     const principal = syntheticPrincipal();
     const own = principal.staffMemberId!;
     const other = createCanonicalId<"staff_member">();
@@ -200,7 +204,9 @@ describe("TOS Access Control runtime", () => {
     expect(evaluateFeatureAuthorization(principal, "staff.profile.view_self", { targetStaffMemberId: own }, [profileRead]).allowed).toBe(true);
     expect(evaluateFeatureAuthorization(principal, "staff.profile.view_self", { targetStaffMemberId: other }, [profileRead])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
     expect(evaluateFeatureAuthorization(principal, "staff.profile.view_self", { targetStaffMemberId: own, centerId: foreignCenter }, [profileRead])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
-    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: own }, [profileUpdate])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: own }, [profileUpdate]).allowed).toBe(true);
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: other }, [profileUpdate])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: own, centerId: foreignCenter }, [profileUpdate])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
   });
 
   it("denies unknown and suspended canonical principals promptly", async () => {
