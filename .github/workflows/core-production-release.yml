@@ -23,6 +23,7 @@ jobs:
       cancel-in-progress: false
     if: github.event.issue.title == '[GPT] Core production release' && github.event.issue.user.login == 'vmtct'
     runs-on: ubuntu-latest
+    environment: production
     timeout-minutes: 90
     env:
       GH_TOKEN: ${{ github.token }}
