@@ -11,6 +11,7 @@ import { prepareStaffRecordCreation } from "./staff-record-creation";
 
 export interface StaffRecordAuthorizer {
   authorize(principal: AccessPrincipal, permissionKey: string, resource: AccessResourceContext): Promise<void>;
+  authorizeSelfProfileMutation?(principal: AccessPrincipal, targetStaffMemberId: CanonicalId<"staff_member">): Promise<void>;
   authorizeInternalDirectoryRead(principal: AccessPrincipal): Promise<void>;
 }
 
@@ -54,11 +55,11 @@ export class StaffRecordsService {
   }
 
   async getSelfProfile(principal: AccessPrincipal): Promise<PrivateStaffProfile> { const id = requireLinkedStaff(principal); await this.authorizer.authorize(principal, "staff.profile.view_self", { targetStaffMemberId: id }); return this.readProfile(id, true); }
-  async updateSelfProfile(context: RequestContext, principal: AccessPrincipal, input: Pick<StaffProfileInput, "email" | "mobile" | "legalAddress">): Promise<void> { const id = requireLinkedStaff(principal); await this.authorizer.authorize(principal, "staff.profile.update_self", { targetStaffMemberId: id }); await this.updateProfile(context, principal, id, input, "WORKFORCE_STAFF_SELF_PROFILE_UPDATED"); }
+  async updateSelfProfile(context: RequestContext, principal: AccessPrincipal, input: Pick<StaffProfileInput, "email" | "mobile" | "legalAddress">): Promise<void> { const id = requireLinkedStaff(principal); await this.authorizeSelfProfileMutation(principal, id); await this.updateProfile(context, principal, id, input, "WORKFORCE_STAFF_SELF_PROFILE_UPDATED"); }
 
   async uploadSelfDocument(principal: AccessPrincipal, input: { body: ArrayBuffer; mimeType: string; side: "front" | "back" | "unspecified"; extension: string }): Promise<PrivateStaffDocumentMetadata> {
     const staffMemberId = requireLinkedStaff(principal);
-    await this.authorizer.authorize(principal, "staff.profile.update_self", { targetStaffMemberId: staffMemberId });
+    await this.authorizeSelfProfileMutation(principal, staffMemberId);
     validateDocumentInput(input);
     const storage = this.storage;
     if (!storage) documentStorageUnavailable();
@@ -90,6 +91,14 @@ export class StaffRecordsService {
     if (!object) documentIntegrity("Private document object is missing");
     if (object.size !== row.byte_size || object.customMetadata?.sha256 !== row.sha256 || object.httpMetadata?.contentType !== row.mime_type) documentIntegrity("Private document metadata integrity check failed");
     return { body: object, metadata: publicDocumentMetadata(row), headers: { "Cache-Control": "private, no-store", "Content-Type": row.mime_type, "Content-Length": String(row.byte_size), "X-Content-Type-Options": "nosniff" } };
+  }
+
+  private async authorizeSelfProfileMutation(principal: AccessPrincipal, staffMemberId: CanonicalId<"staff_member">): Promise<void> {
+    if (this.authorizer.authorizeSelfProfileMutation) {
+      await this.authorizer.authorizeSelfProfileMutation(principal, staffMemberId);
+      return;
+    }
+    await this.authorizer.authorize(principal, "staff.profile.update_self", { targetStaffMemberId: staffMemberId });
   }
 
   private async readBroadRecords(): Promise<BroadStaffRecord[]> { const result = await this.db.prepare(`SELECT id,display_label,status,department,role_label FROM workforce_staff_members ORDER BY display_label,id`).all<{ id: string; display_label: string; status: "active" | "inactive"; department: string | null; role_label: string | null }>(); return result.results.map((row) => ({ id: parseCanonicalId<"staff_member">(row.id), displayLabel: row.display_label, status: row.status, department: row.department, roleLabel: row.role_label })); }

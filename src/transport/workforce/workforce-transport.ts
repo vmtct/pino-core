@@ -84,7 +84,7 @@ async function dispatch(env: Env, context: ReturnType<typeof createRequestContex
   const method = request.method.toUpperCase();
   const path = request.path.replace(/^\/+|\/+$/g, "");
   const input = objectBody(request.body);
-  const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) }, new R2PrivateStaffDocumentStorage(env.STAFF_DOCUMENTS));
+  const staff = new StaffRecordsService(env.DB, { authorize: access.authorize.bind(access), authorizeSelfProfileMutation: access.authorizeSelfProfileMutation.bind(access), authorizeInternalDirectoryRead: () => Promise.reject(new Error("Directory reads are outside the self-service transport")) }, new R2PrivateStaffDocumentStorage(env.STAFF_DOCUMENTS));
   const shifts = shiftService(env, access);
   const timekeeping = timekeepingService(env, access);
   const training = new WorkforceInternalTrainingService(env.DB, access);
