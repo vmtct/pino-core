@@ -50,13 +50,13 @@ export function evaluateFeatureAuthorization(
       sawScopeMismatch = true;
       continue;
     }
-    const subjectOnlySelfProfilePermission = (permissionKey === "staff.profile.view_self" || permissionKey === "staff.profile.update_self")
+    const subjectOnlySelfProfileRead = permissionKey === "staff.profile.view_self"
       && definition.contextualPolicy === "SELF_STAFF_ONLY"
       && resource.centerId === undefined
       && resource.pathId === undefined
       && resource.runningClassId === undefined
       && resource.targetStaffMemberId !== undefined;
-    if (!subjectOnlySelfProfilePermission && !scopeMatches(grant.scopeType, grant.scopeId, resource)) {
+    if (!subjectOnlySelfProfileRead && !scopeMatches(grant.scopeType, grant.scopeId, resource)) {
       sawScopeMismatch = true;
       continue;
     }

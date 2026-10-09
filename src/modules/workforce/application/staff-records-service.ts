@@ -54,11 +54,11 @@ export class StaffRecordsService {
   }
 
   async getSelfProfile(principal: AccessPrincipal): Promise<PrivateStaffProfile> { const id = requireLinkedStaff(principal); await this.authorizer.authorize(principal, "staff.profile.view_self", { targetStaffMemberId: id }); return this.readProfile(id, true); }
-  async updateSelfProfile(context: RequestContext, principal: AccessPrincipal, input: Pick<StaffProfileInput, "email" | "mobile" | "legalAddress">): Promise<void> { const id = requireLinkedStaff(principal); await this.authorizer.authorize(principal, "staff.profile.update_self", { targetStaffMemberId: id }); await this.updateProfile(context, principal, id, input, "WORKFORCE_STAFF_SELF_PROFILE_UPDATED"); }
+  async updateSelfProfile(context: RequestContext, principal: AccessPrincipal, input: Pick<StaffProfileInput, "email" | "mobile" | "legalAddress">): Promise<void> { const id = requireLinkedStaff(principal); await this.authorizeSelfProfileMutation(principal, id); await this.updateProfile(context, principal, id, input, "WORKFORCE_STAFF_SELF_PROFILE_UPDATED"); }
 
   async uploadSelfDocument(principal: AccessPrincipal, input: { body: ArrayBuffer; mimeType: string; side: "front" | "back" | "unspecified"; extension: string }): Promise<PrivateStaffDocumentMetadata> {
     const staffMemberId = requireLinkedStaff(principal);
-    await this.authorizer.authorize(principal, "staff.profile.update_self", { targetStaffMemberId: staffMemberId });
+    await this.authorizeSelfProfileMutation(principal, staffMemberId);
     validateDocumentInput(input);
     const storage = this.storage;
     if (!storage) documentStorageUnavailable();
@@ -90,6 +90,39 @@ export class StaffRecordsService {
     if (!object) documentIntegrity("Private document object is missing");
     if (object.size !== row.byte_size || object.customMetadata?.sha256 !== row.sha256 || object.httpMetadata?.contentType !== row.mime_type) documentIntegrity("Private document metadata integrity check failed");
     return { body: object, metadata: publicDocumentMetadata(row), headers: { "Cache-Control": "private, no-store", "Content-Type": row.mime_type, "Content-Length": String(row.byte_size), "X-Content-Type-Options": "nosniff" } };
+  }
+
+  private async authorizeSelfProfileMutation(principal: AccessPrincipal, staffMemberId: CanonicalId<"staff_member">): Promise<void> {
+    const targetOnly = { targetStaffMemberId: staffMemberId };
+    try {
+      await this.authorizer.authorize(principal, "staff.profile.update_self", targetOnly);
+      return;
+    } catch (error) {
+      if (!isScopeMismatch(error)) throw error;
+    }
+    const at = new Date().toISOString();
+    const centers = await this.db.prepare(`SELECT DISTINCT a.scope_id center_id
+      FROM access_users u
+      JOIN access_role_assignments a ON a.user_id=u.id
+      JOIN access_roles r ON r.id=a.role_id
+      WHERE u.staff_member_id=? AND u.status='active'
+        AND a.scope_type='CENTER' AND a.scope_id IS NOT NULL AND a.status='active'
+        AND a.effective_from<=? AND (a.effective_until IS NULL OR a.effective_until>?)
+        AND r.status='active'
+        AND EXISTS(SELECT 1 FROM access_role_permissions rp WHERE rp.role_id=r.id)
+      ORDER BY a.scope_id`).bind(staffMemberId, at, at).all<{ center_id: string }>();
+    let lastScopeMismatch: DomainError | null = null;
+    for (const row of centers.results) {
+      try {
+        await this.authorizer.authorize(principal, "staff.profile.update_self", { targetStaffMemberId: staffMemberId, centerId: parseCanonicalId<"center">(row.center_id) });
+        return;
+      } catch (error) {
+        if (!isScopeMismatch(error)) throw error;
+        lastScopeMismatch = error;
+      }
+    }
+    if (lastScopeMismatch) throw lastScopeMismatch;
+    await this.authorizer.authorize(principal, "staff.profile.update_self", targetOnly);
   }
 
   private async readBroadRecords(): Promise<BroadStaffRecord[]> { const result = await this.db.prepare(`SELECT id,display_label,status,department,role_label FROM workforce_staff_members ORDER BY display_label,id`).all<{ id: string; display_label: string; status: "active" | "inactive"; department: string | null; role_label: string | null }>(); return result.results.map((row) => ({ id: parseCanonicalId<"staff_member">(row.id), displayLabel: row.display_label, status: row.status, department: row.department, roleLabel: row.role_label })); }
@@ -125,6 +158,11 @@ function validateDocumentInput(input: { body: ArrayBuffer; mimeType: string; sid
   if (!/^[a-z0-9.+-]+\/[a-z0-9.+-]+$/.test(input.mimeType)) staffInvalid("Document MIME type is invalid");
   if (input.side !== "front" && input.side !== "back" && input.side !== "unspecified") staffInvalid("Document side is invalid");
   if (!/^[a-z0-9]+$/.test(input.extension)) staffInvalid("Document extension is invalid");
+}
+function isScopeMismatch(error: unknown): error is DomainError {
+  return error instanceof DomainError
+    && error.code === ErrorCode.AccessPermissionDenied
+    && (error.details as { reason?: unknown } | undefined)?.reason === "SCOPE_MISMATCH";
 }
 function mapStaffWriteError(cause: unknown): never {
   if (cause instanceof DomainError) throw cause;

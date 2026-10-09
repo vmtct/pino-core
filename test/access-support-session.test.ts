@@ -101,6 +101,8 @@ describe("governed Staff support impersonation", () => {
 
     expect(() => assertSupportRequestAllowed("ACT", "POST", "availability/draft", "WORKFORCE"))
       .toThrow(expect.objectContaining({ code: "ACCESS_SUPPORT_SESSION_ACTION_NOT_ALLOWED" }));
+    expect(() => assertSupportRequestAllowed("ACT", "POST", "profile/documents", "WORKFORCE"))
+      .toThrow(expect.objectContaining({ code: "ACCESS_SUPPORT_SESSION_ACTION_NOT_ALLOWED" }));
     expect(() => assertSupportRequestAllowed("ACT", "POST", "pinoria/companions/feed", "TOS_LEARNING"))
       .toThrow(expect.objectContaining({ code: "ACCESS_SUPPORT_SESSION_ACTION_NOT_ALLOWED" }));
 

@@ -192,7 +192,7 @@ describe("TOS Access Control runtime", () => {
     expect(evaluateFeatureAuthorization(principal, "workforce.availability.submit", { targetStaffMemberId: other }, [selfService])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
   });
 
-  it("allows subject-only self profile read/update from a scoped grant without widening cross-user or explicit-scope access", () => {
+  it("keeps scoped self-profile mutations bound to canonical resource scope while retaining subject-only reads", () => {
     const principal = syntheticPrincipal();
     const own = principal.staffMemberId!;
     const other = createCanonicalId<"staff_member">();
@@ -204,8 +204,9 @@ describe("TOS Access Control runtime", () => {
     expect(evaluateFeatureAuthorization(principal, "staff.profile.view_self", { targetStaffMemberId: own }, [profileRead]).allowed).toBe(true);
     expect(evaluateFeatureAuthorization(principal, "staff.profile.view_self", { targetStaffMemberId: other }, [profileRead])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
     expect(evaluateFeatureAuthorization(principal, "staff.profile.view_self", { targetStaffMemberId: own, centerId: foreignCenter }, [profileRead])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
-    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: own }, [profileUpdate]).allowed).toBe(true);
-    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: other }, [profileUpdate])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: own }, [profileUpdate])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: own, centerId: center }, [profileUpdate]).allowed).toBe(true);
+    expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: other, centerId: center }, [profileUpdate])).toEqual({ allowed: false, reason: "CONTEXTUAL_POLICY_DENIED" });
     expect(evaluateFeatureAuthorization(principal, "staff.profile.update_self", { targetStaffMemberId: own, centerId: foreignCenter }, [profileUpdate])).toEqual({ allowed: false, reason: "SCOPE_MISMATCH" });
   });
 
