@@ -57,6 +57,17 @@ describe("PSP-SYL/F1 bounded worksheet Media authority",()=>{
     expect(listed.every(item=>!Object.hasOwn(item,"objectKey")&&!Object.hasOwn(item,"bucket"))).toBe(true);
   });
 
+  it("binds selectable worksheet provenance to exact Path context and replay identity",async()=>{
+    const service=new SyllabusWorksheetMediaService(db,ingestStorage,readStorage,bucket,()=>new Date(at)),pathA=createCanonicalId<"path_program">(),pathB=createCanonicalId<"path_program">(),key=`path-media-${createCanonicalId()}`;
+    const a=await service.ingest(createRequestContext("development"),actor,{fileName:"path-a.png",mimeType:"image/png",bytes:new Uint8Array([1,2,3]).buffer,idempotencyKey:key,pathProgramId:pathA});
+    const b=await service.ingest(createRequestContext("development"),actor,{fileName:"path-b.png",mimeType:"image/png",bytes:new Uint8Array([4,5,6]).buffer,idempotencyKey:`${key}-b`,pathProgramId:pathB});
+    expect(a.pathProgramId).toBe(pathA);expect(b.pathProgramId).toBe(pathB);
+    const scoped=await service.listSelectable(100,pathA);expect(scoped.some(item=>item.mediaAssetId===a.mediaAssetId)).toBe(true);expect(scoped.some(item=>item.mediaAssetId===b.mediaAssetId)).toBe(false);
+    expect((await service.preview(a.mediaAssetId,pathA)).pathProgramId).toBe(pathA);
+    await expect(service.preview(b.mediaAssetId,pathA)).rejects.toMatchObject({code:"SYLLABUS_PUBLISH_INVALID",httpStatus:400});
+    await expect(service.ingest(createRequestContext("development"),actor,{fileName:"path-a.png",mimeType:"image/png",bytes:new Uint8Array([1,2,3]).buffer,idempotencyKey:key,pathProgramId:pathB})).rejects.toMatchObject({code:"PLATFORM_CONFLICT",httpStatus:409});
+  });
+
   it("excludes Practice-owned media from syllabus list and preview even in the same protected bucket",async()=>{
     const service=new SyllabusWorksheetMediaService(db,ingestStorage,readStorage,bucket,()=>new Date(at)),practice=await seed("image/png","PROTECTED_MEMBER",bucket,"ready"),path=createCanonicalId<"path_program">();
     await db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,"ACTIVE",?,?,1)`).bind(path,`practice-${path.slice(-6)}`,"Practice Path",at,at).run();

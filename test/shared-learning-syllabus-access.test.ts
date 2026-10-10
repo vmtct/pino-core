@@ -30,14 +30,35 @@ describe("shared Learning Syllabus authorization",()=>{
 
   it("accepts the bounded BO POST draft-save facade without widening publish authority",async()=>{const principal=await principalWith(["team.bo.access"],"GLOBAL",null,["catalog.learning.manage"],"PATH",pathA);const created=await create(principal,"HOUSE_PATH",pathA,"post-draft");const id=(created!.body.data as {syllabus:{id:string}}).syllabus.id;const saved=await dispatchLearningSyllabusTransport(env,ctx(),access,principal,{method:"POST",path:`learning/syllabi/${id}/draft`,body:{expectedRevision:1,title:"Edited through BO"}});expect(saved?.status).toBe(200);expect(saved?.body.data).toMatchObject({title:"Edited through BO",revision:2,state:"DRAFT"});});
 
-  it("keeps the bounded worksheet Media library behind GLOBAL catalog authority",async()=>{
-    const scoped=await principalWith(["team.bo.access"],"GLOBAL",null,["catalog.learning.view","catalog.learning.manage"],"PATH",pathA);
+  it("supports exact PATH-scoped worksheet Media while preserving explicit GLOBAL fallback",async()=>{
+    const scoped=await principalWith(["team.bo.access"],"GLOBAL",null,["catalog.learning.view","catalog.learning.manage"],"PATH",pathA),key=`syllabus-media-path-${++seq}`;
     await expect(dispatchLearningSyllabusTransport(env,ctx(),access,scoped,{method:"GET",path:"learning/syllabi/media"})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
-    const manager=await principalWith(["team.bo.access"],"GLOBAL",null,["catalog.learning.view","catalog.learning.manage"],"GLOBAL",null),key=`syllabus-media-${++seq}`;
-    const uploaded=await dispatchLearningSyllabusTransport(env,ctx(),access,manager,{method:"POST",path:"learning/syllabi/media",idempotencyKey:key,body:{fileName:"worksheet.pdf",mimeType:"application/pdf",bytes:new Uint8Array([37,80,68,70]).buffer}});
-    expect(uploaded?.status).toBe(201);const item=uploaded!.body.data as {mediaAssetId:string;mimeType:string};expect(item.mimeType).toBe("application/pdf");expect(item).not.toHaveProperty("objectKey");expect(item).not.toHaveProperty("bucket");
-    const listed=await dispatchLearningSyllabusTransport(env,ctx(),access,manager,{method:"GET",path:"learning/syllabi/media"});const rows=listed!.body.data as Array<{mediaAssetId:string}>;expect(rows.some(row=>row.mediaAssetId===item.mediaAssetId)).toBe(true);expect(rows.every(row=>!Object.hasOwn(row,"objectKey")&&!Object.hasOwn(row,"bucket"))).toBe(true);
-    const preview=await dispatchLearningSyllabusTransport(env,ctx(),access,manager,{method:"GET",path:`learning/syllabi/media/${item.mediaAssetId}/preview`});expect(preview?.status).toBe(200);expect(preview?.body.data).toMatchObject({mediaAssetId:item.mediaAssetId,mimeType:"application/pdf"});expect(Array.from(new Uint8Array((preview!.body.data as {bytes:ArrayBuffer}).bytes))).toEqual([37,80,68,70]);
+    const uploaded=await dispatchLearningSyllabusTransport(env,ctx(),access,scoped,{method:"POST",path:"learning/syllabi/media",idempotencyKey:key,body:{pathProgramId:pathA,fileName:"worksheet.pdf",mimeType:"application/pdf",bytes:new Uint8Array([37,80,68,70]).buffer}});
+    expect(uploaded?.status).toBe(201);const item=uploaded!.body.data as {mediaAssetId:string;mimeType:string;pathProgramId:string};expect(item).toMatchObject({mimeType:"application/pdf",pathProgramId:pathA});expect(item).not.toHaveProperty("objectKey");expect(item).not.toHaveProperty("bucket");
+    const listed=await dispatchLearningSyllabusTransport(env,ctx(),access,scoped,{method:"GET",path:`learning/syllabi/media?pathProgramId=${pathA}`});const rows=listed!.body.data as Array<{mediaAssetId:string;pathProgramId:string|null}>;expect(rows.some(row=>row.mediaAssetId===item.mediaAssetId&&row.pathProgramId===pathA)).toBe(true);
+    const preview=await dispatchLearningSyllabusTransport(env,ctx(),access,scoped,{method:"GET",path:`learning/syllabi/media/${item.mediaAssetId}/preview?pathProgramId=${pathA}`});expect(preview?.status).toBe(200);expect(preview?.body.data).toMatchObject({mediaAssetId:item.mediaAssetId,mimeType:"application/pdf",pathProgramId:pathA});
+    await expect(dispatchLearningSyllabusTransport(env,ctx(),access,scoped,{method:"GET",path:`learning/syllabi/media?pathProgramId=${pathB}`})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
+    await expect(dispatchLearningSyllabusTransport(env,ctx(),access,scoped,{method:"GET",path:`learning/syllabi/media/${item.mediaAssetId}/preview?pathProgramId=${pathB}`})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
+
+    const global=await principalWith(["team.bo.access"],"GLOBAL",null,["catalog.learning.view","catalog.learning.manage"],"GLOBAL",null);
+    const globalList=await dispatchLearningSyllabusTransport(env,ctx(),access,global,{method:"GET",path:"learning/syllabi/media"});expect(globalList?.status).toBe(200);
+    const globalPreview=await dispatchLearningSyllabusTransport(env,ctx(),access,global,{method:"GET",path:`learning/syllabi/media/${item.mediaAssetId}/preview`});expect(globalPreview?.status).toBe(200);
+  });
+
+  it("preserves an already-attached legacy GLOBAL worksheet on a PATH-scoped text-only edit",async()=>{
+    const global=await principalWith(["team.bo.access"],"GLOBAL",null,["catalog.learning.manage"],"GLOBAL",null),scoped=await principalWith(["team.bo.access"],"GLOBAL",null,["catalog.learning.manage"],"PATH",artPath);
+    const created=await create(global,"HOUSE_PATH",artPath,`legacy-media-${++seq}`),versionId=(created!.body.data as {currentDraft:{id:string}}).currentDraft.id;
+    const uploaded=await dispatchLearningSyllabusTransport(env,ctx(),access,global,{method:"POST",path:"learning/syllabi/media",idempotencyKey:`legacy-media-upload-${++seq}`,body:{fileName:"legacy.pdf",mimeType:"application/pdf",bytes:new Uint8Array([37,80,68,70]).buffer}}),mediaId=(uploaded!.body.data as {mediaAssetId:string}).mediaAssetId;
+    const initial=await dispatchLearningSyllabusTransport(env,ctx(),access,global,{method:"POST",path:`learning/syllabi/versions/${versionId}/artchitect-profile`,idempotencyKey:`legacy-profile-${++seq}`,body:{richContent:{type:"doc",content:[{type:"paragraph",content:[{type:"text",text:"Legacy"}]}]},worksheetMediaIds:[mediaId],toolTags:["Brush"],expectedRevision:null}});expect(initial?.status).toBe(200);
+    const edited=await dispatchLearningSyllabusTransport(env,ctx(),access,scoped,{method:"POST",path:`learning/syllabi/versions/${versionId}/artchitect-profile`,idempotencyKey:`legacy-edit-${++seq}`,body:{richContent:{type:"doc",content:[{type:"paragraph",content:[{type:"text",text:"Legacy edited"}]}]},worksheetMediaIds:[mediaId],toolTags:["Brush"],expectedRevision:1}});
+    expect(edited?.status).toBe(200);expect(edited?.body.data).toMatchObject({worksheetMediaIds:[mediaId],revision:2});
+  });
+
+  it("blocks direct cross-Path worksheet UUID attachment even when the actor can author the target Syllabus",async()=>{
+    const pathBManager=await principalWith(["team.bo.access"],"GLOBAL",null,["catalog.learning.manage"],"PATH",pathB),artManager=await principalWith(["team.bo.access"],"GLOBAL",null,["catalog.learning.manage"],"PATH",artPath);
+    const uploaded=await dispatchLearningSyllabusTransport(env,ctx(),access,pathBManager,{method:"POST",path:"learning/syllabi/media",idempotencyKey:`cross-media-${++seq}`,body:{pathProgramId:pathB,fileName:"cross.png",mimeType:"image/png",bytes:new Uint8Array([1,2,3]).buffer}}),mediaId=(uploaded!.body.data as {mediaAssetId:string}).mediaAssetId;
+    const created=await create(artManager,"HOUSE_PATH",artPath,`cross-owner-${++seq}`),versionId=(created!.body.data as {currentDraft:{id:string}}).currentDraft.id;
+    await expect(dispatchLearningSyllabusTransport(env,ctx(),access,artManager,{method:"POST",path:`learning/syllabi/versions/${versionId}/artchitect-profile`,idempotencyKey:`cross-profile-${++seq}`,body:{richContent:{type:"doc",content:[{type:"paragraph",content:[{type:"text",text:"Cross path attempt"}]}]},worksheetMediaIds:[mediaId],toolTags:["Brush"],expectedRevision:null}})).rejects.toMatchObject({code:"SYLLABUS_PUBLISH_INVALID",httpStatus:400});
   });
 
   it("runs the ArtChitect BO authoring flow from canonical upload through exact profile publish",async()=>{

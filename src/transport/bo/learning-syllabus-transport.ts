@@ -24,10 +24,16 @@ type Permission="catalog.learning.view"|"catalog.learning.manage"|"catalog.learn
 export async function dispatchLearningSyllabusTransport(env:Env,context:RequestContext,access:AccessService,principal:AccessPrincipal,request:BoAccessRequest):Promise<Result|null>{
   const parsed=parsePath(request.path);if(!parsed.path.startsWith("learning/syllabi"))return null;
   const method=request.method.toUpperCase(),body=objectBody(request.body),practice=new PianoPracticeService(env.DB,()=>new Date(),undefined,undefined,new PracticePublicationCertificateService(env.PRACTICE_PUBLICATION_HMAC_KEY_V1)),media=new MediaAssetService(env.DB),artProfile=new ArtSyllabusProfileService(env.DB,media),pianoProfile=new PianoSyllabusProfileService(env.DB,practice),littlePinerProfile=new LittlePinerSyllabusProfileService(env.DB,media,practice),service=new LearningSyllabusService(env.DB,()=>new Date(),{ARTCHITECT:artProfile,PIANOHOUSE:pianoProfile,LITTLE_PINER:littlePinerProfile}),worksheetMedia=new SyllabusWorksheetMediaService(env.DB,env.MEMBER_MEDIA?new R2ProtectedMemberMediaIngestStorage(env.MEMBER_MEDIA):null,env.MEMBER_MEDIA?new R2ProtectedMemberMediaStorage(env.MEMBER_MEDIA):null,env.MEMBER_MEDIA_BUCKET_IDENTITY?.trim()||null);
-  if(parsed.path==="learning/syllabi/media"&&method==="GET"){await authorize(access,principal,"catalog.learning.view",{});return ok(await worksheetMedia.listSelectable());}
-  if(parsed.path==="learning/syllabi/media"&&method==="POST"){await authorize(access,principal,"catalog.learning.manage",{});return created(await worksheetMedia.ingest(context,principal.userId,{fileName:string(body.fileName),mimeType:string(body.mimeType),bytes:arrayBuffer(body.bytes),idempotencyKey:string(request.idempotencyKey)}));}
+  if(parsed.path==="learning/syllabi/media"&&method==="GET"){
+    const pathId=optionalPathContext(parsed.query.get("pathProgramId"));await authorizeMediaPath(service,access,principal,"catalog.learning.view",pathId);return ok(await worksheetMedia.listSelectable(100,pathId));
+  }
+  if(parsed.path==="learning/syllabi/media"&&method==="POST"){
+    const pathId=optionalPathContext(body.pathProgramId);await authorizeMediaPath(service,access,principal,"catalog.learning.manage",pathId);return created(await worksheetMedia.ingest(context,principal.userId,{fileName:string(body.fileName),mimeType:string(body.mimeType),bytes:arrayBuffer(body.bytes),idempotencyKey:string(request.idempotencyKey),pathProgramId:pathId}));
+  }
   const mediaPreview=/^learning\/syllabi\/media\/([0-9a-f-]{36})\/preview$/.exec(parsed.path);
-  if(mediaPreview&&method==="GET"){await authorize(access,principal,"catalog.learning.view",{});return ok(await worksheetMedia.preview(canonicalId<"media_asset">(mediaPreview[1]!)));}
+  if(mediaPreview&&method==="GET"){
+    const pathId=optionalPathContext(parsed.query.get("pathProgramId"));await authorizeMediaPath(service,access,principal,"catalog.learning.view",pathId);return ok(await worksheetMedia.preview(canonicalId<"media_asset">(mediaPreview[1]!),pathId));
+  }
   if(parsed.path==="learning/syllabi"&&method==="GET"){
     const owner=optionalOwner(parsed.query);await authorize(access,principal,"catalog.learning.view",owner?resource(owner):{});return ok(await service.list(owner??undefined));
   }
@@ -46,11 +52,23 @@ export async function dispatchLearningSyllabusTransport(env:Env,context:RequestC
     if(method==="GET"){await authorize(access,principal,"catalog.learning.view",ownerResource);return ok(await adapter.get(versionId));}
     if(method==="PUT"||method==="POST"){
       await authorize(access,principal,"catalog.learning.manage",ownerResource);
+      if(kind==="ARTCHITECT"){
+        const worksheetMediaIds=idArray<"media_asset">(body.worksheetMediaIds),current=await artProfile.get(versionId);
+        await assertWorksheetMediaOwnerScope(worksheetMedia,access,principal,profileContext.syllabus.owner,worksheetMediaIds,current?.worksheetMediaIds??[]);
+        if(profileContext.attachment===null)await service.createProfileAttachment(versionId,{actorUserId:principal.userId,profileKind:kind});
+        else if(profileContext.attachment.profileKind!==kind)invalid(`Profile kind does not match ${kind}`);
+        return ok(await artProfile.save(versionId,{richContent:body.richContent,worksheetMediaIds,toolTags:stringArray(body.toolTags),expectedRevision:nullableRevision(body.expectedRevision)}));
+      }
+      if(kind==="PIANOHOUSE"){
+        if(profileContext.attachment===null)await service.createProfileAttachment(versionId,{actorUserId:principal.userId,profileKind:kind});
+        else if(profileContext.attachment.profileKind!==kind)invalid(`Profile kind does not match ${kind}`);
+        return ok(await pianoProfile.save(versionId,{practiceResourceId:canonicalId<"practice_resource">(string(body.practiceResourceId)),practiceResourceVersionId:canonicalId<"practice_resource_version">(string(body.practiceResourceVersionId)),practicePageId:canonicalId<"practice_page">(string(body.practicePageId)),expectedRevision:nullableRevision(body.expectedRevision)}));
+      }
+      const worksheetMediaIds=idArray<"media_asset">(body.worksheetMediaIds),current=await littlePinerProfile.get(versionId);
+      await assertWorksheetMediaOwnerScope(worksheetMedia,access,principal,profileContext.syllabus.owner,worksheetMediaIds,current?.worksheetMediaIds??[]);
       if(profileContext.attachment===null)await service.createProfileAttachment(versionId,{actorUserId:principal.userId,profileKind:kind});
       else if(profileContext.attachment.profileKind!==kind)invalid(`Profile kind does not match ${kind}`);
-      if(kind==="ARTCHITECT")return ok(await artProfile.save(versionId,{richContent:body.richContent,worksheetMediaIds:idArray<"media_asset">(body.worksheetMediaIds),toolTags:stringArray(body.toolTags),expectedRevision:nullableRevision(body.expectedRevision)}));
-      if(kind==="PIANOHOUSE")return ok(await pianoProfile.save(versionId,{practiceResourceId:canonicalId<"practice_resource">(string(body.practiceResourceId)),practiceResourceVersionId:canonicalId<"practice_resource_version">(string(body.practiceResourceVersionId)),practicePageId:canonicalId<"practice_page">(string(body.practicePageId)),expectedRevision:nullableRevision(body.expectedRevision)}));
-      return ok(await littlePinerProfile.save(versionId,{richContent:body.richContent,worksheetMediaIds:idArray<"media_asset">(body.worksheetMediaIds),toolTags:stringArray(body.toolTags),practiceResourceId:canonicalId<"practice_resource">(string(body.practiceResourceId)),practiceResourceVersionId:canonicalId<"practice_resource_version">(string(body.practiceResourceVersionId)),practicePageId:canonicalId<"practice_page">(string(body.practicePageId)),expectedRevision:nullableRevision(body.expectedRevision)}));
+      return ok(await littlePinerProfile.save(versionId,{richContent:body.richContent,worksheetMediaIds,toolTags:stringArray(body.toolTags),practiceResourceId:canonicalId<"practice_resource">(string(body.practiceResourceId)),practiceResourceVersionId:canonicalId<"practice_resource_version">(string(body.practiceResourceVersionId)),practicePageId:canonicalId<"practice_page">(string(body.practicePageId)),expectedRevision:nullableRevision(body.expectedRevision)}));
     }
   }
   const command=/^learning\/syllabi\/([0-9a-f-]{36})\/(draft|publish|next-draft|archive)$/.exec(parsed.path);
@@ -64,6 +82,13 @@ export async function dispatchLearningSyllabusTransport(env:Env,context:RequestC
   return null;
 }
 async function authorize(access:AccessService,principal:AccessPrincipal,permission:Permission,resourceContext:AccessResourceContext){await access.authorizeSurface(principal,"BO",resourceContext);await access.authorize(principal,permission,resourceContext);}
+async function authorizeMediaPath(service:LearningSyllabusService,access:AccessService,principal:AccessPrincipal,permission:Permission,pathId:CanonicalId<"path_program">|null){
+  if(pathId===null){await authorize(access,principal,permission,{});return;}
+  const catalog=await service.ownerCatalog();if(!catalog.housePaths.some(path=>path.id===pathId))invalid("Syllabus media Path is not an active HOUSE_PATH owner");
+  await authorize(access,principal,permission,{pathId});
+}
+async function assertWorksheetMediaOwnerScope(media:SyllabusWorksheetMediaService,access:AccessService,principal:AccessPrincipal,owner:LearningSyllabusOwner,mediaAssetIds:readonly CanonicalId<"media_asset">[],existingMediaAssetIds:readonly CanonicalId<"media_asset">[]=[]){if(owner.type==='HOUSE_PATH'&&!await permitted(access,principal,"catalog.learning.manage",{})){const existing=new Set(existingMediaAssetIds),introduced=mediaAssetIds.filter(id=>!existing.has(id));await media.assertPathOwnership(introduced,owner.id);}}
+function optionalPathContext(value:unknown):CanonicalId<"path_program">|null{return value===undefined||value===null||value===""?null:canonicalId<"path_program">(string(value));}
 async function permitted(access:AccessService,principal:AccessPrincipal,permission:Permission,resourceContext:AccessResourceContext){try{await access.authorize(principal,permission,resourceContext);return true;}catch(error){if(error instanceof DomainError&&(error.code===ErrorCode.AccessPermissionDenied||error.code===ErrorCode.AccessSurfaceDenied))return false;throw error;}}
 function resource(owner:LearningSyllabusOwner):AccessResourceContext{return owner.type==='HOUSE_PATH'?{pathId:owner.id}:{};}
 function ownerFromBody(body:Record<string,unknown>):LearningSyllabusOwner{const type=string(body.ownerType);if(type==='HOUSE_PATH')return{type,id:canonicalId<"path_program">(string(body.ownerId))};if(type==='TOPPI_PROGRAM')return{type,id:canonicalId<"toppi_program">(string(body.ownerId))};if(type==='HOUSE_CURRICULUM')return{type,id:canonicalId<"learning_curriculum_owner">(string(body.ownerId))};invalid("ownerType");}
