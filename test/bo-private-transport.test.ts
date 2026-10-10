@@ -163,14 +163,14 @@ describe("private BO entitlement transport", () => {
     expect(response.body).toMatchObject({ error: { code: "PLATFORM_NOT_FOUND" } });
   });
 
-  it("makes retired BO learner reads explicitly unavailable after authorization", async () => {
-    const user = await provisionUser("bo-a0-boundary", "active", ["team.bo.access", "bo.operations.view"]);
+  it("requires explicit bounded authority for BO Session discovery", async () => {
+    const user = await provisionUser("bo-session-discovery-denied", "active", ["team.bo.access", "bo.operations.view"]);
 
     const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "sessions" }, user.principal);
 
-    expect(response.status).toBe(503);
+    expect(response.status).toBe(403);
     expect(response.body).toMatchObject({
-      error: { code: "LEARNER_DELIVERY_REBASE_IN_PROGRESS" },
+      error: { code: "ACCESS_PERMISSION_DENIED" },
     });
   });
 });

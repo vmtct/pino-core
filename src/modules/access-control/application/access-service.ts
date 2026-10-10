@@ -133,6 +133,20 @@ export class AccessService {
     }
   }
 
+  async evaluateAnyFeatureResources(
+    principal: AccessPrincipal,
+    surface: TeamSurface,
+    permissionKeys: readonly string[],
+    resources: readonly AccessResourceContext[],
+    staffMemberProof: StaffMemberAccessProof | null = null,
+    at = new Date().toISOString(),
+  ): Promise<boolean[]> {
+    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    return resources.map((resource) =>
+      evaluateSurfaceEntitlement(principal, surface, resource, grants, staffMemberProof).allowed
+      && permissionKeys.some((permissionKey) => evaluateFeatureAuthorization(principal, permissionKey, resource, grants).allowed),
+    );
+  }
   async authorizeSelfProfileMutation(
     principal: AccessPrincipal,
     targetStaffMemberId: CanonicalId<"staff_member">,

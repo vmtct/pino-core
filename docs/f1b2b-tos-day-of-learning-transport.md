@@ -15,7 +15,7 @@
 | TOS | `GET sessions/day` | `session.roster.view` | bounded materialized Session discovery for Center/local date |
 | TOS | `GET sessions/:sessionId/learning-options` | `session.evidence.submit` | Path-bounded non-archived Syllabus options |
 | TOS | `GET sessions/:sessionId/learning-owner` | `session.evidence.submit` | readiness-only `SessionLearningOwnerService.get` |
-| BO | `GET sessions` | `session.learning_owner.manage` | bounded `SCHEDULED` Session discovery; each row is filtered by stored Center/Path/Running Class scope |
+| BO | `GET sessions` | `session.roster.view` / `session.learning_owner.manage` / `billing.manage` | bounded `SCHEDULED` Session discovery for roster, Learning Owner, and Specialty allocation consumers; permission and stored Center/Path/Running Class scope are enforced per row before the 100-row response limit |
 | BO | `GET sessions/:sessionId/learning-owner` | `session.learning_owner.manage` | management projection from `SessionLearningOwnerService.get` |
 | BO | `POST sessions/:sessionId/learning-owner` | `session.learning_owner.manage` | `SessionLearningOwnerService.assign` with optimistic version, reasoned handoff, audit, and replay |
 | TOS | `GET/POST students/:studentId/visits/open` | `student.arrival.manage` | `StudentVisitService.getOpen/checkInStudent` |
