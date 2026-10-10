@@ -57,6 +57,9 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
       families:[{id:family.id}],modules:[{id:module.id}],offers:[{id:offer.id}],
     });
 
+    const purchase=await foundation.purchase(context(),purchaseInput("archive-boundary",offer.id,null));
+    const claimSession=await session("2026-11-06");
+
     await paths.update(context(),path.id,{code:path.code,displayName:path.displayName,status:"ARCHIVED",expectedVersion:path.version});
 
     expect(await specialties.getFamily(family.id)).toMatchObject({status:"ACTIVE"});
@@ -65,11 +68,31 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     const globalCatalog=await foundation.catalog();
     expect(globalCatalog.families.some(item=>item.id===family.id)).toBe(false);
     expect(globalCatalog.modules.some(item=>item.id===module.id)).toBe(false);
+    await expect(specialties.createFamily(context(),{pathProgramId:path.id,code:"after-archive-family",displayName:"Blocked"}))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
+    await expect(specialties.createModule(context(),{familyId:family.id,code:"after-archive-module",displayName:"Blocked",level:2}))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
+    await expect(specialties.updateFamily(context(),family.id,{code:family.code,displayName:family.displayName,sortOrder:family.sortOrder,status:"ACTIVE",expectedVersion:family.version}))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
+    await expect(specialties.updateModule(context(),module.id,{familyId:family.id,code:module.code,displayName:module.displayName,level:module.level,sortOrder:module.sortOrder,status:"ACTIVE",expectedVersion:module.version}))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
+    await expect(specialties.setPrerequisites(context(),module.id,[]))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
     await expect(foundation.createOffer(context(),{
       specialtyModuleId:module.id,offerCode:"after-archive",offerMode:"STANDALONE",
       listPriceMinor:100000,currency:"VND",nominalUnits:1,createdByUserId:actor,
     })).rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.updateOffer(context(),offer.id,{
+      listPriceMinor:100000,currency:"VND",nominalUnits:1,enabled:true,expectedVersion:offer.version,updatedByUserId:actor,
+    })).rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.createRewardDefinition(context(),{
+      specialtyModuleId:module.id,rewardCode:"after-archive-reward",rewardKind:"PHYSICAL",displayName:"Blocked",createdByUserId:actor,
+    })).rejects.toThrow("Specialty Module is not active");
     await expect(foundation.evaluatePurchase({studentProfileId:student,offerId:offer.id,centerId:center,effectiveAt:now}))
+      .rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.claim(context(),purchase.allocation.id,claimInput("archive-boundary",claimSession)))
+      .rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.complete(context(),purchase.allocation.id,completionInput("archive-boundary")))
       .rejects.toThrow("Specialty Module is not active");
   });
 
