@@ -68,6 +68,17 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     const globalCatalog=await foundation.catalog();
     expect(globalCatalog.families.some(item=>item.id===family.id)).toBe(false);
     expect(globalCatalog.modules.some(item=>item.id===module.id)).toBe(false);
+
+    // Model a stale preflight: prepare a descendant write before observing the archive,
+    // then execute it only after the Path has become ARCHIVED. The DB trigger is the
+    // commit-time fence, and a failure must roll back sibling statements in the batch.
+    const staleFamilyId=createCanonicalId<"specialty_family">();
+    const rollbackRelicId=createCanonicalId<"pinoria_relic">();
+    await expect(db.batch([
+      db.prepare("INSERT INTO pinoria_relics(id,relic_key,display_name,metadata_json,status,created_at,updated_at,version) VALUES(?,?,?,'{}','ACTIVE',?,?,1)").bind(rollbackRelicId,"archive-race-rollback","Rollback marker",now,now),
+      db.prepare("INSERT INTO specialty_families(id,path_program_id,code,display_name,sort_order,status,created_at,updated_at,version) VALUES(?,?,?,?,0,'ACTIVE',?,?,1)").bind(staleFamilyId,path.id,"archive-race-family","Blocked stale write",now,now),
+    ])).rejects.toThrow("SPECIALTY_PATH_ARCHIVED");
+    expect(await db.prepare("SELECT id FROM pinoria_relics WHERE id=?").bind(rollbackRelicId).first()).toBeNull();
     await expect(specialties.createFamily(context(),{pathProgramId:path.id,code:"after-archive-family",displayName:"Blocked"}))
       .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
     await expect(specialties.createModule(context(),{familyId:family.id,code:"after-archive-module",displayName:"Blocked",level:2}))
