@@ -24,7 +24,7 @@ From current `pino-team-os` main, implement a reusable BO data-surface primitive
 
 - typed column definitions and neutral common cell helpers;
 - dense semantic table/grid shell matching the approved PAP-404 language;
-- shared toolbar contracts for search, filter, sort and columns affordances;
+- shared toolbar contracts for search, filter and sort plus an optional caller-supplied Columns action slot; the primitive renders the Columns control only when a callback is supplied and does not implement column visibility, reorder or resize behavior;
 - deterministic URL-backed search/filter/sort/page state with race-safe optimistic interaction and router reconciliation;
 - explicit bounded server-capable pagination contracts;
 - sticky header and optional sticky identity column;
@@ -112,7 +112,7 @@ Use shared human-readable loading/empty/error/permission states. Do not surface 
 - rapid controlled search interaction cannot lose characters while router navigation is pending;
 - settled external navigation reconciles optimistic state;
 - sticky header/identity-column behavior is covered;
-- keyboard-focusable row open and named toolbar controls are covered;
+- keyboard-focusable row open and each supplied named toolbar control are covered;
 - loading/empty/error/permission states render shared semantics;
 - approved desktop visual baseline is covered;
 - typecheck, lint and production build pass with no new PAP-383 warnings/errors.

@@ -29,7 +29,7 @@ This increment copies an interaction grammar, not a third-party visual system. I
 Eligible BO collection/read surfaces may compose a shared presentation primitive with:
 
 - dense semantic table/grid rendering with typed column definitions;
-- search, active filter chips, filter affordance, sort affordance and column affordance in one shared toolbar;
+- search, active filter chips, filter affordance, sort affordance and an optional caller-supplied Columns action slot in one shared toolbar; the shared primitive renders that control only when a callback is supplied and owns no column-visibility, reorder or resize state;
 - deterministic URL-backed search/filter/sort/page state so refresh and deep links preserve the current view;
 - explicit server-capable pagination with bounded page size, result range and previous/next controls;
 - sticky header and optional sticky identity column;
