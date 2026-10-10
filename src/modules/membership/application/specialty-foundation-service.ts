@@ -18,7 +18,7 @@ interface OfferRow{
   id:string;specialty_module_id:string;offer_code:string;offer_mode:string;list_price_minor:number;
   currency:string;nominal_units:number;enabled:number;metadata_json:string;created_at:string;updated_at:string;version:number;
 }
-interface ModuleRow{id:string;family_id:string;path_program_id:string;display_name:string;level:number;status:string}
+interface ModuleRow{id:string;family_id:string;path_program_id:string;display_name:string;level:number;status:string;path_status:string}
 interface RelicRow{id:string;relic_key:string;display_name:string;metadata_json:string;status:string;created_at:string;updated_at:string;version:number}
 interface RewardRow{id:string;specialty_module_id:string;reward_code:string;reward_kind:"PHYSICAL"|"PINORIA_RELIC";display_name:string;pinoria_relic_id:string|null;metadata_json:string;status:string;created_at:string;updated_at:string;version:number}
 interface AllocationRow{id:string;specialty_purchase_id:string;student_profile_id:string;specialty_module_id:string;source_subscription_id:string|null;allocated_units:number;created_at:string}
@@ -71,10 +71,10 @@ export class SpecialtyFoundationService{
   }
 
   async catalog(pathProgramId?:CanonicalId<"path_program">){
-    const filter=pathProgramId?" WHERE f.path_program_id=?":"";
+    const filter=pathProgramId?" WHERE p.status='ACTIVE' AND f.path_program_id=?":" WHERE p.status='ACTIVE'";
     const params=pathProgramId?[pathProgramId]:[];
-    const families=await this.db.prepare("SELECT f.* FROM specialty_families f"+filter+" ORDER BY f.path_program_id,f.sort_order,f.code").bind(...params).all();
-    const modules=await this.db.prepare("SELECT m.*,f.path_program_id FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id"+filter+" ORDER BY f.path_program_id,m.level,m.sort_order,m.code").bind(...params).all();
+    const families=await this.db.prepare("SELECT f.* FROM specialty_families f JOIN path_programs p ON p.id=f.path_program_id"+filter+" ORDER BY f.path_program_id,f.sort_order,f.code").bind(...params).all();
+    const modules=await this.db.prepare("SELECT m.*,f.path_program_id FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id"+filter+" ORDER BY f.path_program_id,m.level,m.sort_order,m.code").bind(...params).all();
     const moduleIds=(modules.results as Array<{id:string}>).map(row=>row.id);
     const offers=moduleIds.length?await this.db.prepare("SELECT * FROM specialty_offers WHERE specialty_module_id IN ("+moduleIds.map(()=>"?").join(",")+") ORDER BY specialty_module_id,offer_code").bind(...moduleIds).all<OfferRow>():{results:[]};
     const rewards=moduleIds.length?await this.db.prepare("SELECT * FROM specialty_reward_definitions WHERE specialty_module_id IN ("+moduleIds.map(()=>"?").join(",")+") ORDER BY specialty_module_id,reward_code").bind(...moduleIds).all<RewardRow>():{results:[]};
@@ -244,8 +244,8 @@ export class SpecialtyFoundationService{
     return{completion:mapCompletion(completion),allocation:mapAllocation(allocation),physicalRewards:physical.results.map(mapPhysical),pinoriaRelics:relics.results};
   }
   private async requireOffer(id:SpecialtyOfferId){const row=await this.db.prepare("SELECT * FROM specialty_offers WHERE id=?").bind(id).first<OfferRow>();if(!row)notFound("Specialty Offer");return mapOffer(row);}
-  private async requireModule(id:CanonicalId<"specialty_module">){const row=await this.db.prepare("SELECT m.*,f.path_program_id FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id WHERE m.id=?").bind(id).first<ModuleRow>();if(!row)notFound("Specialty Module");return row;}
-  private async requireActiveModule(id:CanonicalId<"specialty_module">){const row=await this.requireModule(id);if(row.status!=="ACTIVE")conflict("Specialty Module is not active");return row;}
+  private async requireModule(id:CanonicalId<"specialty_module">){const row=await this.db.prepare("SELECT m.*,f.path_program_id,p.status path_status FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id WHERE m.id=?").bind(id).first<ModuleRow>();if(!row)notFound("Specialty Module");return row;}
+  private async requireActiveModule(id:CanonicalId<"specialty_module">){const row=await this.requireModule(id);if(row.status!=="ACTIVE"||row.path_status!=="ACTIVE")conflict("Specialty Module is not active");return row;}
   private async requireRelic(id:PinoriaRelicId){const row=await this.db.prepare("SELECT * FROM pinoria_relics WHERE id=?").bind(id).first<RelicRow>();if(!row)notFound("Pinoria Relic");return mapRelic(row);}
   private async requireActiveRelic(id:PinoriaRelicId){const row=await this.requireRelic(id);if(row.status!=="ACTIVE")conflict("Pinoria Relic is not active");return row;}
   private async requireReward(id:SpecialtyRewardDefinitionId){const row=await this.db.prepare("SELECT * FROM specialty_reward_definitions WHERE id=?").bind(id).first<RewardRow>();if(!row)notFound("Specialty Reward Definition");return mapReward(row);}

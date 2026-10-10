@@ -45,6 +45,34 @@ beforeAll(async()=>{  const at="2026-01-01T00:00:00.000Z";
 });
 
 describe("Specialty Foundation V1 catalog and permissive policy",()=>{
+  it("makes an archived Path an effective terminal boundary for Specialty catalog and operations",async()=>{
+    const path=await paths.create(context(),{code:"specialty-archive-boundary",displayName:"Specialty Archive Boundary"});
+    const family=await specialties.createFamily(context(),{pathProgramId:path.id,code:"archive-family",displayName:"Archive Family"});
+    const module=await specialties.createModule(context(),{familyId:family.id,code:"archive-module",displayName:"Archive Module",level:1});
+    const offer=await foundation.createOffer(context(),{
+      specialtyModuleId:module.id,offerCode:"archive-offer",offerMode:"STANDALONE",
+      listPriceMinor:100000,currency:"VND",nominalUnits:1,createdByUserId:actor,
+    });
+    expect(await foundation.catalog(path.id)).toMatchObject({
+      families:[{id:family.id}],modules:[{id:module.id}],offers:[{id:offer.id}],
+    });
+
+    await paths.update(context(),path.id,{code:path.code,displayName:path.displayName,status:"ARCHIVED",expectedVersion:path.version});
+
+    expect(await specialties.getFamily(family.id)).toMatchObject({status:"ACTIVE"});
+    expect(await specialties.getModule(module.id)).toMatchObject({status:"ACTIVE"});
+    expect(await foundation.catalog(path.id)).toMatchObject({families:[],modules:[],offers:[],rewards:[]});
+    const globalCatalog=await foundation.catalog();
+    expect(globalCatalog.families.some(item=>item.id===family.id)).toBe(false);
+    expect(globalCatalog.modules.some(item=>item.id===module.id)).toBe(false);
+    await expect(foundation.createOffer(context(),{
+      specialtyModuleId:module.id,offerCode:"after-archive",offerMode:"STANDALONE",
+      listPriceMinor:100000,currency:"VND",nominalUnits:1,createdByUserId:actor,
+    })).rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.evaluatePurchase({studentProfileId:student,offerId:offer.id,centerId:center,effectiveAt:now}))
+      .rejects.toThrow("Specialty Module is not active");
+  });
+
   it("SPF-001/002 keeps offer economics configurable and defaults to permissive purchase",async()=>{
     const offer=await foundation.createOffer(context(),{
       specialtyModuleId:moduleId,offerCode:"upgrade-8",offerMode:"UPGRADE",
