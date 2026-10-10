@@ -50,13 +50,14 @@ jobs:
           jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref=="main" and .merge_commit_sha==$sha)] | length>=1' <<<"$prs" >/dev/null || reject "Current main is not a merged PR."
           ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" || reject "Cannot read exact-main CI."
           latest="$(jq -c --arg sha "$core_sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at // .created_at // "")|last // empty' <<<"$ci")"
-          jq -e --arg sha "$core_sha" '.head_sha==$sha and .status=="completed" and .conclusion=="success"' <<<"$latest" >/dev/null || reject "Newest exact-main CI is not terminal success."
-          ci_run_id="$(jq -r '.id // empty' <<<"$latest")"
-          [[ "$ci_run_id" =~ ^[1-9][0-9]*$ ]] || reject "Newest exact-main CI has no trusted run identity."
+          jq -e --arg sha "$core_sha" '.head_sha==$sha and .status=="completed" and .conclusion=="success" and (.id|type=="number") and (.run_attempt|type=="number") and .run_attempt>=1' <<<"$latest" >/dev/null || reject "Newest exact-main CI is not trusted terminal success."
+          ci_run_id="$(jq -r '.id' <<<"$latest")"
+          ci_run_attempt="$(jq -r '.run_attempt' <<<"$latest")"
           AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
           echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
           echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
           echo "CI_RUN_ID=$ci_run_id" >> "$GITHUB_ENV"
+          echo "CI_RUN_ATTEMPT=$ci_run_attempt" >> "$GITHUB_ENV"
           echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
 
       - name: Check out exact approved main SHA
@@ -135,7 +136,8 @@ jobs:
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced after preflight."
           ci_now="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${CORE_SHA}&branch=main&per_page=20")" || fail "Cannot re-read exact-main CI at mutation edge."
           latest_now="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at // .created_at // "")|last // empty' <<<"$ci_now")"
-          jq -e --arg sha "$CORE_SHA" --argjson run_id "$CI_RUN_ID" '.id==$run_id and .head_sha==$sha and .status=="completed" and .conclusion=="success"' <<<"$latest_now" >/dev/null || fail "Exact-main CI authority changed or is no longer terminal success."
+          printf '%s' "$latest_now" > "$RUNNER_TEMP/mutation-edge-ci.json"
+          node scripts/prod-migration-0105.mjs ci-authority "$RUNNER_TEMP/mutation-edge-ci.json" "$CORE_SHA" "$CI_RUN_ID" "$CI_RUN_ATTEMPT" >/dev/null || fail "Exact-main CI authority changed or is no longer the same terminal-success run attempt."
           npx wrangler d1 migrations apply "$PROD_DB" --config "$wave/wrangler.jsonc" --env production --remote
 
       - name: Postflight exact 0105 invariants

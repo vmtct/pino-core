@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {TARGET_FILENAME,BASELINE_FILENAME,EXPECTED_TRIGGERS,canonicalLedger,targetLedgerEntry,validateCanonicalTargetSet,validateIsolatedTargetSet,validateUniqueMigrationOrdinals,classifyProductionLedger,verifyPostflight,verifySchemaTriggers,canonicalTriggerDefinitions} from "./prod-migration-0105.mjs";
+import {TARGET_FILENAME,BASELINE_FILENAME,EXPECTED_TRIGGERS,canonicalLedger,targetLedgerEntry,validateCanonicalTargetSet,validateIsolatedTargetSet,validateUniqueMigrationOrdinals,classifyProductionLedger,verifyPostflight,verifySchemaTriggers,canonicalTriggerDefinitions,verifyCiAuthority} from "./prod-migration-0105.mjs";
 
 const files=fs.readdirSync(new URL("../migrations/",import.meta.url));
 const baseline=canonicalLedger(files,{includeTarget:false});
@@ -31,8 +31,22 @@ test("0105 verifier requires exact canonical Specialty archived-Path trigger def
   assert.throws(()=>verifySchemaTriggers([{results:disabled}],canonicalSql),/trigger drift/);
   const misbound=rows.map((row,i)=>i?row:{...row,sql:row.sql.replace("on specialty_families","on specialty_modules")});
   assert.throws(()=>verifySchemaTriggers([{results:misbound}],canonicalSql),/trigger drift/);
-  const wrongAbort=rows.map((row,i)=>i?row:{...row,sql:row.sql.replace("specialty_path_archived","wrong_abort")});
+  const wrongAbort=rows.map((row,i)=>i?row:{...row,sql:row.sql.replace("'SPECIALTY_PATH_ARCHIVED'","'WRONG_ABORT'")});
   assert.throws(()=>verifySchemaTriggers([{results:wrongAbort}],canonicalSql),/trigger drift/);
+  const literalCase=rows.map((row,i)=>i?row:{...row,sql:row.sql.replace("'ACTIVE'","'active'")});
+  assert.throws(()=>verifySchemaTriggers([{results:literalCase}],canonicalSql),/trigger drift/);
+  const abortCase=rows.map((row,i)=>i?row:{...row,sql:row.sql.replace("'SPECIALTY_PATH_ARCHIVED'","'specialty_path_archived'")});
+  assert.throws(()=>verifySchemaTriggers([{results:abortCase}],canonicalSql),/trigger drift/);
+});
+
+test("0105 exact-main CI authority binds run id and run attempt",()=>{
+  const sha="a".repeat(40),good={id:101,run_attempt:1,head_sha:sha,status:"completed",conclusion:"success"};
+  assert.deepEqual(verifyCiAuthority(good,{sha}),{runId:101,runAttempt:1});
+  assert.deepEqual(verifyCiAuthority(good,{sha,runId:101,runAttempt:1}),{runId:101,runAttempt:1});
+  assert.throws(()=>verifyCiAuthority({...good,run_attempt:2},{sha,runId:101,runAttempt:1}),/attempt changed/);
+  assert.throws(()=>verifyCiAuthority({...good,status:"in_progress",conclusion:null},{sha,runId:101,runAttempt:1}),/not terminal success/);
+  assert.throws(()=>verifyCiAuthority({...good,conclusion:"failure"},{sha,runId:101,runAttempt:1}),/not terminal success/);
+  assert.throws(()=>verifyCiAuthority({...good,id:102},{sha,runId:101,runAttempt:1}),/run id changed/);
 });
 
 test("0105 workflow is one-shot fail-safe authority",()=>{
@@ -45,10 +59,11 @@ test("0105 workflow is one-shot fail-safe authority",()=>{
   assert.match(workflow,/group: pino-core-production/);
 });
 
-test("0105 mutation edge revalidates Founder authority, main and bound exact-main CI after final ledger reread",()=>{
+test("0105 mutation edge revalidates Founder authority, main and bound exact-main CI run attempt after final ledger reread",()=>{
   assert.match(workflow,/CI_RUN_ID=\$ci_run_id/);
+  assert.match(workflow,/CI_RUN_ATTEMPT=\$ci_run_attempt/);
   const apply=workflow.slice(workflow.indexOf("- name: Apply reviewed canonical migration 0105 only"),workflow.indexOf("- name: Postflight exact 0105 invariants"));
-  const ledger=apply.lastIndexOf("recheck-ledger.json"),authority=apply.lastIndexOf("assert-live-issue-authority.sh"),main=apply.lastIndexOf("/git/ref/heads/main"),ci=apply.lastIndexOf("CI_RUN_ID"),mutate=apply.lastIndexOf("wrangler d1 migrations apply");
+  const ledger=apply.lastIndexOf("recheck-ledger.json"),authority=apply.lastIndexOf("assert-live-issue-authority.sh"),main=apply.lastIndexOf("/git/ref/heads/main"),ci=apply.lastIndexOf("ci-authority"),mutate=apply.lastIndexOf("wrangler d1 migrations apply");
   assert.ok(ledger>=0&&authority>ledger&&main>authority&&ci>main&&mutate>ci);
-  assert.match(apply,/\.id==\$run_id and \.head_sha==\$sha and \.status=="completed" and \.conclusion=="success"/);
+  assert.match(apply,/ci-authority[^\n]+\$CORE_SHA[^\n]+\$CI_RUN_ID[^\n]+\$CI_RUN_ATTEMPT/);
 });
