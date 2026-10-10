@@ -49,7 +49,7 @@ jobs:
           prs="$(gh api "/repos/${repo}/commits/${core_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
           jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref=="main" and .merge_commit_sha==$sha)] | length>=1' <<<"$prs" >/dev/null || reject "Current main is not a merged PR."
           ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" || reject "Cannot read exact-main CI."
-          latest="$(jq -c --arg sha "$core_sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at // .created_at // "")|last // empty' <<<"$ci")"
+          latest="$(jq -c --arg sha "$core_sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.id)|last // empty' <<<"$ci")"
           jq -e --arg sha "$core_sha" '.head_sha==$sha and .status=="completed" and .conclusion=="success" and (.id|type=="number") and (.run_attempt|type=="number") and .run_attempt>=1' <<<"$latest" >/dev/null || reject "Newest exact-main CI is not trusted terminal success."
           ci_run_id="$(jq -r '.id' <<<"$latest")"
           ci_run_attempt="$(jq -r '.run_attempt' <<<"$latest")"
@@ -135,7 +135,7 @@ jobs:
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0105" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced after preflight."
           ci_now="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${CORE_SHA}&branch=main&per_page=20")" || fail "Cannot re-read exact-main CI at mutation edge."
-          latest_now="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at // .created_at // "")|last // empty' <<<"$ci_now")"
+          latest_now="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.id)|last // empty' <<<"$ci_now")"
           printf '%s' "$latest_now" > "$RUNNER_TEMP/mutation-edge-ci.json"
           node scripts/prod-migration-0105.mjs ci-authority "$RUNNER_TEMP/mutation-edge-ci.json" "$CORE_SHA" "$CI_RUN_ID" "$CI_RUN_ATTEMPT" >/dev/null || fail "Exact-main CI authority changed or is no longer the same terminal-success run attempt."
           npx wrangler d1 migrations apply "$PROD_DB" --config "$wave/wrangler.jsonc" --env production --remote

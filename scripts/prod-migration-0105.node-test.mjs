@@ -39,6 +39,14 @@ test("0105 verifier requires exact canonical Specialty archived-Path trigger def
   assert.throws(()=>verifySchemaTriggers([{results:abortCase}],canonicalSql),/trigger drift/);
 });
 
+test("0105 workflow selects newest exact-main CI by immutable run id",()=>{
+  const selectors=[...workflow.matchAll(/workflow_runs\[\]\|select\(\.head_sha==\$sha\)\]\|sort_by\(\.id\)\|last \/\/ empty/g)];
+  assert.equal(selectors.length,2);
+  assert.doesNotMatch(workflow,/sort_by\(\.updated_at \/\/ \.created_at/);
+  const runs=[{id:101,updated_at:"2026-10-10T05:00:00Z"},{id:102,updated_at:"2026-10-10T02:00:00Z"}].sort((a,b)=>a.id-b.id);
+  assert.equal(runs.at(-1).id,102);
+});
+
 test("0105 exact-main CI authority binds run id and run attempt",()=>{
   const sha="a".repeat(40),good={id:101,run_attempt:1,head_sha:sha,status:"completed",conclusion:"success"};
   assert.deepEqual(verifyCiAuthority(good,{sha}),{runId:101,runAttempt:1});

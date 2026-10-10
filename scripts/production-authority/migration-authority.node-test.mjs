@@ -102,6 +102,19 @@ test('release workflow uses exact receipts instead of migration history enumerat
   assert.ok((s.match(/fetch-depth: 0/g)??[]).length>=2);
   assert.match(s,/jobs\?filter=latest&per_page=100/);
 });
+test('core release binds immutable exact-main CI run id and attempt through the traffic mutation edge',()=>{
+  const s=fs.readFileSync(new URL('../../.github/workflows/core-production-release.yml',import.meta.url),'utf8');
+  assert.match(s,/CORE_CI_RUN_ID=\$latest_ci_id/);
+  assert.match(s,/CORE_CI_RUN_ATTEMPT=\$latest_ci_attempt/);
+  const promote=s.indexOf('promotion_attempted=1');
+  const pre=s.slice(Math.max(0,promote-6000),promote);
+  assert.match(pre,/actions\/workflows\/ci\.yml\/runs\?head_sha=\$\{CORE_SHA\}/);
+  assert.match(pre,/sort_by\(\.id\) \| last \/\/ empty/);
+  assert.match(pre,/\.id==\$run_id and \.run_attempt==\$run_attempt/);
+  assert.match(pre,/jobs\?filter=latest&per_page=100/);
+  assert.doesNotMatch(s.slice(0,14000),/sort_by\(\.updated_at \/\/ \.run_started_at \/\/ \.created_at/);
+});
+
 test('all release migration waves prove complete workflow/config/verifier/SQL closure with no hidden local verifier imports',()=>{
   const workflows=[
     'core-production-migrations-0081-0085.yml',
