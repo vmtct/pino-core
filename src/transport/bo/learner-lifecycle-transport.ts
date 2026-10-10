@@ -59,10 +59,11 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   }
   const lifecycleMatch=/^(open-studio\/)?students\/([0-9a-f-]{36})\/lifecycle$/.exec(path);
   if(method==="GET"&&lifecycleMatch){
-    if(lifecycleMatch[1])await authorize(access,principal,"open_studio.manage",{});
-    await authorize(access,principal,"student.profile.view",{});
-    await authorize(access,principal,"membership.subscription.view",{});
-    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString()));
+    const centerId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined,resource=centerId?{centerId}:{};
+    if(lifecycleMatch[1])await authorize(access,principal,"open_studio.manage",resource);
+    await authorize(access,principal,"student.profile.view",resource);
+    await authorize(access,principal,"membership.subscription.view",resource);
+    return ok(await lifecycleReads.lifecycle(id<"student_profile">(lifecycleMatch[2]!),new Date().toISOString(),centerId));
   }
   const pinoriaMatch=/^students\/([0-9a-f-]{36})\/pinoria$/.exec(path);
   if(method==="GET"&&pinoriaMatch){const studentId=id<"student_profile">(pinoriaMatch[1]!);await required(await students.get(studentId),"Student Profile");await authorize(access,principal,"student.profile.view",{});const summary=await new StudentPinoriaReadService(db).summary(studentId),feedCenter=summary.operationContext.openVisit?.centerId,feedAuthorized=feedCenter?await canAuthorize(access,principal,"pinoria.companion.feed",{centerId:feedCenter}):false;return ok({...summary,operationContext:{...summary.operationContext,feedAuthorized},companions:summary.companions.map(companion=>({...companion,actions:{feed:companion.actions.feed.available&&!feedAuthorized?{available:false as const,reason:"NOT_AUTHORIZED" as const}:companion.actions.feed}}))});}
