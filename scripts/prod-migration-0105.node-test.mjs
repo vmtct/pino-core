@@ -67,6 +67,17 @@ test("0105 workflow is one-shot fail-safe authority",()=>{
   assert.match(workflow,/group: pino-core-production/);
 });
 
+test("0105 workflow postflight trigger inventory stays in exact parity with canonical verifier on both terminal paths",()=>{
+    const schemaQueries=[...workflow.matchAll(/SELECT type,name,sql FROM sqlite_master WHERE name IN \(([^)]+)\) ORDER BY name/g)];
+    assert.equal(schemaQueries.length,2,"already-complete and fresh-apply terminal paths must each inspect the canonical trigger inventory");
+    for(const match of schemaQueries){
+      const names=[...match[1].matchAll(/'([^']+)'/g)].map(entry=>entry[1]);
+      assert.deepEqual(names,EXPECTED_TRIGGERS);
+    }
+    assert.equal((workflow.match(/prod-migration-0105\.mjs postflight-schema/g)??[]).length,2);
+});
+
+
 test("0105 mutation edge revalidates Founder authority, main and bound exact-main CI run attempt after final ledger reread",()=>{
   assert.match(workflow,/CI_RUN_ID=\$ci_run_id/);
   assert.match(workflow,/CI_RUN_ATTEMPT=\$ci_run_attempt/);
