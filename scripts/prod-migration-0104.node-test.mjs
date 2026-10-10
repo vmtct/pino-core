@@ -11,7 +11,7 @@ const baseline=canonicalLedger(files,{includeTarget:false});
 const complete=canonicalLedger(files,{includeTarget:true});
 const workflow=fs.readFileSync(new URL('../.github/workflows/core-production-migration-0104.yml',import.meta.url),'utf8');
 
-test('canonical 0104 file is terminal after exact 0103 predecessor and isolated set is exact',()=>{
+test('canonical 0104 file follows exact 0103 predecessor and remains valid with future migrations',()=>{
   assert.deepEqual(validateCanonicalTargetSet(files),[TARGET_FILENAME]);
   assert.equal(baseline.at(-1)?.name,BASELINE_FILENAME);
   assert.equal(complete.at(-1)?.name,TARGET_FILENAME);

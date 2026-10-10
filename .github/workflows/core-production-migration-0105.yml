@@ -1,0 +1,153 @@
+name: Core Production Migration 0105
+run-name: "${{ github.event.issue.title == '[GPT] Core production migration 0105' && github.event.issue.user.login == 'vmtct' && format('Core production migration 0105 #{0} @ {1}', github.event.issue.number, github.sha) || format('IGNORED Core production migration 0105 #{0} @ {1}', github.event.issue.number, github.sha) }}"
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+  issues: write
+
+jobs:
+  migrate:
+    concurrency:
+      group: pino-core-production
+      cancel-in-progress: false
+    if: github.event.issue.title == '[GPT] Core production migration 0105' && github.event.issue.user.login == 'vmtct'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      ISSUE_NUMBER: ${{ github.event.issue.number }}
+      ISSUE_BODY: ${{ github.event.issue.body }}
+      PROD_DB: pino-core-prod
+      CF_ACCOUNT_ID: 952c3c8a236f8e4cbcf6ee10b86ad70c
+    steps:
+      - name: Validate Founder migration request
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          reject() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **REJECTED**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          [ "$GITHUB_RUN_ATTEMPT" = "1" ] || reject "Migration authority is one-shot; use a fresh issue."
+          issue_json="$(gh api "/repos/${repo}/issues/${ISSUE_NUMBER}")" || reject "Cannot re-resolve Founder migration issue."
+          [ "$(jq -r '.user.login' <<<"$issue_json")" = "vmtct" ] || reject "Migration issue is not Founder-authored."
+          [ "$(jq -r '.title' <<<"$issue_json")" = "[GPT] Core production migration 0105" ] || reject "Migration issue title changed."
+          [ "$(jq -r '.state' <<<"$issue_json")" = "open" ] || reject "Migration issue is not open."
+          issue_body="$(jq -r '.body // ""' <<<"$issue_json")"
+          [ "$(grep -Ec '^CORE_SHA:[[:space:]]*' <<<"$issue_body")" -eq 1 ] || reject "Issue body must contain exactly one CORE_SHA line."
+          mapfile -t sha_lines < <(printf '%s\n' "$issue_body" | sed -nE 's/^CORE_SHA:[[:space:]]*([0-9a-fA-F]{40})[[:space:]]*$/\1/p')
+          [ "${#sha_lines[@]}" -eq 1 ] || reject "Issue body must contain exactly one valid CORE_SHA."
+          core_sha="$(tr 'A-F' 'a-f' <<<"${sha_lines[0]}")"
+          [ "$(grep -Ec '^CONFIRM:[[:space:]]*APPLY_PRODUCTION_MIGRATION_0105[[:space:]]*$' <<<"$issue_body")" -eq 1 ] || reject "Missing exact confirmation token."
+          main_sha="$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" || reject "Cannot resolve current main."
+          [ "$core_sha" = "$main_sha" ] || reject "Requested SHA is stale. Requested: $core_sha; current main: $main_sha."
+          prs="$(gh api "/repos/${repo}/commits/${core_sha}/pulls")" || reject "Cannot resolve merged-PR provenance."
+          jq -e --arg sha "$core_sha" '[.[] | select(.merged_at != null and .base.ref=="main" and .merge_commit_sha==$sha)] | length>=1' <<<"$prs" >/dev/null || reject "Current main is not a merged PR."
+          ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" || reject "Cannot read exact-main CI."
+          latest="$(jq -c --arg sha "$core_sha" '[.workflow_runs[]|select(.head_sha==$sha)]|sort_by(.updated_at // .created_at // "")|last // empty' <<<"$ci")"
+          jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest" >/dev/null || reject "Newest exact-main CI is not terminal success."
+          AUTH_BODY_HASH="$(printf '%s' "$ISSUE_BODY" | sha256sum | cut -d' ' -f1)"
+          echo "AUTH_BODY_HASH=$AUTH_BODY_HASH" >> "$GITHUB_ENV"
+          echo "CORE_SHA=$core_sha" >> "$GITHUB_ENV"
+          echo "core_sha=$core_sha" >> "$GITHUB_OUTPUT"
+
+      - name: Check out exact approved main SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.gate.outputs.core_sha }}
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24.19.0
+          cache: npm
+
+      - name: Locked 0105 validation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CORE_SHA"
+          test -z "$(git status --porcelain)"
+          npm ci
+          npm run verify:prod-migration-0105
+          npm run migrate:local
+          npm run verify:migrations:portable
+
+      - name: Preflight exact production baseline
+        id: preflight
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated production D1 credential is unavailable."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/preflight-ledger.json" || fail "Cannot read production migration ledger."
+          verdict="$(node scripts/prod-migration-0105.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0104 nor exact 0105."
+          echo "state=$(jq -r '.state' <<<"$verdict")" >> "$GITHUB_OUTPUT"
+
+      - name: Verify already-complete 0105 state
+        if: steps.preflight.outputs.state == 'ALREADY_COMPLETE'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **FAIL_SAFE**\n\n$1"; exit 1; }
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/fk.json" || fail "Foreign-key check could not run."
+          jq -e 'all(.[]; ((.results // .result[0].results // []) | length)==0)' "$RUNNER_TEMP/fk.json" >/dev/null || fail "Foreign-key violations exist."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('specialty_family_active_path_insert','specialty_family_active_path_update','specialty_module_active_path_insert','specialty_module_active_path_update','specialty_prerequisite_active_path_insert','specialty_prerequisite_active_path_delete','specialty_offer_active_path_insert','specialty_offer_active_path_update','specialty_reward_active_path_insert','specialty_reward_active_path_update','specialty_purchase_active_path_insert','specialty_entitlement_active_path_insert','specialty_claim_active_path_insert','specialty_completion_active_path_insert','specialty_physical_reward_active_path_insert','specialty_physical_reward_active_path_update','pinoria_student_relic_active_path_insert') ORDER BY name" --json > "$RUNNER_TEMP/schema.json" || fail "Cannot inspect 0105 trigger schema."
+          node scripts/prod-migration-0105.mjs postflight-schema "$RUNNER_TEMP/schema.json" >/dev/null || fail "Required 0105 triggers are missing or drifted."
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during verification."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0105" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **PASS**\n\nProduction ledger was already exact 0105. No mutation was required; FK and trigger verification passed."
+
+      - name: Apply reviewed canonical migration 0105 only
+        if: steps.preflight.outputs.state == 'READY'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
+          wave="$RUNNER_TEMP/core-prod-0105"
+          rm -rf "$wave"; mkdir -p "$wave/migrations"; cp wrangler.jsonc "$wave/wrangler.jsonc"; cp migrations/0105_specialty_path_archive_fence.sql "$wave/migrations/"
+          node scripts/prod-migration-0105.mjs verify-target-files "$wave/migrations" || fail "Isolated 0105 migration wave drifted."
+          node scripts/prod-migration-0105.mjs verify-files migrations || fail "Canonical migration catalog drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/recheck-ledger.json" || fail "Cannot re-read production ledger."
+          [ "$(node scripts/prod-migration-0105.mjs preflight-ledger "$RUNNER_TEMP/recheck-ledger.json" | jq -r '.state')" = "READY" ] || fail "Production ledger changed after preflight."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0105" "$AUTH_BODY_HASH" || fail "Founder migration authority was withdrawn or changed."
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced after preflight."
+          npx wrangler d1 migrations apply "$PROD_DB" --config "$wave/wrangler.jsonc" --env production --remote
+
+      - name: Postflight exact 0105 invariants
+        if: steps.preflight.outputs.state == 'READY'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **FAIL_SAFE**\n\n$1\n\nMigration 0105 may have completed transactionally; reconcile before further production mutation."; exit 1; }
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/postflight-ledger.json" || fail "Cannot read postflight ledger."
+          node scripts/prod-migration-0105.mjs postflight-ledger "$RUNNER_TEMP/postflight-ledger.json" >/dev/null || fail "Postflight ledger is not exact 0105."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "PRAGMA foreign_key_check" --json > "$RUNNER_TEMP/fk.json" || fail "Foreign-key check could not run."
+          jq -e 'all(.[]; ((.results // .result[0].results // []) | length)==0)' "$RUNNER_TEMP/fk.json" >/dev/null || fail "Foreign-key violations exist."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('specialty_family_active_path_insert','specialty_family_active_path_update','specialty_module_active_path_insert','specialty_module_active_path_update','specialty_prerequisite_active_path_insert','specialty_prerequisite_active_path_delete','specialty_offer_active_path_insert','specialty_offer_active_path_update','specialty_reward_active_path_insert','specialty_reward_active_path_update','specialty_purchase_active_path_insert','specialty_entitlement_active_path_insert','specialty_claim_active_path_insert','specialty_completion_active_path_insert','specialty_physical_reward_active_path_insert','specialty_physical_reward_active_path_update','pinoria_student_relic_active_path_insert') ORDER BY name" --json > "$RUNNER_TEMP/schema.json" || fail "Cannot inspect 0105 trigger schema."
+          node scripts/prod-migration-0105.mjs postflight-schema "$RUNNER_TEMP/schema.json" >/dev/null || fail "Required 0105 triggers are missing or drifted."
+          [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main changed during migration execution."
+          bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0105" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted after migration."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **PASS**\n\n- Core source: ${CORE_SHA}\n- Production D1: pino-core-prod\n- Required baseline: exact canonical through 0104\n- Applied reviewed migration: 0105_specialty_path_archive_fence.sql only\n- Final ledger head: exact 0105\n- Foreign-key check: PASS\n- Specialty archived-Path statement-time trigger fence: PASS\n- Runtime/routes/domains/secrets mutation: not authorized\n\nDEPLOY / VERIFY may continue with Core runtime release."
