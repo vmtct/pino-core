@@ -98,16 +98,19 @@ jobs:
 
           ci="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${core_sha}&branch=main&per_page=20")" \
             || fail_request "Cannot read CI result for requested SHA."
-          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.updated_at // .run_started_at // .created_at // "") | last // empty' <<<"$ci")"
-          jq -e '.status=="completed" and .conclusion=="success"' <<<"$latest_ci" >/dev/null \
-            || fail_request "Newest same-SHA CI attempt is not terminal success."
-          latest_ci_id="$(jq -r '.id // empty' <<<"$latest_ci")"
+          latest_ci="$(jq -c --arg sha "$core_sha" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.id) | last // empty' <<<"$ci")"
+          jq -e --arg sha "$core_sha" '.head_sha==$sha and .status=="completed" and .conclusion=="success" and (.id|type=="number") and (.run_attempt|type=="number") and .run_attempt>=1' <<<"$latest_ci" >/dev/null \
+            || fail_request "Newest same-SHA CI attempt is not trusted terminal success."
+          latest_ci_id="$(jq -r '.id' <<<"$latest_ci")"
+          latest_ci_attempt="$(jq -r '.run_attempt' <<<"$latest_ci")"
           [[ "$latest_ci_id" =~ ^[1-9][0-9]*$ ]] || fail_request "Newest same-SHA CI run identity is invalid."
+          [[ "$latest_ci_attempt" =~ ^[1-9][0-9]*$ ]] || fail_request "Newest same-SHA CI run attempt is invalid."
           ci_jobs="$(gh api "/repos/${repo}/actions/runs/${latest_ci_id}/jobs?filter=latest&per_page=100")" \
             || fail_request "Cannot inspect newest same-SHA CI jobs."
           jq -e '[.jobs[] | select(.name=="validate" and .status=="completed" and .conclusion=="success")] | length == 1' <<<"$ci_jobs" >/dev/null \
             || fail_request "Newest same-SHA CI does not have one terminal-success validate job."
           echo "CORE_CI_RUN_ID=$latest_ci_id" >> "$GITHUB_ENV"
+          echo "CORE_CI_RUN_ATTEMPT=$latest_ci_attempt" >> "$GITHUB_ENV"
 
           readiness_evidence_hash="$(jq -r '.readinessEvidenceHash' <<<"$request_verdict")"
           migration_bundle_b64="$(jq -r '.migrationAuthorityBundleB64' <<<"$request_verdict")"
@@ -115,14 +118,14 @@ jobs:
           printf '%s' "$migration_bundle_b64" | base64 --decode > "$migration_bundle_file" \
             || fail_request "Migration authority receipt bundle is not valid base64."
 
-          expected_workflows='["core-production-migrations-0081-0085.yml","core-production-migrations-0086-0087.yml","core-production-migration-0088.yml","core-production-migration-0089.yml","core-production-migration-0090.yml","core-production-migration-0091.yml","core-production-migration-0092.yml","core-production-migration-0094.yml","core-production-migrations-0095-0098.yml","core-production-migration-0099.yml","core-production-migration-0100.yml","core-production-migration-0101.yml","core-production-migration-0102.yml","core-production-migration-0103.yml","core-production-migration-0104.yml"]'
+          expected_workflows='["core-production-migrations-0081-0085.yml","core-production-migrations-0086-0087.yml","core-production-migration-0088.yml","core-production-migration-0089.yml","core-production-migration-0090.yml","core-production-migration-0091.yml","core-production-migration-0092.yml","core-production-migration-0094.yml","core-production-migrations-0095-0098.yml","core-production-migration-0099.yml","core-production-migration-0100.yml","core-production-migration-0101.yml","core-production-migration-0102.yml","core-production-migration-0103.yml","core-production-migration-0104.yml","core-production-migration-0105.yml"]'
           jq -e --arg sha "$core_sha" --arg evidence "$readiness_evidence_hash" --argjson expected "$expected_workflows" '
             .schemaVersion == 1 and
             .candidateSha == $sha and
             .readinessEvidenceHash == $evidence and
             (.authorities | type == "array") and
             ([.authorities[].workflow] | sort) == ($expected | sort) and
-            ([.authorities[].workflow] | unique | length) == 15
+            ([.authorities[].workflow] | unique | length) == ($expected | length)
           ' "$migration_bundle_file" >/dev/null \
             || fail_request "Migration authority receipt bundle does not exactly bind this candidate/readiness evidence and canonical workflow set."
           {
@@ -146,6 +149,7 @@ jobs:
             "core-production-migration-0102.yml|Core production migration 0102 #|PRODUCTION_MIGRATION_0102"
             "core-production-migration-0103.yml|Core production migration 0103 #|PRODUCTION_MIGRATION_0103"
             "core-production-migration-0104.yml|Core production migration 0104 #|PRODUCTION_MIGRATION_0104"
+            "core-production-migration-0105.yml|Core production migration 0105 #|PRODUCTION_MIGRATION_0105"
           )
 
           verify_migration_receipt() {
@@ -834,6 +838,7 @@ jobs:
             "core-production-migration-0102.yml|Core production migration 0102 #"
             "core-production-migration-0103.yml|Core production migration 0103 #"
             "core-production-migration-0104.yml|Core production migration 0104 #"
+            "core-production-migration-0105.yml|Core production migration 0105 #"
           )
           reverify_migration_freshness_delta() {
             local workflow="$1" display_prefix="$2"
@@ -875,6 +880,17 @@ jobs:
             IFS='|' read -r workflow display_prefix <<<"$contract"
             reverify_migration_freshness_delta "$workflow" "$display_prefix"
           done
+
+          ci_predeploy="$(gh api "/repos/${repo}/actions/workflows/ci.yml/runs?head_sha=${CORE_SHA}&branch=main&per_page=20")" \
+            || fail "Cannot re-read exact-main CI immediately before traffic promotion."
+          latest_ci_predeploy="$(jq -c --arg sha "$CORE_SHA" '[.workflow_runs[] | select(.head_sha==$sha)] | sort_by(.id) | last // empty' <<<"$ci_predeploy")"
+          jq -e --arg sha "$CORE_SHA" --argjson run_id "$CORE_CI_RUN_ID" --argjson run_attempt "$CORE_CI_RUN_ATTEMPT" \
+            '.id==$run_id and .run_attempt==$run_attempt and .head_sha==$sha and .status=="completed" and .conclusion=="success"' <<<"$latest_ci_predeploy" >/dev/null \
+            || fail "Exact-main CI authority was superseded, rerun, or is no longer terminal success before traffic promotion."
+          ci_jobs_predeploy="$(gh api "/repos/${repo}/actions/runs/${CORE_CI_RUN_ID}/jobs?filter=latest&per_page=100")" \
+            || fail "Cannot re-read exact-main CI validate job before traffic promotion."
+          jq -e '[.jobs[] | select(.name=="validate" and .status=="completed" and .conclusion=="success")] | length == 1' <<<"$ci_jobs_predeploy" >/dev/null \
+            || fail "Exact-main CI validate job is no longer terminal success before traffic promotion."
 
           promotion_attempted=1
           set +e
