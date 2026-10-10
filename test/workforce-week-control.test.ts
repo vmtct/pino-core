@@ -86,6 +86,12 @@ describe("Workforce Week Control",()=>{
     granted.delete("workforce.availability.reopen");
     await expect(control.reopenAvailability(context(),principal,{...replay(),centerId,termWeekId:weekId,expectedVersion:3,reason:"denied",until:"2026-10-02T05:00:00.000Z"})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
   });
+  it("WWC-021A rejects temporary availability reopen while TermWeek registration is explicitly closed",async()=>{
+    const control=weekControl("2026-10-01T03:00:00.000Z");
+    await expect(control.reopenAvailability(context(),principal,{...replay(),centerId,termWeekId:registrationWeekId,expectedVersion:0,reason:"Invalid temporary reopen",until:"2026-10-02T03:00:00.000Z"})).rejects.toMatchObject({code:"WORKFORCE_STAFF_REGISTRATION_CLOSED"});
+    expect(await control.availability(centerId,registrationWeekId)).toMatchObject({state:"LOCKED",reason:"REGISTRATION_CLOSED",availabilityRegistrationOpen:false,controlVersion:0});
+  });
+
   it("WWC-022..026 keeps TermWeek registration explicit, discoverable and race-safe",async()=>{
     const control=weekControl("2026-10-01T03:00:00.000Z");
     expect(await control.availability(centerId,registrationWeekId)).toMatchObject({
