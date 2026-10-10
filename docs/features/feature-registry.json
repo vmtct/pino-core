@@ -21,7 +21,9 @@
         "docs/features/approved/bo-operational-read-plane-school-student-intake-f5.md",
         "docs/features/approved/bo-operational-read-plane-runtime-handoff-v6.md",
         "docs/features/approved/bo-operational-read-plane-student-intake-neutralization-jcs01.md",
-        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v7.md"
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v7.md",
+        "docs/features/approved/bo-operational-read-plane-data-surface-foundation-f6.md",
+        "docs/features/approved/bo-operational-read-plane-runtime-handoff-v8.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -32,7 +34,7 @@
         "docs/features/approved/bo-operational-read-plane-school-students-f2-foundation-review.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v7.md",
+      "handoffPath": "docs/features/approved/bo-operational-read-plane-runtime-handoff-v8.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
