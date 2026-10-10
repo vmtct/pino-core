@@ -51,10 +51,10 @@ export async function dispatchLearnerLifecycleTransport(env:Env,context:RequestC
   if(method==="POST"&&intakeVoid){await authorize(access,principal,"student.profile.manage",{});const replay=await replayEvidence(request,body);return ok(await new StudentIntakeService(db).voidIntake(context,{...replay,studentProfileId:id<"student_profile">(intakeVoid[1]!),expectedStudentVersion:integer(body.expectedStudentVersion,1),reason:string(body.reason)}));}
   const openStudioDirectory=path==="open-studio/learners";
   if(method==="GET"&&(path==="learners"||openStudioDirectory)){
-    if(openStudioDirectory)await authorize(access,principal,"open_studio.manage",{});
-    const centerId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined;
-    await authorize(access,principal,"student.profile.view",centerId?{centerId}:{});
-    await authorize(access,principal,"membership.subscription.view",centerId?{centerId}:{});
+    const centerId=request.resource?.centerId?id<"center">(request.resource.centerId):undefined,resource=centerId?{centerId}:{};
+    if(openStudioDirectory)await authorize(access,principal,"open_studio.manage",resource);
+    await authorize(access,principal,"student.profile.view",resource);
+    await authorize(access,principal,"membership.subscription.view",resource);
     return ok(await lifecycleReads.directory({...(typeof body.query==="string"?{query:body.query}:{}),...(body.limit===undefined?{}:{limit:integer(body.limit,1)}),...(body.beforeStudentId===undefined?{}:{beforeStudentId:id<"student_profile">(body.beforeStudentId)}),...(centerId?{centerId}:{})}));
   }
   const lifecycleMatch=/^(open-studio\/)?students\/([0-9a-f-]{36})\/lifecycle$/.exec(path);
