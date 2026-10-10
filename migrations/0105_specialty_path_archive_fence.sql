@@ -43,6 +43,9 @@ BEGIN SELECT RAISE(ABORT,'SPECIALTY_PATH_ARCHIVED'); END;
 CREATE TRIGGER specialty_entitlement_active_path_insert BEFORE INSERT ON specialty_entitlements
 WHEN NOT EXISTS(SELECT 1 FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id WHERE m.id=NEW.specialty_module_id AND p.status='ACTIVE')
 BEGIN SELECT RAISE(ABORT,'SPECIALTY_PATH_ARCHIVED'); END;
+CREATE TRIGGER specialty_entitlement_active_path_update BEFORE UPDATE ON specialty_entitlements
+WHEN NOT EXISTS(SELECT 1 FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id WHERE m.id=NEW.specialty_module_id AND p.status='ACTIVE')
+BEGIN SELECT RAISE(ABORT,'SPECIALTY_PATH_ARCHIVED'); END;
 
 CREATE TRIGGER specialty_claim_active_path_insert BEFORE INSERT ON specialty_unit_claims
 WHEN NOT EXISTS(SELECT 1 FROM specialty_allocations a JOIN specialty_modules m ON m.id=a.specialty_module_id JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id WHERE a.id=NEW.specialty_allocation_id AND p.status='ACTIVE')

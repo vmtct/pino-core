@@ -6,7 +6,9 @@ import {SpecialtyCatalogService} from "../src/modules/catalog/application/specia
 import {SessionService} from "../src/modules/delivery/application/session-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
 import {SpecialtyFoundationService} from "../src/modules/membership/application/specialty-foundation-service";
+import {CommercialOverlayService} from "../src/modules/membership/application/commercial-overlay-service";
 import {SubscriptionService} from "../src/modules/membership/application/subscription-service";
+import {ErrorCode} from "../src/platform/errors/error-codes";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
 const db=env.DB;
@@ -19,6 +21,7 @@ const specialties=new SpecialtyCatalogService(db,clock);
 const subscriptions=new SubscriptionService(db,clock);
 const sessions=new SessionService(db,undefined,clock);
 const foundation=new SpecialtyFoundationService(db,clock);
+const overlays=new CommercialOverlayService(db,clock);
 
 let actor:CanonicalId<"access_user">;
 let parent:CanonicalId<"parent_user">;
@@ -58,6 +61,10 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     });
 
     const purchase=await foundation.purchase(context(),purchaseInput("archive-boundary",offer.id,null));
+    const entitlementRow=await db.prepare("SELECT id FROM specialty_entitlements WHERE student_profile_id=? AND specialty_module_id=? AND revoked_at IS NULL").bind(student,module.id).first<{id:string}>();
+    expect(entitlementRow?.id).toBeTruthy();
+    const entitlementId=entitlementRow!.id as CanonicalId<"specialty_entitlement">;
+    const staleEntitlementRevoke=db.prepare("UPDATE specialty_entitlements SET revoked_by_user_id=?,revoked_at=?,revoke_reason=? WHERE id=? AND revoked_at IS NULL").bind(actor,now,"stale revoke",entitlementId);
     const claimSession=await session("2026-11-06");
 
     await paths.update(context(),path.id,{code:path.code,displayName:path.displayName,status:"ARCHIVED",expectedVersion:path.version});
@@ -79,6 +86,11 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
       db.prepare("INSERT INTO specialty_families(id,path_program_id,code,display_name,sort_order,status,created_at,updated_at,version) VALUES(?,?,?,?,0,'ACTIVE',?,?,1)").bind(staleFamilyId,path.id,"archive-race-family","Blocked stale write",now,now),
     ])).rejects.toThrow("SPECIALTY_PATH_ARCHIVED");
     expect(await db.prepare("SELECT id FROM pinoria_relics WHERE id=?").bind(rollbackRelicId).first()).toBeNull();
+    await expect(staleEntitlementRevoke.run()).rejects.toThrow("SPECIALTY_PATH_ARCHIVED");
+    expect((await overlays.getSpecialtyEntitlement(entitlementId))?.revokedAt).toBeNull();
+    await expect(overlays.revokeSpecialtyEntitlement(context(),entitlementId,{revokedByUserId:actor,reason:"Blocked after archive"}))
+      .rejects.toMatchObject({code:ErrorCode.Conflict,message:"Archived Path cannot mutate Specialty descendants"});
+    expect((await overlays.getSpecialtyEntitlement(entitlementId))?.revokedAt).toBeNull();
     await expect(specialties.createFamily(context(),{pathProgramId:path.id,code:"after-archive-family",displayName:"Blocked"}))
       .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
     await expect(specialties.createModule(context(),{familyId:family.id,code:"after-archive-module",displayName:"Blocked",level:2}))
