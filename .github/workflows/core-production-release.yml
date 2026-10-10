@@ -122,7 +122,7 @@ jobs:
             .readinessEvidenceHash == $evidence and
             (.authorities | type == "array") and
             ([.authorities[].workflow] | sort) == ($expected | sort) and
-            ([.authorities[].workflow] | unique | length) == 15
+            ([.authorities[].workflow] | unique | length) == ($expected | length)
           ' "$migration_bundle_file" >/dev/null \
             || fail_request "Migration authority receipt bundle does not exactly bind this candidate/readiness evidence and canonical workflow set."
           {

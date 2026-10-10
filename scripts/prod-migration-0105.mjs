@@ -29,13 +29,23 @@ export function normalizeLedgerRows(payload){return normalizeRows(payload).map(r
 function mismatch(applied,expected){if(applied.length!==expected.length)return"row count "+applied.length+", expected "+expected.length;for(let i=0;i<expected.length;i++)if(applied[i].id!==expected[i].id||applied[i].name!==expected[i].name)return"row "+(i+1)+" mismatch";return null;}
 export function classifyProductionLedger(applied,files){const baseline=canonicalLedger(files,{includeTarget:false}),complete=canonicalLedger(files,{includeTarget:true});if(!mismatch(applied,complete))return{state:"ALREADY_COMPLETE",head:"0105"};if(!mismatch(applied,baseline))return{state:"READY",head:"0104"};throw new Error("Production migration ledger is not exact canonical pre-0105 baseline or exact 0105 completion.");}
 export function verifyPostflight(applied,files){const expected=canonicalLedger(files,{includeTarget:true}),drift=mismatch(applied,expected);if(drift)throw new Error("Postflight migration ledger is not exact canonical 0105 completion ("+drift+").");return{state:"PASS",head:"0105"};}
-export function verifySchemaTriggers(payload){
+function normalizeTriggerSql(value){return String(value??"").trim().replace(/;\s*$/," ").replace(/\s+/g," ").trim().toLowerCase();}
+export function canonicalTriggerDefinitions(sqlText){
+  const definitions=new Map();
+  const pattern=/CREATE\s+TRIGGER\s+([A-Za-z0-9_]+)\b[\s\S]*?\bEND\s*;/gi;
+  for(const match of sqlText.matchAll(pattern)){definitions.set(match[1],normalizeTriggerSql(match[0]));}
+  const missing=EXPECTED_TRIGGERS.filter(name=>!definitions.has(name));
+  if(missing.length||definitions.size!==EXPECTED_TRIGGERS.length)throw new Error("Canonical 0105 trigger definition drift: "+(missing.join(", ")||("count "+definitions.size)));
+  return definitions;
+}
+export function verifySchemaTriggers(payload,canonicalSqlText=fs.readFileSync(new URL("../migrations/0105_specialty_path_archive_fence.sql",import.meta.url),"utf8")){
   const rows=normalizeRows(payload),byName=new Map(rows.filter(row=>row?.type==="trigger"&&typeof row?.name==="string").map(row=>[row.name,row]));
   const missing=EXPECTED_TRIGGERS.filter(name=>!byName.has(name));
   if(missing.length)throw new Error("0105 Specialty archive fence triggers missing: "+missing.join(", "));
+  const expected=canonicalTriggerDefinitions(canonicalSqlText);
   for(const name of EXPECTED_TRIGGERS){
-    const sql=String(byName.get(name)?.sql??"").toLowerCase().replace(/\s+/g," ");
-    if(!sql.includes("specialty_path_archived")||!sql.includes("status='active'"))throw new Error("0105 Specialty archive fence trigger drift: "+name);
+    const actual=normalizeTriggerSql(byName.get(name)?.sql);
+    if(actual!==expected.get(name))throw new Error("0105 Specialty archive fence trigger drift: "+name);
   }
   return{state:"PASS",triggers:EXPECTED_TRIGGERS.length};
 }
