@@ -62,6 +62,7 @@ export class StaffDutySpaceInstanceService {
     let instance=await this.find(assignment.id,definitionRef,spaceId);
     if(!instance){
       const at=this.clock().toISOString(),id=createCanonicalId<"staff_duty_instance">(this.clock().valueOf());
+      const instanceId=parseCanonicalId<"staff_duty_instance">(id);
       const event=createAuditEvent(context,"WORKFORCE_STAFF_DUTY_SPACE_INSTANCE_MATERIALIZED","staff_duty_instance",id,{
         shiftAssignmentId:assignment.id,definitionRef,targetType:"SPACE",targetId:spaceId,dedupeScope:"SHIFT_SPACE",
       },{type:"user",id:actorUserId},at);
@@ -69,6 +70,7 @@ export class StaffDutySpaceInstanceService {
         await new D1AtomicWriter(this.db).commit([
           this.db.prepare(`INSERT INTO workforce_staff_duty_instances(id,shift_assignment_id,staff_member_id,center_id,work_date,definition_ref,target_type,target_id,dedupe_scope,created_by_user_id,created_at) VALUES(?,?,?,?,?,?,'SPACE',?,'SHIFT_SPACE',?,?)`)
             .bind(id,assignment.id,assignment.staff_member_id,assignment.center_id,assignment.work_date,definitionRef,spaceId,actorUserId,at),
+          ...this.prepareSourceStatements(instanceId,contributors,at),
           new AuditRepository(this.db).prepareAppend(event),
         ]);
       }catch(error){
@@ -76,25 +78,27 @@ export class StaffDutySpaceInstanceService {
       }
       instance=await this.find(assignment.id,definitionRef,spaceId);
       if(!instance)conflict("DutyInstance materialization raced without a canonical winner");
+      if(instance.id===id)return (await this.get(instanceId))!;
     }
     const instanceId=parseCanonicalId<"staff_duty_instance">(instance.id);
     await this.appendSources(instanceId,contributors);
     return (await this.get(instanceId))!;
   }
 
-  private async appendSources(instanceId:StaffDutyInstanceId,contributors:OperationalSpaceTargetProvenance[]):Promise<void>{
+  private prepareSourceStatements(instanceId:StaffDutyInstanceId,contributors:OperationalSpaceTargetProvenance[],at:string):D1PreparedStatement[]{
     const ordered=[...contributors].sort(compareContributor);
-    for(let index=0;index<ordered.length;index++){
-      const source=ordered[index]!,at=this.clock().toISOString(),id=createCanonicalId<"staff_duty_instance_source">(this.clock().valueOf()+index+1);
-      try{
-        await this.db.prepare(`INSERT OR IGNORE INTO workforce_staff_duty_instance_sources(id,duty_instance_id,responsibility_id,running_class_id,root_session_id,session_id,learning_space_id,created_at) VALUES(?,?,?,?,?,?,?,?)`)
-          .bind(id,instanceId,source.responsibilityId,source.runningClassId,source.rootSessionId,source.sessionId,source.learningSpaceId,at).run();
-      }catch(error){
-        if(!String(error).includes("UNIQUE constraint failed"))throw error;
-      }
-    }
+    return ordered.map((source,index)=>{
+      const id=createCanonicalId<"staff_duty_instance_source">(this.clock().valueOf()+index+1);
+      return this.db.prepare(`INSERT OR IGNORE INTO workforce_staff_duty_instance_sources(id,duty_instance_id,responsibility_id,running_class_id,root_session_id,session_id,learning_space_id,created_at) VALUES(?,?,?,?,?,?,?,?)`)
+        .bind(id,instanceId,source.responsibilityId,source.runningClassId,source.rootSessionId,source.sessionId,source.learningSpaceId,at);
+    });
   }
 
+  private async appendSources(instanceId:StaffDutyInstanceId,contributors:OperationalSpaceTargetProvenance[]):Promise<void>{
+    const statements=this.prepareSourceStatements(instanceId,contributors,this.clock().toISOString());
+    if(statements.length===0)return;
+    await new D1AtomicWriter(this.db).commit(statements);
+  }
   private async requireActiveAssignment(id:ShiftAssignmentId):Promise<AssignmentRow>{
     const row=await this.db.prepare(`SELECT id,staff_member_id,center_id,work_date,status FROM workforce_shift_assignments WHERE id=?`).bind(id).first<AssignmentRow>();
     if(!row)notFound("ShiftAssignment was not found");

@@ -62,10 +62,12 @@ BEGIN
   SELECT RAISE(ABORT,'WORKFORCE_STAFF_DUTY_SOURCE_TARGET_MISMATCH')
   WHERE NOT EXISTS (
     SELECT 1 FROM workforce_staff_duty_instances d
+    JOIN workforce_shift_assignments a ON a.id=d.shift_assignment_id
     JOIN workforce_running_class_responsibilities r ON r.id=NEW.responsibility_id
     JOIN sessions root ON root.id=NEW.root_session_id
     JOIN sessions s ON s.id=NEW.session_id
     WHERE d.id=NEW.duty_instance_id
+      AND a.status='ACTIVE'
       AND r.status='ACTIVE'
       AND r.shift_assignment_id=d.shift_assignment_id
       AND r.running_class_id=NEW.running_class_id

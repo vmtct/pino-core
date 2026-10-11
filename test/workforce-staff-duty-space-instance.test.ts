@@ -78,6 +78,30 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
     await expect(db.prepare(`INSERT INTO workforce_staff_duty_instances(id,shift_assignment_id,staff_member_id,center_id,work_date,definition_ref,target_type,target_id,dedupe_scope,created_by_user_id,created_at) VALUES(?,?,?,?,?,'TA_SPACE_SETUP','SPACE',?,'SHIFT_SPACE',?,?)`).bind(bad,f.assignmentId,createCanonicalId<"staff_member">(),f.centerId,workDate,f.spaceA,f.userId,at).run()).rejects.toThrow("WORKFORCE_STAFF_DUTY_SHIFT_CONTEXT_INVALID");
   });
 
+  it("rolls back a new DutyInstance when the ShiftAssignment cancels after resolution but before persistence",async()=>{
+    const f=await setupFixture(false);
+    const baseResolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
+    let cancelled=false;
+    const resolver={
+      resolve:async(responsibilityId:Parameters<WorkforceOperationalSpaceTargetResolver["resolve"]>[0])=>{
+        const resolved=await baseResolver.resolve(responsibilityId);
+        if(!cancelled){
+          cancelled=true;
+          await db.prepare(`UPDATE workforce_shift_assignments SET status='CANCELLED',cancelled_by_user_id=?,cancelled_at=?,cancellation_reason=?,cancellation_mutation_id=?,updated_at=? WHERE id=? AND status='ACTIVE'`)
+            .bind(f.userId,"2026-10-11T05:00:01.000Z","Concurrent cancellation",createCanonicalId(),"2026-10-11T05:00:01.000Z",f.assignmentId).run();
+        }
+        return resolved;
+      },
+    } as WorkforceOperationalSpaceTargetResolver;
+    const service=new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:02.000Z"));
+
+    await expect(service.materialize(createRequestContext("development"),{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId}))
+      .rejects.toThrow("WORKFORCE_STAFF_DUTY_SHIFT_CONTEXT_INVALID");
+    const instanceCount=await db.prepare(`SELECT count(*) count FROM workforce_staff_duty_instances WHERE shift_assignment_id=?`).bind(f.assignmentId).first<{count:number}>();
+    const sourceCount=await db.prepare(`SELECT count(*) count FROM workforce_staff_duty_instance_sources s JOIN workforce_staff_duty_instances d ON d.id=s.duty_instance_id WHERE d.shift_assignment_id=?`).bind(f.assignmentId).first<{count:number}>();
+    expect(Number(instanceCount!.count)).toBe(0);
+    expect(Number(sourceCount!.count)).toBe(0);
+  });
 });
 
 function createService(){const resolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));return new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));}
