@@ -132,6 +132,12 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
     const secondPage = (second.body as { data: ManagerTimekeepingPage }).data;
     expect(secondPage.data.map(row => row.id)).toEqual([closedId]);
     expect(secondPage.summary).toEqual({ totalSessions: 2, openSessions: 1, closedSessions: 1 });
+
+    const offsetPageResponse = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: { centerId, workDate: "2026-09-06", limit: 1, offset: 1 } }, founder);
+    expect(offsetPageResponse.status).toBe(200);
+    const offsetPage = (offsetPageResponse.body as { data: ManagerTimekeepingPage }).data;
+    expect(offsetPage.data.map(row => row.id)).toEqual([closedId]);
+    expect(offsetPage.summary).toEqual({ totalSessions: 2, openSessions: 1, closedSessions: 1 });
   });
 
   it("projects legacy nullable assignment without relaxing new check-in authority", async () => {
@@ -179,6 +185,10 @@ describe("WFM-TIME-BO F0 manager read plane", () => {
       { centerId, startDate: "2026-08-01", endDate: "2026-09-06" },
       { centerId, workDate: "2026-02-30" },
       { centerId, workDate: "2026-09-06", status: "BROKEN" },
+      { centerId, workDate: "2026-09-06", offset: -1 },
+      { centerId, workDate: "2026-09-06", offset: 1.5 },
+      { centerId, workDate: "2026-09-06", offset: 1000001 },
+      { centerId, workDate: "2026-09-06", offset: 1, cursor: "eyJjaGVja0luQXQiOiIyMDI2LTA5LTA2VDA1OjAwOjAwLjAwMFoiLCJpZCI6IjAxOTAwMDAwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwIn0" },
     ]) {
       const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "workforce/timekeeping", body: request }, founder);
       expect(response.status).toBe(400);
