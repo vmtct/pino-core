@@ -5,6 +5,7 @@ import { ensureFounderBootstrap } from "../src/modules/access-control/applicatio
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { DeliveryOperationalResponsibilitySessionProvider } from "../src/modules/delivery/application/operational-session-context-provider";
+import { SessionService } from "../src/modules/delivery/application/session-service";
 import { WorkforceOperationalSpaceTargetResolver } from "../src/modules/workforce/application/operational-space-target-resolver";
 import { StaffDutySpaceInstanceService } from "../src/modules/workforce/application/staff-duty-space-instance-service";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -14,7 +15,7 @@ const at="2026-10-11T00:00:00.000Z";
 const workDate="2026-10-13";
 
 interface Fixture{
-  userId:CanonicalId<"access_user">;centerId:CanonicalId<"center">;assignmentId:CanonicalId<"shift_assignment">;
+  userId:CanonicalId<"access_user">;centerId:CanonicalId<"center">;pathId:CanonicalId<"path_program">;assignmentId:CanonicalId<"shift_assignment">;
   spaceA:CanonicalId<"learning_space">;spaceB:CanonicalId<"learning_space">;
   classA:CanonicalId<"running_class">;classB:CanonicalId<"running_class">;
   sessionA:CanonicalId<"session">;sessionB:CanonicalId<"session">;
@@ -78,6 +79,30 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
     await expect(db.prepare(`INSERT INTO workforce_staff_duty_instances(id,shift_assignment_id,staff_member_id,center_id,work_date,definition_ref,target_type,target_id,dedupe_scope,created_by_user_id,created_at) VALUES(?,?,?,?,?,'TA_SPACE_SETUP','SPACE',?,'SHIFT_SPACE',?,?)`).bind(bad,f.assignmentId,createCanonicalId<"staff_member">(),f.centerId,workDate,f.spaceA,f.userId,at).run()).rejects.toThrow("WORKFORCE_STAFF_DUTY_SHIFT_CONTEXT_INVALID");
   });
 
+  it("rolls back when replacement lineage becomes ambiguous after resolution but before persistence",async()=>{
+    const f=await setupFixture(false),context=createRequestContext("development");
+    const sessions=new SessionService(db,undefined,()=>new Date("2026-10-11T04:50:00.000Z"));
+    await sessions.cancel(context,f.sessionA,{expectedVersion:1,cancelledByUserId:f.userId,reason:"Activate replacement lineage"});
+    await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceA,localDate:workDate,windowStartsLocal:"18:00",windowEndsLocal:"19:00",replacementForSessionId:f.sessionA,createdByUserId:f.userId});
+    const baseResolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
+    let injected=false;
+    const resolver={
+      resolve:async(responsibilityId:Parameters<WorkforceOperationalSpaceTargetResolver["resolve"]>[0])=>{
+        const resolved=await baseResolver.resolve(responsibilityId);
+        if(!injected&&resolved.runningClassId===f.classA){
+          injected=true;
+          await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceA,localDate:workDate,windowStartsLocal:"18:10",windowEndsLocal:"19:10",replacementForSessionId:f.sessionA,createdByUserId:f.userId});
+        }
+        return resolved;
+      },
+    } as WorkforceOperationalSpaceTargetResolver;
+    const service=new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));
+    await expect(service.materialize(context,{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId}))
+      .rejects.toThrow("WORKFORCE_STAFF_DUTY_SOURCE_LINEAGE_NOT_UNIQUE");
+    const instanceCount=await db.prepare(`SELECT count(*) count FROM workforce_staff_duty_instances WHERE shift_assignment_id=?`).bind(f.assignmentId).first<{count:number}>();
+    expect(Number(instanceCount!.count)).toBe(0);
+  });
+
   it("rolls back a new DutyInstance when the ShiftAssignment cancels after resolution but before persistence",async()=>{
     const f=await setupFixture(false);
     const baseResolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
@@ -125,5 +150,5 @@ async function setupFixture(secondClassDifferentSpace:boolean):Promise<Fixture>{
     db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(responsibilityA,assignmentId,classA,bootstrap.founderUserId,at,at,at),
     db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(responsibilityB,assignmentId,classB,bootstrap.founderUserId,at,at,at),
   ]);
-  return{userId:bootstrap.founderUserId,centerId,assignmentId,spaceA,spaceB,classA,classB,sessionA,sessionB};
+  return{userId:bootstrap.founderUserId,centerId,pathId,assignmentId,spaceA,spaceB,classA,classB,sessionA,sessionB};
 }

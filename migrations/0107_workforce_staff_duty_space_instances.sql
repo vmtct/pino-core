@@ -59,6 +59,28 @@ ON workforce_staff_duty_instance_sources(duty_instance_id,running_class_id,sessi
 CREATE TRIGGER workforce_staff_duty_instance_source_context_insert
 BEFORE INSERT ON workforce_staff_duty_instance_sources
 BEGIN
+  SELECT RAISE(ABORT,'WORKFORCE_STAFF_DUTY_SOURCE_LINEAGE_NOT_UNIQUE')
+  WHERE NOT EXISTS (
+    WITH RECURSIVE lineage(id,status,replacement_for_session_id,eligible) AS (
+      SELECT root.id,root.status,root.replacement_for_session_id,1
+      FROM sessions root
+      WHERE root.id=NEW.root_session_id
+      UNION ALL
+      SELECT child.id,child.status,child.replacement_for_session_id,
+        CASE WHEN parent.eligible=1 AND parent.status='CANCELLED' THEN 1 ELSE 0 END
+      FROM sessions child
+      JOIN lineage parent ON child.replacement_for_session_id=parent.id
+    )
+    SELECT 1
+    FROM lineage selected
+    WHERE selected.id=NEW.session_id
+      AND selected.eligible=1
+      AND selected.status<>'CANCELLED'
+      AND (
+        SELECT count(*) FROM lineage candidate
+        WHERE candidate.eligible=1 AND candidate.status<>'CANCELLED'
+      )=1
+  );
   SELECT RAISE(ABORT,'WORKFORCE_STAFF_DUTY_SOURCE_TARGET_MISMATCH')
   WHERE NOT EXISTS (
     SELECT 1 FROM workforce_staff_duty_instances d
