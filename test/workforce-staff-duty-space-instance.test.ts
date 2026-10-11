@@ -1,0 +1,105 @@
+import { env } from "cloudflare:test";
+import { describe, expect, it } from "vitest";
+import { createRequestContext } from "../src/app/request-context";
+import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
+import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
+import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
+import { DeliveryOperationalResponsibilitySessionProvider } from "../src/modules/delivery/application/operational-session-context-provider";
+import { WorkforceOperationalSpaceTargetResolver } from "../src/modules/workforce/application/operational-space-target-resolver";
+import { StaffDutySpaceInstanceService } from "../src/modules/workforce/application/staff-duty-space-instance-service";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+
+const db=env.DB;
+const at="2026-10-11T00:00:00.000Z";
+const workDate="2026-10-13";
+
+interface Fixture{
+  userId:CanonicalId<"access_user">;centerId:CanonicalId<"center">;assignmentId:CanonicalId<"shift_assignment">;
+  spaceA:CanonicalId<"learning_space">;spaceB:CanonicalId<"learning_space">;
+  classA:CanonicalId<"running_class">;classB:CanonicalId<"running_class">;
+  sessionA:CanonicalId<"session">;sessionB:CanonicalId<"session">;
+}
+
+describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
+  it("dedupes two assigned RunningClasses sharing one Space into one immutable instance",async()=>{
+    const f=await setupFixture(false),service=createService();
+    const first=await service.materialize(createRequestContext("development"),{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId});
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatchObject({shiftAssignmentId:f.assignmentId,targetType:"SPACE",targetId:f.spaceA,dedupeScope:"SHIFT_SPACE",definitionRef:"TA_SPACE_SETUP"});
+    expect(first[0]!.sources.map(source=>source.runningClassId).sort()).toEqual([f.classA,f.classB].sort());
+    expect(first[0]!.sources.map(source=>source.sessionId).sort()).toEqual([f.sessionA,f.sessionB].sort());
+
+    const replay=await service.materialize(createRequestContext("development"),{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId});
+    expect(replay).toHaveLength(1);
+    expect(replay[0]!.id).toBe(first[0]!.id);
+    const instanceCount=await db.prepare(`SELECT count(*) count FROM workforce_staff_duty_instances WHERE shift_assignment_id=? AND definition_ref='TA_SPACE_SETUP'`).bind(f.assignmentId).first<{count:number}>();
+    const sourceCount=await db.prepare(`SELECT count(*) count FROM workforce_staff_duty_instance_sources WHERE duty_instance_id=?`).bind(first[0]!.id).first<{count:number}>();
+    expect(Number(instanceCount!.count)).toBe(1);expect(Number(sourceCount!.count)).toBe(2);
+  });
+
+  it("creates one instance per Space and keeps definition identity explicit",async()=>{
+    const f=await setupFixture(true),service=createService();
+    const setup=await service.materialize(createRequestContext("development"),{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId});
+    expect(setup.map(item=>item.targetId).sort()).toEqual([f.spaceA,f.spaceB].sort());
+    const closeout=await service.materialize(createRequestContext("development"),{shiftAssignmentId:f.assignmentId,definitionRef:"SPACE_CLOSEOUT",actorUserId:f.userId});
+    expect(closeout).toHaveLength(2);
+    expect(new Set([...setup,...closeout].map(item=>item.id)).size).toBe(4);
+  });
+
+  it("never retargets a materialized instance from current RunningClass room drift",async()=>{
+    const f=await setupFixture(false),service=createService();
+    const first=await service.materialize(createRequestContext("development"),{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId});
+    await db.prepare(`UPDATE running_classes SET learning_space_id=?,version=version+1,updated_at=? WHERE id IN (?,?)`).bind(f.spaceB,"2026-10-11T01:00:00.000Z",f.classA,f.classB).run();
+    const replay=await service.materialize(createRequestContext("development"),{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId});
+    expect(replay).toHaveLength(1);expect(replay[0]!.id).toBe(first[0]!.id);expect(replay[0]!.targetId).toBe(f.spaceA);
+  });
+
+  it("protects DutyInstance and source provenance from update/delete rewrites",async()=>{
+    const f=await setupFixture(false),service=createService();
+    const [instance]=await service.materialize(createRequestContext("development"),{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId});
+    await expect(db.prepare(`UPDATE workforce_staff_duty_instances SET definition_ref='MUTATED' WHERE id=?`).bind(instance!.id).run()).rejects.toThrow("WORKFORCE_STAFF_DUTY_INSTANCE_IMMUTABLE");
+    await expect(db.prepare(`DELETE FROM workforce_staff_duty_instance_sources WHERE duty_instance_id=?`).bind(instance!.id).run()).rejects.toThrow("WORKFORCE_STAFF_DUTY_SOURCE_IMMUTABLE");
+  });
+  it("keeps identical definition+Space distinct across ShiftAssignments",async()=>{
+    const f=await setupFixture(false),service=createService();
+    const [first]=await service.materialize(createRequestContext("development"),{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId});
+    const row=await db.prepare(`SELECT shift_template_id FROM workforce_shift_assignments WHERE id=?`).bind(f.assignmentId).first<{shift_template_id:string}>();
+    const staff2=createCanonicalId<"staff_member">(),assignment2=createCanonicalId<"shift_assignment">(),instance2=createCanonicalId<"staff_duty_instance">();
+    await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,'PAP464 second staff','active',?,?)`).bind(staff2,at,at).run();
+    await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(assignment2,staff2,f.centerId,workDate,row!.shift_template_id,f.userId,at,at,at).run();
+    await db.prepare(`INSERT INTO workforce_staff_duty_instances(id,shift_assignment_id,staff_member_id,center_id,work_date,definition_ref,target_type,target_id,dedupe_scope,created_by_user_id,created_at) VALUES(?,?,?,?,?,'TA_SPACE_SETUP','SPACE',?,'SHIFT_SPACE',?,?)`).bind(instance2,assignment2,staff2,f.centerId,workDate,f.spaceA,f.userId,at).run();
+    expect(instance2).not.toBe(first!.id);
+    const rows=await db.prepare(`SELECT id FROM workforce_staff_duty_instances WHERE definition_ref='TA_SPACE_SETUP' AND target_id=? AND shift_assignment_id IN (?,?)`).bind(f.spaceA,f.assignmentId,assignment2).all<{id:string}>();
+    expect(rows.results).toHaveLength(2);
+  });
+
+  it("fails closed when persisted DutyInstance context disagrees with its ShiftAssignment",async()=>{
+    const f=await setupFixture(false),bad=createCanonicalId<"staff_duty_instance">();
+    await expect(db.prepare(`INSERT INTO workforce_staff_duty_instances(id,shift_assignment_id,staff_member_id,center_id,work_date,definition_ref,target_type,target_id,dedupe_scope,created_by_user_id,created_at) VALUES(?,?,?,?,?,'TA_SPACE_SETUP','SPACE',?,'SHIFT_SPACE',?,?)`).bind(bad,f.assignmentId,createCanonicalId<"staff_member">(),f.centerId,workDate,f.spaceA,f.userId,at).run()).rejects.toThrow("WORKFORCE_STAFF_DUTY_SHIFT_CONTEXT_INVALID");
+  });
+
+});
+
+function createService(){const resolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));return new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));}
+
+async function setupFixture(secondClassDifferentSpace:boolean):Promise<Fixture>{
+  const context=createRequestContext("development"),bootstrap=await ensureFounderBootstrap(db,context,`pap464-${createCanonicalId().slice(-8)}@pino.invalid`),centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
+  const pathId=createCanonicalId<"path_program">(),spaceA=createCanonicalId<"learning_space">(),spaceB=createCanonicalId<"learning_space">(),classA=createCanonicalId<"running_class">(),classB=createCanonicalId<"running_class">(),sessionA=createCanonicalId<"session">(),sessionB=createCanonicalId<"session">(),staffId=createCanonicalId<"staff_member">(),templateId=createCanonicalId<"shift_template">(),assignmentId=createCanonicalId<"shift_assignment">(),responsibilityA=createCanonicalId<"running_class_responsibility">(),responsibilityB=createCanonicalId<"running_class_responsibility">(),code=createCanonicalId().slice(-8);
+  await db.batch([
+    db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)`).bind(pathId,`pap464-${code}`,`PAP464 ${code}`,at,at),
+    db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,'PAP464 A',6,8,'ACTIVE',1,?,?)`).bind(spaceA,centerId,`a-${code}`,at,at),
+    db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,'PAP464 B',6,8,'ACTIVE',1,?,?)`).bind(spaceB,centerId,`b-${code}`,at,at),
+    db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,2,'18:00','19:00','FIXED_COHORT',60,6,8,'ACTIVE',1,?,?)`).bind(classA,centerId,pathId,spaceA,`A ${code}`,at,at),
+    db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,2,'19:00','20:00','FIXED_COHORT',60,6,8,'ACTIVE',1,?,?)`).bind(classB,centerId,pathId,secondClassDifferentSpace?spaceB:spaceA,`B ${code}`,at,at),
+    db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,?,'active',?,?)`).bind(staffId,`PAP464 ${code}`,at,at),
+    db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'PAP464 Shift','17:30','21:00','ACTIVE',?,?)`).bind(templateId,centerId,`shift-${code}`,at,at),
+  ]);
+  await db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'2026-10-13T11:00:00.000Z','2026-10-13T12:00:00.000Z','Asia/Ho_Chi_Minh','FIXED_COHORT',1,'PAP464_V1','[]',6,8,6,8,'SCHEDULED',1,?,?,?)`).bind(sessionA,centerId,pathId,spaceA,classA,workDate,`${workDate}T18:00`,`${workDate}T19:00`,bootstrap.founderUserId,at,at).run();
+  await db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'2026-10-13T12:00:00.000Z','2026-10-13T13:00:00.000Z','Asia/Ho_Chi_Minh','FIXED_COHORT',1,'PAP464_V1','[]',6,8,6,8,'SCHEDULED',1,?,?,?)`).bind(sessionB,centerId,pathId,secondClassDifferentSpace?spaceB:spaceA,classB,workDate,`${workDate}T19:00`,`${workDate}T20:00`,bootstrap.founderUserId,at,at).run();
+  await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(assignmentId,staffId,centerId,workDate,templateId,bootstrap.founderUserId,at,at,at).run();
+  await db.batch([
+    db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(responsibilityA,assignmentId,classA,bootstrap.founderUserId,at,at,at),
+    db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(responsibilityB,assignmentId,classB,bootstrap.founderUserId,at,at,at),
+  ]);
+  return{userId:bootstrap.founderUserId,centerId,assignmentId,spaceA,spaceB,classA,classB,sessionA,sessionB};
+}
