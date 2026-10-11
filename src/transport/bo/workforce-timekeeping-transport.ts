@@ -40,6 +40,7 @@ export async function dispatchWorkforceTimekeepingTransport(
       ...optionalStaff(body, parsed.query),
       ...optionalStatus(body, parsed.query),
       ...optionalLimit(body, parsed.query),
+      ...optionalOffset(body, parsed.query),
       ...optionalStringField(body, parsed.query, "cursor"),
     };
     const page = await new WorkforceTimekeepingManagerReadService(env.DB, access).list(principal, input);
@@ -133,6 +134,14 @@ function optionalLimit(body: Record<string, unknown>, query: URLSearchParams): P
   const parsed = typeof raw === "number" ? raw : Number(requiredString(raw));
   if (!Number.isSafeInteger(parsed)) invalid("limit must be an integer");
   return { limit: parsed };
+}
+
+function optionalOffset(body: Record<string, unknown>, query: URLSearchParams): Partial<ManagerTimekeepingQuery> {
+  const raw = value(body, query, "offset");
+  if (raw === undefined) return {};
+  const parsed = typeof raw === "number" ? raw : Number(requiredString(raw));
+  if (!Number.isSafeInteger(parsed)) invalid("offset must be an integer");
+  return { offset: parsed };
 }
 
 function correctionTypeValue(value: unknown): "CHECK_IN_AT" | "CHECK_OUT_AT" {

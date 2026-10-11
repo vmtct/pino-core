@@ -16,6 +16,7 @@ export interface ManagerTimekeepingQuery {
   staffMemberId?: CanonicalId<"staff_member">;
   status?: ManagerTimekeepingStatus;
   limit?: number;
+  offset?: number;
   cursor?: string;
 }
 
@@ -119,7 +120,10 @@ export class WorkforceTimekeepingManagerReadService {
   async list(principal: AccessPrincipal, input: ManagerTimekeepingQuery): Promise<ManagerTimekeepingPage> {
     const { startDate, endDate } = validateDates(input);
     const limit = input.limit ?? 50;
+    const offset = input.offset ?? 0;
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 100) invalid("limit must be between 1 and 100");
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 1_000_000) invalid("offset must be between 0 and 1000000");
+    if (input.cursor && offset !== 0) invalid("cursor and offset are mutually exclusive");
     if (input.status !== undefined && input.status !== "OPEN" && input.status !== "CLOSED") invalid("status must be OPEN or CLOSED");
 
     const resource = { centerId: input.centerId };
@@ -156,9 +160,9 @@ export class WorkforceTimekeepingManagerReadService {
       LEFT JOIN workforce_timekeeping_corrections c ON c.timekeeping_session_id=s.id
         AND NOT EXISTS(SELECT 1 FROM workforce_timekeeping_corrections n WHERE n.supersedes_correction_id=c.id)
       WHERE ${where.join(" AND ")}
-      ORDER BY s.check_in_at DESC,s.id DESC LIMIT ?`;
+      ORDER BY s.check_in_at DESC,s.id DESC LIMIT ? OFFSET ?`;
     const [result, summary] = await Promise.all([
-      this.db.prepare(sql).bind(...args, limit + 1).all<Row>(),
+      this.db.prepare(sql).bind(...args, limit + 1, offset).all<Row>(),
       this.db.prepare(`SELECT count(*) total, sum(CASE WHEN s.status='OPEN' THEN 1 ELSE 0 END) open_count, sum(CASE WHEN s.status='CLOSED' THEN 1 ELSE 0 END) closed_count FROM workforce_timekeeping_sessions s WHERE ${summaryWhere.join(" AND ")}`).bind(...summaryArgs).first<{ total:number; open_count:number|null; closed_count:number|null }>(),
     ]);
     const rows = result.results.slice(0, limit);
