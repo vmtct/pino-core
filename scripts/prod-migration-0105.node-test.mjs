@@ -1,11 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import {TARGET_FILENAME,BASELINE_FILENAME,EXPECTED_TRIGGERS,canonicalLedger,targetLedgerEntry,validateCanonicalTargetSet,validateIsolatedTargetSet,validateUniqueMigrationOrdinals,classifyProductionLedger,verifyPostflight,verifySchemaTriggers,canonicalTriggerDefinitions,verifyCiAuthority} from "./prod-migration-0105.mjs";
+import {TARGET_FILENAME,BASELINE_FILENAME,EXPECTED_TRIGGERS,canonicalLedger,canonicalFullLedger,targetLedgerEntry,validateCanonicalTargetSet,validateIsolatedTargetSet,validateUniqueMigrationOrdinals,classifyProductionLedger,verifyPostflight,verifySchemaTriggers,canonicalTriggerDefinitions,verifyCiAuthority} from "./prod-migration-0105.mjs";
 
 const files=fs.readdirSync(new URL("../migrations/",import.meta.url));
 const baseline=canonicalLedger(files,{includeTarget:false});
 const complete=canonicalLedger(files,{includeTarget:true});
+const futureFiles=[...files,"0106_future_authority_refresh.sql"];
+const superseded=canonicalFullLedger(futureFiles);
 const workflow=fs.readFileSync(new URL("../.github/workflows/core-production-migration-0105.yml",import.meta.url),"utf8");
 
 test("canonical 0105 target follows exact 0104 baseline with unique numeric ordinals",()=>{
@@ -19,6 +21,8 @@ test("canonical 0105 target follows exact 0104 baseline with unique numeric ordi
   assert.deepEqual(classifyProductionLedger(baseline,files),{state:"READY",head:"0104"});
   assert.deepEqual(classifyProductionLedger(complete,files),{state:"ALREADY_COMPLETE",head:"0105"});
   assert.deepEqual(verifyPostflight(complete,files),{state:"PASS",head:"0105"});
+  assert.deepEqual(classifyProductionLedger(superseded,futureFiles),{state:"ALREADY_SUPERSEDED",head:"0106"});
+  assert.throws(()=>classifyProductionLedger([...superseded,{id:superseded.length+1,name:"9999_unknown.sql"}],futureFiles),/not exact canonical/);
 });
 
 test("0105 verifier requires exact canonical Specialty archived-Path trigger definitions",()=>{
@@ -65,6 +69,11 @@ test("0105 workflow is one-shot fail-safe authority",()=>{
   assert.match(workflow,/PRAGMA foreign_key_check/);
   assert.match(workflow,/assert-live-issue-authority/);
   assert.match(workflow,/group: pino-core-production/);
+  assert.match(workflow,/ALREADY_SUPERSEDED/);
+  assert.match(workflow,/terminal-ledger\.json/);
+  const apply=workflow.slice(workflow.indexOf("- name: Apply reviewed canonical migration 0105 only"),workflow.indexOf("- name: Postflight exact 0105 invariants"));
+  assert.match(apply,/steps\.preflight\.outputs\.state == 'READY'/);
+  assert.doesNotMatch(apply,/ALREADY_SUPERSEDED/);
 });
 
 test("0105 workflow postflight trigger inventory stays in exact parity with canonical verifier on both terminal paths",()=>{

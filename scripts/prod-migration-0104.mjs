@@ -33,10 +33,15 @@ export function canonicalLedger(files,{includeTarget=true}={}){
   const selected=includeTarget?names.slice(0,targetIndex+1):names.slice(0,targetIndex);
   return selected.map((name,index)=>({id:index+1,name}));
 }
+export function canonicalFullLedger(files){
+  canonicalLedger(files,{includeTarget:true});
+  return canonicalMigrationNames(files).map((name,index)=>({id:index+1,name}));
+}
 export function validateCanonicalTargetSet(files){
   canonicalLedger(files,{includeTarget:true});
   return [TARGET_FILENAME];
 }
+
 export function validateIsolatedTargetSet(files){
   const sql=files.filter(name=>name.endsWith('.sql')).sort();
   if(sql.length!==1||sql[0]!==TARGET_FILENAME)throw new Error('Isolated 0104 set drift: '+sql.join(', '));
@@ -64,9 +69,11 @@ function mismatch(applied,expected){
 export function classifyProductionLedger(applied,files){
   const baseline=canonicalLedger(files,{includeTarget:false});
   const complete=canonicalLedger(files,{includeTarget:true});
+  const full=canonicalFullLedger(files);
   if(!mismatch(applied,complete))return{state:'ALREADY_COMPLETE',head:'0104'};
+  if(full.length>complete.length&&!mismatch(applied,full))return{state:'ALREADY_SUPERSEDED',head:full.at(-1).name.slice(0,4)};
   if(!mismatch(applied,baseline))return{state:'READY',head:BASELINE_FILENAME.slice(0,4)};
-  throw new Error('Production migration ledger is not exact canonical pre-0104 baseline or exact 0104 completion.');
+  throw new Error('Production migration ledger is not exact canonical pre-0104 baseline, exact 0104 completion, or an exact canonical superset containing 0104.');
 }
 export function verifyPostflight(applied,files){
   const expected=canonicalLedger(files,{includeTarget:true}),drift=mismatch(applied,expected);
