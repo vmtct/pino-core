@@ -6,7 +6,9 @@ import {TARGET_FILENAME,BASELINE_FILENAME,EXPECTED_TRIGGERS,canonicalLedger,cano
 const files=fs.readdirSync(new URL("../migrations/",import.meta.url));
 const baseline=canonicalLedger(files,{includeTarget:false});
 const complete=canonicalLedger(files,{includeTarget:true});
-const futureFiles=[...files,"0106_future_authority_refresh.sql"];
+const highestOrdinal=Math.max(...files.map(name=>Number(name.match(/^(\d{4})_/)?.[1]??-1)));
+const futureOrdinal=String(highestOrdinal+1).padStart(4,"0");
+const futureFiles=[...files,`${futureOrdinal}_future_authority_refresh.sql`];
 const superseded=canonicalFullLedger(futureFiles);
 const workflow=fs.readFileSync(new URL("../.github/workflows/core-production-migration-0105.yml",import.meta.url),"utf8");
 
@@ -21,7 +23,7 @@ test("canonical 0105 target follows exact 0104 baseline with unique numeric ordi
   assert.deepEqual(classifyProductionLedger(baseline,files),{state:"READY",head:"0104"});
   assert.deepEqual(classifyProductionLedger(complete,files),{state:"ALREADY_COMPLETE",head:"0105"});
   assert.deepEqual(verifyPostflight(complete,files),{state:"PASS",head:"0105"});
-  assert.deepEqual(classifyProductionLedger(superseded,futureFiles),{state:"ALREADY_SUPERSEDED",head:"0106"});
+  assert.deepEqual(classifyProductionLedger(superseded,futureFiles),{state:"ALREADY_SUPERSEDED",head:futureOrdinal});
   assert.throws(()=>classifyProductionLedger([...superseded,{id:superseded.length+1,name:"9999_unknown.sql"}],futureFiles),/not exact canonical/);
 });
 
