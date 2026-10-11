@@ -19,6 +19,7 @@ interface Fixture{
   spaceA:CanonicalId<"learning_space">;spaceB:CanonicalId<"learning_space">;
   classA:CanonicalId<"running_class">;classB:CanonicalId<"running_class">;
   sessionA:CanonicalId<"session">;sessionB:CanonicalId<"session">;
+  responsibilityA:CanonicalId<"running_class_responsibility">;responsibilityB:CanonicalId<"running_class_responsibility">;
 }
 
 describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
@@ -103,6 +104,29 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
     expect(Number(instanceCount!.count)).toBe(0);
   });
 
+  it("rolls back when persisted source lineage traverses an out-of-date intermediate after resolution",async()=>{
+    const f=await setupFixture(false),context=createRequestContext("development");
+    const baseResolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
+    const baseline=await baseResolver.resolve(f.responsibilityA);
+    const baselineTarget=baseline.targets.find(target=>target.sessionId===f.sessionA)!;
+    const sessions=new SessionService(db,undefined,()=>new Date("2026-10-11T04:55:00.000Z"));
+    await sessions.cancel(context,f.sessionA,{expectedVersion:1,cancelledByUserId:f.userId,reason:"Activate out-of-date intermediate"});
+    const intermediate=await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceA,localDate:"2026-10-14",windowStartsLocal:"18:00",windowEndsLocal:"19:00",replacementForSessionId:f.sessionA,createdByUserId:f.userId});
+    await sessions.cancel(context,intermediate.id,{expectedVersion:1,cancelledByUserId:f.userId,reason:"Return lineage to duty date"});
+    const leaf=await new SessionService(db,undefined,()=>new Date("2026-10-11T04:56:00.000Z")).createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceA,localDate:workDate,windowStartsLocal:"18:00",windowEndsLocal:"19:00",replacementForSessionId:intermediate.id,createdByUserId:f.userId});
+    const resolver={
+      resolve:async(responsibilityId:Parameters<WorkforceOperationalSpaceTargetResolver["resolve"]>[0])=>{
+        if(responsibilityId!==f.responsibilityA)return baseResolver.resolve(responsibilityId);
+        return{...baseline,targets:[{...baselineTarget,sessionId:leaf.id,replacementForSessionId:intermediate.id,replacementDepth:2,learningSpaceId:f.spaceA,centerId:f.centerId,workDate,scheduledStartsLocal:workDate+"T18:00",scheduledEndsLocal:workDate+"T19:00"}],exclusions:[]};
+      },
+    } as WorkforceOperationalSpaceTargetResolver;
+    const service=new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));
+    await expect(service.materialize(context,{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId}))
+      .rejects.toThrow("WORKFORCE_STAFF_DUTY_SOURCE_LINEAGE_NOT_UNIQUE");
+    const instanceCount=await db.prepare("SELECT count(*) count FROM workforce_staff_duty_instances WHERE shift_assignment_id=?").bind(f.assignmentId).first<{count:number}>();
+    expect(Number(instanceCount!.count)).toBe(0);
+  });
+
   it("rolls back a new DutyInstance when the ShiftAssignment cancels after resolution but before persistence",async()=>{
     const f=await setupFixture(false);
     const baseResolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
@@ -150,5 +174,5 @@ async function setupFixture(secondClassDifferentSpace:boolean):Promise<Fixture>{
     db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(responsibilityA,assignmentId,classA,bootstrap.founderUserId,at,at,at),
     db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(responsibilityB,assignmentId,classB,bootstrap.founderUserId,at,at,at),
   ]);
-  return{userId:bootstrap.founderUserId,centerId,pathId,assignmentId,spaceA,spaceB,classA,classB,sessionA,sessionB};
+  return{userId:bootstrap.founderUserId,centerId,pathId,assignmentId,spaceA,spaceB,classA,classB,sessionA,sessionB,responsibilityA,responsibilityB};
 }

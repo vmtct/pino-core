@@ -61,13 +61,21 @@ BEFORE INSERT ON workforce_staff_duty_instance_sources
 BEGIN
   SELECT RAISE(ABORT,'WORKFORCE_STAFF_DUTY_SOURCE_LINEAGE_NOT_UNIQUE')
   WHERE NOT EXISTS (
-    WITH RECURSIVE lineage(id,status,replacement_for_session_id,eligible) AS (
-      SELECT root.id,root.status,root.replacement_for_session_id,1
+    WITH RECURSIVE
+    duty_context(center_id,work_date) AS (
+      SELECT center_id,work_date FROM workforce_staff_duty_instances WHERE id=NEW.duty_instance_id
+    ),
+    lineage(id,status,replacement_for_session_id,eligible) AS (
+      SELECT root.id,root.status,root.replacement_for_session_id,
+        CASE WHEN root.center_id=(SELECT center_id FROM duty_context)
+          AND root.local_date=(SELECT work_date FROM duty_context) THEN 1 ELSE 0 END
       FROM sessions root
       WHERE root.id=NEW.root_session_id
       UNION ALL
       SELECT child.id,child.status,child.replacement_for_session_id,
-        CASE WHEN parent.eligible=1 AND parent.status='CANCELLED' THEN 1 ELSE 0 END
+        CASE WHEN parent.eligible=1 AND parent.status='CANCELLED'
+          AND child.center_id=(SELECT center_id FROM duty_context)
+          AND child.local_date=(SELECT work_date FROM duty_context) THEN 1 ELSE 0 END
       FROM sessions child
       JOIN lineage parent ON child.replacement_for_session_id=parent.id
     )
