@@ -118,8 +118,9 @@ async function executePlanningWithPrincipal(
         centerId,
         termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)),
       });
-      const [roleAssignments, sessions, assignments] = await Promise.all([
+      const [roleAssignments, runningClassResponsibilities, sessions, assignments] = await Promise.all([
         operational.listRoles(centerId, base.startDate, base.endDate),
+        operational.listRunningClassResponsibilities(centerId, base.startDate, base.endDate),
         operational.listTeachingSessions(principal, centerId, base.startDate, base.endDate),
         Promise.all(base.assignments.map(async assignment => ({
           ...assignment,
@@ -128,7 +129,7 @@ async function executePlanningWithPrincipal(
       ]);
       return {
         status: 200,
-        body: { data: { ...base, assignments, roleAssignments, sessions } },
+        body: { data: { ...base, assignments, roleAssignments, runningClassResponsibilities, sessions } },
         requestId: context.requestId,
       };
     }
@@ -385,7 +386,14 @@ function operationalRoles(value: unknown): OperationalRolePlan[] {
   return value.map((raw) => {
     const item = objectBody(raw);
     if (item.roleType === "FRONT_DESK") return { roleType: "FRONT_DESK" };
+    if (item.roleType === "TEACHING_ASSISTANT") {
+      return { roleType: "TEACHING_ASSISTANT", runningClassId: parseCanonicalId<"running_class">(stringField(item.runningClassId)) };
+    }
     if (item.roleType !== "TEACHER") invalid("Invalid operational role");
+    if (item.runningClassId !== undefined) {
+      if (item.sessionId !== undefined || item.makeLearningOwner === true) invalid("RunningClass Teacher responsibility cannot mutate Session learning ownership");
+      return { roleType: "TEACHER", runningClassId: parseCanonicalId<"running_class">(stringField(item.runningClassId)) };
+    }
     const makeLearningOwner = item.makeLearningOwner === true;
     return {
       roleType: "TEACHER",

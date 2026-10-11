@@ -13,7 +13,7 @@ import type { SessionLearningOwner } from "../../participation/domain/session-le
 import type { ActiveStaffProvider, WorkforceCommandReplay, WorkforceShiftAuthorizer } from "./shift-operations-service";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
 import type { ShiftAssignmentId, ShiftTemplateId, ShiftTimeBasis, StaffShiftAssignment, TermWeekContextProvider } from "../domain/shift-operations";
-import type { OperationalRolePlan, ShiftRoleAssignment, WorkforceTeachingSessionOption } from "../domain/shift-role-assignment";
+import type { LegacyTeacherSessionRolePlan, OperationalRolePlan, RunningClassOperationalResponsibility, RunningClassOperationalRolePlan, ShiftRoleAssignment, WorkforceTeachingSessionOption } from "../domain/shift-role-assignment";
 
 interface TemplateRow { id:string; center_id:string; start_local_time:string; end_local_time:string; status:string }
 interface SessionRow {
@@ -22,6 +22,11 @@ interface SessionRow {
 }
 interface RoleRow {
   id:string; shift_assignment_id:string; role_type:"FRONT_DESK"|"TEACHER"; target_type:"CENTER"|"SESSION"; target_id:string;
+  status:"ACTIVE"|"CANCELLED"; version:number; assigned_by_user_id:string; assigned_at:string;
+  cancelled_by_user_id:string|null; cancelled_at:string|null; cancellation_reason:string|null; created_at:string; updated_at:string;
+}
+interface RunningClassResponsibilityRow {
+  id:string; shift_assignment_id:string; role_type:"TEACHER"|"TEACHING_ASSISTANT"; running_class_id:string;
   status:"ACTIVE"|"CANCELLED"; version:number; assigned_by_user_id:string; assigned_at:string;
   cancelled_by_user_id:string|null; cancelled_at:string|null; cancellation_reason:string|null; created_at:string; updated_at:string;
 }
@@ -46,6 +51,7 @@ export interface OperationalShiftPlanInput extends WorkforceCommandReplay {
 export interface OperationalShiftPlanResult {
   assignment: StaffShiftAssignment;
   roleAssignments: ShiftRoleAssignment[];
+  runningClassResponsibilities: RunningClassOperationalResponsibility[];
   learningOwners: SessionLearningOwner[];
 }
 
@@ -68,6 +74,14 @@ export class WorkforceOperationalShiftPlanningService {
       WHERE a.center_id=? AND a.work_date BETWEEN ? AND ? ORDER BY a.work_date,r.assigned_at,r.id`)
       .bind(centerId,startDate,endDate).all<RoleRow>();
     return rows.results.map(mapRole);
+  }
+
+  async listRunningClassResponsibilities(centerId: CenterId, startDate: string, endDate: string): Promise<RunningClassOperationalResponsibility[]> {
+    const rows = await this.db.prepare(`SELECT r.* FROM workforce_running_class_responsibilities r
+      JOIN workforce_shift_assignments a ON a.id=r.shift_assignment_id
+      WHERE a.center_id=? AND a.work_date BETWEEN ? AND ? ORDER BY a.work_date,r.assigned_at,r.id`)
+      .bind(centerId,startDate,endDate).all<RunningClassResponsibilityRow>();
+    return rows.results.map(mapRunningClassResponsibility);
   }
 
   async listTeachingSessions(principal: AccessPrincipal, centerId: CenterId, startDate: string, endDate: string): Promise<WorkforceTeachingSessionOption[]> {
@@ -99,14 +113,17 @@ export class WorkforceOperationalShiftPlanningService {
 
     const roles=normalizeRoles(input.roles);
     if(!roles.length) invalid("At least one operational role is required");
+    const legacyRoles=roles.filter(isLegacyRole);
+    const runningClassRoles=roles.filter(isRunningClassRole);
     const timeBasis=input.timeBasis??"SHIFT_TEMPLATE";
-    const hasFrontDesk=roles.some(role=>role.roleType==="FRONT_DESK");
-    const teacherCount=roles.filter(role=>role.roleType==="TEACHER").length;
+    const hasFrontDesk=legacyRoles.some(role=>role.roleType==="FRONT_DESK");
+    const teacherCount=legacyRoles.filter(role=>role.roleType==="TEACHER").length;
     if(timeBasis==="TEACHING_SESSIONS"&&(hasFrontDesk||teacherCount===0)) invalid("Theo giờ lớp requires Teacher-only responsibility");
     const template=await this.requireTemplate(input.centerId,input.shiftTemplateId);
     const week=input.termWeekId?await this.termWeeks.getTermWeekContext(input.termWeekId):null;
     if(input.termWeekId&&(!week||week.centerId!==input.centerId||input.workDate<week.startDate||input.workDate>week.endDate)) conflict("TermWeek must contain the selected work date");
-    await this.validateTeacherSessions(principal,input,template,roles);
+    await this.validateTeacherSessions(principal,input,template,legacyRoles);
+    await this.validateRunningClasses(input,template,runningClassRoles);
 
     const scope="workforce.operational_shift.plan";
     const prior=await this.replay(scope,input);
@@ -115,20 +132,22 @@ export class WorkforceOperationalShiftPlanningService {
       return {
         assignment:await this.requireAssignment(assignmentId),
         roleAssignments:await this.rolesForAssignment(assignmentId),
-        learningOwners:await this.learningOwnersForPlan(roles),
+        runningClassResponsibilities:await this.runningClassResponsibilitiesForAssignment(assignmentId),
+        learningOwners:await this.learningOwnersForPlan(legacyRoles),
       };
     }
 
     const assignmentId=createCanonicalId<"shift_assignment">(this.clock().valueOf());
     const at=this.clock().toISOString();
-    const roleRecords=roles.map((role,index)=>roleRecord(assignmentId,input,role,principal.userId,at,index));
+    const roleRecords=legacyRoles.map((role,index)=>roleRecord(assignmentId,input,role,principal.userId,at,index));
+    const runningClassRecords=runningClassRoles.map((role,index)=>runningClassResponsibilityRecord(assignmentId,role,principal.userId,at,roleRecords.length+index));
     const ownerPreparations:Array<{
       owner:SessionLearningOwner;
       statements:D1PreparedStatement[];
       commandIdempotencyKeyHash:string;
       requestFingerprint:string;
     }>=[];
-    for(const role of roles){
+    for(const role of legacyRoles){
       if(role.roleType!=="TEACHER"||!role.makeLearningOwner)continue;
       const commandIdempotencyKeyHash=await sha256(`${input.idempotencyKeyHash}:owner:${role.sessionId}`);
       const requestFingerprint=await sha256(JSON.stringify({
@@ -158,6 +177,13 @@ export class WorkforceOperationalShiftPlanningService {
           shiftAssignmentId:assignmentId,roleType:role.roleType,targetType:role.targetType,targetId:role.targetId,
         },{type:"user",id:principal.userId},at)),
       ]),
+      ...runningClassRecords.flatMap(role=>[
+        this.db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at)
+          VALUES(?,?,?,?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(role.id,role.shiftAssignmentId,role.roleType,role.runningClassId,principal.userId,at,at,at),
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_RUNNING_CLASS_RESPONSIBILITY_ASSIGNED","running_class_responsibility",role.id,{
+          shiftAssignmentId:assignmentId,roleType:role.roleType,runningClassId:role.runningClassId,
+        },{type:"user",id:principal.userId},at)),
+      ]),
       ...ownerPreparations.flatMap(({statements:ownerStatements})=>ownerStatements),
       this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at)
         VALUES(?,?,?,?,?,?,?)`).bind(
@@ -173,7 +199,8 @@ export class WorkforceOperationalShiftPlanningService {
         return {
           assignment:await this.requireAssignment(racedId),
           roleAssignments:await this.rolesForAssignment(racedId),
-          learningOwners:await this.learningOwnersForPlan(roles),
+          runningClassResponsibilities:await this.runningClassResponsibilitiesForAssignment(racedId),
+          learningOwners:await this.learningOwnersForPlan(legacyRoles),
         };
       }
       mapWriteError(error);
@@ -181,11 +208,12 @@ export class WorkforceOperationalShiftPlanningService {
     return {
       assignment:await this.requireAssignment(assignmentId),
       roleAssignments:await this.rolesForAssignment(assignmentId),
+      runningClassResponsibilities:await this.runningClassResponsibilitiesForAssignment(assignmentId),
       learningOwners:ownerPreparations.map(({owner})=>owner),
     };
   }
 
-  private async validateTeacherSessions(principal:AccessPrincipal,input:OperationalShiftPlanInput,template:TemplateRow,roles:OperationalRolePlan[]):Promise<Map<string,SessionRow>>{
+  private async validateTeacherSessions(principal:AccessPrincipal,input:OperationalShiftPlanInput,template:TemplateRow,roles:Array<{roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan>):Promise<Map<string,SessionRow>>{
     const result=new Map<string,SessionRow>();
     for(const role of roles){
       if(role.roleType!=="TEACHER")continue;
@@ -204,6 +232,17 @@ export class WorkforceOperationalShiftPlanningService {
     return result;
   }
 
+  private async validateRunningClasses(input:OperationalShiftPlanInput,template:TemplateRow,roles:RunningClassOperationalRolePlan[]):Promise<void>{
+    for(const role of roles){
+      const row=await this.db.prepare(`SELECT s.running_class_id,count(*) eligible_count
+        FROM sessions s WHERE s.running_class_id=? AND s.center_id=? AND s.local_date=? AND s.status<>'CANCELLED'
+          AND substr(s.scheduled_starts_local,12,5)>=? AND substr(s.scheduled_ends_local,12,5)<=?
+        GROUP BY s.running_class_id`).bind(role.runningClassId,input.centerId,input.workDate,template.start_local_time,template.end_local_time)
+        .first<{running_class_id:string;eligible_count:number}>();
+      if(!row||Number(row.eligible_count)<1) conflict("RunningClass must have an eligible Session inside the Shift context");
+    }
+  }
+
   private async requireTemplate(centerId:CenterId,id:ShiftTemplateId):Promise<TemplateRow>{
     const row=await this.db.prepare(`SELECT id,center_id,start_local_time,end_local_time,status FROM workforce_shift_templates WHERE id=? AND center_id=?`).bind(id,centerId).first<TemplateRow>();
     if(!row)notFound("ShiftTemplate was not found");
@@ -219,13 +258,17 @@ export class WorkforceOperationalShiftPlanningService {
     const rows=await this.db.prepare(`SELECT * FROM workforce_shift_role_assignments WHERE shift_assignment_id=? ORDER BY assigned_at,id`).bind(id).all<RoleRow>();
     return rows.results.map(mapRole);
   }
+  private async runningClassResponsibilitiesForAssignment(id:ShiftAssignmentId):Promise<RunningClassOperationalResponsibility[]>{
+    const rows=await this.db.prepare(`SELECT * FROM workforce_running_class_responsibilities WHERE shift_assignment_id=? ORDER BY assigned_at,id`).bind(id).all<RunningClassResponsibilityRow>();
+    return rows.results.map(mapRunningClassResponsibility);
+  }
   private async replay(scope:string,input:WorkforceCommandReplay):Promise<{assignmentId:string}|null>{
     const row=await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope,input.idempotencyKeyHash).first<ReceiptRow>();
     if(!row)return null;
     if(row.request_fingerprint!==input.requestFingerprint)idempotencyConflict();
     return JSON.parse(row.result_json) as {assignmentId:string};
   }
-  private async learningOwnersForPlan(roles:OperationalRolePlan[]):Promise<SessionLearningOwner[]>{
+  private async learningOwnersForPlan(roles:Array<{roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan>):Promise<SessionLearningOwner[]>{
     const owners=await Promise.all(roles.flatMap(role=>role.roleType==="TEACHER"&&role.makeLearningOwner?[this.owners.get(role.sessionId)]:[]));
     return owners.filter((owner):owner is SessionLearningOwner=>owner!==null);
   }
@@ -252,21 +295,25 @@ function sessionAccessResource(row:SessionRow):AccessResourceContext{
 function normalizeRoles(input:OperationalRolePlan[]):OperationalRolePlan[]{
   const seen=new Set<string>(),result:OperationalRolePlan[]=[];
   for(const role of input){
-    const key=role.roleType==="FRONT_DESK"?"FRONT_DESK":`TEACHER:${role.sessionId}`;
+    const key=role.roleType==="FRONT_DESK"?"FRONT_DESK":isRunningClassRole(role)?`${role.roleType}:RUNNING_CLASS:${role.runningClassId}`:`TEACHER:SESSION:${role.sessionId}`;
     if(seen.has(key))invalid("Duplicate operational role assignment");
     seen.add(key);result.push(role);
   }
   return result;
 }
-function roleRecord(assignmentId:ShiftAssignmentId,input:OperationalShiftPlanInput,role:OperationalRolePlan,userId:CanonicalId<"access_user">,at:string,index:number):ShiftRoleAssignment{
+function isRunningClassRole(role:OperationalRolePlan):role is RunningClassOperationalRolePlan{return "runningClassId" in role;}
+function isLegacyRole(role:OperationalRolePlan):role is {roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan{return !isRunningClassRole(role);}
+function roleRecord(assignmentId:ShiftAssignmentId,input:OperationalShiftPlanInput,role:{roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan,userId:CanonicalId<"access_user">,at:string,index:number):ShiftRoleAssignment{
   const targetType=role.roleType==="FRONT_DESK"?"CENTER":"SESSION";
   const targetId=role.roleType==="FRONT_DESK"?input.centerId:role.sessionId;
   return {id:createCanonicalId<"shift_role_assignment">(Date.parse(at)+index+1),shiftAssignmentId:assignmentId,roleType:role.roleType,targetType,targetId,status:"ACTIVE",version:1,assignedByUserId:userId,assignedAt:at,cancelledByUserId:null,cancelledAt:null,cancellationReason:null,createdAt:at,updatedAt:at};
 }
+function runningClassResponsibilityRecord(assignmentId:ShiftAssignmentId,role:RunningClassOperationalRolePlan,userId:CanonicalId<"access_user">,at:string,index:number):RunningClassOperationalResponsibility{return{id:createCanonicalId<"running_class_responsibility">(Date.parse(at)+index+1),shiftAssignmentId:assignmentId,roleType:role.roleType,runningClassId:role.runningClassId,status:"ACTIVE",version:1,assignedByUserId:userId,assignedAt:at,cancelledByUserId:null,cancelledAt:null,cancellationReason:null,createdAt:at,updatedAt:at};}
 function mapRole(row:RoleRow):ShiftRoleAssignment{return{id:parseCanonicalId<"shift_role_assignment">(row.id),shiftAssignmentId:parseCanonicalId<"shift_assignment">(row.shift_assignment_id),roleType:row.role_type,targetType:row.target_type,targetId:parseCanonicalId(row.target_id),status:row.status,version:row.version,assignedByUserId:parseCanonicalId<"access_user">(row.assigned_by_user_id),assignedAt:row.assigned_at,cancelledByUserId:row.cancelled_by_user_id?parseCanonicalId<"access_user">(row.cancelled_by_user_id):null,cancelledAt:row.cancelled_at,cancellationReason:row.cancellation_reason,createdAt:row.created_at,updatedAt:row.updated_at};}
+function mapRunningClassResponsibility(row:RunningClassResponsibilityRow):RunningClassOperationalResponsibility{return{id:parseCanonicalId<"running_class_responsibility">(row.id),shiftAssignmentId:parseCanonicalId<"shift_assignment">(row.shift_assignment_id),roleType:row.role_type,runningClassId:parseCanonicalId<"running_class">(row.running_class_id),status:row.status,version:row.version,assignedByUserId:parseCanonicalId<"access_user">(row.assigned_by_user_id),assignedAt:row.assigned_at,cancelledByUserId:row.cancelled_by_user_id?parseCanonicalId<"access_user">(row.cancelled_by_user_id):null,cancelledAt:row.cancelled_at,cancellationReason:row.cancellation_reason,createdAt:row.created_at,updatedAt:row.updated_at};}
 function mapAssignment(row:AssignmentRow):StaffShiftAssignment{return{id:parseCanonicalId<"shift_assignment">(row.id),staffMemberId:parseCanonicalId<"staff_member">(row.staff_member_id),centerId:parseCanonicalId<"center">(row.center_id),workDate:row.work_date,shiftTemplateId:parseCanonicalId<"shift_template">(row.shift_template_id),timeBasis:row.time_basis??"SHIFT_TEMPLATE",termWeekId:row.term_week_id?parseCanonicalId<"term-week">(row.term_week_id):null,status:row.status,assignedByUserId:parseCanonicalId<"access_user">(row.assigned_by_user_id),assignedAt:row.assigned_at,cancelledByUserId:row.cancelled_by_user_id?parseCanonicalId<"access_user">(row.cancelled_by_user_id):null,cancelledAt:row.cancelled_at,cancellationReason:row.cancellation_reason,replacesAssignmentId:row.replaces_assignment_id?parseCanonicalId<"shift_assignment">(row.replaces_assignment_id):null,createdAt:row.created_at,updatedAt:row.updated_at};}
 function validateReplay(input:WorkforceCommandReplay){if(!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash)||!/^[0-9a-f]{64}$/.test(input.requestFingerprint))invalid("Invalid command replay evidence");}
-function mapWriteError(error:unknown):never{const value=String(error);if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_FRONT_DESK_FORBIDDEN")||value.includes("WORKFORCE_FRONT_DESK_REQUIRES_SHIFT_TEMPLATE_TIME"))conflict("Front Desk responsibility requires ShiftTemplate time");if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_TEACHER_REQUIRED"))conflict("Teaching Session time requires at least one Teacher Session");if(value.includes("WORKFORCE_ASSIGNMENT_OVERLAP"))conflict("Staff already has an overlapping active ShiftAssignment");if(value.includes("WORKFORCE_SHIFT_ROLE_SESSION_INVALID"))conflict("Teacher Session is outside the Shift context");if(value.includes("WORKFORCE_SHIFT_OWNER_RECONCILIATION_FAILED"))conflict("Learning Owner changed concurrently; reload planning and retry");if(value.includes("UNIQUE constraint failed"))conflict("Operational Shift plan conflicts with current state");throw error;}
+function mapWriteError(error:unknown):never{const value=String(error);if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_FRONT_DESK_FORBIDDEN")||value.includes("WORKFORCE_FRONT_DESK_REQUIRES_SHIFT_TEMPLATE_TIME"))conflict("Front Desk responsibility requires ShiftTemplate time");if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_TEACHER_REQUIRED"))conflict("Teaching Session time requires at least one Teacher Session");if(value.includes("WORKFORCE_ASSIGNMENT_OVERLAP"))conflict("Staff already has an overlapping active ShiftAssignment");if(value.includes("WORKFORCE_SHIFT_ROLE_SESSION_INVALID"))conflict("Teacher Session is outside the Shift context");if(value.includes("WORKFORCE_RUNNING_CLASS_RESPONSIBILITY_CONTEXT_INVALID"))conflict("RunningClass is outside the Shift context");if(value.includes("WORKFORCE_RUNNING_CLASS_TEACHER_CONFLICT"))conflict("RunningClass already has an active Teacher responsibility for this work date");if(value.includes("WORKFORCE_SHIFT_OWNER_RECONCILIATION_FAILED"))conflict("Learning Owner changed concurrently; reload planning and retry");if(value.includes("UNIQUE constraint failed"))conflict("Operational Shift plan conflicts with current state");throw error;}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}
 function forbidden(message:string):never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message,category:"forbidden",httpStatus:403});}
