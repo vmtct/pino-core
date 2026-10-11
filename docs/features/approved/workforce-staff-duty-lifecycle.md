@@ -4,9 +4,9 @@ document_type: FEATURE_SPEC
 feature_id: workforce-staff-duty-lifecycle
 feature_kind: PRODUCT_CAPABILITY
 spec_status: APPROVED
-implementation_status: IMPLEMENTED
+implementation_status: PARTIAL
 foundation_review_status: COMPLETE
-readiness_status: LOCAL_INTEGRATED
+readiness_status: IMPLEMENTING
 canonical_repo: pino-core
 authority: Founder-approved WFM-DUTY lifecycle direction on 2026-09-03
 surfaces: pino-core, pino-team-os
@@ -129,6 +129,27 @@ Publish explicit Center-scoped policies. Have WFM-TIME compose its authoritative
 
 No duplicate DutySession persistence, Attendance/Visit/Diary writes, Diary content model, incident content model, cleanup media ownership, class scheduling ownership, payroll, correction workflow, raw Center Network Presence ownership, password/secret persistence, shared D1 mutation outside approved F1 orchestration persistence, deployment, or production enforcement. F0 contains no manager override; F1 may only orchestrate bounded manager checkout exceptions as specified above.
 
+## PAP-461 space-aware extension — 2026-10-11
+
+Founder-approved PAP-461 extends the implemented F0/F1 duty lifecycle with Space-aware operational responsibility and deterministic duty materialization. This amendment is additive: existing WFM-DUTY lifecycle, WFM-TIME ownership, source-owned completion, and checkout-exception boundaries remain canonical.
+
+The extension consumes RunningClass operational responsibility from Workforce and exact Session facts from Delivery. For any Space-targeted duty, `sessions.learning_space_id` is the immutable Space source of truth. Current RunningClass room/space state, labels, Path metadata, or UI configuration must never be used to infer or rewrite a historical Session Space.
+
+PAP-463 owns the read/projection resolver from one active RunningClass responsibility + ShiftAssignment to eligible Sessions on the exact Center-local work date and within the exact ShiftTemplate interval. Eligible Sessions must match RunningClass, Center and work date, must not be cancelled, and must carry a non-null `learning_space_id`. Missing Session or Space produces no target rather than an inferred target. Replacement Sessions are distinct identities and carry their own immutable Space snapshot; cancellation affects future resolution but not already-materialized historical provenance.
+
+Downstream PAP-464 may materialize deterministic SPACE-targeted DutyInstance projections using stable SHIFT_SPACE identity and must retain contributing RunningClass/Session provenance. It may not create a second DutySession, generic task manager, StaffSpaceAssignment authority, or source-domain completion writer. PAP-465/PAP-466 may project this truth into TOS/BO while preserving source-owned completion and PAP-404-r1 BO language. PAP-467 owns legacy TEACHER→SESSION compatibility convergence plus governed Production/E2E closure. PAP-468 prototype is explicitly non-blocking.
+
+### Space-aware foundation delta
+
+- **F1 Authority/identity:** Delivery remains authority for RunningClass, Session and LearningSpace; Workforce owns operational responsibility and duty orchestration only.
+- **F2 Trust:** PAP-463 adds an internal application projection only; later BO/TOS surfaces remain on private canonical authorization boundaries.
+- **F3 Lifecycle/time:** exact Center-local workDate + ShiftTemplate containment governs eligibility; Session Space is immutable provenance; replacement/cancellation never rewrites history.
+- **F4 Safety:** resolver is read-only; later materialization must be deterministic/idempotent and use protected persistence invariants rather than JS-only uniqueness.
+- **F5 Provenance:** downstream duty state must retain exact ShiftAssignment, RunningClass, Session, Space, Center and workDate provenance without copying foreign business payloads.
+- **F6 Classification:** Session Space provenance is an INVARIANT; responsibility assignment is an OPERATIONAL_DECISION; duty applicability/timing remains POLICY; runtime bindings remain DEPLOYMENT_CONFIG.
+- **F7 Failure:** wrong Center/date/class, cancelled Session, outside-shift time, or missing Session Space fail closed by exclusion and must never trigger guessed targets.
+
+Implementation authority for this extension is defined by `workforce-staff-duty-lifecycle-runtime-handoff-v3.md`.
 ## Acceptance and readiness
 
 F0 requires focused lifecycle tests, feature-contract verification, typecheck/lint, module-boundary verification, exact-head CI, and independent PRE-MAIN review before merge. F0 completion does not authorize F1/F2 runtime enforcement or production rollout.
