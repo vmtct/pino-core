@@ -24,6 +24,7 @@ interface Fixture {
   runningClassId: CanonicalId<"running_class">;
   rootSessionId: CanonicalId<"session">;
   responsibilityId: CanonicalId<"running_class_responsibility">;
+  assignmentId: CanonicalId<"shift_assignment">;
 }
 
 describe("PAP-463 operational Session/Space resolver", () => {
@@ -52,6 +53,65 @@ describe("PAP-463 operational Session/Space resolver", () => {
       sessionId: fixture.rootSessionId,
       learningSpaceId: fixture.spaceA,
     });
+  });
+
+  it("proves D1 prevents multiple root Sessions for one RunningClass/workDate", async () => {
+    const fixture = await setupFixture();
+    const secondSessionId = createCanonicalId<"session">();
+    await expect(
+      db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,'2026-10-13T11:00:00.000Z','2026-10-13T12:30:00.000Z','Asia/Ho_Chi_Minh','FIXED_COHORT',1,'PAP463_TEST_V1','[]',6,8,6,8,'SCHEDULED',1,?,?,?)`)
+        .bind(secondSessionId, fixture.centerId, fixture.pathId, fixture.spaceA, fixture.runningClassId, workDate, `${workDate}T18:00`, `${workDate}T19:30`, fixture.userId, at, at).run(),
+    ).rejects.toThrow(/UNIQUE constraint failed: sessions\.running_class_id, sessions\.local_date/);
+  });
+
+  it("keeps a multi-hop standalone replacement lineage under the original RunningClass root", async () => {
+    const fixture = await setupFixture();
+    const context = createRequestContext("development");
+    const sessions = new SessionService(db, undefined, () => new Date("2026-10-11T01:30:00.000Z"));
+    await sessions.cancel(context, fixture.rootSessionId, {
+      expectedVersion: 1,
+      cancelledByUserId: fixture.userId,
+      reason: "Exercise multi-hop replacement ancestry",
+    });
+    const replacementA = await sessions.createStandalone(context, {
+      centerId: fixture.centerId,
+      pathProgramId: fixture.pathId,
+      learningSpaceId: fixture.spaceA,
+      localDate: workDate,
+      windowStartsLocal: "18:15",
+      windowEndsLocal: "19:15",
+      replacementForSessionId: fixture.rootSessionId,
+      createdByUserId: fixture.userId,
+    });
+    await sessions.cancel(context, replacementA.id, {
+      expectedVersion: 1,
+      cancelledByUserId: fixture.userId,
+      reason: "Exercise second replacement hop",
+    });
+    const replacementB = await new SessionService(db, undefined, () => new Date("2026-10-11T01:31:00.000Z")).createStandalone(context, {
+      centerId: fixture.centerId,
+      pathProgramId: fixture.pathId,
+      learningSpaceId: fixture.spaceB,
+      localDate: workDate,
+      windowStartsLocal: "18:30",
+      windowEndsLocal: "20:00",
+      replacementForSessionId: replacementA.id,
+      createdByUserId: fixture.userId,
+    });
+    const result = await createResolver().resolve(fixture.responsibilityId);
+    expect(result.targets).toEqual([
+      expect.objectContaining({
+        rootSessionId: fixture.rootSessionId,
+        sessionId: replacementB.id,
+        replacementForSessionId: replacementA.id,
+        replacementDepth: 2,
+        learningSpaceId: fixture.spaceB,
+      }),
+    ]);
+    expect(result.exclusions).toEqual(expect.arrayContaining([
+      { sessionId: fixture.rootSessionId, rootSessionId: fixture.rootSessionId, reason: "CANCELLED" },
+      { sessionId: replacementA.id, rootSessionId: fixture.rootSessionId, reason: "CANCELLED" },
+    ]));
   });
 
   it("uses an explicit replacement Session's own Space only after the original is cancelled", async () => {
@@ -151,6 +211,34 @@ describe("PAP-463 operational Session/Space resolver", () => {
       rootSessionId: fixture.rootSessionId,
       reason: expectedReason,
     });
+  });
+
+  it("preserves TEACHING_ASSISTANT responsibility provenance without legacy Session-role writes", async () => {
+    const fixture = await setupFixture();
+    const taResponsibilityId = createCanonicalId<"running_class_responsibility">();
+    await db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`)
+      .bind(taResponsibilityId, fixture.assignmentId, fixture.runningClassId, fixture.userId, at, at, at).run();
+
+    const result = await createResolver().resolve(taResponsibilityId);
+    expect(result.targets).toEqual([expect.objectContaining({
+      responsibilityId: taResponsibilityId,
+      runningClassId: fixture.runningClassId,
+      sessionId: fixture.rootSessionId,
+      roleType: "TEACHING_ASSISTANT",
+      learningSpaceId: fixture.spaceA,
+    })]);
+  });
+
+  it("fails closed when the responsibility is already cancelled", async () => {
+    const fixture = await setupFixture();
+    const cancelledResponsibilityId = createCanonicalId<"running_class_responsibility">();
+    const cancelledAt = "2026-10-11T03:45:00.000Z";
+    await db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'CANCELLED',1,?,?,?,?,?,?,?)`)
+      .bind(cancelledResponsibilityId, fixture.assignmentId, fixture.runningClassId, fixture.userId, at, fixture.userId, cancelledAt, "Fixture cancellation", at, cancelledAt).run();
+
+    const result = await createResolver().resolve(cancelledResponsibilityId);
+    expect(result.targets).toEqual([]);
+    expect(result.exclusions).toEqual([]);
   });
 
   it("fails closed when cancellation has multiple live replacement leaves", async () => {
@@ -253,5 +341,6 @@ async function setupFixture(): Promise<Fixture> {
     runningClassId,
     rootSessionId,
     responsibilityId,
+    assignmentId,
   };
 }

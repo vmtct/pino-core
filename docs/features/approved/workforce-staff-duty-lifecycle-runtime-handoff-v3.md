@@ -130,7 +130,7 @@ The current PAP-462 compatibility observations around mixed legacy TEACHER→SES
 Cover at minimum:
 
 - exact same-date/same-center/same-shift resolution;
-- multiple eligible Sessions for one RunningClass on the work date;
+- D1 uniqueness proves at most one root Session for a RunningClass/workDate; multi-hop standalone replacement descendants remain one lineage under that root;
 - wrong Center exclusion;
 - wrong date exclusion;
 - outside-shift exclusion;

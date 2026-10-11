@@ -54,7 +54,7 @@ export class DeliveryOperationalResponsibilitySessionProvider implements Operati
           s.center_id,s.running_class_id,s.learning_space_id,s.local_date,
           s.scheduled_starts_local,s.scheduled_ends_local,s.status
         FROM sessions s
-        WHERE s.running_class_id=? AND s.local_date=?
+        WHERE s.running_class_id=? AND s.local_date=? AND s.replacement_for_session_id IS NULL
         UNION ALL
         SELECT
           child.id,parent.root_session_id,child.replacement_for_session_id,parent.replacement_depth+1,
