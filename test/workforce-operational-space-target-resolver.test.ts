@@ -184,11 +184,11 @@ describe("PAP-463 operational Session/Space resolver", () => {
     });
   });
 
-  it("does not activate a replacement while the original Session remains operational", async () => {
+  it("rejects replacement creation while the parent Session remains operational", async () => {
     const fixture = await setupFixture();
     const context = createRequestContext("development");
     const sessions = new SessionService(db, undefined, () => new Date("2026-10-11T02:10:00.000Z"));
-    const replacement = await sessions.createStandalone(context, {
+    await expect(sessions.createStandalone(context, {
       centerId: fixture.centerId,
       pathProgramId: fixture.pathId,
       learningSpaceId: fixture.spaceB,
@@ -197,15 +197,24 @@ describe("PAP-463 operational Session/Space resolver", () => {
       windowEndsLocal: "20:00",
       replacementForSessionId: fixture.rootSessionId,
       createdByUserId: fixture.userId,
-    });
+    })).rejects.toThrow(/valid state/i);
+  });
 
-    const result = await createResolver().resolve(fixture.responsibilityId);
-    expect(result.targets.map((target) => target.sessionId)).toEqual([fixture.rootSessionId]);
-    expect(result.exclusions).toContainEqual({
-      sessionId: replacement.id,
-      rootSessionId: fixture.rootSessionId,
-      reason: "REPLACEMENT_NOT_ACTIVE",
+  it("rejects a descendant replacement while its immediate predecessor remains operational", async () => {
+    const fixture = await setupFixture();
+    const context = createRequestContext("development");
+    const sessions = new SessionService(db, undefined, () => new Date("2026-10-11T02:20:00.000Z"));
+    await sessions.cancel(context, fixture.rootSessionId, { expectedVersion: 1, cancelledByUserId: fixture.userId, reason: "Activate first replacement" });
+    const replacementA = await sessions.createStandalone(context, {
+      centerId: fixture.centerId, pathProgramId: fixture.pathId, learningSpaceId: fixture.spaceA, localDate: workDate,
+      windowStartsLocal: "18:15", windowEndsLocal: "19:15", replacementForSessionId: fixture.rootSessionId, createdByUserId: fixture.userId,
     });
+    await expect(sessions.createStandalone(context, {
+      centerId: fixture.centerId, pathProgramId: fixture.pathId, learningSpaceId: fixture.spaceB, localDate: workDate,
+      windowStartsLocal: "18:30", windowEndsLocal: "20:00", replacementForSessionId: replacementA.id, createdByUserId: fixture.userId,
+    })).rejects.toThrow(/valid state/i);
+    const result = await createResolver().resolve(fixture.responsibilityId);
+    expect(result.targets).toEqual([expect.objectContaining({ sessionId: replacementA.id, learningSpaceId: fixture.spaceA })]);
   });
 
   it.each([

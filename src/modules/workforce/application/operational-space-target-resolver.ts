@@ -174,46 +174,35 @@ function selectOperationalLineage(snapshots: readonly OperationalResponsibilityS
     group.sort((a, b) => a.replacementDepth - b.replacementDepth || a.id.localeCompare(b.id));
     const root = group.find((session) => session.replacementDepth === 0);
     if (!root) continue;
-
-    if (root.status !== "CANCELLED") {
-      candidates.push(root);
-      for (const session of group) {
-        if (session.id === root.id) continue;
-        exclusions.push({ sessionId: session.id, rootSessionId: root.id, reason: "REPLACEMENT_NOT_ACTIVE" });
-      }
-      continue;
-    }
-
-    exclusions.push({ sessionId: root.id, rootSessionId: root.id, reason: "CANCELLED" });
-    const parentIds = new Set(group.map((session) => session.replacementForSessionId).filter(Boolean));
-    const liveLeaves = group.filter((session) =>
-      session.replacementDepth > 0 &&
-      session.status !== "CANCELLED" &&
-      !parentIds.has(session.id)
-    );
-    if (liveLeaves.length === 1) {
-      candidates.push(liveLeaves[0]!);
-      for (const session of group) {
-        if (session.id === root.id || session.id === liveLeaves[0]!.id) continue;
-        exclusions.push({
-          sessionId: session.id,
-          rootSessionId: root.id,
-          reason: session.status === "CANCELLED" ? "CANCELLED" : "REPLACEMENT_NOT_ACTIVE",
-        });
-      }
-      continue;
-    }
+    const byId = new Map(group.map((session) => [session.id, session]));
+    const eligible = new Set<string>();
+    eligible.add(root.id);
     for (const session of group) {
       if (session.id === root.id) continue;
-      exclusions.push({
-        sessionId: session.id,
-        rootSessionId: root.id,
-        reason: liveLeaves.length > 1 && liveLeaves.some((leaf) => leaf.id === session.id)
+      let current = session;
+      let valid = true;
+      const seen = new Set<string>([current.id]);
+      while (current.replacementForSessionId) {
+        const parent = byId.get(current.replacementForSessionId);
+        if (!parent || seen.has(parent.id) || parent.status !== "CANCELLED") { valid = false; break; }
+        if (parent.id === root.id) break;
+        seen.add(parent.id);
+        current = parent;
+      }
+      if (valid && current.replacementForSessionId === root.id) eligible.add(session.id);
+    }
+
+    const liveEligible = group.filter((session) => eligible.has(session.id) && session.status !== "CANCELLED");
+    if (liveEligible.length === 1) candidates.push(liveEligible[0]!);
+
+    for (const session of group) {
+      if (liveEligible.length === 1 && session.id === liveEligible[0]!.id) continue;
+      const reason: OperationalSpaceTargetExclusionReason = session.status === "CANCELLED"
+        ? "CANCELLED"
+        : liveEligible.length > 1 && eligible.has(session.id)
           ? "AMBIGUOUS_REPLACEMENT"
-          : session.status === "CANCELLED"
-            ? "CANCELLED"
-            : "REPLACEMENT_NOT_ACTIVE",
-      });
+          : "REPLACEMENT_NOT_ACTIVE";
+      exclusions.push({ sessionId: session.id, rootSessionId: root.id, reason });
     }
   }
   return { candidates, exclusions };
