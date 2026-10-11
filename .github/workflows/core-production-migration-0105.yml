@@ -95,11 +95,11 @@ jobs:
           fail() { gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **FAIL_SAFE**\n\n$1\n\nNo production D1 mutation was attempted."; exit 1; }
           [ -n "${CLOUDFLARE_API_TOKEN:-}" ] || fail "Dedicated production D1 credential is unavailable."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/preflight-ledger.json" || fail "Cannot read production migration ledger."
-          verdict="$(node scripts/prod-migration-0105.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0104 nor exact 0105."
+          verdict="$(node scripts/prod-migration-0105.mjs preflight-ledger "$RUNNER_TEMP/preflight-ledger.json")" || fail "Production ledger is neither exact 0104, exact 0105, nor an exact canonical superset containing 0105."
           echo "state=$(jq -r '.state' <<<"$verdict")" >> "$GITHUB_OUTPUT"
 
-      - name: Verify already-complete 0105 state
-        if: steps.preflight.outputs.state == 'ALREADY_COMPLETE'
+      - name: Verify already-complete or superseded 0105 state
+        if: steps.preflight.outputs.state == 'ALREADY_COMPLETE' || steps.preflight.outputs.state == 'ALREADY_SUPERSEDED'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_D1_PRODUCTION_WRITE_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ env.CF_ACCOUNT_ID }}
@@ -112,9 +112,13 @@ jobs:
           jq -e 'all(.[]; ((.results // .result[0].results // []) | length)==0)' "$RUNNER_TEMP/fk.json" >/dev/null || fail "Foreign-key violations exist."
           npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT type,name,sql FROM sqlite_master WHERE name IN ('specialty_family_active_path_insert','specialty_family_active_path_update','specialty_module_active_path_insert','specialty_module_active_path_update','specialty_prerequisite_active_path_insert','specialty_prerequisite_active_path_delete','specialty_offer_active_path_insert','specialty_offer_active_path_update','specialty_reward_active_path_insert','specialty_reward_active_path_update','specialty_purchase_active_path_insert','specialty_entitlement_active_path_insert','specialty_entitlement_active_path_update','specialty_claim_active_path_insert','specialty_completion_active_path_insert','specialty_physical_reward_active_path_insert','specialty_physical_reward_active_path_update','pinoria_student_relic_active_path_insert') ORDER BY name" --json > "$RUNNER_TEMP/schema.json" || fail "Cannot inspect 0105 trigger schema."
           node scripts/prod-migration-0105.mjs postflight-schema "$RUNNER_TEMP/schema.json" >/dev/null || fail "Required 0105 triggers are missing or drifted."
+          node scripts/prod-migration-0105.mjs verify-files migrations || fail "Canonical migration catalog drifted."
+          npx wrangler d1 execute "$PROD_DB" --env production --remote --command "SELECT id,name,applied_at FROM d1_migrations ORDER BY id" --json > "$RUNNER_TEMP/terminal-ledger.json" || fail "Cannot re-read production migration ledger."
+          terminal_state="$(node scripts/prod-migration-0105.mjs preflight-ledger "$RUNNER_TEMP/terminal-ledger.json" | jq -r '.state')" || fail "Production migration ledger drifted during historical verification."
+          [ "$terminal_state" = "${{ steps.preflight.outputs.state }}" ] || fail "Production migration ledger state changed during historical verification."
           [ "$(gh api "/repos/${repo}/git/ref/heads/main" --jq '.object.sha')" = "$CORE_SHA" ] || fail "Main advanced during verification."
           bash scripts/assert-live-issue-authority.sh "$repo" "$ISSUE_NUMBER" "[GPT] Core production migration 0105" "$AUTH_BODY_HASH" || fail "Founder migration authority drifted."
-          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **PASS**\n\nProduction ledger was already exact 0105. No mutation was required; FK and trigger verification passed."
+          gh issue comment "$ISSUE_NUMBER" --repo "$repo" --body "CORE_PRODUCTION_MIGRATION_0105: **PASS**\n\nProduction ledger already contained canonical 0105 (exact or superseded). No mutation was required; canonical ledger, FK and trigger verification passed."
 
       - name: Apply reviewed canonical migration 0105 only
         if: steps.preflight.outputs.state == 'READY'
