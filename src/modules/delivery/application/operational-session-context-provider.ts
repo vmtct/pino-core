@@ -62,7 +62,6 @@ export class DeliveryOperationalResponsibilitySessionProvider implements Operati
           child.scheduled_starts_local,child.scheduled_ends_local,child.status
         FROM sessions child
         JOIN responsibility_session_lineage parent ON child.replacement_for_session_id=parent.id
-        WHERE parent.replacement_depth<16
       )
       SELECT * FROM responsibility_session_lineage
       ORDER BY root_session_id,replacement_depth,scheduled_starts_local,scheduled_ends_local,id

@@ -114,6 +114,39 @@ describe("PAP-463 operational Session/Space resolver", () => {
     ]));
   });
 
+  it("does not truncate a valid replacement lineage beyond sixteen hops", async () => {
+    const fixture = await setupFixture();
+    const context = createRequestContext("development");
+    const sessions = new SessionService(db, undefined, () => new Date("2026-10-11T01:45:00.000Z"));
+    let current = fixture.rootSessionId;
+    for (let depth = 1; depth <= 17; depth += 1) {
+      await sessions.cancel(context, current, {
+        expectedVersion: 1,
+        cancelledByUserId: fixture.userId,
+        reason: `Exercise deep replacement ancestry ${depth}`,
+      });
+      const replacement = await sessions.createStandalone(context, {
+        centerId: fixture.centerId,
+        pathProgramId: fixture.pathId,
+        learningSpaceId: depth === 17 ? fixture.spaceB : fixture.spaceA,
+        localDate: workDate,
+        windowStartsLocal: "18:30",
+        windowEndsLocal: "20:00",
+        replacementForSessionId: current,
+        createdByUserId: fixture.userId,
+      });
+      current = replacement.id;
+    }
+
+    const result = await createResolver().resolve(fixture.responsibilityId);
+    expect(result.targets).toEqual([expect.objectContaining({
+      rootSessionId: fixture.rootSessionId,
+      sessionId: current,
+      replacementDepth: 17,
+      learningSpaceId: fixture.spaceB,
+    })]);
+    expect(result.exclusions.filter((item) => item.reason === "CANCELLED")).toHaveLength(17);
+  });
   it("uses an explicit replacement Session's own Space only after the original is cancelled", async () => {
     const fixture = await setupFixture();
     const context = createRequestContext("development");
