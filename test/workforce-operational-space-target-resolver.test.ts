@@ -147,6 +147,50 @@ describe("PAP-463 operational Session/Space resolver", () => {
     })]);
     expect(result.exclusions.filter((item) => item.reason === "CANCELLED")).toHaveLength(17);
   });
+  it.each(["CENTER", "DATE"] as const)("fails closed when an intermediate replacement leaves the operational %s context", async (dimension) => {
+    const fixture = await setupFixture();
+    const context = createRequestContext("development");
+    const sessions = new SessionService(db, undefined, () => new Date("2026-10-11T01:50:00.000Z"));
+    await sessions.cancel(context, fixture.rootSessionId, {
+      expectedVersion: 1,
+      cancelledByUserId: fixture.userId,
+      reason: "Exercise out-of-context intermediate replacement",
+    });
+    const intermediate = await sessions.createStandalone(context, {
+      centerId: dimension === "CENTER" ? fixture.otherCenterId : fixture.centerId,
+      pathProgramId: fixture.pathId,
+      learningSpaceId: dimension === "CENTER" ? fixture.otherCenterSpace : fixture.spaceA,
+      localDate: dimension === "DATE" ? "2026-10-14" : workDate,
+      windowStartsLocal: "18:30",
+      windowEndsLocal: "20:00",
+      replacementForSessionId: fixture.rootSessionId,
+      createdByUserId: fixture.userId,
+    });
+    await sessions.cancel(context, intermediate.id, {
+      expectedVersion: 1,
+      cancelledByUserId: fixture.userId,
+      reason: "Return replacement lineage to operational context",
+    });
+    const leaf = await new SessionService(db, undefined, () => new Date("2026-10-11T01:51:00.000Z")).createStandalone(context, {
+      centerId: fixture.centerId,
+      pathProgramId: fixture.pathId,
+      learningSpaceId: fixture.spaceB,
+      localDate: workDate,
+      windowStartsLocal: "18:30",
+      windowEndsLocal: "20:00",
+      replacementForSessionId: intermediate.id,
+      createdByUserId: fixture.userId,
+    });
+
+    const result = await createResolver().resolve(fixture.responsibilityId);
+    expect(result.targets).toEqual([]);
+    expect(result.exclusions).toContainEqual({
+      sessionId: leaf.id,
+      rootSessionId: fixture.rootSessionId,
+      reason: "REPLACEMENT_NOT_ACTIVE",
+    });
+  });
+
   it("uses an explicit replacement Session's own Space only after the original is cancelled", async () => {
     const fixture = await setupFixture();
     const context = createRequestContext("development");

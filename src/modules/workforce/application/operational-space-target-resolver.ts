@@ -100,7 +100,7 @@ export class WorkforceOperationalSpaceTargetResolver {
     }
 
     const snapshots = await this.sessions.listForRunningClassWorkDate(base.runningClassId, base.workDate);
-    const selected = selectOperationalLineage(snapshots);
+    const selected = selectOperationalLineage(snapshots, context);
     const targets: OperationalSpaceTargetProvenance[] = [];
     const exclusions: OperationalSpaceTargetExclusion[] = [...selected.exclusions];
 
@@ -157,7 +157,10 @@ export class WorkforceOperationalSpaceTargetResolver {
   }
 }
 
-function selectOperationalLineage(snapshots: readonly OperationalResponsibilitySessionSnapshot[]): {
+function selectOperationalLineage(
+  snapshots: readonly OperationalResponsibilitySessionSnapshot[],
+  context: Pick<ResponsibilityContextRow, "center_id" | "work_date" | "running_class_id">,
+): {
   candidates: OperationalResponsibilitySessionSnapshot[];
   exclusions: OperationalSpaceTargetExclusion[];
 } {
@@ -182,9 +185,17 @@ function selectOperationalLineage(snapshots: readonly OperationalResponsibilityS
       let current = session;
       let valid = true;
       const seen = new Set<string>([current.id]);
-      while (current.replacementForSessionId) {
+      while (valid && current.replacementForSessionId) {
         const parent = byId.get(current.replacementForSessionId);
-        if (!parent || seen.has(parent.id) || parent.status !== "CANCELLED") { valid = false; break; }
+        if (
+          !parent
+          || seen.has(parent.id)
+          || parent.status !== "CANCELLED"
+          || !matchesOperationalLineageContext(parent, context)
+        ) {
+          valid = false;
+          break;
+        }
         if (parent.id === root.id) break;
         seen.add(parent.id);
         current = parent;
@@ -206,6 +217,14 @@ function selectOperationalLineage(snapshots: readonly OperationalResponsibilityS
     }
   }
   return { candidates, exclusions };
+}
+
+function matchesOperationalLineageContext(
+  session: OperationalResponsibilitySessionSnapshot,
+  context: Pick<ResponsibilityContextRow, "center_id" | "work_date">,
+): boolean {
+  return session.centerId === context.center_id
+    && session.localDate === context.work_date;
 }
 
 function exclusionReason(
