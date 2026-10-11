@@ -26,6 +26,20 @@ export interface TrainingDraftInput {
   policyReference?: string | null;
 }
 
+export type TrainingAssignmentBrowseSort = "staff" | "training" | "status" | "assignedAt" | "updatedAt";
+export interface TrainingAssignmentBrowseItem {
+  assignment: TrainingAssignment;
+  staffDisplayLabel: string;
+  moduleKey: string;
+  version: { id: TrainingModuleVersionId; versionNumber: number; title: string; requiresSignoff: boolean; assessmentThreshold: number | null };
+  latestAssessment: { score: number; passed: boolean; attemptedAt: string } | null;
+  signOff: { signedOffByUserId: CanonicalId<"access_user">; note: string | null; signedOffAt: string } | null;
+}
+export interface TrainingAssignmentBrowsePage {
+  items: TrainingAssignmentBrowseItem[];
+  page: { limit: number; offset: number; total: number; page: number; pageCount: number; hasPrevious: boolean; hasNext: boolean };
+}
+
 interface ModuleRow { id:string; module_key:string; status:"DRAFT"|"PUBLISHED"|"RETIRED"; created_at:string; updated_at:string }
 interface VersionRow {
   id:string; module_id:string; version_number:number; status:"DRAFT"|"PUBLISHED";
@@ -39,6 +53,11 @@ interface AssignmentRow {
   status:"ASSIGNED"|"IN_PROGRESS"|"COMPLETION_PENDING"|"COMPLETED";
   due_date:string|null; assignment_reason:string; assigned_at:string;
   completed_at:string|null; updated_at:string;
+}
+interface AssignmentBrowseRow extends AssignmentRow {
+  staff_display_label:string; module_key:string; version_number:number; version_title:string; requires_signoff:number; assessment_threshold:number|null;
+  assessment_score:number|null; assessment_passed:number|null; assessment_attempted_at:string|null;
+  signed_off_by_user_id:string|null; signoff_note:string|null; signed_off_at:string|null;
 }
 interface QualificationRow {
   id:string; staff_member_id:string; qualification_code:string; source_assignment_id:string;
@@ -65,6 +84,36 @@ export class WorkforceInternalTrainingService {
     const output:TrainingModule[]=[];
     for(const row of modules.results) output.push(await this.moduleWithVersions(row));
     return output;
+  }
+
+  async listAssignments(principal:AccessPrincipal,input:{limit?:number;offset?:number;query?:string|null;status?:TrainingAssignment["status"]|null;staffMemberId?:CanonicalId<"staff_member">|null;sort?:TrainingAssignmentBrowseSort;direction?:"asc"|"desc"}={}):Promise<TrainingAssignmentBrowsePage>{
+    await this.authorizer.authorize(principal,"workforce.training.view",{});
+    const limit=boundedInt(input.limit??25,1,100,"limit");
+    const offset=boundedInt(input.offset??0,0,1_000_000,"offset");
+    const query=optionalText(input.query,"query",160)?.toLocaleLowerCase("en-US")??null;
+    const status=input.status??null;
+    if(status&&!(["ASSIGNED","IN_PROGRESS","COMPLETION_PENDING","COMPLETED"] as const).includes(status))invalid("status is invalid");
+    const sort=input.sort??"updatedAt";
+    const orderColumns:Record<TrainingAssignmentBrowseSort,string>={staff:"s.display_label COLLATE NOCASE",training:"v.title COLLATE NOCASE",status:"a.status",assignedAt:"a.assigned_at",updatedAt:"a.updated_at"};
+    if(!(sort in orderColumns))invalid("sort is invalid");
+    const direction=input.direction??"desc"; if(direction!=="asc"&&direction!=="desc")invalid("direction is invalid");
+    const where:string[]=[]; const params:unknown[]=[];
+    if(status){where.push("a.status=?");params.push(status);}
+    if(input.staffMemberId){where.push("a.staff_member_id=?");params.push(input.staffMemberId);}
+    if(query){const like=`%${query}%`;where.push("(LOWER(s.display_label) LIKE ? OR LOWER(v.title) LIKE ? OR LOWER(m.module_key) LIKE ? OR LOWER(a.id) LIKE ?)");params.push(like,like,like,like);}
+    const clause=where.length?`WHERE ${where.join(" AND ")}`:"";
+    const base=`FROM workforce_training_assignments a JOIN workforce_staff_members s ON s.id=a.staff_member_id JOIN workforce_training_module_versions v ON v.id=a.module_version_id JOIN workforce_training_modules m ON m.id=v.module_id`;
+    const count=await this.db.prepare(`SELECT COUNT(*) count ${base} ${clause}`).bind(...params).first<{count:number}>();
+    const total=Number(count?.count??0);
+    const rows=await this.db.prepare(`SELECT a.id,a.staff_member_id,a.module_version_id,a.status,a.due_date,a.assignment_reason,a.assigned_at,a.completed_at,a.updated_at,s.display_label staff_display_label,m.module_key,v.version_number,v.title version_title,v.requires_signoff,v.assessment_threshold,ar.score assessment_score,ar.passed assessment_passed,ar.attempted_at assessment_attempted_at,so.signed_off_by_user_id,so.note signoff_note,so.signed_off_at ${base} LEFT JOIN workforce_training_assessment_results ar ON ar.id=(SELECT x.id FROM workforce_training_assessment_results x WHERE x.assignment_id=a.id ORDER BY x.attempted_at DESC,x.id DESC LIMIT 1) LEFT JOIN workforce_training_signoffs so ON so.id=(SELECT x.id FROM workforce_training_signoffs x WHERE x.assignment_id=a.id ORDER BY x.signed_off_at DESC,x.id DESC LIMIT 1) ${clause} ORDER BY ${orderColumns[sort]} ${direction.toUpperCase()},a.id ${direction.toUpperCase()} LIMIT ? OFFSET ?`).bind(...params,limit,offset).all<AssignmentBrowseRow>();
+    const items=rows.results.map((row):TrainingAssignmentBrowseItem=>({
+      assignment:mapAssignment(row),staffDisplayLabel:row.staff_display_label,moduleKey:row.module_key,
+      version:{id:parseCanonicalId<"workforce_training_module_version">(row.module_version_id),versionNumber:row.version_number,title:row.version_title,requiresSignoff:row.requires_signoff===1,assessmentThreshold:row.assessment_threshold},
+      latestAssessment:row.assessment_attempted_at!==null?{score:Number(row.assessment_score),passed:row.assessment_passed===1,attemptedAt:row.assessment_attempted_at}:null,
+      signOff:row.signed_off_at!==null&&row.signed_off_by_user_id?{signedOffByUserId:parseCanonicalId<"access_user">(row.signed_off_by_user_id),note:row.signoff_note,signedOffAt:row.signed_off_at}:null,
+    }));
+    const pageCount=total?Math.ceil(total/limit):0; const page=Math.floor(offset/limit)+1;
+    return {items,page:{limit,offset,total,page,pageCount,hasPrevious:offset>0,hasNext:offset+items.length<total}};
   }
 
   async createDraft(context:RequestContext,principal:AccessPrincipal,input:{moduleKey:string;draft:TrainingDraftInput;replay:TrainingReplayEvidence}):Promise<TrainingModule>{
