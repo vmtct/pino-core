@@ -253,6 +253,25 @@ export class AccessService {
     return this.repository.listAccessAudit(Math.max(1, Math.min(250, Math.trunc(limit))));
   }
 
+  async listAuditPage(
+    principal: AccessPrincipal,
+    resource: AccessResourceContext,
+    input: { limit?: number; offset?: number; query?: string; outcome?: string } = {},
+  ): Promise<{ events: unknown[]; total: number; limit: number; offset: number }> {
+    await this.authorize(principal, "access.audit.view", resource);
+    const limit = Math.max(1, Math.min(250, Math.trunc(input.limit ?? 100)));
+    const offset = Math.max(0, Math.trunc(input.offset ?? 0));
+    const query = input.query?.trim() || undefined;
+    const outcome = input.outcome?.trim() || undefined;
+    const page = await this.repository.listAccessAuditPage({
+      limit,
+      offset,
+      ...(query ? { query } : {}),
+      ...(outcome ? { outcome } : {}),
+    });
+    return { ...page, limit, offset };
+  }
+
   async createRole(
     context: RequestContext,
     principal: AccessPrincipal,
