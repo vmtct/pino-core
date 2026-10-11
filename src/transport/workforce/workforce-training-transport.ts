@@ -29,6 +29,11 @@ async function executeWorkforceTrainingWithPrincipal(env:Env,request:WorkforceTr
     const service=new WorkforceInternalTrainingService(env.DB,access);
     const method=request.method.toUpperCase(); const path=request.path.replace(/^\/+|\/+$/g,""); const body=objectBody(request.body);
     if(path==="catalog"&&method==="GET")return ok({data:await service.listCatalog(principal)},context.requestId);
+    if(path==="assignments"&&method==="GET")return ok({data:await service.listAssignments(principal,{
+      limit:queryInt(body.limit,25,1,100,"limit"),offset:queryInt(body.offset,0,0,1_000_000,"offset"),query:optionalString(body.query),
+      status:assignmentStatus(body.status),staffMemberId:body.staffMemberId?parseCanonicalId<"staff_member">(stringField(body.staffMemberId)):null,
+      sort:assignmentSort(body.sort),direction:sortDirection(body.direction),
+    })},context.requestId);
     const staffMatch=path.match(/^staff\/([0-9a-f-]{36})$/);
     if(staffMatch&&method==="GET")return ok({data:await service.listStaffAssignments(principal,parseCanonicalId<"staff_member">(staffMatch[1]!))},context.requestId);
 
@@ -109,6 +114,10 @@ function draftInput(body:Record<string,unknown>):TrainingDraftInput{
 function objectBody(value:unknown):Record<string,unknown>{if(value===undefined)return{};if(!value||typeof value!=="object"||Array.isArray(value))invalid("Request body must be an object");return value as Record<string,unknown>;}
 function stringField(value:unknown):string{if(typeof value!=="string"||!value.trim())invalid("Required string is missing");return value.trim();}
 function optionalString(value:unknown):string|null{if(value===undefined||value===null||value==="")return null;if(typeof value!=="string")invalid("Optional field must be string or null");return value.trim()||null;}
+function queryInt(value:unknown,fallback:number,min:number,max:number,field:string):number{if(value===undefined||value===null||value==="")return fallback;if(typeof value!=="string"||!/^(?:0|[1-9]\d*)$/.test(value))invalid(`${field} must be an integer`);return boundedInt(Number(value),min,max);}
+function assignmentStatus(value:unknown):"ASSIGNED"|"IN_PROGRESS"|"COMPLETION_PENDING"|"COMPLETED"|null{const status=optionalString(value);if(status===null)return null;if(status==="ASSIGNED"||status==="IN_PROGRESS"||status==="COMPLETION_PENDING"||status==="COMPLETED")return status;invalid("status is invalid");}
+function assignmentSort(value:unknown):"staff"|"training"|"status"|"assignedAt"|"updatedAt"{const sort=optionalString(value)??"updatedAt";if(sort==="staff"||sort==="training"||sort==="status"||sort==="assignedAt"||sort==="updatedAt")return sort;invalid("sort is invalid");}
+function sortDirection(value:unknown):"asc"|"desc"{const direction=optionalString(value)??"desc";if(direction==="asc"||direction==="desc")return direction;invalid("direction is invalid");}
 function positiveInt(value:unknown):number{return boundedInt(value,1,Number.MAX_SAFE_INTEGER);}
 function boundedInt(value:unknown,min:number,max:number):number{if(!Number.isSafeInteger(value)||Number(value)<min||Number(value)>max)invalid("Expected bounded integer");return Number(value);}
 
