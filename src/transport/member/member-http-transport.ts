@@ -6,6 +6,8 @@ import { toErrorResponse } from "../../platform/errors/error-response";
 import { parentMemberAuth } from "../http/routes/parent-member-auth";
 import { memberHome } from "../http/routes/member-home";
 import { memberJourney } from "../http/routes/member-journey";
+import { memberContentReads } from "../http/routes/member-content-reads";
+import { memberPianoPractice } from "../http/routes/member-piano-practice";
 import { memberOpenStudio } from "../http/routes/member-open-studio";
 import { memberOpenStudioCommands } from "../http/routes/member-open-studio-commands";
 
@@ -23,6 +25,8 @@ export async function executeParentMemberHttpRequest(env: Env, request: Request)
     const response = await parentMemberAuth(request, env, context)
       ?? await memberJourney(request, env, context)
       ?? await memberHome(request, env, context)
+      ?? await memberPianoPractice(request, env, context)
+      ?? await memberContentReads(request, env, context)
       ?? await memberOpenStudio(request, env, context)
       ?? await memberOpenStudioCommands(request, env, context);
     if (!response) {
