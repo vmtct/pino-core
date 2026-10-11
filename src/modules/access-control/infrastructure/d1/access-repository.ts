@@ -218,19 +218,45 @@ export class AccessRepository {
   }
 
   async listAccessAudit(limit: number): Promise<unknown[]> {
+    const page = await this.listAccessAuditPage({ limit, offset: 0 });
+    return page.events;
+  }
+
+  async listAccessAuditPage(input: { limit: number; offset: number; query?: string; outcome?: string }): Promise<{ events: unknown[]; total: number }> {
+    const where = ["action LIKE 'ACCESS_%'"];
+    const bindings: unknown[] = [];
+    if (input.query) {
+      where.push(`(
+        instr(lower(action), lower(?)) > 0
+        OR instr(lower(request_id), lower(?)) > 0
+        OR instr(lower(coalesce(actor_id, '')), lower(?)) > 0
+        OR instr(lower(subject_type), lower(?)) > 0
+        OR instr(lower(coalesce(subject_id, '')), lower(?)) > 0
+      )`);
+      bindings.push(input.query, input.query, input.query, input.query, input.query);
+    }
+    if (input.outcome) {
+      where.push("outcome = ?");
+      bindings.push(input.outcome);
+    }
+    const predicate = where.join(" AND ");
+    const count = await this.db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE ${predicate}`)
+      .bind(...bindings)
+      .first<{ count: number }>();
     const rows = await this.db.prepare(`
       SELECT id, occurred_at occurredAt, request_id requestId, actor_type actorType,
              actor_id actorId, action, subject_type subjectType, subject_id subjectId,
              outcome, payload_json payloadJson
       FROM audit_events
-      WHERE action LIKE 'ACCESS_%'
+      WHERE ${predicate}
       ORDER BY occurred_at DESC, id DESC
-      LIMIT ?
-    `).bind(limit).all<Record<string, unknown> & { payloadJson: string }>();
-    return rows.results.map((row) => {
+      LIMIT ? OFFSET ?
+    `).bind(...bindings, input.limit, input.offset).all<Record<string, unknown> & { payloadJson: string }>();
+    const events = rows.results.map((row) => {
       const { payloadJson, ...event } = row;
       return { ...event, payload: parseJsonUnknown(payloadJson) };
     });
+    return { events, total: Number(count?.count ?? 0) };
   }
 
   async countOtherActiveFounderUsers(userId: CanonicalId<"access_user">): Promise<number> {
