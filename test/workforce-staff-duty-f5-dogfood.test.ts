@@ -14,6 +14,7 @@ import { ClassroomDiaryService } from "../src/modules/participation/application/
 import { ParticipationSettlementService } from "../src/modules/participation/application/participation-settlement-service";
 import { SessionLearningOwnerService } from "../src/modules/participation/application/session-learning-owner-service";
 import { StaffDutyLearningProjectionService } from "../src/modules/participation/application/staff-duty-learning-projection-service";
+import { DeliveryStaffDutyBoardContextProvider } from "../src/modules/delivery/application/staff-duty-board-context-provider";
 import { StudentProfileService } from "../src/modules/identity/application/student-profile-service";
 import { CenterTimeContextAdapter } from "../src/modules/workforce/application/center-time-context-adapter";
 import { StaffMemberService } from "../src/modules/workforce/application/staff-member-service";
@@ -106,7 +107,7 @@ async function fixture(seed: string, sessionCount: 1 | 2) {
   const learning = new LearningStaffDutyObligationSource(new StaffDutyLearningProjectionService(db));
   const acknowledgements = new StaffDutyAcknowledgementObligationSource(briefings, repository);
   const gate = new WorkforceStaffDutyGateService([acknowledgements, learning], ["WORKFORCE", "LEARNING"]);
-  const duty = new WorkforceStaffDutyService(db, authorizer, briefings, gate, { authorize: () => Promise.resolve() }, clock);
+  const duty = new WorkforceStaffDutyService(db, authorizer, briefings, gate, { authorize: () => Promise.resolve() }, clock, undefined, new DeliveryStaffDutyBoardContextProvider(db));
   const centers = new CenterService(centerRepo);
   const timekeeping = new WorkforceTimekeepingService(db, authorizer, staff, new CenterTimeContextAdapter(centers), timekeepingPolicy, clock);
 
