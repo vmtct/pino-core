@@ -110,3 +110,27 @@ The explicit registration control is a prerequisite, not a bypass. Existing Avai
 Opening/closing registration is an audited, idempotent BO operational decision using optimistic Week Control versioning. Existing directional Week Control permissions remain authoritative: opening requires workforce.availability.reopen; closing requires workforce.availability.lock. Every Staff availability mutation must atomically prove the observed Week Control version so a concurrent registration close cannot commit a stale write.
 
 V1 intentionally adds no opensAt/closesAt, deadline, reminder, minimum/maximum selection, auto-open, auto-assignment, or new policy DSL. Those remain later policy/workflow layers.
+
+## Founder-approved Manager-finalized coverage amendment — 2026-10-12 (PAP-485)
+
+ADR `0041-workforce-manager-finalized-shift-coverage.md` extends this feature with explicit final-assignment coverage while preserving availability as whole-shift willingness.
+
+Canonical rules:
+
+- Staff availability remains exactly `(work_date, shift_template_id)`. TOS registration never asks Staff for a custom start/end.
+- Manager finalization owns `FULL_SHIFT | CLASSROOM_TIME | CUSTOM_RANGE` on `StaffShiftAssignment`.
+- `FULL_SHIFT` materializes the ShiftTemplate bounds.
+- `CLASSROOM_TIME` materializes one contiguous earliest-start → latest-end range from the exact eligible assigned Session/RunningClass obligations and retains derivation provenance.
+- `CUSTOM_RANGE` materializes Manager-selected bounds wholly inside the ShiftTemplate. For Teacher/TA it must contain every assigned classroom obligation; Front Desk has no classroom constraint.
+- Explicit finalized coverage is immutable. Any correction uses existing cancel + replacement semantics.
+- Legacy `time_basis=TEACHING_SESSIONS` remains compatibility-only and retains its dynamic effective-window/reconciliation behavior; existing history is not silently reinterpreted.
+- Timekeeping/Duty/planning may consume finalized effective coverage but cannot write a second coverage authority. Session/RunningClass and immutable Session Space remain their existing canonical authorities.
+
+### Team Surface Decision
+
+`DUAL`:
+
+- **BO**: Workforce Planning exposes Manager-only Full Shift / Classroom Time / Custom Range finalization, with Custom start/end inputs and fail-closed classroom coverage validation.
+- **TOS**: Staff registration remains whole-shift. After finalization, Staff schedule/duty context may display the actual effective assigned range.
+
+This amendment supersedes the original F0 statement that Team OS integration/class semantics are deferred only for this bounded capability. It does not authorize broader scheduling automation, generic task management, payroll/leave, or Production action.

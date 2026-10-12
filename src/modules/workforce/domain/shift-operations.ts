@@ -6,6 +6,21 @@ export type ShiftTemplateId = CanonicalId<"shift_template">;
 export type AvailabilitySubmissionId = CanonicalId<"availability_submission">;
 export type ShiftAssignmentId = CanonicalId<"shift_assignment">;
 export type ShiftTimeBasis = "SHIFT_TEMPLATE" | "TEACHING_SESSIONS";
+export type ShiftCoverageMode = "FULL_SHIFT" | "CLASSROOM_TIME" | "CUSTOM_RANGE";
+
+export function parseShiftCoverageSource(value: string | null): Readonly<Record<string, unknown>> | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return isRecord(parsed) ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
 
 export interface ShiftTemplate {
   id: ShiftTemplateId;
@@ -47,6 +62,12 @@ export interface StaffShiftAssignment {
   workDate: string;
   shiftTemplateId: ShiftTemplateId;
   timeBasis: ShiftTimeBasis;
+  coverageMode: ShiftCoverageMode;
+  effectiveStartLocal: string | null;
+  effectiveEndLocal: string | null;
+  coverageSource: Readonly<Record<string, unknown>> | null;
+  coverageDecidedByUserId: CanonicalId<"access_user"> | null;
+  coverageDecidedAt: string | null;
   termWeekId: TermWeekId | null;
   status: "ACTIVE" | "CANCELLED";
   assignedByUserId: CanonicalId<"access_user">;

@@ -203,6 +203,9 @@ async function executePlanningWithPrincipal(
         workDate: stringField(input.workDate),
         shiftTemplateId: parseCanonicalId<"shift_template">(stringField(input.shiftTemplateId)),
         timeBasis: shiftTimeBasis(input.timeBasis),
+        ...(input.coverageMode === undefined ? {} : { coverageMode: shiftCoverageMode(input.coverageMode) }),
+        ...(input.customStartLocal === undefined ? {} : { customStartLocal: stringField(input.customStartLocal) }),
+        ...(input.customEndLocal === undefined ? {} : { customEndLocal: stringField(input.customEndLocal) }),
         ...(input.termWeekId === undefined || input.termWeekId === null
           ? {}
           : { termWeekId: parseCanonicalId<"term-week">(stringField(input.termWeekId)) }),
@@ -409,6 +412,7 @@ function operationalRoles(value: unknown): OperationalRolePlan[] {
 
 function exceptionStatus(value: unknown): "REQUESTED"|"APPROVED"|"DECLINED"|"CANCELLED" { if(value!=="REQUESTED"&&value!=="APPROVED"&&value!=="DECLINED"&&value!=="CANCELLED") invalid("Invalid exception status"); return value; }
 function shiftTemplateStatus(value: unknown): "ACTIVE"|"INACTIVE" { if(value!=="ACTIVE"&&value!=="INACTIVE") invalid("Invalid ShiftTemplate status"); return value; }
+function shiftCoverageMode(value:unknown):"FULL_SHIFT"|"CLASSROOM_TIME"|"CUSTOM_RANGE"{if(value!=="FULL_SHIFT"&&value!=="CLASSROOM_TIME"&&value!=="CUSTOM_RANGE")invalid("Invalid Shift coverage mode");return value;}
 function shiftTimeBasis(value: unknown): "SHIFT_TEMPLATE"|"TEACHING_SESSIONS" {
   if (value === undefined || value === null) return "SHIFT_TEMPLATE";
   if (value !== "SHIFT_TEMPLATE" && value !== "TEACHING_SESSIONS") invalid("Invalid Shift time basis");

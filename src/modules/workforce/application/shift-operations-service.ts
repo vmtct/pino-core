@@ -11,9 +11,10 @@ import { validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
 import type { TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
 import type { WorkforceWeekControlService, WorkforceWindowDecision } from "./workforce-week-control-service";
-import type {
-  AvailabilityItem, AvailabilitySubmission, AvailabilitySubmissionId, ShiftAssignmentId,
-  ShiftTemplate, ShiftTemplateId, StaffShiftAssignment, TermWeekContextProvider,
+import {
+  parseShiftCoverageSource,
+  type AvailabilityItem, type AvailabilitySubmission, type AvailabilitySubmissionId, type ShiftAssignmentId,
+  type ShiftTemplate, type ShiftTemplateId, type StaffShiftAssignment, type TermWeekContextProvider,
 } from "../domain/shift-operations";
 
 export interface WorkforceShiftAuthorizer {
@@ -55,7 +56,7 @@ export interface WorkforceCommandReplay {
 
 interface SubmissionRow { id: string; staff_member_id: string; center_id: string; term_week_id: string; status: "DRAFT" | "SUBMITTED"; version: number; last_mutation_id: string; submitted_at: string | null; created_at: string; updated_at: string }
 interface TemplateRow { id: string; center_id: string; code: string; display_label: string; start_local_time: string; end_local_time: string; status: "ACTIVE" | "INACTIVE"; created_at: string; updated_at: string }
-interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; time_basis: "SHIFT_TEMPLATE" | "TEACHING_SESSIONS"; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
+interface AssignmentRow { id: string; staff_member_id: string; center_id: string; work_date: string; shift_template_id: string; time_basis: "SHIFT_TEMPLATE" | "TEACHING_SESSIONS"; coverage_mode:"FULL_SHIFT"|"CLASSROOM_TIME"|"CUSTOM_RANGE"; effective_start_local:string|null; effective_end_local:string|null; coverage_source_json:string|null; coverage_decided_by_user_id:string|null; coverage_decided_at:string|null; term_week_id: string | null; status: "ACTIVE" | "CANCELLED"; assigned_by_user_id: string; assigned_at: string; cancelled_by_user_id: string | null; cancelled_at: string | null; cancellation_reason: string | null; replaces_assignment_id: string | null; created_at: string; updated_at: string }
 interface ShiftRoleCancelRow { id:string; role_type:"FRONT_DESK"|"TEACHER"; target_type:"CENTER"|"SESSION"; target_id:string; version:number }
 
 export class WorkforceShiftOperationsService {
@@ -382,11 +383,14 @@ export class WorkforceShiftOperationsService {
         httpStatus: 403,
       });
     }
+    const template = await this.findShiftTemplate(input.centerId, input.shiftTemplateId);
+    if (!template || template.status !== "ACTIVE") conflict("ShiftTemplate must be active in the selected Center");
     const at = this.now();
     const id = createCanonicalId<"shift_assignment">(this.clock().valueOf());
+    const assignmentCreate = { ...input, coverageMode: "FULL_SHIFT" as const, effectiveStartLocal: `${input.workDate}T${template.startLocalTime}`, effectiveEndLocal: `${input.workDate}T${template.endLocalTime}`, coverageSource: { sourceType: "SHIFT_TEMPLATE", shiftTemplateId: input.shiftTemplateId }, coverageDecidedByUserId: principal.userId, coverageDecidedAt: at };
     try {
       const results = await new D1AtomicWriter(this.db).commit([
-        ...prepareCanonicalAssignmentCreate(this.db, context, principal, id, { ...input, ...(governedWeekId ? { termWeekId: governedWeekId } : {}) }, at, fence),
+        ...prepareCanonicalAssignmentCreate(this.db, context, principal, id, { ...assignmentCreate, ...(governedWeekId ? { termWeekId: governedWeekId } : {}) }, at, fence),
         assignmentReceipt(this.db, "workforce.assignment.create", input, id, { assignmentId: id }, at),
       ]);
       if (Number(results[0]?.meta.changes ?? 0) !== 1) {
@@ -570,7 +574,7 @@ export class WorkforceShiftOperationsService {
 }
 
 function mapTemplate(row: TemplateRow): ShiftTemplate { return { id: parseCanonicalId<"shift_template">(row.id), centerId: parseCanonicalId<"center">(row.center_id), code: row.code, displayLabel: row.display_label, startLocalTime: row.start_local_time, endLocalTime: row.end_local_time, status: row.status, createdAt: row.created_at, updatedAt: row.updated_at }; }
-function mapAssignment(row: AssignmentRow): StaffShiftAssignment { return { id: parseCanonicalId<"shift_assignment">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), workDate: row.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(row.shift_template_id), timeBasis: row.time_basis ?? "SHIFT_TEMPLATE", termWeekId: row.term_week_id ? parseCanonicalId<"term-week">(row.term_week_id) : null, status: row.status, assignedByUserId: parseCanonicalId<"access_user">(row.assigned_by_user_id), assignedAt: row.assigned_at, cancelledByUserId: row.cancelled_by_user_id ? parseCanonicalId<"access_user">(row.cancelled_by_user_id) : null, cancelledAt: row.cancelled_at, cancellationReason: row.cancellation_reason, replacesAssignmentId: row.replaces_assignment_id ? parseCanonicalId<"shift_assignment">(row.replaces_assignment_id) : null, createdAt: row.created_at, updatedAt: row.updated_at }; }
+function mapAssignment(row: AssignmentRow): StaffShiftAssignment { return { id: parseCanonicalId<"shift_assignment">(row.id), staffMemberId: parseCanonicalId<"staff_member">(row.staff_member_id), centerId: parseCanonicalId<"center">(row.center_id), workDate: row.work_date, shiftTemplateId: parseCanonicalId<"shift_template">(row.shift_template_id), timeBasis: row.time_basis ?? "SHIFT_TEMPLATE", coverageMode: row.coverage_mode ?? (row.time_basis === "TEACHING_SESSIONS" ? "CLASSROOM_TIME" : "FULL_SHIFT"), effectiveStartLocal: row.effective_start_local ?? null, effectiveEndLocal: row.effective_end_local ?? null, coverageSource: parseShiftCoverageSource(row.coverage_source_json), coverageDecidedByUserId: row.coverage_decided_by_user_id ? parseCanonicalId<"access_user">(row.coverage_decided_by_user_id) : null, coverageDecidedAt: row.coverage_decided_at ?? null, termWeekId: row.term_week_id ? parseCanonicalId<"term-week">(row.term_week_id) : null, status: row.status, assignedByUserId: parseCanonicalId<"access_user">(row.assigned_by_user_id), assignedAt: row.assigned_at, cancelledByUserId: row.cancelled_by_user_id ? parseCanonicalId<"access_user">(row.cancelled_by_user_id) : null, cancelledAt: row.cancelled_at, cancellationReason: row.cancellation_reason, replacesAssignmentId: row.replaces_assignment_id ? parseCanonicalId<"shift_assignment">(row.replaces_assignment_id) : null, createdAt: row.created_at, updatedAt: row.updated_at }; }
 function requireStaff(principal: AccessPrincipal): CanonicalId<"staff_member"> { if (!principal.staffMemberId) forbidden("An active linked StaffMember is required"); return principal.staffMemberId; }
 function uniqueItems(items: readonly AvailabilityItem[]): AvailabilityItem[] { const seen = new Set<string>(); return items.map((item) => { validateIsoDate(item.workDate, "workDate"); const key = `${item.workDate}:${item.shiftTemplateId}`; if (seen.has(key)) invalid("Availability items must be unique"); seen.add(key); return item; }); }
 function validateRange(start: string, end: string): void { validateIsoDate(start, "startDate"); validateIsoDate(end, "endDate"); if (end < start) invalid("endDate must be on or after startDate"); }

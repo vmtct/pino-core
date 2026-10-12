@@ -114,3 +114,31 @@ Team Surface Decision:
 - No global navigation architecture changes are authorized.
 
 TOS does not derive current/next week eligibility. Existing availability identity remains StaffMember + TermWeek and existing submission/history is preserved when registration closes. V1 does not add schedule automation or timed registration policy.
+
+## PAP-485 runtime handoff amendment — Manager-finalized coverage — 2026-10-12
+
+Founder authority PAP-485 authorizes the following additive implementation on WFM-SHIFT:
+
+1. Add migration `0107_workforce_shift_assignment_coverage.sql` with immutable assignment coverage mode, effective local bounds, source provenance, and Manager decision provenance.
+2. Preserve legacy `TEACHING_SESSIONS` assignments: tag their semantic mode as Classroom Time but leave persisted effective bounds null so the existing dynamic projection/reconciliation path remains unchanged.
+3. For new operational plans accept `FULL_SHIFT`, `CLASSROOM_TIME`, or `CUSTOM_RANGE` and materialize one finalized effective range.
+4. Classroom Time derives from exact eligible canonical Session/RunningClass obligations for the work date/Center/Shift, earliest start through latest end, and fails closed on missing/ineligible classroom truth.
+5. Custom Range must be a non-empty HH:mm range within the ShiftTemplate; Teacher/TA plans additionally fail closed if any assigned classroom obligation falls outside it.
+6. Existing assignment overlap, Week Control, access, idempotency, Learning Owner and cancellation/replacement fences remain authoritative.
+7. Effective Work projection and Timekeeping consume persisted finalized coverage when present; legacy null-bound teaching-session rows retain the old dynamic path.
+8. BO Manager surface exposes the three choices. TOS availability UI is unchanged and stays full-shift; TOS schedule may render effective final range.
+
+### Team Surface Decision
+
+`DUAL`: BO is the Manager writer; TOS is a read-only effective-range consumer. Staff does not receive a custom availability writer.
+
+### Required PAP-485 proof
+
+- Full Shift materializes template bounds and does not mutate Staff availability.
+- Classroom Time derives canonical classroom range/provenance.
+- Custom Range accepts a valid bounded interval.
+- Reject outside/reversed Custom Range and Teacher/TA ranges that clip assigned classroom obligations.
+- Preserve legacy `TEACHING_SESSIONS` dynamic reconciliation.
+- Typecheck, focused Core/Team regression, migration portability, feature-contract verification, full repository gates, exact-head CI, and one independent exact-candidate review/waiver under current PAP governance.
+
+No merge, shared-D1 migration, ship or Production action is part of this DEV handoff.
