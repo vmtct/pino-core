@@ -13,9 +13,12 @@ import { OperatingCycleService } from "../src/modules/operating-cycle/applicatio
 import { SessionService } from "../src/modules/delivery/application/session-service";
 import { SessionLearningOwnerService } from "../src/modules/participation/application/session-learning-owner-service";
 import { PolicyService } from "../src/modules/policy-center/application/policy-service";
+import { PolicyResolver } from "../src/modules/policy-center/application/policy-resolver";
 import type { PolicyAuthorizer } from "../src/modules/policy-center/domain/policy";
 import { WORKFORCE_AVAILABILITY_WINDOW_POLICY, WORKFORCE_PLANNING_WINDOW_POLICY } from "../src/modules/workforce/domain/policy";
 import { WorkforceEffectiveWorkWindowService } from "../src/modules/workforce/application/effective-work-window-service";
+import { WorkforceOperationalShiftPlanningService } from "../src/modules/workforce/application/operational-shift-planning-service";
+import { WorkforceWeekControlService } from "../src/modules/workforce/application/workforce-week-control-service";
 import { D1OperatingCycleRepository } from "../src/modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 import { executeWorkforcePlanningAsPrincipal } from "../src/transport/workforce/workforce-planning-transport";
@@ -387,6 +390,85 @@ describe("private Workforce weekly planning transport", () => {
       body:{ staffMemberId:draftStaffId,centerId,workDate:"2026-10-06",shiftTemplateId:templateId,timeBasis:"TEACHING_SESSIONS",termWeekId,roles:[{roleType:"FRONT_DESK"},{roleType:"TEACHER",sessionId:teachingSessionId,makeLearningOwner:false}] },
     }, principal);
     expect(invalid.status).toBe(400);
+  });
+
+  it("PAP485 operational coverage respects a locked Planning Window and resolves an omitted TermWeek", async () => {
+    const controlBefore=await executeWorkforcePlanningAsPrincipal(env,{method:"GET",path:"week-control",body:{centerId,termWeekId}},principal);
+    const version=(controlBefore.body as {data:{planning:{controlVersion:number}}}).data.planning.controlVersion;
+    const locked=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"planning/publish",idempotencyKey:`pap485-lock-${createCanonicalId()}`,
+      body:{centerId,termWeekId,expectedVersion:version,reason:"PAP485 lock regression"},
+    },principal);
+    expect(locked.status).toBe(200);
+    expect(locked.body).toMatchObject({data:{state:"LOCKED",reason:"MANUAL_LOCK"}});
+
+    const staffId=await insertStaff("PAP485 Locked Staff","active");
+    const denied=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"operational-assignment",idempotencyKey:`pap485-locked-plan-${createCanonicalId()}`,
+      body:{staffMemberId:staffId,centerId,workDate:"2026-10-06",shiftTemplateId:templateId,coverageMode:"FULL_SHIFT",roles:[{roleType:"FRONT_DESK"}]},
+    },principal);
+    expect(denied.status).toBe(409);
+    expect(denied.body).toMatchObject({error:{details:{reason:"MANUAL_LOCK"}}});
+    const leaked=await db.prepare(`SELECT count(*) count FROM workforce_shift_assignments WHERE staff_member_id=?`).bind(staffId).first<{count:number}>();
+    expect(Number(leaked?.count??0)).toBe(0);
+
+    const lockedVersion=(locked.body as {data:{controlVersion:number}}).data.controlVersion;
+    const reopened=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"planning/reopen",idempotencyKey:`pap485-reopen-${createCanonicalId()}`,
+      body:{centerId,termWeekId,expectedVersion:lockedVersion,reason:"Restore planning after PAP485 regression",until:"2026-10-05T00:00:00.000Z"},
+    },principal);
+    expect(reopened.status).toBe(200);
+    expect(reopened.body).toMatchObject({data:{state:"OPEN",reason:"MANUAL_REOPEN"}});
+  });
+
+  it("PAP485 operational coverage fails closed when Planning policy is unavailable after omitted-TermWeek resolution", async () => {
+    const staffId=await insertStaff("PAP485 Config Staff","active");
+    let observedWeek:string|null=null;
+    const service=new WorkforceOperationalShiftPlanningService(
+      db,new AccessService(db),
+      new OperatingCycleService(new D1OperatingCycleRepository(db),new CenterService(new D1CenterRepository(db))),
+      {getAccessProof:(id)=>Promise.resolve({staffMemberId:id,active:true})},
+      {planning:(_center,week)=>{observedWeek=week;return Promise.resolve({kind:"PLANNING" as const,state:"LOCKED" as const,reason:"CONFIGURATION_UNAVAILABLE" as const,cutoffAt:null,overrideUntil:null,policyVersionId:null,controlVersion:0,availabilityRegistrationOpen:false});}},
+      ()=>new Date("2026-10-04T11:00:00.000Z"),
+    );
+    await expect(service.plan(createRequestContext("development"),principal,{
+      ...policyReplay(),staffMemberId:staffId,centerId,workDate:"2026-10-06",shiftTemplateId:templateId,coverageMode:"FULL_SHIFT",roles:[{roleType:"FRONT_DESK"}],
+    })).rejects.toMatchObject({httpStatus:409,details:{reason:"CONFIGURATION_UNAVAILABLE"}});
+    expect(observedWeek).toBe(termWeekId);
+    const leaked=await db.prepare(`SELECT count(*) count FROM workforce_shift_assignments WHERE staff_member_id=?`).bind(staffId).first<{count:number}>();
+    expect(Number(leaked?.count??0)).toBe(0);
+  });
+
+  it("PAP485 operational coverage atomically rejects a concurrent Planning lock", async () => {
+    const staffId=await insertStaff("PAP485 Race Staff","active");
+    const access=new AccessService(db);
+    const actual=new WorkforceWeekControlService(db,access,new PolicyResolver(db),()=>new Date("2026-10-04T11:00:00.000Z"));
+    let injected=false;
+    const racingGate={planning:async(center:typeof centerId,week:typeof termWeekId,now?:string)=>{
+      const decision=await actual.planning(center,week,now);
+      if(!injected){
+        injected=true;
+        await db.prepare(`UPDATE workforce_week_controls SET planning_override='FORCE_LOCKED',planning_override_until=NULL,version=version+1,updated_at=?,updated_by_user_id=?,last_mutation_id=? WHERE center_id=? AND term_week_id=?`)
+          .bind("2026-10-04T11:00:00.000Z",principal.userId,createCanonicalId<"workforce_mutation">(),centerId,termWeekId).run();
+      }
+      return decision;
+    }};
+    const service=new WorkforceOperationalShiftPlanningService(
+      db,access,new OperatingCycleService(new D1OperatingCycleRepository(db),new CenterService(new D1CenterRepository(db))),
+      {getAccessProof:(id)=>Promise.resolve({staffMemberId:id,active:true})},racingGate,()=>new Date("2026-10-04T11:00:00.000Z"),
+    );
+    await expect(service.plan(createRequestContext("development"),principal,{
+      ...policyReplay(),staffMemberId:staffId,centerId,workDate:"2026-10-06",shiftTemplateId:templateId,coverageMode:"FULL_SHIFT",roles:[{roleType:"FRONT_DESK"}],
+    })).rejects.toMatchObject({httpStatus:409,details:{reason:"MANUAL_LOCK"}});
+    const leaked=await db.prepare(`SELECT count(*) count FROM workforce_shift_assignments WHERE staff_member_id=?`).bind(staffId).first<{count:number}>();
+    expect(Number(leaked?.count??0)).toBe(0);
+
+    const row=await db.prepare(`SELECT version FROM workforce_week_controls WHERE center_id=? AND term_week_id=?`).bind(centerId,termWeekId).first<{version:number}>();
+    const reopened=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"planning/reopen",idempotencyKey:`pap485-race-reopen-${createCanonicalId()}`,
+      body:{centerId,termWeekId,expectedVersion:Number(row?.version??0),reason:"Restore after concurrent-lock regression",until:"2026-10-05T00:00:00.000Z"},
+    },principal);
+    expect(reopened.status).toBe(200);
   });
 
   it("PAP485 finalizes Full / Classroom / Custom coverage while availability remains whole-shift", async () => {

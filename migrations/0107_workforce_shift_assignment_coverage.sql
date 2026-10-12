@@ -7,10 +7,37 @@ ALTER TABLE workforce_shift_assignments ADD COLUMN coverage_decided_by_user_id T
 ALTER TABLE workforce_shift_assignments ADD COLUMN coverage_decided_at TEXT;
 
 -- Preserve the semantic meaning of historical teaching-session assignments.
--- Their effective window remains dynamically projected from immutable Session truth.
+-- Migration 0013 makes assignments cancel-only before this column existed, so suspend
+-- that lifecycle trigger only for this schema backfill and restore it immediately after.
+DROP TRIGGER workforce_shift_assignment_cancel_only;
+
 UPDATE workforce_shift_assignments
 SET coverage_mode='CLASSROOM_TIME'
 WHERE time_basis='TEACHING_SESSIONS';
+
+CREATE TRIGGER workforce_shift_assignment_cancel_only
+BEFORE UPDATE ON workforce_shift_assignments
+BEGIN
+  SELECT RAISE(ABORT, 'WORKFORCE_ASSIGNMENT_IMMUTABLE')
+  WHERE NEW.id <> OLD.id
+     OR NEW.staff_member_id <> OLD.staff_member_id
+     OR NEW.center_id <> OLD.center_id
+     OR NEW.work_date <> OLD.work_date
+     OR NEW.shift_template_id <> OLD.shift_template_id
+     OR NEW.term_week_id IS NOT OLD.term_week_id
+     OR NEW.assigned_by_user_id <> OLD.assigned_by_user_id
+     OR NEW.assigned_at <> OLD.assigned_at
+     OR NEW.replaces_assignment_id IS NOT OLD.replaces_assignment_id
+     OR NEW.created_at <> OLD.created_at;
+  SELECT RAISE(ABORT, 'WORKFORCE_ASSIGNMENT_CANCEL_ONLY')
+  WHERE NOT (
+    OLD.status = 'ACTIVE' AND NEW.status = 'CANCELLED'
+    AND NEW.cancelled_by_user_id IS NOT NULL
+    AND NEW.cancelled_at IS NOT NULL
+    AND NEW.cancellation_reason IS NOT NULL
+    AND NEW.cancellation_mutation_id IS NOT NULL
+  );
+END;
 
 CREATE TRIGGER workforce_shift_coverage_insert_guard
 BEFORE INSERT ON workforce_shift_assignments

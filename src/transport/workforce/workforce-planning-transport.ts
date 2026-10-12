@@ -353,7 +353,7 @@ function shiftService(env: Env, access: AccessService) {
 function operationalShiftService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
   const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
-  return new WorkforceOperationalShiftPlanningService(env.DB, access, cycles, activeStaff(env.DB));
+  return new WorkforceOperationalShiftPlanningService(env.DB, access, cycles, activeStaff(env.DB), new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)));
 }
 
 function activeStaff(db: D1Database) {

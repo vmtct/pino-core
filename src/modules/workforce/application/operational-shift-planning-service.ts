@@ -12,6 +12,7 @@ import { SessionLearningOwnerService } from "../../participation/application/ses
 import type { SessionLearningOwner } from "../../participation/domain/session-learning-owner";
 import type { ActiveStaffProvider, WorkforceCommandReplay, WorkforceShiftAuthorizer } from "./shift-operations-service";
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
+import type { WorkforceWeekControlService, WorkforceWindowDecision } from "./workforce-week-control-service";
 import { parseShiftCoverageSource, type ShiftAssignmentId, type ShiftCoverageMode, type ShiftTemplateId, type ShiftTimeBasis, type StaffShiftAssignment, type TermWeekContextProvider } from "../domain/shift-operations";
 import type { LegacyTeacherSessionRolePlan, OperationalRolePlan, RunningClassOperationalResponsibility, RunningClassOperationalRolePlan, ShiftRoleAssignment, WorkforceTeachingSessionOption } from "../domain/shift-role-assignment";
 
@@ -67,6 +68,7 @@ export class WorkforceOperationalShiftPlanningService {
     private readonly authorizer: WorkforceShiftAuthorizer,
     private readonly termWeeks: TermWeekContextProvider,
     private readonly staff: ActiveStaffProvider,
+    private readonly weekControl: Pick<WorkforceWeekControlService, "planning">,
     private readonly clock: () => Date = () => new Date(),
   ) {
     this.owners = new SessionLearningOwnerService(db, clock);
@@ -125,8 +127,13 @@ export class WorkforceOperationalShiftPlanningService {
     if(legacyTeachingTime&&(hasFrontDesk||teacherCount===0)) invalid("Theo giờ lớp requires Teacher-only responsibility");
     if(input.coverageMode&&input.timeBasis==="TEACHING_SESSIONS"&&input.coverageMode!=="CLASSROOM_TIME") invalid("Legacy teaching time basis conflicts with coverage mode");
     const template=await this.requireTemplate(input.centerId,input.shiftTemplateId);
-    const week=input.termWeekId?await this.termWeeks.getTermWeekContext(input.termWeekId):null;
-    if(input.termWeekId&&(!week||week.centerId!==input.centerId||input.workDate<week.startDate||input.workDate>week.endDate)) conflict("TermWeek must contain the selected work date");
+    const governedWeekId=await this.resolvePlanningWeek(input.centerId,input.workDate,input.termWeekId??null);
+    let planningWindow:WorkforceWindowDecision|null=null;
+    if(governedWeekId){
+      planningWindow=await this.weekControl.planning(input.centerId,governedWeekId,this.clock().toISOString());
+      if(planningWindow.state!=="OPEN") planningLocked(planningWindow.reason);
+    }
+    const fence=planningWindow&&governedWeekId?weekControlGuard(input.centerId,governedWeekId,planningWindow):undefined;
     const legacySessionRows=await this.validateTeacherSessions(principal,input,template,legacyRoles);
     await this.validateRunningClasses(input,template,runningClassRoles);
     const coverage=legacyTeachingTime
@@ -147,7 +154,7 @@ export class WorkforceOperationalShiftPlanningService {
 
     const assignmentId=createCanonicalId<"shift_assignment">(this.clock().valueOf());
     const at=this.clock().toISOString();
-    const assignmentCreate={...input,...coverage,coverageDecidedByUserId:principal.userId,coverageDecidedAt:at};
+    const assignmentCreate={...input,...(governedWeekId?{termWeekId:governedWeekId}:{}),...coverage,coverageDecidedByUserId:principal.userId,coverageDecidedAt:at};
     const roleRecords=legacyRoles.map((role,index)=>roleRecord(assignmentId,input,role,principal.userId,at,index));
     const runningClassRecords=runningClassRoles.map((role,index)=>runningClassResponsibilityRecord(assignmentId,role,principal.userId,at,roleRecords.length+index));
     const ownerPreparations:Array<{
@@ -178,7 +185,7 @@ export class WorkforceOperationalShiftPlanningService {
       commandIdempotencyKeyHash,requestFingerprint,
     }));
     const statements=[
-      ...prepareCanonicalAssignmentCreate(this.db,context,principal,assignmentId,assignmentCreate,at),
+      ...prepareCanonicalAssignmentCreate(this.db,context,principal,assignmentId,assignmentCreate,at,fence),
       ...roleRecords.flatMap(role=>[
         this.db.prepare(`INSERT INTO workforce_shift_role_assignments(id,shift_assignment_id,role_type,target_type,target_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at)
           VALUES(?,?,?,?,?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(role.id,role.shiftAssignmentId,role.roleType,role.targetType,role.targetId,principal.userId,at,at,at),
@@ -211,6 +218,11 @@ export class WorkforceOperationalShiftPlanningService {
           runningClassResponsibilities:await this.runningClassResponsibilitiesForAssignment(racedId),
           learningOwners:await this.learningOwnersForPlan(legacyRoles),
         };
+      }
+      if(governedWeekId&&planningWindow){
+        const latest=await this.weekControl.planning(input.centerId,governedWeekId,this.clock().toISOString());
+        if(latest.state!=="OPEN") planningLocked(latest.reason);
+        if(latest.controlVersion!==planningWindow.controlVersion) conflict("Workforce planning changed while the operational assignment was being finalized");
       }
       mapWriteError(error);
     }
@@ -296,6 +308,18 @@ export class WorkforceOperationalShiftPlanningService {
     }
   }
 
+  private async resolvePlanningWeek(centerId:CenterId,workDate:string,explicit:TermWeekId|null):Promise<TermWeekId|null>{
+    if(explicit){
+      const week=await this.termWeeks.getTermWeekContext(explicit);
+      if(!week) notFound("TermWeek was not found");
+      if(week.centerId!==centerId||workDate<week.startDate||workDate>week.endDate) conflict("TermWeek must contain the selected work date");
+      return explicit;
+    }
+    const rows=await this.db.prepare(`SELECT w.id FROM term_weeks w JOIN terms t ON t.id=w.term_id WHERE t.center_id=? AND ? BETWEEN w.start_date AND w.end_date ORDER BY w.start_date,w.id LIMIT 2`).bind(centerId,workDate).all<{id:string}>();
+    if(rows.results.length>1) conflict("Work date resolves to more than one TermWeek");
+    return rows.results[0]?parseCanonicalId<"term-week">(rows.results[0].id):null;
+  }
+
   private async requireTemplate(centerId:CenterId,id:ShiftTemplateId):Promise<TemplateRow>{
     const row=await this.db.prepare(`SELECT id,center_id,start_local_time,end_local_time,status FROM workforce_shift_templates WHERE id=? AND center_id=?`).bind(id,centerId).first<TemplateRow>();
     if(!row)notFound("ShiftTemplate was not found");
@@ -368,6 +392,11 @@ function mapAssignment(row:AssignmentRow):StaffShiftAssignment{return{id:parseCa
 function localTime(value:unknown,name:string):string{if(typeof value!=="string"||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))invalid(`${name} must be HH:mm`);return value;}
 function validateReplay(input:WorkforceCommandReplay){if(!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash)||!/^[0-9a-f]{64}$/.test(input.requestFingerprint))invalid("Invalid command replay evidence");}
 function mapWriteError(error:unknown):never{const value=String(error);if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_FRONT_DESK_FORBIDDEN")||value.includes("WORKFORCE_FRONT_DESK_REQUIRES_SHIFT_TEMPLATE_TIME"))conflict("Front Desk responsibility requires ShiftTemplate time");if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_TEACHER_REQUIRED"))conflict("Teaching Session time requires at least one Teacher Session");if(value.includes("WORKFORCE_ASSIGNMENT_OVERLAP"))conflict("Staff already has an overlapping active ShiftAssignment");if(value.includes("WORKFORCE_SHIFT_ROLE_SESSION_INVALID"))conflict("Teacher Session is outside the Shift context");if(value.includes("WORKFORCE_RUNNING_CLASS_RESPONSIBILITY_CONTEXT_INVALID"))conflict("RunningClass is outside the Shift context");if(value.includes("WORKFORCE_RUNNING_CLASS_TEACHER_CONFLICT"))conflict("RunningClass already has an active Teacher responsibility for this work date");if(value.includes("WORKFORCE_SHIFT_OWNER_RECONCILIATION_FAILED"))conflict("Learning Owner changed concurrently; reload planning and retry");if(value.includes("UNIQUE constraint failed"))conflict("Operational Shift plan conflicts with current state");throw error;}
+function weekControlGuard(centerId:CenterId,termWeekId:TermWeekId,decision:WorkforceWindowDecision):{sql:string;args:unknown[]}{
+  const version=decision.controlVersion;
+  return{sql:"((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))",args:[version,centerId,termWeekId,centerId,termWeekId,version]};
+}
+function planningLocked(reason?:string):never{throw new DomainError({code:ErrorCode.Conflict,message:"Workforce planning is locked for this TermWeek",category:"conflict",httpStatus:409,...(reason?{details:{reason}}:{})});}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.InvalidInput,message,category:"validation",httpStatus:400});}
 function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}
 function forbidden(message:string):never{throw new DomainError({code:ErrorCode.AccessPermissionDenied,message,category:"forbidden",httpStatus:403});}
