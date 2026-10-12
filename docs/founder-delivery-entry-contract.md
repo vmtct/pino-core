@@ -232,11 +232,16 @@ Local execution is not a governance exemption. `localhost` changes the environme
 
 For implementation/builder work, the terminal state is `DEV_HANDOFF_READY`: implementation and local verification are complete, an immutable candidate is pushed, and exact-head CI is requested/proven. The builder stops there.
 
-From `DEV_HANDOFF_READY` onward, GPT/Merge Tower owns final current-main reconcile/restack, authoritative PRE-MAIN audit, final freshness, `MERGE_READY`, and merge execution. A candidate becomes `MERGE_READY` only when exact-head CI is green, authoritative independent PRE-MAIN audit has P0=0/P1=0, and the candidate/main context is still fresh. Codex is permitted only as the fresh independent PRE-MAIN reviewer; it does not implement, fix findings, reconcile, resolve conflicts, orchestrate merge, or prepare release.
+From `DEV_HANDOFF_READY` onward, GPT/Merge Tower owns final current-main reconcile/restack, review-disposition verification, final freshness, `MERGE_READY`, and merge execution. A candidate becomes `MERGE_READY` only when exact-head CI is green, the current review disposition is satisfied, and the candidate/main context is still fresh. Review disposition is exactly one of:
 
-## Pre-main audit gate
+- `INDIE_REQUIRED` — exactly one fresh independent INDIE audit has completed on the immutable exact-head candidate with P0=0/P1=0;
+- `INDIE_WAIVED` — current governance explicitly classifies the change as review-exempt and the durable exemption reason is recorded.
 
-A material implementation MUST receive an independent review before merge to canonical `main`.
+Codex is permitted only as the current automated fresh independent INDIE reviewer; it does not implement, fix findings, reconcile, resolve conflicts, orchestrate merge, or prepare release.
+
+## Pre-main INDIE gate
+
+Material implementation defaults to `INDIE_REQUIRED`. When review is required, exactly **one** fresh independent INDIE audit is performed before merge to canonical `main`. PRE-MAIN pass kinds and multi-round risk tiers are retired.
 
 The reviewer should be a fresh agent/person who did not author the implementation slice and MUST compare:
 
@@ -264,9 +269,9 @@ The pre-main audit checks at least:
 - tests prove load-bearing rules and failure paths;
 - no unresolved P0 or P1 security, correctness, privacy, data-loss, or spec-drift finding remains. Both severities block merge and require fresh remediation/disproof audit evidence; unresolved P1 is not `SHIP_WITH_DEBT` eligible. P2/LOWER deferral remains subject to separate applicable governance.
 
-Green CI does not replace this audit.
+Green CI does not replace INDIE when `INDIE_REQUIRED`, and INDIE does not replace CI.
 
-Docs-only, prototype-only, diagnostics-only, and clearly non-material tooling PRs may be exempt from the full spec/code/test audit, but the PR/reviewer should record the exemption reason.
+A PR validly classified `NON_MATERIAL_APP_LOCAL` may be classified `INDIE_WAIVED` instead of running an INDIE round, but its concrete `Exemption-Reason` must be explicitly and durably recorded. The existing `NON_MATERIAL_APP_LOCAL` boundary applies: presentation-only, developer tooling, diagnostics, documentation, or an implementation correction that does not change Core-owned business semantics, authority, trust, persistence, lifecycle, or policy. This waiver is not inferred from convenience and does not waive any other applicable merge/release/Production gate. Mixed or ambiguous changes default to `INDIE_REQUIRED`.
 
 ## Main is not production authority
 
@@ -280,7 +285,7 @@ None of these alone authorizes production:
 - `READY_FOR_IMPLEMENTATION`;
 - implementation completion;
 - green CI;
-- pre-main audit pass;
+- one INDIE audit pass when required, or an applicable recorded INDIE waiver;
 - merge to `main`.
 
 ## Pre-production release audit
@@ -301,7 +306,7 @@ The release audit MUST verify as applicable:
 - no unrelated branch/prototype code is being promoted;
 - explicit Founder release/deploy instruction or approval.
 
-The pre-production audit is distinct from the pre-main implementation audit. The first asks “did we build the approved thing safely?” The second asks “is this exact release safe to promote now?”
+The pre-production audit is distinct from the pre-main INDIE review disposition. INDIE asks “did we build the approved thing safely?” when review is required; the release audit asks “is this exact release safe to promote now?”
 
 ## Branch rules
 
@@ -331,7 +336,7 @@ A repository execution request is correctly entered when:
 4. the current readiness state determines the allowed work mode;
 5. persistent prototype findings flow back into the spec;
 6. canonical implementation requires an approved parent spec and ready handoff;
-7. material main merges require independent pre-main audit;
+7. material main merges require a satisfied review disposition: exactly one INDIE audit when `INDIE_REQUIRED`, or durable `INDIE_WAIVED` evidence when the narrow exemption applies;
 8. production requires a separate release audit and explicit release action.
 
 The purpose is not to slow the Founder down. It is to make the agent carry the governance burden automatically.

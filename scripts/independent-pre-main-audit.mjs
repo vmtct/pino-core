@@ -15,7 +15,6 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  AUDIT_RISKS,
   resultBlocksMerge,
   DURABLE_HOLD_STATUS_MARKER,
   buildAuditPrompt,
@@ -23,18 +22,17 @@ import {
   buildManualAuditContext,
   buildManualAuditPrompt,
   classifyCodexExecutionFailure,
-  collectDurableGitHubHoldResults,
+  collectDurableGitHubHoldResult,
+  collectLegacyDurableGitHubHoldBlocker,
   collectGitHubManualAuditResults,
-  inferAuditRisk,
   isCanonicalMainRef,
-  mergeGitHubManualAuditResults,
+  mergeGitHubManualAuditResult,
   missingCanonicalAuthorityPaths,
   normalizePreMainEntrySnapshot,
   normalizeReviewerMode,
   parseAuditResult,
   parseGitHubRepoFullName,
   parseManualAuditResult,
-  passKindsForRisk,
   selectExactHeadCiRun,
   summarizeCandidateAuthorIdentities,
   validateAuditExecutionAuthority,
@@ -82,12 +80,8 @@ const mergeBaseSha = git(worktree, ["merge-base", candidateSha, mainSha]);
 const changedPaths = splitLines(git(worktree, ["diff", "--name-only", `${mergeBaseSha}..${candidateSha}`]));
 if (changedPaths.length === 0) fail("Candidate has no changes relative to its merge-base");
 
-const inferredRisk = inferAuditRisk(changedPaths);
-const requestedRisk = args.risk?.toUpperCase() ?? null;
-if (requestedRisk && !AUDIT_RISKS.includes(requestedRisk)) fail(`Unknown --risk ${args.risk}`);
-const risk = maxRisk(inferredRisk, requestedRisk);
-const passKinds = passKindsForRisk(risk);
-const manualResults = parseManualResultSpecs(args.manualResults ?? [], passKinds);
+const reviewRequirement = "INDIE_REQUIRED";
+const manualResultPath = parseManualResultSpec(args.manualResults ?? []);
 
 const authoritativeRun = !args.offline && !args.allowUnpushed;
 if (authoritativeRun && args.codexVersion && args.codexVersion !== CANONICAL_CODEX_VERSION) fail(`Authoritative PRE-MAIN pins Codex CLI ${CANONICAL_CODEX_VERSION}`);
@@ -185,14 +179,11 @@ const plan = {
     pinnedToAuthority: coreRunnerHead === authoritySha,
     authoritativeRun,
   },
-  inferredRisk,
-  requestedRisk,
-  risk,
-  passKinds,
-  reviewerProtocol: { kind: "INDEPENDENT_PRE_MAIN", mode: reviewerMode, automatedAdapter: automatedReviewerAdapter },
+  reviewRequirement,
+  reviewerProtocol: { kind: "INDIE_AUDIT", rounds: 1, mode: reviewerMode, automatedAdapter: automatedReviewerAdapter },
   exactHeadCi: { start: ciEvidenceStart },
   manualMode: reviewerMode === "MANUAL",
-  manualResultPasses: [...manualResults.keys()],
+  manualResultProvided: Boolean(manualResultPath),
   prCommentMode,
   manualReviewerLogin,
   prTransport,
@@ -264,10 +255,10 @@ git(reviewerDir, ["-c", "user.name=PINO PRE-MAIN Authority", "-c", "user.email=p
 const reviewerInstructionsBefore = readFileSync(reviewerInstructionsPath);
 if (git(reviewerDir, ["status", "--porcelain"])) fail("Neutral reviewer workspace must start clean");
 
-const passResults = [];
 const logPaths = [];
 let manualAudit = null;
-const auditInput = (passKind) => ({
+let indieResult = null;
+const auditInput = () => ({
   repoName,
   featureCode: feature.featureCode,
   featureId: feature.featureId,
@@ -276,13 +267,11 @@ const auditInput = (passKind) => ({
   mergeBaseSha,
   authoritySha,
   entryFingerprint,
-  risk,
-  passKind,
   candidatePath: candidateDir,
   authorityPaths: mirroredAuthorityPaths,
   evidencePaths: untrustedEvidencePaths,
 });
-const manualAuditInput = (passKind) => ({
+const manualAuditInput = () => ({
   repoName,
   featureCode: feature.featureCode,
   featureId: feature.featureId,
@@ -292,8 +281,6 @@ const manualAuditInput = (passKind) => ({
   authoritySha,
   sourcePatchId,
   entryFingerprint,
-  risk,
-  passKind,
   sourceWorktree: worktree,
   coreRoot,
   authorityPaths,
@@ -302,94 +289,60 @@ const manualAuditInput = (passKind) => ({
   manualReviewerLogin,
 });
 const materializeManualHandoff = (reason) => {
-  const promptPaths = [];
-  for (const [index, passKind] of passKinds.entries()) {
-    const promptPath = join(auditRoot, `manual-pass-${index + 1}-${passKind.toLowerCase()}.md`);
-    writeFileSync(promptPath, buildManualAuditPrompt(manualAuditInput(passKind)));
-    promptPaths.push({ passKind, promptPath });
-  }
-  return { required: true, reason, requiredPassKinds: passKinds, promptPaths, transport: prTransport ? { kind: "GITHUB_PR_COMMENT", ...prTransport } : { kind: "LOCAL_RESULT_FILE" } };
+  const promptPath = join(auditRoot, "manual-indie-audit.md");
+  writeFileSync(promptPath, buildManualAuditPrompt(manualAuditInput()));
+  return { required: true, reason, reviewRequirement, promptPath, transport: prTransport ? { kind: "GITHUB_PR_COMMENT", ...prTransport } : { kind: "LOCAL_RESULT_FILE" } };
 };
-const expectedAuditContexts = passKinds.map((passKind) => buildManualAuditContext(manualAuditInput(passKind)));
+const expectedAuditContext = buildManualAuditContext(manualAuditInput());
 const statusTransport = authoritativeRun && repoFullName ? { repoFullName, headSha: candidateSha } : null;
 const statusCreatorLogin = statusTransport ? fetchAuthenticatedGitHubLogin() : null;
 if (statusTransport) {
-  const durable = collectDurableGitHubHoldResults(fetchCommitStatuses(statusTransport), expectedAuditContexts, { trustedCreatorLogin: statusCreatorLogin });
-  const priorHold = passKinds.map((passKind) => durable.get(passKind)).find((result) => result && resultBlocksMerge(result));
-  if (priorHold) {
-    const logPath = join(auditRoot, `durable-result-${priorHold.passKind.toLowerCase()}-hold.log`);
-    writeFileSync(logPath, githubManualResultEvidence(priorHold));
+  const statuses = fetchCommitStatuses(statusTransport);
+  const legacyBlocker = collectLegacyDurableGitHubHoldBlocker(statuses, { trustedCreatorLogin: statusCreatorLogin });
+  if (legacyBlocker) fail(`Legacy durable HOLD V1 remains on exact candidate status ${legacyBlocker.githubStatusContext}; V3 will not ingest unverifiable V1 audit evidence. Remediate onto a new candidate SHA before rerunning PRE-MAIN.`);
+  const durable = collectDurableGitHubHoldResult(statuses, expectedAuditContext, { trustedCreatorLogin: statusCreatorLogin });
+  if (durable && resultBlocksMerge(durable)) {
+    const logPath = join(auditRoot, "durable-indie-hold.log");
+    writeFileSync(logPath, githubManualResultEvidence(durable));
     logPaths.push(logPath);
-    passResults.push({ ...priorHold, logPath });
+    indieResult = { ...durable, logPath };
   }
 }
 
-let githubManualResults = new Map();
-if (prCommentMode && !passResults.some(resultBlocksMerge)) {
-  const expectedContexts = expectedAuditContexts;
-  githubManualResults = pollGitHubManualAuditResults({
+let githubManualResult = null;
+if (prCommentMode && !resultBlocksMerge(indieResult)) {
+  githubManualResult = pollGitHubManualAuditResult({
     prTransport,
-    expectedContexts,
+    expectedContext: expectedAuditContext,
     manualReviewerLogin,
     timeoutMs: prPollSeconds > 0 ? prPollSeconds * 1000 : 0,
   });
-  const available = [...githubManualResults.values()];
-  const hasHold = available.some(resultBlocksMerge);
-  if (!hasHold && githubManualResults.size < passKinds.length) manualAudit = materializeManualHandoff("MANUAL_AUDIT_RESULTS_PENDING_ON_PR");
+  if (!githubManualResult) manualAudit = materializeManualHandoff("MANUAL_AUDIT_RESULT_PENDING_ON_PR");
 }
 
-if (reviewerMode === "MANUAL" && manualResults.size === 0 && !prCommentMode) manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
+if (reviewerMode === "MANUAL" && !manualResultPath && !prCommentMode) manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
 
-if (prCommentMode) {
-  const hold = passKinds.map((passKind) => githubManualResults.get(passKind)).find((result) => result && resultBlocksMerge(result));
-  if (hold) {
-    const logPath = join(auditRoot, `manual-pr-result-${hold.passKind.toLowerCase()}-hold.log`);
-    writeFileSync(logPath, githubManualResultEvidence(hold));
-    logPaths.push(logPath);
-    const { body, ...result } = hold;
-    passResults.push({ ...result, logPath });
-  }
+if (!indieResult && githubManualResult) {
+  const logPath = join(auditRoot, resultBlocksMerge(githubManualResult) ? "manual-pr-indie-hold.log" : "manual-pr-indie.log");
+  writeFileSync(logPath, githubManualResultEvidence(githubManualResult));
+  logPaths.push(logPath);
+  const { body, ...result } = githubManualResult;
+  indieResult = { ...result, logPath };
 }
 
-for (const [index, passKind] of passKinds.entries()) {
-  if (manualAudit || passResults.some(resultBlocksMerge)) break;
-  const githubResult = githubManualResults.get(passKind);
-  if (githubResult) {
-    const logPath = join(auditRoot, `manual-pr-result-${index + 1}-${passKind.toLowerCase()}.log`);
-    writeFileSync(logPath, githubManualResultEvidence(githubResult));
-    logPaths.push(logPath);
-    const { body, ...result } = githubResult;
-    passResults.push({ ...result, logPath });
-    if (resultBlocksMerge(result)) break;
-    continue;
-  }
+if (!manualAudit && !indieResult && manualResultPath) {
+  const output = readFileSync(manualResultPath, "utf8");
+  const result = parseManualAuditResult(output, expectedAuditContext);
+  const copiedResultPath = join(auditRoot, "manual-indie-result.log");
+  writeFileSync(copiedResultPath, output);
+  logPaths.push(copiedResultPath);
+  indieResult = { reviewer: "MANUAL_EXTERNAL", ...result, logPath: copiedResultPath };
+}
 
-  if (prCommentMode && !githubResult) {
-    manualAudit = materializeManualHandoff("MANUAL_AUDIT_RESULTS_PENDING_ON_PR");
-    break;
-  }
+if (!manualAudit && !indieResult && reviewerMode === "MANUAL") manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
 
-  const manualResultPath = manualResults.get(passKind);
-  if (manualResultPath) {
-    const output = readFileSync(manualResultPath, "utf8");
-    const expected = {
-      repoName, featureCode: feature.featureCode, featureId: feature.featureId, candidateSha, mainSha, mergeBaseSha, authoritySha, risk, passKind, sourcePatchId, entryFingerprint,
-    };
-    const result = parseManualAuditResult(output, expected);
-    const copiedResultPath = join(auditRoot, `manual-result-${index + 1}-${passKind.toLowerCase()}.log`);
-    writeFileSync(copiedResultPath, output);
-    logPaths.push(copiedResultPath);
-    passResults.push({ passKind, reviewer: "MANUAL_EXTERNAL", ...result, logPath: copiedResultPath });
-    if (resultBlocksMerge(result)) break;
-    continue;
-  }
-
-  if (reviewerMode === "MANUAL") {
-    manualAudit = materializeManualHandoff("MANUAL_AUDIT_REQUESTED");
-    break;
-  }
-
-  const prompt = buildAuditPrompt(auditInput(passKind));
+if (!manualAudit && !indieResult) {
+  const prompt = buildAuditPrompt(auditInput());
   const invocation = runCanonicalCodexReview({
     reviewerDir,
     candidateDir,
@@ -399,29 +352,27 @@ for (const [index, passKind] of passKinds.entries()) {
     codexVersion,
     codexModel,
     timeoutMs,
-    outputLastMessagePath: join(auditRoot, `pass-${index + 1}-${passKind.toLowerCase()}-final.txt`),
+    outputLastMessagePath: join(auditRoot, "indie-final.txt"),
   });
-  const logPath = join(auditRoot, `pass-${index + 1}-${passKind.toLowerCase()}.log`);
+  const logPath = join(auditRoot, "indie-audit.log");
   writeFileSync(logPath, invocation.output);
   logPaths.push(logPath);
   if (invocation.status !== 0) {
     const failureKind = classifyCodexExecutionFailure(invocation.output);
     if (["CODEX_QUOTA_EXHAUSTED", "CODEX_AUTH_UNAVAILABLE", "CODEX_AUTOMATED_ADAPTER_UNSUPPORTED", "CODEX_AUTOMATED_ADAPTER_UNAVAILABLE"].includes(failureKind)) {
       manualAudit = materializeManualHandoff(failureKind);
-      break;
+    } else {
+      fail(`Codex INDIE audit failed to execute; inspect ${logPath}`);
     }
-    fail(`Codex ${passKind} pass failed to execute; inspect ${logPath}`);
+  } else {
+    if (!invocation.reviewerOutput?.trim()) fail(`Codex INDIE audit produced no isolated final reviewer message; inspect ${logPath}`);
+    const result = parseAuditResult(invocation.reviewerOutput, { candidateSha, mainSha, mergeBaseSha });
+    indieResult = { reviewer: "CODEX", ...result, logPath };
+    if (resultBlocksMerge(indieResult) && statusTransport) {
+      const statuses = persistDurableHoldAnchor({ prTransport: statusTransport, expectedContext: expectedAuditContext, holdResult: indieResult, statuses: fetchCommitStatuses(statusTransport) });
+      if (!collectDurableGitHubHoldResult(statuses, expectedAuditContext, { trustedCreatorLogin: statusCreatorLogin })) fail("Accepted INDIE HOLD was not durably anchored");
+    }
   }
-  if (!invocation.reviewerOutput?.trim()) fail(`Codex ${passKind} pass produced no isolated final reviewer message; inspect ${logPath}`);
-  const result = parseAuditResult(invocation.reviewerOutput, { candidateSha, mainSha, mergeBaseSha, passKind, risk });
-  const recordedResult = { passKind, reviewer: "CODEX", ...result, logPath };
-  passResults.push(recordedResult);
-  if (resultBlocksMerge(result) && statusTransport) {
-    const expected = expectedAuditContexts.find((context) => context.passKind === passKind);
-    const statuses = persistDurableHoldAnchors({ prTransport: statusTransport, expectedContexts: [expected], holdResults: new Map([[passKind, recordedResult]]), statuses: fetchCommitStatuses(statusTransport) });
-    if (!collectDurableGitHubHoldResults(statuses, [expected], { trustedCreatorLogin: statusCreatorLogin }).has(passKind)) fail(`Accepted ${passKind} HOLD was not durably anchored`);
-  }
-  if (resultBlocksMerge(result)) break;
 }
 
 const syntheticUntampered = workingTreeEqualsCommit(candidateDir, candidateSha);
@@ -448,9 +399,13 @@ const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
 const entryFingerprintAfter = fingerprint(entrySnapshotAfter);
 const prTransportAfter = authoritativeRun ? resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) : prTransport;
 const ciEvidenceAfter = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport: prTransportAfter, workflowPath: canonicalCiWorkflowPath }) : null;
+if (statusTransport) {
+  const legacyBlockerAfter = collectLegacyDurableGitHubHoldBlocker(fetchCommitStatuses(statusTransport), { trustedCreatorLogin: statusCreatorLogin });
+  if (legacyBlockerAfter) fail(`Legacy durable HOLD V1 appeared on exact candidate during audit at status ${legacyBlockerAfter.githubStatusContext}; V3 will not ingest unverifiable V1 audit evidence. Remediate onto a new candidate SHA.`);
+}
 
 const staleReasons = [];
-if (manualResults.size > 0) staleReasons.push("UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT");
+if (manualResultPath) staleReasons.push("UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT");
 for (const failure of entryAfterFailures) staleReasons.push(`ENTRY_GATE_INVALID_AFTER_AUDIT:${failure}`);
 if (entryFingerprintAfter !== entryFingerprint) staleReasons.push("ENTRY_GATE_CHANGED_DURING_AUDIT");
 if (!syntheticUntampered || !syntheticStatusStable || !syntheticPatchStable) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
@@ -465,11 +420,11 @@ if (authoritativeRun && (!prTransportAfter || prTransportAfter.prNumber !== prTr
 if (!args.offline && isCanonicalMainRef(authorityRef) && authorityMainAfter !== authorityMainStart) staleReasons.push("CORE_AUTHORITY_MAIN_MOVED_DURING_AUDIT");
 if (authoritativeRun && !ciEvidenceAfter?.ok) staleReasons.push(`EXACT_HEAD_CI_NOT_GREEN_AFTER_AUDIT:${ciEvidenceAfter?.reason ?? "UNRESOLVED"}`);
 
-const auditHold = Boolean(manualAudit?.required) || passResults.some(resultBlocksMerge);
+const auditHold = Boolean(manualAudit?.required) || resultBlocksMerge(indieResult);
 const auditContextTrusted = authoritativeRun
   && ciEvidenceStart?.ok === true
   && ciEvidenceAfter?.ok === true
-  && manualResults.size === 0
+  && !manualResultPath
   && coreRepoFullName === CANONICAL_CORE_REPO
   && coreRunnerClean
   && coreRunnerHead === authoritySha
@@ -506,11 +461,10 @@ const report = {
     runnerCleanAfter: coreRunnerCleanAfter,
     pinnedToAuthority: coreRunnerHead === authoritySha,
   },
-  risk,
-  inferredRisk,
-  reviewerProtocol: { kind: "INDEPENDENT_PRE_MAIN", mode: reviewerMode, automatedAdapter: automatedReviewerAdapter },
+  reviewRequirement,
+  reviewerProtocol: { kind: "INDIE_AUDIT", rounds: 1, mode: reviewerMode, automatedAdapter: automatedReviewerAdapter },
   exactHeadCi: { start: ciEvidenceStart, after: ciEvidenceAfter },
-  passResults,
+  indieResult,
   manualAudit,
   prTransport,
   entryGate: { projectCode, start: entrySnapshotStart, startFingerprint: entryFingerprint, after: entrySnapshotAfter, afterFingerprint: entryFingerprintAfter, afterFailures: entryAfterFailures },
@@ -668,12 +622,6 @@ function chunk(values, size) {
   return result;
 }
 
-function maxRisk(inferred, requested) {
-  if (!requested) return inferred;
-  const rank = new Map(AUDIT_RISKS.map((value, index) => [value, index]));
-  return rank.get(requested) > rank.get(inferred) ? requested : inferred;
-}
-
 function fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport, workflowPath }) {
   if (!repoFullName) return { ok: false, reason: "TARGET_REPOSITORY_UNRESOLVED", run: null };
   if (!prTransport?.prNumber || !workflowPath) return { ok: false, reason: "EXACT_HEAD_CI_PROVENANCE_UNRESOLVED", run: null };
@@ -734,41 +682,39 @@ function fetchCommitStatuses(prTransport) {
   try { return JSON.parse(result.stdout).flat(); } catch (error) { fail(`Commit statuses are not valid JSON: ${error.message}`); }
 }
 
-function persistDurableHoldAnchors({ prTransport, expectedContexts, holdResults, statuses }) {
+function persistDurableHoldAnchor({ prTransport, expectedContext, holdResult, statuses }) {
   const currentStatuses = [...(statuses ?? [])];
-  for (const result of holdResults.values()) {
-    if (!resultBlocksMerge(result)) continue;
-    const expected = expectedContexts.find((context) => context.passKind === result.passKind);
-    if (!expected) fail(`Accepted HOLD has no expected audit context for ${result.passKind}`);
-    const anchor = buildDurableHoldStatus(expected, result);
-    const alreadyAnchored = currentStatuses.some((status) => String(status?.context ?? "") === anchor.context
-      && ["failure", "error"].includes(String(status?.state ?? "").toLowerCase())
-      && String(status?.description ?? "").startsWith(DURABLE_HOLD_STATUS_MARKER));
-    if (alreadyAnchored) continue;
-    const endpoint = `repos/${prTransport.repoFullName}/statuses/${prTransport.headSha}`;
-    const payload = { state: anchor.state, context: anchor.context, description: anchor.description };
-    if (anchor.target_url) payload.target_url = anchor.target_url;
-    const created = spawnSync("gh", ["api", "-X", "POST", endpoint, "--input", "-"], {
-      input: JSON.stringify(payload), encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV,
-    });
-    if (created.error || created.status !== 0) fail(`Failed to persist accepted PRE-MAIN HOLD durably: ${created.stderr || created.error?.message || "unknown error"}`);
-    try { currentStatuses.unshift(JSON.parse(created.stdout)); } catch (error) { fail(`Created durable HOLD status is not valid JSON: ${error.message}`); }
-  }
+  if (!resultBlocksMerge(holdResult)) return currentStatuses;
+  const anchor = buildDurableHoldStatus(expectedContext, holdResult);
+  const alreadyAnchored = currentStatuses.some((status) => String(status?.context ?? "") === anchor.context
+    && ["failure", "error"].includes(String(status?.state ?? "").toLowerCase())
+    && String(status?.description ?? "").startsWith(DURABLE_HOLD_STATUS_MARKER));
+  if (alreadyAnchored) return currentStatuses;
+  const endpoint = `repos/${prTransport.repoFullName}/statuses/${prTransport.headSha}`;
+  const payload = { state: anchor.state, context: anchor.context, description: anchor.description };
+  if (anchor.target_url) payload.target_url = anchor.target_url;
+  const created = spawnSync("gh", ["api", "-X", "POST", endpoint, "--input", "-"], {
+    input: JSON.stringify(payload), encoding: "utf8", timeout: 60_000, maxBuffer: 8 * 1024 * 1024, env: GITHUB_EVIDENCE_PROCESS_ENV,
+  });
+  if (created.error || created.status !== 0) fail(`Failed to persist accepted PRE-MAIN HOLD durably: ${created.stderr || created.error?.message || "unknown error"}`);
+  try { currentStatuses.unshift(JSON.parse(created.stdout)); } catch (error) { fail(`Created durable HOLD status is not valid JSON: ${error.message}`); }
   return currentStatuses;
 }
 
-function pollGitHubManualAuditResults({ prTransport, expectedContexts, manualReviewerLogin, timeoutMs }) {
+function pollGitHubManualAuditResult({ prTransport, expectedContext, manualReviewerLogin, timeoutMs }) {
   const deadline = Date.now() + Math.max(0, timeoutMs);
-  let results = new Map();
+  let result = null;
   do {
-    const commentResults = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContexts, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins, unresolvedCandidateAuthorCount: prTransport.unresolvedCandidateAuthorCount });
+    const commentResult = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContext, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins, unresolvedCandidateAuthorCount: prTransport.unresolvedCandidateAuthorCount });
     let statuses = fetchCommitStatuses(prTransport);
-    statuses = persistDurableHoldAnchors({ prTransport, expectedContexts, holdResults: commentResults, statuses });
-    const durableHolds = collectDurableGitHubHoldResults(statuses, expectedContexts, { trustedCreatorLogin: fetchAuthenticatedGitHubLogin() });
-    results = mergeGitHubManualAuditResults(commentResults, durableHolds);
-    const values = [...results.values()];
-    if (values.some(resultBlocksMerge) || results.size === expectedContexts.length) return results;
-    if (Date.now() >= deadline) return results;
+    const trustedCreatorLogin = fetchAuthenticatedGitHubLogin();
+    const legacyBlocker = collectLegacyDurableGitHubHoldBlocker(statuses, { trustedCreatorLogin });
+    if (legacyBlocker) fail(`Legacy durable HOLD V1 remains on exact candidate status ${legacyBlocker.githubStatusContext}; V3 will not ingest unverifiable V1 audit evidence. Remediate onto a new candidate SHA before rerunning PRE-MAIN.`);
+    if (commentResult && resultBlocksMerge(commentResult)) statuses = persistDurableHoldAnchor({ prTransport, expectedContext, holdResult: commentResult, statuses });
+    const durableHold = collectDurableGitHubHoldResult(statuses, expectedContext, { trustedCreatorLogin });
+    result = mergeGitHubManualAuditResult(commentResult, durableHold);
+    if (result) return result;
+    if (Date.now() >= deadline) return null;
     sleepSync(Math.min(5000, Math.max(250, deadline - Date.now())));
   } while (true);
 }
@@ -786,33 +732,27 @@ function print(value, json) {
     if (value.auditState) console.log(`Audit state: ${value.auditState}`);
     console.log(`Feature: ${value.featureCode} (${value.featureId})`);
     console.log(`Candidate: ${value.candidateSha}`);
-    console.log(`Risk: ${value.risk}`);
-    if (value.passKinds) console.log(`Passes: ${value.passKinds.join(" -> ")}`);
-    if (value.passResults) for (const result of value.passResults) console.log(`${result.passKind}: ${result.verdict} P0=${result.p0} P1=${result.p1} — ${result.summary}`);
+    console.log(`Review requirement: ${value.reviewRequirement ?? "INDIE_REQUIRED"}`);
+    if (value.indieResult) console.log(`INDIE: ${value.indieResult.verdict} P0=${value.indieResult.p0} P1=${value.indieResult.p1} — ${value.indieResult.summary}`);
     if (value.drift?.staleReasons?.length) console.log(`STALE: ${value.drift.staleReasons.join(", ")}`);
     if (value.manualAudit?.required) {
       console.log(`Manual audit required: ${value.manualAudit.reason}`);
-      for (const item of value.manualAudit.promptPaths) console.log(`Manual ${item.passKind} prompt: ${item.promptPath}`);
+      if (value.manualAudit.promptPath) console.log(`Manual INDIE prompt: ${value.manualAudit.promptPath}`);
     }
     if (value.auditRoot) console.log(`Evidence: ${value.auditRoot}`);
     if (value.reportPath) console.log(`Audit report: ${value.reportPath}`);
   }
 }
 
-function parseManualResultSpecs(entries, passKinds) {
-  const result = new Map();
-  for (const entry of entries) {
-    const separator = entry.indexOf("=");
-    if (separator <= 0 || separator === entry.length - 1) fail("--manual-result must use PASS_KIND=/path/to/result.txt");
-    const passKind = entry.slice(0, separator).trim().toUpperCase();
-    const rawPath = entry.slice(separator + 1).trim();
-    if (!passKinds.includes(passKind)) fail(`Manual result pass ${passKind} is not required for this audit risk`);
-    if (result.has(passKind)) fail(`Duplicate manual result for ${passKind}`);
-    const source = resolve(rawPath);
-    if (!existsSync(source) || !statSync(source).isFile()) fail(`Manual audit result does not exist: ${source}`);
-    result.set(passKind, source);
-  }
-  return result;
+function parseManualResultSpec(entries) {
+  if ((entries ?? []).length > 1) fail("PRE-MAIN accepts at most one --manual-result because INDIE is a single-round audit");
+  if (!(entries ?? []).length) return null;
+  const raw = String(entries[0]).trim();
+  if (!raw) fail("--manual-result requires a result file path");
+  if (/^[A-Z_]+=/.test(raw)) fail("Pass-kind-qualified --manual-result syntax is retired; pass a single result file path only");
+  const source = resolve(raw);
+  if (!existsSync(source) || !statSync(source).isFile()) fail(`Manual audit result does not exist: ${source}`);
+  return source;
 }
 
 function parseArgs(argv) {
@@ -833,7 +773,6 @@ function parseArgs(argv) {
     else if (value === "--head") parsed.head = next();
     else if (value === "--base") parsed.base = next();
     else if (value === "--authority-ref") parsed.authorityRef = next();
-    else if (value === "--risk") parsed.risk = next();
     else if (value === "--reviewer") parsed.reviewer = next();
     else if (value === "--model") parsed.model = next();
     else if (value === "--codex-version") parsed.codexVersion = next();

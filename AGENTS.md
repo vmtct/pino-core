@@ -175,12 +175,12 @@ For architecture-affecting or business-behavior work:
 11. update feature/architecture docs and registry state in the same change when system behavior/readiness changes;
 12. record a new ADR when decision rationale changes;
 13. run `npm run verify` including the feature-contract gate;
-14. require an independent spec ↔ code/migrations ↔ tests audit before a material implementation PR merges to canonical `main`;
+14. resolve PRE-MAIN review disposition before merge: material implementation defaults to `INDIE_REQUIRED` and receives exactly one fresh independent INDIE audit; work validly classified `NON_MATERIAL_APP_LOCAL` may be `INDIE_WAIVED` only when its concrete `Exemption-Reason` is explicitly recorded; this includes genuinely presentation-only, developer-tooling, diagnostics, documentation, or implementation-correction work that does not change Core-owned business semantics, authority, trust, persistence, lifecycle, or policy. PRE-MAIN pass kinds and risk-tier multi-round review are retired;
 15. before release planning, run `npm run release:plan -- --feature <FEATURE_CODE>` and satisfy the PLT-RELEASE Class A/B/C evidence path;
 16. perform a separate pre-production release audit against the exact release candidate before production promotion.
 
-Green CI is necessary validation evidence but does not replace the independent pre-main audit. Merge to `main` does not imply `PROD_READY`.
+Green CI is necessary validation evidence but does not replace INDIE when `INDIE_REQUIRED`. An `INDIE_WAIVED` classification waives only the review round, not CI or any other merge/release/Production gate. Merge to `main` does not imply `PROD_READY`.
 
-PLT-MERGE / merge-governance owns the post-builder transition. Builders stop at `DEV_HANDOFF_READY`; only exact-head CI + authoritative PRE-MAIN PASS (P0=0/P1=0) + clean freshness + mergeable exact PR context may become `MERGE_READY`. Merge execution must bind the exact expected head SHA. Codex is reviewer-only; production remains PLT-RELEASE authority.
+PLT-MERGE / merge-governance owns the post-builder transition. Builders stop at `DEV_HANDOFF_READY`; only exact-head CI + satisfied review disposition (one INDIE PASS with P0=0/P1=0 when required, or durable `INDIE_WAIVED` evidence) + clean freshness + mergeable exact PR context may become `MERGE_READY`. Merge execution must bind the exact expected head SHA. Codex is reviewer-only when INDIE is required; production remains PLT-RELEASE authority.
 
 If documentation and executable behavior disagree materially, report the drift and investigate before broad refactoring.
