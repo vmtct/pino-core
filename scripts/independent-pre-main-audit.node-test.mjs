@@ -10,6 +10,7 @@ import {
   buildManualAuditPrompt,
   classifyCodexExecutionFailure,
   collectDurableGitHubHoldResult,
+  collectLegacyDurableGitHubHoldBlocker,
   collectGitHubManualAuditResults,
   durableHoldStatusContext,
   mergeGitHubManualAuditResult,
@@ -295,8 +296,12 @@ test("durable HOLD is candidate-monotonic across audit-context movement and trus
   assert.notEqual(anchor.description.match(/\borigin=([0-9a-f]{24})\b/)[1], movedAnchor.description.match(/\borigin=([0-9a-f]{24})\b/)[1]);
   const forgedCandidateDigest = { ...status, description: status.description.replace(/candidate=[0-9a-f]{24}/i, `candidate=ffffffffffffffffffffffff`) };
   assert.equal(collectDurableGitHubHoldResult([forgedCandidateDigest], moved, { trustedCreatorLogin: "orchestrator" }), null);
-  const legacyStatus = { ...status, description: `${LEGACY_DURABLE_HOLD_STATUS_MARKER} p0=0 p1=1 comment=n/a reviewer=CODEX audit=${"e".repeat(24)}` };
-  assert.equal(collectDurableGitHubHoldResult([legacyStatus], moved, { trustedCreatorLogin: "orchestrator" }).verdict, "HOLD");
+  const legacyStatus = { ...status, context: "pino/pre-main-hold/contract/legacy-candidate-anchor", description: `${LEGACY_DURABLE_HOLD_STATUS_MARKER} p0=0 p1=1 comment=n/a reviewer=CODEX audit=${"e".repeat(24)}` };
+  assert.equal(collectDurableGitHubHoldResult([legacyStatus], moved, { trustedCreatorLogin: "orchestrator" }), null);
+  const legacyBlocker = collectLegacyDurableGitHubHoldBlocker([legacyStatus], { trustedCreatorLogin: "orchestrator" });
+  assert.equal(legacyBlocker.blocker, "LEGACY_DURABLE_HOLD_V1");
+  assert.equal(legacyBlocker.githubStatusAuditContextDigest, "e".repeat(24));
+  assert.equal(collectLegacyDurableGitHubHoldBlocker([{ ...legacyStatus, creator: { login: "attacker" } }], { trustedCreatorLogin: "orchestrator" }), null);
   assert.equal(collectDurableGitHubHoldResult([status], { ...moved, candidateSha: "d".repeat(40) }, { trustedCreatorLogin: "orchestrator" }), null);
   assert.equal(collectDurableGitHubHoldResult([{ ...status, creator: { login: "attacker" } }], ctx, { trustedCreatorLogin: "orchestrator" }), null);
   assert.match(anchor.description, new RegExp(`^${DURABLE_HOLD_STATUS_MARKER}\\b`));
@@ -304,7 +309,8 @@ test("durable HOLD is candidate-monotonic across audit-context movement and trus
 
 test("automated reviewer HOLD is durably persisted and checked before rerun", () => {
   const source = readFileSync(new URL("./independent-pre-main-audit.mjs", import.meta.url), "utf8");
-  assert.match(source, /statusTransport[\s\S]*collectDurableGitHubHoldResult\(fetchCommitStatuses/);
+  assert.match(source, /statusTransport[\s\S]*collectLegacyDurableGitHubHoldBlocker[\s\S]*collectDurableGitHubHoldResult/);
+  assert.match(source, /V3 will not ingest unverifiable V1 audit evidence/);
   assert.match(source, /parseAuditResult\(invocation\.reviewerOutput,[\s\S]*persistDurableHoldAnchor/);
   assert.match(source, /Accepted INDIE HOLD was not durably anchored/);
 });

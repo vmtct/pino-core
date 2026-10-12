@@ -23,6 +23,7 @@ import {
   buildManualAuditPrompt,
   classifyCodexExecutionFailure,
   collectDurableGitHubHoldResult,
+  collectLegacyDurableGitHubHoldBlocker,
   collectGitHubManualAuditResults,
   isCanonicalMainRef,
   mergeGitHubManualAuditResult,
@@ -296,7 +297,10 @@ const expectedAuditContext = buildManualAuditContext(manualAuditInput());
 const statusTransport = authoritativeRun && repoFullName ? { repoFullName, headSha: candidateSha } : null;
 const statusCreatorLogin = statusTransport ? fetchAuthenticatedGitHubLogin() : null;
 if (statusTransport) {
-  const durable = collectDurableGitHubHoldResult(fetchCommitStatuses(statusTransport), expectedAuditContext, { trustedCreatorLogin: statusCreatorLogin });
+  const statuses = fetchCommitStatuses(statusTransport);
+  const legacyBlocker = collectLegacyDurableGitHubHoldBlocker(statuses, { trustedCreatorLogin: statusCreatorLogin });
+  if (legacyBlocker) fail(`Legacy durable HOLD V1 remains on exact candidate status ${legacyBlocker.githubStatusContext}; V3 will not ingest unverifiable V1 audit evidence. Remediate onto a new candidate SHA before rerunning PRE-MAIN.`);
+  const durable = collectDurableGitHubHoldResult(statuses, expectedAuditContext, { trustedCreatorLogin: statusCreatorLogin });
   if (durable && resultBlocksMerge(durable)) {
     const logPath = join(auditRoot, "durable-indie-hold.log");
     writeFileSync(logPath, githubManualResultEvidence(durable));
@@ -395,6 +399,10 @@ const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
 const entryFingerprintAfter = fingerprint(entrySnapshotAfter);
 const prTransportAfter = authoritativeRun ? resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) : prTransport;
 const ciEvidenceAfter = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport: prTransportAfter, workflowPath: canonicalCiWorkflowPath }) : null;
+if (statusTransport) {
+  const legacyBlockerAfter = collectLegacyDurableGitHubHoldBlocker(fetchCommitStatuses(statusTransport), { trustedCreatorLogin: statusCreatorLogin });
+  if (legacyBlockerAfter) fail(`Legacy durable HOLD V1 appeared on exact candidate during audit at status ${legacyBlockerAfter.githubStatusContext}; V3 will not ingest unverifiable V1 audit evidence. Remediate onto a new candidate SHA.`);
+}
 
 const staleReasons = [];
 if (manualResultPath) staleReasons.push("UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT");
@@ -699,8 +707,11 @@ function pollGitHubManualAuditResult({ prTransport, expectedContext, manualRevie
   do {
     const commentResult = collectGitHubManualAuditResults(fetchPullRequestComments(prTransport), expectedContext, { reviewerLogin: manualReviewerLogin, prAuthorLogin: prTransport.prAuthorLogin, candidateAuthorLogins: prTransport.candidateAuthorLogins, unresolvedCandidateAuthorCount: prTransport.unresolvedCandidateAuthorCount });
     let statuses = fetchCommitStatuses(prTransport);
+    const trustedCreatorLogin = fetchAuthenticatedGitHubLogin();
+    const legacyBlocker = collectLegacyDurableGitHubHoldBlocker(statuses, { trustedCreatorLogin });
+    if (legacyBlocker) fail(`Legacy durable HOLD V1 remains on exact candidate status ${legacyBlocker.githubStatusContext}; V3 will not ingest unverifiable V1 audit evidence. Remediate onto a new candidate SHA before rerunning PRE-MAIN.`);
     if (commentResult && resultBlocksMerge(commentResult)) statuses = persistDurableHoldAnchor({ prTransport, expectedContext, holdResult: commentResult, statuses });
-    const durableHold = collectDurableGitHubHoldResult(statuses, expectedContext, { trustedCreatorLogin: fetchAuthenticatedGitHubLogin() });
+    const durableHold = collectDurableGitHubHoldResult(statuses, expectedContext, { trustedCreatorLogin });
     result = mergeGitHubManualAuditResult(commentResult, durableHold);
     if (result) return result;
     if (Date.now() >= deadline) return null;

@@ -332,6 +332,31 @@ export function buildDurableHoldStatus(expected, result) {
   };
 }
 
+export function collectLegacyDurableGitHubHoldBlocker(statuses, { trustedCreatorLogin } = {}) {
+  const trustedCreator = normalizeGitHubLogin(trustedCreatorLogin);
+  if (!trustedCreator) return null;
+  const anchor = (statuses ?? []).find((status) => {
+    const state = String(status?.state ?? "").toLowerCase();
+    const context = String(status?.context ?? "");
+    const description = String(status?.description ?? "");
+    let creator = null;
+    try { creator = normalizeGitHubLogin(status?.creator?.login); } catch { creator = null; }
+    return context.startsWith("pino/pre-main-hold/")
+      && creator?.toLowerCase() === trustedCreator.toLowerCase()
+      && ["failure", "error"].includes(state)
+      && description.startsWith(LEGACY_DURABLE_HOLD_STATUS_MARKER);
+  });
+  if (!anchor) return null;
+  return {
+    blocker: "LEGACY_DURABLE_HOLD_V1",
+    githubStatusId: Number(anchor?.id ?? 0) || null,
+    githubStatusContext: String(anchor?.context ?? ""),
+    githubStatusCreatedAt: anchor?.created_at ?? null,
+    githubUrl: anchor?.target_url ?? null,
+    githubStatusAuditContextDigest: String(anchor?.description ?? "").match(/\baudit=([0-9a-f]{24})\b/i)?.[1] ?? null,
+  };
+}
+
 export function collectDurableGitHubHoldResult(statuses, expectedContext, { trustedCreatorLogin } = {}) {
   const trustedCreator = normalizeGitHubLogin(trustedCreatorLogin);
   if (!trustedCreator) return null;
@@ -342,15 +367,14 @@ export function collectDurableGitHubHoldResult(statuses, expectedContext, { trus
     const context = String(status?.context ?? "");
     const description = String(status?.description ?? "");
     const isCurrent = description.startsWith(DURABLE_HOLD_STATUS_MARKER);
-    const isLegacy = description.startsWith(LEGACY_DURABLE_HOLD_STATUS_MARKER);
     const candidateDigest = description.match(/\bcandidate=([0-9a-f]{24})\b/i)?.[1]?.toLowerCase() ?? null;
     let creator = null;
     try { creator = normalizeGitHubLogin(status?.creator?.login); } catch { creator = null; }
     return context === statusContext
       && creator?.toLowerCase() === trustedCreator.toLowerCase()
       && ["failure", "error"].includes(state)
-      && (isCurrent || isLegacy)
-      && (!isCurrent || candidateDigest === expectedCandidateDigest);
+      && isCurrent
+      && candidateDigest === expectedCandidateDigest;
   });
   if (!anchor) return null;
   const counts = String(anchor.description ?? "").match(/\bp0=(\d+)\s+p1=(\d+)\b/i);
@@ -367,8 +391,7 @@ export function collectDurableGitHubHoldResult(statuses, expectedContext, { trus
     githubStatusCreatedAt: anchor?.created_at ?? null,
     githubUrl: anchor?.target_url ?? null,
     githubStatusCandidateDigest: String(anchor?.description ?? "").match(/\bcandidate=([0-9a-f]{24})\b/i)?.[1] ?? null,
-    githubStatusAuditContextDigest: String(anchor?.description ?? "").match(/\b(?:origin|audit)=([0-9a-f]{24})\b/i)?.[1] ?? null,
-    githubStatusLegacyFormat: String(anchor?.description ?? "").startsWith(LEGACY_DURABLE_HOLD_STATUS_MARKER),
+    githubStatusAuditContextDigest: String(anchor?.description ?? "").match(/\borigin=([0-9a-f]{24})\b/i)?.[1] ?? null,
   };
 }
 

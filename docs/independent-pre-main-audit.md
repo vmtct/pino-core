@@ -56,7 +56,7 @@ There is intentionally no `passKind` and no PRE-MAIN audit `risk` field.
 
 `PASS` requires P0=0 and P1=0. Any unresolved P0 or P1 is `HOLD` and blocks merge. P2/lower handling remains subject to separate governance.
 
-A confirmed blocking HOLD is candidate-monotonic: the accepted HOLD is durably anchored to the candidate SHA. Remediation requires a new candidate SHA and a fresh single INDIE audit. New `PINO_PRE_MAIN_HOLD_V2` anchors carry a required candidate-stable digest that is verified on ingestion; the separate origin-context digest is provenance only so main/authority context movement cannot erase an accepted HOLD. Legacy V1 anchors remain readable only for backward compatibility and still require the trusted creator plus candidate-specific status context.
+A confirmed blocking HOLD is candidate-monotonic: the accepted HOLD is durably anchored to the candidate SHA. Remediation requires a new candidate SHA and a fresh single INDIE audit. New `PINO_PRE_MAIN_HOLD_V2` anchors carry a required candidate-stable digest that is verified on ingestion; the separate origin-context digest is provenance only so main/authority context movement cannot erase an accepted HOLD. Legacy V1 anchors are never ingested as V3 audit results because their original full audit-context digest cannot be authenticated after context movement. A trusted V1 failure status already attached to the exact candidate commit is instead a fail-closed legacy blocker: the candidate must move to a new SHA before V3 PRE-MAIN can run. This preserves candidate-monotonic HOLD safety without treating unverifiable V1 provenance as fresh review evidence.
 
 ## Automated reviewer
 
