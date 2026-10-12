@@ -4,6 +4,7 @@ import type { ShiftAssignmentId } from "./shift-operations";
 import type { SessionLearningOwner } from "../../participation/domain/session-learning-owner";
 
 export type ShiftRoleAssignmentId = CanonicalId<"shift_role_assignment">;
+export type RunningClassResponsibilityId = CanonicalId<"running_class_responsibility">;
 export type ShiftOperationalRole = "FRONT_DESK" | "TEACHER";
 export type ShiftRoleTargetType = "CENTER" | "SESSION";
 
@@ -13,6 +14,22 @@ export interface ShiftRoleAssignment {
   roleType: ShiftOperationalRole;
   targetType: ShiftRoleTargetType;
   targetId: CanonicalId;
+  status: "ACTIVE" | "CANCELLED";
+  version: number;
+  assignedByUserId: CanonicalId<"access_user">;
+  assignedAt: string;
+  cancelledByUserId: CanonicalId<"access_user"> | null;
+  cancelledAt: string | null;
+  cancellationReason: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface RunningClassOperationalResponsibility {
+  id: RunningClassResponsibilityId;
+  shiftAssignmentId: ShiftAssignmentId;
+  roleType: "TEACHER" | "TEACHING_ASSISTANT";
+  runningClassId: CanonicalId<"running_class">;
   status: "ACTIVE" | "CANCELLED";
   version: number;
   assignedByUserId: CanonicalId<"access_user">;
@@ -37,12 +54,20 @@ export interface WorkforceTeachingSessionOption {
   canAssignLearningOwner: boolean;
 }
 
+export type LegacyTeacherSessionRolePlan = {
+  roleType: "TEACHER";
+  sessionId: CanonicalId<"session">;
+  makeLearningOwner: boolean;
+  expectedLearningOwnerVersion?: number;
+  learningOwnerHandoffReason?: string | null;
+};
+
+export type RunningClassOperationalRolePlan = {
+  roleType: "TEACHER" | "TEACHING_ASSISTANT";
+  runningClassId: CanonicalId<"running_class">;
+};
+
 export type OperationalRolePlan =
   | { roleType: "FRONT_DESK" }
-  | {
-      roleType: "TEACHER";
-      sessionId: CanonicalId<"session">;
-      makeLearningOwner: boolean;
-      expectedLearningOwnerVersion?: number;
-      learningOwnerHandoffReason?: string | null;
-    };
+  | LegacyTeacherSessionRolePlan
+  | RunningClassOperationalRolePlan;

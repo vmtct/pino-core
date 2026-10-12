@@ -64,21 +64,21 @@ export class LearnerLifecycleReadService {
     return rows.map((row) => this.directoryItem(row, houses.has(row.id), paths.get(row.id) ?? []));
   }
 
-  async lifecycle(studentId: CanonicalId<"student_profile">, effectiveAt = new Date().toISOString()): Promise<LearnerLifecycleProjection> {
-    const student = await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version FROM student_profiles WHERE id=?`)
-      .bind(studentId).first<StudentRow>();
+  async lifecycle(studentId: CanonicalId<"student_profile">, effectiveAt = new Date().toISOString(), centerId: CanonicalId<"center"> | null = null): Promise<LearnerLifecycleProjection> {
+    const student = await this.db.prepare(`SELECT id,display_name,birth_year,birth_month,birth_day,birth_precision,status,version FROM student_profiles WHERE id=? AND (? IS NULL OR EXISTS (SELECT 1 FROM subscriptions s JOIN enrollments e ON e.subscription_id=s.id JOIN running_classes rc ON rc.id=e.running_class_id WHERE s.student_profile_id=student_profiles.id AND rc.center_id=?))`)
+      .bind(studentId,centerId,centerId).first<StudentRow>();
     if (!student) notFound("Student Profile");
     const house = await this.db.prepare(`SELECT id,student_id,joined_at FROM house_memberships WHERE student_id=?`).bind(studentId).first<HouseRow>();
     const subscriptions = (await this.db.prepare(`SELECT s.id,s.student_profile_id,s.path_program_id,p.display_name path_display_name,s.lifecycle,s.service_starts_on,s.contractual_starts_on,s.contractual_ends_on,s.product_plan_id,s.term_weeks,s.weekly_session_commitment,s.predecessor_subscription_id,s.transition_kind,s.commercial_reference,s.completed_at,s.version,
       COALESCE((SELECT SUM(m.quantity_delta) FROM service_unit_movements m WHERE m.subscription_id=s.id),0) historical_balance
-      FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.student_profile_id=? ORDER BY s.created_at DESC,s.id DESC`)
-      .bind(studentId).all<SubscriptionRow>()).results;
+      FROM subscriptions s JOIN path_programs p ON p.id=s.path_program_id WHERE s.student_profile_id=? AND (? IS NULL OR EXISTS (SELECT 1 FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id WHERE e.subscription_id=s.id AND rc.center_id=?)) ORDER BY s.created_at DESC,s.id DESC`)
+      .bind(studentId,centerId,centerId).all<SubscriptionRow>()).results;
     const subscriptionIds = subscriptions.map((row) => row.id);
     const enrollments = subscriptionIds.length
       ? (await this.db.prepare(`SELECT e.id,e.subscription_id,e.running_class_id,rc.operational_name,e.effective_from_local_date,e.effective_until_exclusive_local_date,e.planned_entry_local_time,e.planned_duration_minutes,e.predecessor_enrollment_id,e.transition_kind,e.version
           FROM enrollments e JOIN running_classes rc ON rc.id=e.running_class_id
-          WHERE e.subscription_id IN (${subscriptionIds.map(() => "?").join(",")})
-          ORDER BY e.effective_from_local_date DESC,e.id DESC`).bind(...subscriptionIds).all<EnrollmentRow>()).results
+          WHERE e.subscription_id IN (${subscriptionIds.map(() => "?").join(",")}) AND (? IS NULL OR rc.center_id=?)
+          ORDER BY e.effective_from_local_date DESC,e.id DESC`).bind(...subscriptionIds,centerId,centerId).all<EnrollmentRow>()).results
       : [];
     const enrollmentMap = new Map<string, EnrollmentRow[]>();
     for (const row of enrollments) enrollmentMap.set(row.subscription_id, [...(enrollmentMap.get(row.subscription_id) ?? []), row]);

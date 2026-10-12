@@ -133,6 +133,20 @@ export class AccessService {
     }
   }
 
+  async evaluateAnyFeatureResources(
+    principal: AccessPrincipal,
+    surface: TeamSurface,
+    permissionKeys: readonly string[],
+    resources: readonly AccessResourceContext[],
+    staffMemberProof: StaffMemberAccessProof | null = null,
+    at = new Date().toISOString(),
+  ): Promise<boolean[]> {
+    const grants = await this.repository.listEffectiveGrants(principal.userId, at);
+    return resources.map((resource) =>
+      evaluateSurfaceEntitlement(principal, surface, resource, grants, staffMemberProof).allowed
+      && permissionKeys.some((permissionKey) => evaluateFeatureAuthorization(principal, permissionKey, resource, grants).allowed),
+    );
+  }
   async authorizeSelfProfileMutation(
     principal: AccessPrincipal,
     targetStaffMemberId: CanonicalId<"staff_member">,
@@ -237,6 +251,25 @@ export class AccessService {
   async listAudit(principal: AccessPrincipal, resource: AccessResourceContext, limit = 100): Promise<unknown[]> {
     await this.authorize(principal, "access.audit.view", resource);
     return this.repository.listAccessAudit(Math.max(1, Math.min(250, Math.trunc(limit))));
+  }
+
+  async listAuditPage(
+    principal: AccessPrincipal,
+    resource: AccessResourceContext,
+    input: { limit?: number; offset?: number; query?: string; outcome?: string } = {},
+  ): Promise<{ events: unknown[]; total: number; limit: number; offset: number }> {
+    await this.authorize(principal, "access.audit.view", resource);
+    const limit = Math.max(1, Math.min(250, Math.trunc(input.limit ?? 100)));
+    const offset = Math.max(0, Math.trunc(input.offset ?? 0));
+    const query = input.query?.trim() || undefined;
+    const outcome = input.outcome?.trim() || undefined;
+    const page = await this.repository.listAccessAuditPage({
+      limit,
+      offset,
+      ...(query ? { query } : {}),
+      ...(outcome ? { outcome } : {}),
+    });
+    return { ...page, limit, offset };
   }
 
   async createRole(

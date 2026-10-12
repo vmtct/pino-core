@@ -18,7 +18,7 @@ interface OfferRow{
   id:string;specialty_module_id:string;offer_code:string;offer_mode:string;list_price_minor:number;
   currency:string;nominal_units:number;enabled:number;metadata_json:string;created_at:string;updated_at:string;version:number;
 }
-interface ModuleRow{id:string;family_id:string;path_program_id:string;display_name:string;level:number;status:string}
+interface ModuleRow{id:string;family_id:string;path_program_id:string;display_name:string;level:number;status:string;path_status:string}
 interface RelicRow{id:string;relic_key:string;display_name:string;metadata_json:string;status:string;created_at:string;updated_at:string;version:number}
 interface RewardRow{id:string;specialty_module_id:string;reward_code:string;reward_kind:"PHYSICAL"|"PINORIA_RELIC";display_name:string;pinoria_relic_id:string|null;metadata_json:string;status:string;created_at:string;updated_at:string;version:number}
 interface AllocationRow{id:string;specialty_purchase_id:string;student_profile_id:string;specialty_module_id:string;source_subscription_id:string|null;allocated_units:number;created_at:string}
@@ -71,14 +71,16 @@ export class SpecialtyFoundationService{
   }
 
   async catalog(pathProgramId?:CanonicalId<"path_program">){
-    const filter=pathProgramId?" WHERE f.path_program_id=?":"";
+    const pathFilter=pathProgramId?" AND f.path_program_id=?":"";
     const params=pathProgramId?[pathProgramId]:[];
-    const families=await this.db.prepare("SELECT f.* FROM specialty_families f"+filter+" ORDER BY f.path_program_id,f.sort_order,f.code").bind(...params).all();
-    const modules=await this.db.prepare("SELECT m.*,f.path_program_id FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id"+filter+" ORDER BY f.path_program_id,m.level,m.sort_order,m.code").bind(...params).all();
-    const moduleIds=(modules.results as Array<{id:string}>).map(row=>row.id);
-    const offers=moduleIds.length?await this.db.prepare("SELECT * FROM specialty_offers WHERE specialty_module_id IN ("+moduleIds.map(()=>"?").join(",")+") ORDER BY specialty_module_id,offer_code").bind(...moduleIds).all<OfferRow>():{results:[]};
-    const rewards=moduleIds.length?await this.db.prepare("SELECT * FROM specialty_reward_definitions WHERE specialty_module_id IN ("+moduleIds.map(()=>"?").join(",")+") ORDER BY specialty_module_id,reward_code").bind(...moduleIds).all<RewardRow>():{results:[]};
-    const relics=await this.db.prepare("SELECT * FROM pinoria_relics ORDER BY relic_key").all<RelicRow>();
+    const batch=await this.db.batch([
+      this.db.prepare("SELECT f.* FROM specialty_families f JOIN path_programs p ON p.id=f.path_program_id WHERE p.status='ACTIVE'"+pathFilter+" ORDER BY f.path_program_id,f.sort_order,f.code").bind(...params),
+      this.db.prepare("SELECT m.*,f.path_program_id FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id WHERE p.status='ACTIVE'"+pathFilter+" ORDER BY f.path_program_id,m.level,m.sort_order,m.code").bind(...params),
+      this.db.prepare("SELECT o.* FROM specialty_offers o JOIN specialty_modules m ON m.id=o.specialty_module_id JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id WHERE p.status='ACTIVE'"+pathFilter+" ORDER BY o.specialty_module_id,o.offer_code").bind(...params),
+      this.db.prepare("SELECT r.* FROM specialty_reward_definitions r JOIN specialty_modules m ON m.id=r.specialty_module_id JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id WHERE p.status='ACTIVE'"+pathFilter+" ORDER BY r.specialty_module_id,r.reward_code").bind(...params),
+      this.db.prepare("SELECT * FROM pinoria_relics ORDER BY relic_key"),
+    ]);
+    const families=batch[0] as D1Result<Record<string,unknown>>,modules=batch[1] as D1Result<Record<string,unknown>>,offers=batch[2] as D1Result<OfferRow>,rewards=batch[3] as D1Result<RewardRow>,relics=batch[4] as D1Result<RelicRow>;
     return{families:families.results.map(mapFamily),modules:modules.results.map(mapModuleCatalog),offers:offers.results.map(mapOffer),rewards:rewards.results.map(mapReward),relics:relics.results.map(mapRelic)};
   }  async createOffer(context:RequestContext,input:{specialtyModuleId:CanonicalId<"specialty_module">;offerCode:string;offerMode:string;listPriceMinor:number;currency:string;nominalUnits:number;metadata?:Record<string,unknown>;createdByUserId:CanonicalId<"access_user">}):Promise<SpecialtyOffer>{
     await this.requireActiveModule(input.specialtyModuleId);
@@ -91,7 +93,7 @@ export class SpecialtyFoundationService{
   }
 
   async updateOffer(context:RequestContext,id:SpecialtyOfferId,input:{listPriceMinor:number;currency:string;nominalUnits:number;enabled:boolean;metadata?:Record<string,unknown>;expectedVersion:number;updatedByUserId:CanonicalId<"access_user">}):Promise<SpecialtyOffer>{
-    const current=await this.requireOffer(id);if(current.version!==input.expectedVersion)stale();
+    const current=await this.requireOffer(id);await this.requireActiveModule(current.specialtyModuleId);if(current.version!==input.expectedVersion)stale();
     const at=this.clock().toISOString(),price=money(input.listPriceMinor),units=nonNegativeInteger(input.nominalUnits,"nominalUnits"),ccy=currency(input.currency);
     const result=await new D1AtomicWriter(this.db).commit([
       this.db.prepare("UPDATE specialty_offers SET list_price_minor=?,currency=?,nominal_units=?,enabled=?,metadata_json=?,updated_at=?,version=version+1 WHERE id=? AND version=?").bind(price,ccy,units,input.enabled?1:0,JSON.stringify(input.metadata??current.metadata),at,id,input.expectedVersion),
@@ -163,6 +165,7 @@ export class SpecialtyFoundationService{
     const replay=await this.replay("specialty.claim.create",input.idempotencyKeyHash,input.requestFingerprint);
     if(replay)return this.requireClaim(parseCanonicalId<"specialty_unit_claim">(receiptValue(replay,"claimId")));
     const allocation=await this.requireAllocation(allocationId),purchase=await this.requirePurchase(parseCanonicalId<"specialty_purchase">(allocation.specialty_purchase_id));
+    await this.requireActiveModule(parseCanonicalId<"specialty_module">(allocation.specialty_module_id));
     const session=await this.db.prepare("SELECT id,center_id,path_program_id FROM sessions WHERE id=?").bind(input.sessionId).first<{id:string;center_id:string;path_program_id:string}>();if(!session)notFound("Session");
     const sessionCenterId=parseCanonicalId<"center">(session.center_id);
     if(input.centerId&&input.centerId!==sessionCenterId)conflict("Specialty claim Center does not match Session Center");
@@ -191,6 +194,7 @@ export class SpecialtyFoundationService{
     const replay=await this.replay("specialty.completion.create",input.idempotencyKeyHash,input.requestFingerprint);
     if(replay)return this.completionProjection(parseCanonicalId<"specialty_completion">(receiptValue(replay,"completionId")));
     const allocation=await this.requireAllocation(allocationId),completionPolicy=await this.policies.completion(input.centerId??null,input.effectiveAt);
+    await this.requireActiveModule(parseCanonicalId<"specialty_module">(allocation.specialty_module_id));
     if(!completionPolicy.value.manualCompletionAllowed)conflict("Manual Specialty completion is disabled by policy");
     const claimed=await this.claimedUnits(allocationId);
     if(claimed<completionPolicy.value.minimumClaimedUnits)conflict("Specialty completion requires more claimed units");
@@ -244,8 +248,8 @@ export class SpecialtyFoundationService{
     return{completion:mapCompletion(completion),allocation:mapAllocation(allocation),physicalRewards:physical.results.map(mapPhysical),pinoriaRelics:relics.results};
   }
   private async requireOffer(id:SpecialtyOfferId){const row=await this.db.prepare("SELECT * FROM specialty_offers WHERE id=?").bind(id).first<OfferRow>();if(!row)notFound("Specialty Offer");return mapOffer(row);}
-  private async requireModule(id:CanonicalId<"specialty_module">){const row=await this.db.prepare("SELECT m.*,f.path_program_id FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id WHERE m.id=?").bind(id).first<ModuleRow>();if(!row)notFound("Specialty Module");return row;}
-  private async requireActiveModule(id:CanonicalId<"specialty_module">){const row=await this.requireModule(id);if(row.status!=="ACTIVE")conflict("Specialty Module is not active");return row;}
+  private async requireModule(id:CanonicalId<"specialty_module">){const row=await this.db.prepare("SELECT m.*,f.path_program_id,p.status path_status FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id WHERE m.id=?").bind(id).first<ModuleRow>();if(!row)notFound("Specialty Module");return row;}
+  private async requireActiveModule(id:CanonicalId<"specialty_module">){const row=await this.requireModule(id);if(row.status!=="ACTIVE"||row.path_status!=="ACTIVE")conflict("Specialty Module is not active");return row;}
   private async requireRelic(id:PinoriaRelicId){const row=await this.db.prepare("SELECT * FROM pinoria_relics WHERE id=?").bind(id).first<RelicRow>();if(!row)notFound("Pinoria Relic");return mapRelic(row);}
   private async requireActiveRelic(id:PinoriaRelicId){const row=await this.requireRelic(id);if(row.status!=="ACTIVE")conflict("Pinoria Relic is not active");return row;}
   private async requireReward(id:SpecialtyRewardDefinitionId){const row=await this.db.prepare("SELECT * FROM specialty_reward_definitions WHERE id=?").bind(id).first<RewardRow>();if(!row)notFound("Specialty Reward Definition");return mapReward(row);}
@@ -297,4 +301,4 @@ function invalid(message:string):never{throw new DomainError({code:ErrorCode.Inv
 function notFound(subject:string):never{throw new DomainError({code:ErrorCode.NotFound,message:subject+" was not found",category:"not_found",httpStatus:404});}
 function conflict(message:string):never{throw new DomainError({code:ErrorCode.Conflict,message,category:"conflict",httpStatus:409});}
 function stale():never{throw new DomainError({code:ErrorCode.Conflict,message:"Specialty record version is stale",category:"conflict",httpStatus:409});}
-function mapSpecialtyError(error:unknown):never{const value=String(error);if(value.includes("FOREIGN KEY"))conflict("Specialty reference is unavailable");if(value.includes("SPECIALTY_")||value.includes("PINORIA_RELIC")||value.includes("UNIQUE"))conflict("Specialty fact conflicts with canonical history");throw error;}
+function mapSpecialtyError(error:unknown):never{const value=String(error);if(value.includes("SPECIALTY_PATH_ARCHIVED"))conflict("Archived Path cannot mutate Specialty descendants");if(value.includes("FOREIGN KEY"))conflict("Specialty reference is unavailable");if(value.includes("SPECIALTY_")||value.includes("PINORIA_RELIC")||value.includes("UNIQUE"))conflict("Specialty fact conflicts with canonical history");throw error;}

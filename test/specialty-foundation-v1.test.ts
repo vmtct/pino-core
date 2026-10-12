@@ -6,7 +6,9 @@ import {SpecialtyCatalogService} from "../src/modules/catalog/application/specia
 import {SessionService} from "../src/modules/delivery/application/session-service";
 import {StudentProfileService} from "../src/modules/identity/application/student-profile-service";
 import {SpecialtyFoundationService} from "../src/modules/membership/application/specialty-foundation-service";
+import {CommercialOverlayService} from "../src/modules/membership/application/commercial-overlay-service";
 import {SubscriptionService} from "../src/modules/membership/application/subscription-service";
+import {ErrorCode} from "../src/platform/errors/error-codes";
 import {createCanonicalId,type CanonicalId} from "../src/platform/ids/canonical-id";
 
 const db=env.DB;
@@ -19,6 +21,7 @@ const specialties=new SpecialtyCatalogService(db,clock);
 const subscriptions=new SubscriptionService(db,clock);
 const sessions=new SessionService(db,undefined,clock);
 const foundation=new SpecialtyFoundationService(db,clock);
+const overlays=new CommercialOverlayService(db,clock);
 
 let actor:CanonicalId<"access_user">;
 let parent:CanonicalId<"parent_user">;
@@ -45,6 +48,77 @@ beforeAll(async()=>{  const at="2026-01-01T00:00:00.000Z";
 });
 
 describe("Specialty Foundation V1 catalog and permissive policy",()=>{
+  it("makes an archived Path an effective terminal boundary for Specialty catalog and operations",async()=>{
+    const path=await paths.create(context(),{code:"specialty-archive-boundary",displayName:"Specialty Archive Boundary"});
+    const family=await specialties.createFamily(context(),{pathProgramId:path.id,code:"archive-family",displayName:"Archive Family"});
+    const module=await specialties.createModule(context(),{familyId:family.id,code:"archive-module",displayName:"Archive Module",level:1});
+    const offer=await foundation.createOffer(context(),{
+      specialtyModuleId:module.id,offerCode:"archive-offer",offerMode:"STANDALONE",
+      listPriceMinor:100000,currency:"VND",nominalUnits:1,createdByUserId:actor,
+    });
+    expect(await foundation.catalog(path.id)).toMatchObject({
+      families:[{id:family.id}],modules:[{id:module.id}],offers:[{id:offer.id}],
+    });
+
+    const purchase=await foundation.purchase(context(),purchaseInput("archive-boundary",offer.id,null));
+    const entitlementRow=await db.prepare("SELECT id FROM specialty_entitlements WHERE student_profile_id=? AND specialty_module_id=? AND revoked_at IS NULL").bind(student,module.id).first<{id:string}>();
+    expect(entitlementRow?.id).toBeTruthy();
+    const entitlementId=entitlementRow!.id as CanonicalId<"specialty_entitlement">;
+    const staleEntitlementRevoke=db.prepare("UPDATE specialty_entitlements SET revoked_by_user_id=?,revoked_at=?,revoke_reason=? WHERE id=? AND revoked_at IS NULL").bind(actor,now,"stale revoke",entitlementId);
+    const claimSession=await session("2026-11-06");
+
+    await paths.update(context(),path.id,{code:path.code,displayName:path.displayName,status:"ARCHIVED",expectedVersion:path.version});
+
+    expect(await specialties.getFamily(family.id)).toMatchObject({status:"ACTIVE"});
+    expect(await specialties.getModule(module.id)).toMatchObject({status:"ACTIVE"});
+    expect(await foundation.catalog(path.id)).toMatchObject({families:[],modules:[],offers:[],rewards:[]});
+    const globalCatalog=await foundation.catalog();
+    expect(globalCatalog.families.some(item=>item.id===family.id)).toBe(false);
+    expect(globalCatalog.modules.some(item=>item.id===module.id)).toBe(false);
+
+    // Model a stale preflight: prepare a descendant write before observing the archive,
+    // then execute it only after the Path has become ARCHIVED. The DB trigger is the
+    // commit-time fence, and a failure must roll back sibling statements in the batch.
+    const staleFamilyId=createCanonicalId<"specialty_family">();
+    const rollbackRelicId=createCanonicalId<"pinoria_relic">();
+    await expect(db.batch([
+      db.prepare("INSERT INTO pinoria_relics(id,relic_key,display_name,metadata_json,status,created_at,updated_at,version) VALUES(?,?,?,'{}','ACTIVE',?,?,1)").bind(rollbackRelicId,"archive-race-rollback","Rollback marker",now,now),
+      db.prepare("INSERT INTO specialty_families(id,path_program_id,code,display_name,sort_order,status,created_at,updated_at,version) VALUES(?,?,?,?,0,'ACTIVE',?,?,1)").bind(staleFamilyId,path.id,"archive-race-family","Blocked stale write",now,now),
+    ])).rejects.toThrow("SPECIALTY_PATH_ARCHIVED");
+    expect(await db.prepare("SELECT id FROM pinoria_relics WHERE id=?").bind(rollbackRelicId).first()).toBeNull();
+    await expect(staleEntitlementRevoke.run()).rejects.toThrow("SPECIALTY_PATH_ARCHIVED");
+    expect((await overlays.getSpecialtyEntitlement(entitlementId))?.revokedAt).toBeNull();
+    await expect(overlays.revokeSpecialtyEntitlement(context(),entitlementId,{revokedByUserId:actor,reason:"Blocked after archive"}))
+      .rejects.toMatchObject({code:ErrorCode.Conflict,message:"Archived Path cannot mutate Specialty descendants"});
+    expect((await overlays.getSpecialtyEntitlement(entitlementId))?.revokedAt).toBeNull();
+    await expect(specialties.createFamily(context(),{pathProgramId:path.id,code:"after-archive-family",displayName:"Blocked"}))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
+    await expect(specialties.createModule(context(),{familyId:family.id,code:"after-archive-module",displayName:"Blocked",level:2}))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
+    await expect(specialties.updateFamily(context(),family.id,{code:family.code,displayName:family.displayName,sortOrder:family.sortOrder,status:"ACTIVE",expectedVersion:family.version}))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
+    await expect(specialties.updateModule(context(),module.id,{familyId:family.id,code:module.code,displayName:module.displayName,level:module.level,sortOrder:module.sortOrder,status:"ACTIVE",expectedVersion:module.version}))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
+    await expect(specialties.setPrerequisites(context(),module.id,[]))
+      .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
+    await expect(foundation.createOffer(context(),{
+      specialtyModuleId:module.id,offerCode:"after-archive",offerMode:"STANDALONE",
+      listPriceMinor:100000,currency:"VND",nominalUnits:1,createdByUserId:actor,
+    })).rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.updateOffer(context(),offer.id,{
+      listPriceMinor:100000,currency:"VND",nominalUnits:1,enabled:true,expectedVersion:offer.version,updatedByUserId:actor,
+    })).rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.createRewardDefinition(context(),{
+      specialtyModuleId:module.id,rewardCode:"after-archive-reward",rewardKind:"PHYSICAL",displayName:"Blocked",createdByUserId:actor,
+    })).rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.evaluatePurchase({studentProfileId:student,offerId:offer.id,centerId:center,effectiveAt:now}))
+      .rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.claim(context(),purchase.allocation.id,claimInput("archive-boundary",claimSession)))
+      .rejects.toThrow("Specialty Module is not active");
+    await expect(foundation.complete(context(),purchase.allocation.id,completionInput("archive-boundary")))
+      .rejects.toThrow("Specialty Module is not active");
+  });
+
   it("SPF-001/002 keeps offer economics configurable and defaults to permissive purchase",async()=>{
     const offer=await foundation.createOffer(context(),{
       specialtyModuleId:moduleId,offerCode:"upgrade-8",offerMode:"UPGRADE",

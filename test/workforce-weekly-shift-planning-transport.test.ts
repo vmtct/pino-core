@@ -462,6 +462,78 @@ describe("private Workforce weekly planning transport", () => {
     expect(Number(activeRoles?.count ?? 0)).toBe(0);
   });
 
+  it("assigns Teacher/TA by RunningClass without becoming a Session learning-owner writer", async () => {
+    const beforeOwner = await new SessionLearningOwnerService(db).get(teachingSessionId);
+    const request = {
+      method: "POST",
+      path: "operational-assignment",
+      idempotencyKey: `wsra-running-class-${createCanonicalId()}`,
+      body: {
+        staffMemberId: availableStaffId,
+        centerId,
+        workDate: "2026-10-06",
+        shiftTemplateId: templateId,
+        termWeekId,
+        roles: [
+          { roleType: "TEACHER", runningClassId: teachingRunningClassId },
+          { roleType: "TEACHING_ASSISTANT", runningClassId: teachingRunningClassId },
+        ],
+      },
+    };
+    const first = await executeWorkforcePlanningAsPrincipal(env, request, principal);
+    expect(first.status).toBe(201);
+    const planned = (first.body as { data: { assignment: { id: CanonicalId<"shift_assignment"> }; roleAssignments: unknown[]; runningClassResponsibilities: Array<{ roleType:string; runningClassId:string; status:string }>; learningOwners: unknown[] } }).data;
+    expect(planned.roleAssignments).toEqual([]);
+    expect(planned.runningClassResponsibilities).toEqual(expect.arrayContaining([
+      expect.objectContaining({ roleType:"TEACHER", runningClassId:teachingRunningClassId, status:"ACTIVE" }),
+      expect.objectContaining({ roleType:"TEACHING_ASSISTANT", runningClassId:teachingRunningClassId, status:"ACTIVE" }),
+    ]));
+    expect(planned.learningOwners).toEqual([]);
+    expect(await new SessionLearningOwnerService(db).get(teachingSessionId)).toEqual(beforeOwner);
+
+    const retry = await executeWorkforcePlanningAsPrincipal(env, request, principal);
+    expect(retry.status).toBe(201);
+    expect((retry.body as { data:{ assignment:{id:string}; runningClassResponsibilities:unknown[] } }).data.assignment.id).toBe(planned.assignment.id);
+    expect((retry.body as { data:{ runningClassResponsibilities:unknown[] } }).data.runningClassResponsibilities).toHaveLength(2);
+
+    const weekly = await executeWorkforcePlanningAsPrincipal(env, { method:"GET", path:"weekly", body:{centerId,termWeekId} }, principal);
+    expect(weekly.status).toBe(200);
+    const projection = (weekly.body as { data:{ runningClassResponsibilities:Array<{shiftAssignmentId:string;roleType:string;runningClassId:string}> } }).data;
+    expect(projection.runningClassResponsibilities.filter((role)=>role.shiftAssignmentId===planned.assignment.id)).toEqual(expect.arrayContaining([
+      expect.objectContaining({roleType:"TEACHER",runningClassId:teachingRunningClassId}),
+      expect.objectContaining({roleType:"TEACHING_ASSISTANT",runningClassId:teachingRunningClassId}),
+    ]));
+
+    const overlappingTeacher = await executeWorkforcePlanningAsPrincipal(env, {
+      ...request,
+      idempotencyKey:`wsra-running-class-overlap-${createCanonicalId()}`,
+      body:{...request.body,staffMemberId:draftStaffId,roles:[{roleType:"TEACHER",runningClassId:teachingRunningClassId}]},
+    }, principal);
+    expect(overlappingTeacher.status).toBe(409);
+
+    const learningOwnerEscalation = await executeWorkforcePlanningAsPrincipal(env, {
+      ...request,
+      idempotencyKey:`wsra-running-class-owner-${createCanonicalId()}`,
+      body:{...request.body,roles:[{roleType:"TEACHER",runningClassId:teachingRunningClassId,makeLearningOwner:true}]},
+    }, principal);
+    expect(learningOwnerEscalation.status).toBe(400);
+
+    const wrongDate = await executeWorkforcePlanningAsPrincipal(env, {
+      ...request,
+      idempotencyKey:`wsra-running-class-date-${createCanonicalId()}`,
+      body:{...request.body,workDate:"2026-10-07"},
+    }, principal);
+    expect(wrongDate.status).toBe(409);
+
+    const cancelled = await executeWorkforcePlanningAsPrincipal(env, {
+      method:"POST",path:"assignment/cancel",idempotencyKey:`wsra-running-class-cancel-${createCanonicalId()}`,
+      body:{assignmentId:planned.assignment.id,reason:"RunningClass responsibility cleanup"},
+    }, principal);
+    expect(cancelled.status).toBe(200);
+    const active = await db.prepare(`SELECT count(*) count FROM workforce_running_class_responsibilities WHERE shift_assignment_id=? AND status='ACTIVE'`).bind(planned.assignment.id).first<{count:number}>();
+    expect(Number(active?.count??0)).toBe(0);
+  });
+
   it("fails atomically when Learning Owner version is stale", async () => {
     const before = await db.prepare(`SELECT count(*) count FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date='2026-10-06' AND status='ACTIVE'`)
       .bind(availableStaffId).first<{ count:number }>();

@@ -203,6 +203,7 @@ export class WorkforceWeekControlService {
     const replayed = await this.replay(scope, input);
     if (replayed) return this.resolve(kind, input.centerId, input.termWeekId, now);
     const current = await this.control(input.centerId, input.termWeekId);
+    if (kind === "AVAILABILITY" && override === "FORCE_OPEN" && current?.availability_registration_open !== 1) registrationClosed();
     const expected = input.expectedVersion;
     if ((current?.version ?? 0) !== expected) stale();
     const nextVersion = expected + 1;
@@ -312,4 +313,5 @@ function requiredText(v:string,f:string,max:number):string{const x=v.trim();if(!
 function validateReplay(v:WorkforceCommandReplay){if(!/^[0-9a-f]{64}$/.test(v.idempotencyKeyHash)||!/^[0-9a-f]{64}$/.test(v.requestFingerprint))invalid("Invalid command replay evidence")}
 function invalid(message:string):never{throw new DomainError({code:ErrorCode.WorkforceShiftInvalidInput,message,category:"validation",httpStatus:400})}
 function stale():never{throw new DomainError({code:ErrorCode.WorkforceAvailabilityStaleVersion,message:"Workforce week control was changed by another request",category:"conflict",httpStatus:409})}
+function registrationClosed():never{throw new DomainError({code:ErrorCode.WorkforceStaffRegistrationClosed,message:"Availability registration is closed for this TermWeek",category:"forbidden",httpStatus:403})}
 function conflict(message:string):never{throw new DomainError({code:ErrorCode.WorkforceShiftConflict,message,category:"conflict",httpStatus:409})}

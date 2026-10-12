@@ -40,7 +40,29 @@ export async function dispatchBoAccessAdminControlPlane(
   if (request.method === "GET" && path === "access/audit") {
     const body = request.body === undefined ? {} : objectBody(request.body);
     const limit = body.limit === undefined ? 100 : integerField(body.limit, 1, 250);
-    return { status: 200, body: { data: await access.listAudit(principal, globalAdminResource, limit) } };
+    const offset = body.offset === undefined ? 0 : integerField(body.offset, 0, 1_000_000);
+    const query = body.query === undefined ? undefined : boundedStringField(body.query, 120, "Audit query");
+    const outcome = body.outcome === undefined ? undefined : boundedStringField(body.outcome, 80, "Audit outcome");
+    const page = await access.listAuditPage(principal, globalAdminResource, {
+      limit, offset,
+      ...(query ? { query } : {}),
+      ...(outcome ? { outcome } : {}),
+    });
+    return {
+      status: 200,
+      body: {
+        data: page.events,
+        page: {
+          limit: page.limit,
+          offset: page.offset,
+          total: page.total,
+          page: Math.floor(page.offset / page.limit) + 1,
+          pageCount: Math.ceil(page.total / page.limit),
+          hasPrevious: page.offset > 0,
+          hasNext: page.offset + page.events.length < page.total,
+        },
+      },
+    };
   }
 
   const roleMatch = /^access\/roles\/([0-9a-f-]{36})$/.exec(path);
@@ -144,6 +166,12 @@ function stringField(value: unknown): string {
 
 function nullableString(value: unknown): string | null {
   return value === null ? null : stringField(value);
+}
+
+function boundedStringField(value: unknown, maxLength: number, label: string): string {
+  const normalized = stringField(value);
+  if (normalized.length > maxLength) invalid(`${label} must be at most ${maxLength} characters`);
+  return normalized;
 }
 
 function stringArray(value: unknown): string[] {

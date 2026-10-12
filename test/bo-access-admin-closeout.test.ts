@@ -56,9 +56,47 @@ describe("BO Access closeout transport", () => {
     expect(actions).toEqual(expect.arrayContaining(["ACCESS_ROLE_CREATED", "ACCESS_ROLE_UPDATED", "ACCESS_ROLE_ARCHIVED"]));
   });
 
-  it("rejects an invalid audit limit before reading audit state", async () => {
-    const response = await executeBoAccessAsPrincipal(env, { method: "GET", path: "access/audit", body: { limit: 251 } }, founder);
-    expect(response.status).toBe(400);
-    expect(response.body).toMatchObject({ error: { code: "PLATFORM_INVALID_INPUT" } });
+  it("paginates and filters access audit server-side without widening audit authority", async () => {
+    const suffix = createCanonicalId<"access_role">().slice(-8);
+    const created = [] as Array<{ requestId: string }>;
+    for (let index = 0; index < 3; index += 1) {
+      const response = await executeBoAccessAsPrincipal(env, {
+        method: "POST", path: "access/roles",
+        body: { roleKey: `audit-page-${suffix}-${index}`, displayName: `Audit page ${index}` },
+      }, founder);
+      expect(response.status).toBe(201);
+      created.push({ requestId: response.requestId });
+    }
+
+    const first = await executeBoAccessAsPrincipal(env, { method: "GET", path: "access/audit", body: { limit: 2, offset: 0 } }, founder);
+    const second = await executeBoAccessAsPrincipal(env, { method: "GET", path: "access/audit", body: { limit: 2, offset: 2 } }, founder);
+    expect(first.status).toBe(200);
+    expect(second.status).toBe(200);
+    const firstBody = first.body as { data: Array<{ id: string; occurredAt: string }>; page: { limit: number; offset: number; total: number; page: number; pageCount: number; hasPrevious: boolean; hasNext: boolean } };
+    const secondBody = second.body as typeof firstBody;
+    expect(firstBody.data).toHaveLength(2);
+    expect(secondBody.data.length).toBeLessThanOrEqual(2);
+    expect(firstBody.page).toMatchObject({ limit: 2, offset: 0, page: 1, hasPrevious: false });
+    expect(secondBody.page).toMatchObject({ limit: 2, offset: 2, page: 2, hasPrevious: true });
+    expect(firstBody.page.total).toBeGreaterThanOrEqual(3);
+    expect(new Set([...firstBody.data, ...secondBody.data].map((event) => event.id)).size).toBe(firstBody.data.length + secondBody.data.length);
+
+    const exactRequest = created.at(-1)!.requestId;
+    const filtered = await executeBoAccessAsPrincipal(env, {
+      method: "GET", path: "access/audit", body: { limit: 25, offset: 0, query: exactRequest },
+    }, founder);
+    expect(filtered.status).toBe(200);
+    const filteredBody = filtered.body as { data: Array<{ requestId: string; action: string }>; page: { total: number } };
+    expect(filteredBody.page.total).toBe(1);
+    expect(filteredBody.data).toEqual([expect.objectContaining({ requestId: exactRequest, action: "ACCESS_ROLE_CREATED" })]);
+  });
+
+  it("rejects invalid audit pagination bounds before reading audit state", async () => {
+    const invalidLimit = await executeBoAccessAsPrincipal(env, { method: "GET", path: "access/audit", body: { limit: 251 } }, founder);
+    expect(invalidLimit.status).toBe(400);
+    expect(invalidLimit.body).toMatchObject({ error: { code: "PLATFORM_INVALID_INPUT" } });
+    const invalidOffset = await executeBoAccessAsPrincipal(env, { method: "GET", path: "access/audit", body: { limit: 25, offset: -1 } }, founder);
+    expect(invalidOffset.status).toBe(400);
+    expect(invalidOffset.body).toMatchObject({ error: { code: "PLATFORM_INVALID_INPUT" } });
   });
 });

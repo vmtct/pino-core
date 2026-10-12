@@ -193,6 +193,26 @@ describe("WFM-TRAIN internal training authority", () => {
     const audits = await db.prepare(`SELECT COUNT(*) count FROM audit_events WHERE action='WORKFORCE_TRAINING_COMPLETED' AND subject_id=?`).bind(assigned.assignment.id).first<{ count:number }>();
     expect(audits?.count).toBe(1);
   });
+  it("browses assignments with bounded server-side filters, stable paging and view authority", async () => {
+    const svc = service();
+    const moduleKey = uniqueKey();
+    const module = await svc.createDraft(ctx(), manager, { moduleKey, draft: { ...draft, title: `Browse ${moduleKey}` }, replay: replay() });
+    const version = await svc.publish(ctx(), manager, module.versions[0]!.id, { expectedRevision: 1, replay: replay() });
+    const learnerAssignment = await svc.assign(ctx(), manager, { staffMemberId: learnerStaffId, moduleVersionId: version.id, reason: "Browse learner", replay: replay() });
+    const managerAssignment = await svc.assign(ctx(), manager, { staffMemberId: managerStaffId, moduleVersionId: version.id, reason: "Browse manager", replay: replay() });
+
+    const first = await svc.listAssignments(manager, { query: moduleKey, limit: 1, offset: 0, sort: "staff", direction: "asc", status: "ASSIGNED" });
+    expect(first.page).toMatchObject({ limit: 1, offset: 0, total: 2, page: 1, pageCount: 2, hasPrevious: false, hasNext: true });
+    expect(first.items[0]?.version.title).toBe(`Browse ${moduleKey}`);
+    expect(first.items[0]?.staffDisplayLabel).toBeTruthy();
+    const second = await svc.listAssignments(manager, { query: moduleKey, limit: 1, offset: 1, sort: "staff", direction: "asc" });
+    expect(second.page).toMatchObject({ total: 2, page: 2, pageCount: 2, hasPrevious: true, hasNext: false });
+    expect(new Set([first.items[0]?.assignment.id, second.items[0]?.assignment.id])).toEqual(new Set([learnerAssignment.assignment.id, managerAssignment.assignment.id]));
+    await expect(svc.listAssignments(manager, { limit: 101 })).rejects.toMatchObject({ code: "WORKFORCE_TRAINING_INVALID_INPUT" });
+    await expect(svc.listAssignments(manager, { offset: 1_000_001 })).rejects.toMatchObject({ code: "WORKFORCE_TRAINING_INVALID_INPUT" });
+    granted.delete("workforce.training.view");
+    await expect(svc.listAssignments(manager, { query: moduleKey })).rejects.toMatchObject({ code: ErrorCode.AccessPermissionDenied });
+  });
 });
 
 async function insertStaff(label: string): Promise<CanonicalId<"staff_member">> {
