@@ -14,6 +14,12 @@ surfaces: pino-core, pino-team-os
 
 # AI Data Change-Set Control Plane
 
+
+### V2 reconciliation and domain-invariant hardening
+
+- Every AI destination write carries an exact apply-attempt provenance marker. Reconciliation may infer `APPLIED` only when exact target state **and** exact current attempt provenance are both present. Any independent mutation clears prior AI provenance, including an identical-state rewrite.
+- Registered AI capabilities reuse destination-domain preconditions. In particular, `operating_term.create` is gated by the canonical active-Center invariant; AI may not create Terms under inactive Centers.
+
 ## Scope classification
 PLT-AI-DATA is a PLATFORM FOUNDATION for AI-originated proposed data mutations. It does not take semantic ownership from destination domains.
 

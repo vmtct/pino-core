@@ -106,11 +106,11 @@ describe("AI Data change-set Founder gate",()=>{
       apply_attempt_id=?,apply_started_at=?,updated_at=?,version=version+1 WHERE id=?`)
       .bind(founderUserId,at,attempt,at,at,pending.id).run();
     const term=pending.plan.operations.find(op=>op.resource==="operating_term")!;
-    await db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?)`).bind(term.recordId,term.data.centerId,term.data.code,term.data.displayName,term.data.startDate,term.data.endDate,at,at).run();
+    await db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at,ai_apply_attempt_id)
+      VALUES(?,?,?,?,?,?,?,?,?)`).bind(term.recordId,term.data.centerId,term.data.code,term.data.displayName,term.data.startDate,term.data.endDate,at,at,attempt).run();
     for(const week of pending.plan.operations.filter(op=>op.resource==="operating_term_week"&&op.op==="create")){
-      await db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?)`).bind(week.recordId,week.data.termId,week.data.code,week.data.ordinal,week.data.startDate,week.data.endDate,week.data.rhythmKey,at,at).run();
+      await db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at,ai_apply_attempt_id)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(week.recordId,week.data.termId,week.data.code,week.data.ordinal,week.data.startDate,week.data.endDate,week.data.rhythmKey,at,at,attempt).run();
     }
     const reconciled=await service.reconcile(pending.id,founderUserId);
     expect(reconciled.status).toBe("APPLIED");
@@ -118,6 +118,41 @@ describe("AI Data change-set Founder gate",()=>{
     expect(await db.prepare("SELECT count(*) count FROM terms WHERE code='AI-TERM-FULL'").first()).toEqual({count:1});
     const termId=term.recordId;
     expect(await db.prepare("SELECT count(*) count FROM term_weeks WHERE term_id=?").bind(termId).first()).toEqual({count:2});
+  });
+
+  it("does not attribute an independent writer's identical TermWeek state to the in-flight AI attempt",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-provenance-seed","Provenance seed","AI-PROVENANCE-SEED"));
+    const applied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const week=applied.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Provenance reconcile proof",scope:{termWeekIds:[week.recordId]}});
+    const before=snapshot.data.termWeeks[0]!;
+    const pending=await service.submitFromGpt({purpose:"Ambiguous update provenance",idempotencyKey:"ai-data-provenance-reconcile",snapshot,operations:[{ref:"update",resource:"operating_term_week",op:"update",data:{termWeekId:week.recordId,expectedUpdatedAt:before.updatedAt,code:"W01-PROVENANCE",ordinal:before.ordinal,startDate:before.startDate,endDate:before.endDate,rhythmKey:"BUILD"}}]});
+    const attempt=createCanonicalId<"ai_change_set_apply">();
+    const at=clock().toISOString();
+    await db.prepare(`UPDATE ai_change_sets SET status='APPLYING',approved_by_user_id=?,approved_at=?,apply_attempt_id=?,apply_started_at=?,updated_at=?,version=version+1 WHERE id=?`)
+      .bind(founderUserId,at,attempt,at,at,pending.id).run();
+    expect(await db.prepare("SELECT ai_apply_attempt_id aiApplyAttemptId FROM term_weeks WHERE id=?").bind(week.recordId).first<{aiApplyAttemptId:string|null}>()).toEqual({aiApplyAttemptId:applied.applyAttemptId});
+
+    await db.prepare("UPDATE term_weeks SET code='W01-PROVENANCE',rhythm_key='BUILD',updated_at='2026-09-23T01:00:11.000Z' WHERE id=?").bind(week.recordId).run();
+    expect(await db.prepare("SELECT ai_apply_attempt_id aiApplyAttemptId FROM term_weeks WHERE id=?").bind(week.recordId).first<{aiApplyAttemptId:string|null}>()).toEqual({aiApplyAttemptId:null});
+
+    const reconciled=await service.reconcile(pending.id,founderUserId);
+    expect(reconciled.status).toBe("OUTCOME_UNKNOWN");
+    expect(reconciled.applyReceipt).toBeNull();
+    expect(reconciled.reconcile).toMatchObject({outcome:"PARTIAL_OR_MISMATCHED"});
+  });
+
+  it("reuses the canonical active-Center invariant for snapshotless and snapshot-bound Term creation",async()=>{
+    const inactiveCenterId=createCanonicalId<"center">();
+    const at=clock().toISOString();
+    await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Bangkok','inactive',?,?)`)
+      .bind(inactiveCenterId,"AI_DATA_INACTIVE","AI Data Inactive",at,at).run();
+    const operation={ref:"term",resource:"operating_term" as const,op:"create" as const,data:{centerId:inactiveCenterId,code:"INACTIVE-CENTER",displayName:"Inactive Center",startDate:"2026-10-01",endDate:"2026-10-14"}};
+    await expect(service.submitFromGpt({purpose:"Snapshotless inactive Center must fail",idempotencyKey:"ai-data-inactive-center-v1",operations:[operation]})).rejects.toMatchObject({code:"CENTER_INACTIVE"});
+
+    const snapshot=await new AiDataSnapshotService(db,clock).capture({purpose:"Inactive Center bounded snapshot",scope:{centerIds:[inactiveCenterId]}});
+    await expect(service.submitFromGpt({purpose:"Snapshot-bound inactive Center must fail",idempotencyKey:"ai-data-inactive-center-v2",snapshot,operations:[operation]})).rejects.toMatchObject({code:"CENTER_INACTIVE"});
   });
 
 
@@ -132,7 +167,7 @@ describe("AI Data change-set Founder gate",()=>{
     expect(snapshot.data.termWeeks).toHaveLength(1);
     expect(snapshot.data.termWeeks[0]!.id).toBe(week!.recordId);
     expect(snapshot.capabilities.map(item=>item.id)).toEqual(expect.arrayContaining(["operating_term.create","operating_term_week.create","operating_term_week.update"]));
-    expect(listAiDataCapabilities().find(item=>item.id==="operating_term_week.update")).toMatchObject({version:"2",operation:"update",cleanup:"REVERSE_UPDATE",authorityScope:"operating_cycle.manage"});
+    expect(listAiDataCapabilities().find(item=>item.id==="operating_term_week.update")).toMatchObject({version:"3",operation:"update",cleanup:"REVERSE_UPDATE",authorityScope:"operating_cycle.manage"});
     await expect(snapshots.assertCurrent(snapshot)).resolves.toBeUndefined();
     await db.prepare("UPDATE term_weeks SET code='DRIFTED',updated_at='2026-09-23T01:00:01.000Z' WHERE id=?").bind(week!.recordId).run();
     await expect(snapshots.assertCurrent(snapshot)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
