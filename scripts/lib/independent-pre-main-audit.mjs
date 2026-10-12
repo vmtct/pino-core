@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 
 export const REVIEWER_MODES = Object.freeze(["AUTO", "CODEX", "MANUAL"]);
 export const MANUAL_AUDIT_COMMENT_MARKER = "PINO_PRE_MAIN_AUDIT_V1";
-export const DURABLE_HOLD_STATUS_MARKER = "PINO_PRE_MAIN_HOLD_V1";
+export const DURABLE_HOLD_STATUS_MARKER = "PINO_PRE_MAIN_HOLD_V2";
+export const LEGACY_DURABLE_HOLD_STATUS_MARKER = "PINO_PRE_MAIN_HOLD_V1";
 export const TRUSTED_MANUAL_REVIEWER_ASSOCIATIONS = Object.freeze(["OWNER", "MEMBER", "COLLABORATOR"]);
 
 export function validateAuditExecutionAuthority({ executionAuthority }) {
@@ -301,6 +302,17 @@ export function durableHoldStatusContext(expected) {
   return `pino/pre-main-hold/${digest.slice(0, 32)}`;
 }
 
+function durableHoldCandidateDigest(expected) {
+  const context = buildManualAuditContext(expected);
+  const candidateIdentity = {
+    repoName: context.repoName,
+    featureCode: context.featureCode,
+    featureId: context.featureId,
+    candidateSha: context.candidateSha,
+  };
+  return createHash("sha256").update(JSON.stringify(candidateIdentity)).digest("hex").slice(0, 24);
+}
+
 function durableHoldEvidenceDigest(expected) {
   const context = buildManualAuditContext(expected);
   return createHash("sha256").update(JSON.stringify(context)).digest("hex").slice(0, 24);
@@ -315,7 +327,7 @@ export function buildDurableHoldStatus(expected, result) {
   return {
     state: "failure",
     context: durableHoldStatusContext(expected),
-    description: `${DURABLE_HOLD_STATUS_MARKER} p0=${p0} p1=${p1} comment=${commentId || "n/a"} reviewer=${reviewer} audit=${durableHoldEvidenceDigest(expected)}`,
+    description: `${DURABLE_HOLD_STATUS_MARKER} p0=${p0} p1=${p1} comment=${commentId || "n/a"} reviewer=${reviewer} candidate=${durableHoldCandidateDigest(expected)} origin=${durableHoldEvidenceDigest(expected)}`,
     target_url: result.githubUrl ?? null,
   };
 }
@@ -324,15 +336,21 @@ export function collectDurableGitHubHoldResult(statuses, expectedContext, { trus
   const trustedCreator = normalizeGitHubLogin(trustedCreatorLogin);
   if (!trustedCreator) return null;
   const statusContext = durableHoldStatusContext(expectedContext);
+  const expectedCandidateDigest = durableHoldCandidateDigest(expectedContext);
   const anchor = (statuses ?? []).find((status) => {
     const state = String(status?.state ?? "").toLowerCase();
     const context = String(status?.context ?? "");
+    const description = String(status?.description ?? "");
+    const isCurrent = description.startsWith(DURABLE_HOLD_STATUS_MARKER);
+    const isLegacy = description.startsWith(LEGACY_DURABLE_HOLD_STATUS_MARKER);
+    const candidateDigest = description.match(/\bcandidate=([0-9a-f]{24})\b/i)?.[1]?.toLowerCase() ?? null;
     let creator = null;
     try { creator = normalizeGitHubLogin(status?.creator?.login); } catch { creator = null; }
     return context === statusContext
       && creator?.toLowerCase() === trustedCreator.toLowerCase()
       && ["failure", "error"].includes(state)
-      && String(status?.description ?? "").startsWith(DURABLE_HOLD_STATUS_MARKER);
+      && (isCurrent || isLegacy)
+      && (!isCurrent || candidateDigest === expectedCandidateDigest);
   });
   if (!anchor) return null;
   const counts = String(anchor.description ?? "").match(/\bp0=(\d+)\s+p1=(\d+)\b/i);
@@ -348,7 +366,9 @@ export function collectDurableGitHubHoldResult(statuses, expectedContext, { trus
     githubStatusContext: anchor?.context ?? statusContext,
     githubStatusCreatedAt: anchor?.created_at ?? null,
     githubUrl: anchor?.target_url ?? null,
-    githubStatusAuditContextDigest: String(anchor?.description ?? "").match(/\baudit=([0-9a-f]{24})\b/i)?.[1] ?? null,
+    githubStatusCandidateDigest: String(anchor?.description ?? "").match(/\bcandidate=([0-9a-f]{24})\b/i)?.[1] ?? null,
+    githubStatusAuditContextDigest: String(anchor?.description ?? "").match(/\b(?:origin|audit)=([0-9a-f]{24})\b/i)?.[1] ?? null,
+    githubStatusLegacyFormat: String(anchor?.description ?? "").startsWith(LEGACY_DURABLE_HOLD_STATUS_MARKER),
   };
 }
 

@@ -28,6 +28,8 @@ import {
   validateOrchestratorTrust,
   validatePreMainEntrySnapshot,
   MANUAL_AUDIT_COMMENT_MARKER,
+  DURABLE_HOLD_STATUS_MARKER,
+  LEGACY_DURABLE_HOLD_STATUS_MARKER,
 } from "./lib/independent-pre-main-audit.mjs";
 
 test("PRE-MAIN rejects caller-asserted merge authority instead of treating a CLI string as a credential", () => {
@@ -289,9 +291,15 @@ test("durable HOLD is candidate-monotonic across audit-context movement and trus
   assert.equal(afterContextMove.verdict, "HOLD");
   assert.equal(afterContextMove.githubStatusId, 100);
   assert.equal(anchor.context, movedAnchor.context);
-  assert.notEqual(anchor.description.match(/\baudit=([0-9a-f]{24})\b/)[1], movedAnchor.description.match(/\baudit=([0-9a-f]{24})\b/)[1]);
+  assert.equal(anchor.description.match(/\bcandidate=([0-9a-f]{24})\b/)[1], movedAnchor.description.match(/\bcandidate=([0-9a-f]{24})\b/)[1]);
+  assert.notEqual(anchor.description.match(/\borigin=([0-9a-f]{24})\b/)[1], movedAnchor.description.match(/\borigin=([0-9a-f]{24})\b/)[1]);
+  const forgedCandidateDigest = { ...status, description: status.description.replace(/candidate=[0-9a-f]{24}/i, `candidate=ffffffffffffffffffffffff`) };
+  assert.equal(collectDurableGitHubHoldResult([forgedCandidateDigest], moved, { trustedCreatorLogin: "orchestrator" }), null);
+  const legacyStatus = { ...status, description: `${LEGACY_DURABLE_HOLD_STATUS_MARKER} p0=0 p1=1 comment=n/a reviewer=CODEX audit=${"e".repeat(24)}` };
+  assert.equal(collectDurableGitHubHoldResult([legacyStatus], moved, { trustedCreatorLogin: "orchestrator" }).verdict, "HOLD");
   assert.equal(collectDurableGitHubHoldResult([status], { ...moved, candidateSha: "d".repeat(40) }, { trustedCreatorLogin: "orchestrator" }), null);
   assert.equal(collectDurableGitHubHoldResult([{ ...status, creator: { login: "attacker" } }], ctx, { trustedCreatorLogin: "orchestrator" }), null);
+  assert.match(anchor.description, new RegExp(`^${DURABLE_HOLD_STATUS_MARKER}\\b`));
 });
 
 test("automated reviewer HOLD is durably persisted and checked before rerun", () => {
