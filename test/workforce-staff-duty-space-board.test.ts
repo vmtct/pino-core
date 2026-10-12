@@ -7,6 +7,7 @@ import { ensureInitialCenter } from "../src/modules/center/application/bootstrap
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { DeliveryOperationalResponsibilitySessionProvider } from "../src/modules/delivery/application/operational-session-context-provider";
 import { DeliveryStaffDutyBoardContextProvider } from "../src/modules/delivery/application/staff-duty-board-context-provider";
+import { SessionService } from "../src/modules/delivery/application/session-service";
 import { WorkforceOperationalSpaceTargetResolver } from "../src/modules/workforce/application/operational-space-target-resolver";
 import { WorkforceStaffDutyGateService } from "../src/modules/workforce/application/staff-duty-gate-service";
 import { WorkforceStaffDutyService } from "../src/modules/workforce/application/staff-duty-orchestration-service";
@@ -25,6 +26,7 @@ interface Fixture {
   centerId: CanonicalId<"center">;
   assignmentId: CanonicalId<"shift_assignment">;
   spaceId: CanonicalId<"learning_space">;
+  pathId: CanonicalId<"path_program">;
   runningClassId: CanonicalId<"running_class">;
   sessionId: CanonicalId<"session">;
   principal: AccessPrincipal;
@@ -53,6 +55,38 @@ describe("PAP-465 Space-aware Duty Board projection", () => {
         })],
       }),
     ]);
+  });
+
+  it("PAP467 projects standalone replacement provenance through the Duty Board", async () => {
+    const f = await setupFixture();
+    const sessions = new SessionService(db);
+    await sessions.cancel(createRequestContext("development"), f.sessionId, {
+      expectedVersion: 1,
+      cancelledByUserId: f.userId,
+      reason: "PAP467 replacement board regression",
+    });
+    const replacement = await sessions.createStandalone(createRequestContext("development"), {
+      centerId: f.centerId,
+      pathProgramId: f.pathId,
+      learningSpaceId: f.spaceId,
+      localDate: workDate,
+      windowStartsLocal: "18:00",
+      windowEndsLocal: "19:00",
+      replacementForSessionId: f.sessionId,
+      createdByUserId: f.userId,
+    });
+    expect(replacement.runningClassId).toBeNull();
+
+    await materialize(f);
+    const board = await dutyService(f, () => []).getSelfBoard(f.principal, { centerId: f.centerId, workDate, action: "CHECK_IN" });
+    expect(board.spaceDuties).toEqual([expect.objectContaining({
+      target: { type: "SPACE", id: f.spaceId, displayName: "PAP465 Studio" },
+      sources: [expect.objectContaining({
+        runningClass: { id: f.runningClassId, operationalName: "PAP465 Class" },
+        rootSessionId: f.sessionId,
+        sessionId: replacement.id,
+      })],
+    })]);
   });
 
   it("fails closed on a stale briefing revision before CHECK_IN", async () => {
@@ -176,6 +210,7 @@ async function setupFixture(): Promise<Fixture> {
     centerId,
     assignmentId,
     spaceId,
+    pathId,
     runningClassId,
     sessionId,
     principal: { userId: bootstrap.founderUserId, staffMemberId: staffId, externalProvider: "local_password", externalSubject: `pap465-${code}`, email: `pap465-${code}@pino.invalid` },

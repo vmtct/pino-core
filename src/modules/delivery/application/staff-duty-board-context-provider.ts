@@ -15,6 +15,8 @@ export interface StaffDutyBoardRunningClassSnapshot {
 
 export interface StaffDutyBoardSessionSnapshot {
   id: SessionId;
+  rootSessionId: SessionId;
+  rootRunningClassId: RunningClassId | null;
   runningClassId: RunningClassId | null;
   learningSpaceId: LearningSpaceId | null;
   scheduledStartsLocal: string;
@@ -39,6 +41,8 @@ interface LearningSpaceRow { id: string; display_name: string; }
 interface RunningClassRow { id: string; learning_space_id: string; operational_name: string; }
 interface SessionRow {
   id: string;
+  root_session_id: string;
+  root_running_class_id: string | null;
   running_class_id: string | null;
   learning_space_id: string | null;
   scheduled_starts_local: string;
@@ -84,10 +88,42 @@ export class DeliveryStaffDutyBoardContextProvider implements StaffDutyBoardDeli
 
   private async sessions(ids: readonly SessionId[]): Promise<StaffDutyBoardSessionSnapshot[]> {
     if (!ids.length) return [];
-    const rows = await this.db.prepare(`SELECT id,running_class_id,learning_space_id,scheduled_starts_local,scheduled_ends_local FROM sessions WHERE id IN (${placeholders(ids.length)})`)
-      .bind(...ids).all<SessionRow>();
+    const slots=placeholders(ids.length);
+    const rows = await this.db.prepare(`
+      WITH RECURSIVE session_ancestry AS (
+        SELECT s.id requested_id,s.id,s.replacement_for_session_id,s.running_class_id,s.center_id,s.local_date,s.status,
+          ','||s.id||',' lineage_path,0 cycle_detected
+        FROM sessions s WHERE s.id IN (${slots})
+        UNION ALL
+        SELECT child.requested_id,parent.id,parent.replacement_for_session_id,parent.running_class_id,parent.center_id,parent.local_date,parent.status,
+          child.lineage_path||parent.id||',',CASE WHEN instr(child.lineage_path,','||parent.id||',')>0 THEN 1 ELSE 0 END
+        FROM sessions parent
+        JOIN session_ancestry child ON child.replacement_for_session_id=parent.id
+        WHERE child.cycle_detected=0
+      ), roots AS (
+        SELECT requested_id,id root_session_id,running_class_id root_running_class_id
+        FROM session_ancestry
+        WHERE replacement_for_session_id IS NULL AND cycle_detected=0
+      )
+      SELECT leaf.id,root.root_session_id,root.root_running_class_id,leaf.running_class_id,leaf.learning_space_id,
+        leaf.scheduled_starts_local,leaf.scheduled_ends_local
+      FROM sessions leaf
+      JOIN roots root ON root.requested_id=leaf.id
+      WHERE leaf.id IN (${slots})
+        AND (SELECT count(*) FROM roots r WHERE r.requested_id=leaf.id)=1
+        AND NOT EXISTS (
+          SELECT 1 FROM session_ancestry node
+          WHERE node.requested_id=leaf.id
+            AND (node.cycle_detected=1
+              OR node.center_id<>leaf.center_id
+              OR node.local_date<>leaf.local_date
+              OR (node.id<>leaf.id AND node.status<>'CANCELLED'))
+        )
+    `).bind(...ids,...ids).all<SessionRow>();
     return rows.results.map((row) => ({
       id: parseCanonicalId<"session">(row.id),
+      rootSessionId: parseCanonicalId<"session">(row.root_session_id),
+      rootRunningClassId: row.root_running_class_id ? parseCanonicalId<"running_class">(row.root_running_class_id) : null,
       runningClassId: row.running_class_id ? parseCanonicalId<"running_class">(row.running_class_id) : null,
       learningSpaceId: row.learning_space_id ? parseCanonicalId<"learning_space">(row.learning_space_id) : null,
       scheduledStartsLocal: row.scheduled_starts_local,

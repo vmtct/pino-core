@@ -57,19 +57,32 @@ export class DeliveryOperationalResponsibilitySessionProvider implements Operati
   async resolveRootContextForSession(sessionId: SessionId): Promise<OperationalSessionRootContext | null> {
     const row = await this.db.prepare(`
       WITH RECURSIVE session_ancestry AS (
-        SELECT s.id,s.replacement_for_session_id,s.running_class_id,0 replacement_depth
+        SELECT s.id,s.replacement_for_session_id,s.running_class_id,s.center_id,s.local_date,s.status,
+          0 replacement_depth,','||s.id||',' lineage_path,0 cycle_detected
         FROM sessions s WHERE s.id=?
         UNION ALL
-        SELECT parent.id,parent.replacement_for_session_id,parent.running_class_id,child.replacement_depth+1
+        SELECT parent.id,parent.replacement_for_session_id,parent.running_class_id,parent.center_id,parent.local_date,parent.status,
+          child.replacement_depth+1,child.lineage_path||parent.id||',',
+          CASE WHEN instr(child.lineage_path,','||parent.id||',')>0 THEN 1 ELSE 0 END
         FROM sessions parent
         JOIN session_ancestry child ON child.replacement_for_session_id=parent.id
+        WHERE child.cycle_detected=0
+      ), roots AS (
+        SELECT * FROM session_ancestry WHERE replacement_for_session_id IS NULL AND cycle_detected=0
       )
       SELECT leaf.id,root.id root_session_id,root.running_class_id root_running_class_id,
         leaf.center_id,leaf.local_date,leaf.scheduled_starts_local,leaf.scheduled_ends_local,leaf.status
       FROM sessions leaf
-      JOIN session_ancestry root ON root.replacement_for_session_id IS NULL
+      JOIN roots root ON 1=1
       WHERE leaf.id=?
-      ORDER BY root.replacement_depth DESC
+        AND (SELECT count(*) FROM roots)=1
+        AND NOT EXISTS (
+          SELECT 1 FROM session_ancestry node
+          WHERE node.cycle_detected=1
+             OR node.center_id<>leaf.center_id
+             OR node.local_date<>leaf.local_date
+             OR (node.id<>leaf.id AND node.status<>'CANCELLED')
+        )
       LIMIT 1
     `).bind(sessionId, sessionId).first<{
       id:string;root_session_id:string;root_running_class_id:string|null;center_id:string;local_date:string;
