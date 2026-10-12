@@ -18,11 +18,23 @@ export interface OperationalResponsibilitySessionSnapshot {
   status: SessionStatus;
 }
 
+export interface OperationalSessionRootContext {
+  id: SessionId;
+  rootSessionId: SessionId;
+  runningClassId: RunningClassId | null;
+  centerId: CanonicalId<"center">;
+  localDate: string;
+  scheduledStartsLocal: string;
+  scheduledEndsLocal: string;
+  status: SessionStatus;
+}
+
 export interface OperationalResponsibilitySessionProvider {
   listForRunningClassWorkDate(
     runningClassId: RunningClassId,
     localDate: string,
   ): Promise<readonly OperationalResponsibilitySessionSnapshot[]>;
+  resolveRootContextForSession(sessionId: SessionId): Promise<OperationalSessionRootContext | null>;
 }
 
 interface Row {
@@ -41,6 +53,35 @@ interface Row {
 
 export class DeliveryOperationalResponsibilitySessionProvider implements OperationalResponsibilitySessionProvider {
   constructor(private readonly db: D1Database) {}
+
+  async resolveRootContextForSession(sessionId: SessionId): Promise<OperationalSessionRootContext | null> {
+    const row = await this.db.prepare(`
+      WITH RECURSIVE session_ancestry AS (
+        SELECT s.id,s.replacement_for_session_id,s.running_class_id,0 replacement_depth
+        FROM sessions s WHERE s.id=?
+        UNION ALL
+        SELECT parent.id,parent.replacement_for_session_id,parent.running_class_id,child.replacement_depth+1
+        FROM sessions parent
+        JOIN session_ancestry child ON child.replacement_for_session_id=parent.id
+      )
+      SELECT leaf.id,root.id root_session_id,root.running_class_id root_running_class_id,
+        leaf.center_id,leaf.local_date,leaf.scheduled_starts_local,leaf.scheduled_ends_local,leaf.status
+      FROM sessions leaf
+      JOIN session_ancestry root ON root.replacement_for_session_id IS NULL
+      WHERE leaf.id=?
+      ORDER BY root.replacement_depth DESC
+      LIMIT 1
+    `).bind(sessionId, sessionId).first<{
+      id:string;root_session_id:string;root_running_class_id:string|null;center_id:string;local_date:string;
+      scheduled_starts_local:string;scheduled_ends_local:string;status:SessionStatus;
+    }>();
+    return row ? {
+      id:parseCanonicalId<"session">(row.id),rootSessionId:parseCanonicalId<"session">(row.root_session_id),
+      runningClassId:row.root_running_class_id?parseCanonicalId<"running_class">(row.root_running_class_id):null,
+      centerId:parseCanonicalId<"center">(row.center_id),localDate:row.local_date,scheduledStartsLocal:row.scheduled_starts_local,
+      scheduledEndsLocal:row.scheduled_ends_local,status:row.status,
+    } : null;
+  }
 
   async listForRunningClassWorkDate(
     runningClassId: RunningClassId,

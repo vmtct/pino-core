@@ -11,6 +11,7 @@ import { CenterService } from "../src/modules/center/application/center-service"
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { OperatingCycleService } from "../src/modules/operating-cycle/application/operating-cycle-service";
 import { SessionService } from "../src/modules/delivery/application/session-service";
+import { DeliveryOperationalResponsibilitySessionProvider } from "../src/modules/delivery/application/operational-session-context-provider";
 import { SessionLearningOwnerService } from "../src/modules/participation/application/session-learning-owner-service";
 import { PolicyService } from "../src/modules/policy-center/application/policy-service";
 import { PolicyResolver } from "../src/modules/policy-center/application/policy-resolver";
@@ -18,6 +19,7 @@ import type { PolicyAuthorizer } from "../src/modules/policy-center/domain/polic
 import { WORKFORCE_AVAILABILITY_WINDOW_POLICY, WORKFORCE_PLANNING_WINDOW_POLICY } from "../src/modules/workforce/domain/policy";
 import { WorkforceEffectiveWorkWindowService } from "../src/modules/workforce/application/effective-work-window-service";
 import { WorkforceOperationalShiftPlanningService } from "../src/modules/workforce/application/operational-shift-planning-service";
+import { WorkforceOperationalSpaceTargetResolver } from "../src/modules/workforce/application/operational-space-target-resolver";
 import { WorkforceWeekControlService } from "../src/modules/workforce/application/workforce-week-control-service";
 import { D1OperatingCycleRepository } from "../src/modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
 import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
@@ -429,6 +431,7 @@ describe("private Workforce weekly planning transport", () => {
       new OperatingCycleService(new D1OperatingCycleRepository(db),new CenterService(new D1CenterRepository(db))),
       {getAccessProof:(id)=>Promise.resolve({staffMemberId:id,active:true})},
       {planning:(_center,week)=>{observedWeek=week;return Promise.resolve({kind:"PLANNING" as const,state:"LOCKED" as const,reason:"CONFIGURATION_UNAVAILABLE" as const,cutoffAt:null,overrideUntil:null,policyVersionId:null,controlVersion:0,availabilityRegistrationOpen:false});}},
+      new DeliveryOperationalResponsibilitySessionProvider(db),
       ()=>new Date("2026-10-04T11:00:00.000Z"),
     );
     await expect(service.plan(createRequestContext("development"),principal,{
@@ -455,7 +458,7 @@ describe("private Workforce weekly planning transport", () => {
     }};
     const service=new WorkforceOperationalShiftPlanningService(
       db,access,new OperatingCycleService(new D1OperatingCycleRepository(db),new CenterService(new D1CenterRepository(db))),
-      {getAccessProof:(id)=>Promise.resolve({staffMemberId:id,active:true})},racingGate,()=>new Date("2026-10-04T11:00:00.000Z"),
+      {getAccessProof:(id)=>Promise.resolve({staffMemberId:id,active:true})},racingGate,new DeliveryOperationalResponsibilitySessionProvider(db),()=>new Date("2026-10-04T11:00:00.000Z"),
     );
     await expect(service.plan(createRequestContext("development"),principal,{
       ...policyReplay(),staffMemberId:staffId,centerId,workDate:"2026-10-06",shiftTemplateId:templateId,coverageMode:"FULL_SHIFT",roles:[{roleType:"FRONT_DESK"}],
@@ -825,6 +828,99 @@ describe("private Workforce weekly planning transport", () => {
     expect(Number(activeRoles?.count??0)).toBe(0);
   });
 
+  it("PAP467 bridges legacy Teacher Session authority into canonical RunningClass responsibility with immutable provenance and replay", async () => {
+    const fixture=await insertBridgeSession("PAP467 bridge", "2026-10-08");
+    const sessionService=new SessionService(db);
+    await sessionService.cancel(createRequestContext("development"),fixture.sessionId,{expectedVersion:1,cancelledByUserId:principal.userId,reason:"PAP467 replacement-lineage regression"});
+    const replacement=await sessionService.createStandalone(createRequestContext("development"),{
+      centerId,pathProgramId:fixture.pathId,learningSpaceId:fixture.spaceId,localDate:"2026-10-08",windowStartsLocal:"18:00",windowEndsLocal:"19:30",replacementForSessionId:fixture.sessionId,createdByUserId:principal.userId,
+    });
+    expect(replacement.runningClassId).toBeNull();
+    const staffId=await insertStaff("PAP467 Bridge Staff","active");
+    const planned=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"operational-assignment",idempotencyKey:`pap467-legacy-plan-${createCanonicalId()}`,
+      body:{staffMemberId:staffId,centerId,workDate:"2026-10-08",shiftTemplateId:templateId,termWeekId,timeBasis:"TEACHING_SESSIONS",roles:[{roleType:"TEACHER",sessionId:replacement.id,makeLearningOwner:false}]},
+    },principal);
+    expect(planned.status).toBe(201);
+    const plannedData=(planned.body as {data:{assignment:{id:CanonicalId<"shift_assignment">};roleAssignments:Array<{id:string;roleType:string;targetId:string}>;runningClassResponsibilities:unknown[]}}).data;
+    expect(plannedData.runningClassResponsibilities).toEqual([]);
+    const legacyRole=plannedData.roleAssignments.find(role=>role.roleType==="TEACHER");
+    expect(legacyRole).toMatchObject({targetId:replacement.id});
+
+    const idempotencyKey=`pap467-bridge-${createCanonicalId()}`;
+    const request={method:"POST",path:`operational-assignment/${plannedData.assignment.id}/bridge-legacy-teacher`,idempotencyKey,body:{}};
+    await db.prepare(`UPDATE workforce_shift_templates SET status='INACTIVE',updated_at=? WHERE id=?`).bind("2026-10-08T10:00:00.000Z",templateId).run();
+    const first=await executeWorkforcePlanningAsPrincipal(env,request,principal);
+    await db.prepare(`UPDATE workforce_shift_templates SET status='ACTIVE',updated_at=? WHERE id=?`).bind("2026-10-08T10:01:00.000Z",templateId).run();
+    expect(first.status).toBe(200);
+    const bridged=(first.body as {data:{assignment:{id:string};responsibilities:Array<{id:CanonicalId<"running_class_responsibility">;roleType:string;runningClassId:string}>;legacyRoleAssignmentIds:string[]}}).data;
+    expect(bridged.assignment.id).toBe(plannedData.assignment.id);
+    expect(bridged.responsibilities).toEqual([expect.objectContaining({roleType:"TEACHER",runningClassId:fixture.runningClassId})]);
+    expect(bridged.legacyRoleAssignmentIds).toEqual([legacyRole!.id]);
+
+    const retry=await executeWorkforcePlanningAsPrincipal(env,request,principal);
+    expect(retry.status).toBe(200);
+    expect((retry.body as {data:{responsibilities:Array<{id:string}>}}).data.responsibilities[0]!.id).toBe(bridged.responsibilities[0]!.id);
+    const changedReplay=await executeWorkforcePlanningAsPrincipal(env,{...request,body:{unexpected:"changes fingerprint"}},principal);
+    expect(changedReplay.status).toBe(409);
+
+    const [legacyAfter,mappings,responsibilities,receipts]=await Promise.all([
+      db.prepare(`SELECT status,target_id FROM workforce_shift_role_assignments WHERE id=?`).bind(legacyRole!.id).first<{status:string;target_id:string}>(),
+      db.prepare(`SELECT legacy_role_assignment_id,responsibility_id FROM workforce_running_class_responsibility_legacy_sources WHERE legacy_role_assignment_id=?`).bind(legacyRole!.id).all<{legacy_role_assignment_id:string;responsibility_id:string}>(),
+      db.prepare(`SELECT id,running_class_id FROM workforce_running_class_responsibilities WHERE shift_assignment_id=? AND status='ACTIVE'`).bind(plannedData.assignment.id).all<{id:string;running_class_id:string}>(),
+      db.prepare(`SELECT count(*) count FROM command_receipts WHERE command_scope='workforce.operational_shift.bridge_legacy_teacher' AND subject_id=?`).bind(plannedData.assignment.id).first<{count:number}>(),
+    ]);
+    expect(legacyAfter).toEqual({status:"ACTIVE",target_id:replacement.id});
+    expect(mappings.results).toEqual([{legacy_role_assignment_id:legacyRole!.id,responsibility_id:bridged.responsibilities[0]!.id}]);
+    expect(responsibilities.results).toEqual([{id:bridged.responsibilities[0]!.id,running_class_id:fixture.runningClassId}]);
+    expect(Number(receipts?.count??0)).toBe(1);
+
+    const resolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
+    const resolution=await resolver.resolve(bridged.responsibilities[0]!.id);
+    expect(resolution.targets).toEqual([expect.objectContaining({runningClassId:fixture.runningClassId,rootSessionId:fixture.sessionId,sessionId:replacement.id,learningSpaceId:fixture.spaceId})]);
+  });
+
+  it("PAP467 fails closed when legacy Teacher Session has no RunningClass", async () => {
+    const staffId=await insertStaff("PAP467 Standalone Legacy","active");
+    const session=await new SessionService(db).createStandalone(createRequestContext("development"),{
+      centerId,pathProgramId:teachingPathId,localDate:"2026-10-09",windowStartsLocal:"18:00",windowEndsLocal:"19:00",createdByUserId:principal.userId,
+    });
+    const planned=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"operational-assignment",idempotencyKey:`pap467-standalone-plan-${createCanonicalId()}`,
+      body:{staffMemberId:staffId,centerId,workDate:"2026-10-09",shiftTemplateId:templateId,termWeekId,coverageMode:"FULL_SHIFT",roles:[{roleType:"TEACHER",sessionId:session.id,makeLearningOwner:false}]},
+    },principal);
+    expect(planned.status).toBe(201);
+    const assignmentId=(planned.body as {data:{assignment:{id:CanonicalId<"shift_assignment">}}}).data.assignment.id;
+    const bridge=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:`operational-assignment/${assignmentId}/bridge-legacy-teacher`,idempotencyKey:`pap467-standalone-bridge-${createCanonicalId()}`,body:{}},principal);
+    expect(bridge.status).toBe(409);
+    const count=await db.prepare(`SELECT count(*) count FROM workforce_running_class_responsibilities WHERE shift_assignment_id=?`).bind(assignmentId).first<{count:number}>();
+    expect(Number(count?.count??0)).toBe(0);
+  });
+
+  it("PAP467 rejects conflicting cross-assignment Teacher authority and D1 blocks mismatched provenance", async () => {
+    const fixture=await insertBridgeSession("PAP467 conflict", "2026-10-10");
+    const makeLegacy=async(label:string)=>{
+      const staffId=await insertStaff(label,"active");
+      const response=await executeWorkforcePlanningAsPrincipal(env,{
+        method:"POST",path:"operational-assignment",idempotencyKey:`pap467-conflict-plan-${createCanonicalId()}`,
+        body:{staffMemberId:staffId,centerId,workDate:"2026-10-10",shiftTemplateId:templateId,termWeekId,coverageMode:"FULL_SHIFT",roles:[{roleType:"TEACHER",sessionId:fixture.sessionId,makeLearningOwner:false}]},
+      },principal);
+      expect(response.status).toBe(201);
+      return (response.body as {data:{assignment:{id:CanonicalId<"shift_assignment">};roleAssignments:Array<{id:string}>}}).data;
+    };
+    const firstPlan=await makeLegacy("PAP467 Conflict A");
+    const firstBridge=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:`operational-assignment/${firstPlan.assignment.id}/bridge-legacy-teacher`,idempotencyKey:`pap467-conflict-bridge-a-${createCanonicalId()}`,body:{}},principal);
+    expect(firstBridge.status).toBe(200);
+    const secondPlan=await makeLegacy("PAP467 Conflict B");
+    const responsibilityId=(firstBridge.body as {data:{responsibilities:Array<{id:string}>}}).data.responsibilities[0]!.id;
+    await expect(db.prepare(`INSERT INTO workforce_running_class_responsibility_legacy_sources(legacy_role_assignment_id,responsibility_id,migrated_by_user_id,migrated_at) VALUES(?,?,?,?)`)
+      .bind(secondPlan.roleAssignments[0]!.id,responsibilityId,principal.userId,"2026-10-10T12:00:00.000Z").run()).rejects.toThrow(/WORKFORCE_LEGACY_TEACHER_BRIDGE_CONTEXT_INVALID/);
+    const secondBridge=await executeWorkforcePlanningAsPrincipal(env,{method:"POST",path:`operational-assignment/${secondPlan.assignment.id}/bridge-legacy-teacher`,idempotencyKey:`pap467-conflict-bridge-b-${createCanonicalId()}`,body:{}},principal);
+    expect(secondBridge.status).toBe(409);
+    const secondCount=await db.prepare(`SELECT count(*) count FROM workforce_running_class_responsibilities WHERE shift_assignment_id=?`).bind(secondPlan.assignment.id).first<{count:number}>();
+    expect(Number(secondCount?.count??0)).toBe(0);
+  });
+
   it("requires Idempotency-Key for every assignment mutation", async () => {
     const denied = await executeWorkforcePlanningAsPrincipal(env, {
       method: "POST",
@@ -919,6 +1015,18 @@ describe("private Workforce weekly planning transport", () => {
     vi.useRealTimers();
   });
 });
+
+async function insertBridgeSession(label:string,workDate:string):Promise<{pathId:CanonicalId<"path_program">;spaceId:CanonicalId<"learning_space">;runningClassId:CanonicalId<"running_class">;sessionId:CanonicalId<"session">}>{
+  const pathId=createCanonicalId<"path_program">(),spaceId=createCanonicalId<"learning_space">(),runningClassId=createCanonicalId<"running_class">(),sessionId=createCanonicalId<"session">();
+  const at="2026-08-30T00:00:00.000Z",suffix=runningClassId.slice(-6);
+  await db.batch([
+    db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)`).bind(pathId,`p467-${suffix}`,label,at,at),
+    db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?, ?,6,8,'ACTIVE',1,?,?)`).bind(spaceId,centerId,`p467-room-${suffix}`,`${label} Room`,at,at),
+    db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,4,'18:00','19:30','FIXED_COHORT',90,6,8,'ACTIVE',1,?,?)`).bind(runningClassId,centerId,pathId,spaceId,label,at,at),
+    db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?, 'Asia/Ho_Chi_Minh','FIXED_COHORT',1,'PAP467_TEST_V1','[]',6,8,6,8,'SCHEDULED',1,?,?,?)`).bind(sessionId,centerId,pathId,spaceId,runningClassId,workDate,`${workDate}T18:00`,`${workDate}T19:30`,`${workDate}T11:00:00.000Z`,`${workDate}T12:30:00.000Z`,principal.userId,at,at),
+  ]);
+  return{pathId,spaceId,runningClassId,sessionId};
+}
 
 async function insertStaff(label: string, status: "active" | "inactive"): Promise<CanonicalId<"staff_member">> {
   const id = createCanonicalId<"staff_member">();

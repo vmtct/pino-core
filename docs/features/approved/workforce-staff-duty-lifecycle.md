@@ -149,7 +149,7 @@ Downstream PAP-464 may materialize deterministic SPACE-targeted DutyInstance pro
 - **F6 Classification:** Session Space provenance is an INVARIANT; responsibility assignment is an OPERATIONAL_DECISION; duty applicability/timing remains POLICY; runtime bindings remain DEPLOYMENT_CONFIG.
 - **F7 Failure:** wrong Center/date/class, cancelled Session, outside-shift time, or missing Session Space fail closed by exclusion and must never trigger guessed targets.
 
-Implementation authority for this extension is defined by `workforce-staff-duty-lifecycle-runtime-handoff-v3.md`.
+Implementation authority for the current extension is defined by `workforce-staff-duty-lifecycle-runtime-handoff-v7.md`; v1-v6 remain historical/supplemental handoff evidence for their completed slices.
 ## Acceptance and readiness
 
 F0 requires focused lifecycle tests, feature-contract verification, typecheck/lint, module-boundary verification, exact-head CI, and independent PRE-MAIN review before merge. F0 completion does not authorize F1/F2 runtime enforcement or production rollout.

@@ -8,6 +8,7 @@ import { D1CenterRepository } from "../../modules/center/infrastructure/d1/cente
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
 import type { Term, TermWeek } from "../../modules/operating-cycle/domain/operating-cycle";
 import { D1OperatingCycleRepository } from "../../modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
+import { DeliveryOperationalResponsibilitySessionProvider } from "../../modules/delivery/application/operational-session-context-provider";
 import { PolicyResolver } from "../../modules/policy-center/application/policy-resolver";
 import { PolicyCenterAvailabilityGate } from "../../modules/workforce/application/policy-center-adapters";
 import { CenterTimeContextAdapter } from "../../modules/workforce/application/center-time-context-adapter";
@@ -194,6 +195,14 @@ async function executePlanningWithPrincipal(
     const exceptionDecline = path.match(/^check-in-exceptions\/([0-9a-f-]{36})\/decline$/);
     if (exceptionDecline && method === "POST") return { status: 200, body: { data: await checkInExceptions.decline(context, principal, { requestId: parseCanonicalId<"unscheduled_checkin_request">(exceptionDecline[1]!), expectedVersion: integerField(input.expectedVersion), reason: optionalStringField(input.reason), replay: await replayEvidence(request, input) }) }, requestId: context.requestId };
 
+    const legacyTeacherBridge = path.match(/^operational-assignment\/([0-9a-f-]{36})\/bridge-legacy-teacher$/);
+    if (legacyTeacherBridge && method === "POST") {
+      const result = await operational.bridgeLegacyTeacherResponsibilities(
+        context, principal, parseCanonicalId<"shift_assignment">(legacyTeacherBridge[1]!), await replayEvidence(request, input),
+      );
+      return { status: 200, body: { data: result }, requestId: context.requestId };
+    }
+
     if (path === "operational-assignment" && method === "POST") {
       const replay = await replayEvidence(request, input);
       const result = await operational.plan(context, principal, {
@@ -353,7 +362,7 @@ function shiftService(env: Env, access: AccessService) {
 function operationalShiftService(env: Env, access: AccessService) {
   const centers = new CenterService(new D1CenterRepository(env.DB));
   const cycles = new OperatingCycleService(new D1OperatingCycleRepository(env.DB), centers);
-  return new WorkforceOperationalShiftPlanningService(env.DB, access, cycles, activeStaff(env.DB), new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)));
+  return new WorkforceOperationalShiftPlanningService(env.DB, access, cycles, activeStaff(env.DB), new WorkforceWeekControlService(env.DB, access, new PolicyResolver(env.DB)), new DeliveryOperationalResponsibilitySessionProvider(env.DB));
 }
 
 function activeStaff(db: D1Database) {
