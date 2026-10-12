@@ -58,12 +58,52 @@ BEGIN
       AND substr(NEW.effective_start_local,12,5)>=t.start_local_time
       AND substr(NEW.effective_end_local,12,5)<=t.end_local_time
   );
-  SELECT RAISE(ABORT,'WORKFORCE_CUSTOM_COVERAGE_DECISION_REQUIRED')
-  WHERE NEW.coverage_mode='CUSTOM_RANGE'
-    AND (NEW.effective_start_local IS NULL OR NEW.coverage_source_json IS NULL OR NEW.coverage_decided_by_user_id IS NULL OR NEW.coverage_decided_at IS NULL);
-  SELECT RAISE(ABORT,'WORKFORCE_CLASSROOM_COVERAGE_DECISION_REQUIRED')
-  WHERE NEW.coverage_mode='CLASSROOM_TIME' AND NEW.time_basis<>'TEACHING_SESSIONS'
-    AND (NEW.effective_start_local IS NULL OR NEW.coverage_source_json IS NULL OR NEW.coverage_decided_by_user_id IS NULL OR NEW.coverage_decided_at IS NULL);
+  SELECT RAISE(ABORT,'WORKFORCE_SHIFT_COVERAGE_DECISION_REQUIRED')
+  WHERE NEW.coverage_decided_by_user_id IS NULL
+    OR NEW.coverage_decided_at IS NULL
+    OR NEW.coverage_decided_by_user_id<>NEW.assigned_by_user_id
+    OR NEW.coverage_decided_at<>NEW.assigned_at;
+  SELECT RAISE(ABORT,'WORKFORCE_SHIFT_COVERAGE_MODE_TIME_BASIS_INVALID')
+  WHERE NEW.time_basis='TEACHING_SESSIONS' AND NEW.coverage_mode<>'CLASSROOM_TIME';
+  SELECT RAISE(ABORT,'WORKFORCE_FULL_SHIFT_COVERAGE_INVALID')
+  WHERE NEW.coverage_mode='FULL_SHIFT' AND (
+    NEW.time_basis<>'SHIFT_TEMPLATE'
+    OR NEW.effective_start_local IS NULL
+    OR NEW.coverage_source_json IS NULL
+    OR json_extract(NEW.coverage_source_json,'$.sourceType')<>'SHIFT_TEMPLATE'
+    OR json_extract(NEW.coverage_source_json,'$.shiftTemplateId')<>NEW.shift_template_id
+    OR NOT EXISTS (
+      SELECT 1 FROM workforce_shift_templates t
+      WHERE t.id=NEW.shift_template_id
+        AND NEW.effective_start_local=NEW.work_date||'T'||t.start_local_time
+        AND NEW.effective_end_local=NEW.work_date||'T'||t.end_local_time
+    )
+  );
+  SELECT RAISE(ABORT,'WORKFORCE_CUSTOM_COVERAGE_INVALID')
+  WHERE NEW.coverage_mode='CUSTOM_RANGE' AND (
+    NEW.time_basis<>'SHIFT_TEMPLATE'
+    OR NEW.effective_start_local IS NULL
+    OR NEW.coverage_source_json IS NULL
+    OR json_extract(NEW.coverage_source_json,'$.sourceType')<>'MANAGER_CUSTOM'
+  );
+  SELECT RAISE(ABORT,'WORKFORCE_CLASSROOM_COVERAGE_INVALID')
+  WHERE NEW.coverage_mode='CLASSROOM_TIME' AND (
+    NEW.coverage_source_json IS NULL
+    OR COALESCE(json_array_length(NEW.coverage_source_json,'$.sessionIds'),0)<1
+    OR (
+      NEW.time_basis='SHIFT_TEMPLATE' AND (
+        NEW.effective_start_local IS NULL
+        OR json_extract(NEW.coverage_source_json,'$.sourceType')<>'SESSION_SET'
+      )
+    )
+    OR (
+      NEW.time_basis='TEACHING_SESSIONS' AND (
+        NEW.effective_start_local IS NOT NULL
+        OR NEW.effective_end_local IS NOT NULL
+        OR json_extract(NEW.coverage_source_json,'$.sourceType')<>'LEGACY_TEACHING_SESSIONS'
+      )
+    )
+  );
 END;
 
 CREATE TRIGGER workforce_shift_coverage_immutable

@@ -365,9 +365,9 @@ describe("private Workforce weekly planning transport", () => {
       },
     }, principal);
     expect(planned.status).toBe(201);
-    const assignment = (planned.body as { data: { assignment: { id: CanonicalId<"shift_assignment">; timeBasis: string } } }).data.assignment;
+    const assignment = (planned.body as { data: { assignment: { id: CanonicalId<"shift_assignment">; timeBasis: string; coverageMode:string; coverageSource:Record<string,unknown> } } }).data.assignment;
     teachingTimeAssignmentId = assignment.id;
-    expect(assignment.timeBasis).toBe("TEACHING_SESSIONS");
+    expect(assignment).toMatchObject({timeBasis:"TEACHING_SESSIONS",coverageMode:"CLASSROOM_TIME",coverageSource:{sourceType:"LEGACY_TEACHING_SESSIONS",sessionIds:[teachingSessionId]}});
 
     const weekly = await executeWorkforcePlanningAsPrincipal(env, { method: "GET", path: "weekly", body: { centerId, termWeekId } }, principal);
     const projected = (weekly.body as { data: { assignments: Array<{ id:string; timeBasis:string; effectiveWork:{ windows:Array<{startsLocal:string;endsLocal:string}>; reconciliationRequired:boolean } }> } }).data.assignments.find((item)=>item.id===assignment.id);
@@ -528,6 +528,23 @@ describe("private Workforce weekly planning transport", () => {
     expect(reversed.status).toBe(400);
     const leaked=await db.prepare(`SELECT count(*) count FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date='2026-10-06' AND status='ACTIVE'`).bind(invalidStaff).first<{count:number}>();
     expect(Number(leaked?.count??0)).toBe(0);
+  });
+
+  it("PAP485 D1 rejects semantically invalid finalized coverage rows", async () => {
+    const at="2026-10-04T11:00:00.000Z";
+    const insertRaw=async (input:{staffMemberId:CanonicalId<"staff_member">;timeBasis:"SHIFT_TEMPLATE"|"TEACHING_SESSIONS";coverageMode:"FULL_SHIFT"|"CLASSROOM_TIME";start:string|null;end:string|null;source:Record<string,unknown>|null})=>{
+      const id=createCanonicalId<"shift_assignment">();
+      return db.prepare(`INSERT INTO workforce_shift_assignments(
+        id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at
+      ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`)
+        .bind(id,input.staffMemberId,centerId,"2026-10-06",templateId,input.timeBasis,input.coverageMode,input.start,input.end,input.source?JSON.stringify(input.source):null,principal.userId,at,termWeekId,principal.userId,at,at,at).run();
+    };
+    const badFullStaff=await insertStaff("PAP485 Raw Full Invalid","active");
+    await expect(insertRaw({staffMemberId:badFullStaff,timeBasis:"SHIFT_TEMPLATE",coverageMode:"FULL_SHIFT",start:"2026-10-06T18:00",end:"2026-10-06T20:00",source:{sourceType:"SHIFT_TEMPLATE",shiftTemplateId:templateId}}))
+      .rejects.toThrow(/WORKFORCE_FULL_SHIFT_COVERAGE_INVALID/);
+    const badLegacyStaff=await insertStaff("PAP485 Raw Legacy Invalid","active");
+    await expect(insertRaw({staffMemberId:badLegacyStaff,timeBasis:"TEACHING_SESSIONS",coverageMode:"CLASSROOM_TIME",start:null,end:null,source:null}))
+      .rejects.toThrow(/WORKFORCE_CLASSROOM_COVERAGE_INVALID/);
   });
 
   it("plans Front Desk + exact-Session Teacher responsibility and reuses canonical Learning Owner", async () => {

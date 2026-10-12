@@ -137,7 +137,7 @@ export class WorkforceOperationalShiftPlanningService {
     const legacySessionRows=await this.validateTeacherSessions(principal,input,template,legacyRoles);
     await this.validateRunningClasses(input,template,runningClassRoles);
     const coverage=legacyTeachingTime
-      ? { coverageMode:"CLASSROOM_TIME" as const, effectiveStartLocal:null, effectiveEndLocal:null, coverageSource:null, timeBasis:"TEACHING_SESSIONS" as const }
+      ? { coverageMode:"CLASSROOM_TIME" as const, effectiveStartLocal:null, effectiveEndLocal:null, coverageSource:{sourceType:"LEGACY_TEACHING_SESSIONS",sessionIds:[...legacySessionRows.keys()]}, timeBasis:"TEACHING_SESSIONS" as const }
       : await this.resolveCoverage(input,template,legacyRoles,runningClassRoles,legacySessionRows);
 
     const scope="workforce.operational_shift.plan";
