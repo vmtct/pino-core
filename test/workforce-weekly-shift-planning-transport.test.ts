@@ -641,7 +641,7 @@ describe("private Workforce weekly planning transport", () => {
     };
     const first = await executeWorkforcePlanningAsPrincipal(env, request, principal);
     expect(first.status).toBe(201);
-    const planned = (first.body as { data: { assignment: { id: CanonicalId<"shift_assignment"> }; roleAssignments: unknown[]; runningClassResponsibilities: Array<{ roleType:string; runningClassId:string; status:string }>; learningOwners: unknown[] } }).data;
+    const planned = (first.body as { data: { assignment: { id: CanonicalId<"shift_assignment"> }; roleAssignments: unknown[]; runningClassResponsibilities: Array<{ id:CanonicalId<"running_class_responsibility">; roleType:string; runningClassId:string; status:string }>; learningOwners: unknown[] } }).data;
     expect(planned.roleAssignments).toEqual([]);
     expect(planned.runningClassResponsibilities).toEqual(expect.arrayContaining([
       expect.objectContaining({ roleType:"TEACHER", runningClassId:teachingRunningClassId, status:"ACTIVE" }),
@@ -655,13 +655,66 @@ describe("private Workforce weekly planning transport", () => {
     expect((retry.body as { data:{ assignment:{id:string}; runningClassResponsibilities:unknown[] } }).data.assignment.id).toBe(planned.assignment.id);
     expect((retry.body as { data:{ runningClassResponsibilities:unknown[] } }).data.runningClassResponsibilities).toHaveLength(2);
 
+    const space = await db.prepare(`SELECT learning_space_id FROM sessions WHERE id=?`).bind(teachingSessionId).first<{learning_space_id:string}>();
+    expect(space?.learning_space_id).toBeTruthy();
+    const dutyInstanceId=createCanonicalId<"staff_duty_instance">();
+    const materializedAt="2026-10-06T10:00:00.000Z";
+    await db.batch([
+      db.prepare(`INSERT INTO workforce_staff_duty_instances(id,shift_assignment_id,staff_member_id,center_id,work_date,definition_ref,target_type,target_id,dedupe_scope,created_by_user_id,created_at) VALUES(?,?,?,?,?,'SPACE_SETUP','SPACE',?,'SHIFT_SPACE',?,?)`)
+        .bind(dutyInstanceId,planned.assignment.id,availableStaffId,centerId,"2026-10-06",space!.learning_space_id,principal.userId,materializedAt),
+      ...planned.runningClassResponsibilities.map((responsibility,index)=>db.prepare(`INSERT INTO workforce_staff_duty_instance_sources(id,duty_instance_id,responsibility_id,running_class_id,root_session_id,session_id,learning_space_id,created_at) VALUES(?,?,?,?,?,?,?,?)`)
+        .bind(createCanonicalId<"staff_duty_instance_source">(Date.parse(materializedAt)+index+1),dutyInstanceId,responsibility.id,teachingRunningClassId,teachingSessionId,teachingSessionId,space!.learning_space_id,materializedAt)),
+    ]);
+
+    const mismatchStaffId=await insertStaff("Legacy Mismatch Staff","active");
+    const legacy = await executeWorkforcePlanningAsPrincipal(env, {
+      method:"POST",path:"operational-assignment",idempotencyKey:`wsra-legacy-mismatch-${createCanonicalId()}`,
+      body:{staffMemberId:mismatchStaffId,centerId,workDate:"2026-10-06",shiftTemplateId:templateId,termWeekId,roles:[{roleType:"TEACHER",sessionId:teachingSessionId,makeLearningOwner:false}]},
+    }, principal);
+    expect(legacy.status).toBe(201);
+    const legacyAssignmentId=(legacy.body as {data:{assignment:{id:CanonicalId<"shift_assignment">}}}).data.assignment.id;
+
     const weekly = await executeWorkforcePlanningAsPrincipal(env, { method:"GET", path:"weekly", body:{centerId,termWeekId} }, principal);
     expect(weekly.status).toBe(200);
-    const projection = (weekly.body as { data:{ runningClassResponsibilities:Array<{shiftAssignmentId:string;roleType:string;runningClassId:string}> } }).data;
-    expect(projection.runningClassResponsibilities.filter((role)=>role.shiftAssignmentId===planned.assignment.id)).toEqual(expect.arrayContaining([
-      expect.objectContaining({roleType:"TEACHER",runningClassId:teachingRunningClassId}),
-      expect.objectContaining({roleType:"TEACHING_ASSISTANT",runningClassId:teachingRunningClassId}),
-    ]));
+    const projection = (weekly.body as { data:{
+      runningClassResponsibilities:Array<{shiftAssignmentId:string;roleType:string;runningClassId:string}>;
+      dutyPlanning:{
+        responsibilities:Array<{id:string;shiftAssignmentId:string;roleType:string;runningClass:{id:string};sessions:Array<{id:string;learningSpaceId:string}>}>;
+        spaceGroups:Array<{shiftAssignmentId:string;space:{id:string;displayName:string};duties:Array<{dutyInstanceId:string;definitionRef:string;sources:Array<{responsibilityId:string;sessionId:string}>}>}>;
+        warnings:Array<{code:string;runningClassId?:string;sessionId?:string;runningClassStaffMemberId?:string;legacySessionStaffMemberId?:string}>;
+      };
+    } }).data;
+    const plannedRoles=projection.runningClassResponsibilities.filter((role)=>role.shiftAssignmentId===planned.assignment.id);
+    expect(plannedRoles.some((role)=>role.roleType==="TEACHER"&&role.runningClassId===teachingRunningClassId)).toBe(true);
+    expect(plannedRoles.some((role)=>role.roleType==="TEACHING_ASSISTANT"&&role.runningClassId===teachingRunningClassId)).toBe(true);
+
+    const dutyResponsibilities=projection.dutyPlanning.responsibilities.filter((item)=>item.shiftAssignmentId===planned.assignment.id);
+    for(const roleType of ["TEACHER","TEACHING_ASSISTANT"] as const){
+      const responsibility=dutyResponsibilities.find((item)=>item.roleType===roleType);
+      expect(responsibility?.runningClass.id).toBe(teachingRunningClassId);
+      expect(responsibility?.sessions.some((session)=>session.id===teachingSessionId&&session.learningSpaceId===space!.learning_space_id)).toBe(true);
+    }
+
+    const spaceGroup=projection.dutyPlanning.spaceGroups.find((group)=>group.shiftAssignmentId===planned.assignment.id&&group.space.id===space!.learning_space_id);
+    const projectedDuty=spaceGroup?.duties.find((duty)=>duty.dutyInstanceId===dutyInstanceId&&duty.definitionRef==="SPACE_SETUP");
+    expect(projectedDuty).toBeDefined();
+    expect(new Set(projectedDuty?.sources.map((source)=>`${source.responsibilityId}:${source.sessionId}`))).toEqual(new Set(planned.runningClassResponsibilities.map((responsibility)=>`${responsibility.id}:${teachingSessionId}`)));
+
+    const mismatchWarning=projection.dutyPlanning.warnings.find((warning)=>warning.code==="LEGACY_TEACHER_AUTHORITY_MISMATCH"&&warning.legacySessionStaffMemberId===mismatchStaffId);
+    expect(mismatchWarning).toEqual({
+      code:"LEGACY_TEACHER_AUTHORITY_MISMATCH",
+      workDate:"2026-10-06",
+      runningClassId:teachingRunningClassId,
+      sessionId:teachingSessionId,
+      runningClassStaffMemberId:availableStaffId,
+      legacySessionStaffMemberId:mismatchStaffId,
+    });
+
+    const legacyCancelled=await executeWorkforcePlanningAsPrincipal(env, {
+      method:"POST",path:"assignment/cancel",idempotencyKey:`wsra-legacy-mismatch-cancel-${createCanonicalId()}`,
+      body:{assignmentId:legacyAssignmentId,reason:"PAP-466 warning fixture cleanup"},
+    }, principal);
+    expect(legacyCancelled.status).toBe(200);
 
     const overlappingTeacher = await executeWorkforcePlanningAsPrincipal(env, {
       ...request,
