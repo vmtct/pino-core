@@ -102,7 +102,7 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
     const replacement=await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceB,localDate:workDate,windowStartsLocal:"20:00",windowEndsLocal:"20:30",replacementForSessionId:f.sessionB,createdByUserId:f.userId});
     const row=await db.prepare(`SELECT shift_template_id FROM workforce_shift_assignments WHERE id=?`).bind(custom.assignmentId).first<{shift_template_id:string}>();
     const resolver={
-      resolve:async()=>({
+      resolve:()=>Promise.resolve({
         responsibilityId:custom.responsibilityId,shiftAssignmentId:custom.assignmentId,runningClassId:f.classB,centerId:f.centerId,workDate,
         targets:[{responsibilityId:custom.responsibilityId,shiftAssignmentId:custom.assignmentId,shiftTemplateId:parseCanonicalId<"shift_template">(row!.shift_template_id),roleType:"TEACHING_ASSISTANT" as const,runningClassId:f.classB,rootSessionId:f.sessionB,sessionId:replacement.id,replacementForSessionId:f.sessionB,replacementDepth:1,learningSpaceId:f.spaceB,centerId:f.centerId,workDate,scheduledStartsLocal:workDate+"T20:00",scheduledEndsLocal:workDate+"T20:30"}],
         exclusions:[],
