@@ -726,7 +726,8 @@
         "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v1.md",
         "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v2.md",
         "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v3.md",
-        "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v4.md"
+        "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v4.md",
+        "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v5.md"
       ],
       "specPath": "docs/features/approved/workforce-staff-duty-lifecycle.md",
       "specStatus": "APPROVED",
@@ -739,7 +740,7 @@
         "docs/features/approved/participation-attendance-visit-diary.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v5.md",
+      "handoffPath": "docs/features/approved/workforce-staff-duty-lifecycle-runtime-handoff-v6.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
