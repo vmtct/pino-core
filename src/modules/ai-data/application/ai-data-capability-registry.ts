@@ -18,19 +18,19 @@ export interface AiDataCapabilityDescriptor {
 
 const CAPABILITIES: readonly AiDataCapabilityDescriptor[] = [
   {
-    id:"operating_term.create",version:"1",resource:"operating_term",operation:"create",
+    id:"operating_term.create",version:"2",resource:"operating_term",operation:"create",
     authorityScope:"operating_cycle.manage",sideEffectClass:"CREATE",targetProjection:"terms",
     idempotency:"CHANGE_SET_EXACT_PLAN",reconciliation:"EXACT_TARGET_STATE",cleanup:"DOMAIN_NEUTRALIZE",
     input:{required:["centerId","code","displayName","startDate","endDate"]},
   },
   {
-    id:"operating_term_week.create",version:"1",resource:"operating_term_week",operation:"create",
+    id:"operating_term_week.create",version:"2",resource:"operating_term_week",operation:"create",
     authorityScope:"operating_cycle.manage",sideEffectClass:"CREATE",targetProjection:"term_weeks",
     idempotency:"CHANGE_SET_EXACT_PLAN",reconciliation:"EXACT_TARGET_STATE",cleanup:"DOMAIN_NEUTRALIZE",
     input:{required:["termId","code","ordinal","startDate","endDate","rhythmKey"]},
   },
   {
-    id:"operating_term_week.update",version:"2",resource:"operating_term_week",operation:"update",
+    id:"operating_term_week.update",version:"3",resource:"operating_term_week",operation:"update",
     authorityScope:"operating_cycle.manage",sideEffectClass:"UPDATE",targetProjection:"term_weeks",
     idempotency:"CHANGE_SET_EXACT_PLAN",reconciliation:"EXACT_TARGET_STATE",cleanup:"REVERSE_UPDATE",
     input:{required:["termWeekId","expectedUpdatedAt","code","ordinal","startDate","endDate","rhythmKey"]},
