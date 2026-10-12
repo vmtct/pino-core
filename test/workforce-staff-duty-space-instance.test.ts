@@ -104,6 +104,59 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
     expect(Number(instanceCount!.count)).toBe(0);
   });
 
+  it("rolls back when a wrong-date live replacement sibling appears after resolution",async()=>{
+    const f=await setupFixture(false),context=createRequestContext("development");
+    const sessions=new SessionService(db,undefined,()=>new Date("2026-10-11T04:52:00.000Z"));
+    await sessions.cancel(context,f.sessionA,{expectedVersion:1,cancelledByUserId:f.userId,reason:"Activate replacement lineage"});
+    await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceA,localDate:workDate,windowStartsLocal:"18:00",windowEndsLocal:"19:00",replacementForSessionId:f.sessionA,createdByUserId:f.userId});
+    const baseResolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
+    let injected=false;
+    const resolver={
+      resolve:async(responsibilityId:Parameters<WorkforceOperationalSpaceTargetResolver["resolve"]>[0])=>{
+        const resolved=await baseResolver.resolve(responsibilityId);
+        if(!injected&&resolved.runningClassId===f.classA){
+          injected=true;
+          await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceA,localDate:"2026-10-14",windowStartsLocal:"18:10",windowEndsLocal:"19:10",replacementForSessionId:f.sessionA,createdByUserId:f.userId});
+        }
+        return resolved;
+      },
+    } as WorkforceOperationalSpaceTargetResolver;
+    const service=new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));
+    await expect(service.materialize(context,{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId}))
+      .rejects.toThrow("WORKFORCE_STAFF_DUTY_SOURCE_LINEAGE_NOT_UNIQUE");
+    const instanceCount=await db.prepare(`SELECT count(*) count FROM workforce_staff_duty_instances WHERE shift_assignment_id=?`).bind(f.assignmentId).first<{count:number}>();
+    expect(Number(instanceCount!.count)).toBe(0);
+  });
+
+  it("rolls back when a wrong-Center live replacement sibling appears after resolution",async()=>{
+    const f=await setupFixture(false),context=createRequestContext("development");
+    const otherCenter=createCanonicalId<"center">(),otherSpace=createCanonicalId<"learning_space">();
+    await db.batch([
+      db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,'PAP464 Other','Asia/Ho_Chi_Minh','active',?,?)`).bind(otherCenter,`pap464-other-${otherCenter.slice(-6)}`,at,at),
+      db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,'PAP464 Other',6,8,'ACTIVE',1,?,?)`).bind(otherSpace,otherCenter,`other-${otherSpace.slice(-6)}`,at,at),
+    ]);
+    const sessions=new SessionService(db,undefined,()=>new Date("2026-10-11T04:53:00.000Z"));
+    await sessions.cancel(context,f.sessionA,{expectedVersion:1,cancelledByUserId:f.userId,reason:"Activate replacement lineage"});
+    await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceA,localDate:workDate,windowStartsLocal:"18:00",windowEndsLocal:"19:00",replacementForSessionId:f.sessionA,createdByUserId:f.userId});
+    const baseResolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
+    let injected=false;
+    const resolver={
+      resolve:async(responsibilityId:Parameters<WorkforceOperationalSpaceTargetResolver["resolve"]>[0])=>{
+        const resolved=await baseResolver.resolve(responsibilityId);
+        if(!injected&&resolved.runningClassId===f.classA){
+          injected=true;
+          await sessions.createStandalone(context,{centerId:otherCenter,pathProgramId:f.pathId,learningSpaceId:otherSpace,localDate:workDate,windowStartsLocal:"18:10",windowEndsLocal:"19:10",replacementForSessionId:f.sessionA,createdByUserId:f.userId});
+        }
+        return resolved;
+      },
+    } as WorkforceOperationalSpaceTargetResolver;
+    const service=new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));
+    await expect(service.materialize(context,{shiftAssignmentId:f.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId}))
+      .rejects.toThrow("WORKFORCE_STAFF_DUTY_SOURCE_LINEAGE_NOT_UNIQUE");
+    const instanceCount=await db.prepare(`SELECT count(*) count FROM workforce_staff_duty_instances WHERE shift_assignment_id=?`).bind(f.assignmentId).first<{count:number}>();
+    expect(Number(instanceCount!.count)).toBe(0);
+  });
+
   it("rolls back when persisted source lineage traverses an out-of-date intermediate after resolution",async()=>{
     const f=await setupFixture(false),context=createRequestContext("development");
     const baseResolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));

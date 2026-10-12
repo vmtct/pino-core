@@ -74,8 +74,12 @@ BEGIN
       UNION ALL
       SELECT child.id,child.status,child.replacement_for_session_id,
         CASE WHEN parent.eligible=1 AND parent.status='CANCELLED'
-          AND child.center_id=(SELECT center_id FROM duty_context)
-          AND child.local_date=(SELECT work_date FROM duty_context) THEN 1 ELSE 0 END
+          AND EXISTS (
+            SELECT 1 FROM sessions lineage_parent
+            WHERE lineage_parent.id=parent.id
+              AND lineage_parent.center_id=(SELECT center_id FROM duty_context)
+              AND lineage_parent.local_date=(SELECT work_date FROM duty_context)
+          ) THEN 1 ELSE 0 END
       FROM sessions child
       JOIN lineage parent ON child.replacement_for_session_id=parent.id
     )
