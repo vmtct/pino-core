@@ -279,7 +279,7 @@ async function activeAssignment(memberId: CanonicalId<"staff_member">, assignedB
   await db.prepare(`INSERT INTO workforce_shift_templates(id,center_id,code,display_label,start_local_time,end_local_time,status,created_at,updated_at) VALUES(?,?,?,'Presence',?,?,'ACTIVE',?,?)`).bind(templateId, centerId, `PRES-${templateId.slice(-8)}`, start, end, at, at).run();
   const id = createCanonicalId<"shift_assignment">();
   const workDate = await workDateForNow();
-  await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(id, memberId, centerId, workDate, templateId, assignedByUserId, at, at, at).run();
+  await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,'SHIFT_TEMPLATE','FULL_SHIFT',?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`).bind(id, memberId, centerId, workDate, templateId, `${workDate}T${start}`, `${workDate}T${end}`, JSON.stringify({sourceType:"SHIFT_TEMPLATE",shiftTemplateId:templateId}), assignedByUserId, at, assignedByUserId, at, at, at).run();
   return id;
 }
 async function workDateForNow(): Promise<string> {

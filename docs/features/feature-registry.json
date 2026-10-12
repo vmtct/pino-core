@@ -609,7 +609,8 @@
       "title": "Workforce Shift Operations",
       "specPath": "docs/features/approved/workforce-shift-operations.md",
       "supplementalPaths": [
-        "docs/adr/0027-workforce-shift-operations.md"
+        "docs/adr/0027-workforce-shift-operations.md",
+        "docs/adr/0041-workforce-manager-finalized-shift-coverage.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -617,7 +618,8 @@
       "foundationReviewStatus": "COMPLETE",
       "foundationReviewEvidence": [
         "docs/features/approved/workforce-shift-operations.md",
-        "docs/adr/0027-workforce-shift-operations.md"
+        "docs/adr/0027-workforce-shift-operations.md",
+        "docs/adr/0041-workforce-manager-finalized-shift-coverage.md"
       ],
       "readinessStatus": "IMPLEMENTING",
       "handoffPath": "docs/features/approved/workforce-shift-operations-runtime-handoff-v1.md",

@@ -15,6 +15,7 @@ import { PolicyCenterAvailabilityGate, PolicyCenterTimekeepingGate } from "../..
 import { StaffRecordsService } from "../../modules/workforce/application/staff-records-service";
 import { R2PrivateStaffDocumentStorage } from "../../modules/workforce/infrastructure/r2/r2-private-staff-document-storage";
 import { WorkforceShiftOperationsService } from "../../modules/workforce/application/shift-operations-service";
+import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/application/effective-work-window-service";
 import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
 import { WorkforceTimekeepingService } from "../../modules/workforce/application/timekeeping-service";
@@ -244,7 +245,7 @@ async function contextProjection(db: D1Database, principal: AccessPrincipal) {
 async function assignmentProjection(db: D1Database, assignments: Awaited<ReturnType<WorkforceShiftOperationsService["listOwnAssignments"]>>) {
   const templates = await db.prepare(`SELECT id,code,display_label,start_local_time,end_local_time FROM workforce_shift_templates`).all<{ id:string;code:string;display_label:string;start_local_time:string;end_local_time:string }>();
   const byId = new Map(templates.results.map((row) => [row.id, row]));
-  return assignments.map((assignment) => { const template=byId.get(assignment.shiftTemplateId); return { ...assignment, shift: template ? { code:template.code, displayLabel:template.display_label, startLocalTime:template.start_local_time, endLocalTime:template.end_local_time } : null }; });
+  return Promise.all(assignments.map(async (assignment) => { const template=byId.get(assignment.shiftTemplateId); return { ...assignment, effectiveWork: await new WorkforceEffectiveWorkWindowService(db).resolve(assignment.id), shift: template ? { code:template.code, displayLabel:template.display_label, startLocalTime:template.start_local_time, endLocalTime:template.end_local_time } : null }; }));
 }
 
 function documentUpload(input: Record<string, unknown>): { body: ArrayBuffer; mimeType: string; side: "front" | "back" | "unspecified"; extension: string } {
