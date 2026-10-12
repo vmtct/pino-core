@@ -1,7 +1,9 @@
 import type { CanonicalId } from "../../../platform/ids/canonical-id";
 import type { CenterId } from "../../center/domain/center";
+import type { LearningSpaceId, RunningClassId } from "../../delivery/domain/topology";
+import type { ShiftAssignmentId } from "./shift-operations";
 import type { TimekeepingSessionId } from "./timekeeping";
-import type { StaffDutyGateEvaluation, StaffDutyObligation } from "./staff-duty";
+import type { StaffDutyGateAction, StaffDutyGateEvaluation, StaffDutyObligation } from "./staff-duty";
 
 export interface StaffDutyBriefingItem {
   key: string;
@@ -57,14 +59,44 @@ export interface StaffDutyManagerApprovalProof {
   proofRef: string;
 }
 
+export interface StaffDutySpaceBoardSource {
+  sourceId: CanonicalId<"staff_duty_instance_source">;
+  responsibilityId: CanonicalId<"running_class_responsibility">;
+  runningClass: { id: RunningClassId; operationalName: string };
+  rootSessionId: CanonicalId<"session">;
+  sessionId: CanonicalId<"session">;
+  scheduledStartsLocal: string;
+  scheduledEndsLocal: string;
+}
+
+export interface StaffDutySpaceBoardItem {
+  instanceId: CanonicalId<"staff_duty_instance">;
+  shiftAssignmentId: ShiftAssignmentId;
+  definitionRef: string;
+  target: { type: "SPACE"; id: LearningSpaceId; displayName: string };
+  timing: { startsLocal: string; endsLocal: string };
+  sources: ReadonlyArray<StaffDutySpaceBoardSource>;
+}
+
+export interface StaffDutyBoardTimekeepingSession {
+  id: TimekeepingSessionId;
+  assignmentId: ShiftAssignmentId | null;
+  status: "OPEN";
+  workDate: string;
+  checkInAt: string;
+}
+
 export interface StaffDutyBoard {
   staffMemberId: CanonicalId<"staff_member">;
   centerId: CenterId;
   workDate: string;
+  phase: StaffDutyGateAction;
+  timekeepingSession: StaffDutyBoardTimekeepingSession | null;
   briefing: StaffDutyBriefing | null;
   acknowledgement: StaffDutyAcknowledgement | null;
   gate: StaffDutyGateEvaluation;
   duties: ReadonlyArray<StaffDutyObligation>;
+  spaceDuties: ReadonlyArray<StaffDutySpaceBoardItem>;
   checkoutException: StaffDutyCheckoutException | null;
 }
 

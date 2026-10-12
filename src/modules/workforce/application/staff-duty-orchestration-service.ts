@@ -6,6 +6,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
 import type { CenterId } from "../../center/domain/center";
+import type { StaffDutyBoardDeliveryContextProvider } from "../../delivery/application/staff-duty-board-context-provider";
 import type { StaffDutyGateAction } from "../domain/staff-duty";
 import type { TimekeepingSession } from "../domain/timekeeping";
 import type {
@@ -17,6 +18,7 @@ import type {
 } from "../domain/staff-duty-runtime";
 import { D1StaffDutyRepository } from "../infrastructure/d1/staff-duty-repository";
 import type { WorkforceStaffDutyGateService } from "./staff-duty-gate-service";
+import { StaffDutySpaceBoardProjectionService } from "./staff-duty-space-board-projection";
 
 export interface StaffDutySelfAuthorizer {
   authorize(principal:AccessPrincipal,permission:string,resource:AccessResourceContext):Promise<void>;
@@ -43,6 +45,7 @@ export class WorkforceStaffDutyService {
     private readonly managerApproval:StaffDutyManagerApprovalAuthorizer,
     private readonly clock:()=>Date=()=>new Date(),
     private readonly centers?:StaffDutyCenterReader,
+    private readonly spaceBoardDelivery?:StaffDutyBoardDeliveryContextProvider,
   ) { this.repository=new D1StaffDutyRepository(db); }
 
   async getSelfBoard(principal:AccessPrincipal,input:{centerId:CenterId;workDate:string;action?:StaffDutyGateAction;milestoneRef?:string|null}):Promise<StaffDutyBoard>{
@@ -62,7 +65,15 @@ export class WorkforceStaffDutyService {
     const briefing=await this.briefings.getBriefing({staffMemberId,centerId:input.centerId,workDate:input.workDate});
     const acknowledgement=briefing?await this.repository.find({staffMemberId,centerId:input.centerId,workDate:input.workDate,briefingRef:briefing.briefingRef,briefingRevision:briefing.revision}):null;
     const checkoutException=current?await this.repository.findLatestForSession(current.id):null;
-    return {staffMemberId,centerId:input.centerId,workDate:input.workDate,briefing,acknowledgement,gate,duties:gate.obligations,checkoutException};
+    if(!this.spaceBoardDelivery)conflict("Space duty Delivery context provider is unavailable");
+    const projector=new StaffDutySpaceBoardProjectionService(this.db,this.spaceBoardDelivery);
+    const spaceDuties=action==="CHECK_IN"
+      ?await projector.list({staffMemberId,centerId:input.centerId,workDate:input.workDate})
+      :current?.assignmentId
+        ?await projector.list({staffMemberId,centerId:input.centerId,workDate:input.workDate,shiftAssignmentId:current.assignmentId})
+        :[];
+    const timekeepingSession=current?{id:current.id,assignmentId:current.assignmentId,status:"OPEN" as const,workDate:current.workDate,checkInAt:current.checkInAt}:null;
+    return {staffMemberId,centerId:input.centerId,workDate:input.workDate,phase:action,timekeepingSession,briefing,acknowledgement,gate,duties:gate.obligations,spaceDuties,checkoutException};
   }
 
   async acknowledgeSelf(context:RequestContext,principal:AccessPrincipal,input:{centerId:CenterId;workDate:string;briefingRef:string;briefingRevision:string}) {

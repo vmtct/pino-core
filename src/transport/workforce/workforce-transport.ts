@@ -30,6 +30,7 @@ import { WorkforceStaffDutyGateService } from "../../modules/workforce/applicati
 import { StaffDutyAcknowledgementObligationSource, LearningStaffDutyObligationSource, WorkforceShiftBriefingSource } from "../../modules/workforce/application/staff-duty-source-adapters";
 import { WorkforceStaffDutyService } from "../../modules/workforce/application/staff-duty-orchestration-service";
 import { StaffDutyLearningProjectionService } from "../../modules/participation/application/staff-duty-learning-projection-service";
+import { DeliveryStaffDutyBoardContextProvider } from "../../modules/delivery/application/staff-duty-board-context-provider";
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
@@ -199,7 +200,7 @@ function staffDutyService(env: Env, access: AccessService) {
   const acknowledgements = new StaffDutyAcknowledgementObligationSource(briefings, repository);
   const gate = new WorkforceStaffDutyGateService([acknowledgements, learning], ["WORKFORCE", "LEARNING"]);
   const managerApproval = { authorize: () => Promise.reject(new DomainError({ code: ErrorCode.AccessPermissionDenied, message: "Fresh manager approval proof is unavailable on this staff transport", category: "forbidden", httpStatus: 403 })) };
-  return new WorkforceStaffDutyService(env.DB, access, briefings, gate, managerApproval);
+  return new WorkforceStaffDutyService(env.DB, access, briefings, gate, managerApproval, undefined, undefined, new DeliveryStaffDutyBoardContextProvider(env.DB));
 }
 function activeStaff(db: D1Database) {
   const provider = new WorkforceStaffMemberAccessProofProvider(db);
