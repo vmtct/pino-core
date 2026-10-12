@@ -93,6 +93,18 @@ BEGIN
         WHERE candidate.eligible=1 AND candidate.status<>'CANCELLED'
       )=1
   );
+  SELECT RAISE(ABORT,'WORKFORCE_STAFF_DUTY_SOURCE_OUTSIDE_ASSIGNMENT_COVERAGE')
+  WHERE EXISTS (
+    SELECT 1 FROM workforce_staff_duty_instances d
+    JOIN workforce_shift_assignments a ON a.id=d.shift_assignment_id
+    JOIN sessions s ON s.id=NEW.session_id
+    WHERE d.id=NEW.duty_instance_id
+      AND a.effective_start_local IS NOT NULL
+      AND (
+        s.scheduled_starts_local<a.effective_start_local
+        OR s.scheduled_ends_local>a.effective_end_local
+      )
+  );
   SELECT RAISE(ABORT,'WORKFORCE_STAFF_DUTY_SOURCE_TARGET_MISMATCH')
   WHERE NOT EXISTS (
     SELECT 1 FROM workforce_staff_duty_instances d

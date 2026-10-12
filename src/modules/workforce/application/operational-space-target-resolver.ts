@@ -17,6 +17,7 @@ export type OperationalSpaceTargetExclusionReason =
   | "WRONG_CENTER"
   | "WRONG_DATE"
   | "OUTSIDE_SHIFT"
+  | "OUTSIDE_ASSIGNMENT_COVERAGE"
   | "MISSING_SPACE"
   | "REPLACEMENT_NOT_ACTIVE"
   | "AMBIGUOUS_REPLACEMENT";
@@ -64,6 +65,8 @@ interface ResponsibilityContextRow {
   work_date: string;
   assignment_status: "ACTIVE" | "CANCELLED";
   shift_template_id: string;
+  effective_start_local: string | null;
+  effective_end_local: string | null;
   start_local_time: string;
   end_local_time: string;
 }
@@ -139,6 +142,7 @@ export class WorkforceOperationalSpaceTargetResolver {
         r.id responsibility_id,r.shift_assignment_id,r.role_type,r.running_class_id,
         r.status responsibility_status,
         a.center_id,a.work_date,a.status assignment_status,a.shift_template_id,
+        a.effective_start_local,a.effective_end_local,
         t.start_local_time,t.end_local_time
       FROM workforce_running_class_responsibilities r
       JOIN workforce_shift_assignments a ON a.id=r.shift_assignment_id
@@ -237,6 +241,11 @@ function exclusionReason(
   const start = session.scheduledStartsLocal.slice(11, 16);
   const end = session.scheduledEndsLocal.slice(11, 16);
   if (start < context.start_local_time || end > context.end_local_time) return "OUTSIDE_SHIFT";
+  if ((context.effective_start_local === null) !== (context.effective_end_local === null)) return "OUTSIDE_ASSIGNMENT_COVERAGE";
+  if (context.effective_start_local && context.effective_end_local
+    && (session.scheduledStartsLocal < context.effective_start_local || session.scheduledEndsLocal > context.effective_end_local)) {
+    return "OUTSIDE_ASSIGNMENT_COVERAGE";
+  }
   if (!session.learningSpaceId) return "MISSING_SPACE";
   return null;
 }

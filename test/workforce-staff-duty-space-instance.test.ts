@@ -8,7 +8,7 @@ import { DeliveryOperationalResponsibilitySessionProvider } from "../src/modules
 import { SessionService } from "../src/modules/delivery/application/session-service";
 import { WorkforceOperationalSpaceTargetResolver } from "../src/modules/workforce/application/operational-space-target-resolver";
 import { StaffDutySpaceInstanceService } from "../src/modules/workforce/application/staff-duty-space-instance-service";
-import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
 const db=env.DB;
 const at="2026-10-11T00:00:00.000Z";
@@ -78,6 +78,41 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
   it("fails closed when persisted DutyInstance context disagrees with its ShiftAssignment",async()=>{
     const f=await setupFixture(false),bad=createCanonicalId<"staff_duty_instance">();
     await expect(db.prepare(`INSERT INTO workforce_staff_duty_instances(id,shift_assignment_id,staff_member_id,center_id,work_date,definition_ref,target_type,target_id,dedupe_scope,created_by_user_id,created_at) VALUES(?,?,?,?,?,'TA_SPACE_SETUP','SPACE',?,'SHIFT_SPACE',?,?)`).bind(bad,f.assignmentId,createCanonicalId<"staff_member">(),f.centerId,workDate,f.spaceA,f.userId,at).run()).rejects.toThrow("WORKFORCE_STAFF_DUTY_SHIFT_CONTEXT_INVALID");
+  });
+
+  it("excludes replacement Sessions outside finalized CUSTOM_RANGE coverage even when inside ShiftTemplate",async()=>{
+    const f=await setupFixture(true),context=createRequestContext("development");
+    const custom=await createCustomCoverageAssignment(f,workDate+"T18:00",workDate+"T20:00");
+    const sessions=new SessionService(db,undefined,()=>new Date("2026-10-11T04:45:00.000Z"));
+    await sessions.cancel(context,f.sessionB,{expectedVersion:1,cancelledByUserId:f.userId,reason:"Move replacement outside finalized coverage"});
+    const replacement=await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceB,localDate:workDate,windowStartsLocal:"20:00",windowEndsLocal:"20:30",replacementForSessionId:f.sessionB,createdByUserId:f.userId});
+    const resolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));
+    const resolution=await resolver.resolve(custom.responsibilityId);
+    expect(resolution.targets).toHaveLength(0);
+    expect(resolution.exclusions).toContainEqual({sessionId:replacement.id,rootSessionId:f.sessionB,reason:"OUTSIDE_ASSIGNMENT_COVERAGE"});
+    const service=new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));
+    await expect(service.materialize(context,{shiftAssignmentId:custom.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId})).resolves.toEqual([]);
+  });
+
+  it("rejects persisted DutyInstance sources outside finalized assignment coverage even if resolver data is stale",async()=>{
+    const f=await setupFixture(true),context=createRequestContext("development");
+    const custom=await createCustomCoverageAssignment(f,workDate+"T18:00",workDate+"T20:00");
+    const sessions=new SessionService(db,undefined,()=>new Date("2026-10-11T04:46:00.000Z"));
+    await sessions.cancel(context,f.sessionB,{expectedVersion:1,cancelledByUserId:f.userId,reason:"Move replacement outside finalized coverage"});
+    const replacement=await sessions.createStandalone(context,{centerId:f.centerId,pathProgramId:f.pathId,learningSpaceId:f.spaceB,localDate:workDate,windowStartsLocal:"20:00",windowEndsLocal:"20:30",replacementForSessionId:f.sessionB,createdByUserId:f.userId});
+    const row=await db.prepare(`SELECT shift_template_id FROM workforce_shift_assignments WHERE id=?`).bind(custom.assignmentId).first<{shift_template_id:string}>();
+    const resolver={
+      resolve:async()=>({
+        responsibilityId:custom.responsibilityId,shiftAssignmentId:custom.assignmentId,runningClassId:f.classB,centerId:f.centerId,workDate,
+        targets:[{responsibilityId:custom.responsibilityId,shiftAssignmentId:custom.assignmentId,shiftTemplateId:parseCanonicalId<"shift_template">(row!.shift_template_id),roleType:"TEACHING_ASSISTANT" as const,runningClassId:f.classB,rootSessionId:f.sessionB,sessionId:replacement.id,replacementForSessionId:f.sessionB,replacementDepth:1,learningSpaceId:f.spaceB,centerId:f.centerId,workDate,scheduledStartsLocal:workDate+"T20:00",scheduledEndsLocal:workDate+"T20:30"}],
+        exclusions:[],
+      }),
+    } as unknown as WorkforceOperationalSpaceTargetResolver;
+    const service=new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));
+    await expect(service.materialize(context,{shiftAssignmentId:custom.assignmentId,definitionRef:"TA_SPACE_SETUP",actorUserId:f.userId}))
+      .rejects.toThrow("WORKFORCE_STAFF_DUTY_SOURCE_OUTSIDE_ASSIGNMENT_COVERAGE");
+    const count=await db.prepare(`SELECT count(*) count FROM workforce_staff_duty_instances WHERE shift_assignment_id=?`).bind(custom.assignmentId).first<{count:number}>();
+    expect(Number(count!.count)).toBe(0);
   });
 
   it("rolls back when replacement lineage becomes ambiguous after resolution but before persistence",async()=>{
@@ -207,6 +242,17 @@ describe("PAP-464 SHIFT_SPACE DutyInstance materialization",()=>{
 });
 
 function createService(){const resolver=new WorkforceOperationalSpaceTargetResolver(db,new DeliveryOperationalResponsibilitySessionProvider(db));return new StaffDutySpaceInstanceService(db,resolver,()=>new Date("2026-10-11T05:00:00.000Z"));}
+
+async function createCustomCoverageAssignment(f:Fixture,effectiveStartLocal:string,effectiveEndLocal:string):Promise<{assignmentId:CanonicalId<"shift_assignment">;responsibilityId:CanonicalId<"running_class_responsibility">}>{
+  const staffId=createCanonicalId<"staff_member">(),assignmentId=createCanonicalId<"shift_assignment">(),responsibilityId=createCanonicalId<"running_class_responsibility">();
+  const row=await db.prepare(`SELECT shift_template_id FROM workforce_shift_assignments WHERE id=?`).bind(f.assignmentId).first<{shift_template_id:string}>();
+  await db.prepare(`INSERT INTO workforce_staff_members(id,display_label,status,created_at,updated_at) VALUES(?,'PAP464 custom coverage','active',?,?)`).bind(staffId,at,at).run();
+  await db.prepare(`INSERT INTO workforce_shift_assignments(id,staff_member_id,center_id,work_date,shift_template_id,time_basis,coverage_mode,effective_start_local,effective_end_local,coverage_source_json,coverage_decided_by_user_id,coverage_decided_at,term_week_id,status,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,cancellation_mutation_id,replaces_assignment_id,created_at,updated_at) VALUES(?,?,?,?,?,'SHIFT_TEMPLATE','CUSTOM_RANGE',?,?,?,?,?,NULL,'ACTIVE',?,?,NULL,NULL,NULL,NULL,NULL,?,?)`)
+    .bind(assignmentId,staffId,f.centerId,workDate,row!.shift_template_id,effectiveStartLocal,effectiveEndLocal,JSON.stringify({sourceType:'MANAGER_CUSTOM',sessionIds:[f.sessionA,f.sessionB],runningClassIds:[f.classA,f.classB]}),f.userId,at,f.userId,at,at,at).run();
+  await db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,'TEACHING_ASSISTANT',?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`)
+    .bind(responsibilityId,assignmentId,f.classB,f.userId,at,at,at).run();
+  return{assignmentId,responsibilityId};
+}
 
 async function setupFixture(secondClassDifferentSpace:boolean):Promise<Fixture>{
   const context=createRequestContext("development"),bootstrap=await ensureFounderBootstrap(db,context,`pap464-${createCanonicalId().slice(-8)}@pino.invalid`),centerId=(await ensureInitialCenter(new D1CenterRepository(db))).id;
