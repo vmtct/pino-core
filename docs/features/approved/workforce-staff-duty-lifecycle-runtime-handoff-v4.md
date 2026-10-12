@@ -95,3 +95,9 @@ DEV stops at truthful `In Review + Sprint In Progress` with exact immutable cand
 ## Independent audit
 
 One fresh PRE-MAIN review must bind the final exact candidate after main-based admission and verify D1 uniqueness, immutable Session Space targeting, contributor provenance, replay/concurrency behavior, module ownership and absence of generic task/source-completion authority. P0/P1 findings require remediation on a new candidate.
+
+## Semantic V3 preservation declaration
+
+PAP-464 remains an internal Core persistence slice and does not introduce a BO/TOS route, permission, or runtime binding. The Semantic V3 derived-risk classifier nevertheless conservatively observes actor-facing `RequestContext` usage, Center-scoped Workforce terminology, this runtime-handoff document, and migration/bootstrap changes. Pre-merge evidence must therefore prove preservation of the existing BO Workforce Planning surface, existing `workforce.plan.view` Center authorization, the existing Core `DB` binding, and empty-state migration bootstrap.
+
+This preservation declaration does not authorize new public behavior or Production mutation. The required Production golden-journey declaration is deferred to governed SHIPPER/PAP-467 acceptance and verifies only that the pre-existing BO Workforce Planning journey remains healthy after release while PAP-464 DutyInstance materialization stays internal-only.
