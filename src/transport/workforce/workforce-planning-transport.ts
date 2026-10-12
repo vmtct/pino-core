@@ -6,6 +6,7 @@ import { StaffPasswordService } from "../../modules/access-control/application/s
 import { CenterService } from "../../modules/center/application/center-service";
 import { D1CenterRepository } from "../../modules/center/infrastructure/d1/center-repository";
 import { DeliveryStaffDutyBoardContextProvider } from "../../modules/delivery/application/staff-duty-board-context-provider";
+import { DeliveryOperationalResponsibilitySessionProvider } from "../../modules/delivery/application/operational-session-context-provider";
 import { OperatingCycleService } from "../../modules/operating-cycle/application/operating-cycle-service";
 import type { Term, TermWeek } from "../../modules/operating-cycle/domain/operating-cycle";
 import { D1OperatingCycleRepository } from "../../modules/operating-cycle/infrastructure/d1/operating-cycle-repository";
@@ -17,6 +18,7 @@ import { WorkforceShiftOperationsService } from "../../modules/workforce/applica
 import { WorkforceOperationalShiftPlanningService } from "../../modules/workforce/application/operational-shift-planning-service";
 import { WorkforceEffectiveWorkWindowService } from "../../modules/workforce/application/effective-work-window-service";
 import { WorkforceDutyPlanningProjectionService } from "../../modules/workforce/application/workforce-duty-planning-projection";
+import { WorkforceOperationalSpaceTargetResolver } from "../../modules/workforce/application/operational-space-target-resolver";
 import { WorkforceWeekControlService } from "../../modules/workforce/application/workforce-week-control-service";
 import type { OperationalRolePlan } from "../../modules/workforce/domain/shift-role-assignment";
 import { WorkforceStaffMemberAccessProofProvider } from "../../modules/workforce/application/staff-member-access-proof-provider";
@@ -128,7 +130,11 @@ async function executePlanningWithPrincipal(
           ...assignment,
           effectiveWork: await new WorkforceEffectiveWorkWindowService(env.DB).resolve(assignment.id),
         }))),
-        new WorkforceDutyPlanningProjectionService(env.DB,new DeliveryStaffDutyBoardContextProvider(env.DB)).project({ centerId, startDate: base.startDate, endDate: base.endDate }),
+        new WorkforceDutyPlanningProjectionService(
+          env.DB,
+          new DeliveryStaffDutyBoardContextProvider(env.DB),
+          new WorkforceOperationalSpaceTargetResolver(env.DB,new DeliveryOperationalResponsibilitySessionProvider(env.DB)),
+        ).project({ centerId, startDate: base.startDate, endDate: base.endDate }),
       ]);
       return {
         status: 200,

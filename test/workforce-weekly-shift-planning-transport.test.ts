@@ -746,6 +746,65 @@ describe("private Workforce weekly planning transport", () => {
     expect(Number(active?.count??0)).toBe(0);
   });
 
+  it("projects standalone and multi-hop replacement lineage for RunningClass responsibilities", async () => {
+    const suffix=createCanonicalId().slice(-8);
+    const at="2026-10-05T00:00:00.000Z";
+    const workDate="2026-10-08";
+    const pathId=createCanonicalId<"path_program">();
+    const spaceA=createCanonicalId<"learning_space">();
+    const spaceB=createCanonicalId<"learning_space">();
+    const runningClassId=createCanonicalId<"running_class">();
+    const rootSessionId=createCanonicalId<"session">();
+    const staffId=await insertStaff(`Replacement Staff ${suffix}`,"active");
+    await db.batch([
+      db.prepare(`INSERT INTO path_programs(id,code,display_name,status,created_at,updated_at,version) VALUES(?,?,?,'ACTIVE',?,?,1)`).bind(pathId,`repl-${suffix}`,`Replacement Path ${suffix}`,at,at),
+      db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?, ?,6,8,'ACTIVE',1,?,?)`).bind(spaceA,centerId,`repl-a-${suffix}`,`Replacement A ${suffix}`,at,at),
+      db.prepare(`INSERT INTO learning_spaces(id,center_id,code,display_name,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?, ?,6,8,'ACTIVE',1,?,?)`).bind(spaceB,centerId,`repl-b-${suffix}`,`Replacement B ${suffix}`,at,at),
+      db.prepare(`INSERT INTO running_classes(id,center_id,path_program_id,learning_space_id,operational_name,weekday_iso,window_starts_local,window_ends_local,delivery_topology,default_participation_minutes,optimal_concurrent_capacity,hard_concurrent_capacity,status,version,created_at,updated_at) VALUES(?,?,?,?,?,4,'18:00','19:30','FIXED_COHORT',90,6,8,'ACTIVE',1,?,?)`).bind(runningClassId,centerId,pathId,spaceA,`Replacement Class ${suffix}`,at,at),
+      db.prepare(`INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,? ,?,'Asia/Ho_Chi_Minh','FIXED_COHORT',1,'PAP466_REPLACEMENT_TEST_V1','[]',6,8,6,8,'SCHEDULED',1,?,?,?)`)
+        .bind(rootSessionId,centerId,pathId,spaceA,runningClassId,workDate,`${workDate}T18:00`,`${workDate}T19:30`,`${workDate}T11:00:00.000Z`,`${workDate}T12:30:00.000Z`,principal.userId,at,at),
+    ]);
+
+    const planned=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"operational-assignment",idempotencyKey:`pap466-replacement-${suffix}`,
+      body:{staffMemberId:staffId,centerId,workDate,shiftTemplateId:templateId,termWeekId,roles:[{roleType:"TEACHER",runningClassId}]},
+    },principal);
+    expect(planned.status).toBe(201);
+    const plannedData=(planned.body as {data:{assignment:{id:CanonicalId<"shift_assignment">};runningClassResponsibilities:Array<{id:CanonicalId<"running_class_responsibility">}>}}).data;
+    const responsibilityId=plannedData.runningClassResponsibilities[0]!.id;
+
+    const sessions=new SessionService(db,undefined,()=>new Date("2026-10-08T10:00:00.000Z"));
+    await sessions.cancel(createRequestContext("development"),rootSessionId,{expectedVersion:1,cancelledByUserId:principal.userId,reason:"PAP-466 single-hop replacement proof"});
+    const replacementA=await sessions.createStandalone(createRequestContext("development"),{
+      centerId,pathProgramId:pathId,learningSpaceId:spaceA,localDate:workDate,windowStartsLocal:"18:15",windowEndsLocal:"19:15",replacementForSessionId:rootSessionId,createdByUserId:principal.userId,
+    });
+
+    const projectResponsibility=async()=>{
+      const weekly=await executeWorkforcePlanningAsPrincipal(env,{method:"GET",path:"weekly",body:{centerId,termWeekId}},principal);
+      expect(weekly.status).toBe(200);
+      return (weekly.body as {data:{dutyPlanning:{responsibilities:Array<{id:string;sessions:Array<{id:string;rootSessionId:string;learningSpaceId:string;learningSpaceDisplayName:string}>}>}}}).data.dutyPlanning.responsibilities.find((item)=>item.id===responsibilityId);
+    };
+
+    expect((await projectResponsibility())?.sessions).toEqual([expect.objectContaining({
+      id:replacementA.id,rootSessionId,learningSpaceId:spaceA,learningSpaceDisplayName:`Replacement A ${suffix}`,
+    })]);
+
+    await sessions.cancel(createRequestContext("development"),replacementA.id,{expectedVersion:1,cancelledByUserId:principal.userId,reason:"PAP-466 multi-hop replacement proof"});
+    const replacementB=await new SessionService(db,undefined,()=>new Date("2026-10-08T10:01:00.000Z")).createStandalone(createRequestContext("development"),{
+      centerId,pathProgramId:pathId,learningSpaceId:spaceB,localDate:workDate,windowStartsLocal:"18:30",windowEndsLocal:"20:00",replacementForSessionId:replacementA.id,createdByUserId:principal.userId,
+    });
+
+    expect((await projectResponsibility())?.sessions).toEqual([expect.objectContaining({
+      id:replacementB.id,rootSessionId,learningSpaceId:spaceB,learningSpaceDisplayName:`Replacement B ${suffix}`,
+    })]);
+
+    const cancelled=await executeWorkforcePlanningAsPrincipal(env,{
+      method:"POST",path:"assignment/cancel",idempotencyKey:`pap466-replacement-cleanup-${suffix}`,
+      body:{assignmentId:plannedData.assignment.id,reason:"PAP-466 replacement fixture cleanup"},
+    },principal);
+    expect(cancelled.status).toBe(200);
+  });
+
   it("fails atomically when Learning Owner version is stale", async () => {
     const before = await db.prepare(`SELECT count(*) count FROM workforce_shift_assignments WHERE staff_member_id=? AND work_date='2026-10-06' AND status='ACTIVE'`)
       .bind(availableStaffId).first<{ count:number }>();

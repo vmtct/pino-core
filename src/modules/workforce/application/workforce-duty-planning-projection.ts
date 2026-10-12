@@ -5,13 +5,14 @@ import type { CenterId } from "../../center/domain/center";
 import type {
   StaffDutyBoardDeliveryContext,
   StaffDutyBoardDeliveryContextProvider,
-  StaffDutyBoardSessionSnapshot,
 } from "../../delivery/application/staff-duty-board-context-provider";
 import type { SessionId } from "../../delivery/domain/session";
 import type { RunningClassId } from "../../delivery/domain/topology";
+import type { WorkforceOperationalSpaceTargetResolver } from "./operational-space-target-resolver";
 
 export interface WorkforceDutyPlanningResponsibilitySession {
   id: CanonicalId<"session">;
+  rootSessionId: CanonicalId<"session">;
   learningSpaceId: CanonicalId<"learning_space">;
   learningSpaceDisplayName: string;
   scheduledStartsLocal: string;
@@ -99,6 +100,7 @@ export class WorkforceDutyPlanningProjectionService {
   constructor(
     private readonly db:D1Database,
     private readonly delivery:StaffDutyBoardDeliveryContextProvider,
+    private readonly operationalSpaces:WorkforceOperationalSpaceTargetResolver,
   ) {}
 
   async project(input:{centerId:CenterId;startDate:string;endDate:string}):Promise<WorkforceDutyPlanningProjection>{
@@ -151,6 +153,11 @@ export class WorkforceDutyPlanningProjectionService {
       sessionId:row.session_id?parseCanonicalId<"session">(row.session_id) as SessionId:null,
     }));
     const legacySessionIds=legacyTeacherRows.results.map((row)=>parseCanonicalId<"session">(row.session_id) as SessionId);
+    const operationalResolutions=await Promise.all(normalizedResponsibilities.map(({row})=>
+      this.operationalSpaces.resolve(parseCanonicalId<"running_class_responsibility">(row.responsibility_id)),
+    ));
+    const operationalByResponsibility=new Map(operationalResolutions.map((resolution)=>[resolution.responsibilityId,resolution]));
+    const operationalTargets=operationalResolutions.flatMap((resolution)=>resolution.targets);
 
     const [windowContext,explicitContext]=await Promise.all([
       this.delivery.resolvePlanningWindow({
@@ -160,10 +167,14 @@ export class WorkforceDutyPlanningProjectionService {
         endDate:input.endDate,
       }),
       this.delivery.resolve({
-        learningSpaceIds:normalizedDuties.map(({learningSpaceId})=>learningSpaceId),
+        learningSpaceIds:[
+          ...normalizedDuties.map(({learningSpaceId})=>learningSpaceId),
+          ...operationalTargets.map((target)=>target.learningSpaceId),
+        ],
         runningClassIds:normalizedDuties.flatMap(({runningClassId})=>runningClassId?[runningClassId]:[]),
         sessionIds:[
           ...normalizedDuties.flatMap(({sessionId,rootSessionId})=>[...(sessionId?[sessionId]:[]),...(rootSessionId?[rootSessionId]:[])]),
+          ...operationalTargets.map((target)=>target.sessionId),
           ...legacySessionIds,
         ],
       }),
@@ -176,21 +187,22 @@ export class WorkforceDutyPlanningProjectionService {
     const responsibilities:WorkforceDutyPlanningResponsibility[]=normalizedResponsibilities.map(({row,runningClassId})=>{
       const runningClass=runningClasses.get(runningClassId);
       if(!runningClass) invalidProjection("RunningClass Delivery context is unavailable");
-      const eligible=context.sessions
-        .filter((session)=>responsibilitySessionEligible(session,row,runningClassId))
-        .map((session)=>{
-          const learningSpace=session.learningSpaceId?spaces.get(session.learningSpaceId):null;
-          if(!session.learningSpaceId) return null;
+      const responsibilityId=parseCanonicalId<"running_class_responsibility">(row.responsibility_id);
+      const resolution=operationalByResponsibility.get(responsibilityId);
+      if(!resolution||resolution.runningClassId!==runningClassId) invalidProjection("Operational responsibility lineage is unavailable");
+      const eligible=resolution.targets
+        .map((target)=>{
+          const learningSpace=spaces.get(target.learningSpaceId);
           if(!learningSpace) invalidProjection("Responsibility Session Space context is unavailable");
           return {
-            id:session.id,
-            learningSpaceId:session.learningSpaceId,
+            id:target.sessionId,
+            rootSessionId:target.rootSessionId,
+            learningSpaceId:target.learningSpaceId,
             learningSpaceDisplayName:learningSpace.displayName,
-            scheduledStartsLocal:session.scheduledStartsLocal,
-            scheduledEndsLocal:session.scheduledEndsLocal,
+            scheduledStartsLocal:target.scheduledStartsLocal,
+            scheduledEndsLocal:target.scheduledEndsLocal,
           };
         })
-        .filter((session):session is WorkforceDutyPlanningResponsibilitySession=>session!==null)
         .sort((a,b)=>`${a.scheduledStartsLocal}:${a.id}`.localeCompare(`${b.scheduledStartsLocal}:${b.id}`));
       return {
         id:parseCanonicalId<"running_class_responsibility">(row.responsibility_id),
@@ -270,14 +282,6 @@ export class WorkforceDutyPlanningProjectionService {
   }
 }
 
-function responsibilitySessionEligible(session:StaffDutyBoardSessionSnapshot,row:ResponsibilityRow,runningClassId:RunningClassId):boolean{
-  return session.runningClassId===runningClassId
-    &&session.localDate===row.work_date
-    &&session.status!=="CANCELLED"
-    &&localTime(session.scheduledStartsLocal)>=row.start_local_time
-    &&localTime(session.scheduledEndsLocal)<=row.end_local_time;
-}
-function localTime(value:string):string{return value.slice(11,16);}
 function mergeContexts(...contexts:StaffDutyBoardDeliveryContext[]):StaffDutyBoardDeliveryContext{
   return{
     learningSpaces:mergeById(contexts.flatMap((context)=>context.learningSpaces)),
