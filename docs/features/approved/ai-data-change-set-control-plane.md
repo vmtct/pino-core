@@ -14,6 +14,12 @@ surfaces: pino-core, pino-team-os
 
 # AI Data Change-Set Control Plane
 
+
+### V2 reconciliation and domain-invariant hardening
+
+- Every AI destination write carries an exact apply-attempt provenance marker. Reconciliation may infer `APPLIED` only when exact target state **and** exact current attempt provenance are both present. Any independent mutation clears prior AI provenance, including an identical-state rewrite.
+- Registered AI capabilities reuse destination-domain preconditions. In particular, `operating_term.create` is gated by the canonical active-Center invariant; AI may not create Terms under inactive Centers.
+
 ## Scope classification
 PLT-AI-DATA is a PLATFORM FOUNDATION for AI-originated proposed data mutations. It does not take semantic ownership from destination domains.
 
@@ -112,3 +118,17 @@ Initial v1 adapters are Terms and TermWeeks. Additional resources are separate b
 - docs/feature-governance.md
 - docs/features/approved/tos-access-control.md
 - docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v1.md
+
+## V2 Founder AI Mutation Substrate amendment — 2026-10-12
+PAP-487 authorizes a bounded evolution of the approved foundation while preserving all v1 stored Change Sets and authority separation.
+
+- The v1 create-only rules above remain authoritative for historical v1 proposals; V2 does not reinterpret old plans.
+- AI may acquire a bounded current snapshot of registered logical resources plus capability descriptors. Snapshot access is read-only and is not a database browser.
+- A Change Set may bind a deterministic snapshot state hash/scope, exact capability versions, and immutable canonical snapshot evidence. Submission and Founder apply fail closed when that bound truth is stale; every operation in a snapshot-bound V2 plan must be covered by the selected direct/parent scope, and the apply batch atomically fences all destination writes on the persisted snapshot evidence.
+- The logical-resource registry becomes an explicit capability registry. Every non-create operation requires a code-owned, versioned, domain-specific adapter and validator; arbitrary table names/SQL remain forbidden.
+- V2 proof adds only `operating_term_week.update` beyond the existing create capabilities. It reuses Operating Cycle `expectedUpdatedAt`, date/rhythm and conflict semantics and supports reverse-update cleanup for disposable E2E data.
+- Sanctioned proposal creation is available through the internal AI binding and a Founder-authenticated facade. Neither path can self-approve; exact-plan Founder approval remains a separate privileged action.
+- The AI Data Inbox remains presentation/review only. Core retains Change Set lifecycle, freshness checks, deterministic execution, receipts and reconciliation.
+- DELETE, DDL, unrestricted UPDATE, generic CRUD, raw DB credentials and autonomous AI approval remain non-goals.
+
+V2 implementation authority: `docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v2.md`.
