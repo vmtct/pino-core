@@ -145,11 +145,7 @@
     },
     {
       "id": "schema",
-<<<<<<< HEAD
       "epoch": 58,
-=======
-      "epoch": 54,
->>>>>>> 35172fc4 (fix(ai-data): bind apply attempts to exact provenance)
       "domains": [
         "PLATFORM",
         "TOPPI",
