@@ -57,6 +57,8 @@ Before adding canonical state, a server workflow, or a hard constraint, ask two 
 1. Does real-world correctness require this constraint at the protected write boundary?
 2. If Core does not enforce it, can a surface-local UI Contract still guide the human safely without corrupting effects, resources, rights, security, or material history?
 
+For editable `PRIMITIVE` data, the default is permissive persistence: APIs and storage accept any structurally safe partial state. Ordinary form completeness and interaction sequencing belong in the UI Contract and must not become backend persistence preconditions unless demonstrated system physics requires them. Keep identity, authorization, referential integrity, concurrency/idempotency, resource/right/effect safety, and material-history protections strict at their responsible boundaries.
+
 Use the following labels only as architecture-review vocabulary:
 
 - `PRIMITIVE` — editable canonical input or planning data;

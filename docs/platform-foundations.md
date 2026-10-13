@@ -31,6 +31,8 @@ Before hardening a constraint, ask:
 1. Does real-world correctness require the constraint at the protected write boundary?
 2. Without that Core constraint, can a surface-local UI Contract guide the human safely without corrupting effects, resources, rights, security, or material history?
 
+For editable `PRIMITIVE` data, Core APIs and persistence should accept structurally safe partial states by default. Form completeness and interaction sequencing stay in the owning UI Contract; they become backend preconditions only when a documented system-physics invariant requires it. This does not relax identity, authorization, referential integrity, concurrency/idempotency, resource/right/effect, security, or material-history protections.
+
 `PRIMITIVE / FACT / DERIVED / BRIDGE / PLATFORM` is review vocabulary only. It must not become a database discriminator, universal API contract, readiness framework, or workflow engine.
 
 ## F1. Domain Authority and Canonical Identity
