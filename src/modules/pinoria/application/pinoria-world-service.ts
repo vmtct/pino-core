@@ -23,9 +23,9 @@ type CharacterRow = { characterId:string|null; configJson:string|null };
 type WardVariantRow = { slot:string; variantId:string; renderMode:"LAYER"|"STANDALONE"|"WEBM"; assetKey:string|null; posterAssetKey:string|null; renderMetadataJson:string };
 
 export interface CreateWorldInput { key:string; displayName:string; descriptionText?:string; worldType:PinoriaWorldType; thumbnailAssetKey?:string|null; metadata?:Record<string,unknown>; }
-export interface UpdateWorldInput { expectedVersion:number; displayName:string; descriptionText:string; worldType:PinoriaWorldType; thumbnailAssetKey:string|null; metadata:Record<string,unknown>; status:PinoriaWorldStatus; }
-export interface CreateSceneInput { expectedWorldVersion:number; key:string; displayName:string; descriptionText?:string; sortOrder?:number|undefined; canvasWidth:number; canvasHeight:number; baseAssetKey:string; metadata?:Record<string,unknown>; character?:{ positionX?:number|undefined; positionY?:number|undefined; scale?:number|undefined; zIndex?:number|undefined }|undefined; }
-export interface UpdateSceneInput { expectedVersion:number; displayName:string; descriptionText:string; sortOrder:number; status:"ACTIVE"|"DISABLED"; canvasWidth:number; canvasHeight:number; baseAssetKey:string; metadata:Record<string,unknown>; }
+export interface UpdateWorldInput { expectedVersion:number; displayName?:string|undefined; descriptionText?:string|undefined; worldType?:PinoriaWorldType|undefined; thumbnailAssetKey?:string|null|undefined; metadata?:Record<string,unknown>|undefined; status?:PinoriaWorldStatus|undefined; }
+export interface CreateSceneInput { expectedWorldVersion:number; key:string; displayName?:string|undefined; descriptionText?:string; sortOrder?:number|undefined; canvasWidth:number; canvasHeight:number; baseAssetKey:string; metadata?:Record<string,unknown>; character?:{ positionX?:number|undefined; positionY?:number|undefined; scale?:number|undefined; zIndex?:number|undefined }|undefined; }
+export interface UpdateSceneInput { expectedVersion:number; displayName?:string|undefined; descriptionText?:string|undefined; sortOrder?:number|undefined; status?:"ACTIVE"|"DISABLED"|undefined; canvasWidth?:number|undefined; canvasHeight?:number|undefined; baseAssetKey?:string|undefined; metadata?:Record<string,unknown>|undefined; }
 export interface CreateLayerInput { expectedSceneVersion:number; key:string; displayName:string; mediaType:PinoriaWorldMediaType; assetKey:string; posterAssetKey?:string|null|undefined; positionX?:number|undefined; positionY?:number|undefined; scale?:number|undefined; zIndex?:number|undefined; enabled?:boolean|undefined; metadata?:Record<string,unknown>|undefined; }
 export interface UpdateLayerInput { expectedVersion:number; displayName?:string|undefined; mediaType?:PinoriaWorldMediaType|undefined; assetKey?:string|undefined; posterAssetKey?:string|null|undefined; positionX:number; positionY:number; scale:number; zIndex:number; enabled?:boolean|undefined; metadata?:Record<string,unknown>|undefined; }
 
@@ -38,17 +38,19 @@ export class PinoriaWorldService {
   }
 
   async createWorld(context:RequestContext, actorUserId:CanonicalId<"access_user">, input:CreateWorldInput) {
-    validateKey(input.key); validateName(input.displayName); validateWorldType(input.worldType); validateAsset(input.thumbnailAssetKey??null); json(input.metadata??{});
+    validateKey(input.key); validateDefinitionName(input.displayName); validateWorldType(input.worldType); validateAsset(input.thumbnailAssetKey??null); json(input.metadata??{});
     const id=createCanonicalId<"pinoria_world">(),at=this.clock().toISOString();
     await this.commit(context,"PINORIA_WORLD_CREATED","pinoria_world",id,[this.db.prepare(`INSERT INTO pinoria_worlds(id,world_key,display_name,description_text,world_type,thumbnail_asset_key,metadata_json,status,created_by_user_id,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,'DRAFT',?,?,?,1)`).bind(id,input.key,input.displayName.trim(),(input.descriptionText??"").trim(),input.worldType,input.thumbnailAssetKey??null,JSON.stringify(input.metadata??{}),actorUserId,at,at)],{key:input.key,worldType:input.worldType},at);
     return this.world(id);
   }
 
   async updateWorld(context:RequestContext,id:CanonicalId<"pinoria_world">,input:UpdateWorldInput) {
-    positiveVersion(input.expectedVersion);validateName(input.displayName);validateWorldType(input.worldType);validateStatus(input.status);validateAsset(input.thumbnailAssetKey);json(input.metadata);
-    const current=await this.requireWorld(id);if(current.version!==input.expectedVersion)stale();const transitionAllowed=current.status===input.status||(current.status==="DRAFT"&&input.status==="ACTIVE")||(current.status==="ACTIVE"&&input.status==="ARCHIVED");if(!transitionAllowed)conflict("World status transition is invalid");
+    positiveVersion(input.expectedVersion);
+    const current=await this.requireWorld(id);if(current.version!==input.expectedVersion)stale();
+    if(input.displayName!==undefined)validateDefinitionName(input.displayName);if(input.worldType!==undefined)validateWorldType(input.worldType);if(input.status!==undefined)validateStatus(input.status);if(input.thumbnailAssetKey!==undefined)validateAsset(input.thumbnailAssetKey);if(input.metadata!==undefined)json(input.metadata);
+    const displayName=input.displayName===undefined?current.displayName:input.displayName.trim(),descriptionText=input.descriptionText===undefined?current.descriptionText:input.descriptionText.trim(),worldType=input.worldType??current.worldType,thumbnailAssetKey=input.thumbnailAssetKey===undefined?current.thumbnailAssetKey:input.thumbnailAssetKey,metadata=input.metadata??parse(current.metadataJson),status=input.status??current.status;
     const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">();
-    await this.versioned(context,"PINORIA_WORLD_UPDATED","pinoria_world",id,input.expectedVersion,this.db.prepare(`UPDATE pinoria_worlds SET display_name=?,description_text=?,world_type=?,thumbnail_asset_key=?,metadata_json=?,status=?,updated_at=?,last_write_token=?,version=version+1 WHERE id=? AND version=?`).bind(input.displayName.trim(),input.descriptionText.trim(),input.worldType,input.thumbnailAssetKey,JSON.stringify(input.metadata),input.status,at,writeToken,id,input.expectedVersion),{status:input.status},at,writeToken);
+    await this.versioned(context,"PINORIA_WORLD_UPDATED","pinoria_world",id,input.expectedVersion,this.db.prepare(`UPDATE pinoria_worlds SET display_name=?,description_text=?,world_type=?,thumbnail_asset_key=?,metadata_json=?,status=?,updated_at=?,last_write_token=?,version=version+1 WHERE id=? AND version=?`).bind(displayName,descriptionText,worldType,thumbnailAssetKey,JSON.stringify(metadata),status,at,writeToken,id,input.expectedVersion),{status},at,writeToken);
     return this.world(id);
   }
 
@@ -63,13 +65,13 @@ export class PinoriaWorldService {
   }
 
   async createScene(context:RequestContext,worldId:CanonicalId<"pinoria_world">,input:CreateSceneInput) {
-    positiveVersion(input.expectedWorldVersion);validateKey(input.key);validateName(input.displayName);validateSceneBaseAsset(input.baseAssetKey);canvas(input.canvasWidth,input.canvasHeight);json(input.metadata??{});
-    const world=await this.requireWorld(worldId);if(world.status==="ARCHIVED")conflict("Archived World cannot be edited");if(world.version!==input.expectedWorldVersion)stale();
+    positiveVersion(input.expectedWorldVersion);validateKey(input.key);validateDefinitionName(input.displayName??"");validateSceneBaseAsset(input.baseAssetKey);canvas(input.canvasWidth,input.canvasHeight);json(input.metadata??{});
+    const world=await this.requireWorld(worldId);if(world.version!==input.expectedWorldVersion)stale();
     const at=this.clock().toISOString(),id=createCanonicalId<"pinoria_world_scene">(),characterId=id,writeToken=createCanonicalId<"pinoria_world_write_token">();
     const sortOrder=input.sortOrder??Number((await this.db.prepare(`SELECT COALESCE(MAX(sort_order),-1)+1 next FROM pinoria_world_scenes WHERE world_id=?`).bind(worldId).first<{next:number}>())?.next??0);
     const character=input.character??{};
     await this.commit(context,"PINORIA_WORLD_SCENE_CREATED","pinoria_world_scene",id,[
-      this.db.prepare(`INSERT INTO pinoria_world_scenes(id,world_id,character_layer_id,scene_key,display_name,description_text,sort_order,status,canvas_width,canvas_height,base_asset_key,metadata_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,'ACTIVE',?,?,?,?,?,?,1)`).bind(id,worldId,characterId,input.key,input.displayName.trim(),(input.descriptionText??"").trim(),sortOrder,input.canvasWidth,input.canvasHeight,input.baseAssetKey,JSON.stringify(input.metadata??{}),at,at),
+      this.db.prepare(`INSERT INTO pinoria_world_scenes(id,world_id,character_layer_id,scene_key,display_name,description_text,sort_order,status,canvas_width,canvas_height,base_asset_key,metadata_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,'ACTIVE',?,?,?,?,?,?,1)`).bind(id,worldId,characterId,input.key,(input.displayName??"").trim(),(input.descriptionText??"").trim(),sortOrder,input.canvasWidth,input.canvasHeight,input.baseAssetKey,JSON.stringify(input.metadata??{}),at,at),
       this.db.prepare(`INSERT INTO pinoria_world_scene_layers(id,scene_id,layer_key,display_name,layer_kind,media_type,asset_key,poster_asset_key,position_x,position_y,scale,z_index,anchor,enabled,metadata_json,created_at,updated_at,version) VALUES(?,?,'character','Character','CHARACTER',NULL,NULL,NULL,?,?,?,?,'BOTTOM_CENTER',1,'{}',?,?,1)`).bind(characterId,id,character.positionX??0,character.positionY??15,character.scale??1,character.zIndex??30,at,at),
       this.db.prepare(`UPDATE pinoria_worlds SET updated_at=?,last_write_token=?,version=version+1 WHERE id=? AND version=?`).bind(at,writeToken,worldId,input.expectedWorldVersion),
       ...this.casGuard("WORLD",worldId,input.expectedWorldVersion+1,writeToken),
@@ -78,9 +80,13 @@ export class PinoriaWorldService {
   }
 
   async updateScene(context:RequestContext,id:CanonicalId<"pinoria_world_scene">,input:UpdateSceneInput) {
-    positiveVersion(input.expectedVersion);validateName(input.displayName);validateSceneBaseAsset(input.baseAssetKey);canvas(input.canvasWidth,input.canvasHeight);json(input.metadata);
-    const current=await this.requireScene(id);if(current.version!==input.expectedVersion)stale();const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">();
-    await this.versioned(context,"PINORIA_WORLD_SCENE_UPDATED","pinoria_world_scene",id,input.expectedVersion,this.db.prepare(`UPDATE pinoria_world_scenes SET display_name=?,description_text=?,sort_order=?,status=?,canvas_width=?,canvas_height=?,base_asset_key=?,metadata_json=?,updated_at=?,last_write_token=?,version=version+1 WHERE id=? AND version=?`).bind(input.displayName.trim(),input.descriptionText.trim(),input.sortOrder,input.status,input.canvasWidth,input.canvasHeight,input.baseAssetKey,JSON.stringify(input.metadata),at,writeToken,id,input.expectedVersion),{status:input.status,sortOrder:input.sortOrder},at,writeToken);
+    positiveVersion(input.expectedVersion);
+    const current=await this.requireScene(id);if(current.version!==input.expectedVersion)stale();
+    if(input.displayName!==undefined)validateDefinitionName(input.displayName);if(input.baseAssetKey!==undefined)validateSceneBaseAsset(input.baseAssetKey);if(input.metadata!==undefined)json(input.metadata);
+    const canvasWidth=input.canvasWidth??current.canvasWidth,canvasHeight=input.canvasHeight??current.canvasHeight;canvas(canvasWidth,canvasHeight);
+    const displayName=input.displayName===undefined?current.displayName:input.displayName.trim(),descriptionText=input.descriptionText===undefined?current.descriptionText:input.descriptionText.trim(),sortOrder=input.sortOrder??current.sortOrder,status=input.status??current.status,baseAssetKey=input.baseAssetKey??current.baseAssetKey,metadata=input.metadata??parse(current.metadataJson);
+    const at=this.clock().toISOString(),writeToken=createCanonicalId<"pinoria_world_write_token">();
+    await this.versioned(context,"PINORIA_WORLD_SCENE_UPDATED","pinoria_world_scene",id,input.expectedVersion,this.db.prepare(`UPDATE pinoria_world_scenes SET display_name=?,description_text=?,sort_order=?,status=?,canvas_width=?,canvas_height=?,base_asset_key=?,metadata_json=?,updated_at=?,last_write_token=?,version=version+1 WHERE id=? AND version=?`).bind(displayName,descriptionText,sortOrder,status,canvasWidth,canvasHeight,baseAssetKey,JSON.stringify(metadata),at,writeToken,id,input.expectedVersion),{status,sortOrder},at,writeToken);
     return this.scene(id);
   }
 
@@ -227,6 +233,7 @@ function projectLayer(layer:LayerRow){return{id:parseCanonicalId<"pinoria_world_
 function parse(value:string):Record<string,unknown>{try{const parsed=JSON.parse(value) as unknown;if(parsed&&typeof parsed==="object"&&!Array.isArray(parsed))return parsed as Record<string,unknown>;}catch{return{};}return{};}
 function json(value:Record<string,unknown>){try{JSON.stringify(value);}catch{invalid("Metadata must be JSON serializable");}}
 function validateKey(value:string){if(!value||value!==value.trim()||value!==value.toLowerCase()||value.length>100||!/^[a-z0-9][a-z0-9._-]*$/.test(value))invalid("Key is invalid");}
+function validateDefinitionName(value:string){if(value.trim().length>140)invalid("Display name is invalid");}
 function validateName(value:string){if(!value?.trim()||value.trim().length>140)invalid("Display name is invalid");}
 function validateLabel(value:string){if(!value.trim()||value.trim().length>180)invalid("WorldInstance label is invalid");}
 function validateWorldType(value:string){if(!["CORE","SUMMER","SPECIAL","OTHER"].includes(value))invalid("World type is invalid");}

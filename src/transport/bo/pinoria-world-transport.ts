@@ -35,7 +35,7 @@ export async function dispatchPinoriaWorldTransport(env:Env,context:RequestConte
   if(path==="pinoria/worlds"&&method==="GET"){await authorize(access,principal,"pinoria.world.view");return ok(await service.catalog());}
   if(path==="pinoria/worlds"&&method==="POST"){
     await authorize(access,principal,"pinoria.world.manage");
-    return created(await service.createWorld(context,principal.userId,{key:string(body.key),displayName:string(body.displayName),descriptionText:optionalText(body.descriptionText)??"",worldType:worldType(body.worldType),thumbnailAssetKey:nullable(body.thumbnailAssetKey),metadata:optionalObject(body.metadata)??{}}));
+    return created(await service.createWorld(context,principal.userId,{key:string(body.key),displayName:optionalText(body.displayName)??"",descriptionText:optionalText(body.descriptionText)??"",worldType:worldType(body.worldType),thumbnailAssetKey:nullable(body.thumbnailAssetKey),metadata:optionalObject(body.metadata)??{}}));
   }
   if(path==="pinoria/worlds/learners"&&method==="GET"){await authorize(access,principal,"pinoria.world.instance.view");return ok(await service.learners());}
   const learner=/^pinoria\/worlds\/learners\/([0-9a-f-]{36})$/.exec(path);
@@ -51,7 +51,7 @@ export async function dispatchPinoriaWorldTransport(env:Env,context:RequestConte
   const world=/^pinoria\/worlds\/([0-9a-f-]{36})$/.exec(path);
   if(world&&method==="PATCH"){
     await authorize(access,principal,"pinoria.world.manage");
-    return ok(await service.updateWorld(context,id<"pinoria_world">(world[1]),{expectedVersion:positive(body.expectedVersion),displayName:string(body.displayName),descriptionText:text(body.descriptionText),worldType:worldType(body.worldType),thumbnailAssetKey:nullable(body.thumbnailAssetKey),metadata:optionalObject(body.metadata)??{},status:worldStatus(body.status)}));
+    return ok(await service.updateWorld(context,id<"pinoria_world">(world[1]),{expectedVersion:positive(body.expectedVersion),displayName:body.displayName===undefined?undefined:text(body.displayName),descriptionText:body.descriptionText===undefined?undefined:text(body.descriptionText),worldType:body.worldType===undefined?undefined:worldType(body.worldType),thumbnailAssetKey:body.thumbnailAssetKey===undefined?undefined:nullable(body.thumbnailAssetKey),metadata:optionalObject(body.metadata),status:body.status===undefined?undefined:worldStatus(body.status)}));
   }
   if(world&&method==="DELETE"){
     await authorize(access,principal,"pinoria.world.delete");
@@ -61,13 +61,13 @@ export async function dispatchPinoriaWorldTransport(env:Env,context:RequestConte
   if(createScene&&method==="POST"){
     await authorize(access,principal,"pinoria.world.manage");
     const character=body.character===undefined?undefined:objectBody(body.character),baseAssetKey=string(body.baseAssetKey);await requireWorldMediaReference(env.MEDIA,baseAssetKey,"PNG");
-    return created(await service.createScene(context,id<"pinoria_world">(createScene[1]),{expectedWorldVersion:positive(body.expectedWorldVersion),key:string(body.key),displayName:string(body.displayName),descriptionText:optionalText(body.descriptionText)??"",sortOrder:optionalNonNegative(body.sortOrder),canvasWidth:integer(body.canvasWidth),canvasHeight:integer(body.canvasHeight),baseAssetKey,metadata:optionalObject(body.metadata)??{},character:character?{positionX:optionalNumber(character.positionX),positionY:optionalNumber(character.positionY),scale:optionalNumber(character.scale),zIndex:optionalInteger(character.zIndex)}:undefined}));
+    return created(await service.createScene(context,id<"pinoria_world">(createScene[1]),{expectedWorldVersion:positive(body.expectedWorldVersion),key:string(body.key),displayName:optionalText(body.displayName)??"",descriptionText:optionalText(body.descriptionText)??"",sortOrder:optionalNonNegative(body.sortOrder),canvasWidth:integer(body.canvasWidth),canvasHeight:integer(body.canvasHeight),baseAssetKey,metadata:optionalObject(body.metadata)??{},character:character?{positionX:optionalNumber(character.positionX),positionY:optionalNumber(character.positionY),scale:optionalNumber(character.scale),zIndex:optionalInteger(character.zIndex)}:undefined}));
   }
   const scene=/^pinoria\/worlds\/scenes\/([0-9a-f-]{36})$/.exec(path);
   if(scene&&method==="PATCH"){
     await authorize(access,principal,"pinoria.world.manage");
-    const baseAssetKey=string(body.baseAssetKey);await requireWorldMediaReference(env.MEDIA,baseAssetKey,"PNG");
-    return ok(await service.updateScene(context,id<"pinoria_world_scene">(scene[1]),{expectedVersion:positive(body.expectedVersion),displayName:string(body.displayName),descriptionText:text(body.descriptionText),sortOrder:nonNegative(body.sortOrder),status:sceneStatus(body.status),canvasWidth:integer(body.canvasWidth),canvasHeight:integer(body.canvasHeight),baseAssetKey,metadata:optionalObject(body.metadata)??{}}));
+    const baseAssetKey=body.baseAssetKey===undefined?undefined:string(body.baseAssetKey);if(baseAssetKey)await requireWorldMediaReference(env.MEDIA,baseAssetKey,"PNG");
+    return ok(await service.updateScene(context,id<"pinoria_world_scene">(scene[1]),{expectedVersion:positive(body.expectedVersion),displayName:body.displayName===undefined?undefined:text(body.displayName),descriptionText:body.descriptionText===undefined?undefined:text(body.descriptionText),sortOrder:body.sortOrder===undefined?undefined:nonNegative(body.sortOrder),status:body.status===undefined?undefined:sceneStatus(body.status),canvasWidth:body.canvasWidth===undefined?undefined:integer(body.canvasWidth),canvasHeight:body.canvasHeight===undefined?undefined:integer(body.canvasHeight),baseAssetKey,metadata:optionalObject(body.metadata)}));
   }
   if(scene&&method==="DELETE"){
     await authorize(access,principal,"pinoria.world.delete");return ok(await service.deleteScene(context,id<"pinoria_world_scene">(scene[1]),positive(body.expectedVersion)));

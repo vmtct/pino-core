@@ -39,6 +39,20 @@ describe("Pinoria World BO transport ACL",()=>{
    const missing=`pinoria/world/uploads/${"a".repeat(64)}.png`;
    expect(await executeBoAccessAsPrincipal(env,{method:"POST",path:`pinoria/worlds/${world.id}/scenes`,body:{expectedWorldVersion:world.version,key:"bad-base",displayName:"Bad Base",canvasWidth:1920,canvasHeight:1080,baseAssetKey:missing,metadata:{}}},manager)).toMatchObject({status:400,body:{error:{code:"PLATFORM_INVALID_INPUT"}}});
  });
+ it("allows progressive definition creation and sparse World/Scene PATCH without weakening base media validation",async()=>{
+   const manager=await principal("world-progressive-manager",["team.bo.access","pinoria.world.view","pinoria.world.manage"]);
+   const created=await executeBoAccessAsPrincipal(env,{method:"POST",path:"pinoria/worlds",body:{key:`progressive-transport-${Date.now()}`,worldType:"CORE"}},manager);
+   expect(created.status).toBe(201);const world=(created.body as {data:{id:string;displayName:string;version:number}}).data;expect(world.displayName).toBe("");
+   const worldPatch=await executeBoAccessAsPrincipal(env,{method:"PATCH",path:`pinoria/worlds/${world.id}`,body:{expectedVersion:world.version,descriptionText:"Later metadata"}},manager);
+   expect(worldPatch).toMatchObject({status:200,body:{data:{displayName:"",descriptionText:"Later metadata",worldType:"CORE"}}});
+   const worldV2=(worldPatch.body as {data:{version:number}}).data;
+   const upload=await executeBoAccessAsPrincipal(env,{method:"POST",path:"pinoria/worlds/media",idempotencyKey:`world-progressive-base-${Date.now()}`,body:{fileName:"base.png",mimeType:"image/png",bytes:validPng()}},manager);
+   const baseAssetKey=(upload.body as {data:{objectKey:string}}).data.objectKey;
+   const sceneCreated=await executeBoAccessAsPrincipal(env,{method:"POST",path:`pinoria/worlds/${world.id}/scenes`,body:{expectedWorldVersion:worldV2.version,key:"progressive-scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey}},manager);
+   expect(sceneCreated.status).toBe(201);const scene=(sceneCreated.body as {data:{id:string;displayName:string;version:number;baseAssetKey:string;canvasWidth:number}}).data;expect(scene).toMatchObject({displayName:"",baseAssetKey,canvasWidth:1920});
+   const scenePatch=await executeBoAccessAsPrincipal(env,{method:"PATCH",path:`pinoria/worlds/scenes/${scene.id}`,body:{expectedVersion:scene.version,descriptionText:"Enriched later"}},manager);
+   expect(scenePatch).toMatchObject({status:200,body:{data:{displayName:"",descriptionText:"Enriched later",baseAssetKey,canvasWidth:1920,canvasHeight:1080,status:"ACTIVE"}}});
+ });
  it("separates definition manage from destructive delete and instance authority",async()=>{
    const manager=await principal("world-manager",["team.bo.access","pinoria.world.view","pinoria.world.manage"]);const created=await executeBoAccessAsPrincipal(env,{method:"POST",path:"pinoria/worlds",body:{key:`transport-${Date.now()}`,displayName:"Transport World",descriptionText:"",worldType:"CORE",thumbnailAssetKey:null,metadata:{}}},manager);expect(created.status).toBe(201);const world=(created.body as {data:{id:string;version:number}}).data;
    expect(await executeBoAccessAsPrincipal(env,{method:"DELETE",path:`pinoria/worlds/${world.id}`,body:{expectedVersion:world.version,force:false}},manager)).toMatchObject({status:403,body:{error:{code:"ACCESS_PERMISSION_DENIED"}}});
