@@ -142,3 +142,10 @@ Founder authority PAP-485 authorizes the following additive implementation on WF
 - Typecheck, focused Core/Team regression, migration portability, feature-contract verification, full repository gates, exact-head CI, and one independent exact-candidate review/waiver under current PAP governance.
 
 No merge, shared-D1 migration, ship or Production action is part of this DEV handoff.
+
+
+## PAP-548 primitive-first runtime handoff amendment — 2026-10-13
+
+For Staff availability working data, remove Availability Window / `availabilityRegistrationOpen` from backend write admission. Keep those controls as UI/operator discovery and interaction guidance. Staff availability create/edit/submit/resubmit must continue to enforce self authorization, canonical Center+TermWeek context, optimistic version, valid in-week dates, same-Center active ShiftTemplate references, and terminal VOID protection.
+
+Do not weaken planning-window admission for final `StaffShiftAssignment` create/cancel, finalized coverage, RunningClass responsibility, or Timekeeping facts. No new migration, lifecycle engine, policy engine, or generic UI-Contract runtime is required for this bounded cut.

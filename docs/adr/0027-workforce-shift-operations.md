@@ -30,3 +30,10 @@ Future `workforce-scheduling` composes with this model and writes canonical assi
 ## Amendment: governed weekly windows — 2026-09-28
 
 The Founder-approved Week Control extension supersedes the original v1 prohibition on post-submit Staff correction. SUBMITTED may be amended/resubmitted while the canonical Availability Window is OPEN; VOIDED is terminal. Availability and assignment mutations must bind the exact observed Week Control version at their D1 write boundary so concurrent lock/publish/void cannot be bypassed. Policy resolution is CENTER override then GLOBAL default, fail-closed when unavailable.
+
+
+## Amendment: primitive-first availability planning — 2026-10-13
+
+PAP-523/PAP-548 supersedes the prior requirement that Availability Window or TermWeek registration state fence Staff availability persistence. Those controls are interaction/discovery guidance, while availability working data remains an authorized mutable planning primitive. Core still protects identity/context, optimistic concurrency, valid dates/templates, and terminal void history. `SUBMITTED` remains a Manager-visibility/audit marker rather than a Staff immutability boundary.
+
+This amendment does not relax final StaffShiftAssignment, finalized coverage, RunningClass responsibility, Timekeeping, authorization, or other effect/history facts.

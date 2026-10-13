@@ -134,3 +134,12 @@ Canonical rules:
 - **TOS**: Staff registration remains whole-shift. After finalization, Staff schedule/duty context may display the actual effective assigned range.
 
 This amendment supersedes the original F0 statement that Team OS integration/class semantics are deferred only for this bounded capability. It does not authorize broader scheduling automation, generic task management, payroll/leave, or Production action.
+
+
+## Founder-approved PAP-523 primitive-first amendment — 2026-10-13 (PAP-548)
+
+This amendment supersedes the earlier statements that make Availability Window state or TermWeek `availabilityRegistrationOpen` a backend write-admission requirement for Staff availability working data. Availability working data is a reversible planning **PRIMITIVE**: an authorized Staff member may create, edit, submit, and resubmit structurally safe availability regardless of the current UI/operator window state.
+
+Availability Window and **Mở đăng ký ca** remain valid surface/operator controls for discovery, prompts, and normal interaction sequencing. They do not create a second canonical lifecycle and do not fence persistence. Core continues to enforce the physics that remain necessary without the UI: canonical Staff/Center/TermWeek ownership, active Staff authorization, one StaffMember+TermWeek aggregate, optimistic versioning, date containment, same-Center active ShiftTemplate references, and terminal VOID history.
+
+`SUBMITTED` remains a meaningful projection marker for Manager planning visibility and submit audit, but it is not a Staff edit lock. VOID remains terminal. Final `StaffShiftAssignment`, Manager-finalized coverage, RunningClass responsibility, and Timekeeping/effect history remain strict FACT boundaries and are not relaxed by this amendment.

@@ -117,7 +117,7 @@ describe("Workforce Week Control",()=>{
       openAvailabilityTermWeekIds:()=>Promise.resolve([registrationWeekId]),
     } as unknown as WorkforceWeekControlService;
     const shifts=new WorkforceShiftOperationsService(db,authorizer,cycles,legacyPolicy,new StaffMemberService(db),()=>new Date("2026-10-01T03:00:00.000Z"),staleWeekControl);
-    await expect(shifts.getOrCreateOwnAvailabilityDraft(racePrincipal,registrationWeekId)).rejects.toMatchObject({code:"WORKFORCE_AVAILABILITY_STALE_VERSION"});
+    await expect(shifts.getOrCreateOwnAvailabilityDraft(racePrincipal,registrationWeekId)).resolves.toMatchObject({status:"DRAFT",termWeekId:registrationWeekId});
   });
 
   it("WWC-019..020 reauthorizes policy publish against the exact current target scope",async()=>{
@@ -128,7 +128,7 @@ describe("Workforce Week Control",()=>{
     await expect(service.publish(context(),principal,WORKFORCE_PLANNING_WINDOW_POLICY,draft.versionId,{...replay(),effectiveFrom:"2026-09-22T00:00:00.000Z",expectedRevision:draft.revision})).rejects.toMatchObject({code:"ACCESS_PERMISSION_DENIED"});
   });
 
-  it("WWC-011..016 makes submitted availability amendable only while OPEN and keeps VOID terminal",async()=>{
+  it("WWC-011..016 keeps availability writes progressive across UI window state while VOID remains terminal",async()=>{
     const clock=()=>new Date("2026-10-01T03:00:00.000Z");
     const control=new WorkforceWeekControlService(db,authorizer,resolver,clock);
     const shifts=new WorkforceShiftOperationsService(db,authorizer,cycles,legacyPolicy,new StaffMemberService(db),clock,control);
@@ -148,7 +148,7 @@ describe("Workforce Week Control",()=>{
     const late=new WorkforceShiftOperationsService(db,authorizer,cycles,legacyPolicy,new StaffMemberService(db),lateClock,new WorkforceWeekControlService(db,authorizer,resolver,lateClock));
     const otherStaff=await makeStaff("Locked Staff");
     const otherPrincipal={...principal,userId:await makeUser(otherStaff),staffMemberId:otherStaff};
-    await expect(late.getOrCreateOwnAvailabilityDraft(otherPrincipal,weekId)).rejects.toMatchObject({code:"WORKFORCE_AVAILABILITY_POLICY_DENIED",details:{reason:"POLICY"}});
+    await expect(late.getOrCreateOwnAvailabilityDraft(otherPrincipal,weekId)).resolves.toMatchObject({status:"DRAFT",termWeekId:weekId});
   });
   it("WWC-014..021 gates weekly planning and preserves distinct publish/reopen authorities",async()=>{
     const clock=()=>new Date("2026-10-01T03:00:00.000Z");
