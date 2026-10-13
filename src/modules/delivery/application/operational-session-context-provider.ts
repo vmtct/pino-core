@@ -18,11 +18,23 @@ export interface OperationalResponsibilitySessionSnapshot {
   status: SessionStatus;
 }
 
+export interface OperationalSessionRootContext {
+  id: SessionId;
+  rootSessionId: SessionId;
+  runningClassId: RunningClassId | null;
+  centerId: CanonicalId<"center">;
+  localDate: string;
+  scheduledStartsLocal: string;
+  scheduledEndsLocal: string;
+  status: SessionStatus;
+}
+
 export interface OperationalResponsibilitySessionProvider {
   listForRunningClassWorkDate(
     runningClassId: RunningClassId,
     localDate: string,
   ): Promise<readonly OperationalResponsibilitySessionSnapshot[]>;
+  resolveRootContextForSession(sessionId: SessionId): Promise<OperationalSessionRootContext | null>;
 }
 
 interface Row {
@@ -41,6 +53,48 @@ interface Row {
 
 export class DeliveryOperationalResponsibilitySessionProvider implements OperationalResponsibilitySessionProvider {
   constructor(private readonly db: D1Database) {}
+
+  async resolveRootContextForSession(sessionId: SessionId): Promise<OperationalSessionRootContext | null> {
+    const row = await this.db.prepare(`
+      WITH RECURSIVE session_ancestry AS (
+        SELECT s.id,s.replacement_for_session_id,s.running_class_id,s.center_id,s.local_date,s.status,
+          0 replacement_depth,','||s.id||',' lineage_path,0 cycle_detected
+        FROM sessions s WHERE s.id=?
+        UNION ALL
+        SELECT parent.id,parent.replacement_for_session_id,parent.running_class_id,parent.center_id,parent.local_date,parent.status,
+          child.replacement_depth+1,child.lineage_path||parent.id||',',
+          CASE WHEN instr(child.lineage_path,','||parent.id||',')>0 THEN 1 ELSE 0 END
+        FROM sessions parent
+        JOIN session_ancestry child ON child.replacement_for_session_id=parent.id
+        WHERE child.cycle_detected=0
+      ), roots AS (
+        SELECT * FROM session_ancestry WHERE replacement_for_session_id IS NULL AND cycle_detected=0
+      )
+      SELECT leaf.id,root.id root_session_id,root.running_class_id root_running_class_id,
+        leaf.center_id,leaf.local_date,leaf.scheduled_starts_local,leaf.scheduled_ends_local,leaf.status
+      FROM sessions leaf
+      JOIN roots root ON 1=1
+      WHERE leaf.id=?
+        AND (SELECT count(*) FROM roots)=1
+        AND NOT EXISTS (
+          SELECT 1 FROM session_ancestry node
+          WHERE node.cycle_detected=1
+             OR node.center_id<>leaf.center_id
+             OR node.local_date<>leaf.local_date
+             OR (node.id<>leaf.id AND node.status<>'CANCELLED')
+        )
+      LIMIT 1
+    `).bind(sessionId, sessionId).first<{
+      id:string;root_session_id:string;root_running_class_id:string|null;center_id:string;local_date:string;
+      scheduled_starts_local:string;scheduled_ends_local:string;status:SessionStatus;
+    }>();
+    return row ? {
+      id:parseCanonicalId<"session">(row.id),rootSessionId:parseCanonicalId<"session">(row.root_session_id),
+      runningClassId:row.root_running_class_id?parseCanonicalId<"running_class">(row.root_running_class_id):null,
+      centerId:parseCanonicalId<"center">(row.center_id),localDate:row.local_date,scheduledStartsLocal:row.scheduled_starts_local,
+      scheduledEndsLocal:row.scheduled_ends_local,status:row.status,
+    } : null;
+  }
 
   async listForRunningClassWorkDate(
     runningClassId: RunningClassId,

@@ -78,8 +78,9 @@ export class StaffDutySpaceBoardProjectionService {
         const runningClass = runningClasses.get(row.runningClassId);
         const session = sessions.get(row.sessionId);
         if (!runningClass || !session) invalidProjection("Space duty Delivery provenance is unavailable");
-        if (runningClass.learningSpaceId !== row.targetId
-          || session.runningClassId !== row.runningClassId
+        if (session.rootSessionId !== row.rootSessionId
+          || session.rootRunningClassId !== row.runningClassId
+          || (session.runningClassId !== null && session.runningClassId !== row.runningClassId)
           || session.learningSpaceId !== row.targetId) {
           invalidProjection("Space duty Delivery provenance does not match the persisted duty source");
         }

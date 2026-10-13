@@ -7,6 +7,7 @@ import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../
 import { D1AtomicWriter } from "../../../platform/persistence/atomic-writer";
 import type { AccessPrincipal, AccessResourceContext } from "../../access-control/domain/types";
 import type { CenterId } from "../../center/domain/center";
+import type { OperationalResponsibilitySessionProvider, OperationalSessionRootContext } from "../../delivery/application/operational-session-context-provider";
 import { validateIsoDate, type TermWeekId } from "../../operating-cycle/domain/operating-cycle";
 import { SessionLearningOwnerService } from "../../participation/application/session-learning-owner-service";
 import type { SessionLearningOwner } from "../../participation/domain/session-learning-owner";
@@ -14,7 +15,7 @@ import type { ActiveStaffProvider, WorkforceCommandReplay, WorkforceShiftAuthori
 import { prepareCanonicalAssignmentCreate } from "./shift-assignment-write-authority";
 import type { WorkforceWeekControlService, WorkforceWindowDecision } from "./workforce-week-control-service";
 import { parseShiftCoverageSource, type ShiftAssignmentId, type ShiftCoverageMode, type ShiftTemplateId, type ShiftTimeBasis, type StaffShiftAssignment, type TermWeekContextProvider } from "../domain/shift-operations";
-import type { LegacyTeacherSessionRolePlan, OperationalRolePlan, RunningClassOperationalResponsibility, RunningClassOperationalRolePlan, ShiftRoleAssignment, WorkforceTeachingSessionOption } from "../domain/shift-role-assignment";
+import type { LegacyTeacherSessionRolePlan, OperationalRolePlan, RunningClassOperationalResponsibility, RunningClassOperationalRolePlan, ShiftRoleAssignment, ShiftRoleAssignmentId, WorkforceTeachingSessionOption } from "../domain/shift-role-assignment";
 
 interface TemplateRow { id:string; center_id:string; start_local_time:string; end_local_time:string; status:string }
 interface SessionRow {
@@ -38,6 +39,15 @@ interface AssignmentRow {
   cancelled_at:string|null; cancellation_reason:string|null; replaces_assignment_id:string|null; created_at:string; updated_at:string;
 }
 interface ReceiptRow { request_fingerprint:string; result_json:string }
+interface LegacyTeacherBridgeRow extends RoleRow { sessionContext: OperationalSessionRootContext }
+interface LegacyTeacherBridgeReceipt { assignmentId:string; responsibilityIds:string[]; legacyRoleAssignmentIds:string[] }
+interface LegacyTeacherBridgeMappingRow { responsibility_id:string; responsibility_status:"ACTIVE"|"CANCELLED" }
+
+export interface LegacyTeacherResponsibilityBridgeResult {
+  assignment: StaffShiftAssignment;
+  responsibilities: RunningClassOperationalResponsibility[];
+  legacyRoleAssignmentIds: ShiftRoleAssignmentId[];
+}
 
 export interface OperationalShiftPlanInput extends WorkforceCommandReplay {
   staffMemberId: CanonicalId<"staff_member">;
@@ -69,6 +79,7 @@ export class WorkforceOperationalShiftPlanningService {
     private readonly termWeeks: TermWeekContextProvider,
     private readonly staff: ActiveStaffProvider,
     private readonly weekControl: Pick<WorkforceWeekControlService, "planning">,
+    private readonly operationalSessions: Pick<OperationalResponsibilitySessionProvider, "resolveRootContextForSession">,
     private readonly clock: () => Date = () => new Date(),
   ) {
     this.owners = new SessionLearningOwnerService(db, clock);
@@ -108,6 +119,114 @@ export class WorkforceOperationalShiftPlanningService {
       learningOwner:await this.owners.get(parseCanonicalId<"session">(row.id)),
       canAssignLearningOwner:row.status!=="CANCELLED"&&await this.canAssignLearningOwner(principal,row),
     })));
+  }
+
+  async bridgeLegacyTeacherResponsibilities(
+    context:RequestContext,
+    principal:AccessPrincipal,
+    assignmentId:ShiftAssignmentId,
+    replay:WorkforceCommandReplay,
+  ):Promise<LegacyTeacherResponsibilityBridgeResult>{
+    validateReplay(replay);
+    const assignment=await this.requireAssignment(assignmentId);
+    if(assignment.status!=="ACTIVE")conflict("Cancelled ShiftAssignment cannot migrate legacy Teacher responsibility");
+    await this.requireBo(principal,"workforce.assignment.assign",assignment.centerId);
+    const scope="workforce.operational_shift.bridge_legacy_teacher";
+    const prior=await this.replay<LegacyTeacherBridgeReceipt>(scope,replay);
+    if(prior){
+      if(prior.assignmentId!==assignmentId)idempotencyConflict();
+      return this.legacyBridgeResult(prior);
+    }
+    const template=await this.requireTemplateContext(assignment.centerId,assignment.shiftTemplateId);
+    const legacyRoleRows=(await this.db.prepare(`SELECT * FROM workforce_shift_role_assignments
+      WHERE shift_assignment_id=? AND status='ACTIVE' AND role_type='TEACHER' AND target_type='SESSION'
+      ORDER BY assigned_at,id`).bind(assignmentId).all<RoleRow>()).results;
+    if(!legacyRoleRows.length)conflict("No active legacy Teacher Session responsibility is available to bridge");
+    const legacyRows:LegacyTeacherBridgeRow[]=[];
+    const byRunningClass=new Map<string,LegacyTeacherBridgeRow[]>();
+    for(const role of legacyRoleRows){
+      const sessionContext=await this.operationalSessions.resolveRootContextForSession(parseCanonicalId<"session">(role.target_id));
+      if(!sessionContext)notFound("Legacy Teacher Session lineage was not found");
+      if(!sessionContext.runningClassId)conflict("Legacy Teacher Session lineage has no canonical RunningClass");
+      if(sessionContext.centerId!==assignment.centerId||sessionContext.localDate!==assignment.workDate)conflict("Legacy Teacher Session does not match the ShiftAssignment Center and work date");
+      if(sessionContext.status==="CANCELLED")conflict("Cancelled legacy Teacher Session cannot migrate");
+      const starts=sessionContext.scheduledStartsLocal.slice(11,16),ends=sessionContext.scheduledEndsLocal.slice(11,16);
+      if(starts<template.start_local_time||ends>template.end_local_time)conflict("Legacy Teacher Session is outside the ShiftTemplate context");
+      if(assignment.effectiveStartLocal&&(sessionContext.scheduledStartsLocal<assignment.effectiveStartLocal||sessionContext.scheduledEndsLocal>assignment.effectiveEndLocal!))conflict("Legacy Teacher Session is outside finalized assignment coverage");
+      const row={...role,sessionContext};legacyRows.push(row);
+      const key=sessionContext.runningClassId;const group=byRunningClass.get(key)??[];group.push(row);byRunningClass.set(key,group);
+    }
+
+    const at=this.clock().toISOString();
+    const targetByRunningClass=new Map<string,RunningClassResponsibilityRow>();
+    const newResponsibilities:RunningClassResponsibilityRow[]=[];
+    let sequence=0;
+    for(const runningClassId of [...byRunningClass.keys()].sort()){
+      const otherLegacyRows=(await this.db.prepare(`SELECT legacy.* FROM workforce_shift_role_assignments legacy
+        JOIN workforce_shift_assignments other_assignment ON other_assignment.id=legacy.shift_assignment_id
+        WHERE legacy.status='ACTIVE' AND legacy.role_type='TEACHER' AND legacy.target_type='SESSION'
+          AND other_assignment.status='ACTIVE' AND other_assignment.id<>?
+          AND other_assignment.center_id=? AND other_assignment.work_date=?
+        ORDER BY legacy.assigned_at,legacy.id`).bind(assignmentId,assignment.centerId,assignment.workDate).all<RoleRow>()).results;
+      for(const other of otherLegacyRows){
+        const otherContext=await this.operationalSessions.resolveRootContextForSession(parseCanonicalId<"session">(other.target_id));
+        if(otherContext?.runningClassId===runningClassId)conflict("Legacy Teacher authority conflicts with another active ShiftAssignment for the RunningClass");
+      }
+      const current=(await this.db.prepare(`SELECT r.* FROM workforce_running_class_responsibilities r
+        JOIN workforce_shift_assignments a ON a.id=r.shift_assignment_id
+        WHERE r.status='ACTIVE' AND r.role_type='TEACHER' AND r.running_class_id=?
+          AND a.status='ACTIVE' AND a.center_id=? AND a.work_date=? ORDER BY r.assigned_at,r.id`)
+        .bind(runningClassId,assignment.centerId,assignment.workDate).all<RunningClassResponsibilityRow>()).results;
+      if(current.some(row=>row.shift_assignment_id!==assignmentId))conflict("Canonical Teacher responsibility conflicts with another active ShiftAssignment for the RunningClass");
+      if(current.length>1)conflict("Canonical Teacher responsibility is ambiguous for the RunningClass");
+      const existing=current[0];
+      if(existing){targetByRunningClass.set(runningClassId,existing);continue;}
+      const created:RunningClassResponsibilityRow={
+        id:createCanonicalId<"running_class_responsibility">(this.clock().valueOf()+(++sequence)),
+        shift_assignment_id:assignmentId,role_type:"TEACHER",running_class_id:runningClassId,status:"ACTIVE",version:1,
+        assigned_by_user_id:principal.userId,assigned_at:at,cancelled_by_user_id:null,cancelled_at:null,cancellation_reason:null,created_at:at,updated_at:at,
+      };
+      targetByRunningClass.set(runningClassId,created);newResponsibilities.push(created);
+    }
+
+    const mappingStatements:D1PreparedStatement[]=[];
+    const mappedLegacyIds:string[]=[];
+    for(const row of legacyRows){
+      const responsibility=targetByRunningClass.get(row.sessionContext.runningClassId!)!;
+      const mapped=await this.db.prepare(`SELECT source.responsibility_id,responsibility.status responsibility_status
+        FROM workforce_running_class_responsibility_legacy_sources source
+        JOIN workforce_running_class_responsibilities responsibility ON responsibility.id=source.responsibility_id
+        WHERE source.legacy_role_assignment_id=?`).bind(row.id).first<LegacyTeacherBridgeMappingRow>();
+      if(mapped){
+        if(mapped.responsibility_id!==responsibility.id||mapped.responsibility_status!=="ACTIVE")conflict("Legacy Teacher bridge provenance conflicts with canonical responsibility state");
+        mappedLegacyIds.push(row.id);continue;
+      }
+      mappingStatements.push(
+        this.db.prepare(`INSERT INTO workforce_running_class_responsibility_legacy_sources(legacy_role_assignment_id,responsibility_id,migrated_by_user_id,migrated_at) VALUES(?,?,?,?)`).bind(row.id,responsibility.id,principal.userId,at),
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_LEGACY_TEACHER_RESPONSIBILITY_BRIDGED","shift_role_assignment",parseCanonicalId<"shift_role_assignment">(row.id),{
+          shiftAssignmentId:assignmentId,runningClassId:row.sessionContext.runningClassId,rootSessionId:row.sessionContext.rootSessionId,responsibilityId:responsibility.id,
+        },{type:"user",id:principal.userId},at)),
+      );
+      mappedLegacyIds.push(row.id);
+    }
+    const responsibilityIds=[...targetByRunningClass.values()].map(row=>row.id).sort();
+    const receipt:LegacyTeacherBridgeReceipt={assignmentId,responsibilityIds,legacyRoleAssignmentIds:[...mappedLegacyIds].sort()};
+    const statements:D1PreparedStatement[]=[
+      ...newResponsibilities.flatMap(row=>[
+        this.db.prepare(`INSERT INTO workforce_running_class_responsibilities(id,shift_assignment_id,role_type,running_class_id,status,version,assigned_by_user_id,assigned_at,cancelled_by_user_id,cancelled_at,cancellation_reason,created_at,updated_at) VALUES(?,?,? ,?,'ACTIVE',1,?,?,NULL,NULL,NULL,?,?)`).bind(row.id,row.shift_assignment_id,row.role_type,row.running_class_id,row.assigned_by_user_id,row.assigned_at,row.created_at,row.updated_at),
+        new AuditRepository(this.db).prepareAppend(createAuditEvent(context,"WORKFORCE_RUNNING_CLASS_RESPONSIBILITY_ASSIGNED","running_class_responsibility",parseCanonicalId<"running_class_responsibility">(row.id),{shiftAssignmentId:assignmentId,roleType:"TEACHER",runningClassId:row.running_class_id,compatibilityBridge:"LEGACY_TEACHER_SESSION"},{type:"user",id:principal.userId},at)),
+      ]),
+      ...mappingStatements,
+      this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`)
+        .bind(createCanonicalId<"command_receipt">(),scope,replay.idempotencyKeyHash,replay.requestFingerprint,assignmentId,JSON.stringify(receipt),at),
+    ];
+    try{await new D1AtomicWriter(this.db).commit(statements);}
+    catch(error){
+      const raced=await this.replay<LegacyTeacherBridgeReceipt>(scope,replay);
+      if(raced)return this.legacyBridgeResult(raced);
+      mapWriteError(error);
+    }
+    return this.legacyBridgeResult(receipt);
   }
 
   async plan(context: RequestContext, principal: AccessPrincipal, input: OperationalShiftPlanInput): Promise<OperationalShiftPlanResult> {
@@ -321,9 +440,13 @@ export class WorkforceOperationalShiftPlanningService {
   }
 
   private async requireTemplate(centerId:CenterId,id:ShiftTemplateId):Promise<TemplateRow>{
+    const row=await this.requireTemplateContext(centerId,id);
+    if(row.status!=="ACTIVE")conflict("ShiftTemplate is inactive");
+    return row;
+  }
+  private async requireTemplateContext(centerId:CenterId,id:ShiftTemplateId):Promise<TemplateRow>{
     const row=await this.db.prepare(`SELECT id,center_id,start_local_time,end_local_time,status FROM workforce_shift_templates WHERE id=? AND center_id=?`).bind(id,centerId).first<TemplateRow>();
     if(!row)notFound("ShiftTemplate was not found");
-    if(row.status!=="ACTIVE")conflict("ShiftTemplate is inactive");
     return row;
   }
   private async requireAssignment(id:ShiftAssignmentId):Promise<StaffShiftAssignment>{
@@ -339,11 +462,24 @@ export class WorkforceOperationalShiftPlanningService {
     const rows=await this.db.prepare(`SELECT * FROM workforce_running_class_responsibilities WHERE shift_assignment_id=? ORDER BY assigned_at,id`).bind(id).all<RunningClassResponsibilityRow>();
     return rows.results.map(mapRunningClassResponsibility);
   }
-  private async replay(scope:string,input:WorkforceCommandReplay):Promise<{assignmentId:string}|null>{
+  private async replay<T extends {assignmentId:string}={assignmentId:string}>(scope:string,input:WorkforceCommandReplay):Promise<T|null>{
     const row=await this.db.prepare(`SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?`).bind(scope,input.idempotencyKeyHash).first<ReceiptRow>();
     if(!row)return null;
     if(row.request_fingerprint!==input.requestFingerprint)idempotencyConflict();
-    return JSON.parse(row.result_json) as {assignmentId:string};
+    return JSON.parse(row.result_json) as T;
+  }
+  private async legacyBridgeResult(receipt:LegacyTeacherBridgeReceipt):Promise<LegacyTeacherResponsibilityBridgeResult>{
+    const responsibilities:RunningClassOperationalResponsibility[]=[];
+    for(const id of receipt.responsibilityIds){
+      const row=await this.db.prepare(`SELECT * FROM workforce_running_class_responsibilities WHERE id=?`).bind(id).first<RunningClassResponsibilityRow>();
+      if(!row)conflict("Legacy Teacher bridge responsibility is missing");
+      responsibilities.push(mapRunningClassResponsibility(row));
+    }
+    return{
+      assignment:await this.requireAssignment(parseCanonicalId<"shift_assignment">(receipt.assignmentId)),
+      responsibilities:responsibilities.sort((a,b)=>a.runningClassId.localeCompare(b.runningClassId)||a.id.localeCompare(b.id)),
+      legacyRoleAssignmentIds:receipt.legacyRoleAssignmentIds.map(id=>parseCanonicalId<"shift_role_assignment">(id)).sort(),
+    };
   }
   private async learningOwnersForPlan(roles:Array<{roleType:"FRONT_DESK"}|LegacyTeacherSessionRolePlan>):Promise<SessionLearningOwner[]>{
     const owners=await Promise.all(roles.flatMap(role=>role.roleType==="TEACHER"&&role.makeLearningOwner?[this.owners.get(role.sessionId)]:[]));
@@ -391,7 +527,7 @@ function mapRunningClassResponsibility(row:RunningClassResponsibilityRow):Runnin
 function mapAssignment(row:AssignmentRow):StaffShiftAssignment{return{id:parseCanonicalId<"shift_assignment">(row.id),staffMemberId:parseCanonicalId<"staff_member">(row.staff_member_id),centerId:parseCanonicalId<"center">(row.center_id),workDate:row.work_date,shiftTemplateId:parseCanonicalId<"shift_template">(row.shift_template_id),timeBasis:row.time_basis??"SHIFT_TEMPLATE",coverageMode:row.coverage_mode??(row.time_basis==="TEACHING_SESSIONS"?"CLASSROOM_TIME":"FULL_SHIFT"),effectiveStartLocal:row.effective_start_local??null,effectiveEndLocal:row.effective_end_local??null,coverageSource:parseShiftCoverageSource(row.coverage_source_json),coverageDecidedByUserId:row.coverage_decided_by_user_id?parseCanonicalId<"access_user">(row.coverage_decided_by_user_id):null,coverageDecidedAt:row.coverage_decided_at??null,termWeekId:row.term_week_id?parseCanonicalId<"term-week">(row.term_week_id):null,status:row.status,assignedByUserId:parseCanonicalId<"access_user">(row.assigned_by_user_id),assignedAt:row.assigned_at,cancelledByUserId:row.cancelled_by_user_id?parseCanonicalId<"access_user">(row.cancelled_by_user_id):null,cancelledAt:row.cancelled_at,cancellationReason:row.cancellation_reason,replacesAssignmentId:row.replaces_assignment_id?parseCanonicalId<"shift_assignment">(row.replaces_assignment_id):null,createdAt:row.created_at,updatedAt:row.updated_at};}
 function localTime(value:unknown,name:string):string{if(typeof value!=="string"||!/^([01]\d|2[0-3]):[0-5]\d$/.test(value))invalid(`${name} must be HH:mm`);return value;}
 function validateReplay(input:WorkforceCommandReplay){if(!/^[0-9a-f]{64}$/.test(input.idempotencyKeyHash)||!/^[0-9a-f]{64}$/.test(input.requestFingerprint))invalid("Invalid command replay evidence");}
-function mapWriteError(error:unknown):never{const value=String(error);if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_FRONT_DESK_FORBIDDEN")||value.includes("WORKFORCE_FRONT_DESK_REQUIRES_SHIFT_TEMPLATE_TIME"))conflict("Front Desk responsibility requires ShiftTemplate time");if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_TEACHER_REQUIRED"))conflict("Teaching Session time requires at least one Teacher Session");if(value.includes("WORKFORCE_ASSIGNMENT_OVERLAP"))conflict("Staff already has an overlapping active ShiftAssignment");if(value.includes("WORKFORCE_SHIFT_ROLE_SESSION_INVALID"))conflict("Teacher Session is outside the Shift context");if(value.includes("WORKFORCE_RUNNING_CLASS_RESPONSIBILITY_CONTEXT_INVALID"))conflict("RunningClass is outside the Shift context");if(value.includes("WORKFORCE_RUNNING_CLASS_TEACHER_CONFLICT"))conflict("RunningClass already has an active Teacher responsibility for this work date");if(value.includes("WORKFORCE_SHIFT_OWNER_RECONCILIATION_FAILED"))conflict("Learning Owner changed concurrently; reload planning and retry");if(value.includes("UNIQUE constraint failed"))conflict("Operational Shift plan conflicts with current state");throw error;}
+function mapWriteError(error:unknown):never{const value=String(error);if(value.includes("WORKFORCE_LEGACY_TEACHER_BRIDGE_CONTEXT_INVALID"))conflict("Legacy Teacher bridge context changed; reload planning and retry");if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_FRONT_DESK_FORBIDDEN")||value.includes("WORKFORCE_FRONT_DESK_REQUIRES_SHIFT_TEMPLATE_TIME"))conflict("Front Desk responsibility requires ShiftTemplate time");if(value.includes("WORKFORCE_TEACHING_TIME_BASIS_TEACHER_REQUIRED"))conflict("Teaching Session time requires at least one Teacher Session");if(value.includes("WORKFORCE_ASSIGNMENT_OVERLAP"))conflict("Staff already has an overlapping active ShiftAssignment");if(value.includes("WORKFORCE_SHIFT_ROLE_SESSION_INVALID"))conflict("Teacher Session is outside the Shift context");if(value.includes("WORKFORCE_RUNNING_CLASS_RESPONSIBILITY_CONTEXT_INVALID"))conflict("RunningClass is outside the Shift context");if(value.includes("WORKFORCE_RUNNING_CLASS_TEACHER_CONFLICT"))conflict("RunningClass already has an active Teacher responsibility for this work date");if(value.includes("WORKFORCE_SHIFT_OWNER_RECONCILIATION_FAILED"))conflict("Learning Owner changed concurrently; reload planning and retry");if(value.includes("UNIQUE constraint failed"))conflict("Operational Shift plan conflicts with current state");throw error;}
 function weekControlGuard(centerId:CenterId,termWeekId:TermWeekId,decision:WorkforceWindowDecision):{sql:string;args:unknown[]}{
   const version=decision.controlVersion;
   return{sql:"((?=0 AND NOT EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=?)) OR EXISTS(SELECT 1 FROM workforce_week_controls WHERE center_id=? AND term_week_id=? AND version=?))",args:[version,centerId,termWeekId,centerId,termWeekId,version]};
