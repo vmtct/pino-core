@@ -170,21 +170,25 @@ describe("Pinoria World V1 foundation",()=>{
 
 
 
-  it("enforces forward-only World lifecycle and stale definition deletes",async()=>{
-    const service=new PinoriaWorldService(db,()=>new Date(now));
-    const lifecycle=await service.createWorld(context,actorId,{key:key("lifecycle"),displayName:"Lifecycle",worldType:"CORE"});
-    const edit={displayName:"Lifecycle",descriptionText:"",worldType:"CORE" as const,thumbnailAssetKey:null,metadata:{}};
-    await expect(service.updateWorld(context,lifecycle.id,{...edit,expectedVersion:lifecycle.version,status:"ARCHIVED"})).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
-    const active=await service.updateWorld(context,lifecycle.id,{...edit,expectedVersion:lifecycle.version,status:"ACTIVE"});
-    await expect(service.updateWorld(context,lifecycle.id,{...edit,expectedVersion:active.version,status:"DRAFT"})).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
-    const archived=await service.updateWorld(context,lifecycle.id,{...edit,expectedVersion:active.version,status:"ARCHIVED"});
-    expect(archived.status).toBe("ARCHIVED");
+  it("keeps definition authoring progressive while preserving runtime and stale-write physics",async()=>{
+    const service=new PinoriaWorldService(db,()=>new Date(now)),studentId=await learner("Progressive World Learner");
+    const lifecycle=await service.createWorld(context,actorId,{key:key("lifecycle"),displayName:"",worldType:"CORE"});
+    expect(lifecycle.displayName).toBe("");
+    const active=await service.updateWorld(context,lifecycle.id,{expectedVersion:lifecycle.version,status:"ACTIVE"});
+    const draftAgain=await service.updateWorld(context,lifecycle.id,{expectedVersion:active.version,status:"DRAFT"});
+    const archived=await service.updateWorld(context,lifecycle.id,{expectedVersion:draftAgain.version,status:"ARCHIVED",displayName:""});
+    expect(archived).toMatchObject({status:"ARCHIVED",displayName:"",worldType:"CORE"});
+    const authorScene=await service.createScene(context,lifecycle.id,{expectedWorldVersion:archived.version,key:key("progressive-scene"),canvasWidth:1920,canvasHeight:1080,baseAssetKey:worldAsset("progressive/base")});
+    expect(authorScene).toMatchObject({displayName:"",canvasWidth:1920,canvasHeight:1080,status:"ACTIVE"});
+    const scenePatched=await service.updateScene(context,authorScene.id,{expectedVersion:authorScene.version,descriptionText:"Progressively enriched"});
+    expect(scenePatched).toMatchObject({displayName:"",descriptionText:"Progressively enriched",canvasWidth:1920,canvasHeight:1080,baseAssetKey:worldAsset("progressive/base"),status:"ACTIVE"});
+    await expect(service.grantWorld(context,actorId,studentId,lifecycle.id)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
 
     const world=await service.createWorld(context,actorId,{key:key("stale-delete-world"),displayName:"Stale Delete",worldType:"SPECIAL"});
-    const worldV2=await service.updateWorld(context,world.id,{expectedVersion:world.version,displayName:"Stale Delete V2",descriptionText:"",worldType:"SPECIAL",thumbnailAssetKey:null,metadata:{},status:"DRAFT"});
+    const worldV2=await service.updateWorld(context,world.id,{expectedVersion:world.version,displayName:"Stale Delete V2"});
     await expect(service.deleteWorld(context,world.id,world.version,false)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
     const scene=await service.createScene(context,world.id,{expectedWorldVersion:worldV2.version,key:key("stale-scene"),displayName:"Stale Scene",canvasWidth:1920,canvasHeight:1080,baseAssetKey:worldAsset("stale/base")});
-    const sceneV2=await service.updateScene(context,scene.id,{expectedVersion:scene.version,displayName:"Stale Scene V2",descriptionText:"",sortOrder:scene.sortOrder,status:"ACTIVE",canvasWidth:1920,canvasHeight:1080,baseAssetKey:worldAsset("stale/base"),metadata:{}});
+    const sceneV2=await service.updateScene(context,scene.id,{expectedVersion:scene.version,displayName:"Stale Scene V2"});
     await expect(service.deleteScene(context,scene.id,scene.version)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
     const layer=await service.createMediaLayer(context,scene.id,{expectedSceneVersion:sceneV2.version,key:key("stale-layer"),displayName:"Stale Layer",mediaType:"PNG",assetKey:worldAsset("stale/layer")});
     const layerV2=await service.updateLayer(context,layer.id,{expectedVersion:layer.version,positionX:1,positionY:1,scale:1,zIndex:21});

@@ -125,3 +125,15 @@ Engineering does not merge or deploy. Merge Tower owns current-main reconciliati
 ## Independent audit
 
 Independent PRE-MAIN audit must review at minimum: schema invariants and cascade behavior, one-LIVE concurrency, cross-World membership enforcement on both unlock and relock/delete paths, destructive ACL separation, force-delete semantics, media bounds, Team facade allowlists, public-route exclusion, Character/Ward ownership, migration 0102 production guard, and absence of policy leakage. A HOLD/P0/P1 finding returns the slice to remediation; PASS is exact-head only.
+
+## PAP-523 / PAP-549 primitive-first amendment (2026-10-13)
+
+Founder-approved PAP-523 architecture narrows definition persistence to product truth rather than editor completeness. For the bounded PAP-549 World-definition candidate:
+
+- World and Scene display names are editable presentation metadata. They may persist empty and be completed by the BO UI Contract before an operator considers the definition presentable.
+- World and Scene PATCH operations are sparse: omitted editable fields preserve their persisted values instead of forcing clients to resubmit a complete editor form.
+- World DRAFT/ACTIVE/ARCHIVED order and the former archived-definition edit lock are authoring workflow, not persistence physics. Definition edits may move between those labels; no generic publish/readiness engine is introduced.
+- World/Scene canonical keys, optimistic versioning, actor/time provenance, Scene order, governed base PNG, canvas bounds, and the required Character render slot remain strict in this first candidate because they are structural identity/concurrency/renderer contracts.
+- WorldInstance grant/LIVE/revoke/reactivate, Scene access, layer unlock membership, economy, inventory/loadout ownership, onboarding grants, and relic grants remain FACT authority and are unchanged. In particular, an ARCHIVED World is still unavailable for a new WorldInstance grant in this candidate.
+
+This amendment deliberately does not make every 0102 field nullable. Further relaxation of base/canvas/Character completeness requires a bounded renderer contract that can represent an incomplete Scene without creating a second readiness authority.
