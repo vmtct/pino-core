@@ -14,6 +14,8 @@ Core-generated opaque UUIDv7 identifiers are canonical. Vendor IDs, Notion IDs, 
 
 `pino-web` and `pino-team-os` may adapt, compose, cache, and present Core contracts. They must not fork Core-owned domain rules or invent competing canonical state.
 
+Application surfaces may own **UI Contracts**: non-canonical, surface-local rules for human interaction such as presentation, input affordances, sequencing, confirmation, and visibility. A UI Contract may guide a person through an edit or operation, but it must not become a second domain lifecycle, write authority, or persisted business truth.
+
 ## 4. Prefer a modular monolith
 
 Keep one deployable Core Worker and one D1 database per environment unless scale or operational evidence justifies a different decision through an ADR.
@@ -24,7 +26,9 @@ Each module owns its model and persistence contracts. Cross-module access must h
 
 ## 6. Correctness-sensitive writes are transactional
 
-Capacity, lifecycle transitions, identity promotion, Trial activation, audit writes, command receipts, and similar invariants must be protected by database constraints/triggers/batches or equivalent transactional mechanisms rather than optimistic application-side checks.
+Capacity and resource claims, entitlement/right changes, identity or privilege/security effects, effect-bearing lifecycle transitions, material-history writes that must not diverge from their audit evidence, command receipts, and similar invariants must be protected by database constraints/triggers/batches or equivalent transactional mechanisms rather than optimistic application-side checks.
+
+An ordinary edit to a mutable planning primitive, or UI-only sequencing around that edit, is not correctness-sensitive merely because a screen presents it as a step or status.
 
 ## 7. Public and private transports are different trust zones
 
@@ -45,3 +49,22 @@ A change that alters domain ownership, canonical authority, trust boundaries, tr
 ## 11. Every capability declares its platform-foundation impact
 
 Before a new or materially changed feature becomes implementation-ready, its canonical feature spec must explicitly address the seven concerns in `docs/platform-foundations.md`: authority/identity, access/trust, lifecycle/time, mutation safety, audit/provenance, policy/configuration, and errors/observability. A concern may be not applicable, but it must never be skipped implicitly.
+
+## 12. Prefer the smallest truthful authority shape
+
+Before adding canonical state, a server workflow, or a hard constraint, ask two review questions:
+
+1. Does real-world correctness require this constraint at the protected write boundary?
+2. If Core does not enforce it, can a surface-local UI Contract still guide the human safely without corrupting effects, resources, rights, security, or material history?
+
+For editable `PRIMITIVE` data, the default is permissive persistence: APIs and storage accept any structurally safe partial state. Ordinary form completeness and interaction sequencing belong in the UI Contract and must not become backend persistence preconditions unless demonstrated system physics requires them. Keep identity, authorization, referential integrity, concurrency/idempotency, resource/right/effect safety, and material-history protections strict at their responsible boundaries.
+
+Use the following labels only as architecture-review vocabulary:
+
+- `PRIMITIVE` — editable canonical input or planning data;
+- `FACT` — finalized operational truth or an observation that must remain historically explainable;
+- `DERIVED` — state that is recomputable from other canonical truth;
+- `BRIDGE` — compatibility/migration representation that is not the target domain model;
+- `PLATFORM` — delivery/control-plane machinery rather than product/effect truth.
+
+These labels are a reasoning aid, not a runtime type system, registry, database discriminator, workflow engine, or generic disposition framework.

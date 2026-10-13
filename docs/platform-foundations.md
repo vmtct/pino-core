@@ -20,7 +20,20 @@ Every new or materially changed feature spec must declare its impact on all seve
 
 A foundation may be marked `NOT_APPLICABLE`, but the spec must explain why. Silence is not an acceptable design decision.
 
-Application surfaces may adapt these contracts for UX, but they must not create competing canonical behavior.
+Application surfaces may adapt these contracts for UX, but they must not create competing canonical behavior. They may own non-canonical **UI Contracts** for surface-local human interaction; those contracts do not by themselves create canonical lifecycle state or server workflow.
+
+### Review heuristic: authority shape, not runtime taxonomy
+
+When deciding how much canonical machinery a capability needs, reviewers may classify a record or service as `PRIMITIVE`, `FACT`, `DERIVED`, `BRIDGE`, or `PLATFORM`. Use that classification to ask whether a write constraint or lifecycle is truly required, not to introduce a generic runtime registry or disposition engine.
+
+Before hardening a constraint, ask:
+
+1. Does real-world correctness require the constraint at the protected write boundary?
+2. Without that Core constraint, can a surface-local UI Contract guide the human safely without corrupting effects, resources, rights, security, or material history?
+
+For editable `PRIMITIVE` data, Core APIs and persistence should accept structurally safe partial states by default. Form completeness and interaction sequencing stay in the owning UI Contract; they become backend preconditions only when a documented system-physics invariant requires it. This does not relax identity, authorization, referential integrity, concurrency/idempotency, resource/right/effect, security, or material-history protections.
+
+`PRIMITIVE / FACT / DERIVED / BRIDGE / PLATFORM` is review vocabulary only. It must not become a database discriminator, universal API contract, readiness framework, or workflow engine.
 
 ## F1. Domain Authority and Canonical Identity
 
@@ -66,23 +79,27 @@ Runtime status: approved contract; end-to-end Access Control implementation pend
 
 ## F3. Lifecycle and Time
 
-Every feature must state:
+Every feature must first state **whether a canonical server lifecycle exists at all**. `NONE` / `NOT_APPLICABLE` is a normal and often preferred answer for a simple mutable primitive whose human interaction can remain a surface-local UI Contract.
 
-- entity lifecycle states and allowed transitions;
+When a canonical lifecycle does exist, the feature must state:
+
+- lifecycle states and allowed transitions;
 - who or what may cause each transition;
 - whether state is current, scheduled, effective-dated, or historical;
-- the relevant timezone and clock semantics;
-- which timestamps mean creation time, occurrence time, effective time, or observed time;
 - archive/cancel/end semantics and whether hard deletion is ever allowed.
+
+Whether or not a lifecycle exists, state the time semantics that materially affect truth: relevant timezone/clock behavior and the meaning of timestamps such as creation, occurrence, effective, finalized, or observed time.
 
 Rules:
 
-- Do not infer lifecycle from missing rows, UI labels, or timestamps when a canonical state transition is required.
-- Historical records that support audit, financial, attendance, access, or operational truth should not be destructively deleted merely for UI convenience.
+- UI sequencing, labels, wizard steps, or confirmation screens do not manufacture a canonical server lifecycle.
+- Do not infer lifecycle from missing rows, UI labels, or timestamps when a canonical state transition is actually required.
+- Do not add a server state machine when an editable primitive plus a UI Contract preserves the required product physics.
+- Historical records that support audit, financial, attendance, access, security, rights, or operational truth should not be destructively deleted merely for UI convenience.
 - Scheduled/effective behavior must distinguish when a decision was recorded from when it takes effect.
 - Business-time comparisons must use the established Core time abstraction rather than scattered direct clock calls where deterministic tests matter.
 
-Runtime status: base time support exists in `src/platform/time`; feature lifecycle remains domain-owned.
+Runtime status: base time support exists in `src/platform/time`; canonical lifecycle, when required, remains domain-owned.
 
 ## F4. Mutation Safety, Idempotency, and Concurrency
 
@@ -98,7 +115,7 @@ Every write-capable feature must state:
 Rules:
 
 - Correctness-sensitive writes must not rely on application-level read/check/write races.
-- Capacity, entitlements, lifecycle transitions, identity promotion, privileged role changes, and similar invariants require database constraints, transactional batches, command receipts, or equivalent protected mechanisms.
+- Capacity/resource claims, entitlements or other rights, identity/security changes, effect-bearing lifecycle transitions, material-history writes, and similar invariants require database constraints, transactional batches, command receipts, or equivalent protected mechanisms.
 - External callers must not choose authoritative relationship IDs without server-side ownership/relationship validation.
 - Retriable commands that may create duplicate business effects must have an idempotency strategy.
 
@@ -203,7 +220,7 @@ Before status becomes `APPROVED`, the spec must answer:
 
 1. Authority & Identity — who owns truth and what is canonical?
 2. Access & Trust — who may see/do what, from which trust zone?
-3. Lifecycle & Time — what states exist and when do changes take effect?
+3. Lifecycle & Time — does a canonical lifecycle exist; if so, what states exist and when do changes take effect; if not, what time semantics still matter?
 4. Mutation Safety — what can race, retry, duplicate, or conflict?
 5. Audit — what material changes must be explainable later?
 6. Policy & Configuration — classify relevant decisions as Invariant / Policy / Operational Decision / Deployment Config; for Policy, who owns semantics and how is history resolved?
