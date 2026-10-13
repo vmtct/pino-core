@@ -8,6 +8,7 @@ const migrationNames = readdirSync(new URL("../migrations/", import.meta.url))
 assert.ok(migrationNames.includes("0102_pinoria_world_foundation_v1.sql"));
 assert.ok(migrationNames.includes("0103_workforce_availability_registration_control.sql"));
 assert.ok(migrationNames.includes("0104_pancake_conversation_deep_link.sql"));
+assert.ok(migrationNames.includes("0111_pancake_operator_config_permissiveness.sql"));
 
 const migrationSql = new Map<string, string>(migrationNames.map((name) => [
   name,
@@ -40,7 +41,8 @@ verifyTermWeekWorkforceContainmentGuard();
 verifyStaffPasswordResetChallengeBoundary();
 verifyPinoriaWorldFoundationV1();
 verifyWorkforceAvailabilityRegistrationControl();
-console.log("Verified fresh 0001..0103 including Workforce Availability Registration Control, Pinoria World Foundation V1, Pinoria Starter Onboarding, Specialty Foundation V1, Display Runtime Platform foundation, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
+verifyPancakeOperatorConfigUpgrade();
+console.log("Verified fresh chain through 0111 including Pancake Operator Configuration Permissiveness and Workforce Availability Registration Control, Pinoria World Foundation V1, Pinoria Starter Onboarding, Specialty Foundation V1, Display Runtime Platform foundation, Staff password reset challenges, Workforce Week Control, Workforce Teaching Session Time Basis, Workforce Shift Role Assignment, Pancake external identity foundation, TermWeek Workforce containment, Subscription/Enrollment neutralization, Product Plan/Billing, and representative upgrade paths through Pinoria Ward, Workforce, Delivery, and existing representative domains.");
 
 
 
@@ -66,6 +68,38 @@ function verifyWorkforceAvailabilityRegistrationControl() {
   db.close();
 }
 
+function verifyPancakeOperatorConfigUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of migrationNames.filter((name) => name <= "0104_pancake_conversation_deep_link.sql")) db.exec(requiredMigration(name));
+  const at = "2026-10-14T00:00:00.000Z";
+  const externalIdentityId = "00000000-0000-7000-8000-000000011101";
+  const channelId = "00000000-0000-7000-8000-000000011102";
+  const conversationId = "00000000-0000-7000-8000-000000011103";
+  db.exec(`
+    INSERT INTO acquisition_external_identities(id,provider,provider_page_id,provider_customer_id,channel,created_at,last_seen_at)
+      VALUES('${externalIdentityId}','PANCAKE','page-0111','customer-0111','FACEBOOK','${at}','${at}');
+    INSERT INTO acquisition_pancake_channels(id,provider_page_id,channel,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version)
+      VALUES('${channelId}','page-0111','FACEBOOK','Configured name',1,'MANUAL','${at}','${at}','${at}',1);
+    INSERT INTO acquisition_pancake_conversations(id,channel_id,external_identity_id,provider_conversation_id,provider_deep_link,first_seen_at,last_seen_at,updated_at)
+      VALUES('${conversationId}','${channelId}','${externalIdentityId}','conversation-0111',NULL,'${at}','${at}','${at}');
+  `);
+
+  db.exec(requiredMigration("0111_pancake_operator_config_permissiveness.sql"));
+
+  assert.equal(db.prepare("SELECT display_name FROM acquisition_pancake_channels WHERE id=?").get(channelId)?.display_name, "Configured name");
+  db.prepare("UPDATE acquisition_pancake_channels SET display_name='' WHERE id=?").run(channelId);
+  assert.equal(db.prepare("SELECT display_name FROM acquisition_pancake_channels WHERE id=?").get(channelId)?.display_name, "");
+  assert.throws(() => db.prepare("UPDATE acquisition_pancake_channels SET display_name=? WHERE id=?").run("x".repeat(121), channelId));
+  assert.throws(() => db.prepare("UPDATE acquisition_pancake_channels SET provider_page_id='mutated-page' WHERE id=?").run(channelId), /ACQUISITION_PANCAKE_CHANNEL_KEY_IMMUTABLE/);
+  assert.throws(() => db.prepare("DELETE FROM acquisition_pancake_channels WHERE id=?").run(channelId), /ACQUISITION_PANCAKE_CHANNEL_DELETE_FORBIDDEN/);
+  assert.equal(scalar(db, "SELECT COUNT(*) FROM acquisition_pancake_conversations WHERE id=? AND channel_id=? AND external_identity_id=? AND provider_conversation_id='conversation-0111'", conversationId, channelId, externalIdentityId), 1);
+  assert.equal(scalar(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_acquisition_pancake_channels_channel'"), 1);
+  for (const trigger of ["acquisition_pancake_channels_key_immutable", "acquisition_pancake_channels_no_delete", "acquisition_pancake_conversations_key_immutable", "acquisition_pancake_conversations_no_delete"]) {
+    assert.equal(scalar(db, "SELECT COUNT(*) FROM sqlite_master WHERE type='trigger' AND name=?", trigger), 1, `${trigger} missing after 0111`);
+  }
+  assert.deepEqual(db.prepare("PRAGMA foreign_key_check").all(), []);
+  db.close();
+}
 function verifyTermWeekWorkforceContainmentGuard() {
   const baseMigrations = migrationNames.filter((name) => name <= "0013_workforce_shift_operations.sql");
 

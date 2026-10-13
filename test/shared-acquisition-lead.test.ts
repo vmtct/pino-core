@@ -194,6 +194,17 @@ describe("PLT-SALES F1 BO manual Lead creation", () => {
 });
 
 describe("Pancake global configuration access", () => {
+  it("allows GLOBAL BO to clear optional Pancake channel display metadata", async () => {
+    const channelId = createCanonicalId<"acquisition_pancake_channel">();
+    const at = new Date().toISOString();
+    await db.prepare(`INSERT INTO acquisition_pancake_channels
+      (id,provider_page_id,channel,display_name,enabled,discovered_by,created_at,last_seen_at,updated_at,version)
+      VALUES(?,?,'FACEBOOK','Configured name',1,'MANUAL',?,?,?,1)`).bind(channelId, `page-${crypto.randomUUID()}`, at, at, at).run();
+    const response = await bo("POST", `acquisition/pancake/channels/${channelId}/configure`, { displayName: "   ", enabled: false, expectedVersion: 1 });
+    expect(response.status).toBe(200);
+    expect(data(response)).toMatchObject({ displayName: "", enabled: false, version: 2 });
+    expect(await db.prepare("SELECT display_name FROM acquisition_pancake_channels WHERE id=?").bind(channelId).first<{ display_name: string }>()).toMatchObject({ display_name: "" });
+  });
   it("denies mixed CENTER BO and GLOBAL acquisition permission for global configuration", async () => {
     const actor = await mixedScopeManager(centerA);
     expect((await boAs(actor, "GET", "acquisition/pancake/settings")).status).toBe(403);

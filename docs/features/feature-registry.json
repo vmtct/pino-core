@@ -130,7 +130,8 @@
       "title": "Shared Acquisition Lead",
       "specPath": "docs/features/approved/shared-acquisition-lead.md",
       "supplementalPaths": [
-        "docs/features/approved/shared-acquisition-lead-runtime-handoff-v1.md"
+        "docs/features/approved/shared-acquisition-lead-runtime-handoff-v1.md",
+        "docs/features/approved/shared-acquisition-lead-runtime-handoff-v2.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -142,7 +143,7 @@
         "docs/adr/0039-child-open-studio-and-toppi-acquisition-boundary.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/shared-acquisition-lead-runtime-handoff-v2.md",
+      "handoffPath": "docs/features/approved/shared-acquisition-lead-runtime-handoff-v3.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -162,7 +163,7 @@
       "featureCode": "PLT-LEAD",
       "domain": "PLATFORM",
       "featureKind": "PRODUCT_CAPABILITY",
-      "scopeNote": "Cross-brand commercial Lead/Intent only; domain Registration, Enrollment, identity, capacity and authentication remain separate authorities."
+      "scopeNote": "Cross-brand commercial Lead/Intent plus bounded external acquisition identity and Pancake routing/configuration; provider identity/routing FACTS remain strict, while domain Registration, Enrollment, learner identity, capacity and authentication remain separate authorities."
     },
     {
       "featureId": "team-ops-surface-foundation",

@@ -29,6 +29,20 @@ describe("PLT-LEAD Pancake Channel Registry + Conversation Deep Link", () => {
     expect(await auditCount("ACQUISITION_PANCAKE_CONVERSATION_BOUND", first.conversation.id)).toBe(1);
   });
 
+  it("keeps operator display metadata blank when omitted and accepts blank configuration", async () => {
+    const page = `blank-${crypto.randomUUID()}`;
+    const identity = await external().resolve({ providerPageId: page, customerId: `customer-${crypto.randomUUID()}`, channel: "FACEBOOK" });
+    const service = conversations();
+    const observed = await service.observeConversation(context(), { externalIdentityId: identity.id, providerPageId: page, providerConversationId: `ref-${crypto.randomUUID()}`, providerDeepLink: customerLink(page) });
+    expect(observed.state).toBe("BOUND");
+    if (observed.state !== "BOUND") return;
+    expect(observed.channel.displayName).toBe("");
+    const configured = await service.configureChannel(context(), observed.channel.id, { ...replay(), displayName: "   ", enabled: false, expectedVersion: observed.channel.version });
+    expect(configured).toMatchObject({ displayName: "", enabled: false, version: observed.channel.version + 1 });
+    await expect(service.configureChannel(context(), observed.channel.id, { ...replay(), displayName: "x".repeat(121), enabled: true, expectedVersion: configured.version })).rejects.toMatchObject({ code: "ACQUISITION_INVALID_INPUT" });
+    expect(await db.prepare("SELECT display_name FROM acquisition_pancake_channels WHERE id=?").bind(observed.channel.id).first<{ display_name: string }>()).toMatchObject({ display_name: "" });
+  });
+
   it("rejects rebinding the same channel/refID to another external identity", async () => {
     const page = `page-${crypto.randomUUID()}`;
     const left = await external().resolve({ providerPageId: page, customerId: `left-${crypto.randomUUID()}`, channel: "FACEBOOK" });

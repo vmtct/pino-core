@@ -73,7 +73,7 @@ export async function dispatchAcquisitionTransport(
     const replay = await commandReplayEvidence({ method: request.method, path: request.path, idempotencyKey: request.idempotencyKey, body });
     return ok(await pancake.configureChannel(context, id<"acquisition_pancake_channel">(channelMatch[1]!), {
       ...replay,
-      displayName: requiredString(body.displayName),
+      displayName: displayString(body.displayName, "displayName"),
       enabled: boolean(body.enabled, "enabled"),
       expectedVersion: integer(body.expectedVersion, 1),
     }));
@@ -138,6 +138,10 @@ function objectBody(value: unknown): Record<string, unknown> {
 function requiredString(value: unknown): string {
   if (typeof value !== "string" || !value.trim()) invalid("Required acquisition string is missing");
   return value.trim();
+}
+function displayString(value: unknown, label: string): string {
+  if (typeof value !== "string") invalid(`Acquisition ${label} must be a string`);
+  return value;
 }
 function exactKeys(body: Record<string, unknown>, allowed: string[]): void {
   const allow = new Set(allowed);
