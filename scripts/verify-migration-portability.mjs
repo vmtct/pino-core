@@ -15,7 +15,8 @@ for (const name of migrationFiles) {
 }
 
 verifyWorkforceCoveragePopulatedUpgrade();
-console.log(`Verified ${migrationFiles.length} migrations for remote D1 trigger portability, including populated Workforce coverage upgrade.`);
+verifyPinoriaWorldDefinitionPopulatedUpgrade();
+console.log(`Verified ${migrationFiles.length} migrations for remote D1 trigger portability, including populated Workforce and Pinoria World upgrades.`);
 
 function verifyWorkforceCoveragePopulatedUpgrade() {
   const db = new DatabaseSync(":memory:");
@@ -48,5 +49,77 @@ function verifyWorkforceCoveragePopulatedUpgrade() {
   let badLegacy=false; try{insertCoverage('bad-legacy','TEACHING_SESSIONS','CLASSROOM_TIME',null,null,null,'manager','2026-10-01T00:00:00.000Z');}catch(error){badLegacy=String(error).includes('WORKFORCE_CLASSROOM_COVERAGE_INVALID');}
   if(!badLegacy) throw new Error('0107 allowed new TEACHING_SESSIONS coverage without provenance');
   insertCoverage('good-full','SHIFT_TEMPLATE','FULL_SHIFT','2026-10-06T17:30','2026-10-06T21:00',JSON.stringify({sourceType:'SHIFT_TEMPLATE',shiftTemplateId:'shift'}),'manager','2026-10-01T00:00:00.000Z');
+  db.close();
+}
+function verifyPinoriaWorldDefinitionPopulatedUpgrade() {
+  const db = new DatabaseSync(":memory:");
+  db.exec(`
+    PRAGMA foreign_keys=ON;
+    CREATE TABLE access_users(id TEXT PRIMARY KEY);
+    CREATE TABLE student_profiles(id TEXT PRIMARY KEY);
+  `);
+  db.exec(readFileSync(new URL("../migrations/0102_pinoria_world_foundation_v1.sql", import.meta.url), "utf8"));
+
+  const userId="00000000-0000-7000-8000-000000000001";
+  const studentId="00000000-0000-7000-8000-000000000002";
+  const worldUng="00000000-0000-7000-8000-000000000011";
+  const sceneUng="00000000-0000-7000-8000-000000000012";
+  const mediaUng="00000000-0000-7000-8000-000000000013";
+  const worldGranted="00000000-0000-7000-8000-000000000021";
+  const sceneGranted="00000000-0000-7000-8000-000000000022";
+  const mediaGranted="00000000-0000-7000-8000-000000000023";
+  const instanceId="00000000-0000-7000-8000-000000000024";
+
+  db.prepare("INSERT INTO access_users VALUES(?)").run(userId);
+  db.prepare("INSERT INTO student_profiles VALUES(?)").run(studentId);
+  const insertWorld=db.prepare("INSERT INTO pinoria_worlds(id,world_key,display_name,world_type,created_by_user_id,created_at,updated_at) VALUES(?,?,?,'CORE',?,'2026-10-01','2026-10-01')");
+  const insertScene=db.prepare("INSERT INTO pinoria_world_scenes(id,world_id,character_layer_id,scene_key,display_name,sort_order,canvas_width,canvas_height,base_asset_key,created_at,updated_at) VALUES(?,?,?,?,?,0,1920,1080,'base.png','2026-10-01','2026-10-01')");
+  const insertCharacter=db.prepare("INSERT INTO pinoria_world_scene_layers(id,scene_id,layer_key,display_name,layer_kind,anchor,created_at,updated_at) VALUES(?,?,'character','Character','CHARACTER','BOTTOM_CENTER','2026-10-01','2026-10-01')");
+  const insertMedia=db.prepare("INSERT INTO pinoria_world_scene_layers(id,scene_id,layer_key,display_name,layer_kind,media_type,asset_key,created_at,updated_at) VALUES(?,?,'media','Media','MEDIA','PNG','media.png','2026-10-01','2026-10-01')");
+
+  db.exec("BEGIN");
+  insertWorld.run(worldUng,"world-one","World One",userId);
+  insertScene.run(sceneUng,worldUng,sceneUng,"scene-one","Scene One");
+  insertCharacter.run(sceneUng,sceneUng);
+  insertMedia.run(mediaUng,sceneUng);
+  insertWorld.run(worldGranted,"world-two","World Two",userId);
+  insertScene.run(sceneGranted,worldGranted,sceneGranted,"scene-two","Scene Two");
+  insertCharacter.run(sceneGranted,sceneGranted);
+  insertMedia.run(mediaGranted,sceneGranted);
+  db.prepare("INSERT INTO pinoria_world_instances(id,student_profile_id,world_id,display_label,status,granted_by_user_id,granted_at,created_at,updated_at) VALUES(?,?,?,'Granted','LIVE',?,'2026-10-01','2026-10-01','2026-10-01')").run(instanceId,studentId,worldGranted,userId);
+  db.prepare("INSERT INTO pinoria_world_instance_scene_states(world_instance_id,scene_id,accessible,updated_by_user_id,updated_at) VALUES(?,?,1,?,'2026-10-01')").run(instanceId,sceneGranted,userId);
+  db.prepare("INSERT INTO pinoria_world_instance_layer_unlocks(world_instance_id,layer_id,unlocked_by_user_id,unlocked_at) VALUES(?,?,?,'2026-10-01')").run(instanceId,mediaGranted,userId);
+  db.exec("COMMIT");
+
+  const migration=readFileSync(new URL("../migrations/0110_pinoria_world_definition_permissiveness.sql", import.meta.url),"utf8");
+  if(/DROP TABLE\s+pinoria_world(?:s|_scenes)\b/i.test(migration)) throw new Error("0110 must not rebuild referenced Pinoria World parent tables");
+  db.exec("BEGIN IMMEDIATE");
+  try { db.exec(migration); db.exec("COMMIT"); } catch(error) { try{db.exec("ROLLBACK");}catch{} throw error; }
+
+  const counts=db.prepare(`SELECT
+    (SELECT count(*) FROM pinoria_worlds) worlds,
+    (SELECT count(*) FROM pinoria_world_scenes) scenes,
+    (SELECT count(*) FROM pinoria_world_scene_layers) layers,
+    (SELECT count(*) FROM pinoria_world_instances) instances,
+    (SELECT count(*) FROM pinoria_world_instance_scene_states) states,
+    (SELECT count(*) FROM pinoria_world_instance_layer_unlocks) unlocks`).get();
+  if(counts.worlds!==2||counts.scenes!==2||counts.layers!==4||counts.instances!==1||counts.states!==1||counts.unlocks!==1) throw new Error(`0110 populated upgrade lost Pinoria rows: ${JSON.stringify(counts)}`);
+
+  const names=db.prepare("SELECT world_key,display_name FROM pinoria_worlds ORDER BY world_key").all();
+  const sceneNames=db.prepare("SELECT scene_key,display_name FROM pinoria_world_scenes ORDER BY scene_key").all();
+  if(names[0]?.display_name!=="World One"||names[1]?.display_name!=="World Two"||sceneNames[0]?.display_name!=="Scene One"||sceneNames[1]?.display_name!=="Scene Two") throw new Error("0110 did not preserve existing World/Scene display names");
+  const runtime=db.prepare(`SELECT wi.id instance_id,s.id scene_id,l.id layer_id
+    FROM pinoria_world_instances wi
+    JOIN pinoria_world_instance_scene_states ss ON ss.world_instance_id=wi.id
+    JOIN pinoria_world_scenes s ON s.id=ss.scene_id AND s.world_id=wi.world_id
+    JOIN pinoria_world_instance_layer_unlocks u ON u.world_instance_id=wi.id
+    JOIN pinoria_world_scene_layers l ON l.id=u.layer_id AND l.scene_id=s.id
+    WHERE wi.id=?`).get(instanceId);
+  if(runtime?.scene_id!==sceneGranted||runtime?.layer_id!==mediaGranted) throw new Error("0110 broke WorldInstance Scene/layer runtime lineage");
+  if(db.prepare("PRAGMA foreign_key_check").all().length!==0) throw new Error("0110 populated upgrade left foreign-key violations");
+
+  db.prepare("UPDATE pinoria_worlds SET display_name='' WHERE id=?").run(worldUng);
+  db.prepare("UPDATE pinoria_world_scenes SET display_name='' WHERE id=?").run(sceneUng);
+  if(db.prepare("SELECT display_name FROM pinoria_worlds WHERE id=?").get(worldUng)?.display_name!==""||db.prepare("SELECT display_name FROM pinoria_world_scenes WHERE id=?").get(sceneUng)?.display_name!=="") throw new Error("0110 did not relax World/Scene display-name completeness");
   db.close();
 }
