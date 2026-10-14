@@ -59,8 +59,13 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     const physicalReward=await foundation.createRewardDefinition(context(),{
       specialtyModuleId:module.id,rewardCode:"archive-physical",rewardKind:"PHYSICAL",displayName:"Archive Physical",createdByUserId:actor,
     });
+    const relic=await foundation.createRelic(context(),{relicKey:"archive-relic",displayName:"Archive Relic",createdByUserId:actor});
+    const relicReward=await foundation.createRewardDefinition(context(),{
+      specialtyModuleId:module.id,rewardCode:"archive-relic",rewardKind:"PINORIA_RELIC",displayName:"Archive Relic",
+      pinoriaRelicId:relic.id,createdByUserId:actor,
+    });
     expect(await foundation.catalog(path.id)).toMatchObject({
-      families:[{id:family.id}],modules:[{id:module.id}],offers:[{id:offer.id}],rewards:[{id:physicalReward.id}],
+      families:[{id:family.id}],modules:[{id:module.id}],offers:[{id:offer.id}],rewards:[{id:physicalReward.id},{id:relicReward.id}],
     });
 
     const purchase=await foundation.purchase(context(),purchaseInput("archive-boundary",offer.id,null));
@@ -118,10 +123,11 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     expect(archiveTriggerRows).not.toEqual(expect.arrayContaining([
       "specialty_claim_active_path_insert","specialty_completion_active_path_insert",
       "specialty_physical_reward_active_path_insert","specialty_physical_reward_active_path_update",
+      "pinoria_student_relic_active_path_insert",
     ]));
     expect(archiveTriggerRows).toEqual(expect.arrayContaining([
       "specialty_purchase_active_path_insert","specialty_entitlement_active_path_insert",
-      "specialty_entitlement_active_path_update","pinoria_student_relic_active_path_insert",
+      "specialty_entitlement_active_path_update",
     ]));
 
     // Existing purchased/allocation truth keeps settling against local FACT physics after archive.
@@ -131,6 +137,8 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     expect(completed.completion.allocationId).toBe(purchase.allocation.id);
     expect(completed.physicalRewards).toHaveLength(1);
     expect(completed.physicalRewards[0]).toMatchObject({rewardDefinitionId:physicalReward.id,status:"PENDING"});
+    expect(completed.pinoriaRelics).toHaveLength(1);
+    expect(completed.pinoriaRelics[0]).toMatchObject({reward_definition_id:relicReward.id,pinoria_relic_id:relic.id});
     const fulfilled=await foundation.fulfillPhysicalReward(context(),completed.physicalRewards[0]!.id,{fulfilledByUserId:actor});
     expect(fulfilled).toMatchObject({status:"FULFILLED",rewardDefinitionId:physicalReward.id});
 
