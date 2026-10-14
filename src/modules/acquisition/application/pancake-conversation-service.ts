@@ -78,7 +78,7 @@ export class PancakeConversationService {
 
   async configureChannel(context: RequestContext, channelId: PancakeChannelId, input: Replay & { displayName: string; enabled: boolean; expectedVersion: number }): Promise<PancakeChannelProjection> {
     validateReplay(input);
-    const displayName = boundedText(input.displayName, "channel displayName", 120);
+    const displayName = displayText(input.displayName, "channel displayName", 120);
     if (typeof input.enabled !== "boolean" || !Number.isSafeInteger(input.expectedVersion) || input.expectedVersion < 1) invalid("Pancake channel command is invalid");
     const scope = "acquisition.pancake.channel.configure";
     const prior = await replay<PancakeChannelProjection>(this.db, scope, input);
@@ -127,7 +127,7 @@ export class PancakeConversationService {
     const at = this.clock().toISOString();
     const channelCandidate = createCanonicalId<"acquisition_pancake_channel">(Date.parse(at));
     const conversationCandidate = createCanonicalId<"acquisition_pancake_conversation">(Date.parse(at));
-    const displayName = optionalText(input.displayName, 120) ?? identity.channel;
+    const displayName = optionalDisplayText(input.displayName, "displayName", 120);
     const channelAudit = createAuditEvent(context, "ACQUISITION_PANCAKE_CHANNEL_DISCOVERED", "acquisition_pancake_channel", channelCandidate, { channel: identity.channel }, undefined, at);
     const conversationAudit = createAuditEvent(context, "ACQUISITION_PANCAKE_CONVERSATION_BOUND", "acquisition_pancake_conversation", conversationCandidate, { externalIdentityId: input.externalIdentityId }, undefined, at);
 
@@ -230,9 +230,13 @@ function boundedText(value: unknown, label: string, max: number): string {
   if (typeof value !== "string" || !value.trim() || value.trim().length > max) invalid(`Pancake ${label} is invalid`);
   return value.trim();
 }
-function optionalText(value: unknown, max: number): string | null {
-  if (value === undefined || value === null || (typeof value === "string" && !value.trim())) return null;
-  return boundedText(value, "displayName", max);
+function displayText(value: unknown, label: string, max: number): string {
+  if (typeof value !== "string" || value.trim().length > max) invalid(`Pancake ${label} is invalid`);
+  return value.trim();
+}
+function optionalDisplayText(value: unknown, label: string, max: number): string {
+  if (value === undefined || value === null) return "";
+  return displayText(value, label, max);
 }
 async function replay<T>(db: D1Database, scope: string, input: Replay): Promise<T | null> {
   const row = await db.prepare("SELECT request_fingerprint,result_json FROM command_receipts WHERE command_scope=? AND idempotency_key_hash=?")

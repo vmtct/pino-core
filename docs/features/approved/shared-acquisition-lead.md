@@ -26,6 +26,12 @@ F1 does not add Pancake identity, conversation binding, inbound webhook processi
 
 Exact runtime authority and required tests are materialized in `shared-acquisition-lead-runtime-handoff-v2.md`. The F0 public create and staff follow-up contracts remain unchanged.
 
+## Current implementation authority — PAP-543 Pancake operator configuration permissiveness
+
+Founder review on 2026-10-13 authorizes the separately reviewed Pancake configuration slice anticipated by this spec. Existing Pancake provider/conversation routing remains a bounded acquisition integration fact; this slice changes only reversible operator configuration around it.
+
+`acquisition_pancake_settings` plus channel `display_name` / `enabled` are operator configuration. Ordinary display-name completeness belongs to the BO UI Contract: Core may persist an empty display name and later enrichment must not require fabricating a provider-derived presentation value. Provider page/channel identity, external-identity linkage, conversation reference/deep-link mapping, discovery provenance, dedupe, access scope, idempotency, concurrency and audit remain strict. Exact executable scope and non-goals are in `shared-acquisition-lead-runtime-handoff-v3.md`.
+
 ## Intent
 Create one canonical cross-brand acquisition boundary for a family that leaves contact information before any specific learning participation is confirmed.
 
@@ -112,4 +118,4 @@ Full CRM scoring, automated messaging/Zalo API, marketing automation, pipeline f
 
 The legacy anonymous F0 public intake remains phone-keyed for compatibility until a separately reviewed cutover. For omnichannel acquisition through Pancake, PLT-LEAD also owns an additive external identity layer whose canonical key is `(provider, provider page/account, provider customer, channel)`. Phone and email attached to that external identity are lookup/enrichment media only: they are normalized and searchable but MUST NOT collapse two distinct provider identities.
 
-One external identity may bind to at most one Acquisition Lead. One Lead may bind multiple external identities/channels. The first successful external-identity→Lead binding is append-only and emits exactly one PII-minimized audit event; idempotent retries do not duplicate that evidence. This extension does not store conversation identity, deep links, webhook delivery state, Parent/Guardian/Student identity, or automatic conversion; those require separate reviewed slices. Pancake remains the conversation system of record while PAP/PINO owns Lead lifecycle and later journey conversion.
+One external identity may bind to at most one Acquisition Lead. One Lead may bind multiple external identities/channels. The first successful external-identity→Lead binding is append-only and emits exactly one PII-minimized audit event; idempotent retries do not duplicate that evidence. Separately reviewed Pancake routing slices may retain provider conversation identity and validated deep-link routing metadata needed to reach the provider system of record, but Core does not own message content. PAP-543 v3 changes only reversible operator configuration around that routing state; webhook delivery state, Parent/Guardian/Student identity, and automatic conversion remain outside this slice. Pancake remains the conversation system of record while PAP/PINO owns Lead lifecycle and later journey conversion.
