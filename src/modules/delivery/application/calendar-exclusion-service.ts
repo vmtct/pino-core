@@ -246,7 +246,7 @@ export class CalendarExclusionService {
         this.db.prepare(`UPDATE calendar_exclusions SET status='ARCHIVED',version=version+1,archived_by_user_id=?,archived_at=?,archive_reason=? WHERE id=? AND version=? AND status='ACTIVE'`).bind(archive.archivedByUserId, at, archiveReason, id, archive.expectedVersion),
         conditionalCorrectionInsert(this.db, replacementId, value, at),
         conditionalDeliveryAudit(this.db, deliveryAudit(context, "delivery.calendar_exclusion_archived", "calendar_exclusion", id, { beforeVersion: current.version, archiveReason, replacedByExclusionId: replacementId }, at), `changes()=1 AND EXISTS(SELECT 1 FROM calendar_exclusions WHERE id=? AND version=? AND status='ARCHIVED')`, [id, archive.expectedVersion + 1]),
-        new AuditRepository(this.db).prepareAppend(deliveryAudit(context, "delivery.calendar_exclusion_revised", "calendar_exclusion", replacementId, { replacesExclusionId: id, centerId: value.centerId, scopeType: value.scope.type }, at)),
+        conditionalDeliveryAudit(this.db, deliveryAudit(context, "delivery.calendar_exclusion_revised", "calendar_exclusion", replacementId, { replacesExclusionId: id, centerId: value.centerId, scopeType: value.scope.type }, at), `EXISTS(SELECT 1 FROM calendar_exclusions WHERE id=?)`, [replacementId]),
       ]);
     } catch (error) { mapDeliveryError(error); }
     const archived = await this.get(id);
