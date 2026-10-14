@@ -21,8 +21,7 @@ const centerRepository = new D1CenterRepository(db);
 const centers = new CenterService(centerRepository);
 const cycles = new OperatingCycleService(new D1OperatingCycleRepository(db), centers);
 const policyCalls: Array<{ action: string; staffMemberId: string; termWeekId: string }> = [];
-let policyAllowed = true;
-const policy: AvailabilityPolicyGate = { decide: (input) => { policyCalls.push(input); return Promise.resolve(policyAllowed ? { allowed: true } : { allowed: false, reason: "CUTOFF" }); } };
+const policy: AvailabilityPolicyGate = { decide: (input) => { policyCalls.push(input); return Promise.resolve({ allowed: true }); } };
 let granted = new Set<string>();
 let boEntitled = true;
 let deniedAssignmentCenterId: string | null = null;
@@ -63,7 +62,6 @@ describe("Workforce shift operations", () => {
     granted = new Set(["workforce.plan.view", "workforce.shift_template.manage", "workforce.assignment.assign", "workforce.availability.submit", "staff.schedule.view_self"]);
     boEntitled = true;
     deniedAssignmentCenterId = null;
-    policyAllowed = true;
     policyCalls.length = 0;
     service = new WorkforceShiftOperationsService(db, authorizer, cycles, policy, new StaffMemberService(db));
     const template = await service.createShiftTemplate(principal, { centerId, code: `SHIFT-${createCanonicalId().slice(-8)}`, displayLabel: "Evening", startLocalTime: "17:30", endLocalTime: "21:00" });
@@ -97,12 +95,12 @@ describe("Workforce shift operations", () => {
     await expect(db.prepare(`DELETE FROM workforce_shift_templates WHERE id=?`).bind(templateId).run()).rejects.toThrow(/WORKFORCE_SHIFT_TEMPLATE_DELETE_FORBIDDEN/);
   });
 
-  it("keeps one own draft per StaffMember+TermWeek and invokes the policy gate", async () => {
+  it("keeps one own draft per StaffMember+TermWeek without using UI window policy as write admission", async () => {
     const first = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     const second = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
     expect(first.id).toBe(second.id);
     expect(first.staffMemberId).toBe(staffId);
-    expect(policyCalls.map((call) => call.action)).toEqual(["EDIT", "EDIT"]);
+    expect(policyCalls).toEqual([]);
     const count = await db.prepare(`SELECT count(*) count FROM workforce_availability_submissions WHERE staff_member_id=? AND term_week_id=?`).bind(staffId, weekId).first<{ count: number }>();
     expect(count?.count).toBe(1);
   });
@@ -133,17 +131,17 @@ describe("Workforce shift operations", () => {
     expect(["2026-09-02", "2026-09-03"]).toContain(current?.items[0]?.workDate);
   });
 
-  it("fails closed on policy denial/inactive staff and keeps SUBMITTED amendable while policy allows with atomic audit", async () => {
+  it("keeps planning writes independent from UI window policy while preserving auth, versioning, submit audit and void physics", async () => {
     const draft = await service.getOrCreateOwnAvailabilityDraft(principal, weekId);
-    policyAllowed = false;
-    await expect(service.replaceOwnAvailabilityItems(principal, draft.id, draft.version, [])).rejects.toMatchObject({ code: "WORKFORCE_AVAILABILITY_POLICY_DENIED" });
-    policyAllowed = true;
-    const submitted = await service.submitOwnAvailability(createRequestContext("development"), principal, draft.id, draft.version);
+    const updated = await service.replaceOwnAvailabilityItems(principal, draft.id, draft.version, []);
+    expect(updated.version).toBe(draft.version + 1);
+    const submitted = await service.submitOwnAvailability(createRequestContext("development"), principal, draft.id, updated.version);
     expect(submitted.status).toBe("SUBMITTED");
     const amended = await service.replaceOwnAvailabilityItems(principal, draft.id, submitted.version, []);
     expect(amended).toMatchObject({ status: "SUBMITTED", version: submitted.version + 1, items: [] });
     const audit = await db.prepare(`SELECT actor_id FROM audit_events WHERE action='WORKFORCE_AVAILABILITY_SUBMITTED' AND subject_id=?`).bind(draft.id).first<{ actor_id: string }>();
     expect(audit?.actor_id).toBe(userId);
+    expect(policyCalls).toEqual([]);
     await db.prepare(`UPDATE workforce_staff_members SET status='inactive' WHERE id=?`).bind(staffId).run();
     await expect(service.getOwnAvailability(principal, weekId)).rejects.toMatchObject({ code: "ACCESS_SURFACE_DENIED" });
     await db.prepare(`UPDATE workforce_staff_members SET status='active' WHERE id=?`).bind(staffId).run();
