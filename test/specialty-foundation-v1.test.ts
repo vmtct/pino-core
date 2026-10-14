@@ -48,7 +48,7 @@ beforeAll(async()=>{  const at="2026-01-01T00:00:00.000Z";
 });
 
 describe("Specialty Foundation V1 catalog and permissive policy",()=>{
-  it("makes an archived Path an effective terminal boundary for Specialty catalog and operations",async()=>{
+  it("keeps archived Path closed to new Specialty setup/sales while existing effect facts settle",async()=>{
     const path=await paths.create(context(),{code:"specialty-archive-boundary",displayName:"Specialty Archive Boundary"});
     const family=await specialties.createFamily(context(),{pathProgramId:path.id,code:"archive-family",displayName:"Archive Family"});
     const module=await specialties.createModule(context(),{familyId:family.id,code:"archive-module",displayName:"Archive Module",level:1});
@@ -56,8 +56,16 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
       specialtyModuleId:module.id,offerCode:"archive-offer",offerMode:"STANDALONE",
       listPriceMinor:100000,currency:"VND",nominalUnits:1,createdByUserId:actor,
     });
+    const physicalReward=await foundation.createRewardDefinition(context(),{
+      specialtyModuleId:module.id,rewardCode:"archive-physical",rewardKind:"PHYSICAL",displayName:"Archive Physical",createdByUserId:actor,
+    });
+    const relic=await foundation.createRelic(context(),{relicKey:"archive-relic",displayName:"Archive Relic",createdByUserId:actor});
+    const relicReward=await foundation.createRewardDefinition(context(),{
+      specialtyModuleId:module.id,rewardCode:"archive-relic",rewardKind:"PINORIA_RELIC",displayName:"Archive Relic",
+      pinoriaRelicId:relic.id,createdByUserId:actor,
+    });
     expect(await foundation.catalog(path.id)).toMatchObject({
-      families:[{id:family.id}],modules:[{id:module.id}],offers:[{id:offer.id}],
+      families:[{id:family.id}],modules:[{id:module.id}],offers:[{id:offer.id}],rewards:[{id:physicalReward.id},{id:relicReward.id}],
     });
 
     const purchase=await foundation.purchase(context(),purchaseInput("archive-boundary",offer.id,null));
@@ -65,7 +73,7 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     expect(entitlementRow?.id).toBeTruthy();
     const entitlementId=entitlementRow!.id as CanonicalId<"specialty_entitlement">;
     const staleEntitlementRevoke=db.prepare("UPDATE specialty_entitlements SET revoked_by_user_id=?,revoked_at=?,revoke_reason=? WHERE id=? AND revoked_at IS NULL").bind(actor,now,"stale revoke",entitlementId);
-    const claimSession=await session("2026-11-06");
+    const claimSession=await session("2026-11-06",path.id);
 
     await paths.update(context(),path.id,{code:path.code,displayName:path.displayName,status:"ARCHIVED",expectedVersion:path.version});
 
@@ -76,9 +84,7 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     expect(globalCatalog.families.some(item=>item.id===family.id)).toBe(false);
     expect(globalCatalog.modules.some(item=>item.id===module.id)).toBe(false);
 
-    // Model a stale preflight: prepare a descendant write before observing the archive,
-    // then execute it only after the Path has become ARCHIVED. The DB trigger is the
-    // commit-time fence, and a failure must roll back sibling statements in the batch.
+    // Definition/configuration and new-right writes remain fenced by current Path lifecycle.
     const staleFamilyId=createCanonicalId<"specialty_family">();
     const rollbackRelicId=createCanonicalId<"pinoria_relic">();
     await expect(db.batch([
@@ -90,7 +96,6 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     expect((await overlays.getSpecialtyEntitlement(entitlementId))?.revokedAt).toBeNull();
     await expect(overlays.revokeSpecialtyEntitlement(context(),entitlementId,{revokedByUserId:actor,reason:"Blocked after archive"}))
       .rejects.toMatchObject({code:ErrorCode.Conflict,message:"Archived Path cannot mutate Specialty descendants"});
-    expect((await overlays.getSpecialtyEntitlement(entitlementId))?.revokedAt).toBeNull();
     await expect(specialties.createFamily(context(),{pathProgramId:path.id,code:"after-archive-family",displayName:"Blocked"}))
       .rejects.toThrow("Archived Path cannot mutate Specialty descendants");
     await expect(specialties.createModule(context(),{familyId:family.id,code:"after-archive-module",displayName:"Blocked",level:2}))
@@ -113,10 +118,37 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     })).rejects.toThrow("Specialty Module is not active");
     await expect(foundation.evaluatePurchase({studentProfileId:student,offerId:offer.id,centerId:center,effectiveAt:now}))
       .rejects.toThrow("Specialty Module is not active");
-    await expect(foundation.claim(context(),purchase.allocation.id,claimInput("archive-boundary",claimSession)))
-      .rejects.toThrow("Specialty Module is not active");
-    await expect(foundation.complete(context(),purchase.allocation.id,completionInput("archive-boundary")))
-      .rejects.toThrow("Specialty Module is not active");
+
+    const archiveTriggerRows=(await db.prepare("SELECT name FROM sqlite_master WHERE type='trigger' AND name LIKE '%_active_path_%' ORDER BY name").all<{name:string}>()).results.map(row=>row.name);
+    expect(archiveTriggerRows).not.toEqual(expect.arrayContaining([
+      "specialty_claim_active_path_insert","specialty_completion_active_path_insert",
+      "specialty_physical_reward_active_path_insert","specialty_physical_reward_active_path_update",
+      "pinoria_student_relic_active_path_insert",
+    ]));
+    expect(archiveTriggerRows).toEqual(expect.arrayContaining([
+      "specialty_purchase_active_path_insert","specialty_entitlement_active_path_insert",
+      "specialty_entitlement_active_path_update",
+    ]));
+
+    // Existing purchased/allocation truth keeps settling against local FACT physics after archive.
+    const claim=await foundation.claim(context(),purchase.allocation.id,claimInput("archive-boundary",claimSession));
+    expect(claim).toMatchObject({allocationId:purchase.allocation.id,sessionId:claimSession,quantity:1});
+    const completed=await foundation.complete(context(),purchase.allocation.id,completionInput("archive-boundary"));
+    expect(completed.completion.allocationId).toBe(purchase.allocation.id);
+    expect(completed.physicalRewards).toHaveLength(1);
+    expect(completed.physicalRewards[0]).toMatchObject({rewardDefinitionId:physicalReward.id,status:"PENDING"});
+    expect(completed.pinoriaRelics).toHaveLength(1);
+    expect(completed.pinoriaRelics[0]).toMatchObject({reward_definition_id:relicReward.id,pinoria_relic_id:relic.id});
+    const fulfilled=await foundation.fulfillPhysicalReward(context(),completed.physicalRewards[0]!.id,{fulfilledByUserId:actor});
+    expect(fulfilled).toMatchObject({status:"FULFILLED",rewardDefinitionId:physicalReward.id});
+
+    // Local FACT guards still prevent replay/over-consumption and preserve exact completion identity.
+    const replayed=await foundation.claim(context(),purchase.allocation.id,claimInput("archive-boundary",claimSession));
+    expect(replayed.id).toBe(claim.id);
+    await expect(foundation.claim(context(),purchase.allocation.id,claimInput("archive-boundary-second",claimSession)))
+      .rejects.toMatchObject({code:ErrorCode.Conflict});
+    const replayedCompletion=await foundation.complete(context(),purchase.allocation.id,completionInput("archive-boundary"));
+    expect(replayedCompletion.completion.id).toBe(completed.completion.id);
   });
 
   it("SPF-001/002 keeps offer economics configurable and defaults to permissive purchase",async()=>{
@@ -279,9 +311,9 @@ function completionInput(seed:string){
     idempotencyKeyHash:hash(seed+"-complete-key"),requestFingerprint:hash(seed+"-complete-fp"),
   };
 }
-async function session(localDate:string){
+async function session(localDate:string,pathProgramId:CanonicalId<"path_program">=pathId){
   return(await sessions.createStandalone(context(),{
-    centerId:center,pathProgramId:pathId,localDate,windowStartsLocal:"18:00",windowEndsLocal:"19:00",createdByUserId:actor,
+    centerId:center,pathProgramId,localDate,windowStartsLocal:"18:00",windowEndsLocal:"19:00",createdByUserId:actor,
   })).id;
 }
 async function seedPolicy(key:string,value:unknown){

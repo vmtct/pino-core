@@ -165,7 +165,6 @@ export class SpecialtyFoundationService{
     const replay=await this.replay("specialty.claim.create",input.idempotencyKeyHash,input.requestFingerprint);
     if(replay)return this.requireClaim(parseCanonicalId<"specialty_unit_claim">(receiptValue(replay,"claimId")));
     const allocation=await this.requireAllocation(allocationId),purchase=await this.requirePurchase(parseCanonicalId<"specialty_purchase">(allocation.specialty_purchase_id));
-    await this.requireActiveModule(parseCanonicalId<"specialty_module">(allocation.specialty_module_id));
     const session=await this.db.prepare("SELECT id,center_id,path_program_id FROM sessions WHERE id=?").bind(input.sessionId).first<{id:string;center_id:string;path_program_id:string}>();if(!session)notFound("Session");
     const sessionCenterId=parseCanonicalId<"center">(session.center_id);
     if(input.centerId&&input.centerId!==sessionCenterId)conflict("Specialty claim Center does not match Session Center");
@@ -194,7 +193,6 @@ export class SpecialtyFoundationService{
     const replay=await this.replay("specialty.completion.create",input.idempotencyKeyHash,input.requestFingerprint);
     if(replay)return this.completionProjection(parseCanonicalId<"specialty_completion">(receiptValue(replay,"completionId")));
     const allocation=await this.requireAllocation(allocationId),completionPolicy=await this.policies.completion(input.centerId??null,input.effectiveAt);
-    await this.requireActiveModule(parseCanonicalId<"specialty_module">(allocation.specialty_module_id));
     if(!completionPolicy.value.manualCompletionAllowed)conflict("Manual Specialty completion is disabled by policy");
     const claimed=await this.claimedUnits(allocationId);
     if(claimed<completionPolicy.value.minimumClaimedUnits)conflict("Specialty completion requires more claimed units");
