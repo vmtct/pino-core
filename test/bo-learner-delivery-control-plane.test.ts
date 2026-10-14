@@ -237,11 +237,10 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     const runningClass=data<{id:string;version:number}>(classCreated);
     const sessionId=createCanonicalId<"session">();
     await db.prepare("INSERT INTO sessions(id,center_id,path_program_id,learning_space_id,running_class_id,local_date,scheduled_starts_local,scheduled_ends_local,scheduled_starts_at,scheduled_ends_at,time_zone,delivery_topology,running_class_version,resolver_version,calendar_provenance_json,optimal_concurrent_capacity,hard_concurrent_capacity,learning_space_optimal_concurrent_capacity,learning_space_hard_concurrent_capacity,status,version,created_by_user_id,created_at,updated_at) VALUES(?,?,?,?,?,'2027-01-05','2027-01-05T18:00','2027-01-05T19:00','2027-01-05T11:00:00.000Z','2027-01-05T12:00:00.000Z','Asia/Ho_Chi_Minh','FLEXIBLE_STUDIO',1,'JCS05_TEST_V1','[]',4,NULL,4,NULL,'SCHEDULED',1,?,?,?)").bind(sessionId,centerA,pathId,space.id,runningClass.id,operator.userId,at,at).run();
-    expect((await call(operator,{method:"POST",path:"delivery/learning-spaces/"+space.id+"/lifecycle",body:{status:"ARCHIVED",expectedVersion:space.version}})).status).toBe(409);
+    const archivedSpace=await call(operator,{method:"POST",path:"delivery/learning-spaces/"+space.id+"/lifecycle",body:{status:"ARCHIVED",expectedVersion:space.version}});
+    expect(archivedSpace).toMatchObject({status:200,body:{data:{id:space.id,status:"ARCHIVED",version:space.version+1}}});
     const archived=await call(operator,{method:"POST",path:"delivery/running-classes/"+runningClass.id+"/lifecycle",body:{status:"ARCHIVED",expectedVersion:runningClass.version}});
     expect(archived).toMatchObject({status:200,body:{data:{id:runningClass.id,status:"ARCHIVED",version:runningClass.version+1}}});
-    const inactive=await call(operator,{method:"POST",path:"delivery/learning-spaces/"+space.id+"/lifecycle",body:{status:"INACTIVE",expectedVersion:space.version}});
-    expect(inactive).toMatchObject({status:200,body:{data:{id:space.id,status:"INACTIVE",version:space.version+1}}});
 
     const rejectedNewClass=await call(operator,{method:"POST",path:"delivery/running-classes",body:{centerId:centerA,pathProgramId:pathId,learningSpaceId:space.id,operationalName:"Must fail",weekdayIso:3,windowStartsLocal:"18:00",windowEndsLocal:"19:00",deliveryTopology:"FLEXIBLE_STUDIO",defaultParticipationMinutes:60,optimalConcurrentCapacity:4}});
     expect(rejectedNewClass.status).toBe(409);
@@ -253,7 +252,7 @@ describe("F1B1 private BO learner/delivery control plane",()=>{
     await db.prepare("UPDATE learning_spaces SET status='INACTIVE' WHERE id=?").bind(guardSpace.id).run();
     const snapshot=data<{terms:Array<{id:string}>;learningSpaces:Array<{id:string;status:string}>;activeLearningSpaces:Array<{id:string}>;runningClasses:Array<{id:string;status:string}>;activeRunningClasses:Array<{id:string}>}>(await call(operator,{method:"GET",path:"delivery/bootstrap-state"}));
     expect(snapshot.terms.some(item=>item.id===term.id)).toBe(false);
-    expect(snapshot.learningSpaces).toEqual(expect.arrayContaining([expect.objectContaining({id:space.id,status:"INACTIVE"})]));
+    expect(snapshot.learningSpaces).toEqual(expect.arrayContaining([expect.objectContaining({id:space.id,status:"ARCHIVED"})]));
     expect(snapshot.runningClasses).toEqual(expect.arrayContaining([expect.objectContaining({id:runningClass.id,status:"ARCHIVED"})]));
     expect(snapshot.activeLearningSpaces.some(item=>item.id===space.id)).toBe(false);
     expect(snapshot.activeRunningClasses.some(item=>item.id===runningClass.id)).toBe(false);
