@@ -244,8 +244,8 @@ export class CalendarExclusionService {
     try {
       await new D1AtomicWriter(this.db).commit([
         this.db.prepare(`UPDATE calendar_exclusions SET status='ARCHIVED',version=version+1,archived_by_user_id=?,archived_at=?,archive_reason=? WHERE id=? AND version=? AND status='ACTIVE'`).bind(archive.archivedByUserId, at, archiveReason, id, archive.expectedVersion),
+        conditionalDeliveryAudit(this.db, deliveryAudit(context, "delivery.calendar_exclusion_archived", "calendar_exclusion", id, { beforeVersion: current.version, archiveReason, replacedByExclusionId: replacementId }, at), `changes()=1 AND EXISTS(SELECT 1 FROM calendar_exclusions WHERE id=? AND version=? AND status='ARCHIVED')`, [id, archive.expectedVersion + 1]),
         insert(this.db, replacementId, value, at),
-        new AuditRepository(this.db).prepareAppend(deliveryAudit(context, "delivery.calendar_exclusion_archived", "calendar_exclusion", id, { beforeVersion: current.version, archiveReason, replacedByExclusionId: replacementId }, at)),
         new AuditRepository(this.db).prepareAppend(deliveryAudit(context, "delivery.calendar_exclusion_revised", "calendar_exclusion", replacementId, { replacesExclusionId: id, centerId: value.centerId, scopeType: value.scope.type }, at)),
       ]);
     } catch (error) { mapDeliveryError(error); }
