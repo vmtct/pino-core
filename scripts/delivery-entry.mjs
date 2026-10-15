@@ -10,6 +10,7 @@ import {
   loadDriftProtocol,
 } from "./lib/drift-protocol.mjs";
 import { resolveAllowedMode, resolveImplementationAuthority } from "./lib/delivery-entry-policy.mjs";
+import { validateCandidateCheckpointReconcile } from "./lib/delivery-checkpoint-reconcile.mjs";
 import { inspectCare } from "./slice-care-lib.mjs";
 
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -96,7 +97,10 @@ const localPaths = [
   ...dirtyPaths,
 ];
 
-const checkpoint = checkpoints.get(feature.featureId) ?? null;
+const canonicalCheckpoint = checkpoints.get(feature.featureId) ?? null;
+const checkpoint = args.checkpointWorktree
+  ? loadCandidateCheckpointOverride({ checkpointWorktree: args.checkpointWorktree, feature, canonicalCheckpoint })
+  : canonicalCheckpoint;
 const checkpointRepo = checkpoint?.repositories?.[repoName] ?? null;
 const checkpointMainDrift = Boolean(checkpointRepo?.mainSha && remoteMainSha && checkpointRepo.mainSha !== remoteMainSha);
 const checkpointHeadDrift = Boolean(checkpointRepo?.headSha && checkpointRepo.headSha !== headSha);
@@ -228,6 +232,34 @@ function candidateFeatures(domain, checkpoints) {
   if (persisted.length) return persisted.map((feature) => `${feature.featureCode} (${feature.featureId})`);
   return features.filter((feature) => !domainValue || feature.domain === domainValue).filter((feature) => ["IMPLEMENTING", "READY_FOR_IMPLEMENTATION", "LOCAL_INTEGRATED"].includes(feature.readinessStatus)).map((feature) => `${feature.featureCode} (${feature.featureId})`).slice(0, 12);
 }
+function loadCandidateCheckpointOverride({ checkpointWorktree, feature, canonicalCheckpoint }) {
+  const checkpointRoot = resolve(checkpointWorktree);
+  if (checkpointRoot !== worktree) fail("--checkpoint-worktree must equal the exact target --worktree");
+  const path = join(checkpointRoot, "docs/features/delivery", `${feature.featureId}.json`);
+  if (!existsSync(path)) fail(`Candidate checkpoint is missing: ${path}`);
+  const candidate = JSON.parse(readFileSync(path, "utf8"));
+  const validation = validateCandidateCheckpointReconcile({
+    canonical: canonicalCheckpoint,
+    candidate,
+    feature,
+    currentEpochs: driftProtocol.epochs,
+    repositoryBindingAllowed: (repositories) => {
+      const keys = Object.keys(repositories);
+      if (keys.length !== 1 || keys[0] !== repoName) return false;
+      const binding = repositories[repoName];
+      if (!binding || binding.branch !== branch || binding.mainSha !== remoteMainSha || binding.baseMainSha !== mergeBaseSha) return false;
+      if (!binding.headSha || git(["cat-file", "-e", `${binding.headSha}^{commit}`], { optional: true }) === null) return false;
+      return git(["diff", "--name-only", `${binding.headSha}..${headSha}`, "--", ".", ":(exclude)docs/features/delivery/**"], { optional: true }) === "";
+    },    appendedEvidenceAllowed: (evidence) => {
+      if (!evidence?.sourceSha || (evidence.repo && evidence.repo !== repoName)) return false;
+      if (git(["cat-file", "-e", `${evidence.sourceSha}^{commit}`], { optional: true }) === null) return false;
+      return git(["diff", "--name-only", `${evidence.sourceSha}..${headSha}`, "--", ".", ":(exclude)docs/features/delivery/**"], { optional: true }) === "";
+    },
+  });
+  if (!validation.ok) fail(`Candidate checkpoint reconciliation rejected: ${validation.reason}`);
+  return validation.checkpoint;
+}
+
 function loadCheckpoints() {
   const result = new Map();
   if (!existsSync(deliveryDir)) return result;
@@ -427,6 +459,7 @@ if (value === "--json") parsed.json = true;
     else if (value === "--no-fetch") parsed.noFetch = true;
     else if (value === "--init-checkpoint") parsed.initCheckpoint = true;
     else if (["--feature", "--domain", "--worktree", "--project"].includes(value)) parsed[value.slice(2)] = values[++index];
+    else if (value === "--checkpoint-worktree") parsed.checkpointWorktree = values[++index];
     else fail(`Unknown argument ${value}`);
   }
   return parsed;
