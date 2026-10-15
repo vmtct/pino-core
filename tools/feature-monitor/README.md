@@ -29,12 +29,12 @@ npm run pino:monitor -- --offline
 The monitor keeps these concepts separate:
 
 - canonical Feature Registry readiness and implementation state;
-- PLT-CARE coordination ownership;
+- legacy PLT-CARE coordination telemetry (facts-only);
 - delivery checkpoint / next-gate evidence;
 - current PR and exact-head CI evidence when GitHub CLI access is available;
 - PLT-RELEASE risk class, staging requirement, and conservatively proven/missing release evidence.
 
-PR state, mergeability, or green CI never upgrades implementation, merge, staging, or production authority. PLT-ENTRY remains exact execution authority and PLT-RELEASE remains the production boundary.
+PR state, mergeability, or green CI never upgrades implementation, merge, staging, or production authority. Legacy PLT-ENTRY/CARE fields are facts-only telemetry; Jira Job + Directives own migrated execution authority, while PAP-185 and release-specific physical gates protect Production.
 
 Packet delivery is rendered as `Feature -> F phase -> Packet -> PR`. The phase is derived only from an explicit canonical packet code such as `PSP-PIANO/F1-CORE`; packets without an explicit `F<n>` segment remain unphased rather than being inferred. Phase supersession/extension is not guessed by the monitor.
 

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "featureCode": "PLT-ENTRY",
   "plannerAuthority": "ADVISORY_ONLY",
-  "exactExecutionAuthority": "PLT_ENTRY",
+  "exactExecutionAuthority": "JIRA_JOB_DIRECTIVES",
   "humanGates": [
     "DESTRUCTIVE_DRIFT",
     "AMBIGUOUS_CANONICAL_AUTHORITY",

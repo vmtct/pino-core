@@ -9,7 +9,6 @@ import {
   escalateForEpochDrift,
   loadDriftProtocol,
 } from "./lib/drift-protocol.mjs";
-import { resolveAllowedMode, resolveImplementationAuthority } from "./lib/delivery-entry-policy.mjs";
 import { inspectCare } from "./slice-care-lib.mjs";
 
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -133,10 +132,10 @@ const delivery = checkpoint?.delivery ?? {};
 const staleEvidence = findStaleEvidence(checkpoint, repoName, headSha);
 const firstUnprovenGate = findFirstUnprovenGate(delivery, staleEvidence);
 const migrationHead = detectMigrationHead(worktree);
-const allowedMode = resolveAllowedMode(feature.readinessStatus);
-const implementationAuthority = resolveImplementationAuthority(feature, allowedMode, { care, drift, staleEvidence });
 const report = {
-  intent: "CONTINUATION_OR_BUILD_ENTRY",
+  intent: "LEGACY_FACT_INSPECTION",
+  advisoryOnly: true,
+  semanticAuthority: "JIRA_JOB_DIRECTIVES",
   featureCode: feature.featureCode,
   featureId: feature.featureId,
   domain: feature.domain,
@@ -178,10 +177,7 @@ const report = {
   }),
   care,
   drift,
-  allowedMode,
-  implementationAuthority,
   firstUnprovenGate,
-  needsReconcile: ["AGENT_RECONCILE", "HUMAN_REVIEW"].includes(drift.action) || staleEvidence.length > 0 || care.materialEditGuard !== "PASS" || implementationAuthority.status === "BLOCKED",
 };
 
 if (args.initCheckpoint && !checkpoint) initializeCheckpoint(feature, report);
@@ -327,7 +323,8 @@ function initializeCheckpoint(feature, report) {
 }
 function printReport(report) {
   const line = (label, value) => console.log(`${label.padEnd(22)} ${value ?? "UNKNOWN"}`);
-  console.log("PINO DELIVERY ENTRY GATE\n");
+  console.log("PINO DELIVERY FACT INSPECTOR — LEGACY COMPATIBILITY\n");
+  line("Semantic authority", report.semanticAuthority);
   line("Feature", `${report.featureCode} (${report.featureId})`);
   line("Domain", report.domain);
   line("Registry", `${report.registry.specStatus} / ${report.registry.implementationStatus} / ${report.registry.readinessStatus}`);
@@ -343,11 +340,8 @@ function printReport(report) {
   line("Care owner", report.care.owner ? `${report.care.owner.projectCode} — ${report.care.owner.projectName}` : "NONE");
   line("Care relation", report.care.relation);
   line("Care branch / PR", report.care.owner ? `${report.care.owner.branch ?? "n/a"} / ${report.care.owner.prNumber ?? "n/a"}` : "n/a");
-  line("Material edit guard", report.care.materialEditGuard);
-  line("Implementation authority", `${report.implementationAuthority.status} — ${report.implementationAuthority.reason}`);
-  line("Drift", `${report.drift.level} / ${report.drift.action}`);
-  line("Needs reconcile", report.needsReconcile ? "YES" : "NO");
-  line("Allowed mode", report.allowedMode);
+  line("Care observation", report.care.materialEditGuard);
+  line("Drift observation", `${report.drift.level} / ${report.drift.action}`);
   line("First unproven gate", `${report.firstUnprovenGate.gate} (${report.firstUnprovenGate.status})`);
   for (const reason of report.drift.reasons ?? []) console.log(`DRIFT ${report.drift.level}: ${reason}`);
   if (report.checkpoint.present && report.checkpoint.checkpointMainDrift) console.log("BASELINE: checkpoint main SHA differs from current remote main.");

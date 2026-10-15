@@ -3,18 +3,18 @@ title: Cross-Project Slice Care Coordination
 document_type: FEATURE_SPEC
 feature_code: PLT-CARE
 feature_id: cross-project-slice-care-coordination
-feature_kind: GOVERNANCE
+feature_kind: LEGACY_SNAPSHOT
 domain: PLATFORM
-spec_status: APPROVED
+spec_status: RECONSTRUCTED
 implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: LOCAL_INTEGRATED
+readiness_status: RECONSTRUCTED_ONLY
 canonical_repo: pino-core
-authority: Founder-approved 2026-08-31 cross-project slice ownership transparency
+authority: Historical coordination/forensic reference; semantic gating retired by PAP-596 on 2026-10-15
 surfaces: pino-core, pino-team-os
 ---
 
-# Cross-Project Slice Care Coordination
+# Cross-Project Slice Care Coordination — Historical Compatibility / Forensic Reference
 
 ## Intent
 
@@ -26,7 +26,7 @@ A feature's product identity, delivery checkpoint, and current care owner remain
 - Delivery Checkpoint answers how far delivery has progressed.
 - Slice Care answers which ChatGPT Project is currently coordinating material work.
 
-Chat/session history is not the care authority.
+Care records are coordination telemetry only. They are not execution authority; Jira Job + live Directives own migrated work authority.
 
 ## Project identities
 
@@ -61,20 +61,19 @@ Freshness is the newest of:
 - open PR update time;
 - care branch commit time.
 
-Expired care becomes `STALE`. A stale claim does not permanently lock a feature and may be reclaimed through the governed entry flow.
+Expired care becomes `STALE`. Staleness is a recheck hint only; no care lease grants takeover authority or blocks Jira-authorized work.
 
 ## Collision behavior
 
-Before material edits, PLT-ENTRY must report care status.
+Migrated paths may inspect care status as collision telemetry, but PLT-CARE no longer grants or blocks material-edit authority.
 
-- Same active Project owner: material care guard PASS.
-- Unclaimed feature: claim required before material edits.
-- Active different Project owner: material edits blocked; dependency support/read-only audit only.
-- Stale claim: reclaim/takeover required.
-- Unknown Project identity: Project Code required.
-- Care backend unavailable: lookup/reconciliation required before material edits.
+- Same active Project owner: useful coordination evidence.
+- Unclaimed feature: no semantic claim prerequisite.
+- Active different Project owner: re-inspect actual branch/PR/process/source ownership and avoid duplicate work; escalate only a real ownership conflict.
+- Stale claim: recheck live facts; do not infer takeover authority.
+- Unknown Project identity or unavailable care backend: care telemetry is unavailable, not a semantic execution veto.
 
-Founder-approved transfer is explicit and requires a concrete reason. Silent takeover is forbidden.
+Actual duplicate-writer hazards remain fail-closed through exact source ownership/readback and narrow physical locks where required.
 
 ## Commands
 
@@ -99,7 +98,7 @@ Care uses repository-level GitHub metadata available to authorized development a
 Claims are leases, not permanent locks. Freshness is evidence-driven and stale claims are explicitly surfaced.
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
-Status lookup is read-only. Claim/heartbeat/release mutate only GitHub coordination issues. Existing active foreign claims fail closed unless explicit Founder-approved transfer is supplied.
+Status lookup is read-only. Claim/heartbeat/release mutate only GitHub coordination issues. Care mutations affect coordination metadata only. Foreign/stale claims never grant or deny migrated source authority; actual concurrent-writer conflicts still fail closed through live factual ownership checks.
 
 ### F5. Audit and Change Provenance
 GitHub issue history, branch/PR references, Project Code, timestamps, and transfer reasons provide durable provenance across expired chat sessions.
@@ -108,14 +107,14 @@ GitHub issue history, branch/PR references, Project Code, timestamps, and transf
 Project identity and care coordination are engineering-governance configuration, not Founder Policy Center business policy.
 
 ### F7. Errors, Observability, and Operational Failure
-Unknown Project Codes, unavailable care backend, active collisions, invalid transfers, and stale claims are explicit in CLI and PLT-ENTRY output.
+Unknown Project Codes, unavailable care backend, active collisions, invalid transfers, and stale claims remain visible as telemetry/warnings; they are not migrated semantic execution gates.
 
 ## Acceptance criteria
 
 - Every configured Project Code is unique.
-- `delivery:enter` reports current care owner and material-edit guard.
-- Unclaimed work requires an explicit Project identity and claim before material edits.
-- Active foreign care produces a collision and blocks duplicate material work.
+- `delivery:enter` may report care owner and legacy guard fields as facts-only compatibility telemetry.
+- Unclaimed work does not require a PLT-CARE claim before Jira-authorized material edits.
+- Active foreign care triggers live ownership inspection; only a real duplicate-writer conflict blocks the overlapping source scope.
 - Care can be heartbeated, released, reclaimed after staleness, or Founder-transferred.
 - Care lookup can list claims across all domains.
 - PR metadata supports `Project-Code`, with a cutover timestamp that does not retroactively fail old PRs.

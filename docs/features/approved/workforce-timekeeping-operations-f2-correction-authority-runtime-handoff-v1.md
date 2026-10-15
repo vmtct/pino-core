@@ -14,7 +14,7 @@ parent_spec: docs/features/approved/workforce-timekeeping-operations.md
 
 ## Purpose
 
-Implement WFM-TIME-BO/F2-CORRECTION-AUTHORITY as the narrow append-only correction layer for canonical CLOSED `TimekeepingSession` attendance after PLT-ENTRY and PLT-CARE permit runtime work under PRJ-WFM.
+Implement WFM-TIME-BO/F2-CORRECTION-AUTHORITY as the narrow append-only correction layer for canonical CLOSED `TimekeepingSession` attendance only within the current Jira Job and applicable Directives for the assigned WFM scope.
 
 ## Scope
 
@@ -78,7 +78,7 @@ Local additive Core work only. Migration must precede runtime code because the r
 
 ## Implementation stop conditions
 
-Stop for destructive/ambiguous drift, foreign care, unresolved migration-number collision, need to mutate raw CLOSED history, need to close OPEN sessions inside F2, assignment correction semantics, approval workflow invention, or any attempt to merge/deploy. Do not weaken WFM-TIME immutable-session triggers or WFM-DUTY ownership to make correction easier.
+Stop for destructive/ambiguous drift, duplicate source ownership, unresolved migration-number collision, need to mutate raw CLOSED history, need to close OPEN sessions inside F2, assignment correction semantics, approval workflow invention, or any attempt to merge/deploy. Do not weaken WFM-TIME immutable-session triggers or WFM-DUTY ownership to make correction easier.
 
 ## Definition of Done
 

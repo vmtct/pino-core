@@ -3,18 +3,18 @@ title: Delivery Entry Governance
 document_type: FEATURE_SPEC
 feature_code: PLT-ENTRY
 feature_id: delivery-entry-governance
-feature_kind: GOVERNANCE
+feature_kind: LEGACY_SNAPSHOT
 domain: PLATFORM
-spec_status: APPROVED
+spec_status: RECONSTRUCTED
 implementation_status: IMPLEMENTED
 foundation_review_status: COMPLETE
-readiness_status: LOCAL_INTEGRATED
+readiness_status: RECONSTRUCTED_ONLY
 canonical_repo: pino-core
-authority: Founder-approved 2026-08-31 persistent delivery-entry standard
+authority: Historical compatibility/forensic reference; superseded by PAP-184 + Jira Job/Directives on 2026-10-15
 surfaces: pino-core, pino-team-os, pino-web
 ---
 
-# Delivery Entry Governance
+# Delivery Entry Governance — Historical Compatibility / Forensic Reference
 
 ## Intent
 
@@ -28,7 +28,7 @@ The Founder is never required to remember or provide branch names, migration num
 
 `featureId` remains the stable machine identity. `featureCode` is the short operator vocabulary and `domain` groups ownership. Migration numbers, permissions, routes, PRs, and release phases remain separate identifiers.
 
-## Required entry behavior
+## Historical factual-inspection behavior
 
 For material repository work, including continuation intent, an agent must:
 
@@ -38,8 +38,8 @@ For material repository work, including continuation intent, an agent must:
 4. treat persisted delivery checkpoints as evidence pointers, never authority;
 5. compare checkpoint Git assumptions with current remote state;
 6. classify drift as `NONE`, `SAFE`, `CONTRACT`, or `DESTRUCTIVE`, reconciling only when the classification requires it;
-7. determine the allowed work mode from canonical readiness;
-8. resume at the first gate that is not independently proven.
+7. report canonical readiness as factual context; Jira Job + live Directives decide work authority;
+8. report the first unproven factual gate without granting or blocking Jira-authorized execution.
 
 If resolution is ambiguous, the tool must fail closed and show candidates rather than invent ownership.
 
@@ -55,7 +55,7 @@ PLT-ENTRY also provides a machine-readable planning layer for ephemeral workers.
 
 `npm run pino:control -- status --json` emits the graph. `npm run pino:next -- --project <Project-Code> --json` ranks bounded candidate work for a Project. Planner ranking is convenience only and never implementation, merge, staging, data-mutation, or production authority.
 
-Every planner row carries `requiresEntryGate: true`. Selecting a row never authorizes acting on it directly. Before acting on a selected worktree, `npm run pino:control -- feature --feature <Feature-Code> --project <Project-Code> --worktree <path> --json` delegates to the canonical exact-worktree PLT-ENTRY gate. The delegated report remains authoritative; the control plane only normalizes it into an operator-facing decision.
+Legacy planner rows may still expose `requiresEntryGate` for compatibility, but that flag is historical telemetry only. `pino:control feature` / `delivery:enter` may inspect exact-worktree Git, checkpoint, dependency and care facts; their output cannot grant, deny, or replace Jira Job + Directive authority.
 
 Recorded care heartbeat age is not sufficient to grant takeover because open-PR or branch activity may extend freshness. Potentially stale recorded care therefore becomes a live-care recheck requirement rather than autonomous reclaim authority.
 
@@ -106,7 +106,7 @@ This feature is developer/governance tooling and grants no runtime permission. I
 
 ### F3. Lifecycle and Time
 
-Delivery and planning status are point-in-time evidence. Remote-main movement, dependency movement, care activity, or changed release artifacts invalidate assumptions that depend on the old state. Exact material execution always re-enters through current PLT-ENTRY state.
+Delivery and planning status are point-in-time evidence. Remote-main movement, dependency movement, care activity, or changed release artifacts invalidate assumptions that depend on the old state. Migrated execution re-inspects current facts directly; PLT-ENTRY state cannot grant or block Jira-authorized execution.
 
 ### F4. Mutation Safety, Idempotency, and Concurrency
 
@@ -145,11 +145,11 @@ Ambiguous feature resolution, missing registry authority, stale checkpoints, una
 - Ambiguous continuation fails closed with candidate features.
 - `pino:control status` emits a machine-readable global work graph without granting mutation authority.
 - `pino:next` ranks Project-scoped candidate work while surfacing dependency and care blockers.
-- Every planner selection requires the exact PLT-ENTRY gate before action.
-- `pino:control feature` delegates to exact-worktree PLT-ENTRY and preserves human-review, reconcile, care, and implementation-authority boundaries.
-- Unknown dependency requirement vocabulary and unavailable care fail closed.
-- Core `AGENTS.md` requires entry reconciliation before material continuation work.
-- Team `AGENTS.md` points application work back to the same Core entry authority.
+- Planner selections remain advisory; migrated execution inspects exact Git/Jira facts directly and does not require PLT-ENTRY semantic clearance.
+- `pino:control feature` may expose exact-worktree Entry/Care facts as compatibility telemetry; Jira Job + Directives own semantic work authority and PAP-507 owns review obligation.
+- Unknown dependency or unavailable factual evidence is surfaced explicitly; only the specific physical/safety fact it prevents fails closed, not a legacy feature-level semantic authority.
+- Core `AGENTS.md` treats legacy Entry as facts-only compatibility inspection on migrated paths.
+- Migrated application work follows Jira Job + Directives and live factual readback rather than a Core Entry authority layer.
 
 ## Rollout
 

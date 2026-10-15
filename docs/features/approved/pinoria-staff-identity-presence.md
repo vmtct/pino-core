@@ -134,7 +134,7 @@ Implementation order is F0 -> F2 -> F3 -> F1 -> F4 -> F5. F1 may follow in paral
 No payroll, scheduling redesign, shift registration, unscheduled exception implementation, learner Ward 1-of-3 redesign, new Pinoria economy, Staff companion progression, Wish/gacha, Staff achievements, Founder UI, production release, or TV device-principal redesign unless strictly required by an independently approved prerequisite.
 
 ## Technical Readiness
-Ready for implementation after this governance packet is canonical. Runtime implementation must start from fresh current-main worktrees, run PLT-ENTRY/CARE, reuse existing atomic House and WFM-TIME conventions, use additive migrations, and stop at `DEV_HANDOFF_READY / PRE-INDEPENDENT-AUDIT` with exact SHA evidence. Merge/release remain separate authorities.
+Ready for implementation after this governance packet is canonical. Runtime implementation must start from fresh current-main worktrees, follow the current Jira Job + applicable Directives, verify live ownership/current-main facts, reuse existing atomic House and WFM-TIME conventions, use additive migrations, and stop at `DEV_HANDOFF_READY / PRE-INDEPENDENT-AUDIT` with exact SHA evidence. Merge/release remain separate authorities.
 
 ## Related
 - ADR 0037 — umbrella canonical ownership / one Person, one Pinoria Self.

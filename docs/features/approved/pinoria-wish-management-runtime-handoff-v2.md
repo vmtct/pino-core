@@ -144,7 +144,7 @@ This avoids a Core-first compatibility outage. Production remains separately aut
 
 Core: `npm run pino:resume -- --feature PNR-WISH --project PRJ-PNR`, targeted Wish/Activity tests, `npm run types`, `npm run verify`, and `git diff --check`.
 
-Team: `npm run delivery:enter -- --core <current-core-main> --feature PNR-WISH`, targeted Activity contract tests, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `git diff --check`.
+Team: re-attest exact current Core main, candidate/worktree cleanliness and live ownership facts, then run targeted Activity contract tests, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `git diff --check`.
 ## Team Surface Decision
 
 ```yaml

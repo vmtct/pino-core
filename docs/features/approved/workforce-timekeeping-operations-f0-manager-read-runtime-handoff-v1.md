@@ -14,7 +14,7 @@ parent_spec: docs/features/approved/workforce-timekeeping-operations.md
 
 ## Purpose
 
-Implement WFM-TIME-BO/F0-MANAGER-READ only after PLT-ENTRY and PLT-CARE permit runtime work under PRJ-WFM.
+Implement WFM-TIME-BO/F0-MANAGER-READ only within the current Jira Job and applicable Directives for the assigned WFM scope; live branch/worktree/PR/process facts must show no duplicate source ownership before material edits.
 
 ## Scope
 
@@ -26,7 +26,7 @@ No F1+, Team UI, session/assignment mutation, corrections, payroll, policy/netwo
 
 ## Dependencies and prerequisites
 
-Reuse workforce-timekeeping, workforce-weekly-shift-planning, workforce-staff-records, tos-access-control and center-identity contracts present in this branch. Read their registered handoffs and relevant migrations/tests before runtime work. Governance registration is preparatory; branch-local readiness alone never grants entry. Run `npm run delivery:enter -- --feature WFM-TIME-BO --project PRJ-WFM --json`; claim only if recognized and unclaimed, then rerun until PASS. If branch-local governance is not recognized, stop and report the exact blocker without bypass.
+Reuse workforce-timekeeping, workforce-weekly-shift-planning, workforce-staff-records, tos-access-control and center-identity contracts present in this branch. Read their registered handoffs and relevant migrations/tests before runtime work. Governance registration is preparatory; branch-local readiness alone never grants authority. Before material edits, inspect exact current main, candidate/worktree cleanliness, dependency movement, active PR/process ownership, and the Jira Job/Directives. If those facts are ambiguous or show duplicate source ownership, stop and report the exact blocker without inventing or bypassing authority.
 
 ## Module and ownership boundary
 
@@ -70,7 +70,7 @@ Cover exact workDate/range endpoints, Staff/status filtering, invalid calendar d
 
 ## Validation commands
 
-Run focused manager-read and existing Timekeeping/BO authorization Vitest suites, `npm run verify:feature-contracts`, and full `npm run verify` after implementation. Report actual results; no audit command is authorized in this session. If entry blocks before runtime, run governance verification only and report implementation tests as not run.
+Run focused manager-read and existing Timekeeping/BO authorization Vitest suites, `npm run verify:feature-contracts`, and full `npm run verify` after implementation. Report actual results; no audit command is authorized in this session. If live Jira/Git/dependency facts block runtime work before edits, run governance verification only and report implementation tests as not run.
 
 ## Rollout and rollback safety
 
@@ -78,7 +78,7 @@ Local additive Core work only. No production/shared D1, deployment, release prep
 
 ## Implementation stop conditions
 
-Stop for unrecognized branch-local governance, non-PASS care/entry, fresh foreign care, ambiguous/destructive drift, new schema, new product semantics, F1+, second timekeeping authority or required private evidence exposure. Do not bypass gates or weaken verifiers. Reconcile ordinary permitted contract drift through the canonical entry protocol.
+Stop for unrecognized branch-local governance, duplicate source ownership, ambiguous/destructive drift, new schema, new product semantics, F1+, second timekeeping authority or required private evidence exposure. Do not bypass Jira authority or weaken verifiers. Reconcile ordinary contract drift from exact current-main and dependency facts before continuing.
 
 ## Definition of Done
 

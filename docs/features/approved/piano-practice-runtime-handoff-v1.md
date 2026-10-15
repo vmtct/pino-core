@@ -104,7 +104,7 @@ After this handoff is merged, Packets A/B/C may run in parallel because the F0 c
 - Packet A may change Core implementation internals but not the frozen external semantics without reconcile.
 - Packet B owns BO presentation files only plus its bounded Core adapter.
 - Packet C owns Piner presentation files only plus its bounded learner-read adapter.
-- Any contract change affecting page shape, publish/version semantics, media references or authorization is `CONTRACT` drift and requires PLT-ENTRY reconcile across all active packets.
+- Any contract change affecting page shape, publish/version semantics, media references or authorization is `CONTRACT` drift and requires exact current-main/dependency reconciliation across all active packets before more material work.
 
 ## F0 integration acceptance
 
@@ -163,7 +163,7 @@ Stable failures must cover unauthorized Staff/Student, invalid resource/page, mi
 
 ## Validation commands
 
-At minimum run repository typecheck/lint, feature governance, delivery checkpoint verification, migration portability when schema changes, targeted Practice tests, and the relevant production build for BO/Piner consumers. Each packet must rerun PLT-ENTRY against current main before material work and before merge.
+At minimum run repository typecheck/lint, feature governance, delivery checkpoint verification, migration portability when schema changes, targeted Practice tests, and the relevant production build for BO/Piner consumers. Each packet must re-attest exact current main, candidate cleanliness, dependency drift, CI binding, and live ownership facts before material work and before merge.
 
 ## Definition of Done — F0
 
@@ -203,7 +203,7 @@ Merge does not authorize production. Roll out Core schema/runtime first where re
 
 ## Implementation stop conditions
 
-Stop material work and reconcile if PLT-ENTRY reports destructive drift, the F0 page/publish contract changes, protected media delivery is not usable, required authorization authority is unavailable, or another stream changes the same canonical Practice persistence/API surface incompatibly.
+Stop material work and reconcile if exact Git/dependency facts show destructive or ambiguous drift, the F0 page/publish contract changes, protected media delivery is not usable, required authorization authority is unavailable, or another stream changes the same canonical Practice persistence/API surface incompatibly.
 
 ## Independent audit
 
