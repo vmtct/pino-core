@@ -118,6 +118,16 @@ describe("Specialty Foundation V1 catalog and permissive policy",()=>{
     expect(refreshedCatalog.offers.map(item=>item.id)).toEqual(expect.arrayContaining([offer.id,addedOffer.id]));
     expect(refreshedCatalog.rewards.map(item=>item.id)).toEqual(expect.arrayContaining([physicalReward.id,relicReward.id,addedReward.id]));
 
+    // Path archive is decoupled, but local definition lifecycle integrity remains enforced.
+    const archivedModule=await specialties.updateModule(context(),addedModule.id,{familyId:addedFamily.id,code:addedModule.code,displayName:addedModule.displayName,level:addedModule.level,sortOrder:addedModule.sortOrder,status:"ARCHIVED",expectedVersion:addedModule.version});
+    await expect(foundation.createOffer(context(),{specialtyModuleId:archivedModule.id,offerCode:"archived-module-offer",offerMode:"STANDALONE",listPriceMinor:120000,currency:"VND",nominalUnits:1,createdByUserId:actor}))
+      .rejects.toMatchObject({code:ErrorCode.Conflict,message:"Specialty Module is not active"});
+    await expect(foundation.createRewardDefinition(context(),{specialtyModuleId:archivedModule.id,rewardCode:"archived-module-reward",rewardKind:"PHYSICAL",displayName:"Blocked Reward",createdByUserId:actor}))
+      .rejects.toMatchObject({code:ErrorCode.Conflict,message:"Specialty Module is not active"});
+    await db.prepare("UPDATE pinoria_relics SET status='ARCHIVED',updated_at=?,version=version+1 WHERE id=?").bind(now,directRelicId).run();
+    await expect(foundation.createRewardDefinition(context(),{specialtyModuleId:module.id,rewardCode:"archived-relic-reward",rewardKind:"PINORIA_RELIC",displayName:"Blocked Relic Reward",pinoriaRelicId:directRelicId,createdByUserId:actor}))
+      .rejects.toMatchObject({code:ErrorCode.Conflict,message:"Pinoria Relic is not active"});
+
     await expect(foundation.evaluatePurchase({studentProfileId:student,offerId:offer.id,centerId:center,effectiveAt:now}))
       .rejects.toThrow("Specialty Module is not active");
 
