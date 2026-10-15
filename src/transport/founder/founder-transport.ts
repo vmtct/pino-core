@@ -14,7 +14,8 @@ import { FounderMirrorProjectionService, type FounderMirrorPersonaKind } from ".
 import { DomainError } from "../../platform/errors/domain-error";
 import { ErrorCode } from "../../platform/errors/error-codes";
 import { parseCanonicalId } from "../../platform/ids/canonical-id";
-import { AiDataChangeSetService } from "../../modules/ai-data/application/ai-data-change-set-service";
+import { AiDataChangeSetService, type AiDataProposalInput } from "../../modules/ai-data/application/ai-data-change-set-service";
+import { AiDataSnapshotService, type AiDataSnapshotRequest } from "../../modules/ai-data/application/ai-data-snapshot-service";
 import { WebCmsService, type WebCmsSlotSummary } from "../../modules/web-cms/application/web-cms-service";
 import { readWebCmsSourceManifest } from "../../modules/web-cms/application/web-cms-manifest-source";
 import { webCmsSite, type WebCmsManifestEntry } from "../../modules/web-cms/domain/editorial-content";
@@ -27,7 +28,9 @@ export async function executeFounderRequest(env:Env,request:FounderRequest,actor
   const context=createFounderRequestContext(env.APP_ENV,validateActor(actor));
   try{
     const method=request.method.toUpperCase(),path=request.path.replace(/^\/+|\/+$/g,""),body=request.body===undefined?{}:objectBody(request.body);
-    const aiData=new AiDataChangeSetService(env.DB);
+    const aiData=new AiDataChangeSetService(env.DB),aiSnapshot=new AiDataSnapshotService(env.DB);
+    if(method==="POST"&&path==="ai/snapshot")return ok(await aiSnapshot.capture(body as unknown as AiDataSnapshotRequest),context.requestId);
+    if(method==="POST"&&path==="ai/change-sets/proposals")return created(await aiData.submitFromGpt(body as unknown as AiDataProposalInput),context.requestId);
     if(method==="GET"&&path==="ai/change-sets")return ok(await aiData.list(optionalInteger(body.limit,50)),context.requestId);
     const aiChangeSet=/^ai\/change-sets\/([0-9a-f-]{36})(?:\/(approve|reject|reconcile))?$/.exec(path);
     if(method==="GET"&&aiChangeSet&&!aiChangeSet[2]){const data=await aiData.get(aiChangeSet[1]!);if(!data)notFound("AI change set not found");return ok(data,context.requestId);}

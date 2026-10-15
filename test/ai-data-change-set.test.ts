@@ -1,11 +1,14 @@
 import { env } from "cloudflare:test";
 import { beforeAll, describe, expect, it } from "vitest";
 import { AiDataChangeSetService, type AiDataProposalInput } from "../src/modules/ai-data/application/ai-data-change-set-service";
+import { AiDataSnapshotService, type AiDataSnapshot } from "../src/modules/ai-data/application/ai-data-snapshot-service";
+import { executeFounderRequest } from "../src/transport/founder/founder-transport";
+import { listAiDataCapabilities } from "../src/modules/ai-data/application/ai-data-capability-registry";
 import { ensureInitialCenter } from "../src/modules/center/application/bootstrap";
 import { D1CenterRepository } from "../src/modules/center/infrastructure/d1/center-repository";
 import { ensureFounderBootstrap } from "../src/modules/access-control/application/bootstrap";
 import { createRequestContext } from "../src/app/request-context";
-import type { CanonicalId } from "../src/platform/ids/canonical-id";
+import { createCanonicalId, type CanonicalId } from "../src/platform/ids/canonical-id";
 
 const db=env.DB;
 const clock=()=>new Date("2026-09-23T01:00:00.000Z");
@@ -102,12 +105,12 @@ describe("AI Data change-set Founder gate",()=>{
     await db.prepare(`UPDATE ai_change_sets SET status='APPLYING',approved_by_user_id=?,approved_at=?,
       apply_attempt_id=?,apply_started_at=?,updated_at=?,version=version+1 WHERE id=?`)
       .bind(founderUserId,at,attempt,at,at,pending.id).run();
-    const term=pending.plan.operations.find(op=>op.resource==="operating_term")!;
-    await db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at)
-      VALUES(?,?,?,?,?,?,?,?)`).bind(term.recordId,term.data.centerId,term.data.code,term.data.displayName,term.data.startDate,term.data.endDate,at,at).run();
-    for(const week of pending.plan.operations.filter(op=>op.resource==="operating_term_week")){
-      await db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at)
-        VALUES(?,?,?,?,?,?,?,?,?)`).bind(week.recordId,week.data.termId,week.data.code,week.data.ordinal,week.data.startDate,week.data.endDate,week.data.rhythmKey,at,at).run();
+    const term=pending.plan.operations.find(op=>op.resource==="operating_term"&&op.op==="create")!;
+    await db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at,ai_apply_attempt_id)
+      VALUES(?,?,?,?,?,?,?,?,?)`).bind(term.recordId,term.data.centerId,term.data.code,term.data.displayName,term.data.startDate,term.data.endDate,at,at,attempt).run();
+    for(const week of pending.plan.operations.filter(op=>op.resource==="operating_term_week"&&op.op==="create")){
+      await db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at,ai_apply_attempt_id)
+        VALUES(?,?,?,?,?,?,?,?,?,?)`).bind(week.recordId,week.data.termId,week.data.code,week.data.ordinal,week.data.startDate,week.data.endDate,week.data.rhythmKey,at,at,attempt).run();
     }
     const reconciled=await service.reconcile(pending.id,founderUserId);
     expect(reconciled.status).toBe("APPLIED");
@@ -115,6 +118,269 @@ describe("AI Data change-set Founder gate",()=>{
     expect(await db.prepare("SELECT count(*) count FROM terms WHERE code='AI-TERM-FULL'").first()).toEqual({count:1});
     const termId=term.recordId;
     expect(await db.prepare("SELECT count(*) count FROM term_weeks WHERE term_id=?").bind(termId).first()).toEqual({count:2});
+  });
+
+  it("does not attribute an independent writer's identical TermWeek state to the in-flight AI attempt",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-provenance-seed","Provenance seed","AI-PROVENANCE-SEED"));
+    const applied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const week=applied.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Provenance reconcile proof",scope:{termWeekIds:[week.recordId]}});
+    const before=snapshot.data.termWeeks[0]!;
+    const pending=await service.submitFromGpt({purpose:"Ambiguous update provenance",idempotencyKey:"ai-data-provenance-reconcile",snapshot,operations:[{ref:"update",resource:"operating_term_week",op:"update",data:{termWeekId:week.recordId,expectedUpdatedAt:before.updatedAt,code:"W01-PROVENANCE",ordinal:before.ordinal,startDate:before.startDate,endDate:before.endDate,rhythmKey:"BUILD"}}]});
+    const attempt=createCanonicalId<"ai_change_set_apply">();
+    const at=clock().toISOString();
+    await db.prepare(`UPDATE ai_change_sets SET status='APPLYING',approved_by_user_id=?,approved_at=?,apply_attempt_id=?,apply_started_at=?,updated_at=?,version=version+1 WHERE id=?`)
+      .bind(founderUserId,at,attempt,at,at,pending.id).run();
+    expect(await db.prepare("SELECT ai_apply_attempt_id aiApplyAttemptId FROM term_weeks WHERE id=?").bind(week.recordId).first<{aiApplyAttemptId:string|null}>()).toEqual({aiApplyAttemptId:applied.applyAttemptId});
+
+    await db.prepare("UPDATE term_weeks SET code='W01-PROVENANCE',rhythm_key='BUILD',updated_at='2026-09-23T01:00:11.000Z' WHERE id=?").bind(week.recordId).run();
+    expect(await db.prepare("SELECT ai_apply_attempt_id aiApplyAttemptId FROM term_weeks WHERE id=?").bind(week.recordId).first<{aiApplyAttemptId:string|null}>()).toEqual({aiApplyAttemptId:null});
+
+    const reconciled=await service.reconcile(pending.id,founderUserId);
+    expect(reconciled.status).toBe("OUTCOME_UNKNOWN");
+    expect(reconciled.applyReceipt).toBeNull();
+    expect(reconciled.reconcile).toMatchObject({outcome:"PARTIAL_OR_MISMATCHED"});
+  });
+
+  it("reuses the canonical active-Center invariant for snapshotless and snapshot-bound Term creation",async()=>{
+    const inactiveCenterId=createCanonicalId<"center">();
+    const at=clock().toISOString();
+    await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Bangkok','inactive',?,?)`)
+      .bind(inactiveCenterId,"AI_DATA_INACTIVE","AI Data Inactive",at,at).run();
+    const operation={ref:"term",resource:"operating_term" as const,op:"create" as const,data:{centerId:inactiveCenterId,code:"INACTIVE-CENTER",displayName:"Inactive Center",startDate:"2026-10-01",endDate:"2026-10-14"}};
+    await expect(service.submitFromGpt({purpose:"Snapshotless inactive Center must fail",idempotencyKey:"ai-data-inactive-center-v1",operations:[operation]})).rejects.toMatchObject({code:"CENTER_INACTIVE"});
+
+    const snapshot=await new AiDataSnapshotService(db,clock).capture({purpose:"Inactive Center bounded snapshot",scope:{centerIds:[inactiveCenterId]}});
+    await expect(service.submitFromGpt({purpose:"Snapshot-bound inactive Center must fail",idempotencyKey:"ai-data-inactive-center-v2",snapshot,operations:[operation]})).rejects.toMatchObject({code:"CENTER_INACTIVE"});
+  });
+
+
+  it("captures a bounded live snapshot with current capability descriptors and detects drift",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-snapshot-seed","Snapshot seed","AI-SNAPSHOT-SEED"));
+    const applied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const week=applied.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create");
+    expect(week).toBeTruthy();
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Plan a bounded TermWeek update",scope:{termWeekIds:[week!.recordId]}});
+    expect(snapshot.stateHash).toMatch(/^[0-9a-f]{64}$/);
+    expect(snapshot.data.termWeeks).toHaveLength(1);
+    expect(snapshot.data.termWeeks[0]!.id).toBe(week!.recordId);
+    expect(snapshot.capabilities.map(item=>item.id)).toEqual(expect.arrayContaining(["operating_term.create","operating_term.update","operating_term_week.create","operating_term_week.update"]));
+    expect(listAiDataCapabilities().find(item=>item.id==="operating_term_week.update")).toMatchObject({version:"3",operation:"update",cleanup:"REVERSE_UPDATE",authorityScope:"operating_cycle.manage"});
+    await expect(snapshots.assertCurrent(snapshot)).resolves.toBeUndefined();
+    await db.prepare("UPDATE term_weeks SET code='DRIFTED',updated_at='2026-09-23T01:00:01.000Z' WHERE id=?").bind(week!.recordId).run();
+    await expect(snapshots.assertCurrent(snapshot)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+  });
+
+  it("binds an immutable proposal to a fresh snapshot and rejects stale snapshot submission",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-bound-seed","Bound seed","AI-BOUND-SEED"));
+    const applied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const week=applied.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Bound proposal",scope:{termWeekIds:[week.recordId]}});
+    const row=await db.prepare("SELECT updated_at updatedAt FROM term_weeks WHERE id=?").bind(week.recordId).first<{updatedAt:string}>();
+    const input:AiDataProposalInput={purpose:"Update from current snapshot",idempotencyKey:"ai-data-v2-bound-update",snapshot,operations:[{ref:"week_update",resource:"operating_term_week",op:"update",data:{termWeekId:week.recordId,expectedUpdatedAt:row!.updatedAt,code:"W01-V2",ordinal:1,startDate:"2026-10-01",endDate:"2026-10-07",rhythmKey:"OPENING"}}]};
+    const pending=await service.submitFromGpt(input);
+    expect(pending.plan.snapshot).toMatchObject({stateHash:snapshot.stateHash,capabilityVersions:snapshot.capabilityVersions});
+    expect(pending.preview.destinationTables).toEqual([{table:"term_weeks",creates:0,updates:1}]);
+    expect(pending.validation).toMatchObject({valid:true,allowedOperations:["update"],snapshotStateHash:snapshot.stateHash});
+    await expect(service.get(pending.id)).resolves.toMatchObject({validation:{snapshotCurrent:true}});
+    expect(await db.prepare("SELECT code FROM term_weeks WHERE id=?").bind(week.recordId).first()).toEqual({code:"W01"});
+
+    const stale=await snapshots.capture({purpose:"Stale proposal",scope:{termWeekIds:[week.recordId]}});
+    await db.prepare("UPDATE term_weeks SET code='EXTERNAL',updated_at='2026-09-23T01:00:02.000Z' WHERE id=?").bind(week.recordId).run();
+    await expect(service.get(pending.id)).resolves.toMatchObject({validation:{snapshotCurrent:false}});
+    await expect(service.submitFromGpt({...input,idempotencyKey:"ai-data-v2-stale-update",snapshot:stale})).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+  });
+
+  it("requires update plans to bind a fresh snapshot whose scope covers every mutation target",async()=>{
+    const firstSeed=await service.submitFromGpt(proposal("ai-data-scope-seed-1","Scope seed one","AI-SCOPE-SEED-1"));
+    const firstApplied=await service.approveAndApply(firstSeed.id,firstSeed.planHash,founderUserId);
+    const firstTerm=firstApplied.plan.operations.find(op=>op.resource==="operating_term"&&op.op==="create")!;
+    const firstWeek=firstApplied.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create")!;
+    const secondSeed=await service.submitFromGpt(proposal("ai-data-scope-seed-2","Scope seed two","AI-SCOPE-SEED-2"));
+    const secondApplied=await service.approveAndApply(secondSeed.id,secondSeed.planHash,founderUserId);
+    const secondWeek=secondApplied.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const firstBefore=(await snapshots.capture({purpose:"Prepare scoped update",scope:{termWeekIds:[firstWeek.recordId]}})).data.termWeeks[0]!;
+    const operation={ref:"scoped_update",resource:"operating_term_week" as const,op:"update" as const,data:{termWeekId:firstWeek.recordId,expectedUpdatedAt:firstBefore.updatedAt,code:"W01-SCOPED",ordinal:firstBefore.ordinal,startDate:firstBefore.startDate,endDate:firstBefore.endDate,rhythmKey:"BUILD"}};
+
+    await expect(service.submitFromGpt({purpose:"Missing snapshot must fail",idempotencyKey:"ai-data-update-no-snapshot",operations:[operation]})).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+
+    const unrelated=await snapshots.capture({purpose:"Unrelated live scope",scope:{termWeekIds:[secondWeek.recordId]}});
+    await expect(service.submitFromGpt({purpose:"Out of scope snapshot must fail",idempotencyKey:"ai-data-update-wrong-scope",snapshot:unrelated,operations:[operation]})).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+
+    const parentScoped=await snapshots.capture({purpose:"Parent Term covers target",scope:{termIds:[firstTerm.recordId]}});
+    const accepted=await service.submitFromGpt({purpose:"Parent-scoped update",idempotencyKey:"ai-data-update-parent-scope",snapshot:parentScoped,operations:[operation]});
+    expect(accepted.plan.snapshot?.scope.termIds).toContain(firstTerm.recordId);
+    expect(accepted.validation).toMatchObject({valid:true,allowedOperations:["update"],snapshotStateHash:parentScoped.stateHash});
+  });
+
+  it("fails closed at Founder apply when the bound snapshot became stale",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-stale-apply-seed","Stale apply seed","AI-STALE-APPLY-SEED"));
+    const appliedSeed=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const week=appliedSeed.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Stale-at-apply proof",scope:{termWeekIds:[week.recordId]}});
+    const before=snapshot.data.termWeeks[0]!;
+    const pending=await service.submitFromGpt({purpose:"Must fail when snapshot drifts before approval",idempotencyKey:"ai-data-v2-stale-at-apply",snapshot,operations:[{ref:"update",resource:"operating_term_week",op:"update",data:{termWeekId:week.recordId,expectedUpdatedAt:before.updatedAt,code:"SHOULD-NOT-WRITE",ordinal:before.ordinal,startDate:before.startDate,endDate:before.endDate,rhythmKey:"BUILD"}}]});
+    await db.prepare("UPDATE term_weeks SET code='EXTERNAL-DRIFT',updated_at='2026-09-23T01:00:04.000Z' WHERE id=?").bind(week.recordId).run();
+    await expect(service.approveAndApply(pending.id,pending.planHash,founderUserId)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    await expect(service.get(pending.id)).resolves.toMatchObject({status:"PENDING_APPROVAL",approvedByUserId:null,applyReceipt:null,validation:{snapshotCurrent:false}});
+    expect(await db.prepare("SELECT code FROM term_weeks WHERE id=?").bind(week.recordId).first()).toEqual({code:"EXTERNAL-DRIFT"});
+  });
+
+  it("rejects snapshot-bound V2 mixed plans whose create parent is outside snapshot scope",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-mixed-scope-seed","Mixed scope seed","AI-MIXED-SCOPE-SEED"));
+    const applied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const week=applied.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Only the existing week is in scope",scope:{termWeekIds:[week.recordId]}});
+    const before=snapshot.data.termWeeks[0]!;
+    const secondCenterId=createCanonicalId<"center">();
+    const at=clock().toISOString();
+    await db.prepare(`INSERT INTO centers(id,center_key,display_name,time_zone,status,created_at,updated_at) VALUES(?,?,?,'Asia/Bangkok','active',?,?)`)
+      .bind(secondCenterId,"AI_DATA_SCOPE_B","AI Data Scope B",at,at).run();
+    await expect(service.submitFromGpt({
+      purpose:"Mixed update plus unrelated create must fail",idempotencyKey:"ai-data-v2-mixed-out-of-scope",
+      snapshot,
+      operations:[
+        {ref:"update",resource:"operating_term_week",op:"update",data:{termWeekId:week.recordId,expectedUpdatedAt:before.updatedAt,code:"W01-MIXED",ordinal:before.ordinal,startDate:before.startDate,endDate:before.endDate,rhythmKey:"BUILD"}},
+        {ref:"term_b",resource:"operating_term",op:"create",data:{centerId:secondCenterId,code:"OUT-OF-SCOPE",displayName:"Out of scope",startDate:"2026-10-01",endDate:"2026-10-14"}},
+      ],
+    })).rejects.toMatchObject({code:"PLATFORM_INVALID_INPUT"});
+    expect(await db.prepare("SELECT count(*) count FROM terms WHERE center_id=? AND code='OUT-OF-SCOPE'").bind(secondCenterId).first()).toEqual({count:0});
+  });
+
+  it("atomically blocks all AI writes when a bound snapshot drifts immediately before a multi-update batch",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-atomic-snapshot-seed","Atomic snapshot seed","AI-ATOMIC-SNAPSHOT"));
+    const applied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const term=applied.plan.operations.find(op=>op.resource==="operating_term"&&op.op==="create")!;
+    const weeks=applied.plan.operations.filter(op=>op.resource==="operating_term_week"&&op.op==="create");
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Two updates share one parent Term snapshot",scope:{termIds:[term.recordId]}});
+    const first=snapshot.data.termWeeks.find(item=>item.id===weeks[0]!.recordId)!;
+    const second=snapshot.data.termWeeks.find(item=>item.id===weeks[1]!.recordId)!;
+    const pending=await service.submitFromGpt({
+      purpose:"Atomic two-update proof",idempotencyKey:"ai-data-v2-atomic-two-update",snapshot,
+      operations:[
+        {ref:"first",resource:"operating_term_week",op:"update",data:{termWeekId:first.id,expectedUpdatedAt:first.updatedAt,code:"W01-AI",ordinal:first.ordinal,startDate:first.startDate,endDate:first.endDate,rhythmKey:"BUILD"}},
+        {ref:"second",resource:"operating_term_week",op:"update",data:{termWeekId:second.id,expectedUpdatedAt:second.updatedAt,code:"W02-AI",ordinal:second.ordinal,startDate:second.startDate,endDate:second.endDate,rhythmKey:"OPENING"}},
+      ],
+    });
+    let drifted=false;
+    const gatedDb={
+      prepare:db.prepare.bind(db),
+      batch:async(statements:D1PreparedStatement[])=>{
+        if(!drifted){
+          drifted=true;
+          await db.prepare("UPDATE term_weeks SET code='EXTERNAL-BEFORE-BATCH',updated_at='2026-09-23T01:00:09.000Z' WHERE id=?").bind(second.id).run();
+        }
+        return db.batch(statements);
+      },
+    } as unknown as D1Database;
+    const gatedService=new AiDataChangeSetService(gatedDb,clock);
+    await expect(gatedService.approveAndApply(pending.id,pending.planHash,founderUserId)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    expect(await db.prepare("SELECT code FROM term_weeks WHERE id=?").bind(first.id).first()).toEqual({code:first.code});
+    expect(await db.prepare("SELECT code FROM term_weeks WHERE id=?").bind(second.id).first()).toEqual({code:"EXTERNAL-BEFORE-BATCH"});
+    await expect(service.get(pending.id)).resolves.toMatchObject({status:"PENDING_APPROVAL",approvedByUserId:null,applyReceipt:null,reconcile:{reason:"SNAPSHOT_GUARD_MISS",outcome:"ZERO_AI_WRITES"}});
+  });
+
+  it("renames an Operating Term through the bounded conversation-first capability without touching strict term physics",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-term-rename-seed","Term rename seed","AI-TERM-RENAME"));
+    const seededApplied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const term=seededApplied.plan.operations.find(op=>op.resource==="operating_term"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Rename one Operating Term",scope:{termIds:[term.recordId]}});
+    const before=snapshot.data.terms[0]!;
+    expect(listAiDataCapabilities().find(item=>item.id==="operating_term.update")).toMatchObject({operation:"update",cleanup:"REVERSE_UPDATE",input:{required:["termId","expectedUpdatedAt","displayName"]}});
+
+    const pending=await service.submitFromGpt({purpose:"Rename term from conversation",idempotencyKey:"ai-data-term-display-name-update",snapshot,operations:[{ref:"rename",resource:"operating_term",op:"update",data:{termId:before.id,expectedUpdatedAt:before.updatedAt,displayName:"Renamed by Founder conversation"}}]});
+    expect(pending.preview.destinationTables).toEqual([{table:"terms",creates:0,updates:1}]);
+    expect(pending.validation).toMatchObject({valid:true,allowedOperations:["update"],operationDiffs:[{ref:"rename",capabilityId:"operating_term.update",before:{termId:before.id,displayName:before.displayName,updatedAt:before.updatedAt},after:{termId:before.id,displayName:"Renamed by Founder conversation"}}]});
+    expect(await db.prepare("SELECT display_name displayName FROM terms WHERE id=?").bind(before.id).first()).toEqual({displayName:before.displayName});
+
+    const applied=await service.approveAndApply(pending.id,pending.planHash,founderUserId);
+    expect(applied.status).toBe("APPLIED");
+    expect(applied.applyReceipt).toMatchObject({planHash:pending.planHash,appliedByUserId:founderUserId,diffs:[{ref:"rename",capabilityId:"operating_term.update",before:{displayName:before.displayName},after:{displayName:"Renamed by Founder conversation"}}]});
+    const after=await db.prepare("SELECT center_id centerId,code,display_name displayName,start_date startDate,end_date endDate,updated_at updatedAt FROM terms WHERE id=?").bind(before.id).first<{centerId:string;code:string;displayName:string;startDate:string;endDate:string;updatedAt:string}>();
+    expect(after).toMatchObject({centerId:before.centerId,code:before.code,displayName:"Renamed by Founder conversation",startDate:before.startDate,endDate:before.endDate});
+    expect(after!.updatedAt).not.toBe(before.updatedAt);
+    const weeksAfter=await db.prepare("SELECT id,term_id termId,code,ordinal,start_date startDate,end_date endDate,rhythm_key rhythmKey FROM term_weeks WHERE term_id=? ORDER BY ordinal").bind(before.id).all();
+    expect(weeksAfter.results).toEqual(snapshot.data.termWeeks.map(({id,termId,code,ordinal,startDate,endDate,rhythmKey})=>({id,termId,code,ordinal,startDate,endDate,rhythmKey})));
+    await expect(service.approveAndApply(applied.id,applied.planHash,founderUserId)).resolves.toMatchObject({status:"APPLIED"});
+
+    const cleanupSnapshot=await snapshots.capture({purpose:"Reverse disposable Term rename",scope:{termIds:[before.id]}});
+    const current=cleanupSnapshot.data.terms[0]!;
+    const cleanup=await service.submitFromGpt({purpose:"Restore original Term display name",idempotencyKey:"ai-data-term-display-name-cleanup",snapshot:cleanupSnapshot,operations:[{ref:"restore",resource:"operating_term",op:"update",data:{termId:current.id,expectedUpdatedAt:current.updatedAt,displayName:before.displayName}}]});
+    await service.approveAndApply(cleanup.id,cleanup.planHash,founderUserId);
+    expect(await db.prepare("SELECT display_name displayName FROM terms WHERE id=?").bind(before.id).first()).toEqual({displayName:before.displayName});
+  });
+
+  it("fails closed when an Operating Term rename snapshot becomes stale before Founder Apply",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-term-rename-stale-seed","Term rename stale seed","AI-TERM-RENAME-STALE"));
+    const seededApplied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const term=seededApplied.plan.operations.find(op=>op.resource==="operating_term"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Prepare stale Term rename",scope:{termIds:[term.recordId]}});
+    const before=snapshot.data.terms[0]!;
+    const pending=await service.submitFromGpt({purpose:"This rename must become stale",idempotencyKey:"ai-data-term-display-name-stale",snapshot,operations:[{ref:"rename",resource:"operating_term",op:"update",data:{termId:before.id,expectedUpdatedAt:before.updatedAt,displayName:"Must Not Apply"}}]});
+    await db.prepare("UPDATE terms SET display_name='External Rename',updated_at='2026-09-23T01:00:12.000Z' WHERE id=?").bind(before.id).run();
+    await expect(service.approveAndApply(pending.id,pending.planHash,founderUserId)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    await expect(service.get(pending.id)).resolves.toMatchObject({status:"PENDING_APPROVAL",approvedByUserId:null,applyReceipt:null,validation:{snapshotCurrent:false}});
+    expect(await db.prepare("SELECT display_name displayName FROM terms WHERE id=?").bind(before.id).first()).toEqual({displayName:"External Rename"});
+  });
+
+  it("applies a registered TermWeek update exactly once and reverse-updates for canonical cleanup",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-update-seed","Update seed","AI-UPDATE-SEED"));
+    const appliedSeed=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const week=appliedSeed.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const before=(await snapshots.capture({purpose:"Prepare update",scope:{termWeekIds:[week.recordId]}})).data.termWeeks[0]!;
+    const snapshot=await snapshots.capture({purpose:"Apply update",scope:{termWeekIds:[week.recordId]}});
+    const update:AiDataProposalInput={purpose:"Change TermWeek rhythm",idempotencyKey:"ai-data-v2-update-once",snapshot,operations:[{ref:"update",resource:"operating_term_week",op:"update",data:{termWeekId:week.recordId,expectedUpdatedAt:before.updatedAt,code:"W01-V2",ordinal:before.ordinal,startDate:before.startDate,endDate:before.endDate,rhythmKey:"BUILD"}}]};
+    const pending=await service.submitFromGpt(update);
+    const applied=await service.approveAndApply(pending.id,pending.planHash,founderUserId);
+    expect(applied.status).toBe("APPLIED");
+    expect(await db.prepare("SELECT code,rhythm_key rhythmKey FROM term_weeks WHERE id=?").bind(week.recordId).first()).toEqual({code:"W01-V2",rhythmKey:"BUILD"});
+    await expect(service.approveAndApply(applied.id,applied.planHash,founderUserId)).resolves.toMatchObject({status:"APPLIED"});
+
+    const after=(await snapshots.capture({purpose:"Cleanup update",scope:{termWeekIds:[week.recordId]}})).data.termWeeks[0]!;
+    const cleanupSnapshot=await snapshots.capture({purpose:"Reverse update cleanup",scope:{termWeekIds:[week.recordId]}});
+    const cleanup=await service.submitFromGpt({purpose:"Reverse disposable update",idempotencyKey:"ai-data-v2-update-cleanup",snapshot:cleanupSnapshot,operations:[{ref:"reverse",resource:"operating_term_week",op:"update",data:{termWeekId:week.recordId,expectedUpdatedAt:after.updatedAt,code:before.code,ordinal:before.ordinal,startDate:before.startDate,endDate:before.endDate,rhythmKey:before.rhythmKey}}]});
+    const cleaned=await service.approveAndApply(cleanup.id,cleanup.planHash,founderUserId);
+    expect(cleaned.status).toBe("APPLIED");
+    expect(await db.prepare("SELECT code,rhythm_key rhythmKey FROM term_weeks WHERE id=?").bind(week.recordId).first()).toEqual({code:before.code,rhythmKey:before.rhythmKey});
+  });
+
+
+  it("reports current versus stale snapshot freshness on read without mutating the stored proposal",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-freshness-seed","Freshness seed","AI-FRESHNESS-SEED"));
+    const applied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const week=applied.plan.operations.find(op=>op.resource==="operating_term_week"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Freshness review",scope:{termWeekIds:[week.recordId]}});
+    const before=snapshot.data.termWeeks[0]!;
+    const pending=await service.submitFromGpt({purpose:"Review freshness",idempotencyKey:"ai-data-v2-freshness-read",snapshot,operations:[{ref:"update",resource:"operating_term_week",op:"update",data:{termWeekId:week.recordId,expectedUpdatedAt:before.updatedAt,code:"W01-FRESH",ordinal:before.ordinal,startDate:before.startDate,endDate:before.endDate,rhythmKey:"BUILD"}}]});
+    await expect(service.get(pending.id)).resolves.toMatchObject({validation:{snapshotCurrent:true}});
+    const storedBefore=await db.prepare("SELECT validation_json validationJson FROM ai_change_sets WHERE id=?").bind(pending.id).first<{validationJson:string}>();
+    await db.prepare("UPDATE term_weeks SET code='DRIFT-AFTER-PROPOSAL',updated_at='2026-09-23T01:00:03.000Z' WHERE id=?").bind(week.recordId).run();
+    await expect(service.get(pending.id)).resolves.toMatchObject({validation:{snapshotCurrent:false}});
+    const storedAfter=await db.prepare("SELECT validation_json validationJson FROM ai_change_sets WHERE id=?").bind(pending.id).first<{validationJson:string}>();
+    expect(storedAfter).toEqual(storedBefore);
+  });
+
+  it("exposes sanctioned Founder snapshot and proposal routes without pre-approval mutation",async()=>{
+    const snapResponse=await executeFounderRequest(env,{method:"POST",path:"ai/snapshot",body:{purpose:"Founder bulk planning",scope:{centerIds:[centerId]}}},{actorType:"founder",subject:founderUserId,email:"ai-data-founder@example.com"});
+    expect(snapResponse.status).toBe(200);
+    const snapshot=(snapResponse.body as {data:AiDataSnapshot}).data;
+    expect(snapshot.stateHash).toMatch(/^[0-9a-f]{64}$/);
+    const code="AI-FOUNDER-PROPOSAL";
+    const proposalResponse=await executeFounderRequest(env,{method:"POST",path:"ai/change-sets/proposals",body:{purpose:"Founder sanctioned proposal",idempotencyKey:"ai-data-founder-proposal-route",snapshot,operations:[{ref:"term",resource:"operating_term",op:"create",data:{centerId,code,displayName:code,startDate:"2026-11-01",endDate:"2026-11-14"}}]}},{actorType:"founder",subject:founderUserId,email:"ai-data-founder@example.com"});
+    expect(proposalResponse.status).toBe(201);
+    expect(proposalResponse.body).toMatchObject({data:{status:"PENDING_APPROVAL",plan:{snapshot:{stateHash:snapshot.stateHash}}}});
+    expect(await db.prepare("SELECT count(*) count FROM terms WHERE code=?").bind(code).first()).toEqual({count:0});
   });
 
   it("fails closed on unsupported resources or destructive operations",async()=>{
