@@ -133,6 +133,7 @@ test('all release migration waves prove complete workflow/config/verifier/SQL cl
     'core-production-migration-0103.yml',
     'core-production-migration-0104.yml',
     'core-production-migration-0105.yml',
+  'core-production-migrations-0106-0109.yml',
   ];
   for(const workflowName of workflows){
     const closure=deriveMigrationClosurePaths({workflow:workflowName});
