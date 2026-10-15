@@ -521,7 +521,7 @@ function pathWithin(root, target) {
 }
 
 function runEntryGate({ featureCode, projectCode, worktree, offline }) {
-  const parts = [join(coreRoot, "scripts", "delivery-entry.mjs"), "--feature", featureCode, "--project", projectCode, "--worktree", worktree, "--json"];
+  const parts = [join(coreRoot, "scripts", "delivery-entry.mjs"), "--feature", featureCode, "--project", projectCode, "--worktree", worktree, "--candidate-checkpoint-reconcile", "--json"];
   if (offline) parts.push("--offline");
   const result = spawnSync(process.execPath, parts, { encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024, env: EVIDENCE_PROCESS_ENV });
   if (result.error || result.status !== 0) fail(`Exact PLT-ENTRY execution failed: ${result.stderr || result.error?.message || "unknown error"}`);
