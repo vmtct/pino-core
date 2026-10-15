@@ -84,7 +84,7 @@ export class SpecialtyFoundationService{
     const families=batch[0] as D1Result<Record<string,unknown>>,modules=batch[1] as D1Result<Record<string,unknown>>,offers=batch[2] as D1Result<OfferRow>,rewards=batch[3] as D1Result<RewardRow>,relics=batch[4] as D1Result<RelicRow>;
     return{families:families.results.map(mapFamily),modules:modules.results.map(mapModuleCatalog),offers:offers.results.map(mapOffer),rewards:rewards.results.map(mapReward),relics:relics.results.map(mapRelic)};
   }  async createOffer(context:RequestContext,input:{specialtyModuleId:CanonicalId<"specialty_module">;offerCode:string;offerMode:string;listPriceMinor:number;currency:string;nominalUnits:number;metadata?:Record<string,unknown>;createdByUserId:CanonicalId<"access_user">}):Promise<SpecialtyOffer>{
-    await this.requireActiveDefinitionModule(input.specialtyModuleId);
+    await this.requireModule(input.specialtyModuleId);
     const id=createCanonicalId<"specialty_offer">(),at=this.clock().toISOString(),offerCodeValue=code(input.offerCode),mode=upperCode(input.offerMode),currencyValue=currency(input.currency),price=money(input.listPriceMinor),units=nonNegativeInteger(input.nominalUnits,"nominalUnits"),metadata=input.metadata??{};
     try{await new D1AtomicWriter(this.db).commit([
       this.db.prepare("INSERT INTO specialty_offers(id,specialty_module_id,offer_code,offer_mode,list_price_minor,currency,nominal_units,enabled,metadata_json,created_at,updated_at,version) VALUES(?,?,?,?,?,?,?,1,?,?,?,1)").bind(id,input.specialtyModuleId,offerCodeValue,mode,price,currencyValue,units,JSON.stringify(metadata),at,at),
@@ -94,7 +94,7 @@ export class SpecialtyFoundationService{
   }
 
   async updateOffer(context:RequestContext,id:SpecialtyOfferId,input:{listPriceMinor:number;currency:string;nominalUnits:number;enabled:boolean;metadata?:Record<string,unknown>;expectedVersion:number;updatedByUserId:CanonicalId<"access_user">}):Promise<SpecialtyOffer>{
-    const current=await this.requireOffer(id);await this.requireActiveDefinitionModule(current.specialtyModuleId);if(current.version!==input.expectedVersion)stale();
+    const current=await this.requireOffer(id);await this.requireModule(current.specialtyModuleId);if(current.version!==input.expectedVersion)stale();
     const at=this.clock().toISOString(),price=money(input.listPriceMinor),units=nonNegativeInteger(input.nominalUnits,"nominalUnits"),ccy=currency(input.currency);
     const result=await new D1AtomicWriter(this.db).commit([
       this.db.prepare("UPDATE specialty_offers SET list_price_minor=?,currency=?,nominal_units=?,enabled=?,metadata_json=?,updated_at=?,version=version+1 WHERE id=? AND version=?").bind(price,ccy,units,input.enabled?1:0,JSON.stringify(input.metadata??current.metadata),at,id,input.expectedVersion),
@@ -111,7 +111,7 @@ export class SpecialtyFoundationService{
   }
 
   async createRewardDefinition(context:RequestContext,input:{specialtyModuleId:CanonicalId<"specialty_module">;rewardCode:string;rewardKind:"PHYSICAL"|"PINORIA_RELIC";displayName:string;pinoriaRelicId?:PinoriaRelicId|null;metadata?:Record<string,unknown>;createdByUserId:CanonicalId<"access_user">}){
-    await this.requireActiveDefinitionModule(input.specialtyModuleId);
+    await this.requireModule(input.specialtyModuleId);
     const relic=input.pinoriaRelicId??null;if(input.rewardKind==="PINORIA_RELIC"){if(!relic)invalid("Pinoria Relic reward requires pinoriaRelicId");await this.requireActiveRelic(relic);}else if(relic)invalid("Physical reward cannot reference a Pinoria Relic");
     const id=createCanonicalId<"specialty_reward_definition">(),at=this.clock().toISOString(),rewardCode=code(input.rewardCode),displayName=text(input.displayName,"displayName",160);
     try{await new D1AtomicWriter(this.db).commit([
@@ -248,8 +248,6 @@ export class SpecialtyFoundationService{
   }
   private async requireOffer(id:SpecialtyOfferId){const row=await this.db.prepare("SELECT * FROM specialty_offers WHERE id=?").bind(id).first<OfferRow>();if(!row)notFound("Specialty Offer");return mapOffer(row);}
   private async requireModule(id:CanonicalId<"specialty_module">){const row=await this.db.prepare("SELECT m.*,f.path_program_id,p.status path_status FROM specialty_modules m JOIN specialty_families f ON f.id=m.family_id JOIN path_programs p ON p.id=f.path_program_id WHERE m.id=?").bind(id).first<ModuleRow>();if(!row)notFound("Specialty Module");return row;}
-  private async requireDefinitionActiveModule(id:CanonicalId<"specialty_module">){const row=await this.requireModule(id);if(row.status!=="ACTIVE")conflict("Specialty Module is not active");return row;}
-  private async requireActiveDefinitionModule(id:CanonicalId<"specialty_module">){const row=await this.requireModule(id);if(row.status!=="ACTIVE")conflict("Specialty Module is not active");return row;}
   private async requireActiveModule(id:CanonicalId<"specialty_module">){const row=await this.requireModule(id);if(row.status!=="ACTIVE"||row.path_status!=="ACTIVE")conflict("Specialty Module is not active");return row;}
   private async requireRelic(id:PinoriaRelicId){const row=await this.db.prepare("SELECT * FROM pinoria_relics WHERE id=?").bind(id).first<RelicRow>();if(!row)notFound("Pinoria Relic");return mapRelic(row);}
   private async requireActiveRelic(id:PinoriaRelicId){const row=await this.requireRelic(id);if(row.status!=="ACTIVE")conflict("Pinoria Relic is not active");return row;}
