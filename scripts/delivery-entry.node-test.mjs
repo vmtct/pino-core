@@ -3,7 +3,6 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
-import { resolveImplementationAuthority } from "./lib/delivery-entry-policy.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const script = join(root, "scripts/delivery-entry.mjs");
@@ -37,44 +36,23 @@ test("fails closed on an unknown feature", () => {
   assert.match(result.stderr, /Unknown feature/);
 });
 
-test("reconstructed legacy feature blocks implementation authority and requires reconcile", () => {
+test("legacy delivery entry exposes facts without semantic execution authority", () => {
+  const report = run("--feature", "PLT-ACCESS");
+  assert.equal(report.intent, "LEGACY_FACT_INSPECTION");
+  assert.equal(report.advisoryOnly, true);
+  assert.equal(report.semanticAuthority, "JIRA_JOB_DIRECTIVES");
+  assert.equal(report.care.materialEditGuard, "PROJECT_ID_REQUIRED");
+  assert.equal(Object.hasOwn(report, "allowedMode"), false);
+  assert.equal(Object.hasOwn(report, "implementationAuthority"), false);
+  assert.equal(Object.hasOwn(report, "needsReconcile"), false);
+});
+
+test("PAP-595 stale checkpoint facts remain observable but cannot become an Entry authorization decision", () => {
   const report = run("--feature", "PNR-ACT");
   assert.equal(report.registry.featureKind, "LEGACY_SNAPSHOT");
-  assert.equal(report.registry.readinessStatus, "RECONSTRUCTED_ONLY");
-  assert.equal(report.allowedMode, "AUDIT_OR_RECONCILE");
-  assert.equal(report.implementationAuthority.status, "BLOCKED");
-  assert.match(report.implementationAuthority.reason, /not implementation authority/i);
-  assert.equal(report.needsReconcile, true);
-});
-
-test("implementation-ready feature fails closed until care is established", () => {
-  const report = run("--feature", "PLT-ACCESS");
-  assert.equal(report.registry.readinessStatus, "READY_FOR_IMPLEMENTATION");
-  assert.equal(report.allowedMode, "IMPLEMENT");
-  assert.equal(report.care.materialEditGuard, "PROJECT_ID_REQUIRED");
-  assert.equal(report.implementationAuthority.status, "BLOCKED");
-  assert.ok(report.implementationAuthority.blockers.includes("CARE_PROJECT_ID_REQUIRED"));
-  assert.equal(report.needsReconcile, true);
-});
-
-test("implementation authority is granted only after entry safety clears", () => {
-  const authority = resolveImplementationAuthority(
-    { featureKind: "PRODUCT_CAPABILITY", readinessStatus: "READY_FOR_IMPLEMENTATION" },
-    "IMPLEMENT",
-    { care: { materialEditGuard: "PASS" }, drift: { action: "CONTINUE" }, staleEvidence: [] },
-  );
-  assert.equal(authority.status, "AUTHORIZED");
-  assert.deepEqual(authority.blockers, []);
-});
-
-test("implementation authority blocks unresolved contract drift", () => {
-  const authority = resolveImplementationAuthority(
-    { featureKind: "FOUNDATION", readinessStatus: "IMPLEMENTING" },
-    "IMPLEMENT",
-    { care: { materialEditGuard: "PASS" }, drift: { action: "AGENT_RECONCILE" }, staleEvidence: [] },
-  );
-  assert.equal(authority.status, "BLOCKED");
-  assert.deepEqual(authority.blockers, ["DRIFT_AGENT_RECONCILE"]);
+  assert.ok(report.drift);
+  assert.equal(Object.hasOwn(report, "implementationAuthority"), false);
+  assert.equal(Object.hasOwn(report, "needsReconcile"), false);
 });
 
 test("fails closed with successor guidance for a retired feature", () => {

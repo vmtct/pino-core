@@ -156,7 +156,7 @@ F0-F2 are read/presentation behavior with no schema or economy mutation. Product
 No migration is introduced. Rollback can remove catalog/renderer consumers without reversing learner state because F0-F2 persist no Effect assignment. No staging or production rollout is authorized here.
 
 ## Implementation stop conditions
-Stop before material runtime implementation if neither canonical G0 nor the exact approved G0 candidate is present as the parent dependency, PLT-ENTRY/CARE blocks, current Team main changes the authoritative renderer/House boundary, or F0-F2 would require guessing unresolved WARD/House semantics. A stacked F0-F2 candidate must not merge before G0 is canonical.
+Stop before material runtime implementation if neither canonical G0 nor the exact approved G0 candidate is present as the parent dependency, live Jira/Git ownership facts show duplicate source ownership, current Team main changes the authoritative renderer/House boundary, or F0-F2 would require guessing unresolved WARD/House semantics. A stacked F0-F2 candidate must not merge before G0 is canonical.
 
 Builder terminal state is `DEV_HANDOFF_READY / PRE-INDEPENDENT-AUDIT`. Engineering does not merge or deploy. Merge Tower owns freshness/reconciliation/audit/merge; Production Train owns release.
 

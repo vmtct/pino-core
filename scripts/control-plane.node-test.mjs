@@ -41,13 +41,13 @@ test("dependency requirements fail closed when unknown", () => {
 
 test("unclaimed implementation-ready home-domain work becomes claim then enter", () => {
   const row = derivePlannerRow({ feature: baseFeature, featureById: new Map(), project, policy });
-  assert.equal(row.nextAction, "CLAIM_THEN_ENTER");
-  assert.equal(row.materialCandidate, true);
-  assert.equal(row.requiresEntryGate, true);
-  assert.equal(row.plannerAuthority, "ADVISORY_ONLY");
+  assert.equal(row.nextAction, "JIRA_JOB_DIRECTIVES");
+  assert.equal(row.materialCandidate, null);
+  assert.equal(row.requiresEntryGate, false);
+  assert.equal(row.plannerAuthority, "LEGACY_ADVISORY_ONLY");
 });
 
-test("foreign care blocks duplicate material work", () => {
+test("foreign care is an observation, not a material-edit semantic gate", () => {
   const row = derivePlannerRow({
     feature: baseFeature,
     featureById: new Map(),
@@ -61,10 +61,11 @@ test("foreign care blocks duplicate material work", () => {
       lastHeartbeatAt: new Date().toISOString(),
     },
   });
-  assert.equal(row.nextAction, "DEPENDENCY_SUPPORT_OR_AUDIT_ONLY");
-  assert.equal(row.materialCandidate, false);
-  assert.equal(row.requiresEntryGate, true);
-  assert.ok(row.blockers.includes("FOREIGN_CARE"));
+  assert.equal(row.nextAction, "JIRA_JOB_DIRECTIVES");
+  assert.equal(row.materialCandidate, null);
+  assert.equal(row.requiresEntryGate, false);
+  assert.ok(row.advisoryHints.includes("FOREIGN_CARE_OBSERVED"));
+  assert.ok(!row.blockers.includes("FOREIGN_CARE"));
 });
 
 test("heartbeat expiry is only a recheck hint, never takeover authority", () => {
@@ -83,12 +84,12 @@ test("blocked dependency prevents implementation scheduling", () => {
   const feature = { ...baseFeature, dependencies: [{ featureId: "dep", requiredRuntimeState: "LOCAL_INTEGRATED" }] };
   const row = derivePlannerRow({ feature, featureById: new Map([["dep", dependency]]), project, policy });
   assert.equal(row.nextAction, "WAIT_FOR_DEPENDENCIES");
-  assert.equal(row.materialCandidate, false);
-  assert.equal(row.requiresEntryGate, true);
+  assert.equal(row.materialCandidate, null);
+  assert.equal(row.requiresEntryGate, false);
   assert.ok(row.blockers.includes("DEPENDENCY_BLOCKED"));
 });
 
-test("integrated delivery-gate work still requires exact entry", () => {
+test("integrated delivery telemetry no longer requires exact entry", () => {
   const feature = { ...baseFeature, readinessStatus: "LOCAL_INTEGRATED", implementationStatus: "IMPLEMENTED" };
   const row = derivePlannerRow({
     feature,
@@ -98,8 +99,8 @@ test("integrated delivery-gate work still requires exact entry", () => {
     checkpoint: { stage: "LOCAL_INTEGRATED", nextGate: "STAGING" },
   });
   assert.equal(row.nextAction, "PROVE_STAGING");
-  assert.equal(row.materialCandidate, false);
-  assert.equal(row.requiresEntryGate, true);
+  assert.equal(row.materialCandidate, null);
+  assert.equal(row.requiresEntryGate, false);
 });
 
 test("planner CLI stays machine readable and fail-safe without care transport", () => {
@@ -116,14 +117,21 @@ test("planner CLI stays machine readable and fail-safe without care transport", 
   const report = JSON.parse(output);
   assert.equal(report.command, "next");
   assert.equal(report.project.projectCode, "PRJ-PLT");
-  assert.equal(report.plannerAuthority, "ADVISORY_ONLY");
+  assert.equal(report.plannerAuthority, "LEGACY_ADVISORY_ONLY");
   assert.equal(report.careTransport, "OFFLINE");
   assert.equal(report.rows.length, 3);
-  assert.ok(report.rows.every((row) => row.requiresEntryGate === true));
+  assert.ok(report.rows.every((row) => row.requiresEntryGate === false));
+  assert.equal(report.exactExecutionAuthority, "JIRA_JOB_DIRECTIVES");
 });
 
-test("exact entry normalization preserves human and reconcile gates", () => {
-  assert.equal(normalizeExactEntry({ drift: { action: "HUMAN_REVIEW" }, care: { materialEditGuard: "PASS" } }).decision, "HUMAN_REVIEW");
-  assert.equal(normalizeExactEntry({ drift: { action: "AGENT_RECONCILE" }, care: { materialEditGuard: "PASS" } }).decision, "RECONCILE_REQUIRED");
-  assert.equal(normalizeExactEntry({ drift: { action: "CONTINUE" }, care: { materialEditGuard: "PASS" }, implementationAuthority: { status: "AUTHORIZED" } }).decision, "IMPLEMENTATION_ALLOWED");
+test("legacy Entry normalization never grants or blocks Jira-authorized material work", () => {
+  for (const report of [
+    { drift: { action: "HUMAN_REVIEW" }, care: { materialEditGuard: "BLOCK" } },
+    { drift: { action: "AGENT_RECONCILE" }, care: { materialEditGuard: "PASS" } },
+    { drift: { action: "CONTINUE" }, care: { materialEditGuard: "PASS" }, implementationAuthority: { status: "AUTHORIZED" } },
+  ]) {
+    const normalized = normalizeExactEntry(report);
+    assert.equal(normalized.decision, "FACTS_ONLY");
+    assert.equal(normalized.semanticAuthority, "JIRA_JOB_DIRECTIVES");
+  }
 });

@@ -34,7 +34,7 @@ Implement the first governed decoupling of source integration from production tr
 
 ## Dependencies and prerequisites
 
-PLT-ENTRY must remain `LOCAL_INTEGRATED`. PLT-CARE must guard ownership. Current Web production deployment identity must be observed before and after configuration mutation.
+Current Jira Job + applicable Directives govern migrated implementation authority. Live branch/worktree/PR/process facts must show no duplicate source ownership. Current Web production deployment identity must be observed before and after configuration mutation.
 
 ## Module and ownership boundary
 
@@ -92,7 +92,7 @@ Authentication/permission failure for the Workers Builds API blocks the Cloudfla
 ## Validation commands
 
 Core: `npm run verify:feature-contracts` and `git diff --check`.
-Web: `npm run delivery:enter -- --core <core> --feature PLT-RELEASE --project PRJ-PLT --json`, focused contract tests, typecheck/build, and `git diff --check`.
+Web: re-attest exact current Core main, candidate/base/merge-base, branch/worktree cleanliness and live ownership facts; then run focused contract tests, typecheck/build, and `git diff --check`.
 
 ## Rollout and rollback safety
 
@@ -100,7 +100,7 @@ First mutate only the build trigger so future `main` pushes cannot promote. Do n
 
 ## Implementation stop conditions
 
-Stop before Web merge if Cloudflare production trigger is still traffic-promoting, current production identity cannot be observed, PLT-CARE is not PASS, drift requires reconciliation, or production-release credentials/authority are missing.
+Stop before Web merge if Cloudflare production trigger is still traffic-promoting, current production identity cannot be observed, duplicate source ownership exists, drift requires reconciliation, or production-release credentials/authority are missing.
 
 ## Definition of Done
 

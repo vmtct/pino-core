@@ -27,19 +27,17 @@ Before changing TOS/BO authorization, authentication-to-user access, roles, perm
 
 Before introducing or changing Founder-configurable business policy, policy effective dates/versioning, policy resolution/composition, policy-management UI, or configuration that might be mistaken for policy, also read `docs/features/approved/policy-center.md` and ADR 0016.
 
-When the Founder/ChatGPT instruction says to build locally, continue/reuse an existing branch, take a prototype forward, prepare work for main/production, or fix a bug that may change material semantics, apply `docs/founder-delivery-entry-contract.md` before material runtime edits. A pre-governance branch is evidence, not authority, and requires Legacy Branch Intake before material reuse.
+For migrated engineering/review work, the live Jira Job plus applicable Directives define execution authority. Conversation history, pre-governance branches, and legacy delivery slices are evidence only. Before material edits, inspect the exact worktree/branch/head/main/merge-base, dirty state, dependencies, and applicable feature/spec facts with factual tools; fail closed on real safety ambiguity rather than asking the Founder to recover plumbing.
 
-For material continuation intent (`continue`, `tiếp tục`, `triển`, `ok triển`, `finish`, or equivalent), conversation history is non-authoritative. Run `npm run pino:resume` (alias of `delivery:enter`) before material edits, resolve the canonical `featureCode` + `featureId`, and obey the Drift Protocol result. `NONE` continues; `SAFE` continues without forcing a sync; `CONTRACT` must be reconciled by the coding agent in the same work session and the gate rerun; `DESTRUCTIVE` or genuinely ambiguous state requires human review. Do not ask the Founder to reconcile merely because `main` advanced. Resume from the first unproven delivery gate only after the entry result permits it.
+Legacy `npm run pino:resume` / `delivery:enter` may remain available as compatibility fact inspectors. Their historical `allowedMode`, `implementationAuthority`, checkpoint-reconcile, Project-Code, or PLT-CARE fields do not grant or block Jira-authorized DEV/review. Material current-main drift must still be classified from exact Git paths plus the canonical contract/ownership/shared/protected-prefix rules; material drift is a factual safety condition, not a second semantic authority layer.
 
-For a fresh session, broad continuation request, or control-tower question where the target slice is not already unambiguous, run `npm run pino:next -- --project <Project-Code> --json` before choosing work. Treat its ranking as advisory only: select a candidate consistent with the Founder intent, then run the exact PLT-ENTRY gate on the intended worktree before any material action. Do not ask the Founder to recover branch, PR, SHA, or checkpoint plumbing that the control plane can resolve.
+For a fresh session or broad continuation request, `npm run pino:next -- --project <Project-Code> --json` may be used as advisory planning telemetry only. Select work from the live Jira Job/plan and Directives, then inspect exact candidate facts directly. Do not require a PLT-ENTRY authorization step before material action.
 
-### Cross-Project slice care gate
+### Legacy care telemetry
 
-For material feature work, identify the coordinating ChatGPT Project with a canonical Project Code (`PRJ-TPP`, `PRJ-PSP`, `PRJ-PNR`, `PRJ-WFM`, or `PRJ-PLT`) and pass it to `delivery:enter` via `--project` or `PINO_PROJECT_CODE`.
+Existing PLT-CARE records may be inspected to detect possible duplicate work, but they are coordination telemetry only. Do not acquire, heartbeat, reclaim, transfer, or require a Care lease merely to authorize migrated DEV/review. Resolve duplicate-writer risk from the live Jira assignment plus exact branch/worktree/PR/process facts, and use only narrow physical locks/leases where a concrete side effect needs idempotency or single-writer protection.
 
-Before material edits, the PLT-CARE guard must be `PASS`. If the feature is unclaimed, claim it with `npm run delivery:claim -- --feature <featureCode> --project <Project-Code>`. If another Project has fresh active care, report the owner/branch/PR transparently and do not duplicate material feature work; dependency support or read-only audit is allowed. Stale care must be reclaimed explicitly. Transfer of fresh foreign care requires explicit Founder approval and a concrete reason. Heartbeat active care when resuming meaningful work and release it when the coordinating Project is no longer responsible.
-
-Care ownership is coordination metadata only. It never changes product/domain authority and never authorizes merge, staging, production, Cloudflare, or D1 mutation.
+Care ownership never changes product/domain authority and never authorizes or blocks implementation, review, merge, staging, production, Cloudflare, or D1 mutation.
 
 ## Feature governance gate
 
@@ -162,7 +160,7 @@ See `docs/pre-governance-branch-inventory-2026-08-18.md` for the one-time invent
 
 For architecture-affecting or business-behavior work:
 
-1. classify the Founder/ChatGPT request through the Delivery Entry Contract (`NEW_MATERIAL_FEATURE`, `EXISTING_GOVERNED_FEATURE`, `PRE_GOVERNANCE_BRANCH`, etc.);
+1. classify the requested work from the live Jira Job/Directives plus factual feature/registry state (legacy Entry classes remain descriptive vocabulary only, not execution authorization);
 2. resolve the canonical `featureId` and registry readiness state, or route new material work to proposal creation;
 3. identify the owning module/domain;
 4. identify the relevant feature spec and its authority status;

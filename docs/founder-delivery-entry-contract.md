@@ -6,7 +6,9 @@ canonical_repo: pino-core
 authority: Founder-approved delivery entry and audit contract
 ---
 
-# Founder Delivery Entry Contract v2
+# Founder Delivery Entry Contract — Legacy Compatibility / Forensic Reference
+
+> Migrated-path status: **inactive as semantic execution authority**. Jira Job + applicable Directives authorize engineering/review work. This document preserves legacy classification, evidence vocabulary, and forensic context; PLT-ENTRY/PLT-CARE outputs must not grant or block migrated DEV/review. Factual Git/CI/review/runtime safety checks remain fail-closed. v2
 
 ## Purpose
 
@@ -56,7 +58,7 @@ Conversation history is non-authoritative delivery memory. Repository governance
 
 Any terse continuation instruction such as `continue`, `continue build`, `finish`, `proceed`, `go ahead`, `tiếp tục`, `triển`, `triển tiếp`, `ok triển`, or an equivalent phrase is `CONTINUATION_INTENT`. The Founder does not need to repeat the feature name, branch, previous checkpoint, or release stage.
 
-Before material edits under `CONTINUATION_INTENT`, the executing agent MUST run the delivery entry reconciliation, preferably `npm run delivery:enter`, and must:
+On the migrated Jira path, `CONTINUATION_INTENT` does not require legacy delivery-entry authorization. The executing agent MUST inspect equivalent factual state directly (legacy `npm run delivery:enter` may be used read-only for compatibility telemetry) and must:
 
 1. inspect current repo/worktree/branch and uncommitted state;
 2. fetch or otherwise resolve current canonical remote `main`;
@@ -342,8 +344,6 @@ A repository execution request is correctly entered when:
 The purpose is not to slow the Founder down. It is to make the agent carry the governance burden automatically.
 ## Cross-Project Slice Care Gate
 
-Material build/continuation must resolve the current ChatGPT Project identity and query PLT-CARE before material edits. `featureCode` identifies the work; `Project-Code` identifies which ChatGPT Project is coordinating it.
+On the migrated Jira path, PLT-CARE is legacy coordination telemetry only. A Care claim is not required before material edits, does not permit work, and does not block Jira-authorized DEV/review. Existing records may be inspected as duplicate-work hints; resolve real conflicts from live Jira assignment plus exact branch/worktree/PR/process facts. Do not claim, heartbeat, reclaim, or transfer Care merely to establish execution authority.
 
-An active care claim from the same Project permits continued work after normal reconciliation. An unclaimed feature requires claim. A fresh claim owned by another Project blocks duplicate material edits and must be surfaced with owner, branch, PR, and freshness evidence. A stale claim requires explicit reclaim/takeover. Fresh foreign care may be transferred only when the Founder explicitly approves the transfer and the reason is recorded.
-
-GitHub care issues are coordination state, not feature authority or delivery evidence. They do not replace the feature registry, specs, handoffs, checkpoints, CI, or release gates.
+Historical GitHub Care issues remain forensic coordination records, not feature authority or delivery evidence. Narrow physical locks/leases may still be used where a concrete side effect requires single-writer or idempotency protection.

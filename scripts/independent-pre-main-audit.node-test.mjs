@@ -15,7 +15,7 @@ import {
   durableHoldStatusContext,
   mergeGitHubManualAuditResult,
   missingCanonicalAuthorityPaths,
-  normalizePreMainEntrySnapshot,
+  buildCandidateFactsSnapshot,
   normalizeReviewerMode,
   parseAuditResult,
   parseGitHubRepoFullName,
@@ -27,7 +27,7 @@ import {
   validateAuditStartSnapshot,
   validateManualReviewerBinding,
   validateOrchestratorTrust,
-  validatePreMainEntrySnapshot,
+  validateCandidateFactsSnapshot,
   MANUAL_AUDIT_COMMENT_MARKER,
   DURABLE_HOLD_STATUS_MARKER,
   LEGACY_DURABLE_HOLD_STATUS_MARKER,
@@ -175,7 +175,7 @@ test("manual audit handoff binds a fresh reviewer to immutable Git context", () 
   const input = {
     repoName: "pino-team-os", featureCode: "PSP-PIANO", featureId: "piano-practice",
     candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40),
-    authoritySha: "d".repeat(40), sourcePatchId: "patch123", entryFingerprint: "entry123",
+    authoritySha: "d".repeat(40), sourcePatchId: "patch123", candidateFactsFingerprint: "entry123",
     sourceWorktree: "C:/PINO/pino-team-os", coreRoot: "C:/PINO/pino-core",
     authorityPaths: ["docs/features/approved/piano-practice.md"], evidencePaths: [],
   };
@@ -201,7 +201,7 @@ test("manual audit prompt routes fresh reviewer output to the exact PR comment w
   const input = {
     repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance",
     candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40),
-    sourcePatchId: "patch", entryFingerprint: "entry",
+    sourcePatchId: "patch", candidateFactsFingerprint: "entry",
     sourceWorktree: "C:/PINO/core", coreRoot: "C:/PINO/core", authorityPaths: ["AGENTS.md"], evidencePaths: [],
     prTransport: { repoFullName: "vmtct/pino-core", prNumber: 450, prUrl: "https://github.com/vmtct/pino-core/pull/450", prAuthorLogin: "builder", candidateAuthorLogins: ["builder", "coauthor"] },
     manualReviewerLogin: "reviewer-a",
@@ -239,7 +239,7 @@ test("candidate author identity resolution fails closed on missing or malformed 
 });
 
 test("PR comment ingestion accepts only bound trusted non-author evidence and HOLD dominates later PASS", () => {
-  const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), sourcePatchId: "patch", entryFingerprint: "entry" };
+  const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), sourcePatchId: "patch", candidateFactsFingerprint: "entry" };
   const ctx = buildManualAuditContext(base);
   const body = (context, verdict, summary) => `${MANUAL_AUDIT_COMMENT_MARKER}\nreview\nMANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(context)}\nAUDIT_RESULT_JSON: ${JSON.stringify({ verdict, p0: 0, p1: verdict === "HOLD" ? 1 : 0, summary })}`;
   const comments = [
@@ -260,7 +260,7 @@ test("PR comment ingestion accepts only bound trusted non-author evidence and HO
 });
 
 test("accepted exact-context HOLD remains blocking after the same GitHub comment is edited to PASS", () => {
-  const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), sourcePatchId: "patch", entryFingerprint: "entry" };
+  const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), sourcePatchId: "patch", candidateFactsFingerprint: "entry" };
   const ctx = buildManualAuditContext(base);
   const body = (verdict, p1, summary) => `${MANUAL_AUDIT_COMMENT_MARKER}\nreview\nMANUAL_AUDIT_CONTEXT_JSON: ${JSON.stringify(ctx)}\nAUDIT_RESULT_JSON: ${JSON.stringify({ verdict, p0: 0, p1, summary })}`;
   const holdComment = { id: 42, user: { login: "reviewer-a" }, author_association: "COLLABORATOR", body: body("HOLD", 1, "blocker"), html_url: "https://github.test/comment/42" };
@@ -268,7 +268,7 @@ test("accepted exact-context HOLD remains blocking after the same GitHub comment
   assert.equal(accepted.verdict, "HOLD");
   const anchor = buildDurableHoldStatus(ctx, accepted);
   assert.equal(anchor.context, durableHoldStatusContext(ctx));
-  assert.equal(durableHoldStatusContext(ctx), durableHoldStatusContext({ ...ctx, mainSha: "c".repeat(40), mergeBaseSha: "c".repeat(40), authoritySha: "c".repeat(40), entryFingerprint: "moved" }));
+  assert.equal(durableHoldStatusContext(ctx), durableHoldStatusContext({ ...ctx, mainSha: "c".repeat(40), mergeBaseSha: "c".repeat(40), authoritySha: "c".repeat(40), candidateFactsFingerprint: "moved" }));
   assert.notEqual(durableHoldStatusContext(ctx), durableHoldStatusContext({ ...ctx, candidateSha: "d".repeat(40) }));
   const editedComment = { ...holdComment, body: body("PASS", 0, "edited pass") };
   const mutableOnly = collectGitHubManualAuditResults([editedComment], ctx, { reviewerLogin: "reviewer-a", prAuthorLogin: "builder", candidateAuthorLogins: ["builder"] });
@@ -281,10 +281,10 @@ test("accepted exact-context HOLD remains blocking after the same GitHub comment
 });
 
 test("durable HOLD is candidate-monotonic across audit-context movement and trusted-creator bound", () => {
-  const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), sourcePatchId: "patch", entryFingerprint: "entry" };
+  const base = { repoName: "pino-core", featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "b".repeat(40), authoritySha: "b".repeat(40), sourcePatchId: "patch", candidateFactsFingerprint: "entry" };
   const ctx = buildManualAuditContext(base);
   const anchor = buildDurableHoldStatus(ctx, { reviewer: "CODEX", verdict: "HOLD", p0: 0, p1: 1, summary: "blocking automated review" });
-  const moved = { ...ctx, mainSha: "c".repeat(40), mergeBaseSha: "c".repeat(40), authoritySha: "c".repeat(40), entryFingerprint: "entry-moved" };
+  const moved = { ...ctx, mainSha: "c".repeat(40), mergeBaseSha: "c".repeat(40), authoritySha: "c".repeat(40), candidateFactsFingerprint: "entry-moved" };
   const movedAnchor = buildDurableHoldStatus(moved, { reviewer: "CODEX", verdict: "HOLD", p0: 0, p1: 1, summary: "same candidate, refreshed context" });
   const status = { id: 100, ...anchor, creator: { login: "orchestrator" }, created_at: "2026-09-02T00:00:00Z" };
   assert.equal(collectDurableGitHubHoldResult([status], ctx, { trustedCreatorLogin: "orchestrator" }).verdict, "HOLD");
@@ -326,7 +326,7 @@ test("PR-comment transport persists accepted HOLD before relying on mutable comm
 test("audit prompt explains synthetic exact-diff semantics and one holistic INDIE verdict", () => {
   const prompt = buildAuditPrompt({
     repoName: "pino-team-os", featureCode: "PSP-PIANO", featureId: "piano-practice",
-    candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40), entryFingerprint: "entry123",
+    candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40), candidateFactsFingerprint: "entry123",
     candidatePath: "C:/audit/candidate", authorityPaths: ["C:/audit/authority/spec.md"], evidencePaths: ["C:/audit/untrusted-evidence/proof.txt"],
   });
   assert.match(prompt, /neutral Git workspace/i);
@@ -546,18 +546,34 @@ test("configured canonical authority paths fail closed when an object is missing
   assert.deepEqual(missingCanonicalAuthorityPaths(["spec.md", "handoff.md"], (path) => path === "spec.md"), ["handoff.md"]);
 });
 
-test("exact PLT-ENTRY snapshot blocks unresolved semantic drift and foreign care", () => {
-  const entry = {
-    featureCode: "PLT-ENTRY", featureId: "delivery-entry-governance",
-    repository: { name: "pino-core", headSha: "a".repeat(40), remoteMainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40), fetchState: "PASS", dirty: false },
-    care: { status: "ACTIVE", relation: "OWNED_BY_THIS_PROJECT", materialEditGuard: "PASS", owner: { projectCode: "PRJ-PLT", repo: "vmtct/pino-core", branch: "chore/test", prNumber: 450 }, currentProject: { projectCode: "PRJ-PLT" } },
-    drift: { level: "SAFE", action: "CONTINUE" }, needsReconcile: false,
-  };
-  const expected = { featureCode: entry.featureCode, featureId: entry.featureId, repoName: "pino-core", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40), projectCode: "PRJ-PLT", offline: false };
-  assert.deepEqual(validatePreMainEntrySnapshot(entry, expected), []);
-  assert.ok(validatePreMainEntrySnapshot({ ...entry, drift: { level: "CONTRACT", action: "AGENT_RECONCILE" }, needsReconcile: true }, expected).includes("ENTRY_DRIFT_NOT_CLEAR"));
-  assert.ok(validatePreMainEntrySnapshot({ ...entry, drift: { level: "DESTRUCTIVE", action: "HUMAN_REVIEW" }, needsReconcile: true }, expected).includes("ENTRY_DRIFT_NOT_CLEAR"));
-  const foreign = { ...entry, care: { ...entry.care, relation: "OWNED_BY_OTHER_PROJECT", materialEditGuard: "BLOCK", currentProject: { projectCode: "PRJ-PLT" } }, needsReconcile: true };
-  assert.ok(validatePreMainEntrySnapshot(foreign, expected).includes("ENTRY_CARE_NOT_CLEAR"));
-  assert.equal(normalizePreMainEntrySnapshot(entry).care.ownerProjectCode, "PRJ-PLT");
+test("PAP-595 regression: stale Entry/Care semantics cannot deadlock PRE-MAIN candidate facts", () => {
+  const snapshot = buildCandidateFactsSnapshot({
+    repoName: "pino-core",
+    candidateSha: "a".repeat(40),
+    mainSha: "b".repeat(40),
+    mergeBaseSha: "c".repeat(40),
+    dirty: false,
+    mainChangedPaths: ["apps/unrelated/readme.md"],
+    mainDrift: { level: "SAFE", reasons: ["canonical main changes are outside relevant ownership and shared contract boundaries"] },
+    legacyEntry: { needsReconcile: true, implementationAuthority: { status: "BLOCKED" }, care: { materialEditGuard: "BLOCK" } },
+  });
+  const expected = { repoName: "pino-core", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40) };
+  assert.deepEqual(validateCandidateFactsSnapshot(snapshot, expected), []);
+  assert.equal(snapshot.currentMainDrift.material, false);
+});
+
+test("PRE-MAIN factual safety still rejects dirty candidates and material current-main drift without exact path overlap", () => {
+  const snapshot = buildCandidateFactsSnapshot({
+    repoName: "pino-core",
+    candidateSha: "a".repeat(40),
+    mainSha: "b".repeat(40),
+    mergeBaseSha: "c".repeat(40),
+    dirty: true,
+    mainChangedPaths: ["docs/features/approved/related-contract.md"],
+    mainDrift: { level: "CONTRACT", reasons: ["same contract bundles changed on slice and canonical main"], exactFileOverlaps: [] },
+  });
+  const failures = validateCandidateFactsSnapshot(snapshot, { repoName: "pino-core", candidateSha: "a".repeat(40), mainSha: "b".repeat(40), mergeBaseSha: "c".repeat(40) });
+  assert.ok(failures.includes("CANDIDATE_WORKTREE_DIRTY"));
+  assert.ok(failures.includes("CURRENT_MAIN_MATERIAL_DRIFT"));
+  assert.equal(snapshot.currentMainDrift.classification.exactFileOverlaps.length, 0);
 });

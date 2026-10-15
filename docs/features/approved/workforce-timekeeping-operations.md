@@ -18,7 +18,7 @@ code_modules: src/modules/workforce, src/transport/bo
 
 ## Scope classification
 
-WFM-TIME-BO is the historical delivery-family label for a supplemental WORKFORCE experience slice under canonical WFM-TIME, coordinated by PRJ-WFM. It is not a separate registered feature authority on current main. The Founder instruction above is reconciled here before runtime implementation. F0-MANAGER-READ, F2-CORRECTION-AUTHORITY, F4-MISSED-CHECKOUT and F5-SAFE-ANOMALIES are approved implementation packets under the Founder-approved family contract, subject to PLT-ENTRY and PLT-CARE PASS. Branch-local registration never bypasses those gates.
+WFM-TIME-BO is the historical delivery-family label for a supplemental WORKFORCE experience slice under canonical WFM-TIME, coordinated by PRJ-WFM. It is not a separate registered feature authority on current main. The Founder instruction above is reconciled here before runtime implementation. F0-MANAGER-READ, F2-CORRECTION-AUTHORITY, F4-MISSED-CHECKOUT and F5-SAFE-ANOMALIES are approved implementation packets under the Founder-approved family contract. Migrated implementation authority comes from the current Jira Job plus applicable Directives; live branch/worktree/PR/process facts are coordination evidence. Branch-local registration never grants execution authority by itself.
 
 ## Intent
 

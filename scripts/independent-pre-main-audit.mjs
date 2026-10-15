@@ -28,7 +28,7 @@ import {
   isCanonicalMainRef,
   mergeGitHubManualAuditResult,
   missingCanonicalAuthorityPaths,
-  normalizePreMainEntrySnapshot,
+  buildCandidateFactsSnapshot,
   normalizeReviewerMode,
   parseAuditResult,
   parseGitHubRepoFullName,
@@ -39,9 +39,10 @@ import {
   validateAuditStartSnapshot,
   validateManualReviewerBinding,
   validateOrchestratorTrust,
-  validatePreMainEntrySnapshot,
+  validateCandidateFactsSnapshot,
 } from "./lib/independent-pre-main-audit.mjs";
 import { runCanonicalCodexReview } from "./lib/codex-reviewer-launcher.mjs";
+import { classifyDrift } from "./lib/drift-protocol.mjs";
 
 const CANONICAL_CORE_REPO = "vmtct/pino-core";
 const EVIDENCE_PROCESS_ENV = buildEvidenceProcessEnv(process.env);
@@ -79,6 +80,7 @@ const mainSha = git(worktree, ["rev-parse", args.base ?? "origin/main"]);
 const mergeBaseSha = git(worktree, ["merge-base", candidateSha, mainSha]);
 const changedPaths = splitLines(git(worktree, ["diff", "--name-only", `${mergeBaseSha}..${candidateSha}`]));
 if (changedPaths.length === 0) fail("Candidate has no changes relative to its merge-base");
+const mainChangedPaths = mergeBaseSha === mainSha ? [] : splitLines(git(worktree, ["diff", "--name-only", `${mergeBaseSha}..${mainSha}`]));
 
 const reviewRequirement = "INDIE_REQUIRED";
 const manualResultPath = parseManualResultSpec(args.manualResults ?? []);
@@ -108,8 +110,27 @@ const orchestratorTrustFailures = validateOrchestratorTrust({
 if (orchestratorTrustFailures.length) fail(`PRE-MAIN orchestrator trust root is not authoritative: ${orchestratorTrustFailures.join(", ")}`);
 const registry = JSON.parse(git(coreRoot, ["show", `${authoritySha}:docs/features/feature-registry.json`]));
 const controlPlanePolicy = JSON.parse(git(coreRoot, ["show", `${authoritySha}:.pino/control-plane-policy.json`]));
-const feature = resolveFeature(registry.features ?? [], args.feature);
+const registryFeatures = registry.features ?? [];
+const feature = resolveFeature(registryFeatures, args.feature);
 if (!feature) fail("Use --feature <Feature-Code|featureId> to select one canonical feature");
+const featuresById = new Map(registryFeatures.map((item) => [item.featureId, item]));
+const dependencyDomains = [...new Set((feature.dependencies ?? [])
+  .map((dependency) => featuresById.get(dependency.featureId)?.domain)
+  .filter(Boolean))];
+const driftPolicy = JSON.parse(git(coreRoot, ["show", `${authoritySha}:.pino/agent-policy.json`]));
+const driftProtocol = {
+  policy: driftPolicy,
+  ownership: JSON.parse(git(coreRoot, ["show", `${authoritySha}:${driftPolicy.ownershipPath}`])),
+  epochs: JSON.parse(git(coreRoot, ["show", `${authoritySha}:${driftPolicy.contractEpochPath}`])),
+};
+const currentMainDrift = classifyDrift({
+  repoName,
+  incomingPaths: mainChangedPaths,
+  localPaths: changedPaths,
+  featureDomain: feature.domain,
+  dependencyDomains,
+  protocol: driftProtocol,
+});
 const canonicalCiWorkflowPath = controlPlanePolicy?.independentPreMainAudit?.exactHeadCiWorkflowByRepository?.[repoName] ?? null;
 if (authoritativeRun && !canonicalCiWorkflowPath) fail(`No canonical exact-head CI workflow is configured for ${repoName}`);
 if (authoritativeRun && changedPaths.includes(canonicalCiWorkflowPath)) fail("Candidate modifies the canonical CI workflow; exact-head CI must be bootstrapped externally rather than self-proven");
@@ -119,8 +140,7 @@ const missingAuthorityPaths = missingCanonicalAuthorityPaths(authorityPaths, (pa
   git(coreRoot, ["cat-file", "-e", `${authoritySha}:${path}`], { optional: true }) !== null,
 );
 if (missingAuthorityPaths.length) fail(`Canonical authority is incomplete at ${authoritySha}: ${missingAuthorityPaths.join(", ")}`);
-const projectCode = String(args.project ?? process.env.PINO_PROJECT_CODE ?? "").trim().toUpperCase();
-if (!projectCode) fail("PRE-MAIN audit requires --project <Project-Code> so the exact PLT-ENTRY care/drift gate can be bound to the candidate");
+const projectCode = String(args.project ?? process.env.PINO_PROJECT_CODE ?? "").trim().toUpperCase() || null;
 
 const remoteMainStart = args.offline ? mainSha : lsRemote(worktree, "refs/heads/main");
 const remoteHeadStart = branch === "DETACHED" || args.offline ? null : lsRemote(worktree, `refs/heads/${branch}`);
@@ -146,12 +166,10 @@ if (authoritativeRun && !prTransport) fail("Online PRE-MAIN requires an exact op
 const ciEvidenceStart = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport, workflowPath: canonicalCiWorkflowPath }) : null;
 if (authoritativeRun && !ciEvidenceStart?.ok) fail(`PRE-MAIN exact-head CI is not green: ${ciEvidenceStart?.reason ?? "EXACT_HEAD_CI_UNRESOLVED"}`);
 
-const entryExpected = { featureCode: feature.featureCode, featureId: feature.featureId, repoName, candidateSha, mainSha, mergeBaseSha, projectCode, offline: Boolean(args.offline) };
-const entryGateStart = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, offline: Boolean(args.offline) });
-const entryStartFailures = validatePreMainEntrySnapshot(entryGateStart, entryExpected);
-if (entryStartFailures.length) fail(`PRE-MAIN exact PLT-ENTRY gate is not clear: ${entryStartFailures.join(", ")}`);
-const entrySnapshotStart = normalizePreMainEntrySnapshot(entryGateStart);
-const entryFingerprint = fingerprint(entrySnapshotStart);
+const candidateFactsStart = buildCandidateFactsSnapshot({ repoName, candidateSha, mainSha, mergeBaseSha, dirty: false, mainChangedPaths, mainDrift: currentMainDrift });
+const candidateFactsStartFailures = validateCandidateFactsSnapshot(candidateFactsStart, { repoName, candidateSha, mainSha, mergeBaseSha });
+if (candidateFactsStartFailures.length) fail(`PRE-MAIN candidate facts are not safe: ${candidateFactsStartFailures.join(", ")}`);
+const candidateFactsFingerprint = fingerprint(candidateFactsStart);
 if (prCommentMode && !prTransport) fail("PR-comment audit ingestion requires an open GitHub PR whose head/base exactly match the current audit context");
 let manualReviewerLogin = null;
 if (prCommentMode) {
@@ -190,7 +208,7 @@ const plan = {
   changedPathCount: changedPaths.length,
   changedPaths,
   authorityPaths,
-  entryGate: { fingerprint: entryFingerprint, snapshot: entrySnapshotStart },
+  candidateFacts: { fingerprint: candidateFactsFingerprint, snapshot: candidateFactsStart },
   remoteHeadStart,
   remoteMainStart,
 };
@@ -266,7 +284,7 @@ const auditInput = () => ({
   mainSha,
   mergeBaseSha,
   authoritySha,
-  entryFingerprint,
+  candidateFactsFingerprint,
   candidatePath: candidateDir,
   authorityPaths: mirroredAuthorityPaths,
   evidencePaths: untrustedEvidencePaths,
@@ -280,7 +298,7 @@ const manualAuditInput = () => ({
   mergeBaseSha,
   authoritySha,
   sourcePatchId,
-  entryFingerprint,
+  candidateFactsFingerprint,
   sourceWorktree: worktree,
   coreRoot,
   authorityPaths,
@@ -393,10 +411,9 @@ const authorityMainAfter = args.offline ? authorityMainStart : lsRemote(coreRoot
 const coreRunnerHeadAfter = git(coreRoot, ["rev-parse", "HEAD"]);
 const coreRunnerCleanAfter = !git(coreRoot, ["status", "--porcelain"]);
 const coreRepoFullNameAfter = parseGitHubRepoFullName(git(coreRoot, ["remote", "get-url", "origin"], { optional: true }));
-const entryGateAfter = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, offline: Boolean(args.offline) });
-const entryAfterFailures = validatePreMainEntrySnapshot(entryGateAfter, entryExpected);
-const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
-const entryFingerprintAfter = fingerprint(entrySnapshotAfter);
+const candidateFactsAfter = buildCandidateFactsSnapshot({ repoName, candidateSha: targetHeadAfter, mainSha, mergeBaseSha, dirty: !targetCleanAfter, mainChangedPaths, mainDrift: currentMainDrift });
+const candidateFactsAfterFailures = validateCandidateFactsSnapshot(candidateFactsAfter, { repoName, candidateSha, mainSha, mergeBaseSha });
+const candidateFactsFingerprintAfter = fingerprint(candidateFactsAfter);
 const prTransportAfter = authoritativeRun ? resolvePullRequestTransport({ repoFullName, branch, candidateSha, mainSha }) : prTransport;
 const ciEvidenceAfter = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport: prTransportAfter, workflowPath: canonicalCiWorkflowPath }) : null;
 if (statusTransport) {
@@ -406,8 +423,8 @@ if (statusTransport) {
 
 const staleReasons = [];
 if (manualResultPath) staleReasons.push("UNAUTHENTICATED_MANUAL_RESULT_TRANSPORT");
-for (const failure of entryAfterFailures) staleReasons.push(`ENTRY_GATE_INVALID_AFTER_AUDIT:${failure}`);
-if (entryFingerprintAfter !== entryFingerprint) staleReasons.push("ENTRY_GATE_CHANGED_DURING_AUDIT");
+for (const failure of candidateFactsAfterFailures) staleReasons.push(`CANDIDATE_FACTS_INVALID_AFTER_AUDIT:${failure}`);
+if (candidateFactsFingerprintAfter !== candidateFactsFingerprint) staleReasons.push("CANDIDATE_FACTS_CHANGED_DURING_AUDIT");
 if (!syntheticUntampered || !syntheticStatusStable || !syntheticPatchStable) staleReasons.push("AUDIT_WORKSPACE_MUTATED");
 if (!authorityUntampered) staleReasons.push("AUTHORITY_MIRROR_MUTATED");
 if (!evidenceUntampered) staleReasons.push("UNTRUSTED_EVIDENCE_MUTATED");
@@ -467,7 +484,7 @@ const report = {
   indieResult,
   manualAudit,
   prTransport,
-  entryGate: { projectCode, start: entrySnapshotStart, startFingerprint: entryFingerprint, after: entrySnapshotAfter, afterFingerprint: entryFingerprintAfter, afterFailures: entryAfterFailures },
+  candidateFacts: { start: candidateFactsStart, startFingerprint: candidateFactsFingerprint, after: candidateFactsAfter, afterFingerprint: candidateFactsFingerprintAfter, afterFailures: candidateFactsAfterFailures },
   candidateProof: {
     workingTreeEqualsTarget: syntheticUntampered,
     sourcePatchId,
@@ -520,14 +537,6 @@ function pathWithin(root, target) {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !/^\.\.[\/]/.test(rel));
 }
 
-function runEntryGate({ featureCode, projectCode, worktree, offline }) {
-  const parts = [join(coreRoot, "scripts", "delivery-entry.mjs"), "--feature", featureCode, "--project", projectCode, "--worktree", worktree, "--json"];
-  if (offline) parts.push("--offline");
-  const result = spawnSync(process.execPath, parts, { encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024, env: EVIDENCE_PROCESS_ENV });
-  if (result.error || result.status !== 0) fail(`Exact PLT-ENTRY execution failed: ${result.stderr || result.error?.message || "unknown error"}`);
-  try { return JSON.parse(result.stdout); } catch (error) { fail(`Exact PLT-ENTRY output is not JSON: ${error.message}`); }
-}
-
 function fingerprint(value) {
   return createHash("sha256").update(JSON.stringify(value)).digest("hex");
 }
@@ -538,7 +547,6 @@ function collectAuthorityPaths(feature) {
     feature.handoffPath,
     ...(feature.supplementalPaths ?? []),
     ...(feature.foundationReviewEvidence ?? []),
-    "docs/founder-delivery-entry-contract.md",
     "docs/platform-foundations.md",
     "AGENTS.md",
   ].filter(Boolean))];

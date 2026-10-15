@@ -46,43 +46,25 @@ export function derivePlannerRow({ feature, featureById, checkpoint = null, care
     };
   });
   const dependencyBlockers = dependencies.filter((item) => !item.satisfied);
-  const blockers = [];
-  if (dependencyBlockers.length) blockers.push("DEPENDENCY_BLOCKED");
-  if (care.relation === "FOREIGN_CARE") blockers.push("FOREIGN_CARE");
-  if (care.state === "RECORDED_CARE_RECHECK_REQUIRED") blockers.push("CARE_RECHECK_REQUIRED");
+  const blockers = dependencyBlockers.length ? ["DEPENDENCY_BLOCKED"] : [];
+  const advisoryHints = [];
+  if (care.relation === "FOREIGN_CARE") advisoryHints.push("FOREIGN_CARE_OBSERVED");
+  if (care.state === "RECORDED_CARE_RECHECK_REQUIRED") advisoryHints.push("STALE_CARE_OBSERVED");
 
   const implementable = IMPLEMENTABLE_READINESS.has(feature.readinessStatus);
   const integrated = INTEGRATED_READINESS.has(feature.readinessStatus);
   let nextAction = "AUDIT_OR_RECONCILE";
-  let materialCandidate = false;
-  if (["PROPOSAL_ONLY", "APPROVED_NOT_IMPLEMENTATION_READY", "READY_WITH_PREREQUISITES"].includes(feature.readinessStatus)) {
-    nextAction = "SPEC_OR_PREREQUISITE_WORK";
-  } else if (feature.readinessStatus === "RECONSTRUCTED_ONLY" || feature.featureKind === "LEGACY_SNAPSHOT") {
-    nextAction = "READ_ONLY_RECONCILE";
-  } else if (implementable && dependencyBlockers.length) {
-    nextAction = "WAIT_FOR_DEPENDENCIES";
-  } else if (implementable && care.relation === "FOREIGN_CARE") {
-    nextAction = "DEPENDENCY_SUPPORT_OR_AUDIT_ONLY";
-  } else if (implementable && care.state === "UNCLAIMED") {
-    nextAction = "CLAIM_THEN_ENTER";
-    materialCandidate = true;
-  } else if (implementable && care.relation === "OWNED_BY_THIS_PROJECT") {
-    nextAction = "ENTER_AND_CONTINUE";
-    materialCandidate = true;
-  } else if (implementable && care.requiresLiveRecheck) {
-    nextAction = "RECHECK_CARE_THEN_ENTER";
-    materialCandidate = true;
-  } else if (integrated) {
-    nextAction = checkpoint?.nextGate && checkpoint.nextGate !== "CLOSED" ? `PROVE_${String(checkpoint.nextGate).toUpperCase()}` : "AUDIT_OR_RECONCILE";
-  }
+  if (["PROPOSAL_ONLY", "APPROVED_NOT_IMPLEMENTATION_READY", "READY_WITH_PREREQUISITES"].includes(feature.readinessStatus)) nextAction = "SPEC_OR_PREREQUISITE_WORK";
+  else if (feature.readinessStatus === "RECONSTRUCTED_ONLY" || feature.featureKind === "LEGACY_SNAPSHOT") nextAction = "READ_ONLY_RECONCILE";
+  else if (implementable && dependencyBlockers.length) nextAction = "WAIT_FOR_DEPENDENCIES";
+  else if (implementable) nextAction = "JIRA_JOB_DIRECTIVES";
+  else if (integrated) nextAction = checkpoint?.nextGate && checkpoint.nextGate !== "CLOSED" ? `PROVE_${String(checkpoint.nextGate).toUpperCase()}` : "AUDIT_OR_RECONCILE";
 
   let score = 0;
   if (project && feature.domain === project.homeDomain) score += Number(policy?.planner?.homeDomainBoost ?? 0);
-  if (care.relation === "OWNED_BY_THIS_PROJECT") score += Number(policy?.planner?.sameProjectCareBoost ?? 0);
   if (implementable) score += Number(policy?.planner?.implementationReadyBoost ?? 0);
   if (checkpoint) score += Number(policy?.planner?.checkpointBoost ?? 0);
   if (!dependencyBlockers.length) score += Number(policy?.planner?.dependencyReadyBoost ?? 0);
-  if (care.relation === "FOREIGN_CARE") score -= Number(policy?.planner?.foreignCarePenalty ?? 0);
   if (dependencyBlockers.length) score -= Number(policy?.planner?.dependencyBlockedPenalty ?? 0);
 
   return {
@@ -103,20 +85,29 @@ export function derivePlannerRow({ feature, featureById, checkpoint = null, care
     } : null,
     dependencies,
     blockers,
+    advisoryHints,
     checkpoint: checkpoint ? { stage: checkpoint.stage ?? null, nextGate: checkpoint.nextGate ?? null } : null,
     nextAction,
-    materialCandidate,
-    requiresEntryGate: true,
-    plannerAuthority: "ADVISORY_ONLY",
+    materialCandidate: null,
+    requiresEntryGate: false,
+    semanticAuthority: "JIRA_JOB_DIRECTIVES",
+    plannerAuthority: "LEGACY_ADVISORY_ONLY",
     score,
   };
 }
 
 export function normalizeExactEntry(report) {
-  if (!report) return { decision: "BLOCKED", reason: "ENTRY_REPORT_MISSING" };
-  if (report.drift?.action === "HUMAN_REVIEW") return { decision: "HUMAN_REVIEW", reason: "DESTRUCTIVE_OR_AMBIGUOUS_DRIFT" };
-  if (report.care?.materialEditGuard !== "PASS") return { decision: "BLOCKED", reason: `CARE_${report.care?.materialEditGuard ?? "UNKNOWN"}` };
-  if (report.drift?.action === "AGENT_RECONCILE") return { decision: "RECONCILE_REQUIRED", reason: "CONTRACT_DRIFT" };
-  if (report.implementationAuthority?.status === "AUTHORIZED") return { decision: "IMPLEMENTATION_ALLOWED", reason: "PLT_ENTRY_AUTHORIZED" };
-  return { decision: "AUDIT_OR_RECONCILE_ONLY", reason: report.implementationAuthority?.reason ?? report.allowedMode ?? "ENTRY_NOT_IMPLEMENTATION_AUTHORITY" };
+  if (!report) return { decision: "FACTS_UNAVAILABLE", reason: "LEGACY_ENTRY_REPORT_UNAVAILABLE", semanticAuthority: "JIRA_JOB_DIRECTIVES", observations: null };
+  return {
+    decision: "FACTS_ONLY",
+    reason: "JIRA_JOB_DIRECTIVES_ARE_SEMANTIC_AUTHORITY",
+    semanticAuthority: "JIRA_JOB_DIRECTIVES",
+    observations: {
+      repository: report.repository ?? null,
+      checkpoint: report.checkpoint ?? null,
+      care: report.care ?? null,
+      drift: report.drift ?? null,
+      firstUnprovenGate: report.firstUnprovenGate ?? null,
+    },
+  };
 }

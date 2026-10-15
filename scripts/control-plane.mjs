@@ -25,7 +25,6 @@ function runPlanner(mode) {
   if (!new Set(["status", "next"]).has(mode)) fail(`Unknown command ${mode}`);
   const project = args.project ? resolveProject(projectConfig, args.project) : null;
   if (args.project && !project) fail(`Unknown Project-Code ${args.project}`);
-  if (mode === "next" && !project) fail("next requires --project <Project-Code>");
 
   let careRecords = [];
   let careTransport = args.offline ? "OFFLINE" : "PASS";
@@ -48,16 +47,6 @@ function runPlanner(mode) {
     policy,
   }));
 
-  if (careTransport !== "PASS") {
-    rows = rows.map((row) => row.materialCandidate ? {
-      ...row,
-      blockers: [...row.blockers, "CARE_LOOKUP_REQUIRED"],
-      nextAction: "CARE_LOOKUP_REQUIRED",
-      materialCandidate: false,
-      requiresEntryGate: true,
-      score: row.score - 500,
-    } : row);
-  }
   if (args.domain) rows = rows.filter((row) => row.domain === args.domain);
   if (mode === "next") {
     rows.sort((a, b) => b.score - a.score || a.featureCode.localeCompare(b.featureCode));
@@ -70,8 +59,8 @@ function runPlanner(mode) {
     schemaVersion: 1,
     command: mode,
     generatedAt: new Date().toISOString(),
-    plannerAuthority: policy.plannerAuthority,
-    exactExecutionAuthority: policy.exactExecutionAuthority,
+    plannerAuthority: "LEGACY_ADVISORY_ONLY",
+    exactExecutionAuthority: "JIRA_JOB_DIRECTIVES",
     project: project ? { projectCode: project.projectCode, projectName: project.projectName, homeDomain: project.homeDomain } : null,
     careTransport,
     rows,
@@ -91,22 +80,24 @@ function runExactFeature() {
   if (args.offline) entryArgs.push("--offline");
   if (args.noFetch) entryArgs.push("--no-fetch");
 
-  let entry;
+  let entry = null;
+  let inspectionError = null;
   try {
     entry = JSON.parse(execFileSync(process.execPath, entryArgs, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }));
   } catch (error) {
-    const stderr = error?.stderr?.toString()?.trim();
-    fail(`Delegated PLT-ENTRY failed${stderr ? `: ${stderr}` : ""}`);
+    inspectionError = error?.stderr?.toString()?.trim() || error.message;
   }
   output({
-    schemaVersion: 1,
+    schemaVersion: 2,
     command: "feature",
     generatedAt: new Date().toISOString(),
     featureCode: feature.featureCode,
     featureId: feature.featureId,
     worktree,
-    decision: normalizeExactEntry(entry),
-    entry,
+    semanticAuthority: "JIRA_JOB_DIRECTIVES",
+    observation: normalizeExactEntry(entry),
+    legacyEntryFacts: entry,
+    inspectionError,
   });
 }
 
@@ -132,10 +123,14 @@ function output(value) {
   }
   if (value.command === "feature") {
     console.log(`PINO CONTROL PLANE — ${value.featureCode}`);
-    console.log(`Decision: ${value.decision.decision} — ${value.decision.reason}`);
-    console.log(`Drift: ${value.entry.drift.level} / ${value.entry.drift.action}`);
-    console.log(`Care: ${value.entry.care.materialEditGuard}`);
-    console.log(`Next gate: ${value.entry.firstUnprovenGate.gate} (${value.entry.firstUnprovenGate.status})`);
+    console.log(`Semantic authority: ${value.semanticAuthority}`);
+    console.log(`Observation: ${value.observation.decision} — ${value.observation.reason}`);
+    if (value.legacyEntryFacts) {
+      console.log(`Drift observation: ${value.legacyEntryFacts.drift.level} / ${value.legacyEntryFacts.drift.action}`);
+      console.log(`Care observation: ${value.legacyEntryFacts.care.materialEditGuard}`);
+    } else {
+      console.log(`Legacy fact inspection unavailable: ${value.inspectionError ?? "unknown"}`);
+    }
     return;
   }
   console.log(`PINO CONTROL PLANE — ${value.command.toUpperCase()}`);

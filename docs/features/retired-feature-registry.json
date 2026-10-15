@@ -236,7 +236,7 @@
       "successorFeatureIds": [
         "delivery-entry-governance"
       ],
-      "scopeNote": "The standalone PLT-MERGE readiness projection and merge-authority layer are retired. PLT-ENTRY remains the active lifecycle-governance successor only and does not receive standalone merge authority. RC/Production applies the canonical Merge Gate directly from current candidate/head, target-main, CI, selected-review, drift/mergeability, blocking-defect, and exact-head/CAS evidence."
+      "scopeNote": "The standalone PLT-MERGE readiness projection and merge-authority layer are retired. Migrated MERGER execution reads Jira Job/Directives plus exact candidate/head, target-main, CI, independent-review, drift/mergeability, blocking-defect, and exact-head/CAS facts directly. Historical PLT-ENTRY/CARE references are forensic only."
     }
   ]
 }

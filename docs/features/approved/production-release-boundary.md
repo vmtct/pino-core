@@ -107,6 +107,6 @@ Missing candidate identity, stale main assumptions, failed validation, missing r
 - Web CI distinguishes candidate-build validation from production-release verification.
 - A governed exact-candidate Web production promotion path is documented/implemented before Web is treated as release-complete.
 - Existing Web production remains untouched while the boundary is prepared.
-- PLT-ENTRY remains entry/reconcile authority and does not absorb release semantics.
+- Jira Job + applicable Directives define engineering/reconcile authority; factual exact-SHA/current-main/CI/review checks remain fail-closed and do not absorb release semantics.
 - Release planning resolves Class A/B/C from the canonical policy; unclassified release work fails closed to Class C.
 - Staging is required by risk policy, not by a universal lifecycle sequence.

@@ -1,6 +1,6 @@
 # Independent PRE-MAIN INDIE Audit
 
-Status: canonical operational implementation guide subordinate to the Founder delivery-entry contract.
+Status: canonical operational implementation guide subordinate to the live Jira Job and review Directives.
 
 ## Canonical rule
 
@@ -15,7 +15,7 @@ The PRE-MAIN runner is **not waiver authority**. It only executes or ingests the
 
 ## When INDIE may be waived
 
-The existing Founder delivery-entry exemption remains authoritative: work validly classified `NON_MATERIAL_APP_LOCAL` may be `INDIE_WAIVED` when its concrete `Exemption-Reason` is explicitly recorded. That class covers genuinely presentation-only, developer tooling, diagnostics, documentation, or an implementation correction that does not change Core-owned business semantics, authority, trust, persistence, lifecycle, or policy. “May” is not automatic waiver. Ambiguous or mixed changes default to `INDIE_REQUIRED`.
+Only the live Jira Job and applicable review Directive may establish a review waiver. Work validly classified `NON_MATERIAL_APP_LOCAL` may be `INDIE_WAIVED` only when that live authority explicitly records the concrete `Exemption-Reason`. That class covers genuinely presentation-only, developer tooling, diagnostics, documentation, or an implementation correction that does not change Core-owned business semantics, authority, trust, persistence, lifecycle, or policy. “May” is not automatic waiver. Ambiguous or mixed changes default to `INDIE_REQUIRED`.
 
 A waiver never bypasses exact candidate identity, applicable CI, dependency, mergeability, CAS/exact-head merge safety, release, Production, migration, permission, or Founder-only gates.
 
@@ -62,14 +62,13 @@ A confirmed blocking HOLD is candidate-monotonic: the accepted HOLD is durably a
 
 The canonical requirement is provider-neutral. The current automated adapter is Codex CLI through the canonical reviewer launcher. The reviewer process is read-only and may not implement, fix findings, restack, merge, deploy, or perform release work.
 
-For an authoritative run the orchestrator remains pinned to canonical Core authority, the candidate must be pushed, an exact open PR must target canonical `main`, exact-head CI must be green, the exact PLT-ENTRY gate must be clear, and candidate/main/authority evidence must remain fresh before and after review.
+For an authoritative run the orchestrator remains pinned to canonical Core authority, the candidate must be pushed, an exact open PR must target canonical `main`, exact-head CI must be green, and candidate/main/authority evidence must remain fresh before and after review. PRE-MAIN binds direct Git/PR/CI facts and material current-main path overlap; PLT-ENTRY and PLT-CARE are not semantic review authorities.
 
 Typical invocation:
 
 ```bash
 npm run audit:pre-main -- \
   --feature <FEATURE_CODE> \
-  --project <PROJECT_CODE> \
   --worktree /path/to/candidate \
   --json
 ```
@@ -92,7 +91,7 @@ Before ingestion, bind the external reviewer with:
 --manual-reviewer <GitHub-login>
 ```
 
-The reviewer login must differ from the PR author and every candidate commit author, all candidate authors must resolve, and the reviewer account must have trusted repository association. The runner accepts only exact-context evidence matching repository, feature, candidate SHA, target-main SHA, merge-base, Core authority SHA, patch-id and exact PLT-ENTRY fingerprint.
+The reviewer login must differ from the PR author and every candidate commit author, all candidate authors must resolve, and the reviewer account must have trusted repository association. The runner accepts only exact-context evidence matching repository, feature, candidate SHA, target-main SHA, merge-base, Core authority SHA, patch-id and exact candidate-facts fingerprint.
 
 Use `--from-pr-comments` for one-shot ingestion or `--poll-pr-comments <seconds>` for bounded polling after a real external reviewer has been started.
 
@@ -126,7 +125,7 @@ If a P0/P1 finding is confirmed, fix it and produce a new candidate SHA. If disp
 ## Current runner options
 
 ```text
---project <Project-Code>          bind the exact PLT-ENTRY decision
+--project <Project-Code>          optional legacy planning metadata; never semantic authority
 --evidence <file>                separate untrusted reproduction/disproof evidence
 --plan                           resolve candidate/authority without launching review
 --report <file>                  persist machine-readable envelope outside protected worktrees
@@ -148,7 +147,7 @@ Authoritative `PASS` requires:
 - exactly one parseable exact-context INDIE result when `INDIE_REQUIRED` applies;
 - no unresolved P0/P1;
 - canonical authority paths exist at the exact authority SHA;
-- exact-worktree PLT-ENTRY is clear;
+- exact candidate Git facts are bound and no material current-main path overlap is present;
 - candidate equivalence/tamper proof remains valid;
 - target worktree remains clean at the candidate SHA;
 - remote candidate branch remains that SHA;

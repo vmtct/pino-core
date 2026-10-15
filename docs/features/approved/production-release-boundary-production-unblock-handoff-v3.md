@@ -33,7 +33,7 @@ Re-open PLT-RELEASE implementation only for the two release-critical gaps discov
 
 ## Dependencies and prerequisites
 
-This handoff is valid only when the authority-side `main` already contains `docs/governance/approvals/plt-release-production-unblock-founder-approval-2026-09-06.md`, the immutable canonicalization of Founder approval from Core #580. A candidate that introduces or edits that approval record in the same change that opens implementation authority is self-authorizing and must HOLD. PLT-ENTRY and PLT-CARE remain authoritative. Core #578 and #579 are bounded release-control implementations under this handoff. Any environment mutation remains owned by Production Train after merged exact-main evidence. Production secret bootstrap requires externally retrievable custody for every durable credential/cryptographic secret it may materialize, including Founder credentials, `STAFF_PASSWORD_PEPPER`, `STAFF_REGISTRATION_PII_KEY`, and `PRACTICE_PUBLICATION_HMAC_KEY_V1`; staging Center-network enablement additionally requires the canonical initial Center and the governed Center-agent credential source.
+This handoff is valid only when the authority-side `main` already contains `docs/governance/approvals/plt-release-production-unblock-founder-approval-2026-09-06.md`, the immutable canonicalization of Founder approval from Core #580. A candidate that introduces or edits that approval record in the same change that opens implementation authority is self-authorizing and must HOLD. Migrated implementation authority comes from the current Jira Job plus applicable Directives; exact Git/CI/review/runtime facts remain fail-closed evidence. Core #578 and #579 are bounded release-control implementations under this handoff. Any environment mutation remains owned by Production Train after merged exact-main evidence. Production secret bootstrap requires externally retrievable custody for every durable credential/cryptographic secret it may materialize, including Founder credentials, `STAFF_PASSWORD_PEPPER`, `STAFF_REGISTRATION_PII_KEY`, and `PRACTICE_PUBLICATION_HMAC_KEY_V1`; staging Center-network enablement additionally requires the canonical initial Center and the governed Center-agent credential source.
 
 ## Module and ownership boundary
 
@@ -112,7 +112,7 @@ Engineering stops before staging or production mutation. Merge does not authoriz
 
 ## Implementation stop conditions
 
-Stop if PLT-CARE is lost, PLT-ENTRY blocks implementation, Core main drifts materially, a new P0/P1 appears, a secret value could be printed, a raw-SQL duplicate Center authority is introduced, current required secret inventory is incomplete after bootstrap, or any operator can touch production outside explicit Production Train authorization.
+Stop if live ownership facts show duplicate source ownership, Core main drifts materially, a new P0/P1 appears, a secret value could be printed, a raw-SQL duplicate Center authority is introduced, current required secret inventory is incomplete after bootstrap, or any operator can touch production outside explicit Production Train authorization.
 
 ## Definition of Done
 

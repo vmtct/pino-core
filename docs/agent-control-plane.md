@@ -4,7 +4,7 @@
 
 The Agent Control Plane turns existing PINO delivery governance into a machine-readable work graph so ChatGPT Projects, coding agents, Codex, and operator sessions can be treated as replaceable workers instead of durable sources of delivery state.
 
-It does not create a new product or release authority. Canonical authority remains distributed across the Feature Registry, delivery checkpoints, PLT-CARE, PLT-ENTRY, CI/audit evidence, and PLT-RELEASE.
+It does not create a new product or release authority. On the migrated engineering/review path, semantic execution authority comes from the live Jira Job plus applicable Directives; registry/spec facts, Git state, CI/audit evidence, and runtime facts remain factual constraints. Legacy PLT-ENTRY/PLT-CARE outputs are compatibility telemetry only.
 
 ## Two-stage contract
 
@@ -19,7 +19,7 @@ npm run pino:next -- --project <Project-Code> --json
 
 The planner composes registry readiness, declared dependencies, persisted checkpoints, and recorded care metadata into advisory candidate rows. A score is only an ordering hint. It is never authorization to mutate a repository or environment.
 
-Planner rows identify blockers such as foreign care, unresolved dependencies, or care records that require a live recheck. Every planner row is explicitly marked `requiresEntryGate: true`; selecting a row never authorizes acting on it directly.
+Planner rows are legacy advisory telemetry. Care ownership is reported only as an observation and never grants or blocks material edits. Every row is marked `requiresEntryGate: false`; semantic execution authority comes from the live Jira Job and Directives.
 
 ### 2. Exact execution
 
@@ -29,32 +29,18 @@ Before acting on a selected worktree, use:
 npm run pino:control -- feature --feature <Feature-Code> --project <Project-Code> --worktree <path> --json
 ```
 
-This delegates to the canonical PLT-ENTRY implementation and therefore re-evaluates the exact branch, HEAD, remote `main`, merge base, contract epochs, checkpoint evidence, dependency snapshot, and live PLT-CARE guard.
-
-The normalized decision is one of:
-
-- `IMPLEMENTATION_ALLOWED`
-- `RECONCILE_REQUIRED`
-- `HUMAN_REVIEW`
-- `BLOCKED`
-- `AUDIT_OR_RECONCILE_ONLY`
-
-The exact PLT-ENTRY report remains the authority behind the normalized decision.
+This invokes the legacy delivery-entry inspector only to collect exact branch, HEAD, remote `main`, merge base, contract/checkpoint, dependency, and Care observations. The returned feature view is marked `semanticAuthority: JIRA_JOB_DIRECTIVES`; legacy Entry/Care fields are facts-only and cannot grant or block implementation/review.
 
 ## Ephemeral-worker workflow
 
 A fresh worker that has no useful conversation history should be able to:
 
-1. identify its Project Code;
-2. ask `pino:next` for bounded candidate work;
-3. select a candidate consistent with the Founder's instruction;
-4. run the exact feature entry command on the intended worktree;
-5. resolve or claim PLT-CARE when the exact entry result requires it;
-6. rerun exact entry after the care state changes;
-7. reconcile `CONTRACT` drift itself;
-8. stop on `DESTRUCTIVE` or genuinely ambiguous state;
-9. resume from the first unproven gate;
-10. persist evidence back to the existing delivery/checkpoint mechanisms.
+1. read the live Jira Job and applicable Directives;
+2. inspect the intended worktree's exact branch/head/main/merge-base, dirty state, dependency and candidate facts;
+3. use `pino:next` or legacy feature inspection only as advisory telemetry when helpful;
+4. fail closed on material current-main drift, wrong/unbound SHA, dirty candidate, missing exact-head CI, review non-independence, or other factual safety violations;
+5. persist exact evidence back to Jira/Git/CI/review truth;
+6. stop at the role boundary defined by the Job/Directive.
 
 No session is expected to preserve authoritative context after it expires.
 
@@ -71,9 +57,7 @@ The planner does not infer that a dependency is satisfied from chat claims, old 
 
 ## Care model
 
-Global planning may use persisted care records to order work, but recorded heartbeat age alone never grants takeover authority. A potentially stale record becomes `CARE_RECHECK_REQUIRED`; exact PLT-CARE inspection must decide whether the lease is actually stale after PR/branch activity evidence is considered.
-
-Foreign active care blocks duplicate material scheduling. Same-Project care can be preferred, but exact execution still rechecks the live care guard.
+Global planning may display persisted Care records as duplicate-work hints. Their owner/heartbeat/staleness state never grants takeover authority and never blocks Jira-authorized material work. When duplicate-writer risk is plausible, reconcile it from live Jira assignment plus exact branch/worktree/PR/process facts; use a narrow physical lock only for a concrete single-writer side effect.
 
 ## Human boundary
 
@@ -83,7 +67,7 @@ The planner never merges, rebases, resets, force-pushes, deploys, mutates D1, ch
 
 ## Fail-closed behavior
 
-If the care backend is unavailable, planner rows that could otherwise become material implementation work are demoted with `CARE_LOOKUP_REQUIRED`; every selected row still requires the exact entry gate. If exact PLT-ENTRY cannot run or resolve canonical remote state, the feature command fails closed instead of falling back to planner assumptions.
+If the Care backend or legacy delivery-entry inspector is unavailable, the control-plane reports that telemetry as unavailable without changing Jira-authorized execution authority. Factual Git/CI/review safety remains fail-closed in the tools that consume those facts.
 
 ## Why this is not another source of truth
 

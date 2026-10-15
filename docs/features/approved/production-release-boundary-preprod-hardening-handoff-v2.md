@@ -35,7 +35,7 @@ Close the remaining Core PRE_PROD release-governance debt from Core PRs #531, #5
 
 ## Dependencies and prerequisites
 
-PLT-ENTRY and PLT-CARE remain authoritative. Recovery execution requires an exact current merged Core `main` SHA with green main CI plus explicit Founder/operator confirmation. `STAGING_FOUNDER_RECOVERY_PASSWORD` must already exist in authorized external custody; Core must never invent or disclose its value.
+Migrated implementation authority comes from the current Jira Job plus applicable Directives; exact Git/CI/review/runtime facts remain fail-closed evidence. Recovery execution requires an exact current merged Core `main` SHA with green main CI plus explicit Founder/operator confirmation. `STAGING_FOUNDER_RECOVERY_PASSWORD` must already exist in authorized external custody; Core must never invent or disclose its value.
 
 ## Module and ownership boundary
 
@@ -103,7 +103,7 @@ Engineering stops before executing staging recovery. The workflow itself can mut
 
 ## Implementation stop conditions
 
-Stop if current main drifts materially, care is lost, PLT-ENTRY blocks implementation, production environment appears in the recovery operator, a recovery password could be printed/audited, migration ledger validation is not exact, or focused/static tests fail.
+Stop if current main drifts materially, live ownership facts show duplicate source ownership, production environment appears in the recovery operator, a recovery password could be printed/audited, migration ledger validation is not exact, or focused/static tests fail.
 
 ## Definition of Done
 

@@ -10,7 +10,7 @@ Rules:
 - `featureCode`, `featureId`, and `domain` must match the Core feature registry;
 - missing evidence means `UNKNOWN`, never PASS;
 - a recorded PASS becomes stale when its source SHA/artifact or required dependency changes;
-- `npm run delivery:enter` reconciles checkpoint Git assumptions with current repository state;
+- `npm run delivery:enter` is a compatibility inspector that reconciles checkpoint Git assumptions with current repository state; it does not grant or block Jira-authorized implementation or review;
 - production still requires the normal explicit release/audit gates;
 - never store secrets, tokens, raw credentials, or synthetic-user passwords/PINs here.
 
@@ -27,18 +27,20 @@ npm run delivery:enter -- --worktree ../pino-team-os --feature PNR-WISH
 npm run delivery:enter -- --feature TPP-ENR --init-checkpoint
 ```
 
-`--offline` avoids remote reads and uses local `origin/main`; normal entry should prefer a fresh remote-main reconciliation.
+`--offline` avoids remote reads and uses local `origin/main`; when a decision depends on current-main freshness, inspect fresh remote-main truth before acting. The inspector itself is not an admission gate.
 
 ## Drift Protocol v1
 
-`npm run pino:resume -- --feature <featureCode>` is the standard continuation entry command. `delivery:enter` remains a compatibility alias.
+`npm run pino:resume -- --feature <featureCode>` and `delivery:enter` are compatibility inspection commands for checkpoint/drift telemetry. They never grant, deny, or expand Jira Job + Directive authority, and migrated work does not require either command before material action.
 
 The report classifies canonical-main movement as:
 
 - `NONE / CONTINUE` — no incoming movement;
-- `SAFE / CONTINUE_WITHOUT_SYNC` — unrelated movement; keep building without a forced sync;
-- `CONTRACT / AGENT_RECONCILE` — relevant semantic movement; the agent reconciles and reruns the gate in the same work session;
-- `DESTRUCTIVE / HUMAN_REVIEW` — protected collision, unresolved remote state, or unrelated Git histories.
+- `SAFE / CONTINUE_WITHOUT_SYNC` — unrelated movement; no forced sync fact is indicated;
+- `CONTRACT / AGENT_RECONCILE` — relevant semantic movement exists; the mechanic reconciles the live facts under the current Jira Job + applicable Directives and may rerun the inspector only to confirm updated facts;
+- `DESTRUCTIVE / HUMAN_REVIEW` — protected collision, unresolved remote state, or unrelated Git histories; stop or escalate only as required by the applicable Directive/safety boundary.
+
+These classifications are factual attention signals, not a second workflow authority or continuation gate.
 
 Machine policy is stored in `.pino/agent-policy.json`, ownership in `.pino/domain-ownership.json`, and semantic contract versions in `.pino/contract-epochs.json`.
 

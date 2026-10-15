@@ -154,7 +154,7 @@ Preserve Core structured errors and bounded messages. Show clear loading, empty,
 
 Core governance branch: `npm run features:index`, `npm run verify:feature-contracts`, then `npm run verify` before merge readiness.
 
-Team OS implementation: `npm run delivery:enter -- --core <current-core-main> --feature PNR-WISH`, `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `git diff --check`.
+Team OS implementation: re-attest exact current Core main, candidate/worktree cleanliness and live ownership facts, then run `npm run lint`, `npm run typecheck`, `npm test`, `npm run build`, and `git diff --check`.
 
 ## Rollout and rollback safety
 

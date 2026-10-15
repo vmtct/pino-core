@@ -53,7 +53,7 @@ server.listen(args.port, args.host, () => {
   if (args.host === "0.0.0.0") {
     for (const address of lanAddresses()) console.log(`LAN:   http://${address}:${args.port}`);
   }
-  console.log("Authority: advisory visualization only; PLT-ENTRY remains exact execution authority.");
+  console.log("Authority: advisory visualization only; Jira Job + Directives define migrated execution authority, while legacy PLT-ENTRY/CARE data is facts-only.");
   console.log(`GitHub evidence: ${args.offline ? "offline/cache only" : "live when gh is available"}`);
 });
 

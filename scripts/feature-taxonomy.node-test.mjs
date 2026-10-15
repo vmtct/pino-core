@@ -65,3 +65,37 @@ test('retired feature identities are excluded from active delivery authority and
     for (const successorId of feature.successorFeatureIds) assert.equal(activeIds.has(successorId), true, `${feature.featureCode} -> ${successorId}`);
   }
 });
+
+
+test('legacy Entry and Care identities remain facts-only reconstructed snapshots', () => {
+  for (const code of ['PLT-ENTRY','PLT-CARE']) {
+    const feature = byCode.get(code);
+    assert.equal(feature.specStatus, 'RECONSTRUCTED');
+    assert.equal(feature.readinessStatus, 'RECONSTRUCTED_ONLY');
+    assert.equal(feature.governanceMode, 'LEGACY_RECONSTRUCTED');
+    assert.equal(feature.featureKind, 'LEGACY_SNAPSHOT');
+    assert.deepEqual(feature.dependencies, []);
+    assert.match(feature.scopeNote, /Historical facts-only/);
+  }
+  const release = byCode.get('PLT-RELEASE');
+  assert.equal(release.dependencies.some((d) => ['delivery-entry-governance','cross-project-slice-care-coordination'].includes(d.featureId)), false);
+});
+
+test('active approved feature authority cannot reinstate legacy Entry/Care admission authority', () => {
+  const forbidden = /PLT-ENTRY|PLT-CARE|delivery:enter|delivery:claim/;
+  for (const feature of registry.features.filter((item) => item.specStatus === 'APPROVED' && !['PLT-ENTRY','PLT-CARE'].includes(item.featureCode))) {
+    const activePaths = [feature.specPath, feature.handoffPath, ...(feature.supplementalPaths ?? [])].filter(Boolean);
+    for (const rel of new Set(activePaths)) {
+      const body = readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
+      assert.doesNotMatch(body, forbidden, `${feature.featureCode}: ${rel}`);
+    }
+  }
+});
+
+test('delivery checkpoint guide keeps resume/entry facts-only compatibility telemetry', () => {
+  const body = readFileSync(new URL('../docs/features/delivery/README.md', import.meta.url), 'utf8');
+  assert.match(body, /compatibility inspection commands/);
+  assert.match(body, /never grant, deny, or expand Jira Job \+ Directive authority/);
+  assert.match(body, /factual attention signals, not a second workflow authority or continuation gate/);
+  assert.doesNotMatch(body, /standard continuation entry command|normal entry|reruns the gate/);
+});

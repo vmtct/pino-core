@@ -2034,64 +2034,6 @@
       "scopeNote": "Integration slice only. PLT-DELIVERY owns the bounded OPEN_STUDIO_DISCOVERY Session compatibility mode; PLT-SYLLABUS owns exact published curriculum identity; PLT-OPEN-STUDIO owns discovery Listing/PLG semantics; PLT-PARTICIPATION owns Registration/Booking/Visit/Attendance and the bounded discovery first-PRESENT promotion branch; TPP-ENR owns Toppi Enrollment/Level/Service Unit state."
     },
     {
-      "featureCode": "PLT-ENTRY",
-      "featureId": "delivery-entry-governance",
-      "domain": "PLATFORM",
-      "title": "Delivery Entry Governance",
-      "specPath": "docs/features/approved/delivery-entry-governance.md",
-      "supplementalPaths": [
-        "docs/founder-delivery-entry-contract.md"
-      ],
-      "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
-      "governanceMode": "STANDARD_V1",
-      "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": [
-        "docs/features/approved/delivery-entry-governance.md"
-      ],
-      "readinessStatus": "LOCAL_INTEGRATED",
-      "handoffPath": null,
-      "handoffStatus": "NOT_REQUIRED",
-      "dependencies": [],
-      "surfaces": [
-        "pino-core",
-        "pino-team-os",
-        "pino-web"
-      ],
-      "featureKind": "GOVERNANCE"
-    },
-    {
-      "featureCode": "PLT-CARE",
-      "featureId": "cross-project-slice-care-coordination",
-      "domain": "PLATFORM",
-      "title": "Cross-Project Slice Care Coordination",
-      "specPath": "docs/features/approved/cross-project-slice-care-coordination.md",
-      "supplementalPaths": [
-        "docs/founder-delivery-entry-contract.md"
-      ],
-      "specStatus": "APPROVED",
-      "implementationStatus": "IMPLEMENTED",
-      "governanceMode": "STANDARD_V1",
-      "foundationReviewStatus": "COMPLETE",
-      "foundationReviewEvidence": [
-        "docs/features/approved/cross-project-slice-care-coordination.md"
-      ],
-      "readinessStatus": "LOCAL_INTEGRATED",
-      "handoffPath": null,
-      "handoffStatus": "NOT_REQUIRED",
-      "dependencies": [
-        {
-          "featureId": "delivery-entry-governance",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        }
-      ],
-      "surfaces": [
-        "pino-core",
-        "pino-team-os"
-      ],
-      "featureKind": "GOVERNANCE"
-    },
-    {
       "featureId": "production-release-boundary",
       "title": "Production Release Boundary",
       "specPath": "docs/features/approved/production-release-boundary.md",
@@ -2112,16 +2054,7 @@
       "readinessStatus": "READY_FOR_IMPLEMENTATION",
       "handoffPath": "docs/features/approved/production-release-boundary-production-unblock-handoff-v3.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
-      "dependencies": [
-        {
-          "featureId": "delivery-entry-governance",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        },
-        {
-          "featureId": "cross-project-slice-care-coordination",
-          "requiredRuntimeState": "LOCAL_INTEGRATED"
-        }
-      ],
+      "dependencies": [],
       "surfaces": [
         "pino-core",
         "pino-web",
@@ -2675,6 +2608,57 @@
       "featureKind": "PRODUCT_CAPABILITY",
       "scopeParentFeatureId": "recurring-learning-commercial-spine",
       "scopeNote": "Owns path-independent Product Plans, Bill/Bill Item/Payment accounting and atomic sale snapshots into Subscription; delivery placement, Attendance and Service Unit consumption remain with existing canonical owners."
+    },
+    {
+      "featureCode": "PLT-ENTRY",
+      "featureId": "delivery-entry-governance",
+      "domain": "PLATFORM",
+      "title": "Delivery Entry Governance",
+      "specPath": "docs/features/approved/delivery-entry-governance.md",
+      "supplementalPaths": [
+        "docs/founder-delivery-entry-contract.md"
+      ],
+      "specStatus": "RECONSTRUCTED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "LEGACY_RECONSTRUCTED",
+      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
+      "foundationReviewEvidence": [],
+      "readinessStatus": "RECONSTRUCTED_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os",
+        "pino-web"
+      ],
+      "featureKind": "LEGACY_SNAPSHOT",
+      "scopeNote": "Historical facts-only compatibility identity. Not future or migrated execution authority; Jira Job + Directives own semantic authority."
+    },
+    {
+      "featureCode": "PLT-CARE",
+      "featureId": "cross-project-slice-care-coordination",
+      "domain": "PLATFORM",
+      "title": "Cross-Project Slice Care Coordination",
+      "specPath": "docs/features/approved/cross-project-slice-care-coordination.md",
+      "supplementalPaths": [
+        "docs/founder-delivery-entry-contract.md"
+      ],
+      "specStatus": "RECONSTRUCTED",
+      "implementationStatus": "IMPLEMENTED",
+      "governanceMode": "LEGACY_RECONSTRUCTED",
+      "foundationReviewStatus": "LEGACY_NOT_REVIEWED",
+      "foundationReviewEvidence": [],
+      "readinessStatus": "RECONSTRUCTED_ONLY",
+      "handoffPath": null,
+      "handoffStatus": "NOT_READY",
+      "dependencies": [],
+      "surfaces": [
+        "pino-core",
+        "pino-team-os"
+      ],
+      "featureKind": "LEGACY_SNAPSHOT",
+      "scopeNote": "Historical facts-only coordination identity. Care records do not grant/block migrated source authority; Jira Job + Directives and live ownership facts govern execution."
     }
   ]
 }

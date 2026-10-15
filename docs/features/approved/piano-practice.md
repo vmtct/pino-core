@@ -379,7 +379,7 @@ Implementation may proceed as three parallel delivery packets under the single `
 2. BO Staff authoring UI;
 3. Piner learner player.
 
-The exact packet contract and composed acceptance test are frozen in `piano-practice-runtime-handoff-v1.md`. Any semantic change to resource/page shape, publish/version behavior, media references or authorization requires PLT-ENTRY reconcile across active packets.
+The exact packet contract and composed acceptance test are frozen in `piano-practice-runtime-handoff-v1.md`. Any semantic change to resource/page shape, publish/version behavior, media references or authorization requires reconciliation against the current Jira Job + applicable Directives and live current-main/cross-packet facts before material continuation.
 
 ## F1 Repertoire Access Amendment — 2026-09-01
 
