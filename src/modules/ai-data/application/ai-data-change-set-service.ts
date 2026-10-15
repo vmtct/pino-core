@@ -3,7 +3,7 @@ import { ErrorCode } from "../../../platform/errors/error-codes";
 import { createCanonicalId, parseCanonicalId, type CanonicalId } from "../../../platform/ids/canonical-id";
 import { CenterService } from "../../center/application/center-service";
 import { D1CenterRepository } from "../../center/infrastructure/d1/center-repository";
-import { parseRhythmKey, validateIsoDate } from "../../operating-cycle/domain/operating-cycle";
+import { parseRhythmKey, validateIsoDate, validateText } from "../../operating-cycle/domain/operating-cycle";
 import { aiDataCapability, type AiDataCapabilityId, type AiDataResource, type AiDataOperationKind } from "./ai-data-capability-registry";
 import { AiDataSnapshotService, type AiDataSnapshot, type AiDataSnapshotScope } from "./ai-data-snapshot-service";
 
@@ -62,11 +62,15 @@ interface AiDataPreview {
   destinationTables: Array<{ table: string; creates: number; updates?: number }>;
 }
 interface NormalizedPlan { schemaVersion:"v1"; snapshot?:AiDataSnapshotBinding; operations: NormalizedOperation[] }
-type NormalizedOperation = NormalizedTermOperation|NormalizedTermWeekOperation|NormalizedTermWeekUpdateOperation;
+type NormalizedOperation = NormalizedTermOperation|NormalizedTermUpdateOperation|NormalizedTermWeekOperation|NormalizedTermWeekUpdateOperation;
 interface NormalizedBase { ref:string; op:AiDataOperationKind; targetTable:"terms"|"term_weeks"; recordId:string; capabilityId:AiDataCapabilityId; capabilityVersion:string }
 interface NormalizedTermOperation extends NormalizedBase {
   resource:"operating_term"; op:"create"; targetTable:"terms";
   data:{centerId:string;code:string;displayName:string;startDate:string;endDate:string};
+}
+interface NormalizedTermUpdateOperation extends NormalizedBase {
+  resource:"operating_term"; op:"update"; targetTable:"terms";
+  data:{termId:string;expectedUpdatedAt:string;displayName:string};
 }
 interface NormalizedTermWeekOperation extends NormalizedBase {
   resource:"operating_term_week"; op:"create"; targetTable:"term_weeks";
@@ -172,7 +176,8 @@ export class AiDataChangeSetService {
     }
 
     const receipt={attemptId,planHash:expectedPlanHash,appliedByUserId:actorUserId,appliedAt:at,
-      operationCount:current.plan.operations.length,records:current.plan.operations.map(op=>({ref:op.ref,resource:op.resource,targetTable:op.targetTable,recordId:op.recordId}))};
+      operationCount:current.plan.operations.length,records:current.plan.operations.map(op=>({ref:op.ref,resource:op.resource,targetTable:op.targetTable,recordId:op.recordId})),
+      diffs:Array.isArray(validation.operationDiffs)?validation.operationDiffs:[]};
     const snapshotGuardToken=current.plan.snapshot?stableJson({kind:"AI_DATA_SNAPSHOT_GUARD",stateHash:current.plan.snapshot.stateHash,attemptId}):null;
     const fence={changeSetId:current.id,attemptId,planHash:expectedPlanHash,snapshotGuardToken};
     const statements:D1PreparedStatement[]=[];
@@ -255,12 +260,21 @@ export class AiDataChangeSetService {
     await this.assertMutationSnapshotCoverage(plan);
     const centers=new CenterService(new D1CenterRepository(this.db));
     const proposedTerms=new Map<string,NormalizedTermOperation>();
-    for(const op of plan.operations)if(op.resource==="operating_term")proposedTerms.set(op.recordId,op);
+    for(const op of plan.operations)if(op.resource==="operating_term"&&op.op==="create")proposedTerms.set(op.recordId,op);
     const seenTermKeys=new Set<string>(),seenWeekOrdinals=new Set<string>(),seenWeekCodes=new Set<string>(),seenUpdateTargets=new Set<string>();
     const proposedWeeks=new Map<string,Array<{ref:string;startDate:string;endDate:string}>>();
     const operationDiffs:Array<Record<string,unknown>>=[];
     for(const op of plan.operations){
       if(op.resource==="operating_term"){
+        if(op.op==="update"){
+          if(seenUpdateTargets.has(op.recordId))invalid(`Duplicate Term update target for ${op.ref}`);seenUpdateTargets.add(op.recordId);
+          const current=await this.db.prepare(`SELECT center_id centerId,code,display_name displayName,start_date startDate,end_date endDate,updated_at updatedAt FROM terms WHERE id=?`).bind(op.recordId).first<{centerId:string;code:string;displayName:string;startDate:string;endDate:string;updatedAt:string}>();
+          if(!current)invalid(`Term not found for ${op.ref}`);
+          if(current.updatedAt!==op.data.expectedUpdatedAt)conflict(`Term changed since snapshot for ${op.ref}`);
+          if(current.displayName===op.data.displayName)invalid(`Term display-name update is a no-op for ${op.ref}`);
+          operationDiffs.push({ref:op.ref,capabilityId:op.capabilityId,op:op.op,before:{displayName:current.displayName,updatedAt:current.updatedAt},after:{displayName:op.data.displayName}});
+          continue;
+        }
         await centers.requireActiveCenter(parseCanonicalId<"center">(op.data.centerId));
         const key=`${op.data.centerId}::${op.data.code}`;
         if(seenTermKeys.has(key)) invalid(`Duplicate proposed Term code for ${op.ref}`);
@@ -313,15 +327,22 @@ export class AiDataChangeSetService {
   }
 
   private async assertMutationSnapshotCoverage(plan:NormalizedPlan):Promise<void>{
-    const updates=plan.operations.filter((op):op is NormalizedTermWeekUpdateOperation=>op.resource==="operating_term_week"&&op.op==="update");
+    const updates=plan.operations.filter(op=>op.op==="update");
     if(!plan.snapshot){
       if(updates.length)invalid("AI Data update proposals require a fresh snapshot binding");
       return;
     }
     const scope=plan.snapshot.scope;
-    const localTerms=new Map(plan.operations.filter((op):op is NormalizedTermOperation=>op.resource==="operating_term").map(op=>[op.recordId,op]));
+    const localTerms=new Map(plan.operations.filter((op):op is NormalizedTermOperation=>op.resource==="operating_term"&&op.op==="create").map(op=>[op.recordId,op]));
     for(const op of plan.operations){
       if(op.resource==="operating_term"){
+        if(op.op==="update"){
+          if(scope.termIds.includes(op.recordId))continue;
+          const owner=await this.db.prepare("SELECT center_id centerId FROM terms WHERE id=?").bind(op.recordId).first<{centerId:string}>();
+          if(!owner)invalid(`Term not found for ${op.ref}`);
+          if(scope.centerIds.includes(owner.centerId))continue;
+          invalid(`AI Data snapshot scope does not cover mutation target for ${op.ref}`);
+        }
         if(scope.centerIds.includes(op.data.centerId))continue;
         invalid(`AI Data snapshot scope does not cover create parent for ${op.ref}`);
       }
@@ -401,6 +422,14 @@ function normalizePlan(operations:AiDataProposalOperation[],snapshot?:AiDataSnap
     const capability=aiDataCapability(operation.resource,operation.op);
     if(!capability)invalid(`Unsupported AI Data capability: ${operation.resource}.${operation.op}`);
     if(operation.resource==="operating_term"){
+      if(operation.op==="update"){
+        exactKeys(operation.data,["termId","expectedUpdatedAt","displayName"],operation.ref);
+        const termId=parseCanonicalId<"term">(stringValue(operation.data.termId,`${operation.ref}.termId`));
+        return{
+          ref:operation.ref,resource:"operating_term" as const,op:"update" as const,targetTable:"terms" as const,recordId:termId,capabilityId:capability.id,capabilityVersion:capability.version,
+          data:{termId,expectedUpdatedAt:boundedText(operation.data.expectedUpdatedAt,`${operation.ref}.expectedUpdatedAt`,64),displayName:validateText(stringValue(operation.data.displayName,`${operation.ref}.displayName`),"displayName",160)},
+        };
+      }
       exactKeys(operation.data,["centerId","code","displayName","startDate","endDate"],operation.ref);
       return{
         ref:operation.ref,resource:"operating_term" as const,op:"create" as const,targetTable:"terms" as const,recordId:identity.recordId,capabilityId:capability.id,capabilityVersion:capability.version,
@@ -437,7 +466,7 @@ function normalizePlan(operations:AiDataProposalOperation[],snapshot?:AiDataSnap
       },
     };
   });
-  for(const operation of normalized)if(operation.data.startDate>operation.data.endDate)invalid(`Invalid date range for ${operation.ref}`);
+  for(const operation of normalized)if("startDate" in operation.data&&"endDate" in operation.data&&operation.data.startDate>operation.data.endDate)invalid(`Invalid date range for ${operation.ref}`);
   return snapshot?{schemaVersion:"v1",snapshot,operations:normalized}:{schemaVersion:"v1",operations:normalized};
 }
 
@@ -489,6 +518,11 @@ function snapshotGuardStatement(db:D1Database,snapshot:AiDataSnapshotBinding,tok
 }
 function applyStatement(db:D1Database,operation:NormalizedOperation,at:string,fence:ApplyFence):D1PreparedStatement{
   if(operation.resource==="operating_term"){
+    if(operation.op==="update"){
+      return db.prepare(`UPDATE terms SET display_name=?,updated_at=?,ai_apply_attempt_id=?
+        WHERE id=? AND updated_at=? AND EXISTS (SELECT 1 FROM ai_change_sets WHERE ${fenceSql(fence)})`).bind(
+        operation.data.displayName,nextTimestampValue(operation.data.expectedUpdatedAt,at),fence.attemptId,operation.recordId,operation.data.expectedUpdatedAt,...fenceArgs(fence));
+    }
     return db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at,ai_apply_attempt_id)
       SELECT ?,?,?,?,?,?,?,?,? WHERE EXISTS (SELECT 1 FROM ai_change_sets WHERE ${fenceSql(fence)})`).bind(
       operation.recordId,operation.data.centerId,operation.data.code,operation.data.displayName,
@@ -508,7 +542,10 @@ function applyStatement(db:D1Database,operation:NormalizedOperation,at:string,fe
 function finalizeAppliedStatement(db:D1Database,plan:NormalizedPlan,at:string,receipt:Record<string,unknown>,fence:ApplyFence):D1PreparedStatement{
   const clauses:string[]=[],args:unknown[]=[];
   for(const operation of plan.operations){
-    if(operation.resource==="operating_term"){clauses.push(`EXISTS (SELECT 1 FROM terms WHERE id=? AND center_id=? AND code=? AND display_name=? AND start_date=? AND end_date=? AND ai_apply_attempt_id=?)`);args.push(operation.recordId,operation.data.centerId,operation.data.code,operation.data.displayName,operation.data.startDate,operation.data.endDate,fence.attemptId);continue;}
+    if(operation.resource==="operating_term"){
+      if(operation.op==="update"){clauses.push(`EXISTS (SELECT 1 FROM terms WHERE id=? AND display_name=? AND updated_at<>? AND ai_apply_attempt_id=?)`);args.push(operation.recordId,operation.data.displayName,operation.data.expectedUpdatedAt,fence.attemptId);continue;}
+      clauses.push(`EXISTS (SELECT 1 FROM terms WHERE id=? AND center_id=? AND code=? AND display_name=? AND start_date=? AND end_date=? AND ai_apply_attempt_id=?)`);args.push(operation.recordId,operation.data.centerId,operation.data.code,operation.data.displayName,operation.data.startDate,operation.data.endDate,fence.attemptId);continue;
+    }
     if(operation.op==="update"){clauses.push(`EXISTS (SELECT 1 FROM term_weeks WHERE id=? AND code=? AND ordinal=? AND start_date=? AND end_date=? AND rhythm_key=? AND updated_at<>? AND ai_apply_attempt_id=?)`);args.push(operation.recordId,operation.data.code,operation.data.ordinal,operation.data.startDate,operation.data.endDate,operation.data.rhythmKey,operation.data.expectedUpdatedAt,fence.attemptId);continue;}
     clauses.push(`EXISTS (SELECT 1 FROM term_weeks WHERE id=? AND term_id=? AND code=? AND ordinal=? AND start_date=? AND end_date=? AND rhythm_key=? AND ai_apply_attempt_id=?)`);args.push(operation.recordId,operation.data.termId,operation.data.code,operation.data.ordinal,operation.data.startDate,operation.data.endDate,operation.data.rhythmKey,fence.attemptId);
   }
@@ -519,10 +556,14 @@ async function inspectAppliedRecords(db:D1Database,plan:NormalizedPlan,attemptId
   const present:string[]=[],missing:string[]=[],mismatched:string[]=[];
   for(const operation of plan.operations){
     if(operation.resource==="operating_term"){
-      const row=await db.prepare(`SELECT center_id centerId,code,display_name displayName,start_date startDate,end_date endDate,ai_apply_attempt_id aiApplyAttemptId
+      const row=await db.prepare(`SELECT center_id centerId,code,display_name displayName,start_date startDate,end_date endDate,updated_at updatedAt,ai_apply_attempt_id aiApplyAttemptId
         FROM terms WHERE id=?`).bind(operation.recordId).first<Record<string,unknown>>();
       if(!row){missing.push(operation.ref);continue;}
-      if(row.centerId===operation.data.centerId&&row.code===operation.data.code&&row.displayName===operation.data.displayName
+      if(operation.op==="update"){
+        if(row.updatedAt===operation.data.expectedUpdatedAt){missing.push(operation.ref);continue;}
+        if(row.displayName===operation.data.displayName&&attemptId&&row.aiApplyAttemptId===attemptId)present.push(operation.ref);
+        else mismatched.push(operation.ref);
+      }else if(row.centerId===operation.data.centerId&&row.code===operation.data.code&&row.displayName===operation.data.displayName
         &&row.startDate===operation.data.startDate&&row.endDate===operation.data.endDate&&attemptId&&row.aiApplyAttemptId===attemptId)present.push(operation.ref);
       else mismatched.push(operation.ref);
     }else{

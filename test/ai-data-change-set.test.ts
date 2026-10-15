@@ -105,7 +105,7 @@ describe("AI Data change-set Founder gate",()=>{
     await db.prepare(`UPDATE ai_change_sets SET status='APPLYING',approved_by_user_id=?,approved_at=?,
       apply_attempt_id=?,apply_started_at=?,updated_at=?,version=version+1 WHERE id=?`)
       .bind(founderUserId,at,attempt,at,at,pending.id).run();
-    const term=pending.plan.operations.find(op=>op.resource==="operating_term")!;
+    const term=pending.plan.operations.find(op=>op.resource==="operating_term"&&op.op==="create")!;
     await db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at,ai_apply_attempt_id)
       VALUES(?,?,?,?,?,?,?,?,?)`).bind(term.recordId,term.data.centerId,term.data.code,term.data.displayName,term.data.startDate,term.data.endDate,at,at,attempt).run();
     for(const week of pending.plan.operations.filter(op=>op.resource==="operating_term_week"&&op.op==="create")){
@@ -336,6 +336,65 @@ describe("AI Data change-set Founder gate",()=>{
     expect(proposalResponse.status).toBe(201);
     expect(proposalResponse.body).toMatchObject({data:{status:"PENDING_APPROVAL",plan:{snapshot:{stateHash:snapshot.stateHash}}}});
     expect(await db.prepare("SELECT count(*) count FROM terms WHERE code=?").bind(code).first()).toEqual({count:0});
+  });
+
+  it("proves the conversation-first Operating Term display-name vertical slice without Inbox",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-term-rename-seed","Term rename seed","AI-TERM-RENAME"));
+    const seededApplied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const term=seededApplied.plan.operations.find(op=>op.resource==="operating_term"&&op.op==="create")!;
+
+    const snapshotResponse=await executeFounderRequest(env,{method:"POST",path:"ai/snapshot",body:{purpose:"Read term before conversational rename",scope:{termIds:[term.recordId]}}},{actorType:"founder",subject:founderUserId,email:"ai-data-founder@example.com"});
+    expect(snapshotResponse.status).toBe(200);
+    const snapshot=(snapshotResponse.body as {data:AiDataSnapshot}).data;
+    const before=snapshot.data.terms.find(item=>item.id===term.recordId)!;
+    const capability=snapshot.capabilities.find(item=>item.id==="operating_term.update_display_name");
+    expect(capability).toMatchObject({resource:"operating_term",operation:"update",version:"1",cleanup:"REVERSE_UPDATE",input:{required:["termId","expectedUpdatedAt","displayName"]}});
+
+    const proposalResponse=await executeFounderRequest(env,{method:"POST",path:"ai/change-sets/proposals",body:{
+      purpose:"Rename Operating Term display name",idempotencyKey:"ai-data-term-display-name-v1",snapshot,
+      operations:[{ref:"rename",resource:"operating_term",op:"update",data:{termId:term.recordId,expectedUpdatedAt:before.updatedAt,displayName:"Conversation Renamed Term"}}],
+    }},{actorType:"founder",subject:founderUserId,email:"ai-data-founder@example.com"});
+    expect(proposalResponse.status).toBe(201);
+    const pending=(proposalResponse.body as {data:Awaited<ReturnType<AiDataChangeSetService["get"]>>}).data!;
+    expect(pending).toMatchObject({status:"PENDING_APPROVAL",preview:{operationCount:1,destinationTables:[{table:"terms",creates:0,updates:1}]}});
+    expect(pending.validation).toMatchObject({operationDiffs:[{ref:"rename",capabilityId:"operating_term.update_display_name",op:"update",before:{displayName:before.displayName,updatedAt:before.updatedAt},after:{displayName:"Conversation Renamed Term"}}]});
+    expect(await db.prepare("SELECT display_name displayName FROM terms WHERE id=?").bind(term.recordId).first()).toEqual({displayName:before.displayName});
+
+    const weeksBefore=await db.prepare("SELECT id,term_id termId,code,ordinal,start_date startDate,end_date endDate,rhythm_key rhythmKey FROM term_weeks WHERE term_id=? ORDER BY ordinal").bind(term.recordId).all();
+    const approveResponse=await executeFounderRequest(env,{method:"POST",path:`ai/change-sets/${pending.id}/approve`,body:{expectedPlanHash:pending.planHash}},{actorType:"founder",subject:founderUserId,email:"ai-data-founder@example.com"});
+    expect(approveResponse.status).toBe(200);
+    const applied=(approveResponse.body as {data:Awaited<ReturnType<AiDataChangeSetService["get"]>>}).data!;
+    expect(applied).toMatchObject({status:"APPLIED",applyReceipt:{planHash:pending.planHash,appliedByUserId:founderUserId,diffs:[{ref:"rename",before:{displayName:before.displayName},after:{displayName:"Conversation Renamed Term"}}]}});
+
+    const afterRow=await db.prepare("SELECT center_id centerId,code,display_name displayName,start_date startDate,end_date endDate,updated_at updatedAt FROM terms WHERE id=?").bind(term.recordId).first<{centerId:string;code:string;displayName:string;startDate:string;endDate:string;updatedAt:string}>();
+    expect(afterRow).toMatchObject({centerId:before.centerId,code:before.code,displayName:"Conversation Renamed Term",startDate:before.startDate,endDate:before.endDate});
+    expect(afterRow!.updatedAt).not.toBe(before.updatedAt);
+    const weeksAfter=await db.prepare("SELECT id,term_id termId,code,ordinal,start_date startDate,end_date endDate,rhythm_key rhythmKey FROM term_weeks WHERE term_id=? ORDER BY ordinal").bind(term.recordId).all();
+    expect(weeksAfter.results).toEqual(weeksBefore.results);
+
+    const rereadResponse=await executeFounderRequest(env,{method:"POST",path:"ai/snapshot",body:{purpose:"Reread term after conversational rename",scope:{termIds:[term.recordId]}}},{actorType:"founder",subject:founderUserId,email:"ai-data-founder@example.com"});
+    expect(rereadResponse.status).toBe(200);
+    const reread=(rereadResponse.body as {data:AiDataSnapshot}).data;
+    expect(reread.data.terms.find(item=>item.id===term.recordId)?.displayName).toBe("Conversation Renamed Term");
+
+    const replay=await executeFounderRequest(env,{method:"POST",path:`ai/change-sets/${pending.id}/approve`,body:{expectedPlanHash:pending.planHash}},{actorType:"founder",subject:founderUserId,email:"ai-data-founder@example.com"});
+    expect(replay.status).toBe(200);
+    expect((replay.body as {data:{status:string}}).data.status).toBe("APPLIED");
+    expect((await db.prepare("SELECT updated_at updatedAt FROM terms WHERE id=?").bind(term.recordId).first<{updatedAt:string}>())!.updatedAt).toBe(afterRow!.updatedAt);
+  });
+
+  it("fails closed when a Term display-name snapshot drifts before Founder Apply",async()=>{
+    const seeded=await service.submitFromGpt(proposal("ai-data-term-rename-stale-seed","Term rename stale seed","AI-TERM-RENAME-STALE"));
+    const seededApplied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);
+    const term=seededApplied.plan.operations.find(op=>op.resource==="operating_term"&&op.op==="create")!;
+    const snapshots=new AiDataSnapshotService(db,clock);
+    const snapshot=await snapshots.capture({purpose:"Prepare stale term rename",scope:{termIds:[term.recordId]}});
+    const before=snapshot.data.terms[0]!;
+    const pending=await service.submitFromGpt({purpose:"Stale term rename must fail",idempotencyKey:"ai-data-term-display-stale-v1",snapshot,operations:[{ref:"rename",resource:"operating_term",op:"update",data:{termId:term.recordId,expectedUpdatedAt:before.updatedAt,displayName:"Should Not Apply"}}]});
+    await db.prepare("UPDATE terms SET display_name='External Drift',updated_at='2026-09-23T01:00:17.000Z' WHERE id=?").bind(term.recordId).run();
+    await expect(service.approveAndApply(pending.id,pending.planHash,founderUserId)).rejects.toMatchObject({code:"PLATFORM_CONFLICT"});
+    await expect(service.get(pending.id)).resolves.toMatchObject({status:"PENDING_APPROVAL",approvedByUserId:null,applyReceipt:null,validation:{snapshotCurrent:false}});
+    expect(await db.prepare("SELECT display_name displayName FROM terms WHERE id=?").bind(term.recordId).first()).toEqual({displayName:"External Drift"});
   });
 
   it("fails closed on unsupported resources or destructive operations",async()=>{

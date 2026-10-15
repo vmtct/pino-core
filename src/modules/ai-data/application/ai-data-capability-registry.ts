@@ -1,6 +1,6 @@
 export type AiDataOperationKind = "create"|"update";
 export type AiDataResource = "operating_term"|"operating_term_week";
-export type AiDataCapabilityId = "operating_term.create"|"operating_term_week.create"|"operating_term_week.update";
+export type AiDataCapabilityId = "operating_term.create"|"operating_term.update_display_name"|"operating_term_week.create"|"operating_term_week.update";
 
 export interface AiDataCapabilityDescriptor {
   id: AiDataCapabilityId;
@@ -22,6 +22,12 @@ const CAPABILITIES: readonly AiDataCapabilityDescriptor[] = [
     authorityScope:"operating_cycle.manage",sideEffectClass:"CREATE",targetProjection:"terms",
     idempotency:"CHANGE_SET_EXACT_PLAN",reconciliation:"EXACT_TARGET_STATE",cleanup:"DOMAIN_NEUTRALIZE",
     input:{required:["centerId","code","displayName","startDate","endDate"]},
+  },
+  {
+    id:"operating_term.update_display_name",version:"1",resource:"operating_term",operation:"update",
+    authorityScope:"operating_cycle.manage",sideEffectClass:"UPDATE",targetProjection:"terms",
+    idempotency:"CHANGE_SET_EXACT_PLAN",reconciliation:"EXACT_TARGET_STATE",cleanup:"REVERSE_UPDATE",
+    input:{required:["termId","expectedUpdatedAt","displayName"]},
   },
   {
     id:"operating_term_week.create",version:"2",resource:"operating_term_week",operation:"create",
