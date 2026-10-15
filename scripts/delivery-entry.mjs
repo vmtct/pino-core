@@ -10,6 +10,7 @@ import {
   loadDriftProtocol,
 } from "./lib/drift-protocol.mjs";
 import { resolveAllowedMode, resolveImplementationAuthority } from "./lib/delivery-entry-policy.mjs";
+import { selectReconciledCheckpoint } from "./lib/delivery-checkpoint-overlay.mjs";
 import { inspectCare } from "./slice-care-lib.mjs";
 
 const coreRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -96,7 +97,46 @@ const localPaths = [
   ...dirtyPaths,
 ];
 
-const checkpoint = checkpoints.get(feature.featureId) ?? null;
+const canonicalCheckpoint = checkpoints.get(feature.featureId) ?? null;
+const candidateCheckpointPath = join(worktree, "docs/features/delivery", `${feature.featureId}.json`);
+const candidateCheckpoint = args.candidateCheckpointReconcile && existsSync(candidateCheckpointPath)
+  ? JSON.parse(readFileSync(candidateCheckpointPath, "utf8"))
+  : null;
+let checkpoint = canonicalCheckpoint;
+let checkpointOverlayApplied = false;
+if (args.candidateCheckpointReconcile && candidateCheckpoint) {
+  try {
+    const checkpointPath = `docs/features/delivery/${feature.featureId}.json`;
+    const repositoryOverride = validateCandidateCheckpointRepository({
+      canonicalCheckpoint,
+      candidateCheckpoint,
+      repoName,
+      branch,
+      headSha,
+      remoteMainSha,
+      mergeBaseSha,
+      checkpointPath,
+    });
+    const additionalEvidence = validateCandidateCheckpointEvidence({
+      canonicalCheckpoint,
+      candidateCheckpoint,
+      repoName,
+      repositoryOverride,
+    });
+    const selected = selectReconciledCheckpoint({
+      canonicalCheckpoint,
+      candidateCheckpoint,
+      currentEpochs: contractEpochSnapshot(driftProtocol.epochs),
+      repoName,
+      repositoryOverride,
+      additionalEvidence,
+    });
+    checkpoint = selected.checkpoint;
+    checkpointOverlayApplied = selected.applied;
+  } catch (error) {
+    fail(`Candidate checkpoint reconciliation rejected: ${error.message}`);
+  }
+}
 const checkpointRepo = checkpoint?.repositories?.[repoName] ?? null;
 const checkpointMainDrift = Boolean(checkpointRepo?.mainSha && remoteMainSha && checkpointRepo.mainSha !== remoteMainSha);
 const checkpointHeadDrift = Boolean(checkpointRepo?.headSha && checkpointRepo.headSha !== headSha);
@@ -171,6 +211,7 @@ const report = {
     dependencyDrift,
     epochDrift,
     staleEvidence,
+    overlayApplied: checkpointOverlayApplied,
   } : { present: false },
   dependencies: (feature.dependencies ?? []).map((dependency) => {
     const current = byId.get(dependency.featureId);
@@ -236,6 +277,38 @@ function loadCheckpoints() {
     result.set(value.featureId, value);
   }
   return result;
+}
+
+function validateCandidateCheckpointRepository({ canonicalCheckpoint, candidateCheckpoint, repoName, branch, headSha, remoteMainSha, mergeBaseSha, checkpointPath }) {
+  const canonicalRepo = canonicalCheckpoint?.repositories?.[repoName] ?? null;
+  const candidateRepo = candidateCheckpoint?.repositories?.[repoName] ?? null;
+  if (!canonicalRepo || !candidateRepo || JSON.stringify(canonicalRepo) === JSON.stringify(candidateRepo)) return null;
+  if (candidateRepo.branch !== branch) throw new Error('candidate checkpoint branch binding does not match the reviewed branch');
+  if (candidateRepo.mainSha !== remoteMainSha || candidateRepo.baseMainSha !== mergeBaseSha) {
+    throw new Error('candidate checkpoint main/base binding does not match canonical Git state');
+  }
+  const sourceSha = candidateRepo.headSha;
+  if (!/^[0-9a-f]{40}$/.test(sourceSha ?? '')) throw new Error('candidate checkpoint headSha is not an immutable commit');
+  if (git(['cat-file', '-e', `${sourceSha}^{commit}`], { optional: true }) === null) throw new Error('candidate checkpoint headSha is missing locally');
+  if (git(['merge-base', '--is-ancestor', sourceSha, headSha], { optional: true }) === null) throw new Error('candidate checkpoint headSha is not an ancestor of reviewed HEAD');
+  const nonCheckpointChanges = git(['diff', '--name-only', `${sourceSha}..${headSha}`, '--', '.', `:(exclude)${checkpointPath}`], { optional: true });
+  if (nonCheckpointChanges) throw new Error('reviewed HEAD changed material source after the checkpoint evidence SHA');
+  return candidateRepo;
+}
+
+function validateCandidateCheckpointEvidence({ canonicalCheckpoint, candidateCheckpoint, repoName, repositoryOverride }) {
+  const canonicalCount = canonicalCheckpoint?.evidence?.length ?? 0;
+  const candidateEvidence = candidateCheckpoint?.evidence ?? [];
+  if (candidateEvidence.length < canonicalCount) throw new Error('candidate checkpoint removed canonical evidence');
+  const added = candidateEvidence.slice(canonicalCount);
+  if (added.length === 0) return [];
+  if (!repositoryOverride) throw new Error('candidate checkpoint appended evidence without a reconciled repository binding');
+  if (added.length > 1) throw new Error('candidate checkpoint may append at most one reconciliation evidence record');
+  const [item] = added;
+  if (item.repo !== repoName || item.sourceSha !== repositoryOverride.headSha) throw new Error('candidate checkpoint evidence is not bound to reconciled repo/head');
+  if (item.historicalSourceSha) throw new Error('new reconciliation evidence must use sourceSha, not historicalSourceSha');
+  for (const key of ['gate', 'type', 'ref']) if (!String(item[key] ?? '').trim()) throw new Error(`candidate checkpoint evidence is missing ${key}`);
+  return added;
 }
 
 function compareDependencySnapshot(checkpoint, feature) {
@@ -426,6 +499,7 @@ if (value === "--json") parsed.json = true;
     else if (value === "--offline") parsed.offline = true;
     else if (value === "--no-fetch") parsed.noFetch = true;
     else if (value === "--init-checkpoint") parsed.initCheckpoint = true;
+    else if (value === "--candidate-checkpoint-reconcile") parsed.candidateCheckpointReconcile = true;
     else if (["--feature", "--domain", "--worktree", "--project"].includes(value)) parsed[value.slice(2)] = values[++index];
     else fail(`Unknown argument ${value}`);
   }
