@@ -244,9 +244,9 @@ export class CalendarExclusionService {
     try {
       await new D1AtomicWriter(this.db).commit([
         this.db.prepare(`UPDATE calendar_exclusions SET status='ARCHIVED',version=version+1,archived_by_user_id=?,archived_at=?,archive_reason=? WHERE id=? AND version=? AND status='ACTIVE'`).bind(archive.archivedByUserId, at, archiveReason, id, archive.expectedVersion),
-        insert(this.db, replacementId, value, at),
-        new AuditRepository(this.db).prepareAppend(deliveryAudit(context, "delivery.calendar_exclusion_archived", "calendar_exclusion", id, { beforeVersion: current.version, archiveReason, replacedByExclusionId: replacementId }, at)),
-        new AuditRepository(this.db).prepareAppend(deliveryAudit(context, "delivery.calendar_exclusion_revised", "calendar_exclusion", replacementId, { replacesExclusionId: id, centerId: value.centerId, scopeType: value.scope.type }, at)),
+        conditionalCorrectionInsert(this.db, replacementId, value, at),
+        conditionalDeliveryAudit(this.db, deliveryAudit(context, "delivery.calendar_exclusion_archived", "calendar_exclusion", id, { beforeVersion: current.version, archiveReason, replacedByExclusionId: replacementId }, at), `changes()=1 AND EXISTS(SELECT 1 FROM calendar_exclusions WHERE id=? AND version=? AND status='ARCHIVED')`, [id, archive.expectedVersion + 1]),
+        conditionalDeliveryAudit(this.db, deliveryAudit(context, "delivery.calendar_exclusion_revised", "calendar_exclusion", replacementId, { replacesExclusionId: id, centerId: value.centerId, scopeType: value.scope.type }, at), `EXISTS(SELECT 1 FROM calendar_exclusions WHERE id=?)`, [replacementId]),
       ]);
     } catch (error) { mapDeliveryError(error); }
     const archived = await this.get(id);
@@ -355,6 +355,10 @@ function scopePredicateForClass(scope: CalendarExclusionScope): { sql: string; v
   if (scope.type === "PATH") return { sql: "AND rc.path_program_id=?", values: [scope.pathProgramId] };
   if (scope.type === "RUNNING_CLASS") return { sql: "AND rc.id=?", values: [scope.runningClassId] };
   return { sql: "", values: [] };
+}
+
+function conditionalCorrectionInsert(db: D1Database, id: CalendarExclusionId, input: ReturnType<typeof normalize>, at: string): D1PreparedStatement {
+  return db.prepare(`INSERT INTO calendar_exclusions(id,center_id,scope_type,path_program_id,running_class_id,starts_on_local_date,ends_before_local_date,reason,reason_detail,status,version,created_by_user_id,created_at) SELECT ?,?,?,?,?,?,?,?,?,'ACTIVE',1,?,? WHERE changes()=1`).bind(id,input.centerId,input.scope.type,input.scope.pathProgramId,input.scope.runningClassId,input.startsOnLocalDate,input.endsBeforeLocalDate,input.reason,input.reasonDetail,input.createdByUserId,at);
 }
 
 function insert(db: D1Database, id: CalendarExclusionId, input: ReturnType<typeof normalize>, at: string): D1PreparedStatement {
