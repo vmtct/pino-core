@@ -125,7 +125,7 @@ Team implementation: focused Data Grid unit/contract tests, `npm run typecheck`,
 
 ## Release risk classification
 
-Class A. This slice is presentation-only neutral infrastructure with no authentication/authorization policy change, schema/migration, persistence, domain mutation, service binding, secret, deployment configuration or production data operation. Production promotion still requires normal `PLT-RELEASE` authority.
+Class A. This slice is presentation-only neutral infrastructure with no authentication/authorization policy change, schema/migration, persistence, domain mutation, service binding, secret, deployment configuration or production data operation. Production promotion still requires current Jira release Job + PAP-185/applicable Directive authority and the applicable fail-closed safety evidence.
 
 ## Rollout and rollback safety
 

@@ -128,7 +128,7 @@ Invalid DOB/contact/relationship input returns canonical validation failure. Per
 
 ## Release risk
 
-PLT-RELEASE Class C because F5 adds a durable identity mutation and a new authorization permission. Production promotion requires current exact-head CI, clean independent review, full staging evidence proving authorized success + unauthorized denial + replay, and normal rollback/preflight controls. Merge alone is not Production authorization.
+Class C release safety profile because F5 adds a durable identity mutation and a new authorization permission. Production promotion requires current exact-head CI, clean independent review, full staging evidence proving authorized success + unauthorized denial + replay, and normal rollback/preflight controls. Merge alone is not Production authorization.
 
 ## Stop conditions
 

@@ -125,7 +125,7 @@ Repository-standard commands plus any slice-specific local integration checks.
 
 ## Release risk classification
 
-Declare the PLT-RELEASE risk class (A/B/C), risk signals, required staging mode, and evidence required before production promotion. Unclassified release work fails closed to Class C.
+Declare the release safety profile (A/B/C), risk signals, required staging mode, and evidence required before production promotion. This profile is evidence policy only; current Jira release Job + PAP-185/applicable Directives own Production authority. Unclassified release work fails closed to Class C.
 
 ## Rollout and rollback safety
 

@@ -56,7 +56,7 @@ test("Class A explicitly skips staging while keeping production authority explic
   const plan = resolveReleasePlan(feature, policy);
   assert.equal(plan.stagingRequirement, "NONE");
   assert.equal(plan.stagingRequired, false);
-  assert.equal(plan.productionAuthority, "EXPLICIT_RELEASE_REQUIRED");
+  assert.equal(plan.productionAuthority, "JIRA_JOB_AND_PAP_185_REQUIRED");
 });
 
 test("tampering with a Class C safety floor is rejected", () => {
@@ -80,4 +80,34 @@ test("Class B requires only ephemeral staging smoke", () => {
   };
   assert.deepEqual(validateFeatureReleasePolicy(feature, policy), []);
   assert.equal(resolveReleasePlan(feature, policy).stagingRequirement, "EPHEMERAL_SMOKE");
+});
+
+
+test("release safety profile never grants Production authority", () => {
+  assert.equal(policy.authority, "PAP-185");
+  const plan = resolveReleasePlan({ featureCode: "X", featureId: "x", readinessStatus: "LOCAL_INTEGRATED" }, policy);
+  assert.equal(plan.productionAuthority, "JIRA_JOB_AND_PAP_185_REQUIRED");
+});
+
+test("active approved authority paths do not reinstate PLT-RELEASE semantic authority", () => {
+  const forbidden = [
+    new RegExp("Production promotion remains governed by .*PLT-RELEASE", "i"),
+    new RegExp("Production remains governed separately by PLT-RELEASE", "i"),
+    new RegExp("Production deployment remains owned by PLT-RELEASE", "i"),
+    new RegExp("normal .*PLT-RELEASE.* authority", "i"),
+    new RegExp("under `PLT-RELEASE`", "i"),
+    new RegExp("PLT-RELEASE Class [ABC]", "i"),
+    new RegExp("PLT-RELEASE owns", "i"),
+    new RegExp("canonical PLT-RELEASE classifier", "i"),
+    new RegExp("classification must be produced by PLT-RELEASE", "i"),
+    new RegExp("registered as canonical governance authority", "i")
+  ];
+  for (const feature of registry.features.filter((item) => item.specStatus === "APPROVED")) {
+    const activePaths = [feature.specPath, feature.handoffPath, ...(feature.supplementalPaths ?? [])].filter(Boolean);
+    for (const rel of new Set(activePaths)) {
+      if (rel.includes("/audits/") || rel.includes("/governance/approvals/")) continue;
+      const body = readFileSync(resolve(root, rel), "utf8");
+      for (const pattern of forbidden) assert.doesNotMatch(body, pattern, feature.featureCode + ": " + rel);
+    }
+  }
 });

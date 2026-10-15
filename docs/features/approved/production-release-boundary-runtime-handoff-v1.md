@@ -38,7 +38,7 @@ Current Jira Job + applicable Directives govern migrated implementation authorit
 
 ## Module and ownership boundary
 
-Core owns the canonical governance contract. `pino-web` owns its CI/release workflow projection. Cloudflare Workers Builds branch/deploy configuration is deployment configuration governed by PLT-RELEASE, not application runtime semantics.
+Core owns the canonical governance contract. `pino-web` owns its CI/release workflow projection. Cloudflare Workers Builds branch/deploy configuration is a Production side-effect surface governed by the current Jira release Job + PAP-185/applicable Directives; it is not application runtime semantics and this handoff does not grant release authority.
 
 ## Canonical model and contracts
 
@@ -104,8 +104,8 @@ Stop before Web merge if Cloudflare production trigger is still traffic-promotin
 
 ## Definition of Done
 
-PLT-RELEASE is canonical; Web automatic promotion from `main` is disabled/non-promoting and proven by readback; repository CI/release semantics reflect the new boundary; no production traffic change occurred during decoupling; no unresolved P0/P1 governance drift remains.
+The Production boundary is canonical: current Jira release Job + PAP-185/applicable Directives own release authority; Web automatic promotion from `main` is disabled/non-promoting and proven by readback; repository CI/release semantics reflect the new boundary; no production traffic change occurred during decoupling; no unresolved P0/P1 governance drift remains.
 
 ## Independent audit
 
-A fresh reviewer must compare the approved PLT-RELEASE spec, Cloudflare trigger evidence, Web workflows, and tests before any Web `main` merge that relies on the new boundary.
+A fresh reviewer must compare the approved release-safety specification, Cloudflare trigger evidence, Web workflows, and tests before any Web `main` merge that relies on the new boundary.

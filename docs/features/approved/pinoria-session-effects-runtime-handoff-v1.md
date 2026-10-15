@@ -150,7 +150,7 @@ Core: focused tests, `npm run typecheck`, `npm run lint` as applicable, `npm run
 Team: focused tests, `npm run typecheck`, `npm run lint`, production build, proportional Pinoria regressions, BO desktop Playwright, House/TV Playwright for the four Effects, and `git diff --check`.
 
 ## Release risk classification
-F0-F2 are read/presentation behavior with no schema or economy mutation. Production promotion still uses the canonical PLT-RELEASE classifier at release time; this handoff grants no release authority.
+F0-F2 are read/presentation behavior with no schema or economy mutation. Production promotion still uses the fail-closed release safety-profile classifier at release time; current Jira release Job + PAP-185/applicable Directives own authority, and this handoff grants none.
 
 ## Rollout and rollback safety
 No migration is introduced. Rollback can remove catalog/renderer consumers without reversing learner state because F0-F2 persist no Effect assignment. No staging or production rollout is authorized here.

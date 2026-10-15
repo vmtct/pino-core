@@ -37,7 +37,7 @@ This handoff is valid only when the authority-side `main` already contains `docs
 
 ## Module and ownership boundary
 
-PLT-RELEASE owns the operator and release-safety boundary. Center remains the sole owner of Center identity through `ensureInitialCenter()`. Access Control remains the owner of Founder and Staff password semantics. Production Train remains the only authority that may execute staging/prod release mutations after merge.
+Current Jira release Job + PAP-185/applicable Directives own the operator/release authority boundary. This handoff preserves only release-safety tools and facts. Center remains the sole owner of Center identity through `ensureInitialCenter()`. Access Control remains the owner of Founder and Staff password semantics. Production Train remains the executing authority for staging/prod release mutations only when the current Jira/PAP-185 authority is present.
 
 ## Persistence and migration
 
@@ -102,7 +102,7 @@ Run focused operator tests first, then `npm run types`, `npm run typecheck`, `np
 
 ## Release risk classification
 
-**Class C / HIGH** under `PLT-RELEASE`. This bounded production-unblock slice carries the canonical `DATABASE_OR_DATA_MIGRATION`, `AUTHN_OR_AUTHZ`, `CROSS_RUNTIME`, and `EXTERNAL_INTEGRATION` signals: it authorizes a governed staging D1 Center bootstrap path, production credential/cryptographic-secret readiness, Cloudflare Worker secret configuration, and exact composed Core/Team release verification. The required staging mode is `FULL_E2E`.
+**Class C / HIGH** safety profile under PAP-185. This bounded production-unblock slice carries the canonical `DATABASE_OR_DATA_MIGRATION`, `AUTHN_OR_AUTHZ`, `CROSS_RUNTIME`, and `EXTERNAL_INTEGRATION` signals: it authorizes a governed staging D1 Center bootstrap path, production credential/cryptographic-secret readiness, Cloudflare Worker secret configuration, and exact composed Core/Team release verification. The required staging mode is `FULL_E2E`.
 
 Before any production promotion, Production Train must collect the Class C evidence set from `docs/release-risk-policy.json`: `EXACT_ARTIFACT`, `CI_PASS`, `SPEC_CODE_TEST_REVIEW`, `FULL_STAGING_E2E`, `PRODUCTION_PREFLIGHT`, `CONTROLLED_PROMOTION`, `PRODUCTION_ROLLBACK_READY`, and `PRODUCTION_SMOKE`. Merge or operator availability does not satisfy these gates. #578 must prove the exact merged Core candidate can materialize the canonical staging Center and preserve its audit/idempotency invariants; #579 must prove required runtime-secret readiness and the Core/Team composed staging journeys without exposing or rotating secret material. Missing any Class C evidence keeps production on HOLD.
 

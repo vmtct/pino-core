@@ -100,7 +100,7 @@ The shell must not mask child-page loading/error states, service request IDs, au
 
 ## Release classification
 
-F2 is presentation plus two bounded read-only Core compatibility extensions: learner-directory keyset pagination and lifecycle Guardian/contact effective-time filtering. It does not change authentication, authorization policy, domain mutation, schema or production configuration. Production promotion remains governed by `PLT-RELEASE`; merge or green CI never implies release authorization.
+F2 is presentation plus two bounded read-only Core compatibility extensions: learner-directory keyset pagination and lifecycle Guardian/contact effective-time filtering. It does not change authentication, authorization policy, domain mutation, schema or production configuration. Production promotion requires current Jira release Job + PAP-185/applicable Directive authority; merge or green CI never implies release authorization.
 
 ## Rollout and rollback
 

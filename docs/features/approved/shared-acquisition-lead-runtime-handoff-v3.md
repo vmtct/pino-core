@@ -83,7 +83,7 @@ Keep existing stable acquisition validation, access-denied, replay-conflict, sta
 Run `npm run migrate:local`, focused Pancake/acquisition tests, `npm run typecheck`, `npm run verify:feature-contracts`, `npm run verify:migrations:portable`, `npm run verify:module-boundaries`, `git diff --check`, and repository CI/exact-head validation before DEV handoff. Full `npm run verify` remains the canonical broad gate where the environment supports it.
 
 ## Release risk classification
-Class C fail-closed because this slice changes canonical persistence constraints. Production promotion requires the normal PLT-RELEASE classification/evidence path, pre-production audit, migration safety evidence, explicit release authority, and post-deploy verification. This handoff grants none of those actions.
+Class C fail-closed because this slice changes canonical persistence constraints. Production promotion requires the applicable PAP-185 safety-profile/evidence path, pre-production audit, migration safety evidence, explicit current Jira release authority, and post-deploy verification. This handoff grants none of those actions.
 
 ## Rollout and rollback safety
 Migration must preserve populated `0104` data and run without disabling referential integrity or dropping the referenced channel parent table. The relaxed schema remains backward-readable by the prior runtime; rolling back application code may remove the ability to configure a new blank name but must not corrupt existing rows. No Production migration is part of PAP-543 DEV.

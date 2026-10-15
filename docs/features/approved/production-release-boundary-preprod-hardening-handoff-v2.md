@@ -39,7 +39,7 @@ Migrated implementation authority comes from the current Jira Job plus applicabl
 
 ## Module and ownership boundary
 
-PLT-RELEASE owns release/operator safety. Access Control continues to own local-password credential semantics. The recovery adapter is bounded to the canonical staging Founder and does not create a second authentication authority.
+Current Jira release Job + PAP-185/applicable Directives own release/operator authority. This handoff contributes only bounded release-safety tooling. Access Control continues to own local-password credential semantics. The recovery adapter is bounded to the canonical staging Founder and does not create a second authentication authority.
 
 ## Canonical model and contracts
 

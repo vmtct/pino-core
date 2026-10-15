@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "authority": "PLT-RELEASE",
+  "authority": "PAP-185",
   "defaultRiskClass": "C",
   "defaultClassificationReason": "Unclassified release work fails closed to Class C until the slice records an explicit releasePolicy.",
   "classes": {
