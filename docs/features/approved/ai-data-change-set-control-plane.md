@@ -130,5 +130,6 @@ PAP-487 authorizes a bounded evolution of the approved foundation while preservi
 - Sanctioned proposal creation is available through the internal AI binding and a Founder-authenticated facade. Neither path can self-approve; exact-plan Founder approval remains a separate privileged action.
 - ChatGPT conversation is the primary Founder operating surface. The AI Data Inbox remains optional inspection/history/recovery and fallback review presentation only; it is not required for the read → propose → exact Founder Apply → receipt → reread happy path. Core retains Change Set lifecycle, freshness checks, deterministic execution, receipts and reconciliation.
 - DELETE, DDL, unrestricted UPDATE, generic CRUD, raw DB credentials and autonomous AI approval remain non-goals.
+- Privileged V2 Founder Apply is materially audited through the shared `audit_events` foundation using the stable action taxonomy defined by the V2 handoff. Required audit event inserts are in the same atomic correctness boundary as destination mutation and terminal APPLIED receipt; receipts/provenance do not substitute for audit.
 
 V2 implementation authority: `docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v2.md`.

@@ -71,6 +71,18 @@ Existing Change Set lifecycle is unchanged: PENDING_APPROVAL → APPLYING → AP
 ## Audit and provenance
 Persist proposal purpose/source, snapshot state hash/scope/capability versions, normalized immutable operations, validation including before/after evidence where applicable, exact Founder actor/time, apply attempt, affected logical resource/record identities, receipt/rejection and reconciliation evidence. Do not persist secrets or reusable authentication material.
 
+The shared `audit_events` foundation is the canonical privileged-audit stream; Change Set receipts and destination provenance remain complementary execution/history evidence and do not replace it. Stable V2 audit action types are:
+
+- `ai_data.operating_term.created` — subject `operating_term`, target Term id;
+- `ai_data.operating_term_week.created` — subject `operating_term_week`, target TermWeek id;
+- `ai_data.operating_term.display_name_updated` — subject `operating_term`, target Term id;
+- `ai_data.operating_term_week.updated` — subject `operating_term_week`, target TermWeek id;
+- `ai_data.change_set.applied` — subject `ai_change_set`, target Change Set id, summarizing the exact terminal apply.
+
+Every event records the current Founder actor, request/correlation identity, Change Set id, exact plan hash, apply-attempt id, logical capability id/version, target record identity, timestamp, and outcome. Update events also record decisionable bounded before/after fields; create events record the created logical identity and bounded canonical fields. `ai_data.change_set.applied` records operation count and target identities but must not duplicate secrets or unrestricted payloads.
+
+For a successful Founder Apply, destination state mutation, per-operation required audit event(s), terminal Change Set APPLIED CAS/receipt, and `ai_data.change_set.applied` must commit in the same D1 atomic batch. If any required audit insert/guard cannot commit, the state mutation must not become terminally APPLIED. Reconciliation of an uncertain attempt may append/repair terminal audit evidence only when canonical target state and provenance prove that exact attempt; it must never fabricate success from transport alone. Historical pre-V2 create-only compatibility does not retroactively require audit rows that could not have existed before this contract.
+
 ## Policy and configuration implications
 INVARIANT: AI may snapshot/plan/submit but cannot self-approve; only registered code-owned capabilities are executable; stale snapshot/capability/current-state evidence fails closed; no blind retry. POLICY: none. OPERATIONAL_DECISION: Founder approves/rejects one exact Change Set. DEPLOYMENT_CONFIG: service binding may grant snapshot/submit only and must never grant Founder mutation authority.
 
@@ -101,6 +113,7 @@ Use canonical platform validation/conflict/not-found/database-unavailable errors
 - reverse-update restores the disposable TermWeek fixture;
 - historical pre-V2 create-only uncertain attempts with exact deterministic target rows and no provenance still reconcile to APPLIED, while V2/update attempts require exact attempt provenance;
 - ambiguous/partial effects remain reconcilable and cannot blind-retry;
+- successful V2 Founder Apply writes the required stable audit event(s) atomically with destination mutation and terminal APPLIED receipt; audit insert failure prevents terminal success;
 - Team Inbox preserves PAP-410 request/selection/action freshness protections and renders V2 evidence.
 
 ## Validation commands
