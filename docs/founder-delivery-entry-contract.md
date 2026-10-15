@@ -232,7 +232,7 @@ Local execution is not a governance exemption. `localhost` changes the environme
 
 For implementation/builder work, the terminal state is `DEV_HANDOFF_READY`: implementation and local verification are complete, an immutable candidate is pushed, and exact-head CI is requested/proven. The builder stops there.
 
-From `DEV_HANDOFF_READY` onward, GPT/Merge Tower owns final current-main reconcile/restack, review-disposition verification, final freshness, `MERGE_READY`, and merge execution. A candidate becomes `MERGE_READY` only when exact-head CI is green, the current review disposition is satisfied, and the candidate/main context is still fresh. Review disposition is exactly one of:
+From `DEV_HANDOFF_READY` onward, the authorized MERGER/RC mechanic owns final current-main reconcile/restack, review-disposition verification, freshness, and merge execution. It applies the Merge Gate directly from Jira authority and live Git/CI/review facts; no standalone merge-governance/readiness state is an authority prerequisite. Merge mutation must remain bound to the exact expected head SHA. Review disposition is exactly one of:
 
 - `INDIE_REQUIRED` — exactly one fresh independent INDIE audit has completed on the immutable exact-head candidate with P0=0/P1=0;
 - `INDIE_WAIVED` — current governance explicitly classifies the change as review-exempt and the durable exemption reason is recorded.

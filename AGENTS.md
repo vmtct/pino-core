@@ -54,7 +54,7 @@ If a material requested feature is missing from the registry, stop at proposal/s
 
 Persistent new material prototypes should normally receive a Core `featureId` and `PROPOSAL_ONLY` registration before or alongside PINO Local registration. Governance exemptions are for legacy/pre-governance prototypes or genuinely non-material tooling, not the default path for new feature work.
 
-Run `npm run verify:feature-contracts` before handing implementation back for review. Do not weaken the verifier merely to make a feature PR green; reconcile missing governance evidence instead. For builder work, stop at `DEV_HANDOFF_READY`; after that point GPT/Merge Tower owns final current-main reconcile/restack, authoritative PRE-MAIN audit, freshness, `MERGE_READY`, and merge execution. Codex is reviewer-only and must not perform implementation, remediation, reconcile, conflict resolution, merge orchestration, or release preparation.
+Run `npm run verify:feature-contracts` before handing implementation back for review. Do not weaken the verifier merely to make a feature PR green; reconcile missing governance evidence instead. For builder work, stop at `DEV_HANDOFF_READY`; after that point the authorized MERGER/RC mechanic reads the Jira Job/Directives and live Git/CI/review facts directly, reconciles current main as needed, verifies the canonical Merge Gate, and binds merge execution to the exact expected head SHA. No standalone legacy merge-governance/readiness projection grants authority. Codex is reviewer-only and must not perform implementation, remediation, reconcile, conflict resolution, merge orchestration, or release preparation.
 
 ## Feature-spec authority
 
@@ -181,6 +181,6 @@ For architecture-affecting or business-behavior work:
 
 Green CI is necessary validation evidence but does not replace INDIE when `INDIE_REQUIRED`. An `INDIE_WAIVED` classification waives only the review round, not CI or any other merge/release/Production gate. Merge to `main` does not imply `PROD_READY`.
 
-PLT-MERGE / merge-governance owns the post-builder transition. Builders stop at `DEV_HANDOFF_READY`; only exact-head CI + satisfied review disposition (one INDIE PASS with P0=0/P1=0 when required, or durable `INDIE_WAIVED` evidence) + clean freshness + mergeable exact PR context may become `MERGE_READY`. Merge execution must bind the exact expected head SHA. Codex is reviewer-only when INDIE is required; production remains PLT-RELEASE authority.
+After `DEV_HANDOFF_READY`, the authorized MERGER/RC mechanic applies the Merge Gate directly from Jira authority plus live exact-head CI, selected review disposition, current-main/base freshness where materially relevant, PR mergeability/blocking-defect state, and exact-head/CAS safety. There is no standalone merge-governance owner or materialized readiness prerequisite. Codex is reviewer-only when INDIE is required; Production authority remains separately governed.
 
 If documentation and executable behavior disagree materially, report the drift and investigate before broad refactoring.
