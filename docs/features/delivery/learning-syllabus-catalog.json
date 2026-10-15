@@ -7,7 +7,7 @@
   "repositories": {
     "pino-core": {
       "branch": "dev/pap-544-catalog-definitions",
-      "headSha": "a4f156e3a970526e521d7c27ef9a3db472d252cc",
+      "headSha": "8f4cb197879bb1039f059c506ba2b4b9c4875c73",
       "mainSha": "952f6c694221879b5d1fc1df2583584e7b118ddd",
       "baseMainSha": "952f6c694221879b5d1fc1df2583584e7b118ddd"
     }
@@ -99,9 +99,9 @@
     {
       "gate": "local",
       "type": "pap-544-pre-main-reconcile-ci",
-      "ref": "PAP-544 PR #1699 exact runtime candidate a4f156e3a970526e521d7c27ef9a3db472d252cc CI SUCCESS (run 38667591642); checkpoint-only reconcile refreshes PLT-ENTRY evidence/epochs without changing the already-proven runtime candidate.",
+      "ref": "PAP-544 PR #1699 exact runtime candidate 8f4cb197879bb1039f059c506ba2b4b9c4875c73 CI SUCCESS (run 38685612615); checkpoint-only reconcile refreshes PLT-ENTRY evidence/epochs without changing the already-proven runtime candidate.",
       "repo": "pino-core",
-      "sourceSha": "a4f156e3a970526e521d7c27ef9a3db472d252cc"
+      "sourceSha": "8f4cb197879bb1039f059c506ba2b4b9c4875c73"
     }
   ],
   "nextGate": "CONSUMER_HANDOFFS_SEPARATELY_GOVERNED",
