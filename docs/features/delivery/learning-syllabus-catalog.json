@@ -6,10 +6,10 @@
   "stage": "LOCAL_INTEGRATED",
   "repositories": {
     "pino-core": {
-      "branch": "main",
-      "headSha": "e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f",
-      "mainSha": "e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f",
-      "baseMainSha": "58b9e09a4b3ae908bc11f8e19321fce818c2e328"
+      "branch": "dev/pap-544-catalog-definitions",
+      "headSha": "a4f156e3a970526e521d7c27ef9a3db472d252cc",
+      "mainSha": "952f6c694221879b5d1fc1df2583584e7b118ddd",
+      "baseMainSha": "952f6c694221879b5d1fc1df2583584e7b118ddd"
     }
   },
   "contractEpochs": {
@@ -95,6 +95,13 @@
       "ref": "PR #481 exact candidate 16a437f02a1b2944564b00ac2cef6d87c1db4ec7 is CLEAN + MERGEABLE against audited main e8c8ea9d6bde25bf13921f16ab61361e8cca8c2f; exact-head CI SUCCESS and independent packet audit PASS. Final checkpoint-only refresh does not alter runtime/governance semantics.",
       "repo": "pino-core",
       "historicalSourceSha": "16a437f02a1b2944564b00ac2cef6d87c1db4ec7"
+    },
+    {
+      "gate": "local",
+      "type": "pap-544-pre-main-reconcile-ci",
+      "ref": "PAP-544 PR #1699 exact runtime candidate a4f156e3a970526e521d7c27ef9a3db472d252cc CI SUCCESS (run 38667591642); checkpoint-only reconcile refreshes PLT-ENTRY evidence/epochs without changing the already-proven runtime candidate.",
+      "repo": "pino-core",
+      "sourceSha": "a4f156e3a970526e521d7c27ef9a3db472d252cc"
     }
   ],
   "nextGate": "CONSUMER_HANDOFFS_SEPARATELY_GOVERNED",
