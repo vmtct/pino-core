@@ -120,6 +120,28 @@ describe("AI Data change-set Founder gate",()=>{
     expect(await db.prepare("SELECT count(*) count FROM term_weeks WHERE term_id=?").bind(termId).first()).toEqual({count:2});
   });
 
+  it("preserves reconciliation for pre-V2 create attempts that have exact legacy rows but no provenance column value",async()=>{
+    const changeSetId=createCanonicalId<"ai_change_set">(),attempt=createCanonicalId<"ai_change_set_apply">();
+    const termId=createCanonicalId<"term">(),week1Id=createCanonicalId<"term-week">(),week2Id=createCanonicalId<"term-week">();
+    const at=clock().toISOString();
+    const legacyPlan={schemaVersion:"v1",operations:[
+      {ref:"term",resource:"operating_term",op:"create",targetTable:"terms",recordId:termId,data:{centerId,code:"AI-LEGACY-RECONCILE",displayName:"Legacy reconcile",startDate:"2026-10-01",endDate:"2026-10-14"}},
+      {ref:"week1",resource:"operating_term_week",op:"create",targetTable:"term_weeks",recordId:week1Id,data:{termId,code:"W01",ordinal:1,startDate:"2026-10-01",endDate:"2026-10-07",rhythmKey:"OPENING"}},
+      {ref:"week2",resource:"operating_term_week",op:"create",targetTable:"term_weeks",recordId:week2Id,data:{termId,code:"W02",ordinal:2,startDate:"2026-10-08",endDate:"2026-10-14",rhythmKey:"BUILD"}},
+    ]};
+    await db.prepare(`INSERT INTO ai_change_sets(id,source,purpose,schema_version,status,idempotency_key,request_fingerprint,plan_json,plan_hash,validation_json,preview_json,submitted_at,updated_at,approved_by_user_id,approved_at,apply_attempt_id,apply_started_at,version) VALUES(?,'GPT',?,'v1','OUTCOME_UNKNOWN',?,?,?,?,?,?,?,?,?,?,?,?,1)`)
+      .bind(changeSetId,"Legacy uncertain apply","ai-data-legacy-reconcile","2".repeat(64),JSON.stringify(legacyPlan),"1".repeat(64),JSON.stringify({valid:true}),JSON.stringify({operationCount:3,destructiveOperationCount:0,destinationTables:[{table:"term_weeks",creates:2},{table:"terms",creates:1}]}),at,at,founderUserId,at,attempt,at).run();
+    await db.prepare(`INSERT INTO terms(id,center_id,code,display_name,start_date,end_date,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)`)
+      .bind(termId,centerId,"AI-LEGACY-RECONCILE","Legacy reconcile","2026-10-01","2026-10-14",at,at).run();
+    await db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+      .bind(week1Id,termId,"W01",1,"2026-10-01","2026-10-07","OPENING",at,at).run();
+    await db.prepare(`INSERT INTO term_weeks(id,term_id,code,ordinal,start_date,end_date,rhythm_key,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)`)
+      .bind(week2Id,termId,"W02",2,"2026-10-08","2026-10-14","BUILD",at,at).run();
+    const reconciled=await service.reconcile(changeSetId,founderUserId);
+    expect(reconciled.status).toBe("APPLIED");
+    expect(reconciled.reconcile).toMatchObject({outcome:"ALL_EXPECTED_ROWS_PRESENT"});
+  });
+
   it("does not attribute an independent writer's identical TermWeek state to the in-flight AI attempt",async()=>{
     const seeded=await service.submitFromGpt(proposal("ai-data-provenance-seed","Provenance seed","AI-PROVENANCE-SEED"));
     const applied=await service.approveAndApply(seeded.id,seeded.planHash,founderUserId);

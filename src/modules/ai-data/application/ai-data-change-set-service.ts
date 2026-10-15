@@ -564,7 +564,7 @@ async function inspectAppliedRecords(db:D1Database,plan:NormalizedPlan,attemptId
         if(row.displayName===operation.data.displayName&&attemptId&&row.aiApplyAttemptId===attemptId)present.push(operation.ref);
         else mismatched.push(operation.ref);
       }else if(row.centerId===operation.data.centerId&&row.code===operation.data.code&&row.displayName===operation.data.displayName
-        &&row.startDate===operation.data.startDate&&row.endDate===operation.data.endDate&&attemptId&&row.aiApplyAttemptId===attemptId)present.push(operation.ref);
+        &&row.startDate===operation.data.startDate&&row.endDate===operation.data.endDate&&createAttemptMatches(operation,row.aiApplyAttemptId,attemptId))present.push(operation.ref);
       else mismatched.push(operation.ref);
     }else{
       const row=await db.prepare(`SELECT term_id termId,code,ordinal,start_date startDate,end_date endDate,rhythm_key rhythmKey,updated_at updatedAt,ai_apply_attempt_id aiApplyAttemptId
@@ -575,11 +575,16 @@ async function inspectAppliedRecords(db:D1Database,plan:NormalizedPlan,attemptId
         if(row.code===operation.data.code&&row.ordinal===operation.data.ordinal&&row.startDate===operation.data.startDate&&row.endDate===operation.data.endDate&&row.rhythmKey===operation.data.rhythmKey&&attemptId&&row.aiApplyAttemptId===attemptId)present.push(operation.ref);
         else mismatched.push(operation.ref);
       }else if(row.termId===operation.data.termId&&row.code===operation.data.code&&row.ordinal===operation.data.ordinal
-        &&row.startDate===operation.data.startDate&&row.endDate===operation.data.endDate&&row.rhythmKey===operation.data.rhythmKey&&attemptId&&row.aiApplyAttemptId===attemptId)present.push(operation.ref);
+        &&row.startDate===operation.data.startDate&&row.endDate===operation.data.endDate&&row.rhythmKey===operation.data.rhythmKey&&createAttemptMatches(operation,row.aiApplyAttemptId,attemptId))present.push(operation.ref);
       else mismatched.push(operation.ref);
     }
   }
   return{present,missing,mismatched};
+}
+
+function createAttemptMatches(operation:NormalizedOperation,rowAttemptId:unknown,attemptId:string|null):boolean{
+  if(attemptId&&rowAttemptId===attemptId)return true;
+  return operation.op==="create"&&!("capabilityId" in operation)&&rowAttemptId==null;
 }
 
 function mapSummary(row:Pick<ChangeSetRow,"id"|"source"|"purpose"|"schema_version"|"status"|"plan_hash"|"preview_json"|"submitted_at"|"updated_at"|"approved_at"|"rejected_at"|"applied_at"|"version">):AiDataChangeSetSummary{
