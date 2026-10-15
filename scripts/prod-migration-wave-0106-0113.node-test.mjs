@@ -10,6 +10,14 @@ import {
 const files=fs.readdirSync(new URL('../migrations/',import.meta.url));
 const baseline=canonicalLedger(files),complete=canonicalLedger(files,{includeTargets:true});
 
+const workflowSource=fs.readFileSync(new URL('../.github/workflows/core-production-migrations-0106-0113.yml',import.meta.url),'utf8');
+
+test('production migration workflow keeps terminal schema commands as real bash lines',()=>{
+  assert.equal(workflowSource.includes(String.fromCharCode(96)+'n'),false);
+  assert.equal((workflowSource.match(/schema_sql=\"\$\(node scripts\/prod-migration-wave-0106-0113\.mjs schema-query\)\"/g)??[]).length,2);
+  assert.equal((workflowSource.match(/postflight-schema \"\$RUNNER_TEMP\/wave-schema\.json\"/g)??[]).length,2);
+});
+
 test('exact 0106-0113 wave is bounded and ordered',()=>{
   assert.deepEqual(validateCanonicalTargetSet(files),TARGET_FILENAMES);
   assert.deepEqual(validateIsolatedTargetSet(TARGET_FILENAMES),TARGET_FILENAMES);
