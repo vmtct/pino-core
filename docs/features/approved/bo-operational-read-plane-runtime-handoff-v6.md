@@ -82,7 +82,7 @@ Run focused Student intake and access-registry tests, `npm run lint`, `npm run t
 
 ## Rollout and rollback safety
 
-No schema/backfill is introduced. Source rollback removes the private adapter/service/permission metadata but does not delete identities already created by a successful governed command. Therefore staging must prove authorization, replay, and fail-closed race behavior before Production promotion. Production remains governed separately by PLT-RELEASE.
+No schema/backfill is introduced. Source rollback removes the private adapter/service/permission metadata but does not delete identities already created by a successful governed command. Therefore staging must prove authorization, replay, and fail-closed race behavior before Production promotion. Production requires separate current Jira release Job + PAP-185/applicable Directive authority.
 
 ## Independent audit
 

@@ -32,7 +32,7 @@ The monitor keeps these concepts separate:
 - legacy PLT-CARE coordination telemetry (facts-only);
 - delivery checkpoint / next-gate evidence;
 - current PR and exact-head CI evidence when GitHub CLI access is available;
-- PLT-RELEASE risk class, staging requirement, and conservatively proven/missing release evidence.
+- release safety profile (A/B/C), staging requirement, and conservatively proven/missing release evidence; the profile is factual telemetry and never Production authority.
 
 PR state, mergeability, or green CI never upgrades implementation, merge, staging, or production authority. Legacy PLT-ENTRY/CARE fields are facts-only telemetry; Jira Job + Directives own migrated execution authority, while PAP-185 and release-specific physical gates protect Production.
 

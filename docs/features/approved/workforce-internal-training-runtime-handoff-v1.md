@@ -213,7 +213,7 @@ Team:
 
 Initial UI-only prototype is Class A/non-production-local evidence because it has no authoritative mutation.
 
-The future Core-backed F0 is expected to be at least Class C because it adds database persistence plus protected Staff/BO mutation and cross-runtime Team/Core journeys. Final release classification must be produced by PLT-RELEASE on the exact candidate.
+The future Core-backed F0 is expected to be at least Class C because it adds database persistence plus protected Staff/BO mutation and cross-runtime Team/Core journeys. Final release safety profile must be resolved on the exact candidate; current Jira release Job + PAP-185/applicable Directives own release authority.
 
 ## Rollout and rollback safety
 

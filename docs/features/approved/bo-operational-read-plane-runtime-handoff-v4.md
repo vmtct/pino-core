@@ -109,7 +109,7 @@ A fresh reviewer must bind the exact F3 Core and Team heads and verify the route
 
 ## Rollout and rollback safety
 
-No migration or data compatibility window exists. Promotion is governed separately by PLT-RELEASE; rollback is exact source rollback of the F3 Core/Team change set.
+No migration or data compatibility window exists. Promotion requires separate current Jira release Job + PAP-185/applicable Directive authority; rollback is exact source rollback of the F3 Core/Team change set.
 
 ## Implementation stop conditions
 

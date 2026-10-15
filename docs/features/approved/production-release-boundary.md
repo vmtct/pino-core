@@ -34,7 +34,7 @@ For every production-serving PINO repository:
 
 ## Release risk classes
 
-PLT-RELEASE classifies production promotion risk independently from feature readiness. `docs/release-risk-policy.json` is the machine-readable policy. Missing classification fails closed to Class C until an explicit `releasePolicy` is recorded.
+The release-risk tool classifies production promotion risk independently from feature readiness as a safety profile only. `docs/release-risk-policy.json` is the machine-readable safety policy. Missing classification fails closed to Class C until an explicit `releasePolicy` is recorded; classification never grants Production authority.
 
 - **Class A / LOW** — staging is not required. Exact artifact, green CI, required spec/code/test review, rollback readiness, and production smoke remain mandatory.
 - **Class B / MEDIUM** — use recreateable ephemeral staging for a bounded smoke before production.
@@ -65,7 +65,7 @@ A branch name, PR number, latest build, successful CI run, or registry readiness
 
 ### F1. Domain Authority and Canonical Identity
 
-PLT-RELEASE owns delivery/release governance only. Product domains continue to own product semantics. Exact source SHA plus immutable runtime version identify the release artifact.
+Current Jira release Job + PAP-185/applicable Directives own delivery/release authority and strategy. This specification preserves factual release-safety tools only; no tool or PLT-RELEASE feature state grants Production authority. Product domains continue to own product semantics. Exact source SHA plus immutable runtime version identify the release artifact.
 
 ### F2. Access Control, Actor Context, and Trust Zone
 
@@ -101,7 +101,7 @@ Missing candidate identity, stale main assumptions, failed validation, missing r
 
 ## Acceptance criteria
 
-- `PLT-RELEASE` is registered as canonical governance authority.
+- `PLT-RELEASE` remains a registered compatibility/history identity for the release-safety packet; current Production authority comes from the current Jira release Job + PAP-185/applicable Directives.
 - Core production release governance remains exact-SHA and explicit-approval based.
 - `pino-web` Workers Builds production trigger cannot promote traffic from a normal `main` push.
 - Web CI distinguishes candidate-build validation from production-release verification.

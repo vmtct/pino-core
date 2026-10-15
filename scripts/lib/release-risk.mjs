@@ -20,7 +20,7 @@ const EVIDENCE_FLOOR = Object.freeze({
 export function validateReleaseRiskPolicy(policy) {
   const errors = [];
   if (policy?.schemaVersion !== 1) errors.push("release risk policy schemaVersion must be 1");
-  if (policy?.authority !== "PLT-RELEASE") errors.push("release risk policy authority must be PLT-RELEASE");
+  if (policy?.authority !== "PAP-185") errors.push("release risk policy authority must be PAP-185");
   if (!RISK_ORDER[policy?.defaultRiskClass]) errors.push("release risk policy defaultRiskClass must be A, B, or C");
   if (policy?.defaultRiskClass !== "C") errors.push("release risk policy must fail closed with defaultRiskClass C");
 
@@ -62,7 +62,7 @@ export function resolveReleasePlan(feature, policy) {
     stagingRequirement: definition.stagingRequirement,
     stagingRequired: definition.stagingRequirement !== "NONE",
     requiredEvidence: [...definition.requiredEvidence],
-    productionAuthority: "EXPLICIT_RELEASE_REQUIRED"
+    productionAuthority: "JIRA_JOB_AND_PAP_185_REQUIRED"
   };
 }
 

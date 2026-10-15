@@ -140,7 +140,7 @@ Core governance: `npm run features:index`, `npm run verify:feature-contracts`, t
 
 ## Release risk classification
 
-**Class C / HIGH** under `PLT-RELEASE`: F0 adds `/tasks` to the protected TOS staff-session perimeter, so the release carries the canonical `AUTHN_OR_AUTHZ` risk signal even though the page itself is presentation-only. Full staging E2E, production preflight, controlled promotion, exact artifact, green CI, independent review, rollback readiness, and production smoke are mandatory. A production deploy is never implied by merge.
+**Class C / HIGH** release safety profile under PAP-185: F0 adds `/tasks` to the protected TOS staff-session perimeter, so the release carries the canonical `AUTHN_OR_AUTHZ` risk signal even though the page itself is presentation-only. Full staging E2E, production preflight, controlled promotion, exact artifact, green CI, independent review, rollback readiness, and production smoke are mandatory. A production deploy is never implied by merge.
 
 ## Rollout and rollback safety
 

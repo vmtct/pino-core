@@ -116,7 +116,7 @@ A fresh reviewer must bind exact F4a Core and Team heads and verify the Feed rou
 
 ## Rollout and rollback safety
 
-F4a has no migration and no backfill. Promotion remains governed separately by PLT-RELEASE. Rollback removes only the bounded BO adapter, capability projection and Team Feed UI; existing Pinoria Feed authority remains intact for its original surfaces.
+F4a has no migration and no backfill. Promotion requires separate current Jira release Job + PAP-185/applicable Directive authority. Rollback removes only the bounded BO adapter, capability projection and Team Feed UI; existing Pinoria Feed authority remains intact for its original surfaces.
 
 ## Implementation stop conditions
 

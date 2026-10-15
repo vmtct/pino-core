@@ -108,7 +108,7 @@ No automatic Keygate/attendance unlock, PLS economy, campaign progression, achie
 
 ## Technical Readiness
 
-The V1 domain boundary, persistence model, ACL split, BO contracts, media limits, migration strategy, and rollback behavior are resolved. Runtime implementation is authorized only inside `pino-core` and `pino-team-os` against the registered handoff. Production deployment remains owned by PLT-RELEASE and is not authorized by this feature approval.
+The V1 domain boundary, persistence model, ACL split, BO contracts, media limits, migration strategy, and rollback behavior are resolved. Runtime implementation is authorized only inside `pino-core` and `pino-team-os` against the registered handoff. Production deployment requires current Jira release Job + PAP-185/applicable Directive authority and is not authorized by this feature approval.
 
 ## Related
 

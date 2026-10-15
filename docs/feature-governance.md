@@ -150,7 +150,7 @@ A feature may skip staging when its approved risk/rollout contract says staging 
 
 ## Release risk and staging policy
 
-Readiness and release risk are separate axes. PLT-RELEASE owns the release-risk policy in `docs/release-risk-policy.json`. Explicit slice metadata may set `releasePolicy.riskClass` and `releasePolicy.riskSignals`; absent metadata resolves to Class C fail-closed and cannot be treated as an implicit low-risk release.
+Readiness and release risk are separate axes. PAP-185 plus the current Jira release Job/applicable Directives own Production authority and release strategy. `docs/release-risk-policy.json` is a fail-closed safety-profile tool only: explicit slice metadata may set `releasePolicy.riskClass` and `releasePolicy.riskSignals`; absent metadata resolves to Class C fail-closed and cannot be treated as implicit low-risk release or as release authorization.
 
 Class A may skip staging. Class B requires an ephemeral staging smoke. Class C requires full staging E2E plus production preflight and controlled promotion. `STAGING_READY` therefore means required staging evidence is complete for a slice whose release contract uses staging; it is not a mandatory state every feature must traverse. `PROD_READY` and `LIVE` require an explicit release classification.
 
