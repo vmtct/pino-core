@@ -146,8 +146,10 @@ if (authoritativeRun && !prTransport) fail("Online PRE-MAIN requires an exact op
 const ciEvidenceStart = authoritativeRun ? fetchExactHeadCiEvidence({ repoFullName, candidateSha, mainSha, prTransport, workflowPath: canonicalCiWorkflowPath }) : null;
 if (authoritativeRun && !ciEvidenceStart?.ok) fail(`PRE-MAIN exact-head CI is not green: ${ciEvidenceStart?.reason ?? "EXACT_HEAD_CI_UNRESOLVED"}`);
 
+const candidateCheckpointPath = `docs/features/delivery/${feature.featureId}.json`;
+const checkpointWorktree = changedPaths.includes(candidateCheckpointPath) ? worktree : null;
 const entryExpected = { featureCode: feature.featureCode, featureId: feature.featureId, repoName, candidateSha, mainSha, mergeBaseSha, projectCode, offline: Boolean(args.offline) };
-const entryGateStart = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, offline: Boolean(args.offline) });
+const entryGateStart = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, checkpointWorktree, offline: Boolean(args.offline) });
 const entryStartFailures = validatePreMainEntrySnapshot(entryGateStart, entryExpected);
 if (entryStartFailures.length) fail(`PRE-MAIN exact PLT-ENTRY gate is not clear: ${entryStartFailures.join(", ")}`);
 const entrySnapshotStart = normalizePreMainEntrySnapshot(entryGateStart);
@@ -393,7 +395,7 @@ const authorityMainAfter = args.offline ? authorityMainStart : lsRemote(coreRoot
 const coreRunnerHeadAfter = git(coreRoot, ["rev-parse", "HEAD"]);
 const coreRunnerCleanAfter = !git(coreRoot, ["status", "--porcelain"]);
 const coreRepoFullNameAfter = parseGitHubRepoFullName(git(coreRoot, ["remote", "get-url", "origin"], { optional: true }));
-const entryGateAfter = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, offline: Boolean(args.offline) });
+const entryGateAfter = runEntryGate({ featureCode: feature.featureCode, projectCode, worktree, checkpointWorktree, offline: Boolean(args.offline) });
 const entryAfterFailures = validatePreMainEntrySnapshot(entryGateAfter, entryExpected);
 const entrySnapshotAfter = normalizePreMainEntrySnapshot(entryGateAfter);
 const entryFingerprintAfter = fingerprint(entrySnapshotAfter);
@@ -520,8 +522,9 @@ function pathWithin(root, target) {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !/^\.\.[\/]/.test(rel));
 }
 
-function runEntryGate({ featureCode, projectCode, worktree, offline }) {
+function runEntryGate({ featureCode, projectCode, worktree, checkpointWorktree, offline }) {
   const parts = [join(coreRoot, "scripts", "delivery-entry.mjs"), "--feature", featureCode, "--project", projectCode, "--worktree", worktree, "--json"];
+  if (checkpointWorktree) parts.push("--checkpoint-worktree", checkpointWorktree);
   if (offline) parts.push("--offline");
   const result = spawnSync(process.execPath, parts, { encoding: "utf8", timeout: 120_000, maxBuffer: 16 * 1024 * 1024, env: EVIDENCE_PROCESS_ENV });
   if (result.error || result.status !== 0) fail(`Exact PLT-ENTRY execution failed: ${result.stderr || result.error?.message || "unknown error"}`);
