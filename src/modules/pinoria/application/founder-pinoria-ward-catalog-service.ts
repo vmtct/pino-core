@@ -154,7 +154,7 @@ function mapWriteError(error:unknown):never{
   if(text.includes("PINORIA_WARD_CATALOG_RENDER_INVALID"))invalid("Ward variant render configuration is incomplete");
   if(text.includes("PINORIA_WARD_CATALOG_DEFAULT_VARIANT_INVALID"))invalid("Default variant is invalid");
   if(text.includes("PINORIA_WARD_CATALOG_DEFAULT_VARIANT_IN_USE"))throw new DomainError({code:ErrorCode.PinoriaWishCatalogInUse,message:"ACTIVE default Ward variant cannot be archived or reassigned",category:"conflict",httpStatus:409});
-  if(text.includes("PINORIA_WARDROBE_CATALOG_IN_USE"))throw new DomainError({code:ErrorCode.PinoriaWishCatalogInUse,message:"Referenced Ward catalog entry cannot be made unavailable or slot-incompatible",category:"conflict",httpStatus:409});
+  if(text.includes("PINORIA_ACCESSORY_CATALOG_IN_USE"))throw new DomainError({code:ErrorCode.PinoriaWishCatalogInUse,message:"Equipped accessory catalog entry cannot be archived or reassigned",category:"conflict",httpStatus:409});if(text.includes("PINORIA_WARDROBE_CATALOG_IN_USE"))throw new DomainError({code:ErrorCode.PinoriaWishCatalogInUse,message:"Referenced Ward catalog entry cannot be made unavailable or slot-incompatible",category:"conflict",httpStatus:409});
   if(text.includes("UNIQUE constraint failed"))invalid("Ward catalog key already exists");
   throw error;
 }
