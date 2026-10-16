@@ -1,0 +1,43 @@
+import { describe, expect, it, vi } from "vitest";
+import { UniversalReadRegistry, type AuthorizedReadAdapter, type ReadDescriptor } from "../src/modules/ai-data/application/universal-read-contract";
+
+const descriptor: ReadDescriptor = {
+  resource: "operating_terms",
+  maxPageSize: 25,
+  relations: ["weeks"],
+  fields: [
+    { name: "id", type: "string", filterable: true, sortable: true },
+    { name: "displayName", type: "string", filterable: false, sortable: true },
+  ],
+};
+function setup() {
+  const adapter: AuthorizedReadAdapter = {
+    describe: vi.fn(async () => descriptor),
+    query: vi.fn(async () => ({ records: [{ id: "term-1" }], nextCursor: null })),
+    get: vi.fn(async () => ({ id: "term-1" })),
+  };
+  return { adapter, registry: new UniversalReadRegistry({ operating_terms: adapter }) };
+}
+describe("PAP-617 universal read contract", () => {
+  it("describes and delegates valid bounded reads", async () => {
+    const { adapter, registry } = setup();
+    expect(await registry.describe("operating_terms")).toEqual(descriptor);
+    expect((await registry.query({ resource: "operating_terms", fields: ["id"], filters: { id: "term-1" }, sort: "id", limit: 5 })).records).toEqual([{ id: "term-1" }]);
+    expect(await registry.get("operating_terms", "term-1", ["weeks"])).toEqual({ id: "term-1" });
+    expect(adapter.query).toHaveBeenCalledTimes(1);
+  });
+  it("fails closed for unknown resources", async () => {
+    const { registry } = setup();
+    await expect(registry.describe("subscriptions")).rejects.toThrow("UNIVERSAL_READ_RESOURCE_UNAVAILABLE");
+  });
+  it("rejects denied fields, filters, sorts, relations and invalid page sizes before adapter execution", async () => {
+    const { adapter, registry } = setup();
+    await expect(registry.query({ resource: "operating_terms", fields: ["secret"] })).rejects.toThrow("UNIVERSAL_READ_FIELD_DENIED");
+    await expect(registry.query({ resource: "operating_terms", filters: { displayName: "X" } })).rejects.toThrow("UNIVERSAL_READ_FILTER_DENIED");
+    await expect(registry.query({ resource: "operating_terms", sort: "secret" })).rejects.toThrow("UNIVERSAL_READ_SORT_DENIED");
+    await expect(registry.query({ resource: "operating_terms", limit: 26 })).rejects.toThrow("UNIVERSAL_READ_INVALID_LIMIT");
+    await expect(registry.get("operating_terms", "term-1", ["privateData"])).rejects.toThrow("UNIVERSAL_READ_RELATION_DENIED");
+    expect(adapter.query).not.toHaveBeenCalled();
+    expect(adapter.get).not.toHaveBeenCalled();
+  });
+});
