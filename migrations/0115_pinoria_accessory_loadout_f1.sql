@@ -60,3 +60,7 @@ WHEN NEW.command_scope='pinoria.wardrobe.accessories.apply' AND NOT EXISTS (
     AND h.last_command_key_hash=NEW.idempotency_key_hash
 )
 BEGIN SELECT RAISE(ABORT,'PINORIA_ACCESSORY_STALE_VERSION'); END;
+
+CREATE TRIGGER pinoria_accessory_loadout_learner_update_guard BEFORE UPDATE ON pinoria_accessory_loadouts
+WHEN NOT EXISTS(SELECT 1 FROM student_profiles s WHERE s.id=NEW.student_profile_id AND s.status='ACTIVE')
+BEGIN SELECT RAISE(ABORT,'PINORIA_ACCESSORY_LEARNER_UNAVAILABLE'); END;
