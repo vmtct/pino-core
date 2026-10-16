@@ -74,7 +74,7 @@ async function getSnapshot(force) {
 async function buildSnapshot() {
   const registry = readJson(join(root, "docs/features/feature-registry.json"));
   const policy = readJson(join(root, ".pino/control-plane-policy.json"));
-  const releaseRiskPolicy = readJson(join(root, "docs/release-risk-policy.json"));
+
   const projectConfig = loadCareConfig(root);
   const featureById = new Map(registry.features.map((feature) => [feature.featureId, feature]));
   const checkpoints = loadCheckpoints();
@@ -168,7 +168,7 @@ async function buildSnapshot() {
         }),
       };
     });
-    const releasePlan = resolveReleasePlan(feature, releaseRiskPolicy);
+    const releasePlan = resolveReleasePlan(feature);
     const releaseEvidence = summarizeReleaseEvidence({ feature, releasePlan, checkpoint, pr });
     const row = {
       ...plannerRow,

@@ -34,13 +34,13 @@ For every production-serving PINO repository:
 
 ## Release risk classes
 
-The release-risk tool classifies production promotion risk independently from feature readiness as a safety profile only. `docs/release-risk-policy.json` is the machine-readable safety policy. Missing classification fails closed to Class C until an explicit `releasePolicy` is recorded; classification never grants Production authority.
+The legacy release-risk tool and Class A/B/C classifier are retired under PAP-612. `docs/release-risk-policy.json` is a retirement tombstone, not an active safety policy. The live Jira Release Job, PAP-185, and applicable Directives specify staging and release evidence. Missing authority blocks Production and must be resolved through the live governance path; a repository-local classifier does not infer obligations.
 
-- **Class A / LOW** — staging is not required. Exact artifact, green CI, required spec/code/test review, rollback readiness, and production smoke remain mandatory.
-- **Class B / MEDIUM** — use recreateable ephemeral staging for a bounded smoke before production.
-- **Class C / HIGH** — full staging E2E plus production preflight and controlled promotion are mandatory. Database/data migration, authentication/authorization, cross-runtime changes, external integrations, and complex browser journeys are Class C signals.
+The legacy Class A/B/C labels below are historical only; current staging requirements must be read from the live Jira Release Job and applicable Directives.
 
-Staging is a release capability, not a second production system. It should use minimal recreateable fixtures and must not become a durable business-data authority. A feature may move from `LOCAL_INTEGRATED` directly toward `PROD_READY` when its explicit Class A contract does not require staging; `STAGING_READY` remains available evidence for Class B/C paths but is not a universal lifecycle requirement.
+
+
+Staging is a release capability, not a second production system. It should use minimal recreateable fixtures and must not become a durable business-data authority. A feature may move toward `PROD_READY` only when the live Jira Release Job, PAP-185, and applicable Directives explicitly define and satisfy its release obligations. No Class A/B/C metadata shortcut exists.
 
 ## pino-web boundary v1
 
