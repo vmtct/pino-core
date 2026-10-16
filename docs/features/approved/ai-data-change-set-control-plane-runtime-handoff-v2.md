@@ -21,14 +21,14 @@ Evolve PLT-AI-DATA from its bounded create-only v1 slice into a Founder-directed
 - Core-owned mutation capability registry while destination domains retain semantic ownership.
 - Preserve `operating_term.create` and `operating_term_week.create`.
 - Add explicit `operating_term_week.update` bound to current `expectedUpdatedAt` and Operating Cycle invariants.
-- PAP-601 adds one narrower Primitive mutation: `operating_term.update_display_name(termId, expectedUpdatedAt, displayName)`. It cannot alter Center, code, start/end dates, or TermWeek topology.
+- PAP-601 proves the shared logical-resource command envelope `update(resourceType, id, patch)` through exactly one currently supported update descriptor: `operating_term` with a patch containing only `displayName`. The descriptor maps that UI-owned field to domain-owned `display_name`, requires `expectedUpdatedAt` from the current snapshot, and dispatches through the domain adapter `operating_term.update_display_name(termId, expectedUpdatedAt, displayName)`. This is a shared command shape, not a generic CRUD engine: unsupported resource types and fields fail closed, and it cannot alter Center, code, start/end dates, or TermWeek topology.
 - Internal AI binding exposes snapshot + submit only.
 - FounderControlPlane exposes sanctioned snapshot/proposal facade plus existing list/get/approve/reject/reconcile authority.
 - Change Sets may bind snapshot hash/scope, capability versions, and canonical snapshot evidence inside immutable `plan_json` with no v1 storage break. Snapshot-bound V2 plans must prove scope coverage for every create/update target or parent before proposal acceptance.
 - ChatGPT conversation is the primary Founder surface. Existing BO AI Data Inbox is optional inspection/history/recovery and fallback review presentation under PAP-492; it is not required for the conversational happy path.
 
 ## Non-goals
-No raw SQL, caller-selected table, DDL, unrestricted UPDATE/DELETE, generic CRUD registry, autonomous approval, reusable Founder credentials, domain-semantic ownership in AI, or per-domain bulk UI.
+No raw SQL, caller-selected table, DDL, unrestricted UPDATE/DELETE, generic CRUD engine, autonomous approval, reusable Founder credentials, domain-semantic ownership in AI, or per-domain bulk UI. The shared logical-resource command envelope is `update(resourceType, id, patch)`; resource descriptors and validators—not callers or the model—define each supported resource, writable patch fields, concurrency token, and domain adapter. PAP-601 enables only the `operating_term` `displayName` patch through that envelope; all other updates remain unsupported until separately authorized and described.
 
 ## Dependencies and prerequisites
 - `tos-access-control`: canonical active GLOBAL Founder identity and role verification.
@@ -62,7 +62,7 @@ Existing Change Set lifecycle is unchanged: PENDING_APPROVAL â†’ APPLYING â†’ AP
 - Founder approval binds to exact current plan hash.
 - Bound snapshot/capability truth is revalidated at submission and before the approval claim, then rechecked atomically inside the same D1 batch using the immutable snapshot evidence. A snapshot guard token gates every destination statement and terminal APPLIED CAS; guard miss performs zero AI destination writes and safely returns the proposal to approval.
 - Snapshot-bound V2 plans require scope coverage for every operation: Term create requires its Center parent; Term display-name update accepts direct Term or authoritative Center parent coverage and binds `expectedUpdatedAt`; TermWeek create requires its Term/Center parent (including local Term references); and TermWeek update accepts direct TermWeek or authoritative Term/Center parent coverage. TermWeek update additionally reuses Operating Cycle date/rhythm/uniqueness/overlap invariants.
-- `operating_term.update_display_name` changes exactly `display_name` plus mutation provenance/timestamp. Center, code, dates, and all TermWeek rows must remain unchanged.
+- The shared `update(resourceType, id, patch)` dispatcher resolves a code-owned descriptor before parsing/applying a patch. For PAP-601, only `{ resourceType: "operating_term", id: termId, patch: { displayName: newName }, expectedUpdatedAt }` is admitted; unknown resource types, extra fields, missing/stale concurrency tokens, and attempts to change Center, code, dates, or TermWeek topology fail closed. The descriptor maps `displayName` to domain-owned `display_name` and invokes the narrow domain adapter, which changes exactly `display_name` plus mutation provenance/timestamp; Center, code, dates, and all TermWeek rows remain unchanged.
 - Destination statements remain fenced by Change Set id + apply attempt + plan hash.
 - Final APPLIED CAS requires observable exact target state for every operation.
 - Exact replay returns the canonical prior outcome without duplicate side effects.
