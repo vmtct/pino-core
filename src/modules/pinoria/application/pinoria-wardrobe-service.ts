@@ -62,6 +62,26 @@ export class PinoriaWardrobeService{
       ownedVariants:owned.map(row=>({id:parseCanonicalId<"pinoria_wearable_variant">(row.variant_id),key:row.variant_key,displayName:row.variant_name,slot:row.slot===null?null:canonicalWardrobeSlot(row.slot),rarity:row.rarity,wearable:{id:parseCanonicalId<"pinoria_wearable_item">(row.wearable_id),key:row.wearable_key,displayName:row.wearable_name},metadata:{wearable:parseJson(row.wearable_metadata_json),variant:parseJson(row.variant_metadata_json)},acquisition:{provenance:row.acquisition_provenance,sourceReference:row.source_reference,acquiredAt:row.acquired_at}})),
       loadout:character?await this.loadout(parseCanonicalId<"pinoria_character">(character.id),studentProfileId):null};
   }
+  async applyAccessories(input:WardrobeReplayEvidence & {studentProfileId:CanonicalId<"student_profile">;expectedVersion:number;slots:(VariantId|null)[];appliedByUserId:CanonicalId<"access_user">}){
+    validateReplay(input);
+    if(!Number.isSafeInteger(input.expectedVersion)||input.expectedVersion<0)invalid("Invalid accessory version");
+    if(!Array.isArray(input.slots)||input.slots.length!==8)invalid("Exactly eight accessory slots are required");
+    const chosen=input.slots.filter((v):v is VariantId=>v!==null);
+    if(chosen.some(v=>typeof v!=="string")||new Set(chosen).size!==chosen.length)invalid("Invalid or duplicate accessory variant");
+    const scope="pinoria.wardrobe.accessories.apply";
+    const replayed=await this.replay<Awaited<ReturnType<PinoriaWardrobeService["accessoryLoadout"]>>>(scope,input);
+    if(replayed)return replayed;
+    const current=await this.accessoryLoadout(input.studentProfileId);
+    if(current.version!==input.expectedVersion)stale();
+    const at=this.clock().toISOString(),nextVersion=current.version+1;
+    const result={studentProfileId:input.studentProfileId,version:nextVersion,slots:[...input.slots]};
+    const header=current.version===0?this.db.prepare(`INSERT INTO pinoria_accessory_loadouts(student_profile_id,version,last_command_key_hash,updated_at,updated_by_user_id) SELECT ?,1,?,?,? WHERE NOT EXISTS(SELECT 1 FROM pinoria_accessory_loadouts WHERE student_profile_id=?)`).bind(input.studentProfileId,input.idempotencyKeyHash,at,input.appliedByUserId,input.studentProfileId):this.db.prepare(`UPDATE pinoria_accessory_loadouts SET version=version+1,last_command_key_hash=?,updated_at=?,updated_by_user_id=? WHERE student_profile_id=? AND version=?`).bind(input.idempotencyKeyHash,at,input.appliedByUserId,input.studentProfileId,current.version);
+    const statements:D1PreparedStatement[]=[header,this.db.prepare(`DELETE FROM pinoria_accessory_loadout_slots WHERE student_profile_id=? AND EXISTS(SELECT 1 FROM pinoria_accessory_loadouts WHERE student_profile_id=? AND version=? AND last_command_key_hash=?)`).bind(input.studentProfileId,input.studentProfileId,nextVersion,input.idempotencyKeyHash)];
+    for(let i=0;i<8;i++)if(input.slots[i])statements.push(this.db.prepare(`INSERT INTO pinoria_accessory_loadout_slots(student_profile_id,slot_index,variant_id) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM pinoria_accessory_loadouts WHERE student_profile_id=? AND version=? AND last_command_key_hash=?)`).bind(input.studentProfileId,i+1,input.slots[i],input.studentProfileId,nextVersion,input.idempotencyKeyHash));
+    statements.push(this.db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) SELECT ?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM pinoria_accessory_loadouts WHERE student_profile_id=? AND version=? AND last_command_key_hash=?)`).bind(createCanonicalId<"command_receipt">(),scope,input.idempotencyKeyHash,input.requestFingerprint,input.studentProfileId,JSON.stringify(result),at,input.studentProfileId,nextVersion,input.idempotencyKeyHash));
+    try{await new D1AtomicWriter(this.db).commit(statements);}catch(error){const raced=await this.replay<typeof result>(scope,input);if(raced)return raced;mapPinoriaWardrobePersistenceError(error);}
+    const committed=await this.replay<typeof result>(scope,input);if(!committed)stale();return committed;
+  }
   async accessoryLoadout(studentProfileId:CanonicalId<"student_profile">){
     await this.requireLearner(studentProfileId);
     const header=await this.db.prepare(`SELECT version FROM pinoria_accessory_loadouts WHERE student_profile_id=?`).bind(studentProfileId).first<{version:number}>();
