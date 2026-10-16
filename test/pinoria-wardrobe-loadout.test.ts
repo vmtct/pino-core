@@ -257,5 +257,15 @@ describe("PAP-630 independent Accessories loadout",()=>{
       db.prepare(`INSERT INTO command_receipts(id,command_scope,idempotency_key_hash,request_fingerprint,subject_id,result_json,completed_at) VALUES(?,?,?,?,?,?,?)`).bind(createCanonicalId<"command_receipt">(),"pinoria.wardrobe.accessories.apply",loser.idempotencyKeyHash,loser.requestFingerprint,createCanonicalId<"command_receipt">(),JSON.stringify({studentProfileId,version:3,slots:empty()}),at),
     ])).rejects.toThrow(/PINORIA_ACCESSORY_STALE_VERSION/);
     expect(await countAudit()).toBe(beforeAudit);
-    expect((await service.accessoryLoadout(studentProfileId)).version).toBe(2);  });
+    expect((await service.accessoryLoadout(studentProfileId)).version).toBe(2);
+    // Exercise the actual service CAS race: both calls read version 2,
+    // but another committed command wins immediately before this batch.
+    const winner=evidence(),losing=evidence(),beforeServiceRace=await countAudit();
+    const racedDb=beforeFirstBatch(async()=>{
+      await service.applyAccessories(context,{...winner,studentProfileId,expectedVersion:2,slots:empty(),appliedByUserId:context.actor.actorId});
+    });
+    const racingService=new PinoriaWardrobeService(racedDb);
+    await expect(racingService.applyAccessories(context,{...losing,studentProfileId,expectedVersion:2,slots:empty(),appliedByUserId:context.actor.actorId})).rejects.toMatchObject({httpStatus:409});
+    expect((await service.accessoryLoadout(studentProfileId)).version).toBe(3);
+    expect(await countAudit()).toBe(beforeServiceRace+1);  });
 });
