@@ -50,3 +50,13 @@ BEGIN SELECT RAISE(ABORT,'PINORIA_ACCESSORY_STALE_VERSION'); END;
 CREATE TRIGGER pinoria_accessory_loadout_learner_guard BEFORE INSERT ON pinoria_accessory_loadouts
 WHEN NOT EXISTS(SELECT 1 FROM student_profiles s WHERE s.id=NEW.student_profile_id AND s.status='ACTIVE')
 BEGIN SELECT RAISE(ABORT,'PINORIA_ACCESSORY_LEARNER_UNAVAILABLE'); END;
+-- Abort the entire atomic batch (including audit) when the optimistic write lost.
+-- A no-op guarded receipt must never certify an unsuccessful accessory mutation.
+CREATE TRIGGER pinoria_accessory_receipt_cas_guard BEFORE INSERT ON command_receipts
+WHEN NEW.command_scope='pinoria.wardrobe.accessories.apply' AND NOT EXISTS (
+  SELECT 1 FROM pinoria_accessory_loadouts h
+  WHERE h.student_profile_id=json_extract(NEW.result_json,'$.studentProfileId')
+    AND h.version=json_extract(NEW.result_json,'$.version')
+    AND h.last_command_key_hash=NEW.idempotency_key_hash
+)
+BEGIN SELECT RAISE(ABORT,'PINORIA_ACCESSORY_STALE_VERSION'); END;
