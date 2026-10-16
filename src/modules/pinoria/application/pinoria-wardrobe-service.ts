@@ -62,6 +62,14 @@ export class PinoriaWardrobeService{
       ownedVariants:owned.map(row=>({id:parseCanonicalId<"pinoria_wearable_variant">(row.variant_id),key:row.variant_key,displayName:row.variant_name,slot:row.slot===null?null:canonicalWardrobeSlot(row.slot),rarity:row.rarity,wearable:{id:parseCanonicalId<"pinoria_wearable_item">(row.wearable_id),key:row.wearable_key,displayName:row.wearable_name},metadata:{wearable:parseJson(row.wearable_metadata_json),variant:parseJson(row.variant_metadata_json)},acquisition:{provenance:row.acquisition_provenance,sourceReference:row.source_reference,acquiredAt:row.acquired_at}})),
       loadout:character?await this.loadout(parseCanonicalId<"pinoria_character">(character.id),studentProfileId):null};
   }
+  async accessoryLoadout(studentProfileId:CanonicalId<"student_profile">){
+    await this.requireLearner(studentProfileId);
+    const header=await this.db.prepare(`SELECT version FROM pinoria_accessory_loadouts WHERE student_profile_id=?`).bind(studentProfileId).first<{version:number}>();
+    const rows=(await this.db.prepare(`SELECT slot_index,variant_id FROM pinoria_accessory_loadout_slots WHERE student_profile_id=? ORDER BY slot_index`).bind(studentProfileId).all<{slot_index:number;variant_id:string}>()).results;
+    const slots:(VariantId|null)[]=Array.from({length:8},()=>null);
+    for(const row of rows)slots[row.slot_index-1]=parseCanonicalId<"pinoria_wearable_variant">(row.variant_id);
+    return{studentProfileId,version:header?.version??0,slots};
+  }
   async projection(studentProfileId:CanonicalId<"student_profile">):Promise<LoadoutProjection|null>{
     const character=await this.character(studentProfileId);if(!character)return null;
     return this.loadout(parseCanonicalId<"pinoria_character">(character.id),studentProfileId);

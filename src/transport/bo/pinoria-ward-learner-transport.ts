@@ -17,6 +17,8 @@ export async function dispatchPinoriaWardLearnerTransport(env:Env,context:Reques
   if(path==="pinoria/ward/learners"&&method==="GET"){await authorize(access,principal,"pinoria.ward.learner.view");return ok(await service.learners());}
   const detail=/^pinoria\/ward\/learners\/([0-9a-f-]{36})$/.exec(path);
   if(detail&&method==="GET"){await authorize(access,principal,"pinoria.ward.learner.view");const studentProfileId=id<"student_profile">(detail[1]);return ok({inventory:await service.inventory(studentProfileId),render:await service.renderProjection(studentProfileId)});}
+  const accessories=/^pinoria\/ward\/learners\/([0-9a-f-]{36})\/accessories$/.exec(path);
+  if(accessories&&method==="GET"){await authorize(access,principal,"pinoria.ward.learner.view");return ok(await service.accessoryLoadout(id<"student_profile">(accessories[1])));}
   const grant=/^pinoria\/ward\/learners\/([0-9a-f-]{36})\/grants$/.exec(path);
   if(grant&&method==="POST"){
     await authorize(access,principal,"pinoria.ward.learner.grant");const studentProfileId=id<"student_profile">(grant[1]);
