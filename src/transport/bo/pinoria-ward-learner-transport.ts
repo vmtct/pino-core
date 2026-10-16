@@ -25,7 +25,7 @@ export async function dispatchPinoriaWardLearnerTransport(env:Env,context:Reques
     const evidence=await commandReplayEvidence({method,path,idempotencyKey:request.idempotencyKey,body});
     if(!Array.isArray(body.slots)||body.slots.length!==8)invalid("Exactly eight accessory slots are required");
     const selected=body.slots.map(value=>value===null?null:id<"pinoria_wearable_variant">(value));
-    return ok(await service.applyAccessories({...evidence,studentProfileId,expectedVersion:nonNegative(body.expectedVersion),slots:selected,appliedByUserId:principal.userId}));
+    return ok(await service.applyAccessories(context,{...evidence,studentProfileId,expectedVersion:nonNegative(body.expectedVersion),slots:selected,appliedByUserId:principal.userId}));
   }
   const grant=/^pinoria\/ward\/learners\/([0-9a-f-]{36})\/grants$/.exec(path);
   if(grant&&method==="POST"){
