@@ -41,3 +41,18 @@ describe("PAP-617 universal read contract", () => {
     expect(adapter.get).not.toHaveBeenCalled();
   });
 });
+
+describe("PAP-617 defensive projections", () => {
+  it("strips unexpected adapter fields from query and get responses", async () => {
+    const { adapter, registry } = setup();
+    vi.mocked(adapter.query).mockResolvedValue({ records: [{ id: "term-1", displayName: "Term", secret: "LEAK" }], nextCursor: null });
+    vi.mocked(adapter.get).mockResolvedValue({ id: "term-1", displayName: "Term", secret: "LEAK" });
+    expect((await registry.query({ resource: "operating_terms", fields: ["id"] })).records).toEqual([{ id: "term-1" }]);
+    expect(await registry.get("operating_terms", "term-1")).toEqual({ id: "term-1", displayName: "Term" });
+  });
+  it("rejects an adapter returning more rows than requested", async () => {
+    const { adapter, registry } = setup();
+    vi.mocked(adapter.query).mockResolvedValue({ records: [{ id: "a" }, { id: "b" }], nextCursor: null });
+    await expect(registry.query({ resource: "operating_terms", limit: 1 })).rejects.toThrow("UNIVERSAL_READ_ADAPTER_LIMIT_VIOLATION");
+  });
+});
