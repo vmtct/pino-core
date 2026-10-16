@@ -34,6 +34,7 @@ import { StaffMemberService } from "./modules/workforce/application/staff-member
 import { WorkforceStaffMemberAccessProofProvider } from "./modules/workforce/application/staff-member-access-proof-provider";
 import { prepareActiveStaffMemberCommitGuard, requireActiveStaffMember } from "./modules/workforce/application/staff-record-creation";
 import { AiDataChangeSetService, type AiDataProposalInput } from "./modules/ai-data/application/ai-data-change-set-service";
+import { AiDataSnapshotService, type AiDataSnapshotRequest } from "./modules/ai-data/application/ai-data-snapshot-service";
 import { DisplayPlatformService } from "./modules/display/application/display-platform-service";
 
 export default {
@@ -67,6 +68,10 @@ export class FounderControlPlane extends WorkerEntrypoint<Env> {
 }
 
 export class AiDataProposalControlPlane extends WorkerEntrypoint<Env> {
+  async snapshot(input: AiDataSnapshotRequest) {
+    return new AiDataSnapshotService(this.env.DB).capture(input);
+  }
+
   async submit(input: AiDataProposalInput) {
     return new AiDataChangeSetService(this.env.DB).submitFromGpt(input);
   }
