@@ -2531,7 +2531,8 @@
       "title": "AI Data Change-Set Control Plane",
       "specPath": "docs/features/approved/ai-data-change-set-control-plane.md",
       "supplementalPaths": [
-        "docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v1.md"
+        "docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v1.md",
+        "docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v2.md"
       ],
       "specStatus": "APPROVED",
       "implementationStatus": "PARTIAL",
@@ -2542,7 +2543,7 @@
         "docs/platform-foundations.md"
       ],
       "readinessStatus": "IMPLEMENTING",
-      "handoffPath": "docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v1.md",
+      "handoffPath": "docs/features/approved/ai-data-change-set-control-plane-runtime-handoff-v2.md",
       "handoffStatus": "READY_FOR_IMPLEMENTATION",
       "dependencies": [
         {
@@ -2561,7 +2562,7 @@
       "featureCode": "PLT-AI-DATA",
       "domain": "PLATFORM",
       "featureKind": "FOUNDATION",
-      "scopeNote": "Governed AI-originated create-only Change Sets. Proposal callers never receive Founder apply authority; v1 targets Terms and TermWeeks through code-owned adapters."
+      "scopeNote": "Governed AI-originated Change Sets. V2 adds bounded live snapshots, immutable snapshot evidence, atomic apply-time freshness fencing and versioned domain capabilities while preserving proposal/apply separation; bounded adapters are Term/TermWeek create, explicit TermWeek update, and PAP-601 Term display-name update only."
     },
     {
       "featureId": "recurring-learning-product-plan-billing",
