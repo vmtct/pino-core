@@ -234,7 +234,7 @@ describe("PAP-630 independent Accessories loadout",()=>{
     const service=new PinoriaWardrobeService(db),studentProfileId=await learner("Accessories Contract Learner");
     const accessoryId=createCanonicalId<"pinoria_wearable_item">(),variantId=createCanonicalId<"pinoria_wearable_variant">();
     await db.batch([
-      db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,item_type,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,'ACCESSORY',NULL,'COMMON',NULL,'ACTIVE',?,?,1)`).bind(accessoryId,"pap630-accessory","PAP630 accessory",at,at),
+      db.prepare(`INSERT INTO pinoria_wearable_items(id,wearable_key,display_name,item_type,wearable_kind,slot,rarity,set_id,status,created_at,updated_at,version) VALUES(?,?,?,'ACCESSORY',NULL,NULL,'COMMON',NULL,'ACTIVE',?,?,1)`).bind(accessoryId,"pap630-accessory","PAP630 accessory",at,at),
       db.prepare(`INSERT INTO pinoria_wearable_variants(id,wearable_id,variant_key,display_name,status,created_at,updated_at,metadata_json,render_mode,asset_key,poster_asset_key,render_metadata_json) VALUES(?,?,?,?,'ACTIVE',?,?,?,'LAYER',?,NULL,?)`).bind(variantId,accessoryId,"pap630-accessory-v1","PAP630 accessory v1",at,at,"{}","pinoria/ward/pap630.png","{}"),
     ]);
     const empty=()=>Array.from({length:8},()=>null) as (VariantId|null)[];
