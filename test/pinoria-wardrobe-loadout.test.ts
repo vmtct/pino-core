@@ -267,5 +267,14 @@ describe("PAP-630 independent Accessories loadout",()=>{
     const racingService=new PinoriaWardrobeService(racedDb);
     await expect(racingService.applyAccessories(context,{...losing,studentProfileId,expectedVersion:2,slots:empty(),appliedByUserId:context.actor.actorId})).rejects.toMatchObject({httpStatus:409});
     expect((await service.accessoryLoadout(studentProfileId)).version).toBe(3);
-    expect(await countAudit()).toBe(beforeServiceRace+1);  });
+    expect(await countAudit()).toBe(beforeServiceRace+1);
+    // An archived learner cannot be updated after a successful preflight read.
+    const archiveRace=evidence(),beforeArchiveAudit=await countAudit();
+    const archivedDb=beforeFirstBatch(async()=>{
+      await db.prepare(`UPDATE student_profiles SET status='ARCHIVED' WHERE id=?`).bind(studentProfileId).run();
+    });
+    const archivedService=new PinoriaWardrobeService(archivedDb);
+    await expect(archivedService.applyAccessories(context,{...archiveRace,studentProfileId,expectedVersion:3,slots:empty(),appliedByUserId:context.actor.actorId})).rejects.toThrow();
+    expect((await db.prepare(`SELECT version FROM pinoria_accessory_loadouts WHERE student_profile_id=?`).bind(studentProfileId).first<{version:number}>())?.version).toBe(3);
+    expect(await countAudit()).toBe(beforeArchiveAudit);  });
 });
